@@ -247,17 +247,19 @@ NATIVE_END = r'["\']?(?=[\s;&|)]|$)'
 def native_matchers(targets):
     """`targets` maps a key to `(module, name)`: the `_test.mdk` run path of a
     native gate (None for a `.sh` gate) and its registry name. Returns the
-    compiled `(key, is_gate_run, regex)` triples `native_runs_in` reads."""
+    compiled `(key, is_gate_run, literal, regex)` rows `native_runs_in` reads:
+    a text without `literal` cannot match `regex`, and the regex is slow on a
+    long text it does not match."""
     head = (r'(?:^|[\n;&|(`])\s*(?P<pre>' + PRE + r')' + MEDAKA_CMD
             + r'[ \t]+')
     tail = r'(?P<args>[^\n;&|]*)'
     out = []
     for key, (module, name) in targets.items():
-        out.append((key, True, re.compile(
+        out.append((key, True, name, re.compile(
             head + r'gate[ \t]+run[ \t]+["\']?' + re.escape(name)
             + NATIVE_END + tail)))
         if module is not None:
-            out.append((key, False, re.compile(
+            out.append((key, False, module, re.compile(
                 head + r'test[ \t]+--native[ \t]+' + NATIVE_PATH_PREFIX
                 + re.escape(module) + NATIVE_END + tail)))
     return out
@@ -268,7 +270,9 @@ def native_runs_in(text, matchers):
     spelling."""
     text = strip_comments(text)
     found = {}
-    for key, is_gate_run, rx in matchers:
+    for key, is_gate_run, literal, rx in matchers:
+        if literal not in text:
+            continue
         for m in rx.finditer(text):
             args = m.group('args').split()
             if any(a.startswith('-') for a in args) or (is_gate_run and args):
@@ -361,6 +365,8 @@ def runs_in(text):
     spelling from the shared recogniser."""
     found = {}
     for stem, rx in RES.items():
+        if f'{stem}.sh' not in text:
+            continue            # the regex holds this literal, and is slow
         for m in rx.finditer(text):
             if any(t.startswith('-') for t in m.group('args').split()):
                 continue        # a tool call, not a run

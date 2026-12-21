@@ -61,15 +61,16 @@ allocForParse input =
 
 test "chunked-body parse cost grows linearly, not quadratically, with chunk count" =
   let medium = chunkedResponseOf 1000
-  let large = chunkedResponseOf 10000
+  let large = chunkedResponseOf 3000
   let costMedium = allocForParse medium
   let costLarge = allocForParse large
-  -- 10x more chunks: a linear parse costs roughly 10x more and a quadratic
-  -- one roughly 100x, so the bound sits between them. The baseline is 1000
+  -- 3x more chunks: a linear parse costs roughly 3x more and a quadratic
+  -- one roughly 9x, so the bound sits between them. The baseline is 1000
   -- chunks because the collector counts a block at a time: a parse that
   -- allocates only a few kilobytes can be served from blocks already counted
-  -- and measure zero.
-  expectAtMost (costMedium * 30.0) costLarge
+  -- and measure zero. At 4000 chunks the tree evaluator, which runs this file
+  -- nightly, passes its call-depth limit.
+  expectAtMost (costMedium * 5.0) costLarge
 
 -- # Where a response ends
 

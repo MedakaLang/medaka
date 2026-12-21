@@ -1188,7 +1188,7 @@ Three things are specific to `pds/` and are NOT in the general policy:
     selects the eval and interpreted-WasmGC arms, which are nearly all of its
     cost, leaving sampled native==Wasm parity and the whole 322-row corpus
     natively on the merge tier. The tree's general precedent for this shape
-    is `diff_compiler_perf_scaling` and its `nightly/PERF_DEEP=1`.
+    is `diff_interface_onoff` and its `nightly/ONOFF_TIER=full`.
   * **Move the whole gate out** when no arm is affordable, or when the
     expensive arm is better expressed as its own check. It goes to
     `pds/nightly/` with `tiers = ["nightly"]` and `shard = "other-job"`.

@@ -35,7 +35,8 @@ import frontend.ast.{Decl(..)}
 import frontend.desugar.{desugarIn}
 import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramEmitLinked}
 import test.{
-  Expectation, expectEqual, expectAll, expectTrue, expectTextContainsAll, fail
+  Expectation, expectEach, expectEqual, expectAll, expectTrue,
+  expectTextContainsAll, fail
 }
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
@@ -421,94 +422,86 @@ manyUnaryCalls =
   let row i = "f\{i} : Int -> Int\nf\{i} n = 1 + f\{i + 1} (n + \{i})\n"
   "f260 n = n\n" ++ join "" (map row [0..260]) ++ "main = f0 0\n"
 
-runSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-runSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    opcodeSupport dir,
-    checkSource dir manyUnaryCalls 33930 261,
-    runtimeChecks dir ["-u", "GC_ALL_INTERIOR_POINTERS"],
-    runtimeChecks dir ["GC_ALL_INTERIOR_POINTERS=1"],
-    expectEqual
-      (Ok (
-        1,
-        "",
-        "runtime error [E-DISPATCH-NO-IMPL]: dispatch found no implementation matching the dict key\n",
-      ))
-      (boundedVerb (dir ++ "/probe") ["--null-dictionary"]),
-    expectEqual
-      (Ok (0, "42 1 2\n", ""))
-      (runSource dir """
-        id x = x
-        main = id 42
-        """),
-    checkSource
-      dir
-      """
-        choose : Int -> Int
-        choose x = if x > 0 then x * 3 else 9
-        main = choose 14
-        """
-      42
+runSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+runSuite dir = expectAll [
+  opcodeSupport dir,
+  checkSource dir manyUnaryCalls 33930 261,
+  runtimeChecks dir ["-u", "GC_ALL_INTERIOR_POINTERS"],
+  runtimeChecks dir ["GC_ALL_INTERIOR_POINTERS=1"],
+  expectEqual
+    (Ok (
       1,
-    checkSource
-      dir
+      "",
+      "runtime error [E-DISPATCH-NO-IMPL]: dispatch found no implementation matching the dict key\n",
+    ))
+    (boundedVerb (dir ++ "/probe") ["--null-dictionary"]),
+  expectEqual
+    (Ok (0, "42 1 2\n", ""))
+    (runSource dir """
+      id x = x
+      main = id 42
+      """),
+  checkSource
+    dir
+    """
+      choose : Int -> Int
+      choose x = if x > 0 then x * 3 else 9
+      main = choose 14
       """
-        not x = if x then False else True
-        main = if not False then 42 else 0
-        """
-      42
-      2,
-    checkSource dir "main = (17 / 3) * 10 + (17 % 3)\n" 52 1,
-    checkSource dir "main = (-4611686018427387904) % (-1)\n" 0 1,
-    checkTrap dir "main = 1 / 0\n" "E-DIV-ZERO]: division by zero",
-    checkTrap dir "main = 1 % 0\n" "E-MOD-ZERO]: modulo by zero",
-    checkTrap
-      dir
-      "main = 4611686018427387903 + 1\n"
-      "E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int",
-    checkTrap
-      dir
-      "main = (-4611686018427387904) / (-1)\n"
-      "E-INT-OVERFLOW]: (-4611686018427387904) / (-1) overflows Int",
-    checkSource
-      dir
+    42
+    1,
+  checkSource
+    dir
+    """
+      not x = if x then False else True
+      main = if not False then 42 else 0
       """
-        a : Int -> Int
-        b : Int -> Int -> Int
-        a n = if n == 0 then 42 else b (n - 1) 7
-        b n unused = a n
-        main = a 1000000
-        """
-      42
-      2,
-    checkSource
-      dir
+    42
+    2,
+  checkSource dir "main = (17 / 3) * 10 + (17 % 3)\n" 52 1,
+  checkSource dir "main = (-4611686018427387904) % (-1)\n" 0 1,
+  checkTrap dir "main = 1 / 0\n" "E-DIV-ZERO]: division by zero",
+  checkTrap dir "main = 1 % 0\n" "E-MOD-ZERO]: modulo by zero",
+  checkTrap
+    dir
+    "main = 4611686018427387903 + 1\n"
+    "E-INT-OVERFLOW]: 4611686018427387903 + 1 overflows Int",
+  checkTrap
+    dir
+    "main = (-4611686018427387904) / (-1)\n"
+    "E-INT-OVERFLOW]: (-4611686018427387904) / (-1) overflows Int",
+  checkSource
+    dir
+    """
+      a : Int -> Int
+      b : Int -> Int -> Int
+      a n = if n == 0 then 42 else b (n - 1) 7
+      b n unused = a n
+      main = a 1000000
       """
-        a : Int -> Int -> Int -> Int
-        b : Int -> Int -> Int -> Int -> Int -> Int -> Int
-        a n x y = if n == 0 then x * 10 + y else b (n - 1) y x (x + y) x y
-        b n x y total oldx oldy = if total == oldx + oldy && x == oldy && y == oldx then a n x y else -1
-        main = a 100001 1 2
-        """
-      21
-      2,
-    checkSource
-      dir
+    42
+    2,
+  checkSource
+    dir
+    """
+      a : Int -> Int -> Int -> Int
+      b : Int -> Int -> Int -> Int -> Int -> Int -> Int
+      a n x y = if n == 0 then x * 10 + y else b (n - 1) y x (x + y) x y
+      b n x y total oldx oldy = if total == oldx + oldy && x == oldy && y == oldx then a n x y else -1
+      main = a 100001 1 2
       """
-        count : Int -> Int
-        count n = if n == 0 then 0 else 1 + count (n - 1)
-        main = count 1000000
-        """
-      1000000
-      1000002,
-  ]
-
-test "VM executes emitted programs and validates objects at O0" =
-  withScratchDir (runSuite "-O0")
-
-test "VM executes emitted programs and validates objects at O2" =
-  withScratchDir (runSuite "-O2")
+    21
+    2,
+  checkSource
+    dir
+    """
+      count : Int -> Int
+      count n = if n == 0 then 0 else 1 + count (n - 1)
+      main = count 1000000
+      """
+    1000000
+    1000002,
+]
 
 listSource : Int -> String
 listSource n =
@@ -560,385 +553,361 @@ checkListLoop dir source expected = match runSource dir source
   Ok (status, out, err) => fail "VM loop failed (\{status}): \{out}\{err}"
   Err reason => fail reason
 
-heapSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-heapSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkListLoop dir defaultListSource 200000,
-    checkListLoop
-      dir
+heapSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+heapSuite dir = expectAll [
+  checkListLoop dir defaultListSource 200000,
+  checkListLoop
+    dir
+    """
+      select : List Int -> List Int
+      select xs = match xs
+        [] => []
+        x :: rest if x % 2 == 0 => x :: select rest
+        _ :: rest => select rest
+      size : List Int -> Int -> Int
+      size [] n = n
+      size (_ :: rest) n = size rest (n + 1)
+      main = size (select [1..=40000]) 0
       """
-        select : List Int -> List Int
-        select xs = match xs
-          [] => []
-          x :: rest if x % 2 == 0 => x :: select rest
-          _ :: rest => select rest
-        size : List Int -> Int -> Int
-        size [] n = n
-        size (_ :: rest) n = size rest (n + 1)
-        main = size (select [1..=40000]) 0
-        """
-      20000,
-    checkListLoop
-      dir
+    20000,
+  checkListLoop
+    dir
+    """
+      advance : Ref Int -> Int -> Int
+      advance trace n = let _ = setRef trace (!trace * 10 + 8) in n - 1
+      build : Ref Int -> Int -> List Int
+      build trace n = if n == 0 then [] else (let _ = setRef trace (!trace * 10 + n) in n) :: build trace (advance trace n)
+      main =
+        let trace = Ref 0
+        let values = build trace 2
+        match values
+          [2, 1] => !trace
+          _ => -1
       """
-        advance : Ref Int -> Int -> Int
-        advance trace n = let _ = setRef trace (!trace * 10 + 8) in n - 1
-        build : Ref Int -> Int -> List Int
-        build trace n = if n == 0 then [] else (let _ = setRef trace (!trace * 10 + n) in n) :: build trace (advance trace n)
-        main =
-          let trace = Ref 0
-          let values = build trace 2
-          match values
-            [2, 1] => !trace
-            _ => -1
-        """
-      2818,
-    checkSource
-      dir
+    2818,
+  checkSource
+    dir
+    """
+      pair : Int -> (Int, Int)
+      @noinline
+      pair x = (x, x + 1)
+      main = let (a, b) = pair 41 in a + b
       """
-        pair : Int -> (Int, Int)
-        @noinline
-        pair x = (x, x + 1)
-        main = let (a, b) = pair 41 in a + b
-        """
-      83
-      2,
-    checkSource dir (listSource 100000) 100000 2,
-    checkSourceWith ["MDK_GC_STRESS=1"] dir (listSource 200) 200 2,
-    checkSourceWith
-      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
-      dir
-      (listSource 200)
-      200
-      2,
-    checkSource
-      dir
-      """
-        base : Int -> List Int
-        base x = [x]
-        build : Int -> Int -> Int -> List Int
-        build n x y = if n == 0 then base 9 else x :: build (n - 1) y x
-        score : List Int -> Int
-        score xs = match xs
-          [a, b, c, d] => a * 1000 + b * 100 + c * 10 + d
-          _ => 0
-        main = score (build 3 1 2)
-        """
-      1219
-      3,
-    checkSource
-      dir
-      """
-        build : Int -> List Int
-        build n = let build = x => [99] in n :: (match build 0
-          _ :: _ => build (n - 1)
-          [] => [])
-        main = match build 3
-          [a, b] => a * 100 + b
-          _ => 0
-        """
-      399
-      3,
-    checkSource
-      dir
-      """
-        build : Int -> List Int -> List Int
-        build n acc = if n == 0 then acc else build (n - 1) (n :: acc)
-        rev : List Int -> List Int -> List Int
-        rev xs acc = match xs
-          [] => acc
-          x :: rest => rev rest (x :: acc)
-        first : List Int -> Int
-        first xs = match xs
-          x :: _ => x
-          [] => 0
-        main = first (rev (build 1000000 []) [])
-        """
-      1000000
-      2,
-    checkSource
-      dir
-      """
-        main : Int
-        main = arrayGetUnsafe 0 [|40, 2|] + arrayLength [|7, 8|]
-        """
-      42
-      1,
-    checkSource dir """
-      main = match "éx"
-        "éx" => 42
+    83
+    2,
+  checkSource dir (listSource 100000) 100000 2,
+  checkSourceWith ["MDK_GC_STRESS=1"] dir (listSource 200) 200 2,
+  checkSourceWith
+    ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+    dir
+    (listSource 200)
+    200
+    2,
+  checkSource
+    dir
+    """
+      base : Int -> List Int
+      base x = [x]
+      build : Int -> Int -> Int -> List Int
+      build n x y = if n == 0 then base 9 else x :: build (n - 1) y x
+      score : List Int -> Int
+      score xs = match xs
+        [a, b, c, d] => a * 1000 + b * 100 + c * 10 + d
         _ => 0
-      """ 42 1,
-    checkSource
-      dir
+      main = score (build 3 1 2)
       """
-        main : Int
-        main =
-          let a = [|1, 2|]
-          let _ = arraySetUnsafe 1 42 a
-          arrayGetUnsafe 1 a
-        """
-      42
-      1,
-    checkSource
-      dir
+    1219
+    3,
+  checkSource
+    dir
+    """
+      build : Int -> List Int
+      build n = let build = x => [99] in n :: (match build 0
+        _ :: _ => build (n - 1)
+        [] => [])
+      main = match build 3
+        [a, b] => a * 100 + b
+        _ => 0
       """
-        main : Int
-        main = stringLength "é🐟" * 10 + stringByteLength "é🐟"
-        """
-      26
-      1,
-    checkSource
-      dir
+    399
+    3,
+  checkSource
+    dir
+    """
+      build : Int -> List Int -> List Int
+      build n acc = if n == 0 then acc else build (n - 1) (n :: acc)
+      rev : List Int -> List Int -> List Int
+      rev xs acc = match xs
+        [] => acc
+        x :: rest => rev rest (x :: acc)
+      first : List Int -> Int
+      first xs = match xs
+        x :: _ => x
+        [] => 0
+      main = first (rev (build 1000000 []) [])
       """
-        main = match ("hé" ++ "llo")
-          "héllo" => 42
-          _ => 0
-        """
-      42
-      1,
-  ]
-
-test "VM built-in heap values survive calls and GC at O0" =
-  withScratchDir (heapSuite "-O0")
-
-test "VM built-in heap values survive calls and GC at O2" =
-  withScratchDir (heapSuite "-O2")
-
-integerSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-integerSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkSource dir """
+    1000000
+    2,
+  checkSource
+    dir
+    """
       main : Int
-      main = u8ToInt (u8Truncate (-1))
-      """ 255 1,
-    checkSource dir """
+      main = arrayGetUnsafe 0 [|40, 2|] + arrayLength [|7, 8|]
+      """
+    42
+    1,
+  checkSource dir """
+    main = match "éx"
+      "éx" => 42
+      _ => 0
+    """ 42 1,
+  checkSource
+    dir
+    """
       main : Int
-      main = u16ToInt (u16Truncate 65578)
-      """ 42 1,
-    checkSource
-      dir
+      main =
+        let a = [|1, 2|]
+        let _ = arraySetUnsafe 1 42 a
+        arrayGetUnsafe 1 a
       """
-        main : Int
-        main = u32ToInt (u32Truncate (-1))
-        """
-      4294967295
-      1,
-    checkSource
-      dir
+    42
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = stringLength "é🐟" * 10 + stringByteLength "é🐟"
       """
-        main : Int
-        main = i32ToInt (i32Truncate 2147483648)
-        """
-      (-2147483648)
-      1,
-    checkSource
-      dir
+    26
+    1,
+  checkSource
+    dir
+    """
+      main = match ("hé" ++ "llo")
+        "héllo" => 42
+        _ => 0
       """
-        main : Int
-        main = u64TruncateToInt (u64Truncate (-42))
-        """
-      (-42)
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64BitAnd (u64Truncate (-1)) (u64Truncate 42))
-        """
-      42
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64BitOr (u64Truncate 32) (u64Truncate 10))
-        """
-      42
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64BitXor (u64Truncate 63) (u64Truncate 21))
-        """
-      42
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) 63)
-        """
-      1
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64ShiftLeft (u64Truncate 1) 63)
-        """
-      0
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64ShiftLeft (u64Truncate 7) 64)
-        """
-      0
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) (-1))
-        """
-      0
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64MulHigh (u64Truncate (-1)) (u64Truncate (-1)))
-        """
-      (-2)
-      1,
-    checkSource
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (i64ToBits (i64FromBits (u64Truncate (-42))))
-        """
-      (-42)
-      1,
-    checkSourceWith
-      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
-      dir
-      """
-        main : Int
-        main = u64TruncateToInt (u64BitOr (u64ShiftLeft (u64Truncate 5) 3) (u64Truncate 2))
-        """
-      42
-      1,
-  ]
+    42
+    1,
+]
 
-test "VM integer conversions and bit kernels at O0" =
-  withScratchDir (integerSuite "-O0")
+integerSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+integerSuite dir = expectAll [
+  checkSource dir """
+    main : Int
+    main = u8ToInt (u8Truncate (-1))
+    """ 255 1,
+  checkSource dir """
+    main : Int
+    main = u16ToInt (u16Truncate 65578)
+    """ 42 1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u32ToInt (u32Truncate (-1))
+      """
+    4294967295
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = i32ToInt (i32Truncate 2147483648)
+      """
+    (-2147483648)
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64Truncate (-42))
+      """
+    (-42)
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64BitAnd (u64Truncate (-1)) (u64Truncate 42))
+      """
+    42
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64BitOr (u64Truncate 32) (u64Truncate 10))
+      """
+    42
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64BitXor (u64Truncate 63) (u64Truncate 21))
+      """
+    42
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) 63)
+      """
+    1
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64ShiftLeft (u64Truncate 1) 63)
+      """
+    0
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64ShiftLeft (u64Truncate 7) 64)
+      """
+    0
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64ShiftRight (u64Truncate (-1)) (-1))
+      """
+    0
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64MulHigh (u64Truncate (-1)) (u64Truncate (-1)))
+      """
+    (-2)
+    1,
+  checkSource
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (i64ToBits (i64FromBits (u64Truncate (-42))))
+      """
+    (-42)
+    1,
+  checkSourceWith
+    ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+    dir
+    """
+      main : Int
+      main = u64TruncateToInt (u64BitOr (u64ShiftLeft (u64Truncate 5) 3) (u64Truncate 2))
+      """
+    42
+    1,
+]
 
-test "VM integer conversions and bit kernels at O2" =
-  withScratchDir (integerSuite "-O2")
-
-closureSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-closureSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkSource
-      dir
+closureSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+closureSuite dir = expectAll [
+  checkSource
+    dir
+    """
+      count : Int -> Int
+      count n = if n == 0 then 0 else 1 + count (n - 1)
+      first : List Int -> Int
+      first xs = match xs
+        x :: _ => x
+        [] => 0
+      make : List Int -> (Int -> Int)
+      @noinline
+      make xs = n => count n + first xs
+      apply : (Int -> Int) -> Int -> Int
+      apply f x = f x
+      main = apply (make [42]) 100000
       """
-        count : Int -> Int
-        count n = if n == 0 then 0 else 1 + count (n - 1)
-        first : List Int -> Int
-        first xs = match xs
-          x :: _ => x
-          [] => 0
-        make : List Int -> (Int -> Int)
-        @noinline
-        make xs = n => count n + first xs
-        apply : (Int -> Int) -> Int -> Int
-        apply f x = f x
-        main = apply (make [42]) 100000
-        """
-      100042
-      100003,
-    checkSourceWith
-      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
-      dir
+    100042
+    100003,
+  checkSourceWith
+    ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+    dir
+    """
+      count : Int -> Int
+      count n = if n == 0 then 0 else 1 + count (n - 1)
+      first : List Int -> Int
+      first xs = match xs
+        x :: _ => x
+        [] => 0
+      make : List Int -> (Int -> Int)
+      @noinline
+      make xs = n => count n + first xs
+      apply : (Int -> Int) -> Int -> Int
+      apply f x = f x
+      main = apply (make [42]) 200
       """
-        count : Int -> Int
-        count n = if n == 0 then 0 else 1 + count (n - 1)
-        first : List Int -> Int
-        first xs = match xs
-          x :: _ => x
-          [] => 0
-        make : List Int -> (Int -> Int)
-        @noinline
-        make xs = n => count n + first xs
-        apply : (Int -> Int) -> Int -> Int
-        apply f x = f x
-        main = apply (make [42]) 200
-        """
-      242
-      203,
-    checkSource
-      dir
+    242
+    203,
+  checkSource
+    dir
+    """
+      make : Int -> (Int -> (Int -> Int))
+      @noinline
+      make x = y => z => x + y + z
+      apply2 : (Int -> (Int -> Int)) -> Int -> Int -> Int
+      apply2 f y z = let g = f y in g z
+      main = apply2 (make 10) 20 12
       """
-        make : Int -> (Int -> (Int -> Int))
-        @noinline
-        make x = y => z => x + y + z
-        apply2 : (Int -> (Int -> Int)) -> Int -> Int -> Int
-        apply2 f y z = let g = f y in g z
-        main = apply2 (make 10) 20 12
-        """
-      42
-      3,
-    checkSource
-      dir
+    42
+    3,
+  checkSource
+    dir
+    """
+      make : Int -> (Int -> Int)
+      @noinline
+      make x = y => x + y
+      apply : (Int -> Int) -> Int -> Int
+      apply f x = f x
+      main = apply (make 40) 2
       """
-        make : Int -> (Int -> Int)
-        @noinline
-        make x = y => x + y
-        apply : (Int -> Int) -> Int -> Int
-        apply f x = f x
-        main = apply (make 40) 2
-        """
-      42
-      2,
-    checkSource
-      dir
+    42
+    2,
+  checkSource
+    dir
+    """
+      make : Int -> Int -> (Int -> Int)
+      @noinline
+      make x y = z => x * 100 + y * 10 + z
+      apply : (Int -> Int) -> Int -> Int
+      apply f x = f x
+      main = apply (make 1 2) 3
       """
-        make : Int -> Int -> (Int -> Int)
-        @noinline
-        make x y = z => x * 100 + y * 10 + z
-        apply : (Int -> Int) -> Int -> Int
-        apply f x = f x
-        main = apply (make 1 2) 3
-        """
-      123
-      2,
-    checkSource
-      dir
+    123
+    2,
+  checkSource
+    dir
+    """
+      loop : (Int -> Int -> Int) -> Int -> Int -> Int
+      loop f n acc = if n == 0 then acc else f (n - 1) (acc + 1)
+      go : Int -> Int -> Int
+      go n acc = loop go n acc
+      main = go 1000000 0
       """
-        loop : (Int -> Int -> Int) -> Int -> Int -> Int
-        loop f n acc = if n == 0 then acc else f (n - 1) (acc + 1)
-        go : Int -> Int -> Int
-        go n acc = loop go n acc
-        main = go 1000000 0
-        """
-      1000000
-      2,
-    checkSourceWith
-      ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
-      dir
+    1000000
+    2,
+  checkSourceWith
+    ["MDK_GC_STRESS=1", "GC_ALL_INTERIOR_POINTERS=1"]
+    dir
+    """
+      make : Int -> (Int -> Int)
+      @noinline
+      make x = y => x + y
+      apply : (Int -> Int) -> Int -> Int
+      apply f x = f x
+      main = apply (make 40) 2
       """
-        make : Int -> (Int -> Int)
-        @noinline
-        make x = y => x + y
-        apply : (Int -> Int) -> Int -> Int
-        apply f x = f x
-        main = apply (make 40) 2
-        """
-      42
-      2,
-  ]
-
-test "VM capturing closures and dynamic tail calls at O0" =
-  withScratchDir (closureSuite "-O0")
-
-test "VM capturing closures and dynamic tail calls at O2" =
-  withScratchDir (closureSuite "-O2")
+    42
+    2,
+]
 
 checkGcBoundedSource : String ->
   String ->
@@ -967,926 +936,846 @@ checkBoundedSourceWith environment dir source expected bound =
     Ok (code, out, err) => fail "VM execution failed (\{code}): \{out}\{err}"
     Err e => fail e
 
-referenceSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-referenceSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkGcBoundedSource
-      dir
+referenceSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+referenceSuite dir = expectAll [
+  checkGcBoundedSource
+    dir
+    """
+      main : Int
+      main =
+        let r = Ref 41
+        let _ = setRef r 42
+        !r
       """
-        main : Int
-        main =
-          let r = Ref 41
-          let _ = setRef r 42
-          !r
-        """
-      42
-      4,
-    checkGcBoundedSource
-      dir
-      "main = let rec f = x => if x then f False else (42 : Int) in f True\n"
-      42
-      4,
-    checkGcBoundedSource
-      dir
+    42
+    4,
+  checkGcBoundedSource
+    dir
+    "main = let rec f = x => if x then f False else (42 : Int) in f True\n"
+    42
+    4,
+  checkGcBoundedSource
+    dir
+    """
+      drive : Int -> Int
+      drive n = beginWork n where
+        beginWork x = if even x then (42 : Int) else 0
+        even x = if x == n - n then True else odd (x - 1)
+        odd x = if x == n - n then False else even (x - 1)
+      main = drive 1000000
       """
-        drive : Int -> Int
-        drive n = beginWork n where
-          beginWork x = if even x then (42 : Int) else 0
-          even x = if x == n - n then True else odd (x - 1)
-          odd x = if x == n - n then False else even (x - 1)
-        main = drive 1000000
-        """
-      42
-      4,
-    checkGcBoundedSource
-      dir
+    42
+    4,
+  checkGcBoundedSource
+    dir
+    """
+      main : Int
+      main =
+        let r = Ref ([40] : List Int)
+        let read = (x : Int) => match !r
+          y :: _ => x + y
+          [] => x
+        let _ = setRef r [41]
+        read 1
       """
-        main : Int
-        main =
-          let r = Ref ([40] : List Int)
-          let read = (x : Int) => match !r
-            y :: _ => x + y
-            [] => x
-          let _ = setRef r [41]
-          read 1
-        """
-      42
-      4,
-  ]
+    42
+    4,
+]
 
-test "VM reference cells and recursive local closures at O0" =
-  withScratchDir (referenceSuite "-O0")
+applySuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+applySuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      add : Int -> Int -> Int
+      add x y = x + y
+      main = let f = add 40 in f 2
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      add : Int -> Int -> Int
+      add x y = x + y
+      part : (Int -> Int -> Int) -> Int -> (Int -> Int)
+      part f x = f x
+      main = let f = part add 40 in f 2
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      combine : Int -> Int -> Int -> Int
+      combine a b c = a * 100 + b * 10 + c
+      main = let f = combine 1 in let g = f 2 in g 3
+      """
+    123
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      make : Int -> (Int -> Int)
+      @noinline
+      make x = y => x + y
+      main = make 40 2
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      make : Int -> (Int -> Int)
+      @noinline
+      make x = y => x + y
+      main = 1 + make 40 1
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      add : Int -> Int -> Int
+      add x y = x + y
+      make : Int -> (Int -> Int)
+      @noinline
+      make x = add x
+      main = make 40 2
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      make3 : Int -> (Int -> (Int -> Int))
+      @noinline
+      make3 x = y => z => x * 100 + y * 10 + z
+      main = make3 1 2 3
+      """
+    123
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      make : Int -> (Int -> Int)
+      @noinline
+      make x = y => x + y
+      outer : Int -> (Int -> Int)
+      @noinline
+      outer x = let a = make x 1 in y => a + y
+      main = outer 40 1
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      step : Int -> (Int -> Int) -> Int -> Int
+      step amount f n = if n == 0 then 42 else f (n - amount)
+      go : Int -> Int
+      go n = let f = step 1 go in f n
+      main = go 1000000
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      wide : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int
+      wide a b c d e f g h i j k l m n o p q r s t = a * 100 + t
+      main = let f = wide 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 in f 18 19 20
+      """
+    120
+    8,
+  checkGcBoundedSource
+    dir
+    """
+      select : List Int -> String -> Int -> Int
+      select xs text delta = match xs
+        x :: _ => x + delta + stringLength text
+        [] => 0
+      main = let f = select [40] in let g = f "é" in g 1
+      """
+    42
+    8,
+  checkGcBoundedSource
+    dir
+    """
+      step : Int -> (Int -> Int) -> Int -> Int
+      step amount f n = if n == 0 then 42 else f (n - amount)
+      go : Int -> Int
+      go n = let f = step 1 go in f n
+      main = go 200
+      """
+    42
+    4,
+]
 
-test "VM reference cells and recursive local closures at O2" =
-  withScratchDir (referenceSuite "-O2")
+numericSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+numericSuite dir = expectAll [
+  checkBoundedSourceWith [] dir "main = u8ToInt b'\\xff'\n" 255 4,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = u64TruncateToInt (0xffffffffffffffff : U64)\n"
+    (-1)
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      add64 : U64 -> U64 -> U64
+      add64 x y = x + y
+      main = u64TruncateToInt (add64 0xffffffffffffffff (u64Truncate 2))
+      """
+    1
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      less : U64 -> U64 -> Bool
+      less x y = x < y
+      main = if less (u64Truncate 1) 0xffffffffffffffff then 42 else 0
+      """
+    42
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      calc : Float -> Float -> Float
+      calc x y = (x + y) * 2.0 - 0.5
+      main = floatToInt (calc 10.5 10.75)
+      """
+    42
+    4,
+  checkBoundedSourceWith [] dir "main = floatToInt (5.5 % 2.0)\n" 1 4,
+  checkBoundedSourceWith [] dir "main = floatToInt (0.0 / 0.0)\n" 0 4,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = floatToInt (1.0 / 0.0)\n"
+    4611686018427387903
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = floatToInt (-1.0 / 0.0)\n"
+    -4611686018427387904
+    4,
+  checkBoundedSourceWith [] dir "main = floatToInt (intToFloat 42)\n" 42 4,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = floatToInt (pi * 100.0) + floatToInt (e * 100.0)\n"
+    585
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = charCode charMinBound + charCode charMaxBound\n"
+    1114111
+    4,
+  checkGcBoundedSource
+    dir
+    """
+      calc : Float -> Float -> Float
+      calc x y = (x + y) * 2.0 - 0.5
+      main = floatToInt (calc 10.5 10.75)
+      """
+    42
+    4,
+  checkTrap
+    dir
+    """
+      divide : U64 -> U64 -> U64
+      divide x y = x / y
+      main = u64TruncateToInt (divide (u64Truncate 1) (u64Truncate 0))
+      """
+    "E-DIV-ZERO]: division by zero",
+  checkTrap
+    dir
+    """
+      remainder : U64 -> U64 -> U64
+      remainder x y = x % y
+      main = u64TruncateToInt (remainder (u64Truncate 1) (u64Truncate 0))
+      """
+    "E-MOD-ZERO]: modulo by zero",
+]
 
-applySuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-applySuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
+dictionarySuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+dictionarySuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      interface Identity a where
+        identity : a -> a
+      impl Identity Bool where
+        identity x = if x then False else True
+      main = if identity True then 0 else 42
       """
-        add : Int -> Int -> Int
-        add x y = x + y
-        main = let f = add 40 in f 2
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      interface Flip a where
+        flip : a -> a
+        twice : a -> a
+        twice x = flip (flip x)
+      impl Flip Bool where
+        flip True = False
+        flip False = True
+      main = if twice True then 42 else 0
       """
-        add : Int -> Int -> Int
-        add x y = x + y
-        part : (Int -> Int -> Int) -> Int -> (Int -> Int)
-        part f x = f x
-        main = let f = part add 40 in f 2
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
+    42
+    12,
+  checkGcBoundedSource
+    dir
+    """
+      interface Flip a where
+        flip : a -> a
+      impl Flip Bool where
+        flip x = if x then False else True
+      apply : Flip a => a -> a
+      apply x = flip x
+      make : Flip a => a -> (a -> a)
+      make ignored = x => apply x
+      main = if make False True then 0 else 42
       """
-        combine : Int -> Int -> Int -> Int
-        combine a b c = a * 100 + b * 10 + c
-        main = let f = combine 1 in let g = f 2 in g 3
-        """
-      123
-      8,
-    checkBoundedSourceWith
-      []
-      dir
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      interface Base a where
+        base : a -> a
+      impl Base Bool where
+        base x = if x then False else True
+      interface Derived a requires Base a where
+        derived : a -> a
+        derived x = base x
+      impl Derived Bool where
+      use : Derived a => a -> a
+      use x = base x
+      main = if use True then 0 else 42
       """
-        make : Int -> (Int -> Int)
-        @noinline
-        make x = y => x + y
-        main = make 40 2
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      interface Flip a where
+        flip : a -> a
+      impl Flip Bool where
+        flip = x => if x then False else True
+      argument : Bool -> Bool
+      @noinline
+      argument x = if x then False else True
+      main = if flip (argument True) then 42 else 0
       """
-        make : Int -> (Int -> Int)
-        @noinline
-        make x = y => x + y
-        main = 1 + make 40 1
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        add : Int -> Int -> Int
-        add x y = x + y
-        make : Int -> (Int -> Int)
-        @noinline
-        make x = add x
-        main = make 40 2
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        make3 : Int -> (Int -> (Int -> Int))
-        @noinline
-        make3 x = y => z => x * 100 + y * 10 + z
-        main = make3 1 2 3
-        """
-      123
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        make : Int -> (Int -> Int)
-        @noinline
-        make x = y => x + y
-        outer : Int -> (Int -> Int)
-        @noinline
-        outer x = let a = make x 1 in y => a + y
-        main = outer 40 1
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        step : Int -> (Int -> Int) -> Int -> Int
-        step amount f n = if n == 0 then 42 else f (n - amount)
-        go : Int -> Int
-        go n = let f = step 1 go in f n
-        main = go 1000000
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        wide : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int
-        wide a b c d e f g h i j k l m n o p q r s t = a * 100 + t
-        main = let f = wide 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 in f 18 19 20
-        """
-      120
-      8,
-    checkGcBoundedSource
-      dir
-      """
-        select : List Int -> String -> Int -> Int
-        select xs text delta = match xs
-          x :: _ => x + delta + stringLength text
-          [] => 0
-        main = let f = select [40] in let g = f "é" in g 1
-        """
-      42
-      8,
-    checkGcBoundedSource
-      dir
-      """
-        step : Int -> (Int -> Int) -> Int -> Int
-        step amount f n = if n == 0 then 42 else f (n - amount)
-        go : Int -> Int
-        go n = let f = step 1 go in f n
-        main = go 200
-        """
-      42
-      4,
-  ]
+    42
+    12,
+]
 
-test "VM partial and overapplication at O0" = withScratchDir (applySuite "-O0")
-
-test "VM partial and overapplication at O2" = withScratchDir (applySuite "-O2")
-
-numericSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-numericSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith [] dir "main = u8ToInt b'\\xff'\n" 255 4,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = u64TruncateToInt (0xffffffffffffffff : U64)\n"
-      (-1)
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        add64 : U64 -> U64 -> U64
-        add64 x y = x + y
-        main = u64TruncateToInt (add64 0xffffffffffffffff (u64Truncate 2))
-        """
-      1
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        less : U64 -> U64 -> Bool
-        less x y = x < y
-        main = if less (u64Truncate 1) 0xffffffffffffffff then 42 else 0
-        """
-      42
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        calc : Float -> Float -> Float
-        calc x y = (x + y) * 2.0 - 0.5
-        main = floatToInt (calc 10.5 10.75)
-        """
-      42
-      4,
-    checkBoundedSourceWith [] dir "main = floatToInt (5.5 % 2.0)\n" 1 4,
-    checkBoundedSourceWith [] dir "main = floatToInt (0.0 / 0.0)\n" 0 4,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = floatToInt (1.0 / 0.0)\n"
-      4611686018427387903
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = floatToInt (-1.0 / 0.0)\n"
-      -4611686018427387904
-      4,
-    checkBoundedSourceWith [] dir "main = floatToInt (intToFloat 42)\n" 42 4,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = floatToInt (pi * 100.0) + floatToInt (e * 100.0)\n"
-      585
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = charCode charMinBound + charCode charMaxBound\n"
-      1114111
-      4,
-    checkGcBoundedSource
-      dir
-      """
-        calc : Float -> Float -> Float
-        calc x y = (x + y) * 2.0 - 0.5
-        main = floatToInt (calc 10.5 10.75)
-        """
-      42
-      4,
-    checkTrap
-      dir
-      """
-        divide : U64 -> U64 -> U64
-        divide x y = x / y
-        main = u64TruncateToInt (divide (u64Truncate 1) (u64Truncate 0))
-        """
-      "E-DIV-ZERO]: division by zero",
-    checkTrap
-      dir
-      """
-        remainder : U64 -> U64 -> U64
-        remainder x y = x % y
-        main = u64TruncateToInt (remainder (u64Truncate 1) (u64Truncate 0))
-        """
-      "E-MOD-ZERO]: modulo by zero",
-  ]
-
-test "VM numeric representations and Float boundaries at O0" =
-  withScratchDir (numericSuite "-O0")
-
-test "VM numeric representations and Float boundaries at O2" =
-  withScratchDir (numericSuite "-O2")
-
-dictionarySuite : String ->
-  String ->
-  <Exec, IO, FileRead, FileWrite> Expectation
-dictionarySuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        interface Identity a where
-          identity : a -> a
-        impl Identity Bool where
-          identity x = if x then False else True
-        main = if identity True then 0 else 42
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        interface Flip a where
-          flip : a -> a
-          twice : a -> a
-          twice x = flip (flip x)
-        impl Flip Bool where
-          flip True = False
-          flip False = True
-        main = if twice True then 42 else 0
-        """
-      42
-      12,
-    checkGcBoundedSource
-      dir
-      """
-        interface Flip a where
-          flip : a -> a
-        impl Flip Bool where
-          flip x = if x then False else True
-        apply : Flip a => a -> a
-        apply x = flip x
-        make : Flip a => a -> (a -> a)
-        make ignored = x => apply x
-        main = if make False True then 0 else 42
-        """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        interface Base a where
-          base : a -> a
-        impl Base Bool where
-          base x = if x then False else True
-        interface Derived a requires Base a where
-          derived : a -> a
-          derived x = base x
-        impl Derived Bool where
-        use : Derived a => a -> a
-        use x = base x
-        main = if use True then 0 else 42
-        """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        interface Flip a where
-          flip : a -> a
-        impl Flip Bool where
-          flip = x => if x then False else True
-        argument : Bool -> Bool
-        @noinline
-        argument x = if x then False else True
-        main = if flip (argument True) then 42 else 0
-        """
-      42
-      12,
-  ]
-
-test "VM dictionary methods and captured witnesses at O0" =
-  withScratchDir (dictionarySuite "-O0")
-
-test "VM dictionary methods and captured witnesses at O2" =
-  withScratchDir (dictionarySuite "-O2")
-
-fileBoundSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-fileBoundSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
-      """
+fileBoundSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+fileBoundSuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    """
       bounded : Int -> <FileRead "cfg/*"> Int
       bounded x = x + 1
       main = bounded 40 + 1
       """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
       bounded : Int -> <FileWrite "out/*"> Int
       bounded x = x + 1
       main = bounded 41
       """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
       loop : Int -> <FileRead "cfg/*"> Int
       loop n = if n == 0 then 42 else loop (n - 1)
       main = loop 100000
       """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
       inner : Int -> <FileRead "cfg/a/*"> Int
       inner x = x + 1
       outer : Int -> <FileRead "cfg/*"> Int
       outer x = inner x + 1
       main = outer 40
       """
-      42
-      16,
-  ]
+    42
+    16,
+]
 
-test "VM file bound continuations at O0" = withScratchDir (fileBoundSuite "-O0")
+arrayCallbackSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+arrayCallbackSuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    "main = arrayGetUnsafe 41 (arrayMakeWith 42 (i => i + 1))\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      add : Int -> Int -> Int
+      add x y = x + y
+      main = arrayGetUnsafe 39 (arrayMakeWith 40 (add 3))
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = arrayGetUnsafe 3 (arrayGetUnsafe 2 (arrayMakeWith 3 (i => arrayMakeWith 4 (j => i * 10 + j))))\n"
+    23
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = let seen = Ref 42 in let a = arrayMakeWith 0 (i => setRef seen i) in !seen + arrayLength a\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = let seen = Ref 0 in let a = arrayMakeWith 4 (i => let before = !seen in let _ = setRef seen (before * 10 + i) in i) in !seen + arrayLength a\n"
+    127
+    8,
+  checkGcBoundedSource
+    dir
+    """
+      main = let captured = (20, 22) in let a = arrayMakeWith 100 (i => (captured, i)) in match arrayGetUnsafe 99 a
+        ((x, y), _) => x + y
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      nest : Int -> Int
+      nest n = if n == 0 then 42 else arrayGetUnsafe 0 (arrayMakeWith 1 (i => nest (n - 1)))
+      main = nest 100000
+      """
+    42
+    400010,
+  checkTrap
+    dir
+    "main = arrayLength (arrayMakeWith (-1) (i => i))\n"
+    "E-PANIC]: arrayMake: invalid array length",
+]
 
-test "VM file bound continuations at O2" = withScratchDir (fileBoundSuite "-O2")
+globalSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+globalSuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      answer : Int
+      answer = 42
+      main = answer
+      """
+    42
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      a : Int
+      a = z + 2
+      z : Int
+      z = 40
+      main = a
+      """
+    42
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      base : Int
+      base = 40
+      read : Int -> Int
+      read x = base + x
+      answer : Int
+      answer = read 2
+      main = answer
+      """
+    42
+    4,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      make : Int -> Int -> Int
+      make x y = x + y
+      cached : Int -> Int
+      cached = make 40
+      main = cached 2
+      """
+    42
+    8,
+  checkGcBoundedSource
+    dir
+    """
+      values : Array Int
+      values = [|20, 22|]
+      main = arrayGetUnsafe 0 values + arrayGetUnsafe 1 values
+      """
+    42
+    4,
+  checkGcBoundedSource
+    dir
+    """
+      interface Identity a where
+        identity : a -> a
+      impl Identity Bool where
+        identity x = if x then False else True
+      getter : Bool -> Bool
+      getter = identity
+      main = if getter False then 42 else 0
+      """
+    42
+    12,
+  checkTrap
+    dir
+    """
+      bad : Int
+      bad = 1 / 0
+      main = 42
+      """
+    "E-DIV-ZERO]: division by zero",
+]
 
-arrayCallbackSuite : String ->
-  String ->
-  <Exec, IO, FileRead, FileWrite> Expectation
-arrayCallbackSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
-      "main = arrayGetUnsafe 41 (arrayMakeWith 42 (i => i + 1))\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
+constructorSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+constructorSuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      decode : Option Int -> Int
+      decode value = match value
+        Some x => x
+        None => 0
+      main = decode (Some 42)
       """
-        add : Int -> Int -> Int
-        add x y = x + y
-        main = arrayGetUnsafe 39 (arrayMakeWith 40 (add 3))
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = arrayGetUnsafe 3 (arrayGetUnsafe 2 (arrayMakeWith 3 (i => arrayMakeWith 4 (j => i * 10 + j))))\n"
-      23
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = let seen = Ref 42 in let a = arrayMakeWith 0 (i => setRef seen i) in !seen + arrayLength a\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = let seen = Ref 0 in let a = arrayMakeWith 4 (i => let before = !seen in let _ = setRef seen (before * 10 + i) in i) in !seen + arrayLength a\n"
-      127
-      8,
-    checkGcBoundedSource
-      dir
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      decode : Option Int -> Int
+      decode value = match value
+        Some x => x
+        None => 42
+      main = decode None
       """
-        main = let captured = (20, 22) in let a = arrayMakeWith 100 (i => (captured, i)) in match arrayGetUnsafe 99 a
-          ((x, y), _) => x + y
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      decode : Result Int Int -> Int
+      decode value = match value
+        Ok x => x
+        Err x => x
+      main = decode (Err 42)
       """
-        nest : Int -> Int
-        nest n = if n == 0 then 42 else arrayGetUnsafe 0 (arrayMakeWith 1 (i => nest (n - 1)))
-        main = nest 100000
-        """
-      42
-      400010,
-    checkTrap
-      dir
-      "main = arrayLength (arrayMakeWith (-1) (i => i))\n"
-      "E-PANIC]: arrayMake: invalid array length",
-  ]
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      decode : Result Int Int -> Int
+      decode value = match value
+        Ok x => x
+        Err x => 0
+      main = decode (Ok 42)
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      score : Ordering -> Int
+      score value = match value
+        Lt => 1
+        Eq => 42
+        Gt => 3
+      main = score Eq
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      apply : (Int -> Option Int) -> Int
+      apply f = match f 42
+        Some x => x
+        None => 0
+      main = apply Some
+      """
+    42
+    12,
+  checkGcBoundedSource
+    dir
+    """
+      main = let held = Some (20, 22) in let xs = arrayMakeWith 100 (i => Some (held, i)) in match arrayGetUnsafe 99 xs
+        Some (Some (x, y), _) => x + y
+        _ => 0
+      """
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      main = match Some [20, 22]
+        Some (x :: y :: _) => x + y
+        _ => 0
+      """
+    42
+    8,
+]
 
-test "VM array callbacks use continuation frames at O0" =
-  withScratchDir (arrayCallbackSuite "-O0")
+userConstructorSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+userConstructorSuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Choice = First Int | Second Int | Empty
+      score v = match v
+        First x => x
+        Second x => x + 2
+        Empty => 0
+      main = score (Second 40)
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Choice = First Int | Second Int | Empty
+      score v = match v
+        First x => x
+        Second x => x + 2
+        Empty => 42
+      main = score Empty
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Box = Box Int
+      apply : (Int -> Box) -> Int
+      apply f = match f 42
+        Box x => x
+      main = apply Box
+      """
+    42
+    12,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Pair = Pair { left : Int, right : Int }
+      main = let old = Pair { left = 20, right = 1 } in let fresh = { old | right = 22 } in old.right + fresh.left + fresh.right - 1
+      """
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }
+      bump e = Click { e | ex = 20 }
+      main = match bump (Click { ex = 0, ey = 22 })
+        Click { ex = x, ey = y } => x + y
+        Scroll { dx = x, dy = y } => x + y
+      """
+    42
+    8,
+  checkGcBoundedSource
+    dir
+    """
+      data Tree = Leaf Int | Node Tree Tree
+      score tree = match tree
+        Leaf x => x
+        Node a b => score a + score b
+      main = let held = Node (Leaf 20) (Leaf 22) in let xs = arrayMakeWith 100 (i => Node held (Leaf i)) in match arrayGetUnsafe 99 xs
+        Node tree _ => score tree
+        _ => 0
+      """
+    42
+    16,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Mine = Some Int | None
+      main = match Some 42
+        Some x => x
+        None => 0
+      """
+    42
+    8,
+  match (runSource
+    dir
+    """
+      data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }
+      bump e = Click { e | ex = 20 }
+      main = match bump (Scroll { dx = 0, dy = 22 })
+        Click { ex = x, ey = y } => x + y
+        Scroll { dx = x, dy = y } => x + y
+      """)
+    Ok (status, _, err) => expectAll [
+      expectEqual 1 status,
+      expectTrue
+        (contains
+          "runtime error [E-VARIANT-UPDATE]: variant update expects a value built by constructor Click"
+          err),
+    ]
+    Err e => fail e,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      data Chain = Nil | Cons Int Chain
+      score value = match value
+        Nil => 0
+        Cons x xs => x + score xs
+      main = score (Cons 20 (Cons 22 Nil))
+      """
+    42
+    12,
+]
 
-test "VM array callbacks use continuation frames at O2" =
-  withScratchDir (arrayCallbackSuite "-O2")
-
-globalSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-globalSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
+externSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+externSuite dir = expectAll [
+  checkBoundedSourceWith
+    []
+    dir
+    "main = let text = intToString (-42) in if stringStartsWith \"-42\" text && stringLength text == 3 then 42 else 0\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = let text = stringJoin \"|\" [\"a\", \"β\", \"c\"] in if stringStartsWith \"a|\" text && stringEndsWith \"|c\" text && (if stringStartsWith \"x\" text then False else True) then 40 + stringCountOccurrences \"|\" text else 0\n"
+    42
+    8,
+  checkGcBoundedSource
+    dir
+    "main = let text = stringReverse (stringConcat [\"世界\", \"hello\"]) in if stringStartsWith \"olleh界世\" text && stringLength text == 7 then 42 else 0\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = if stringStartsWith \"-1.25\" (floatToFixed 2 (-1.25)) then floatToInt (sqrt 1764.0) else 0\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = floatToInt (pow 2.0 5.0) + floatToInt (hypot 6.0 8.0)\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = floatToInt (bytesToFloat64 (floatToBytes64 42.0) 0)\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = floatToInt (intBitsToFloat 0) + floatToInt (floatRem 85.0 43.0)\n"
+    42
+    8,
+  checkBoundedSourceWith [] dir "main = floatToInt (sqrt (-1.0))\n" 0 8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = if floatToInt (pow 2.0 100.0) == intMaxBound then 42 else 0\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      apply : (Float -> String) -> Int
+      apply f = let text = f 42.0 in if stringStartsWith "42.00" text && stringLength text == 5 then 42 else 0
+      main = apply (floatToFixed 2)
       """
-        answer : Int
-        answer = 42
-        main = answer
-        """
-      42
-      4,
-    checkBoundedSourceWith
-      []
-      dir
+    42
+    12,
+  checkGcBoundedSource
+    dir
+    "main = let original = arrayFromList [20, 22] in let copy = arrayCopy original in let _ = arrayFill 1 original in arrayGetUnsafe 0 copy + arrayGetUnsafe 1 copy\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    "main = let source = arrayFromList [20, 22] in let dest = arrayMake 4 0 in let _ = arrayBlit source 0 dest 1 2 in arrayGetUnsafe 1 dest + arrayGetUnsafe 2 dest\n"
+    42
+    8,
+  checkBoundedSourceWith
+    []
+    dir
+    """
+      intToString : Int -> Int
+      intToString x = x + 1
+      main = intToString 41
       """
-        a : Int
-        a = z + 2
-        z : Int
-        z = 40
-        main = a
-        """
-      42
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        base : Int
-        base = 40
-        read : Int -> Int
-        read x = base + x
-        answer : Int
-        answer = read 2
-        main = answer
-        """
-      42
-      4,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        make : Int -> Int -> Int
-        make x y = x + y
-        cached : Int -> Int
-        cached = make 40
-        main = cached 2
-        """
-      42
-      8,
-    checkGcBoundedSource
-      dir
-      """
-        values : Array Int
-        values = [|20, 22|]
-        main = arrayGetUnsafe 0 values + arrayGetUnsafe 1 values
-        """
-      42
-      4,
-    checkGcBoundedSource
-      dir
-      """
-        interface Identity a where
-          identity : a -> a
-        impl Identity Bool where
-          identity x = if x then False else True
-        getter : Bool -> Bool
-        getter = identity
-        main = if getter False then 42 else 0
-        """
-      42
-      12,
-    checkTrap
-      dir
-      """
-        bad : Int
-        bad = 1 / 0
-        main = 42
-        """
-      "E-DIV-ZERO]: division by zero",
-  ]
-
-test "VM module values initialize before execution at O0" =
-  withScratchDir (globalSuite "-O0")
-
-test "VM module values initialize before execution at O2" =
-  withScratchDir (globalSuite "-O2")
-
-constructorSuite : String ->
-  String ->
-  <Exec, IO, FileRead, FileWrite> Expectation
-constructorSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        decode : Option Int -> Int
-        decode value = match value
-          Some x => x
-          None => 0
-        main = decode (Some 42)
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        decode : Option Int -> Int
-        decode value = match value
-          Some x => x
-          None => 42
-        main = decode None
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        decode : Result Int Int -> Int
-        decode value = match value
-          Ok x => x
-          Err x => x
-        main = decode (Err 42)
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        decode : Result Int Int -> Int
-        decode value = match value
-          Ok x => x
-          Err x => 0
-        main = decode (Ok 42)
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        score : Ordering -> Int
-        score value = match value
-          Lt => 1
-          Eq => 42
-          Gt => 3
-        main = score Eq
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        apply : (Int -> Option Int) -> Int
-        apply f = match f 42
-          Some x => x
-          None => 0
-        main = apply Some
-        """
-      42
-      12,
-    checkGcBoundedSource
-      dir
-      """
-        main = let held = Some (20, 22) in let xs = arrayMakeWith 100 (i => Some (held, i)) in match arrayGetUnsafe 99 xs
-          Some (Some (x, y), _) => x + y
-          _ => 0
-        """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        main = match Some [20, 22]
-          Some (x :: y :: _) => x + y
-          _ => 0
-        """
-      42
-      8,
-  ]
-
-test "VM built-in constructors and match switches at O0" =
-  withScratchDir (constructorSuite "-O0")
-
-test "VM built-in constructors and match switches at O2" =
-  withScratchDir (constructorSuite "-O2")
-
-userConstructorSuite : String ->
-  String ->
-  <Exec, IO, FileRead, FileWrite> Expectation
-userConstructorSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Choice = First Int | Second Int | Empty
-        score v = match v
-          First x => x
-          Second x => x + 2
-          Empty => 0
-        main = score (Second 40)
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Choice = First Int | Second Int | Empty
-        score v = match v
-          First x => x
-          Second x => x + 2
-          Empty => 42
-        main = score Empty
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Box = Box Int
-        apply : (Int -> Box) -> Int
-        apply f = match f 42
-          Box x => x
-        main = apply Box
-        """
-      42
-      12,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Pair = Pair { left : Int, right : Int }
-        main = let old = Pair { left = 20, right = 1 } in let fresh = { old | right = 22 } in old.right + fresh.left + fresh.right - 1
-        """
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }
-        bump e = Click { e | ex = 20 }
-        main = match bump (Click { ex = 0, ey = 22 })
-          Click { ex = x, ey = y } => x + y
-          Scroll { dx = x, dy = y } => x + y
-        """
-      42
-      8,
-    checkGcBoundedSource
-      dir
-      """
-        data Tree = Leaf Int | Node Tree Tree
-        score tree = match tree
-          Leaf x => x
-          Node a b => score a + score b
-        main = let held = Node (Leaf 20) (Leaf 22) in let xs = arrayMakeWith 100 (i => Node held (Leaf i)) in match arrayGetUnsafe 99 xs
-          Node tree _ => score tree
-          _ => 0
-        """
-      42
-      16,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Mine = Some Int | None
-        main = match Some 42
-          Some x => x
-          None => 0
-        """
-      42
-      8,
-    match (runSource
-      dir
-      """
-        data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }
-        bump e = Click { e | ex = 20 }
-        main = match bump (Scroll { dx = 0, dy = 22 })
-          Click { ex = x, ey = y } => x + y
-          Scroll { dx = x, dy = y } => x + y
-        """)
-      Ok (status, _, err) => expectAll [
-        expectEqual 1 status,
-        expectTrue
-          (contains
-            "runtime error [E-VARIANT-UPDATE]: variant update expects a value built by constructor Click"
-            err),
-      ]
-      Err e => fail e,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        data Chain = Nil | Cons Int Chain
-        score value = match value
-          Nil => 0
-          Cons x xs => x + score xs
-        main = score (Cons 20 (Cons 22 Nil))
-        """
-      42
-      12,
-  ]
-
-test "VM user constructors and records at O0" =
-  withScratchDir (userConstructorSuite "-O0")
-test "VM user constructors and records at O2" =
-  withScratchDir (userConstructorSuite "-O2")
-
-externSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-externSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith
-      []
-      dir
-      "main = let text = intToString (-42) in if stringStartsWith \"-42\" text && stringLength text == 3 then 42 else 0\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = let text = stringJoin \"|\" [\"a\", \"β\", \"c\"] in if stringStartsWith \"a|\" text && stringEndsWith \"|c\" text && (if stringStartsWith \"x\" text then False else True) then 40 + stringCountOccurrences \"|\" text else 0\n"
-      42
-      8,
-    checkGcBoundedSource
-      dir
-      "main = let text = stringReverse (stringConcat [\"世界\", \"hello\"]) in if stringStartsWith \"olleh界世\" text && stringLength text == 7 then 42 else 0\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = if stringStartsWith \"-1.25\" (floatToFixed 2 (-1.25)) then floatToInt (sqrt 1764.0) else 0\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = floatToInt (pow 2.0 5.0) + floatToInt (hypot 6.0 8.0)\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = floatToInt (bytesToFloat64 (floatToBytes64 42.0) 0)\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = floatToInt (intBitsToFloat 0) + floatToInt (floatRem 85.0 43.0)\n"
-      42
-      8,
-    checkBoundedSourceWith [] dir "main = floatToInt (sqrt (-1.0))\n" 0 8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = if floatToInt (pow 2.0 100.0) == intMaxBound then 42 else 0\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        apply : (Float -> String) -> Int
-        apply f = let text = f 42.0 in if stringStartsWith "42.00" text && stringLength text == 5 then 42 else 0
-        main = apply (floatToFixed 2)
-        """
-      42
-      12,
-    checkGcBoundedSource
-      dir
-      "main = let original = arrayFromList [20, 22] in let copy = arrayCopy original in let _ = arrayFill 1 original in arrayGetUnsafe 0 copy + arrayGetUnsafe 1 copy\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      "main = let source = arrayFromList [20, 22] in let dest = arrayMake 4 0 in let _ = arrayBlit source 0 dest 1 2 in arrayGetUnsafe 1 dest + arrayGetUnsafe 2 dest\n"
-      42
-      8,
-    checkBoundedSourceWith
-      []
-      dir
-      """
-        intToString : Int -> Int
-        intToString x = x + 1
-        main = intToString 41
-        """
-      42
-      8,
-  ]
-
-test "VM typed native extern calls at O0" = withScratchDir (externSuite "-O0")
-test "VM typed native extern calls at O2" = withScratchDir (externSuite "-O2")
+    42
+    8,
+]
 
 -- The rows the evaluator binds for `medaka run`, called through bytecode: the
 -- file rows against a scratch file under `dir`, then the stamps and plumbing.
@@ -1928,18 +1817,11 @@ plumbingSource =
 main = let _ = setAbortReport "note" "template" in let _ = stashRunStdout "" in let _ = enableRunStdoutFlush () in if stringLength (buildFingerprint ()) >= 0 && stringLength (buildCommit ()) >= 0 && stringLength (buildDate ()) >= 0 && allocBytes () > 0.0 then 42 else 0
 """
 
-adapterSuite : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
-adapterSuite opt dir = match buildProbe dir opt
-  Err e => fail e
-  Ok () => expectAll [
-    checkBoundedSourceWith [] dir (adapterSource dir) 42 24,
-    checkBoundedSourceWith [] dir plumbingSource 42 8,
-  ]
-
-test "VM file, stamp and plumbing extern rows at O0" =
-  withScratchDir (adapterSuite "-O0")
-test "VM file, stamp and plumbing extern rows at O2" =
-  withScratchDir (adapterSuite "-O2")
+adapterSuite : String -> <Exec, IO, FileRead, FileWrite> Expectation
+adapterSuite dir = expectAll [
+  checkBoundedSourceWith [] dir (adapterSource dir) 42 24,
+  checkBoundedSourceWith [] dir plumbingSource 42 8,
+]
 
 callbackNativeSource : String
 callbackNativeSource =
@@ -1993,6 +1875,35 @@ walk : Int -> Int
 walk n = if n == 0 then 0 else walk (n - 1)
 main = (identity, pair, maker, wide, divide, walk)
 """
+
+-- The suites over the plain probe.  They share one build of it per
+-- optimisation level: the runtime's C sources are the same for each.
+probeSuites : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+probeSuites opt dir = match buildProbe dir opt
+  Err e => fail e
+  Ok () => expectEach [
+    ("VM executes emitted programs and validates objects", runSuite dir),
+    ("VM built-in heap values survive calls and GC", heapSuite dir),
+    ("VM integer conversions and bit kernels", integerSuite dir),
+    ("VM capturing closures and dynamic tail calls", closureSuite dir),
+    ("VM reference cells and recursive local closures", referenceSuite dir),
+    ("VM partial and overapplication", applySuite dir),
+    ("VM numeric representations and Float boundaries", numericSuite dir),
+    ("VM dictionary methods and captured witnesses", dictionarySuite dir),
+    ("VM file bound continuations", fileBoundSuite dir),
+    ("VM array callbacks use continuation frames", arrayCallbackSuite dir),
+    ("VM module values initialize before execution", globalSuite dir),
+    ("VM built-in constructors and match switches", constructorSuite dir),
+    ("VM user constructors and records", userConstructorSuite dir),
+    ("VM typed native extern calls", externSuite dir),
+    ("VM file, stamp and plumbing extern rows", adapterSuite dir),
+  ]
+
+test "VM suites over the shared probe at O0" =
+  withScratchDir (probeSuites "-O0")
+
+test "VM suites over the shared probe at O2" =
+  withScratchDir (probeSuites "-O2")
 
 nativeCallbacks : String ->
   String ->

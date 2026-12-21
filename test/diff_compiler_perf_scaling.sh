@@ -261,7 +261,7 @@ N="${PERF_N:-250}"
 # could not see the very bug it exists to catch. The alternative, lowering the
 # floor to 100ms, weakens the one guard that keeps a ratio from being computed
 # out of noise. So: raise N, keep the floor honest.
-# ── QUICK (default, per-PR) vs DEEP (nightly) ────────────────────────────────
+# ── QUICK (default, local) vs DEEP (nightly) ─────────────────────────────────
 #
 # PERF_DEEP=0 (default) drops the two shapes whose N band exists ONLY to lift a single
 # slow-to-clear stage over the 200ms floor, and which together were ~80% of this gate:
@@ -272,28 +272,23 @@ N="${PERF_N:-250}"
 # QUICK still runs `xref`, at 2000/4000/8000 — it does NOT drop the shape, and that is
 # the point of the split. The BACKEND rows survive: `emit` reads 2.74 s and `wasm-emit`
 # 10.4 s at 8000, both far over the floor and both ledgered and graded in the TIME arm,
-# which runs under DEEP only (TIME_ARM below); a per-PR run grades allocation and op
+# which runs under DEEP only (TIME_ARM below); a QUICK run grades allocation and op
 # counts, and stage_ir_scaling grades lower/emit in instructions. Only `resolve` falls
 # under the floor (~0.145 s at 8000) and SKIPs — loudly — so the #78 resolve detector is
 # what DEEP is really for.
 #
-# ⚠️ WHY THIS SPLIT AND NOT "MOVE perf_scaling TO NIGHTLY": jobs run in parallel, so CI
-# wall-clock is the SLOWEST shard. At 12 min this gate WAS `gates (types)` and was the
-# critical path, 3x `gates (engines)` (3.7 min) — the shard the ci.yml header still
-# names as the pole. Deleting the gate from PRs would fix the clock and cost all per-PR
-# perf coverage; this keeps the deterministic arms that catch quadratics where the bug lands
-# and banishes only the two N=16000 bands, which no amount of restructuring can afford:
-# at K=5 they are irreducible. (Measured: routing every stage to its own band still only
-# reaches ~400 s. You cannot hold N=16000 at K=5 and get under 4 min.)
+# No pull request or merge-queue run grades this gate; diff_compiler_ir_scaling, which
+# counts the instructions of a whole `medaka check`, grades superlinearity there. QUICK
+# is the mode for a local run on a change to a hot path.
 #
 # DEEP is not optional coverage — nightly.yml runs it, and the skips print loudly rather
 # than silently narrowing the gate. Run it locally with PERF_DEEP=1.
 PERF_DEEP="${PERF_DEEP:-0}"
 
 # The wall-clock arm (per-stage TIME, min-of-K) runs only where PERF_DEEP=1, i.e. nightly,
-# or where PERF_TIME=1 forces it. A per-PR run grades allocation and op counts, which are
+# or where PERF_TIME=1 forces it. A QUICK run grades allocation and op counts, which are
 # deterministic; per-stage instruction counts are graded by diff_compiler_stage_ir_scaling.sh.
-# Wall-clock ratios flap on shared runners, and a flap reds an unrelated PR.
+# Wall-clock ratios flap on shared runners.
 TIME_ARM="${PERF_TIME:-$PERF_DEEP}"
 if [ "$TIME_ARM" != "1" ]; then
   echo "NOTE: the TIME arm (per-stage wall clock) is OFF: nightly runs it (PERF_DEEP=1), or set PERF_TIME=1."
@@ -2123,7 +2118,7 @@ TIME_STAGES="parse desugar resolve mark typecheck elaborate dce mangle fmt lint 
 # quadratic that used to be its SEPARATE op-arm sibling was fixed by #907). Pre-existing —
 # unrelated to #883's shapes. Ledgered self-drainingly: ceiling 4.3
 # clears the observed r2=3.37 by ~28% (op counts... n/a here, TIME, so this absorbs
-# runner noise too — hence the wider margin), TFIXED 2.60 (file convention). Tracked in
+# runner noise too — hence the wider margin), TFIXED 2.10. Tracked in
 # #956 (the TIME-arm fragility issue); self-drains when the lint cost is made linear.
 # One entry per line so draining a single row is a conflict-free one-line deletion
 # (see #880 follow-up; the vars are word-split by `for k in $VAR`, newlines are IFS).
@@ -2221,9 +2216,10 @@ KNOWN_TCEIL_match_typecheck="4.6";    KNOWN_TFIXED_match_typecheck="2.60"
 KNOWN_TCEIL_listlit_typecheck="4.8";  KNOWN_TFIXED_listlit_typecheck="2.60"
 # manydefs:lint (TIME) — see the block above KNOWN_SLOW_TIME. Ceiling 4.3 clears the
 # quiet-box r2=3.37 by ~28% (TIME is noisy, so the margin is wider than an op-arm ceiling);
-# TFIXED 2.60 (file convention) sits well under the observed band so a quiet runner cannot
-# false-PROMOTE it. Promotes out (#956) when the lint per-file cost is made linear.
-KNOWN_TCEIL_manydefs_lint="4.3";      KNOWN_TFIXED_manydefs_lint="2.60"
+# TFIXED is 2.10, not the 2.60 file convention: nightly runs of an unchanged `lint` read r2
+# from 2.39 to 3.44, so 2.60 is inside the noise band and the row PROMOTED on the low run.
+# 2.10 sits ~12% under that floor. Promotes out (#956) when the lint per-file cost is linear.
+KNOWN_TCEIL_manydefs_lint="4.3";      KNOWN_TFIXED_manydefs_lint="2.10"
 # ⚠️ THIS ROW IS MEASURED AT TWO DIFFERENT BANDS depending on PERF_DEEP, and the entry
 # below has to hold for BOTH:
 #     DEEP  (nightly)  xref @ 4000->8000->16000   observed r2 3.85-4.15  (r1 3.57-3.82)
@@ -2257,8 +2253,7 @@ KNOWN_TCEIL_xref_emit="5.6";          KNOWN_TFIXED_xref_emit="2.60"
 # by 1.68 and that estimate by ~1.1. State WHICH BAND you measured if you re-derive
 # either number.
 # TFIXED grades r2 ONLY (the PROMOTE branch compares r2), so r1's wider spread does not
-# threaten it: 2.60 sits 0.77 under the observed r2 floor (3.37) - the same margin
-# manydefs:lint carries against the same floor - so a quiet runner cannot false-PROMOTE.
+# threaten it: 2.60 sits 0.77 under the observed r2 floor (3.37).
 # Promotes out when the lint per-file cost on a wide cross-reference shape is linear;
 # that is the same underlying cost manydefs:lint (#956) ledgers on a different shape.
 # ⚠️ TFIXED IS 2.20, NOT 2.60 (band re-measured on CI, QUICK xref @ 2000->4000->8000,

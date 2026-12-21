@@ -1727,8 +1727,7 @@ fi
 # That matters more than the saved keystrokes: the Makefile's own comment instructs
 # "Add a line here for every call-site-free compiler module", so this list is expected
 # to GROW, and a copy here would silently stop covering whatever was added. Scoped to
-# the `./medaka test` lines only — the recipe's `sh test/diff_compiler_ported.sh` line
-# is a gate and already has arms in the table above.
+# the `./medaka test` lines only.
 #
 # Cost: measured 0.5s for compiler/types/registry.mdk (144 doctests) on the dev box,
 # against a preflight that spends ~1m41s building ./medaka before it runs anything. It
@@ -2335,7 +2334,7 @@ $engines_line
 $([ "$need_fixpoint" -eq 1 ] || echo "  selfcompile_fixpoint       (not a backend change) — the \`compiler-soundness\` job runs it (narrowed on \`compiler_touched\`/\`soundness_corpora\`).")
 $([ -n "$inlang_run" ] && echo "  make test                  PARTIAL — ran only the modules THIS diff touched ($(echo $inlang_run)).
                              The \`inlang\` check runs the whole recipe, doctests of every
-                             module it names plus diff_compiler_ported." \
+                             module it names." \
                        || echo "  make test                  the in-language suite (doctests/props). No module this diff
                              touches is named in the Makefile's \`test:\` recipe, so nothing
                              here would run it; the \`inlang\` check runs it in full.")
