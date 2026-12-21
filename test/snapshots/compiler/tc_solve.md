@@ -1,5 +1,5 @@
 # META
-source_lines=2228
+source_lines=2239
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -283,6 +283,7 @@ pushDictApp gctx app = pushGoal gctx Obligation {
   oKind = GKDictApp,
   oDest = EvRoutes app.pdaRoutesRef,
   oEv = app.pdaEv,
+  oNode = app.pdaEv,
   oEncl = app.pdaEncl,
   oLoc = app.pdaLoc,
   oScope = app.pdaScope,
@@ -796,18 +797,27 @@ admittedDeclAnswer : SiteCtx ->
   IfaceRef ->
   AdmittedAnswer
 admittedDeclAnswer sx env visible mono ir =
-  match filterList (r => ieRowIfaceMatches (methodRowIface r) ir) visible
-    r :: _ => match r.mrEntry
-      (iface, typarams, mty, _) => match matchTyMono mty mono
-        Some subst =>
-          let goals = map (paramMonoOf subst) typarams
-          match goalHeadCon goals
-            None => Undecided
-            Some _ => match ieSelectRowByIface sx env iface goals
-              Some row => Selects iface row goals
-              None => SelectsNothing
-        None => Undecided
-    [] => Undecided
+  match admittedDeclGoal visible mono ir
+    Some (iface, goals) => match goalHeadCon goals
+      None => Undecided
+      Some _ => match ieSelectRowByIface sx env iface goals
+        Some row => Selects iface row goals
+        None => SelectsNothing
+    None => Undecided
+
+-- The goal an occurrence of method type [mono] poses to the admitted declaration of
+-- [ir] among the [visible] ones: that declaration's own parameter vector, or `None`
+-- when the occurrence does not match its declared type.
+export
+admittedDeclGoal : List MethodRow ->
+  Mono ->
+  IfaceRef ->
+  Option (IfaceRef, List Mono)
+admittedDeclGoal visible mono ir = do
+  row <- find (r => ieRowIfaceMatches (methodRowIface r) ir) visible
+  let (iface, typarams, mty, _) = row.mrEntry
+  subst <- matchTyMono mty mono
+  Some (iface, map (paramMonoOf subst) typarams)
 
 isUndecided : AdmittedAnswer -> Bool
 isUndecided Undecided = True
@@ -1169,6 +1179,7 @@ recRoute sx encl scope mono slot =
         Some m => resolveRecMono sx encl scope slot.psIface m
       [] => RNone
 
+export
 recPredicateArgs : GraphCtx -> Mono -> PredicateSlot -> Option (List Mono)
 recPredicateArgs gctx mono slot = match slot.psArgs
   PSArgsUnknown => None
@@ -2269,7 +2280,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "pushGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
 (DFunDef false "pushGoal" ((PVar "gctx") (PVar "o")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "::" (EVar "o") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (ELit (LInt 1)))))))
 (DTypeSig true "pushDictApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PendingDictApp") (TyCon "Unit"))))
-(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oEncl" (EFieldAccess (EVar "app") "pdaEncl")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
+(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oNode" (EFieldAccess (EVar "app") "pdaEv")) (fa "oEncl" (EFieldAccess (EVar "app") "pdaEncl")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
 (DTypeSig true "goalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Obligation")))))
 (DFunDef false "goalsSince" ((PVar "gctx") (PVar "mark")) (EApp (EApp (EApp (EVar "moduleWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value")) (EVar "mark")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goals") "value")))
 (DTypeSig true "goalsOfKindIn" (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyCon "List") (TyCon "Obligation")))))
@@ -2373,7 +2384,9 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "routableSelection" ((PVar "mctx") (PVar "name") (PAs "answer" (PCon "Selects" (PVar "iface") PWild PWild))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "name")))) (DoExpr (EMatch (EApp (EApp (EVar "methodPredicateSlotsFor") (EFieldAccess (EVar "mctx") "mcCells")) (EVar "key")) (arm (PCon "Some" (PCons PWild PWild)) () (EApp (EVar "Unroutable") (EVar "iface"))) (arm PWild () (EVar "answer"))))))
 (DFunDef false "routableSelection" ((PVar "_mctx") PWild (PVar "answer")) (EVar "answer"))
 (DTypeSig false "admittedDeclAnswer" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyFun (TyCon "Mono") (TyFun (TyCon "IfaceRef") (TyCon "AdmittedAnswer")))))))
-(DFunDef false "admittedDeclAnswer" ((PVar "sx") (PVar "env") (PVar "visible") (PVar "mono") (PVar "ir")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieRowIfaceMatches") (EApp (EVar "methodRowIface") (EVar "r"))) (EVar "ir")))) (EVar "visible")) (arm (PCons (PVar "r") PWild) () (EMatch (EFieldAccess (EVar "r") "mrEntry") (arm (PTuple (PVar "iface") (PVar "typarams") (PVar "mty") PWild) () (EMatch (EApp (EApp (EVar "matchTyMono") (EVar "mty")) (EVar "mono")) (arm (PCon "Some" (PVar "subst")) () (EBlock (DoLet false false (PVar "goals") (EApp (EApp (EVar "map") (EApp (EVar "paramMonoOf") (EVar "subst"))) (EVar "typarams"))) (DoExpr (EMatch (EApp (EVar "goalHeadCon") (EVar "goals")) (arm (PCon "None") () (EVar "Undecided")) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EVar "env")) (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EVar "Selects") (EVar "iface")) (EVar "row")) (EVar "goals"))) (arm (PCon "None") () (EVar "SelectsNothing")))))))) (arm (PCon "None") () (EVar "Undecided")))))) (arm (PList) () (EVar "Undecided"))))
+(DFunDef false "admittedDeclAnswer" ((PVar "sx") (PVar "env") (PVar "visible") (PVar "mono") (PVar "ir")) (EMatch (EApp (EApp (EApp (EVar "admittedDeclGoal") (EVar "visible")) (EVar "mono")) (EVar "ir")) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "goals"))) () (EMatch (EApp (EVar "goalHeadCon") (EVar "goals")) (arm (PCon "None") () (EVar "Undecided")) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EVar "env")) (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EVar "Selects") (EVar "iface")) (EVar "row")) (EVar "goals"))) (arm (PCon "None") () (EVar "SelectsNothing")))))) (arm (PCon "None") () (EVar "Undecided"))))
+(DTypeSig true "admittedDeclGoal" (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyFun (TyCon "Mono") (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "admittedDeclGoal" ((PVar "visible") (PVar "mono") (PVar "ir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "find") (ELam ((PVar "r")) (EApp (EApp (EVar "ieRowIfaceMatches") (EApp (EVar "methodRowIface") (EVar "r"))) (EVar "ir")))) (EVar "visible"))) (ELam ((PVar "row")) (ELet false (PTuple (PVar "iface") (PVar "typarams") (PVar "mty") PWild) (EFieldAccess (EVar "row") "mrEntry") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchTyMono") (EVar "mty")) (EVar "mono"))) (ELam ((PVar "subst")) (EApp (EVar "Some") (ETuple (EVar "iface") (EApp (EApp (EVar "map") (EApp (EVar "paramMonoOf") (EVar "subst"))) (EVar "typarams"))))))))))
 (DTypeSig false "isUndecided" (TyFun (TyCon "AdmittedAnswer") (TyCon "Bool")))
 (DFunDef false "isUndecided" ((PCon "Undecided")) (EVar "True"))
 (DFunDef false "isUndecided" (PWild) (EVar "False"))
@@ -2442,7 +2455,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "recRoutes" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "mono") (PVar "slots")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "recRoute") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EVar "mono"))) (EVar "slots")))
 (DTypeSig false "recRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Mono") (TyFun (TyCon "PredicateSlot") (TyCon "Route")))))))
 (DFunDef false "recRoute" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "mono") (PVar "slot")) (EMatch (EApp (EApp (EApp (EVar "recPredicateArgs") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "mono")) (EVar "slot")) (arm (PCon "Some" (PCons (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "slot") "psIface")) (EVar "encl")) (EVar "scope")) (EVar "KeepNone")) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (ELit LUnit)))) (arm PWild () (EMatch (EFieldAccess (EVar "slot") "psBoundIds") (arm (PCons (PVar "id") PWild) () (EMatch (EApp (EApp (EVar "findTvarInMono") (EVar "mono")) (EVar "id")) (arm (PCon "None") () (EVar "RNone")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EApp (EApp (EVar "resolveRecMono") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EFieldAccess (EVar "slot") "psIface")) (EVar "m"))))) (arm (PList) () (EVar "RNone"))))))
-(DTypeSig false "recPredicateArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "PredicateSlot") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DTypeSig true "recPredicateArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "PredicateSlot") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "recPredicateArgs" ((PVar "gctx") (PVar "mono") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsUnknown") () (EVar "None")) (arm (PCon "PSArgsKnown" (PVar "args")) () (EApp (EApp (EVar "map") (ELam ((PVar "subst")) (EApp (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EListLit)) (EListLit))) (EVar "args")))) (EApp (EApp (EVar "recSlotSubst") (EVar "mono")) (EFieldAccess (EVar "slot") "psBoundIds"))))))
 (DTypeSig false "recSlotSubst" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
 (DFunDef false "recSlotSubst" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
@@ -2667,7 +2680,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig true "pushGoal" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
 (DFunDef false "pushGoal" ((PVar "gctx") (PVar "o")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goals")) (EBinOp "::" (EVar "o") (EFieldAccess (EFieldAccess (EVar "g") "goals") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "goalsN")) (EBinOp "+" (EFieldAccess (EFieldAccess (EVar "g") "goalsN") "value") (ELit (LInt 1)))))))
 (DTypeSig true "pushDictApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PendingDictApp") (TyCon "Unit"))))
-(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oEncl" (EFieldAccess (EVar "app") "pdaEncl")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
+(DFunDef false "pushDictApp" ((PVar "gctx") (PVar "app")) (EApp (EApp (EVar "pushGoal") (EVar "gctx")) (ERecordCreate "Obligation" ((fa "oKind" (EVar "GKDictApp")) (fa "oDest" (EApp (EVar "EvRoutes") (EFieldAccess (EVar "app") "pdaRoutesRef"))) (fa "oEv" (EFieldAccess (EVar "app") "pdaEv")) (fa "oNode" (EFieldAccess (EVar "app") "pdaEv")) (fa "oEncl" (EFieldAccess (EVar "app") "pdaEncl")) (fa "oLoc" (EFieldAccess (EVar "app") "pdaLoc")) (fa "oScope" (EFieldAccess (EVar "app") "pdaScope")) (fa "oPayload" (EApp (EVar "GPDictApp") (EVar "app"))) (fa "oInner" (EApp (EVar "Ref") (EVar "innerNone")))))))
 (DTypeSig true "goalsSince" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Obligation")))))
 (DFunDef false "goalsSince" ((PVar "gctx") (PVar "mark")) (EApp (EApp (EApp (EVar "moduleWindow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goalsN") "value")) (EVar "mark")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "goals") "value")))
 (DTypeSig true "goalsOfKindIn" (TyFun (TyCon "GoalKind") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyCon "List") (TyCon "Obligation")))))
@@ -2771,7 +2784,9 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "routableSelection" ((PVar "mctx") (PVar "name") (PAs "answer" (PCon "Selects" (PVar "iface") PWild PWild))) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "name")))) (DoExpr (EMatch (EApp (EApp (EVar "methodPredicateSlotsFor") (EFieldAccess (EVar "mctx") "mcCells")) (EVar "key")) (arm (PCon "Some" (PCons PWild PWild)) () (EApp (EVar "Unroutable") (EVar "iface"))) (arm PWild () (EVar "answer"))))))
 (DFunDef false "routableSelection" ((PVar "_mctx") PWild (PVar "answer")) (EVar "answer"))
 (DTypeSig false "admittedDeclAnswer" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyFun (TyCon "Mono") (TyFun (TyCon "IfaceRef") (TyCon "AdmittedAnswer")))))))
-(DFunDef false "admittedDeclAnswer" ((PVar "sx") (PVar "env") (PVar "visible") (PVar "mono") (PVar "ir")) (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieRowIfaceMatches") (EApp (EVar "methodRowIface") (EVar "r"))) (EVar "ir")))) (EVar "visible")) (arm (PCons (PVar "r") PWild) () (EMatch (EFieldAccess (EVar "r") "mrEntry") (arm (PTuple (PVar "iface") (PVar "typarams") (PVar "mty") PWild) () (EMatch (EApp (EApp (EVar "matchTyMono") (EVar "mty")) (EVar "mono")) (arm (PCon "Some" (PVar "subst")) () (EBlock (DoLet false false (PVar "goals") (EApp (EApp (EMethodRef "map") (EApp (EVar "paramMonoOf") (EVar "subst"))) (EVar "typarams"))) (DoExpr (EMatch (EApp (EVar "goalHeadCon") (EVar "goals")) (arm (PCon "None") () (EVar "Undecided")) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EVar "env")) (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EVar "Selects") (EVar "iface")) (EVar "row")) (EVar "goals"))) (arm (PCon "None") () (EVar "SelectsNothing")))))))) (arm (PCon "None") () (EVar "Undecided")))))) (arm (PList) () (EVar "Undecided"))))
+(DFunDef false "admittedDeclAnswer" ((PVar "sx") (PVar "env") (PVar "visible") (PVar "mono") (PVar "ir")) (EMatch (EApp (EApp (EApp (EVar "admittedDeclGoal") (EVar "visible")) (EVar "mono")) (EVar "ir")) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "goals"))) () (EMatch (EApp (EVar "goalHeadCon") (EVar "goals")) (arm (PCon "None") () (EVar "Undecided")) (arm (PCon "Some" PWild) () (EMatch (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EVar "env")) (EVar "iface")) (EVar "goals")) (arm (PCon "Some" (PVar "row")) () (EApp (EApp (EApp (EVar "Selects") (EVar "iface")) (EVar "row")) (EVar "goals"))) (arm (PCon "None") () (EVar "SelectsNothing")))))) (arm (PCon "None") () (EVar "Undecided"))))
+(DTypeSig true "admittedDeclGoal" (TyFun (TyApp (TyCon "List") (TyCon "MethodRow")) (TyFun (TyCon "Mono") (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "admittedDeclGoal" ((PVar "visible") (PVar "mono") (PVar "ir")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EDictApp "find") (ELam ((PVar "r")) (EApp (EApp (EVar "ieRowIfaceMatches") (EApp (EVar "methodRowIface") (EVar "r"))) (EVar "ir")))) (EVar "visible"))) (ELam ((PVar "row")) (ELet false (PTuple (PVar "iface") (PVar "typarams") (PVar "mty") PWild) (EFieldAccess (EVar "row") "mrEntry") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "matchTyMono") (EVar "mty")) (EVar "mono"))) (ELam ((PVar "subst")) (EApp (EVar "Some") (ETuple (EVar "iface") (EApp (EApp (EMethodRef "map") (EApp (EVar "paramMonoOf") (EVar "subst"))) (EVar "typarams"))))))))))
 (DTypeSig false "isUndecided" (TyFun (TyCon "AdmittedAnswer") (TyCon "Bool")))
 (DFunDef false "isUndecided" ((PCon "Undecided")) (EVar "True"))
 (DFunDef false "isUndecided" (PWild) (EVar "False"))
@@ -2840,7 +2855,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DFunDef false "recRoutes" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "mono") (PVar "slots")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "recRoute") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EVar "mono"))) (EVar "slots")))
 (DTypeSig false "recRoute" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Mono") (TyFun (TyCon "PredicateSlot") (TyCon "Route")))))))
 (DFunDef false "recRoute" ((PVar "sx") (PVar "encl") (PVar "scope") (PVar "mono") (PVar "slot")) (EMatch (EApp (EApp (EApp (EVar "recPredicateArgs") (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcGraph")) (EVar "mono")) (EVar "slot")) (arm (PCon "Some" (PCons (PVar "g0") (PVar "gs"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "routeOfD") (EVar "sx")) (EFieldAccess (EVar "slot") "psIface")) (EVar "encl")) (EVar "scope")) (EVar "KeepNone")) (EVar "g0")) (EVar "gs")) (EApp (EVar "reqWalkStart") (ELit LUnit)))) (arm PWild () (EMatch (EFieldAccess (EVar "slot") "psBoundIds") (arm (PCons (PVar "id") PWild) () (EMatch (EApp (EApp (EVar "findTvarInMono") (EVar "mono")) (EVar "id")) (arm (PCon "None") () (EVar "RNone")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EApp (EApp (EVar "resolveRecMono") (EVar "sx")) (EVar "encl")) (EVar "scope")) (EFieldAccess (EVar "slot") "psIface")) (EVar "m"))))) (arm (PList) () (EVar "RNone"))))))
-(DTypeSig false "recPredicateArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "PredicateSlot") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DTypeSig true "recPredicateArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "PredicateSlot") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
 (DFunDef false "recPredicateArgs" ((PVar "gctx") (PVar "mono") (PVar "slot")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsUnknown") () (EVar "None")) (arm (PCon "PSArgsKnown" (PVar "args")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "subst")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EListLit)) (EListLit))) (EVar "args")))) (EApp (EApp (EVar "recSlotSubst") (EVar "mono")) (EFieldAccess (EVar "slot") "psBoundIds"))))))
 (DTypeSig false "recSlotSubst" (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
 (DFunDef false "recSlotSubst" (PWild (PList)) (EApp (EVar "Some") (EListLit)))

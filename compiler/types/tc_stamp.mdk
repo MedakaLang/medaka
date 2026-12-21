@@ -801,8 +801,11 @@ recordEvidence gctx gs =
 -- stamp steps ran in.
 noteDispatchSites : ModuleCtx -> List Obligation -> Unit
 noteDispatchSites mctx gs = match mctx.mcGraph.trace
-  Some sink => match sink.tsDispatchRecorder
-    Some record => record mctx gs
+  Some sink => match sink.tsDispatch
+    Some trace =>
+      let selections =
+        omLookup mctx.mcCells.currentModuleRef.value trace.dtSelections.value
+      trace.dtRecorder mctx (optionOr [] selections) gs
     None => ()
   None => ()
 

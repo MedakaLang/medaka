@@ -5,7 +5,7 @@
 -- drive that produced it.  `types.tc_dispatch_evidence` is the producer.
 --
 -- Spec: DICT section 2 (what a dictionary carries), section 3 (the rules a derivation is
--- built from).
+-- built from), section 6 C1 (at most one most specific instance).
 -- Closure rule: imports `frontend.ast` alone.
 
 import frontend.ast.{Loc}
@@ -72,9 +72,7 @@ public export data GivenFacts = GivenFacts {
 } deriving (Eq, Debug)
 
 public export data Evidence =
-  -- an instance, the evidence of its `requires` clause, and the evidence of its
-  -- interface's direct superinterfaces, each in declaration order
-  | FromInstance ImplFacts (List Premise) (List Premise)
+  | FromInstance InstanceFacts
   -- a dictionary its owner's caller supplies, then the superinterface taken at each step
   -- from the given's predicate to the goal
   | FromGiven GivenFacts (List InterfaceId)
@@ -83,17 +81,37 @@ public export data Evidence =
   | NoEvidence NoEvidenceReason
   deriving (Eq)
 
+-- An impl chosen for a goal.  [insCandidates] are the impls whose heads match the goal, the
+-- chosen one among them, in declaration order: heads alone decide the choice.  It is
+-- absent where the goal was met without comparing impls.  [insRequires] is the evidence
+-- of the impl's `requires` clause and [insSupers] that of the interface's direct
+-- superinterfaces, each in declaration order.
+public export data InstanceFacts = InstanceFacts {
+  insImpl : ImplFacts,
+  insCandidates : Option (List ImplFacts),
+  insRequires : List Premise,
+  insSupers : List Premise,
+} deriving (Eq)
+
 public export data Premise = Premise Goal Evidence deriving (Eq)
 
 public export data NoEvidenceReason =
-  -- the site was left without a route
+  -- no impl in scope matches the goal
+  | NoInstance
+  -- these impls match and none is the most specific, so none is chosen
+  | AmbiguousInstances (List ImplFacts)
+  -- the goal's interface is unknown: several declare the method's name and nothing decided
+  -- between them, or an arithmetic operator has no `Num` to name
+  | UndecidedInterface
+  -- the typechecker recorded no answer, as it does for a goal its binding's caller owes
+  -- and no dictionary carries
   | NoRoute
   -- the dictionary built here does not hold this premise, which says nothing about
   -- whether the premise is true
   | NotCarried
   -- the site has a route, and no instance or given the module sees is the one it names
   | Unexplained
-  deriving (Eq, Debug)
+  deriving (Eq)
 
 -- Where the code that runs is written: in the chosen impl, or the interface's default.
 public export data MethodBody = SuppliedBody | DefaultBody deriving (Eq, Debug)

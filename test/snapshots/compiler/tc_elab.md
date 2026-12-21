@@ -1,5 +1,5 @@
 # META
-source_lines=2128
+source_lines=2129
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -319,6 +319,7 @@ builtinMethodRef gctx method =
       "builtinMethodRef: no identity for the method of an operator or literal"
       ident)
 
+export
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOfMethod "eq" = Some BEq
 builtinClassOfMethod "append" = Some BSemigroup
@@ -2204,7 +2205,7 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "builtinMethodIfaceWord" ((PVar "gctx") (PVar "method")) (EMatch (EApp (EVar "builtinClassOfMethod") (EVar "method")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "ifaceWordOf") (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))) (EApp (EVar "builtinClassName") (EVar "c")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "builtinMethodRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "NameRef"))))
 (DFunDef false "builtinMethodRef" ((PVar "gctx") (PVar "method")) (EBlock (DoLet false false (PVar "ident") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "builtinClassOfMethod") (EVar "method"))) (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))) (EVar "method"))))) (DoExpr (EApp (EVar "Global") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "builtinMethodRef: no identity for the method of an operator or literal"))) (EVar "ident"))))))
-(DTypeSig false "builtinClassOfMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BuiltinClass"))))
+(DTypeSig true "builtinClassOfMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BuiltinClass"))))
 (DFunDef false "builtinClassOfMethod" ((PLit (LString "eq"))) (EApp (EVar "Some") (EVar "BEq")))
 (DFunDef false "builtinClassOfMethod" ((PLit (LString "append"))) (EApp (EVar "Some") (EVar "BSemigroup")))
 (DFunDef false "builtinClassOfMethod" ((PVar "m")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "compare")) (ELit (LString "lt")) (ELit (LString "gt")) (ELit (LString "lte")) (ELit (LString "gte")))) (EApp (EVar "Some") (EVar "BOrd")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "add")) (ELit (LString "sub")) (ELit (LString "mul")) (ELit (LString "div")) (ELit (LString "rem")) (ELit (LString "negate")) (ELit (LString "fromInt")))) (EApp (EVar "Some") (EVar "BNum")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
@@ -2584,7 +2585,7 @@ sigPredicateSlot (iface, _) =
 (DFunDef false "builtinMethodIfaceWord" ((PVar "gctx") (PVar "method")) (EMatch (EApp (EVar "builtinClassOfMethod") (EVar "method")) (arm (PCon "Some" (PVar "c")) () (EApp (EApp (EVar "ifaceWordOf") (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))) (EApp (EVar "builtinClassName") (EVar "c")))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "builtinMethodRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "NameRef"))))
 (DFunDef false "builtinMethodRef" ((PVar "gctx") (PVar "method")) (EBlock (DoLet false false (PVar "ident") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "builtinClassOfMethod") (EVar "method"))) (ELam ((PVar "c")) (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsMethod")) (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))) (EVar "method"))))) (DoExpr (EApp (EVar "Global") (EApp (EApp (EVar "optionOrPanic") (ELit (LString "builtinMethodRef: no identity for the method of an operator or literal"))) (EVar "ident"))))))
-(DTypeSig false "builtinClassOfMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BuiltinClass"))))
+(DTypeSig true "builtinClassOfMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BuiltinClass"))))
 (DFunDef false "builtinClassOfMethod" ((PLit (LString "eq"))) (EApp (EVar "Some") (EVar "BEq")))
 (DFunDef false "builtinClassOfMethod" ((PLit (LString "append"))) (EApp (EVar "Some") (EVar "BSemigroup")))
 (DFunDef false "builtinClassOfMethod" ((PVar "m")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "compare")) (ELit (LString "lt")) (ELit (LString "gt")) (ELit (LString "lte")) (ELit (LString "gte")))) (EApp (EVar "Some") (EVar "BOrd")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "add")) (ELit (LString "sub")) (ELit (LString "mul")) (ELit (LString "div")) (ELit (LString "rem")) (ELit (LString "negate")) (ELit (LString "fromInt")))) (EApp (EVar "Some") (EVar "BNum")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))

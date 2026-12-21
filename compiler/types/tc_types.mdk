@@ -931,11 +931,26 @@ public export data TcConfig = TcConfig {
   tcSibling : List SiblingPair,
 }
 
+-- One instance selection (DICT section 3, rule inst): the goal, the impls whose heads match
+-- it in declaration order, and the most specific of them, absent when there is none.
+public export data SelectionNote = SelectionNote {
+  snIface : IfaceRef,
+  snArgs : List Mono,
+  snCandidates : List ImplRow,
+  snChosen : Option ImplRow,
+}
+
 -- What a drain calls for each module once the module's stamp steps have run: the
--- module's record and its goals, whose cells hold their final routes.  The recorder is
--- supplied with the sink, so the drain names no reader of the evidence
--- (`tc_dispatch_evidence`).
-export type DispatchRecorder = ModuleCtx -> List Obligation -> Unit
+-- module's record, the selections made in it, latest first, and its goals, whose cells
+-- hold their final routes.  The recorder is supplied with the sink, so the drain names no
+-- reader of the evidence (`tc_dispatch_evidence`).
+export type DispatchRecorder = ModuleCtx -> List SelectionNote -> List Obligation -> Unit
+
+public export data DispatchTrace = DispatchTrace {
+  dtRecorder : DispatchRecorder,
+  -- by the id of the module each was made in
+  dtSelections : Ref (OrdMap (List SelectionNote)),
+}
 
 -- The trace gates and buffers a test builds before a drive and reads after it.
 -- A gate is a plain `Bool` fixed when the sink is built; each buffer is a `Ref` so a
@@ -947,7 +962,7 @@ public export data TraceSink = TraceSink {
   tsNumericPredicateEntries : Ref (List NumericPredicateTraceEntry),
   tsMethodReturnEnabled : Bool,
   tsMethodReturnEntries : Ref (List MethodReturnTraceEntry),
-  tsDispatchRecorder : Option DispatchRecorder,
+  tsDispatch : Option DispatchTrace,
 }
 
 -- What a driver hands a drive as its first argument: the stdlib ownership of the

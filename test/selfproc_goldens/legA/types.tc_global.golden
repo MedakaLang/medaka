@@ -115,7 +115,7 @@ reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (If
 requireArgsAreRoot : Int -> List (String, Mono) -> List Ty -> Bool
 requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
-scopeImplMethods : ModuleCtx -> ScopeId -> List ImplMethod -> List ScopedImplMethod
+scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)
 substParams : List String -> List (String, Ty) -> List Ty
 superHeadCovers : List Ty -> List Ty -> Bool

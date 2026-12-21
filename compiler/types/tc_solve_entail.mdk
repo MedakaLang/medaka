@@ -24,6 +24,9 @@
 -- `tc_module`.
 
 import types.tc_types.{
+  DispatchTrace(..),
+  SelectionNote(..),
+  TraceSink(..),
   DeclEnvModule(..),
   DeclEnvs(..),
   GoalPayload(..),
@@ -842,14 +845,48 @@ goalHeadCon [] = None
 -- variables, so no instantiation can leave fewer than two incomparable matches:
 -- an open goal that reaches this arm is as ambiguous at quiescence as it is now
 -- (§6.2 T4, "rejected as ambiguous — never committed to a default instance").
-pickMostSpecificEntry : SiteCtx -> List Mono -> List KeyEntry -> Option KeyEntry
-pickMostSpecificEntry _sx _ [] = None
-pickMostSpecificEntry sx goals (e :: rest) =
-  match findMostSpecificEntry (e :: rest) (e :: rest)
-    Some best => Some best
-    None =>
-      reportAmbiguousOverlap sx goals (e :: rest)
+--
+-- [iface] is the interface the goal names, absent where the site's method leaves it
+-- undecided.
+pickMostSpecificEntry : SiteCtx ->
+  ImplEnv ->
+  Option IfaceRef ->
+  List Mono ->
+  List KeyEntry ->
+  Option KeyEntry
+pickMostSpecificEntry sx env iface goals entries =
+  let best = findMostSpecificEntry entries entries
+  noteSelection sx env iface goals entries best
+  match (best, entries)
+    (Some _, _) | (None, []) => best
+    (None, e :: _) =>
+      reportAmbiguousOverlap sx goals entries
       Some e
+
+-- Hands a drive that records dispatches the selection of [best] among [entries].
+noteSelection : SiteCtx ->
+  ImplEnv ->
+  Option IfaceRef ->
+  List Mono ->
+  List KeyEntry ->
+  Option KeyEntry ->
+  Unit
+noteSelection sx env iface goals entries best = match sx.sxModule.mcGraph.trace
+  None => ()
+  Some sink => match (sink.tsDispatch, iface)
+    (Some trace, Some named) =>
+      let mid = sx.sxModule.mcCells.currentModuleRef.value
+      let notes = trace.dtSelections.value
+      let note = SelectionNote {
+        snIface = named,
+        snArgs = goals,
+        snCandidates =
+          filterMap (entry => ieRowOfEntry env (Some entry)) entries,
+        snChosen = ieRowOfEntry env best,
+      }
+      trace.dtSelections :=
+        omInsert mid (note :: optionOr [] (omLookup mid notes)) notes
+    _ => ()
 
 -- #1155: the goal-site `T-AMBIGUOUS-INSTANCE`, with the two gates that keep it from
 -- over-rejecting.  [cands] is always ≥2 entries with no ⊑-minimum among them.
@@ -1018,7 +1055,12 @@ ieSelectRowByIface sx env iface goals = do
   hk <- goalHeadCon goals
   ieRowOfEntry
     env
-    (pickMostSpecificEntry sx goals (ieCandidatesForIface env hk iface goals))
+    (pickMostSpecificEntry
+      sx
+      env
+      (Some iface)
+      goals
+      (ieCandidatesForIface env hk iface goals))
 
 -- ENTRY POINT 2 of 3 — the METHOD-keyed row selector, read by the two element-dict
 -- route sites AND by the route WORD itself, through `keyForSite`.
@@ -1042,10 +1084,13 @@ ieSelectRowByMethod : SiteCtx ->
   Option ImplRow
 ieSelectRowByMethod sx env name goals = do
   hk <- goalHeadCon goals
+  let admitted = methodAdmissionHere sx.sxModule name
   ieRowOfEntry
     env
     (pickMostSpecificEntry
       sx
+      env
+      (admittedAlone admitted)
       goals
       -- #1386: interface from the OCCURRENCE spelling, method-set membership from
       -- its ORIGIN — both projected off the one name, inside the one query.
@@ -1054,8 +1099,12 @@ ieSelectRowByMethod sx env name goals = do
         env
         hk
         (originMethodName sx.sxModule name)
-        (methodAdmissionHere sx.sxModule name)
+        admitted
         goals))
+
+admittedAlone : Option (List IfaceRef) -> Option IfaceRef
+admittedAlone (Some [iface]) = Some iface
+admittedAlone _ = None
 
 -- Match an already-selected instance row against the complete predicate goal.
 -- The substitution and prerequisites are projections of that same row.
@@ -1627,6 +1676,8 @@ entailRigidLead sx m encl useScope (EKNestedTop iface _ walk rest) =
     let picked =
       pickMostSpecificEntry
         sx
+        env
+        (Some iface)
         goals
         (ieEntriesForIface (ieHeadRows None env) iface goals)
     map

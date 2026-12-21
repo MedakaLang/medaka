@@ -28,12 +28,12 @@ hasPredicateSlots : String -> PredicateSlotIndex -> Bool
 indexWithSlot : Ref (Array (Option a)) -> Int -> Array (Option a)
 inferDeclaredDictAt : ModuleCtx -> String -> EvId -> CDeclared -> (Mono, List (Int, Mono)) -> Mono
 inferDictAtFound : ModuleCtx -> String -> EvId -> MethodTrackedInstantiation -> Mono
-inferMethodAt : TcEnv -> String -> Ref String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono
+inferMethodAt : TcEnv -> EvId -> String -> Ref String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono
 inferMethodAtCell : TcEnv -> String -> EvCell -> Mono
 inferNumLit : TcEnv -> Int -> EvId -> Mono
 inferNumLitBare : ModuleCtx -> Int -> Ref (Option Float) -> Mono
-inferNumLitMethod : ModuleCtx -> MethodSchemeRow -> Ref Route -> Mono
-inferNumLitVar : TcEnv -> Int -> Ref (Option Float) -> Ref Route -> Mono
+inferNumLitMethod : ModuleCtx -> EvId -> MethodSchemeRow -> Ref Route -> Mono
+inferNumLitVar : TcEnv -> EvId -> Int -> Ref (Option Float) -> Ref Route -> Mono
 inferWideLit : TcEnv -> Int -> Int -> EvId -> String -> Mono
 instantiateMethodPredicateArgument : GraphCtx -> MethodInstantiationSubst -> Option Mono -> Option Mono
 instantiateMethodPredicateSlot : GraphCtx -> MethodPredicateSlot -> List (Int, Mono) -> Option PredicateSlot
@@ -65,28 +65,28 @@ nthMethodMono : Int -> List Mono -> Mono
 omittedParamVars : ModuleCtx -> List String -> Ty -> List (String, Mono)
 pinUnboundIds : ModuleCtx -> List Int -> List (Int, Mono) -> List (Int, Mono)
 pushAdmittedOccObl : ModuleCtx -> String -> Mono -> Unit
-pushArithGoal : ModuleCtx -> Ref Route -> Mono -> EvId -> Unit
+pushArithGoal : ModuleCtx -> EvId -> Ref Route -> Mono -> EvId -> Unit
 pushExactReturnObl : ModuleCtx -> MethodReturnRequest -> Unit
-pushMethodDictGoal : GraphCtx -> PendingMethodDict -> Unit
+pushMethodDictGoal : GraphCtx -> EvId -> PendingMethodDict -> Unit
 pushNumLitObl : ModuleCtx -> ClassPredicate -> Mono -> Option Loc -> ScopeId -> Unit
 pushNumlit : GraphCtx -> (Mono, Ref (Option Float), Int, Ref Route) -> Unit
 pushPendingObl : ModuleCtx -> IfaceRef -> List String -> Ty -> Mono -> List (String, Mono) -> Provenance -> Option Loc -> Unit
 pushRecDictAppGoal : GraphCtx -> RecDictApp -> Unit
-pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> PendingEntry -> Unit
+pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> EvId -> PendingEntry -> Unit
 qualConstraintFor : ModuleCtx -> String -> Option (List CSlot)
 qualConstraintIds : ModuleCtx -> String -> Option (List Int)
 recordArgSiteFn : ModuleCtx -> String -> Int -> Mono -> Unit
-recordArgStamp : ModuleCtx -> String -> Ref Route -> Ref (List Route) -> Ref Inner -> Int -> Mono -> List (String, Mono) -> Unit
-recordBinopGoals : ModuleCtx -> String -> Ref Route -> Mono -> Unit
-recordBinopSite : ModuleCtx -> String -> Ref Route -> Mono -> Unit
+recordArgStamp : ModuleCtx -> EvId -> String -> Ref Route -> Ref (List Route) -> Ref Inner -> Int -> Mono -> List (String, Mono) -> Unit
+recordBinopGoals : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
+recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit
 recordDeclaredBindingCall : ModuleCtx -> CDeclared -> List (Int, Mono) -> Unit
 recordExactMethodObligation : ModuleCtx -> MethodReturnRequest -> Mono
 recordIfaceObligation : ModuleCtx -> BuiltinClass -> Mono -> Unit
 recordImplObligation : ModuleCtx -> String -> Mono -> List (String, Mono) -> Mono
 recordInstantiatedMethodLevelSlots : ModuleCtx -> List PredicateSlot -> Option Loc -> ScopeId -> Unit
-recordMethodDicts : ModuleCtx -> String -> Ref (List Route) -> Ref Inner -> List (Int, Mono) -> Unit
-recordMethodDictsFromSlots : ModuleCtx -> List MethodPredicateSlot -> Ref (List Route) -> Ref Inner -> List (Int, Mono) -> Unit
+recordMethodDicts : ModuleCtx -> EvId -> String -> Ref (List Route) -> Ref Inner -> List (Int, Mono) -> Unit
+recordMethodDictsFromSlots : ModuleCtx -> EvId -> List MethodPredicateSlot -> Ref (List Route) -> Ref Inner -> List (Int, Mono) -> Unit
 recordMethodLevelObls : ModuleCtx -> List String -> Ty -> Mono -> Unit
 recordMethodLevelSlotObls : ModuleCtx -> List Constraint -> List (String, Mono) -> Unit
 recordMethodLevelSlotsOwned : ModuleCtx -> MethodSchemeRow -> List (Int, Mono) -> Option Loc -> ScopeId -> Unit
@@ -95,16 +95,16 @@ recordMethodObligationOwned : TcEnv -> String -> Scheme -> Mono -> MethodInstant
 recordNegatedLitRange : ModuleCtx -> Mono -> Expr -> Unit
 recordNumLitImplObligation : ModuleCtx -> MethodSchemeRow -> ClassPredicate -> Mono -> Option Loc -> ScopeId -> Mono
 recordNumLitObligationGuarded : ModuleCtx -> MethodSchemeRow -> ClassPredicate -> Mono -> Option Loc -> ScopeId -> Mono
-recordNumLitSite : ModuleCtx -> ClassPredicate -> Ref Route -> Mono -> Option Loc -> ScopeId -> Mono
+recordNumLitSite : ModuleCtx -> EvId -> ClassPredicate -> Ref Route -> Mono -> Option Loc -> ScopeId -> Mono
 recordNumlitLoc : ModuleCtx -> Mono -> Unit
 recordNumlitRange : ModuleCtx -> Mono -> Int -> Unit
-recordSite : TcEnv -> String -> Scheme -> Ref String -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono -> MethodInstantiationSubst -> Mono
-recordUnopSite : ModuleCtx -> String -> Ref Route -> Mono -> Unit
+recordSite : TcEnv -> EvId -> String -> Scheme -> Ref String -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono -> MethodInstantiationSubst -> Mono
+recordUnopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 siteCellLookup : GraphCtx -> EvId -> Result String SiteCell
 siteCellOf : GraphCtx -> EvId -> SiteCell
 siteFloatCell : GraphCtx -> EvId -> Ref (Option Float)
 siteHeadCell : GraphCtx -> EvId -> Ref String
-siteObligation : GoalKind -> Ref Inner -> PendingEntry -> Obligation
+siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
 stripLeadingMethodConstraints : Ty -> Ty
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)

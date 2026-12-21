@@ -17,10 +17,12 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl, listLen, reverseL}
 import string.{join}
+import support.ordmap.{omEmpty}
 import types.tc_types.{
-  AssumptionTraceEntry(..), DriveInputs(..), GraphCtx(..), TraceSink(..),
-  MethodReturnMemoView(..), ModuleCtx(..), NumericPredicateTraceEntry(..),
-  DriveOutputs(..), InvocationView(..), TcConfig(..), ElabFacts(..)
+  AssumptionTraceEntry(..), DispatchTrace(..), DriveInputs(..), GraphCtx(..),
+  TraceSink(..), MethodReturnMemoView(..), ModuleCtx(..),
+  NumericPredicateTraceEntry(..), DriveOutputs(..), InvocationView(..),
+  TcConfig(..), ElabFacts(..)
 }
 import types.dispatch_evidence.{DispatchSite}
 import types.evidence.{ScopeId(..)}
@@ -261,7 +263,7 @@ offTraceSink _ = TraceSink {
   tsNumericPredicateEntries = Ref [],
   tsMethodReturnEnabled = False,
   tsMethodReturnEntries = Ref [],
-  tsDispatchRecorder = None,
+  tsDispatch = None,
 }
 
 -- The trace builders and readers: a test builds a sink with `begin*`, passes it as
@@ -291,8 +293,12 @@ beginMethodReturnTrace _ = { offTraceSink () | tsMethodReturnEnabled = True }
 -- (`tc_dispatch_evidence`).
 export
 beginDispatchTrace : Ref (List DispatchSite) -> TraceSink
-beginDispatchTrace sites =
-  { offTraceSink () | tsDispatchRecorder = Some (dispatchRecorder sites) }
+beginDispatchTrace sites = { offTraceSink () |
+  tsDispatch = Some DispatchTrace {
+    dtRecorder = dispatchRecorder sites,
+    dtSelections = Ref omEmpty,
+  },
+}
 
 -- Test visibility (`typecheck_test.mdk`): the length of [gctx]'s method-cell index,
 -- which spans only its graph lineage.

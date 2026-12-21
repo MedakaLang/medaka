@@ -1,10 +1,11 @@
--- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatchRecorder`): it
+-- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatch`): it
 -- reads a drained module's goals and the cells the stampers wrote, and renders each dispatch
 -- as a `DispatchSite`.  It solves nothing: a route is read back, and the predicates beside it
 -- are projections of the row, the interface or the occurrence the route was built from, so a
 -- record cannot disagree with the published evidence.
 --
--- Spec: DICT section 2, section 3 (rules inst, assum and super).
+-- Spec: DICT section 2, section 3 (rules inst, assum and super), section 6.1 (the goal's
+-- unique minimum).
 -- Closure rule: no module of the typechecker imports this one; a drive reaches it only
 -- through the sink its caller built.
 
@@ -17,8 +18,8 @@ import support.ordmap.{
 import support.util.{contains, isNonEmptyL}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
-  InterfaceId(..), MethodBody(..), NoEvidenceReason(..), Owner(..), Premise(..),
-  SiteUse(..)
+  InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
+  Owner(..), Premise(..), SiteUse(..)
 }
 import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono, ppGo, ppTyAtom}
@@ -29,7 +30,7 @@ import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
 import types.tc_elab.{builtinClassOfMethod}
 import types.tc_env.{builtinIfaceRef, ieRowsAll, originMethodName}
-import types.tc_mono.{monoUnboundIds}
+import types.tc_mono.{monoUnboundIds, monoVecSameGiven, oblArgKey}
 import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
 import types.tc_shadow.{methodCellOf}
 import types.tc_solve.{
@@ -47,17 +48,18 @@ import types.tc_types.{
   InstRef(..), MethodReturnRequest(..), MethodReturnResolution(..),
   ModuleCells(..), ModuleCtx(..), Obligation(..), PendingDictApp(..),
   PendingMethodDict(..), PredicateSlot(..), PredicateSlotArgs(..),
-  RecDictApp(..), SiteKind(..)
+  RecDictApp(..), SelectionNote(..), SiteKind(..)
 }
 
 -- What a module's records are built from: its record, its visible impls by route word, its
--- givens by the dictionary parameter that holds them, and its bindings whose constraints
--- were inferred.
+-- givens by the dictionary parameter that holds them, its bindings whose constraints were
+-- inferred, and the selections made in it by their goal (`goalKey`).
 data Recorder = Recorder {
   rcModule : ModuleCtx,
   rcRows : OrdMap ImplRow,
   rcGivens : OrdMap (List GivenEntry),
   rcInferred : OrdMap Unit,
+  rcSelections : OrdMap (List SelectionNote),
 }
 
 -- The type-variable names of one site's record, shared by every goal it renders.
@@ -85,18 +87,19 @@ data SolvedUse = SolvedUse {
   suMethod : Option String,
 }
 
--- The recorder that appends each module's sites to [sites], in the order their goals
--- were recorded.
+-- The recorder that adds each module's sites to [sites], in the order their goals were
+-- recorded, ahead of those of the modules drained before it.
 export
 dispatchRecorder : Ref (List DispatchSite) -> DispatchRecorder
-dispatchRecorder sites mctx goals =
+dispatchRecorder sites mctx selections goals =
   let rc = Recorder {
     rcModule = mctx,
     rcRows = rowsByWord mctx,
     rcGivens = givensByName mctx,
     rcInferred = omFromNames mctx.mcCells.promotedRef.value omEmpty,
+    rcSelections = selectionsByGoal selections,
   }
-  sites := sites.value ++ flatMap (sitesOf rc) (reverse goals)
+  sites := flatMap (sitesOf rc) (reverse goals) ++ sites.value
 
 -- Two impls sharing a word are a conflict the program is rejected for; the first stands.
 rowsByWord : ModuleCtx -> OrdMap ImplRow
@@ -124,6 +127,27 @@ givensByName mctx =
     omEmpty
     (filter (entry => entry.geProvenance == DirectGiven) entries)
 
+-- Latest first within a key: a goal selected on again after inference bound more of it is
+-- read as it was last decided.
+selectionsByGoal : List SelectionNote -> OrdMap (List SelectionNote)
+selectionsByGoal notes =
+  fold
+    (acc note =>
+      let key = goalKey (PosedGoal note.snIface note.snArgs)
+      omInsert key (note :: optionOr [] (omLookup key acc)) acc)
+    omEmpty
+    (reverse notes)
+
+-- A key that equal goals share; `selectionFor` compares the goals themselves.
+goalKey : PosedGoal -> String
+goalKey (PosedGoal iface args) =
+  "\{ifaceWordOf iface.irOrigin iface.irName}|\{join "" (map oblArgKey args)}"
+
+selectionFor : Recorder -> PosedGoal -> Option SelectionNote
+selectionFor rc (goal@(PosedGoal _ args)) = do
+  notes <- omLookup (goalKey goal) rc.rcSelections
+  find (note => monoVecSameGiven note.snArgs args) notes
+
 sitesOf : Recorder -> Obligation -> List DispatchSite
 sitesOf rc o = map (siteOf rc o) (solvedUses rc.rcModule o)
 
@@ -133,6 +157,7 @@ siteOf rc o use =
   let names = VarNames (Ref []) (Ref 0)
   let rd = Reader { rdRecorder = rc, rdScope = o.oScope, rdNames = names }
   let goal = map (renderGoal names) use.suGoal
+  let evidence = evidenceAt rd use
   DispatchSite {
     dsModule = mid,
     dsNode = node,
@@ -140,41 +165,29 @@ siteOf rc o use =
     dsOwner = ownerAt rc.rcModule.mcGraph o.oScope,
     dsUse = use.suUse,
     dsGoal = goal,
-    dsEvidence = evidenceAt rd use,
-    dsBody = andThen use.suMethod (bodyIn rc use.suRoute),
+    dsEvidence = evidence,
+    dsBody = andThen use.suMethod (bodyIn rc evidence),
   }
 
--- Whether the instance [route] names supplies [method] or leaves it to the interface's
--- default; `None` for a route that names no instance, whose body the caller picks.
-bodyIn : Recorder -> Route -> String -> Option MethodBody
-bodyIn rc (RKey word _ _) method = do
-  (ImplRow _ _ _ _ _ supplied _) <- omLookup word rc.rcRows
+-- Whether the instance chosen supplies [method] or leaves it to the interface's default;
+-- `None` where no instance was chosen here.
+bodyIn : Recorder -> Evidence -> String -> Option MethodBody
+bodyIn rc (FromInstance ins) method = do
+  (ImplRow _ _ _ _ _ supplied _) <- omLookup ins.insImpl.implId rc.rcRows
   if contains (originMethodName rc.rcModule method) supplied then
     Some SuppliedBody
   else
     Some DefaultBody
-bodyIn _ _ _ = None
+bodyIn _ (FromGiven _ _ | BuiltIn _ | NoEvidence _) _ = None
 
 -- ── what a goal's site wrote, and the predicate it posed ──────────────────────
 
 solvedUses : ModuleCtx -> Obligation -> List SolvedUse
 solvedUses mctx o = match o.oPayload
   GPSite name m (SKArg _ full omitted) =>
-    let args = optionOr [m] (occurrenceParamMonos mctx name full omitted)
-    [
-      methodUse
-        mctx
-        o
-        (map (iface => PosedGoal iface args) (methodIfaceHere mctx name)),
-    ]
+    [methodUse mctx o (occurrenceGoal mctx name m full omitted)]
   GPSite name m (SKReturn _ full) =>
-    let args = optionOr [m] (occurrenceParamMonos mctx name full [])
-    [
-      methodUse
-        mctx
-        o
-        (map (iface => PosedGoal iface args) (methodIfaceHere mctx name)),
-    ]
+    [methodUse mctx o (occurrenceGoal mctx name m full [])]
   GPSite name m (SKExactReturn _ request) =>
     [methodUse mctx o (Some (exactReturnGoal mctx name m request))]
   GPSite name _ (SKAdmittedReturn iface _ full) =>
@@ -232,6 +245,18 @@ solvedUses mctx o = match o.oPayload
         (MethodConstraint cell.ecName.value)
         (map slotGoal slots)
         (solvedRoutes o.oDest)
+
+-- The goal of an occurrence of [name] at type [full]: its interface's whole argument
+-- vector, or the dispatched type [m] alone where the vector could not be read off [full].
+occurrenceGoal : ModuleCtx ->
+  String ->
+  Mono ->
+  Mono ->
+  List (String, Mono) ->
+  Option PosedGoal
+occurrenceGoal mctx name m full omitted =
+  let args = optionOr [m] (occurrenceParamMonos mctx name full omitted)
+  map (iface => PosedGoal iface args) (methodIfaceHere mctx name)
 
 isBinopGoal : GoalKind -> Bool
 isBinopGoal GKBinopSite = True
@@ -350,27 +375,69 @@ slotGoal slot = match givenGoal slot
 -- ── routes as evidence ────────────────────────────────────────────────────────
 
 evidenceAt : Reader -> SolvedUse -> Evidence
-evidenceAt rd use = match (use.suRoute, use.suBuiltin)
-  (RNone, Some head) => BuiltIn head
-  (route, _) => match use.suGoal
-    Some (PosedGoal _ args) => routeEvidence rd args route
-    None => routeEvidence rd [] route
+evidenceAt rd use = match (use.suRoute, use.suBuiltin, use.suGoal)
+  (RNone, Some head, _) => BuiltIn head
+  (RNone, None, None) => NoEvidence UndecidedInterface
+  (route, _, None) => givenEvidence rd route
+  (route, _, Some goal) => routeEvidence rd goal route
 
--- The evidence [route] holds for a goal of arguments [args].
-routeEvidence : Reader -> List Mono -> Route -> Evidence
-routeEvidence _ _ RNone = NoEvidence NoRoute
+-- The evidence [route] holds for [goal].
+routeEvidence : Reader -> PosedGoal -> Route -> Evidence
+routeEvidence rd goal RNone = NoEvidence (missingReason rd goal)
 routeEvidence _ _ (RScalar head) = BuiltIn head
 routeEvidence rd _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
   givenEvidence rd route
-routeEvidence rd args (RKey word reqs sups) =
+routeEvidence rd goal (RKey word reqs sups) = match (
+  omLookup word rd.rdRecorder.rcRows,
+  ambiguity rd goal,
+)
+  (_, Some candidates) => NoEvidence (AmbiguousInstances candidates)
+  (None, None) => NoEvidence Unexplained
+  (Some row, None) => FromInstance (instanceFacts rd goal row reqs sups)
+
+missingReason : Reader -> PosedGoal -> NoEvidenceReason
+missingReason rd goal = match ambiguity rd goal
+  Some candidates => AmbiguousInstances candidates
+  None =>
+    match map (note => note.snCandidates) (selectionFor rd.rdRecorder goal)
+      Some [] => NoInstance
+      Some _ | None => NoRoute
+
+-- The impls that match [goal] where none of them is the most specific.  The solver
+-- reports such a goal and still commits its route to the first of them, so a route there
+-- is no evidence.
+ambiguity : Reader -> PosedGoal -> Option (List ImplFacts)
+ambiguity rd goal = match selectionFor rd.rdRecorder goal
+  Some note if isNone note.snChosen && isNonEmptyL note.snCandidates =>
+    Some (map implFacts note.snCandidates)
+  _ => None
+
+instanceFacts : Reader ->
+  PosedGoal ->
+  ImplRow ->
+  List Route ->
+  List Route ->
+  InstanceFacts
+instanceFacts rd (goal@(PosedGoal _ args)) row reqs sups =
   let mctx = rd.rdRecorder.rcModule
-  match omLookup word rd.rdRecorder.rcRows
-    None => NoEvidence Unexplained
-    Some (row@(ImplRow _ _ iface _ _ _ _)) =>
-      FromInstance
-        (implFacts row)
-        (premises rd (requiredGoals mctx args row) reqs)
-        (premises rd (superGoals mctx iface args) sups)
+  let (ImplRow _ _ iface _ _ _ _) = row
+  InstanceFacts {
+    insImpl = implFacts row,
+    insCandidates = candidatesOf rd goal row,
+    insRequires = premises rd (requiredGoals mctx args row) reqs,
+    insSupers = premises rd (superGoals mctx iface args) sups,
+  }
+
+-- The impls the selection of [row] for [goal] compared: absent where the goal's recorded
+-- selection is not the one that chose [row].
+candidatesOf : Reader -> PosedGoal -> ImplRow -> Option (List ImplFacts)
+candidatesOf rd goal row = do
+  note <- selectionFor rd.rdRecorder goal
+  chosen <- note.snChosen
+  if rowRouteKey chosen == rowRouteKey row then
+    Some (map implFacts note.snCandidates)
+  else
+    None
 
 givenEvidence : Reader -> Route -> Evidence
 givenEvidence rd route =
@@ -452,8 +519,8 @@ premises rd goals0 routes0 = go goals0 routes0
     go (goal :: goals) [] =
       Premise (renderGoal rd.rdNames goal) (NoEvidence NotCarried)
         :: go goals []
-    go ((goal@(PosedGoal _ args)) :: goals) (route :: routes) =
-      Premise (renderGoal rd.rdNames goal) (routeEvidence rd args route)
+    go (goal :: goals) (route :: routes) =
+      Premise (renderGoal rd.rdNames goal) (routeEvidence rd goal route)
         :: go goals routes
 
 -- The `requires` of [row] at a goal of arguments [args].

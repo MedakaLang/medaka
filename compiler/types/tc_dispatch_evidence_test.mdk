@@ -12,8 +12,8 @@ import support.diag_codes.{codeText}
 import test.{Expectation, expectAll, expectEqual}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
-  InterfaceId(..), MethodBody(..), NoEvidenceReason(..), Owner(..), Premise(..),
-  SiteUse(..)
+  InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
+  Owner(..), Premise(..), SiteUse(..)
 }
 import types.tc_solve_test_support.{beginDispatchTrace, traced}
 import types.publish.{CheckedProgram(..), TcReport(..)}
@@ -139,15 +139,28 @@ goalText : Goal -> String
 goalText goal = join " " (goal.goalInterface.interfaceName :: goal.goalArgs)
 
 evidenceText : Evidence -> String
-evidenceText (FromInstance impl_ reqs supers) =
-  "impl \{impl_.implHead}\{premisesText "requires" reqs}\{premisesText "super" supers}"
+evidenceText (FromInstance ins) =
+  let among = match ins.insCandidates
+    Some [_] => ""
+    Some several => " among \{implsText several}"
+    None => " by no comparison"
+  let reqs = premisesText "requires" ins.insRequires
+  let supers = premisesText "super" ins.insSupers
+  "impl \{ins.insImpl.implHead}\{among}\{reqs}\{supers}"
 evidenceText (FromGiven given path) =
   let how = if given.givenDeclared then "declared" else "inferred"
   "given \{goalText given.givenPredicate}, \{how} by \{ownerText given.givenOwner}\{pathText path}"
 evidenceText (BuiltIn head) = "built-in \{head}"
+evidenceText (NoEvidence NoInstance) = "no impl"
+evidenceText (NoEvidence (AmbiguousInstances impls)) =
+  "ambiguous among \{implsText impls}"
+evidenceText (NoEvidence UndecidedInterface) = "undecided interface"
 evidenceText (NoEvidence NoRoute) = "no route"
 evidenceText (NoEvidence NotCarried) = "not carried"
 evidenceText (NoEvidence Unexplained) = "unexplained"
+
+implsText : List ImplFacts -> String
+implsText impls = join ", " (map (i => i.implHead) impls)
 
 pathText : List InterfaceId -> String
 pathText [] = ""
@@ -190,7 +203,9 @@ test "the more specific of two matching impls answers, with no premise" = expect
     use = tag (Box True)
     """
   []
-  ["use: tag: Tag (Box Bool) <- impl Tag (Box Bool)"]
+  [
+    "use: tag: Tag (Box Bool) <- impl Tag (Box Bool) among Tag (Box a), Tag (Box Bool)",
+  ]
 
 test "a comparison or an append on a primitive is the target's operation" = expectDispatches
   """
@@ -369,7 +384,7 @@ test "a method name two interfaces declare keeps the interface its import binds 
     use b = mark b
     """
     ["T-NO-IMPL"]
-    ["use: mark: Left Bool <- no route"]
+    ["use: mark: Left Bool <- no impl"]
 
 -- `right` with its interface private: no name `m` can write is ambiguous, and an import of
 -- the whole module still admits the declaration for `mark`, so the receiver decides.
@@ -425,7 +440,63 @@ test "a method name whose interface nothing decides is recorded with no goal" =
     use s = mark s
     """
     ["T-AMBIGUOUS-METHOD"]
-    ["use: mark: ? <- no route"]
+    ["use: mark: ? <- undecided interface"]
+
+pairDecls : String
+pairDecls =
+  """
+  data Pair a b = Pair a b
+  interface P a where
+    p : a -> Unit
+    q : a -> Unit
+    q _ = ()
+  impl P (Pair Int b) where
+    p _ = ()
+  impl P (Pair a Int) where
+    p _ = ()
+  """
+
+-- DICT section 6 C1: both heads match and neither covers the other.  Neither supplies `q`,
+-- and the record claims no body for a goal no impl was chosen for.
+test "a goal two impls match equally well names both and chooses neither" =
+  expectDispatches
+    """
+    \{pairDecls}
+    use : Pair Int Int -> Unit
+    use x = q x
+    """
+    ["T-AMBIGUOUS-INSTANCE"]
+    [
+      "use: q: P (Pair Int Int) <- ambiguous among P (Pair Int b), P (Pair a Int)",
+    ]
+
+test "a goal no impl matches has none" =
+  expectDispatches
+    """
+    \{pairDecls}
+    use = p True
+    """
+    ["T-NO-IMPL"]
+    ["use: p: P Bool <- no impl"]
+
+-- The impl's head alone decides the choice, so the unmet premise does not undo it.
+test "an impl whose premise is ambiguous or missing is chosen with that premise unmet" =
+  expectDispatches
+    """
+    \{pairDecls}
+    data Box a = Box a
+    impl P (Box a) requires P a where
+      p _ = ()
+    twice : Box (Pair Int Int) -> Unit
+    twice x = p x
+    never : Box Bool -> Unit
+    never x = p x
+    """
+    ["T-NO-IMPL", "T-AMBIGUOUS-INSTANCE"]
+    [
+      "twice: p: P (Box (Pair Int Int)) <- impl P (Box a) [requires P (Pair Int Int) <- ambiguous among P (Pair Int b), P (Pair a Int)]",
+      "never: p: P (Box Bool) <- impl P (Box a) [requires P Bool <- no impl]",
+    ]
 
 -- `g` is generalized, so each use passes it the dictionary its own argument needs: two
 -- givens of `both`, never one shared by both uses.
@@ -481,6 +552,29 @@ test "a structured goal is an impl's under a signature, and the caller's without
     "open: tag: Tag (Box a) <- given Tag (Box a), inferred by open",
   ]
 
+-- One impl is all each goal can reach, and matching still commits neither: the caller of
+-- `relay` chooses `a`.
+test "a goal over a type its binding's caller chooses is that caller's, not the one impl it could reach" = expectDispatches
+  """
+    data Box a = Box a
+    interface Tweak a b where
+      tweak : b -> a -> a
+    impl Tweak (Box Int) Int where
+      tweak _ x = x
+    impl Tweak (Box Int) Bool where
+      tweak _ x = x
+    value : (Tweak a Int, Tweak a Bool) => Int -> a -> a
+    value n x = tweak True (tweak n x)
+    relay n x = value n x
+    """
+  []
+  [
+    "value: tweak: Tweak a Bool <- given Tweak a Bool, declared by value",
+    "value: tweak: Tweak a Int <- given Tweak a Int, declared by value",
+    "relay: value#0: Tweak a Int <- given Tweak a Int, inferred by relay",
+    "relay: value#1: Tweak a Bool <- given Tweak a Bool, inferred by relay",
+  ]
+
 test "a generalized local owns its given, and each use supplies its own evidence" = expectDispatches
   """
     \{tagDecls}
@@ -530,12 +624,12 @@ publishedWords (RKey word reqs sups) =
   word :: flatMap publishedWords (reqs ++ sups)
 
 recordedWords : Evidence -> List String
-recordedWords (FromInstance impl_ reqs sups) =
-  impl_.implId
+recordedWords (FromInstance ins) =
+  ins.insImpl.implId
     :: flatMap
       (premise => match premise
         Premise _ evidence => recordedWords evidence)
-      (reqs ++ sups)
+      (ins.insRequires ++ ins.insSupers)
 recordedWords (FromGiven _ path) = "given" :: map (_ => "super") path
 recordedWords (BuiltIn _ | NoEvidence _) = []
 
