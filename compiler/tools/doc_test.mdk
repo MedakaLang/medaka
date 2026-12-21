@@ -8,7 +8,7 @@ import string.{countOccurrences, lines}
 import test.{expectAll, expectEqual, expectTextContainsAll}
 import tools.doc.{
   docParseError, DocEntry(..), DocKind(..), ModuleDoc(..), expandBlockLines,
-  renderIndex, renderModulePage
+  renderIndex, renderInventory, renderModulePage
 }
 
 -- `data HmacKey` at line 3, `hmacKey` at line 9: same slug `hmackey`.
@@ -65,6 +65,97 @@ test "the index lists an interface's methods under it, typed as functions and li
       "- [`Walk`](m.md#walk): `interface Walk (t : Type -> Type)`\n  - [`walk`](m.md#walk): `Walk t => (b -> a -> <e> b) -> b -> t a -> <e> b`\n  - [`size`](m.md#walk): `Walk t => t a -> Int`\n  - [`gather`](m.md#walk): `(Walk t, Monoid w) => (a -> w) -> t a -> w`\n- [`walkAll`](m.md#walkall): `Walk t => t a -> Int`\n",
     ]
     (renderIndex [interfacePage])
+
+-- # The inventory
+
+inventoryLines : List ModuleDoc -> List String
+inventoryLines mds = filter (/= "") (lines (renderInventory mds))
+
+test "the inventory has a line for each name, an interface's methods after it" =
+  expectEqual
+    [
+      "[",
+      "{\"module\":\"m\",\"name\":\"Walk\",\"kind\":\"interface\",\"signature\":\"interface Walk t\\n  walk : t a -> Int\\n  stop : t a -> Bool\\n  stop : _\",\"summary\":\"Things to walk.\",\"doc\":\"Things to walk. `stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
+      "{\"module\":\"m\",\"name\":\"walk\",\"kind\":\"method\",\"signature\":\"walk : Walk t => t a -> Int\",\"parent\":\"Walk\",\"summary\":\"Things to walk.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
+      "{\"module\":\"m\",\"name\":\"stop\",\"kind\":\"method\",\"signature\":\"stop : Walk t => t a -> Bool\",\"parent\":\"Walk\",\"summary\":\"`stop` ends it.\",\"page\":\"m.md\",\"anchor\":\"walk\"},",
+      "{\"module\":\"m\",\"name\":\"go\",\"kind\":\"value\",\"signature\":\"go : Int -> Int\",\"call\":\"go n\",\"page\":\"m.md\",\"anchor\":\"go\"}",
+      "]",
+    ]
+    (inventoryLines [
+      ModuleDoc
+        "m"
+        ""
+        [
+          DocEntry "Part" "" "" "" KSection 1,
+          DocEntry
+            "Walk"
+            "interface Walk t\n  walk : t a -> Int\n  stop : t a -> Bool\n  stop : _"
+            ""
+            "Things to walk. `stop` ends it."
+            KPlain
+            2,
+          DocEntry "go" "go : Int -> Int" "go n" "" KPlain 3,
+        ]
+        [],
+    ])
+
+-- An instance with no prose has no heading of its own to cite.
+test "an instance in the inventory cites the heading it is listed under" =
+  expectTextContainsAll
+    [
+      "\"name\":\"Eq T\",\"kind\":\"instance\",\"signature\":\"impl Eq T\",\"page\":\"m.md\",\"anchor\":\"t\"",
+      "\"name\":\"Eq Int\",\"kind\":\"instance\",\"signature\":\"impl Eq Int\",\"page\":\"m.md\",\"anchor\":\"instances\"",
+    ]
+    (renderInventory [
+      ModuleDoc
+        "m"
+        ""
+        [
+          DocEntry "T" "data T\n  = T" "" "" KTypeDecl 1,
+          DocEntry "Eq T" "impl Eq T" "" "" (KImplOn (Some "T")) 1,
+          DocEntry "Eq Int" "impl Eq Int" "" "" (KImplOn (Some "Int")) 2,
+        ]
+        ["T"],
+    ])
+
+valueNamed : String -> DocEntry
+valueNamed name = DocEntry name "\{name} : Int" "" "" KPlain 1
+
+-- `list` exports `split`, which its table calls `splitOn`, and `length`, so
+-- `length` is no foreign name there for its `size`.
+test "the inventory carries the foreign names that resolve answers" = expectAll
+  [
+    expectTextContainsAll
+      [
+        "\"signature\":\"unique : Int\",\"aliases\":[\"uniq\",\"nub\",\"distinct\",\"dedup\"]",
+        "\"signature\":\"split : Int\",\"aliases\":[\"splitOn\"]",
+        "\"signature\":\"size : Int\",\"aliases\":[\"len\"]",
+      ]
+      (renderInventory [
+        ModuleDoc
+          "list"
+          ""
+          (map valueNamed ["unique", "split", "size", "length"])
+          [],
+      ]),
+    expectTextContainsAll
+      ["\"aliases\":[\"Just\",\"Nothing\",\"Maybe\"]"]
+      (renderInventory [
+        ModuleDoc
+          "core"
+          ""
+          [
+            DocEntry
+              "Option"
+              "data Option a\n  = Some a\n  | None"
+              ""
+              ""
+              KTypeDecl
+              1,
+          ]
+          ["Option"],
+      ]),
+  ]
 
 -- A function named like its module collides with the page title heading.
 titlePage : ModuleDoc

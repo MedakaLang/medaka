@@ -209,7 +209,7 @@ import tools.doc.{
   mdName,
   renderModulePage,
   renderIndex,
-  libraryInventoryJson,
+  renderInventory,
   rebucketLibraryImpls,
 }
 import tools.lint.{
@@ -2718,7 +2718,7 @@ writeLibraryOutputs outDir mds =
   checkDistinctModuleNames mds
   writeLibraryPages outDir mds
   writeLibraryFile outDir "index.md" (renderIndex mds)
-  writeLibraryFile outDir "inventory.json" (render (libraryInventoryJson mds))
+  writeLibraryFile outDir "inventory.json" (renderInventory mds)
 
 writeLibraryPages : String -> List ModuleDoc -> <IO> Unit
 writeLibraryPages _ [] = ()

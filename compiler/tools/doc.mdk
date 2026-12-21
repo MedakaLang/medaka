@@ -3,7 +3,7 @@
 -- A doc-comment extractor and Markdown renderer, in two modes:
 --   • SINGLE-FILE (`runDoc`) — one module in, one Markdown page on stdout.
 --   • LIBRARY (`computeModuleDoc` + `renderModulePage`/`renderIndex`/
---     `libraryInventoryJson`, driven by `medaka doc --out DIR`) — many modules
+--     `renderInventory`, driven by `medaka doc --out DIR`) — many modules
 --     in, one page each plus an index and a machine-readable inventory, with
 --     library-wide corrections (`rebucketLibraryImpls`) no single-file run can
 --     make.
@@ -58,6 +58,7 @@ import frontend.ast.{
   deriveRefName,
   authTermsSurface,
 }
+import support.foreign_names.{exportAliases, preludeAliases}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{pubSchemes}
 import frontend.resolve.{internalExterns}
@@ -69,14 +70,15 @@ import support.stage_count.{stageExit}
 import driver.diagnostics.{projectEntrySchemes, freshLoad, loadErrorText}
 import driver.loader.{canonicalPathId, loadProgramFilesLocatedE, readSource}
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
-import json.{Json(..), jObject, jArray}
+import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
 import list.{last}
 import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
 import string as Str
 import regex.{
-  Regex, Match, compileOrPanic, isMatch, replaceAll, escape, find, findAll
+  Regex, Match, compileOrPanic, isMatch, replaceAll, escape, find as findMatch,
+  findAll
 }
 
 -- ── cli surface ──────────────────────────────────────────────────────────
@@ -89,8 +91,8 @@ docHelpText = stringConcat [
   "Single-file mode prints Markdown for every PUBLIC declaration (with\n",
   "inferred type schemes) in <file.mdk> to stdout.\n", "\n",
   "Library mode (--out DIR) writes one Markdown page per module, an\n",
-  "index.md linking them, and an inventory.json (name -> module ->\n",
-  "signature) into DIR.\n", "\n",
+  "index.md linking them, and an inventory.json (every name with its\n",
+  "kind, signature, documentation and page) into DIR.\n", "\n",
   "  --out DIR   output directory; enables library mode\n"
 ]
 
@@ -1408,7 +1410,7 @@ runDoc runtimeSrc coreSrc src filename roots =
 -- the entries alone cannot answer it, see `declaredTypeNames`).
 -- Constructors are public (with `DocEntry`/`DocKind`) so `doc_test.mdk` can
 -- build pages; `medaka_cli.mdk`'s library-mode driver still reads it only
--- through `mdName` + `renderModulePage`/`renderIndex`/`libraryInventoryJson`.
+-- through `mdName` + `renderModulePage`/`renderIndex`/`renderInventory`.
 public export data ModuleDoc =
   ModuleDoc String String (List DocEntry) (List String)
 
@@ -1795,22 +1797,202 @@ stringTrimDashEnd s =
   else
     s
 
--- Machine-readable inventory (#2306 step 1's artifact): every documented
--- name -> module -> signature, across the library.
+-- The library inventory: a JSON array holding one object for every documented
+-- name, an interface's methods included, so a search over it finds every
+-- callable.  Each entry is on a line of its own, so a change to one name is a
+-- change to one line of the committed file.
 export
-libraryInventoryJson : List ModuleDoc -> Json
-libraryInventoryJson mds = jArray (concatMapDoc inventoryEntriesFor mds)
+renderInventory : List ModuleDoc -> String
+renderInventory mds =
+  "[\n\{joinWith ",\n" (map render (concatMapDoc inventoryEntriesFor mds))}\n]\n"
 
 inventoryEntriesFor : ModuleDoc -> List Json
 inventoryEntriesFor (ModuleDoc moduleName _ entries _) =
-  map (inventoryEntryJson moduleName) (filter (e => not (isSection e)) entries)
+  let tbl = pageAnchors moduleName entries
+  let exported =
+    S.fromList
+      (concatMapDoc
+        exportedNames
+        (filter (e => not (isSection e) && not (isImpl e)) entries))
+  let held = heldAliases moduleName exported
+  concatMapDoc
+    (e =>
+      if isSection e then
+        []
+      else
+        map
+          (inventoryJson moduleName (inventoryAnchor tbl entries e) held)
+          (inventoryRows e))
+    entries
 
-inventoryEntryJson : String -> DocEntry -> Json
-inventoryEntryJson moduleName (DocEntry name sig _ _ _ _) = jObject [
-  ("module", JString moduleName),
-  ("name", JString name),
-  ("signature", JString sig),
-]
+-- One name of the inventory.  `call` is the call shape the page prints under a
+-- function's type, which names the parameters `doc` refers to.  `within` is a
+-- method's interface.
+data InventoryRow = InventoryRow {
+  name : String,
+  kind : InventoryKind,
+  signature : String,
+  call : String,
+  summary : String,
+  doc : String,
+  within : Option String,
+}
+
+data InventoryKind =
+  | InvValue
+  | InvType
+  | InvInterface
+  | InvMethod
+  | InvInstance
+  deriving (Eq)
+
+inventoryKindName : InventoryKind -> String
+inventoryKindName InvValue = "value"
+inventoryKindName InvType = "type"
+inventoryKindName InvInterface = "interface"
+inventoryKindName InvMethod = "method"
+inventoryKindName InvInstance = "instance"
+
+-- An entry's own row, then one for each method of an interface.
+inventoryRows : DocEntry -> List InventoryRow
+inventoryRows (e@(DocEntry name sig head doc _ _)) =
+  let prose = renderDocProse doc
+  let own = InventoryRow {
+    name = name,
+    kind = inventoryKind e,
+    signature = sig,
+    call = head,
+    summary = firstSentence prose,
+    doc = prose,
+    within = None,
+  }
+  own :: map (methodInventoryRow name prose) (typedMethods sig)
+
+inventoryKind : DocEntry -> InventoryKind
+inventoryKind (DocEntry _ _ _ _ KTypeDecl _) = InvType
+inventoryKind (DocEntry _ _ _ _ (KImplOn _) _) = InvInstance
+inventoryKind (DocEntry name sig _ _ _ _)
+  | startsWith "interface " sig = InvInterface
+  | startsWith "type " sig || startsCapital name = InvType
+  | otherwise = InvValue
+
+-- A capitalized plain entry is a type or an interface re-exported by name.
+startsCapital : String -> Bool
+startsCapital name = isMatch capitalRe name
+
+capitalRe : Regex
+capitalRe = compileOrPanic "^[A-Z]"
+
+-- A method has no comment of its own, so what the inventory says of it is the
+-- first sentence of its interface's that names it.
+methodInventoryRow : String -> String -> (String, String) -> InventoryRow
+methodInventoryRow iface prose (name, ty) =
+  let naming =
+    find
+      (s => Str.contains "`\{name}`" s || Str.contains "`\{name} " s)
+      (proseSentences prose)
+  InventoryRow {
+    name = name,
+    kind = InvMethod,
+    signature = "\{name} : \{ty}",
+    call = "",
+    summary = optionOrElse (_ => firstSentence prose) naming,
+    doc = "",
+    within = Some iface,
+  }
+
+-- The sentences of a rendered doc, its examples left out.
+proseSentences : String -> List String
+proseSentences prose =
+  split "\n\n" prose
+    |> filter (not << startsWith "```")
+    |> concatMapDoc sentencesOf
+
+sentencesOf : String -> List String
+sentencesOf "" = []
+sentencesOf text =
+  let cut = firstSentenceCut text
+  firstSentence text :: sentencesOf (trimAscii (dsub cut (dlen text) text))
+
+-- An empty `call`, `summary` or `doc` is left out, and so are absent facts.
+inventoryJson : String ->
+  String ->
+  List (String, String) ->
+  InventoryRow ->
+  Json
+inventoryJson moduleName anchor held row =
+  let text key value = if value == "" then [] else [(key, JString value)]
+  let parent = match row.within
+    None => []
+    Some iface => [("parent", JString iface)]
+  let aliases = match foreignNames held row
+    [] => []
+    names => [("aliases", jArray (map JString names))]
+  jObject
+    ([
+        ("module", JString moduleName),
+        ("name", JString row.name),
+        ("kind", JString (inventoryKindName row.kind)),
+        ("signature", JString row.signature),
+      ]
+      ++ text "call" row.call
+      ++ parent
+      ++ text "summary" row.summary
+      ++ text "doc" row.doc
+      ++ aliases
+      ++ [("page", JString "\{moduleName}.md"), ("anchor", JString anchor)])
+
+-- Where the page shows an entry.  An instance with no prose has no heading: it
+-- is named under its type's, or in the closing "Instances" list.
+inventoryAnchor : AnchorTable -> List DocEntry -> DocEntry -> String
+inventoryAnchor tbl entries e
+  | isListedImpl e && entryDoc e == "" =
+    let owner = find (isTypeNamed (instanceKey e)) entries
+    optionOrElse (_ => slugifyAnchor "Instances") (map (anchorOf tbl) owner)
+  | otherwise = anchorOf tbl e
+
+-- The names an entry puts in scope: its own, a type's constructors, an
+-- interface's methods.
+exportedNames : DocEntry -> List String
+exportedNames (DocEntry name sig _ _ _ _) =
+  name :: constructorNames sig ++ map fst (typedMethods sig)
+
+-- The constructors a type's rendered declaration shows.
+constructorNames : String -> List String
+constructorNames sig =
+  if startsWith "data " sig || startsWith "newtype " sig then
+    map (m => dsub (m.start + 4) m.end sig) (findAll constructorRe sig)
+      ++ map
+        (m => optionOr "" (last (split " " (dsub m.start m.end sig))))
+        (findAll newtypeCtorRe sig)
+  else
+    []
+
+-- A constructor on a line of its own, `  = Some a` or `  | None`.
+constructorRe : Regex
+constructorRe = compileOrPanic "(?m)^  [=|] [A-Z][A-Za-z0-9_']*"
+
+newtypeCtorRe : Regex
+newtypeCtorRe = compileOrPanic "^newtype [^=]*= [A-Z][A-Za-z0-9_']*"
+
+-- The foreign names that stand for a module's exports, from the tables
+-- `resolve` answers unbound names with, and by the same rule: a row holds only
+-- where the module does not export the foreign name itself.
+heldAliases : String -> S.Set String -> List (String, String)
+heldAliases moduleName exported =
+  let prelude = moduleName == "core" || preludeOnlyModule moduleName
+  (if prelude then preludeAliases else []) ++ exportAliases moduleName
+    |> filter ((written, answer) =>
+      S.has answer exported && not (S.has written exported))
+
+-- What other languages call a row.  A type answers for its constructors.
+foreignNames : List (String, String) -> InventoryRow -> List String
+foreignNames held row =
+  let own = match row.kind
+    InvInstance => []
+    InvType => row.name :: constructorNames row.signature
+    _ => [row.name]
+  uniqueDoc (map fst (filter ((_, answer) => elem answer own) held))
 
 -- Index page: one heading per module (linked to its page) with the module's
 -- one-line summary, then a link to every function and type on the page, each
@@ -1846,18 +2028,21 @@ renderIndexLink moduleName tbl e = match e
 -- so without a row a search of the index for `andThen` or `fold` finds
 -- nothing, or finds another module's function of the same name.
 indexMethodRows : String -> String -> List String
-indexMethodRows target sig = match splitNl sig
-  [] => []
-  first :: methods =>
-    if startsWith "interface " first then
-      let goal = interfaceGoal (dsub 10 (dlen first) first)
-      map (methodRow target goal) (filterMap methodOf methods)
-    else
-      []
+indexMethodRows target sig = map (methodRow target) (typedMethods sig)
 
-methodRow : String -> String -> (String, String) -> String
-methodRow target goal (name, ty) =
-  "  - [`\{name}`](\{target}): `\{constrainedBy goal ty}`"
+-- The methods an interface's rendered declaration lists, each with its type as
+-- a function of that name has it.  Empty for any other declaration.
+typedMethods : String -> List (String, String)
+typedMethods sig = match splitNl sig
+  first :: methods if startsWith "interface " first =>
+    let goal = interfaceGoal (dsub 10 (dlen first) first)
+    map
+      ((name, ty) => (name, constrainedBy goal ty))
+      (filterMap methodOf methods)
+  _ => []
+
+methodRow : String -> (String, String) -> String
+methodRow target (name, ty) = "  - [`\{name}`](\{target}): `\{ty}`"
 
 -- `  name : ty` as its two parts.  A method with a default body is on a second
 -- line of the signature as well, typed `_`: that line is `None`, so a method
@@ -1933,7 +2118,7 @@ firstSentence prose =
 firstSentenceCut : String -> Int
 firstSentenceCut prose = match sentenceEndAt prose (findAll periodRe prose)
   Some cut => cut
-  None => match find newlineRe prose
+  None => match findMatch newlineRe prose
     Some m => m.start
     None => dlen prose
 

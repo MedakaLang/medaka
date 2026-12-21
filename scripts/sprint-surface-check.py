@@ -54,6 +54,8 @@ def index(text, where):
         rows = data if isinstance(data, list) else data.get("entries", data)
         out = {}
         for r in rows:
+            if r.get("kind") == "method":
+                continue  # its interface's row already holds its signature
             key = (r.get("module"), r.get("name"))
             if key in out:
                 raise Unreadable(f"{where} has two entries for {key[0]}.{key[1]}")

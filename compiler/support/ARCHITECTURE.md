@@ -22,6 +22,7 @@ algorithm, the late-bound hooks seam (A6) and the process-wide counters (A7).
 | `sexp_value.mdk` | S-expression values, one rendering, a fail-closed reader | `renderSExp`, `parseSExp` |
 | `symbol_origin.mdk` | Where an emitter wrote or used a physical symbol, shared by both backends' symbol registries and the emit driver | `SymbolOrigin`, `placeOf` |
 | `diag_codes.mdk` | The closed `DiagCode` type: one constructor per live diagnostic code, its text, its family (`DiagKind`) and the inverse lookup | `DiagCode`, `codeText`, `codeOfText` |
+| `foreign_names.mdk` | What Haskell and other languages call the library's types, values, interfaces and constructors. Resolve's hints and `medaka doc`'s inventory read it | `exportAliases`, `preludeAliases` |
 | `hooks.mdk` | The late-bound hooks seam: a contract header plus `hookUnset`; the `Hooks` record is not yet written | `hookUnset` |
 | `stage_count.mdk` | Per-process stage call counters, write-only, dumped to stderr | `stageBump`, `stageCountInit`, `stageDump` |
 | `opcount.mdk` | A deterministic per-stage operation counter that sees a quadratic scan; write-only | `opBump` |

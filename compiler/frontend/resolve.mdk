@@ -20,6 +20,11 @@
 import support.diag_codes.{DiagCode(..)}
 import string as S
 import char as Char
+import support.foreign_names.{
+  exportAliases, foreignCtorAliases, foreignTypeAliases, foreignValueAliases,
+  haskellCtorAliases, haskellTypeAliases, haskellValueAliases, interfaceAliases,
+  libraryRenames
+}
 import support.stage_count.{stageBump}
 import frontend.ast.{
   patBindings,
@@ -1809,206 +1814,6 @@ layerKeys own prelude = omKeys (omFromNames (omKeys own) prelude)
 localBinding : Env -> Scope -> String -> Bool
 localBinding env scope n = scopeMem n scope || omHasKey n env.localValues
 
--- "did you mean" for an unbound name: the nearest in-scope value name by
--- Levenshtein distance (ERROR-QUALITY §4.1).  Suggest only when the distance is
--- small absolutely (≤ 2) AND small relative to the name length (≤ max(1, len/3)).
--- Names shorter than 3 chars never suggest: a 1-2 char name sits within edit
--- distance 1 of many unrelated short names (`x` → `e`), which is pure noise.
--- Ties break lexicographically.  Local (`scope`) names are tried first so a
--- mistyped local outranks an equidistant prelude name (a local typo most likely
--- meant a local).
--- ── Curated Haskell→Medaka alias tables (ERROR-QUALITY F-dimension) ───────
--- LLMs are trained heavily on Haskell and reflexively reach for Haskell names
--- that Medaka deliberately renamed.  When an unbound/unknown name EXACTLY
--- matches one of these, the `suggest*` functions below surface the Medaka
--- equivalent with priority over the generic edit-distance did-you-mean: an
--- exact foreign-name match is higher-confidence than a fuzzy same-language
--- one (and often wins where edit distance wouldn't even fire — `fmap`→`map`
--- is edit-distance 2 on a 4-char word).  One table per namespace, kept
--- together here rather than scattered by call site.
-haskellTypeAliases : List (String, String)
-haskellTypeAliases = [
-  ("Functor", "Mappable"),
-  ("Monad", "Thenable"),
-  ("Maybe", "Option"),
-  ("Either", "Result"),
-]
-
-haskellValueAliases : List (String, String)
-haskellValueAliases = [
-  ("fmap", "map"),
-  ("return", "pure"),
-  ("show", "debug"),
-  ("mappend", "append"),
-  ("mempty", "empty"),
-  ("foldr", "foldRight"),
-  ("foldl", "fold"),
-  ("concatMap", "flatMap"),
-  ("concat", "flat"),
-  ("mapM_", "each"),
-  ("forM_", "each"),
-  ("traverse_", "each"),
-  ("fromMaybe", "optionOr"),
-  ("isJust", "isSome"),
-  ("isNothing", "isNone"),
-  ("print", "println"),
-  ("error", "panic"),
-  ("undefined", "panic"),
-  ("id", "identity"),
-  ("null", "isEmpty"),
-  ("maybe", "option"),
-  ("either", "result"),
-  ("isLeft", "isErr"),
-  ("isRight", "isOk"),
-  ("fromJust", "optionOrPanic"),
-  ("mapM", "traverse"),
-  ("forM", "traverse"),
-  ("even", "isEven"),
-  ("odd", "isOdd"),
-  ("ord", "charCode"),
-  ("chr", "charFromCode"),
-  ("fromIntegral", "intToFloat"),
-  ("ceiling", "ceil"),
-  ("exitWith", "exit"),
-  ("getLine", "readLine"),
-  ("getContents", "readAll"),
-  ("getArgs", "args"),
-]
-
--- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
--- it, or under the name `validation` gives its own conversion of that shape.
--- The answer is the bare did-you-mean: no one language owns these names.
-foreignValueAliases : List (String, String)
-foreignValueAliases = [
-  ("len", "length"),
-  ("strlen", "stringLength"),
-  ("str", "display"),
-  ("toString", "display"),
-  ("input", "readLine"),
-  ("puts", "println"),
-  ("echo", "println"),
-  ("die", "panic"),
-  ("environ", "environment"),
-  ("flatten", "flat"),
-  ("foldLeft", "fold"),
-  ("unwrap", "optionOrPanic"),
-  ("unwrapOr", "optionOr"),
-  ("unwrap_or", "optionOr"),
-  ("getOrElse", "optionOr"),
-  ("withDefault", "optionOr"),
-  ("toResult", "okOr"),
-  ("fromResult", "toOption"),
-  ("true", "True"),
-  ("false", "False"),
-]
-
--- The same for a type of the prelude.
-foreignTypeAliases : List (String, String)
-foreignTypeAliases = [
-  ("Integer", "Int"),
-  ("Double", "Float"),
-  ("Boolean", "Bool"),
-  ("Str", "String"),
-  ("Text", "String"),
-]
-
--- An interface of the prelude under the name another language gives it.
-export
-interfaceAliases : List (String, String)
-interfaceAliases = [
-  ("Show", "Debug"),
-  ("Functor", "Mappable"),
-  ("Monad", "Thenable"),
-  ("PartialEq", "Eq"),
-  ("PartialOrd", "Ord"),
-  ("Hash", "Hashable"),
-]
-
--- A value another language's library has under one name and this one has under
--- another, in a module rather than the prelude: the name written, the library's
--- name, and the modules it is meant in.  A row answers only where one of those
--- modules exports the library's name, and the answer names that module: a
--- module that exports the same name for another type (`parse` of `json`) is not
--- what the writer of `parseInt` was after.
-libraryRenames : List (String, (String, List String))
-libraryRenames = [
-  ("isAlpha", ("isAlphaAscii", ["char"])),
-  ("isalpha", ("isAlphaAscii", ["char"])),
-  ("isLetter", ("isAlphaAscii", ["char"])),
-  ("isAlphabetic", ("isAlphaAscii", ["char"])),
-  ("isAlphaNum", ("isAlphaNumAscii", ["char"])),
-  ("isAlnum", ("isAlphaNumAscii", ["char"])),
-  ("isalnum", ("isAlphaNumAscii", ["char"])),
-  ("isAlphanumeric", ("isAlphaNumAscii", ["char"])),
-  ("isAlphaNumeric", ("isAlphaNumAscii", ["char"])),
-  ("isLetterOrDigit", ("isAlphaNumAscii", ["char"])),
-  ("isNumeric", ("isDigit", ["char"])),
-  ("isWhitespace", ("isSpace", ["char"])),
-  ("isUpper", ("isUpperAscii", ["char"])),
-  ("isupper", ("isUpperAscii", ["char"])),
-  ("isLower", ("isLowerAscii", ["char"])),
-  ("islower", ("isLowerAscii", ["char"])),
-  ("isPunctuation", ("isPunctAscii", ["char"])),
-  ("isPunct", ("isPunctAscii", ["char"])),
-  ("isdigit", ("isDigit", ["char"])),
-  ("isspace", ("isSpace", ["char"])),
-  ("upper", ("toUpper", ["string"])),
-  ("toUpperCase", ("toUpper", ["string"])),
-  ("lower", ("toLower", ["string"])),
-  ("toLowerCase", ("toLower", ["string"])),
-  ("strip", ("trim", ["string"])),
-  ("lstrip", ("trimLeft", ["string"])),
-  ("trimStart", ("trimLeft", ["string"])),
-  ("rstrip", ("trimRight", ["string"])),
-  ("trimEnd", ("trimRight", ["string"])),
-  ("startswith", ("startsWith", ["string"])),
-  ("isPrefixOf", ("startsWith", ["list", "string"])),
-  ("endswith", ("endsWith", ["string"])),
-  ("isSuffixOf", ("endsWith", ["list", "string"])),
-  ("isInfixOf", ("contains", ["string"])),
-  ("includes", ("contains", ["string"])),
-  ("substring", ("sliceClamped", ["string"])),
-  ("substr", ("sliceClamped", ["string"])),
-  ("splitOn", ("split", ["list", "string"])),
-  ("splitlines", ("lines", ["string"])),
-  ("parseInt", ("parse", ["int"])),
-  ("parseFloat", ("parse", ["float"])),
-  ("enumerate", ("indexed", ["list"])),
-  ("zipWithIndex", ("indexed", ["list"])),
-  ("imap", ("mapWithIndex", ["array", "list"])),
-  ("sorted", ("sort", ["array", "list"])),
-  ("reversed", ("reverse", ["array", "list", "string"])),
-  ("uniq", ("unique", ["list"])),
-  ("nub", ("unique", ["list"])),
-  ("nubBy", ("uniqueBy", ["list"])),
-  ("distinct", ("unique", ["list"])),
-  ("dedup", ("unique", ["list"])),
-  ("catMaybes", ("somes", ["list"])),
-  ("mapMaybe", ("filterMap", ["list"])),
-  ("lefts", ("errs", ["list"])),
-  ("rights", ("oks", ["list"])),
-  ("scanl", ("scan", ["list", "seq"])),
-  ("scanLeft", ("scan", ["list", "seq"])),
-  ("mapAccumL", ("mapAccum", ["list"])),
-  ("mapAccumR", ("mapAccumRight", ["list"])),
-  ("foldlWithKey", ("foldWithKey", ["map"])),
-  ("foldrWithKey", ("foldRightWithKey", ["map"])),
-  ("scanr", ("scanRight", ["list"])),
-  ("chunksOf", ("chunks", ["list"])),
-  ("mod", ("floorMod", ["int"])),
-]
-
-haskellCtorAliases : List (String, String)
-haskellCtorAliases = [
-  ("Just", "Some"),
-  ("Nothing", "None"),
-  ("Left", "Err"),
-  ("Right", "Ok"),
-  ("LT", "Lt"),
-  ("EQ", "Eq"),
-  ("GT", "Gt"),
-]
-
 -- Added to the import answer for a name that another language also gives to a
 -- prelude value: the modules that export the name may not hold the function
 -- the writer has in mind.
@@ -2019,12 +1824,8 @@ preludeNameNote n =
       "; or write `\{sug}`, the prelude's name for what other languages call `\{n}`"
     None => ""
 
--- A constructor as a language other than Haskell names it.
-foreignCtorAliases : List (String, String)
-foreignCtorAliases = [("Less", "Lt"), ("Equal", "Eq"), ("Greater", "Gt")]
-
--- Was `sug` produced by looking `bad` up in one of the three alias tables
--- above (as opposed to falling out of generic edit-distance search)?  Used by
+-- Was `sug` produced by looking `bad` up in one of the Haskell alias
+-- tables (as opposed to falling out of generic edit-distance search)?  Used by
 -- `resErrorHelp` to decide whether to append the "(… is Haskell …)" note.
 isHaskellAliasPair : String -> String -> Bool
 isHaskellAliasPair bad sug =
@@ -2037,7 +1838,7 @@ optStrEq (Some x) sug = x == sug
 optStrEq None _ = False
 
 -- The CLI-text parenthetical appended after a did-you-mean hint when it came
--- from a curated alias, e.g. " (Haskell's `fmap` is `map` in Medaka)".  A
+-- from a curated alias, naming the Haskell spelling and the Medaka one.  A
 -- Rust `Ordering` spelling names the type, since `Eq` alone reads as the
 -- interface.  Empty string (no-op append) when the hint is a plain
 -- edit-distance suggestion.
@@ -2116,106 +1917,14 @@ suggestExportName exp n =
 -- meant in.
 aliasAmong : String -> List String -> String -> Option String
 aliasAmong mid names n =
-  let aliases =
-    haskellValueAliases
-      ++ haskellCtorAliases
-      ++ foreignCtorAliases
-      ++ haskellTypeAliases
-      ++ memberAliases
-      ++ renamesMeantIn mid
   let answers alias = fst alias == n && contains (snd alias) names
-  map snd (find answers aliases)
-
--- The rows of `libraryRenames` meant in module [mid], as (name written, the
--- library's name).
-renamesMeantIn : String -> List (String, String)
-renamesMeantIn mid = flatMap (renameMeantIn mid) libraryRenames
-
-renameMeantIn : String ->
-  (String, (String, List String)) ->
-  List (String, String)
-renameMeantIn mid (written, (sug, homes)) =
-  if contains mid homes then [(written, sug)] else []
+  map snd (find answers (exportAliases mid))
 
 -- The nearest of [names] to [n] by edit distance; a name shorter than three
 -- characters is too short to guess from.
 nearestAmong : List String -> String -> Option String
 nearestAmong names n =
   if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
-
--- What other languages call a container's operations, beside what this
--- library calls them.  A row answers only for a module that exports its
--- right-hand name, so one foreign name can have a row per spelling the
--- library uses: `len` is `size` where a module has `size`, and `length` where
--- it has that.
-memberAliases : List (String, String)
-memberAliases = [
-  ("put", "insert"),
-  ("add", "insert"),
-  ("set", "insert"),
-  ("lookup", "get"),
-  ("find", "get"),
-  ("findWithDefault", "getOr"),
-  ("member", "has"),
-  ("contains", "has"),
-  ("containsKey", "has"),
-  ("remove", "delete"),
-  ("erase", "delete"),
-  ("toList", "entries"),
-  ("items", "entries"),
-  ("assocs", "entries"),
-  ("elems", "values"),
-  ("length", "size"),
-  ("len", "size"),
-  ("len", "length"),
-  ("size", "length"),
-  ("size", "fileSize"),
-  ("nth", "get"),
-  ("at", "get"),
-  ("elemAt", "get"),
-  ("indexOf", "elemIndex"),
-  ("merge", "union"),
-  ("getOrElse", "getOr"),
-  ("getOrDefault", "getOr"),
-  ("set", "setInPlace"),
-  ("fromString", "encodeUtf8"),
-  ("encode", "encodeUtf8"),
-  ("toString", "decodeUtf8"),
-  ("decode", "decodeUtf8"),
-  ("loads", "parse"),
-  ("fromString", "parse"),
-  ("decode", "parse"),
-  ("dumps", "render"),
-  ("stringify", "render"),
-  ("toString", "render"),
-  ("encode", "render"),
-  ("prettyPrint", "pretty"),
-  ("field", "get"),
-  ("mkdir", "makeDirAll"),
-  ("mkdirs", "makeDirAll"),
-  ("makedirs", "makeDirAll"),
-  ("copy", "copyFile"),
-  ("cp", "copyFile"),
-  ("walk", "walkFiles"),
-  ("rmtree", "removeTree"),
-  ("tempDir", "withTempDir"),
-  ("mktemp", "withTempDir"),
-  ("exec", "run"),
-  ("system", "run"),
-  ("call", "run"),
-  ("output", "run"),
-  ("check_output", "run"),
-  ("shell", "run"),
-  ("spawn", "start"),
-  ("popen", "start"),
-  ("kill", "signal"),
-  ("ext", "extname"),
-  ("isabs", "isAbsolute"),
-  ("parent", "dirname"),
-  ("name", "basename"),
-  ("replace", "replaceFirst"),
-  ("mustCompile", "compileOrPanic"),
-]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
 -- match takes priority; otherwise same policy as `suggestName` (nearest by
