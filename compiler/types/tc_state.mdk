@@ -21,13 +21,12 @@ import types.effect_solver as EffectSolver
 import types.tc_types.{
   AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
   CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
-  DynCtx(..), EvidenceObservationEntry(..), GrantState(..), GraphCtx(..),
-  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
-  InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
-  ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
-  NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation, funSlotTableOf,
-  predicateSlotIndexOf
+  DynCtx(..), GrantState(..), GraphCtx(..), GraphRun(..), ImplEnv(..),
+  ImplScope(..), ImplUniverse(..), Interners(..), InvocationView(..),
+  Lineage(..), LocalAbsState(..), MethodEnv(..), ModuleCells(..), ModuleCtx(..),
+  ModuleSeed(..), NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..),
+  TcConfig(..), TcEnv(..), TraceSink(..), Windowed(..), StampCtx, UObligation,
+  funSlotTableOf, predicateSlotIndexOf
 }
 import map.{Map}
 import list.{take}
@@ -702,6 +701,7 @@ renderEvidenceBinder : GraphCtx -> EvidenceBinderId -> String
 renderEvidenceBinder gctx (EvidenceBinderId sid ordinal) =
   match (Scopes.scopeFrame (currentScopeStore gctx ()) sid).sfOwner
     BindingOwner owner => dictParamName owner ordinal
+    ImplMethodOwner _ owner => dictParamName owner ordinal
     LocalBindingOwner owner => dictParamName owner ordinal
     DefaultBodyOwner owner =>
       if ordinal == defaultReceiverOrdinal then

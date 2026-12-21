@@ -279,6 +279,7 @@ pushDictApp gctx app = pushGoal gctx Obligation {
   oKind = GKDictApp,
   oDest = EvRoutes app.pdaRoutesRef,
   oEv = app.pdaEv,
+  oNode = app.pdaEv,
   oEncl = app.pdaEncl,
   oLoc = app.pdaLoc,
   oScope = app.pdaScope,
@@ -792,18 +793,27 @@ admittedDeclAnswer : SiteCtx ->
   IfaceRef ->
   AdmittedAnswer
 admittedDeclAnswer sx env visible mono ir =
-  match filterList (r => ieRowIfaceMatches (methodRowIface r) ir) visible
-    r :: _ => match r.mrEntry
-      (iface, typarams, mty, _) => match matchTyMono mty mono
-        Some subst =>
-          let goals = map (paramMonoOf subst) typarams
-          match goalHeadCon goals
-            None => Undecided
-            Some _ => match ieSelectRowByIface sx env iface goals
-              Some row => Selects iface row goals
-              None => SelectsNothing
-        None => Undecided
-    [] => Undecided
+  match admittedDeclGoal visible mono ir
+    Some (iface, goals) => match goalHeadCon goals
+      None => Undecided
+      Some _ => match ieSelectRowByIface sx env iface goals
+        Some row => Selects iface row goals
+        None => SelectsNothing
+    None => Undecided
+
+-- The goal an occurrence of method type [mono] poses to the admitted declaration of
+-- [ir] among the [visible] ones: that declaration's own parameter vector, or `None`
+-- when the occurrence does not match its declared type.
+export
+admittedDeclGoal : List MethodRow ->
+  Mono ->
+  IfaceRef ->
+  Option (IfaceRef, List Mono)
+admittedDeclGoal visible mono ir = do
+  row <- find (r => ieRowIfaceMatches (methodRowIface r) ir) visible
+  let (iface, typarams, mty, _) = row.mrEntry
+  subst <- matchTyMono mty mono
+  Some (iface, map (paramMonoOf subst) typarams)
 
 isUndecided : AdmittedAnswer -> Bool
 isUndecided Undecided = True
@@ -1165,6 +1175,7 @@ recRoute sx encl scope mono slot =
         Some m => resolveRecMono sx encl scope slot.psIface m
       [] => RNone
 
+export
 recPredicateArgs : GraphCtx -> Mono -> PredicateSlot -> Option (List Mono)
 recPredicateArgs gctx mono slot = match slot.psArgs
   PSArgsUnknown => None

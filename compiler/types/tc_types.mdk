@@ -292,6 +292,10 @@ public export data Obligation = Obligation {
   -- cell it is written through.  Carried in from the goal's carrier rather than
   -- minted here, so the id names the site and not the moment the goal was queued.
   oEv : EvId,
+  -- The tree node the goal answers for: a method occurrence, operator, literal or
+  -- constrained call.  Several goals share one node (a method occurrence's dispatch and
+  -- its method-level constraints), so it is not the id the solution is published under.
+  oNode : EvId,
   oEncl : String,
   oLoc : Option Loc,
   oScope : ScopeId,
@@ -927,6 +931,12 @@ public export data TcConfig = TcConfig {
   tcSibling : List SiblingPair,
 }
 
+-- What a drain calls for each module once the module's stamp steps have run: the
+-- module's record and its goals, whose cells hold their final routes.  The recorder is
+-- supplied with the sink, so the drain names no reader of the evidence
+-- (`tc_dispatch_evidence`).
+export type DispatchRecorder = ModuleCtx -> List Obligation -> Unit
+
 -- The trace gates and buffers a test builds before a drive and reads after it.
 -- A gate is a plain `Bool` fixed when the sink is built; each buffer is a `Ref` so a
 -- `note*` call appends in place.
@@ -937,8 +947,7 @@ public export data TraceSink = TraceSink {
   tsNumericPredicateEntries : Ref (List NumericPredicateTraceEntry),
   tsMethodReturnEnabled : Bool,
   tsMethodReturnEntries : Ref (List MethodReturnTraceEntry),
-  tsEvidenceObservationEnabled : Bool,
-  tsEvidenceObservationEntries : Ref (List EvidenceObservationEntry),
+  tsDispatchRecorder : Option DispatchRecorder,
 }
 
 -- What a driver hands a drive as its first argument: the stdlib ownership of the
@@ -1937,47 +1946,6 @@ public export data MethodReturnMemoView = MethodReturnMemoView {
   mrmvPrerequisites : List (String, List String),
   mrmvEvidence : String,
 } deriving (Eq, Debug)
-
--- #2095: the classification of one solved route, over every family `entail` and the
--- return family answer — not a solver concept, a reading of the `Route` shape the
--- goal already carries.
--- `EOKGiven`/`EOKInstance` are `RDict`/`RDictFwd` and `RKey` respectively;
--- `EOKScalar` is the
--- arithmetic/comparison builtin bypass (`RScalar`); `EOKNone` is `RNone`,
--- including a default body's sibling/super call and an entailment that found
--- nothing.
-public export data EvidenceOutcomeKind =
-  | EOKGiven
-  | EOKInstance
-  | EOKScalar
-  | EOKNone
-  deriving (Eq, Debug)
-
--- One observation per solved route a published `EvId` carries: a method
--- occurrence (`GKReturnSite`/`GKArgStamp`/`GKBinopSite`/
--- `GKUnopSite`/`GKArithSite`) publishes exactly one, a dictionary application
--- (`GKDictApp`/`GKMethodDict`/`GKRecDictApp`) publishes one per slot, `eoeSlot`-
--- indexed, all sharing `eoeArity` (the goal's total slot count). `eoePredicate`
--- is the slot's own constraint, rendered (`ppMono`) rather than carried as a raw
--- `Mono`, because a solved `Mono`'s tyvars are not meaningfully comparable across
--- two typecheck runs. `eoeGivenBinder`/`eoeInstanceKey` name the binder or the
--- instance's route key when the outcome is `EOKGiven`/`EOKInstance`;
--- `eoePrerequisites` is the nested-route list `RKey` packs at this slot,
--- rendered the same way: the family's packed-requires or element-dict list.  A
--- superclass projection of a given is visible here only as the flat slot's binder
--- it lowers to (`givenEvidenceBinder`).
-public export data EvidenceObservationEntry = EvidenceObservationEntry {
-  eoeEv : EvId,
-  eoeGoalKind : String,
-  eoeSlot : Int,
-  eoeArity : Int,
-  eoePredicate : Option String,
-  eoeOutcome : EvidenceOutcomeKind,
-  eoeGivenBinder : Option String,
-  eoeInstanceKey : Option String,
-  eoePrerequisites : List String,
-  eoeScope : ScopeId,
-}
 
 public export data AssumAnswer =
   | SemanticGiven SolverEvidence

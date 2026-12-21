@@ -315,6 +315,7 @@ builtinMethodRef gctx method =
       "builtinMethodRef: no identity for the method of an operator or literal"
       ident)
 
+export
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOfMethod "eq" = Some BEq
 builtinClassOfMethod "append" = Some BSemigroup

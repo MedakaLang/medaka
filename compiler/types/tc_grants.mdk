@@ -295,6 +295,7 @@ grantChainAt gctx (sid@(ScopeId i)) =
     None => []
   let own = match frame.sfOwner
     BindingOwner n => TopGrantBinder frame.sfModuleId n :: outer
+    ImplMethodOwner _ n => TopGrantBinder frame.sfModuleId n :: outer
     LocalBindingOwner n => LocalGrantBinder n :: outer
     _ => outer
   match IdMap.get i gctx.graphRun.grants.gsBodies.value

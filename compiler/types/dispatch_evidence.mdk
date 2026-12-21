@@ -1,0 +1,106 @@
+-- dispatch_evidence: what the typechecker decided at one interface dispatch, as data a tool
+-- can render: the goal the site posed, and the evidence that answers it (an instance with the
+-- evidence of its own premises, a given, a built-in operation, or the reason there is none).
+-- Every type is rendered and every identity a name or a route word, so a value outlives the
+-- drive that produced it.  `types.tc_dispatch_evidence` is the producer.
+--
+-- Spec: DICT section 2 (what a dictionary carries), section 3 (the rules a derivation is
+-- built from).
+-- Closure rule: imports `frontend.ast` alone.
+
+import frontend.ast.{Loc}
+
+-- An interface by its declaration: the module that declares it, absent for one the
+-- compiler provides or an occurrence no declaration was resolved for.
+public export data InterfaceId = InterfaceId {
+  interfaceModule : Option String,
+  interfaceName : String,
+} deriving (Eq, Debug)
+
+-- What the program wrote at a site.  One node may be several uses: a method call with a
+-- method-level constraint is a `MethodUse` and a `MethodConstraint` per constraint.
+public export data SiteUse =
+  | MethodUse String
+  -- the method an operator is sugar for: `eq` for both `==` and `/=`
+  | OperatorUse String
+  -- an arithmetic operator in a program whose prelude declares no `Num`
+  | ArithmeticUse
+  | LiteralUse
+  -- a callee's constraint, by position in its dictionary parameters
+  | CallConstraint String Int
+  | MethodConstraint String Int
+  deriving (Eq, Debug)
+
+-- An interface applied to rendered types.  Type variables are named in the order one
+-- site's record mentions them, so a name means the same variable throughout that record
+-- and nothing outside it.  [goalArgs] is empty where the arguments could not be read off
+-- the site.  [goalOpen]: some argument mentions a type variable.
+public export data Goal = Goal {
+  goalInterface : InterfaceId,
+  goalArgs : List String,
+  goalOpen : Bool,
+} deriving (Eq, Debug)
+
+-- An impl as declared.  [implId] is its route word, the key every other table of the
+-- compiler names it by.  [implLoc] is absent for an impl the compiler wrote.
+public export data ImplFacts = ImplFacts {
+  implId : String,
+  implModule : String,
+  implHead : String,
+  implRequires : List String,
+  implLoc : Option Loc,
+} deriving (Eq)
+
+-- The scope a site or a given belongs to, innermost only.
+public export data Owner =
+  | InModule
+  | InBinding String
+  | InLocal String
+  | InImplMethod InterfaceId String
+  | InDefaultBody InterfaceId String
+  | InProp String
+  | InTest String
+  deriving (Eq, Debug)
+
+public export data Evidence =
+  -- an instance, the evidence of its `requires` clause, and the evidence of its
+  -- interface's direct superinterfaces, each in declaration order
+  | FromInstance ImplFacts (List Premise) (List Premise)
+  -- a dictionary parameter in scope, by its generated name, then the position of a
+  -- superinterface at each step from its predicate to the goal
+  | FromGiven String (List Int)
+  -- an operation of the target on this type head: no impl is called
+  | BuiltIn String
+  | NoEvidence NoEvidenceReason
+  deriving (Eq)
+
+public export data Premise = Premise Goal Evidence deriving (Eq)
+
+public export data NoEvidenceReason =
+  -- the site was left without a route
+  | NoRoute
+  -- the dictionary built here does not hold this premise, which says nothing about
+  -- whether the premise is true
+  | NotCarried
+  -- the site has a route, and no instance or given the module sees is the one it names
+  | Unexplained
+  deriving (Eq, Debug)
+
+-- Where the code that runs is written: in the chosen impl, or the interface's default.
+public export data MethodBody = SuppliedBody | DefaultBody deriving (Eq, Debug)
+
+-- One dispatch.  [dsNode] is the ordinal of the tree node in the drive that recorded it,
+-- the key of that drive's published evidence.  [dsSpan] is not a key: an operator has its
+-- whole expression's span and a derived body its type's.  It is absent for a recursive
+-- call inside a binding group.  [dsGoal] is absent where the occurrence's interface was
+-- not decided.
+public export data DispatchSite = DispatchSite {
+  dsModule : String,
+  dsNode : Int,
+  dsSpan : Option Loc,
+  dsOwner : Owner,
+  dsUse : SiteUse,
+  dsGoal : Option Goal,
+  dsEvidence : Evidence,
+  dsBody : Option MethodBody,
+} deriving (Eq)

@@ -1,0 +1,577 @@
+-- tc_dispatch_evidence_test: the dispatches a traced check records, over programs whose
+-- answers DICT sections 3, 4 and 6 give.  An expected line reads
+-- `<owner>: <use>: <goal> <- <evidence>`.
+
+import frontend.ast.{EvEntry(..), EvId(..), EvTable, EvVal(..), Route(..)}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
+import frontend.resolve.{openWalk, resolveGraph}
+import list.{get}
+import string.{join}
+import support.diag_codes.{codeText}
+import test.{Expectation, expectAll, expectEqual}
+import types.dispatch_evidence.{
+  DispatchSite(..), Evidence(..), Goal(..), ImplFacts(..), InterfaceId(..),
+  MethodBody(..), NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
+}
+import types.tc_solve_test_support.{beginDispatchTrace, traced}
+import types.publish.{CheckedProgram(..), TcReport(..)}
+import types.typecheck.{checkModulesEntryFullReportK, entrySplit, tcCode}
+
+prelude : String
+prelude =
+  """
+  interface Num a where
+    fromInt : Int -> a
+  impl Num Int where
+    fromInt n = n
+  interface Eq a where
+    eq : a -> a -> Bool
+  interface Ord a requires Eq a where
+    lt : a -> a -> Bool
+  impl Eq Int where
+    eq _ _ = True
+  impl Ord Int where
+    lt _ _ = True
+  interface Semigroup a where
+    append : a -> a -> a
+  impl Semigroup String where
+    append a _ = a
+  """
+
+tagDecls : String
+tagDecls =
+  """
+  data Box a = Box a
+  interface Tag a where
+    tag : a -> Unit
+  impl Tag Int where
+    tag _ = ()
+  impl Tag Bool where
+    tag _ = ()
+  impl Tag (Box a) requires Tag a where
+    tag _ = ()
+  impl Tag (Box Bool) where
+    tag _ = ()
+  interface Sub a requires Tag a where
+    sub : a -> Unit
+  """
+
+-- One check of [modules], dependencies first, over the test prelude.
+data Observed = Observed {
+  obCodes : List String,
+  obSites : List DispatchSite,
+  obEvidence : EvTable,
+}
+
+observe : List (String, String) -> Observed
+observe modules =
+  let sites = Ref []
+  let (report, _) =
+    checkModulesEntryFullReportK
+      (traced (beginDispatchTrace sites))
+      False
+      (resolveGraph
+        (openWalk [] (desugar (parse prelude)))
+        (map ((name, source) => (name, desugar (parseLocated source))) modules))
+  let (_, _, errors, _) = entrySplit report
+  Observed {
+    obCodes = map (d => codeText (tcCode d)) errors,
+    obSites = sites.value,
+    obEvidence = match report.trChecked
+      Some checked => checked.cpEvidence
+      None => [],
+  }
+
+-- The last of [modules] is rejected with [codes] (none: it checks), and its dispatches
+-- read as [lines].
+expectDispatches : List (String, String) ->
+  List String ->
+  List String ->
+  Expectation
+expectDispatches modules codes lines =
+  let observed = observe modules
+  expectAll [
+    expectEqual codes observed.obCodes,
+    expectEqual
+      lines
+      (map siteLine (filter (s => s.dsModule == "m") observed.obSites)),
+  ]
+
+siteLine : DispatchSite -> String
+siteLine site =
+  let goal = match site.dsGoal
+    Some g => goalText g
+    None => "?"
+  let body = match site.dsBody
+    Some DefaultBody => " (default body)"
+    Some SuppliedBody | None => ""
+  "\{ownerText site.dsOwner}: \{useText site.dsUse}: \{goal} <- \{evidenceText site.dsEvidence}\{body}"
+
+ownerText : Owner -> String
+ownerText InModule = "module"
+ownerText (InBinding name) = name
+ownerText (InLocal name) = "local \{name}"
+ownerText (InImplMethod iface name) = "impl \{iface.interfaceName}.\{name}"
+ownerText (InDefaultBody iface name) = "default \{iface.interfaceName}.\{name}"
+ownerText (InProp name) = "prop \{name}"
+ownerText (InTest name) = "test \{name}"
+
+useText : SiteUse -> String
+useText (MethodUse name) = name
+useText (OperatorUse method) = "operator \{method}"
+useText ArithmeticUse = "arithmetic"
+useText LiteralUse = "literal"
+useText (CallConstraint callee slot) = "\{callee}#\{debug slot}"
+useText (MethodConstraint method slot) = "\{method}'s own #\{debug slot}"
+
+goalText : Goal -> String
+goalText goal = join " " (goal.goalInterface.interfaceName :: goal.goalArgs)
+
+evidenceText : Evidence -> String
+evidenceText (FromInstance impl_ reqs supers) =
+  "impl \{impl_.implHead}\{premisesText "requires" reqs}\{premisesText "super" supers}"
+evidenceText (FromGiven name path) = "given \{name}\{pathText path}"
+evidenceText (BuiltIn head) = "built-in \{head}"
+evidenceText (NoEvidence NoRoute) = "no route"
+evidenceText (NoEvidence NotCarried) = "not carried"
+evidenceText (NoEvidence Unexplained) = "unexplained"
+
+pathText : List Int -> String
+pathText [] = ""
+pathText path = " via \{debug path}"
+
+premisesText : String -> List Premise -> String
+premisesText _ [] = ""
+premisesText label premises =
+  " [\{label} \{join "; " (map premiseText premises)}]"
+
+premiseText : Premise -> String
+premiseText (Premise goal evidence) =
+  "\{goalText goal} <- \{evidenceText evidence}"
+
+test "a method call is answered by the impl of its argument, and its literal is a site of its own" =
+  expectDispatches
+    [("m", """
+      \{tagDecls}
+      use = tag 1
+      """)]
+    []
+    [
+      "use: tag: Tag Int <- impl Tag Int",
+      "use: literal: Num Int <- impl Num Int",
+    ]
+
+test "a conditional impl carries the evidence of its requires clause" =
+  expectDispatches
+    [("m", """
+      \{tagDecls}
+      use : Box Int -> Unit
+      use b = tag b
+      """)]
+    []
+    [
+      "use: tag: Tag (Box Int) <- impl Tag (Box a) [requires Tag Int <- impl Tag Int]",
+    ]
+
+test "the more specific of two matching impls answers, with no premise" =
+  expectDispatches
+    [("m", """
+      \{tagDecls}
+      use = tag (Box True)
+      """)]
+    []
+    ["use: tag: Tag (Box Bool) <- impl Tag (Box Bool)"]
+
+test "a comparison or an append on a primitive is the target's operation" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      less : Int -> Int -> Bool
+      less x y = x < y
+      joined = "a" ++ "b"
+      """,
+      ),
+    ]
+    []
+    [
+      "less: operator lt: Ord Int <- built-in Int",
+      "joined: operator append: Semigroup String <- built-in String",
+    ]
+
+test "an instance dictionary carries its superinterface's instance" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      interface A a where
+        first : a -> Unit
+      interface B a requires A a where
+        second : a -> Unit
+      impl A Int where
+        first _ = ()
+      impl B Int where
+        second _ = ()
+      call : B a => a -> Unit
+      call x = second x
+      use : Int -> Unit
+      use n = call n
+      """,
+      ),
+    ]
+    []
+    [
+      "call: second: B a <- given $dict_call_0",
+      "use: call#0: B Int <- impl B Int [super A Int <- impl A Int]",
+    ]
+
+test "a call in return position is answered by the type its use needs" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      data Box a = Box a
+      interface Need a where
+        blank : Unit -> a
+      impl Need Int where
+        blank _ = 0
+      impl Need (Box a) requires Need a where
+        blank _ = Box (blank ())
+      build : Need a => Unit -> a
+      build _ = blank ()
+      use : Box Int
+      use = build ()
+      """,
+      ),
+    ]
+    []
+    [
+      "build: blank: Need a <- given $dict_build_0",
+      "use: build#0: Need (Box Int) <- impl Need (Box a) [requires Need Int <- impl Need Int]",
+      "impl Need.blank: literal: Num Int <- impl Num Int",
+      "impl Need.blank: blank: Need a <- given $dict_blank_0",
+    ]
+
+test "a method omitted by the impl runs the interface's default, whose sibling call its receiver answers" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      interface Size a where
+        small : a -> Unit
+        size : a -> Unit
+        size x = small x
+      impl Size Int where
+        small _ = ()
+      use : Int -> Unit
+      use n = size n
+      """,
+      ),
+    ]
+    []
+    [
+      "use: size: Size Int <- impl Size Int (default body)",
+      "default Size.size: small: Size a <- given $self_size",
+    ]
+
+test "an unsigned recursive call passes its own dictionary on, at no recorded position" =
+  let observed = observe [
+    ("m", """
+        \{tagDecls}
+        loop stop x = if stop then tag x else loop True x
+        """),
+  ]
+  expectAll [
+    expectEqual [] observed.obCodes,
+    expectEqual
+      [
+        ("loop: tag: Tag a <- given $dict_loop_0", True),
+        ("loop: loop#0: Tag a <- given $dict_loop_0", False),
+      ]
+      (map
+        (s => (siteLine s, isSome s.dsSpan))
+        (filter (s => s.dsModule == "m") observed.obSites)),
+  ]
+
+test "a method's own constraint is a dictionary beside the method's" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      \{tagDecls}
+      interface Each f where
+        each : Tag a => f a -> Unit
+      impl Each Box where
+        each (Box x) = tag x
+      use : Box Int -> Unit
+      use b = each b
+      """,
+      ),
+    ]
+    []
+    [
+      "use: each's own #0: Tag Int <- impl Tag Int",
+      "use: each: Each Box <- impl Each Box",
+      "impl Each.each: tag: Tag a <- given $dict_each_0",
+    ]
+
+test "a goal of several arguments names them all" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      interface Conv a b where
+        conv : a -> b
+      impl Conv Int Bool where
+        conv _ = True
+      impl Conv Int String where
+        conv _ = ""
+      use : Int -> Bool
+      use n = conv n
+      """,
+      ),
+    ]
+    []
+    ["use: conv: Conv Int Bool <- impl Conv Int Bool"]
+
+sharedNameProviders : List (String, String)
+sharedNameProviders = [
+  (
+    "left",
+    """
+    export interface Left a where
+      mark : a -> Unit
+    impl Left Int where
+      mark _ = ()
+    impl Left String where
+      mark _ = ()
+    """,
+  ),
+  (
+    "right",
+    """
+    export interface Right a where
+      mark : a -> Unit
+    impl Right Bool where
+      mark _ = ()
+    impl Right String where
+      mark _ = ()
+    """,
+  ),
+]
+
+test "a method name two interfaces declare is recorded under the one its spelling names" = expectDispatches
+  (sharedNameProviders
+    ++ [
+      (
+        "m",
+        """
+        import left as L
+        import right as R
+        useLeft : String -> Unit
+        useLeft s = L.mark s
+        useRight : String -> Unit
+        useRight s = R.mark s
+        """,
+      ),
+    ])
+  []
+  [
+    "useLeft: L.mark: Left String <- impl Left String",
+    "useRight: R.mark: Right String <- impl Right String",
+  ]
+
+-- The explicit import binds `mark` to `Left`; that only `Right` has an impl at `Bool`
+-- takes no part.
+test "a method name two interfaces declare keeps the interface its import binds when that one has no impl" =
+  expectDispatches
+    (sharedNameProviders
+      ++ [
+        (
+          "m",
+          """
+        import left.{Left, mark}
+        import right.{Right}
+        use : Bool -> Unit
+        use b = mark b
+        """,
+        ),
+      ])
+    ["T-NO-IMPL"]
+    ["use: mark: Left Bool <- no route"]
+
+-- `right` with its interface private: no name `m` can write is ambiguous, and an import of
+-- the whole module still admits the declaration for `mark`, so the receiver decides.
+privateNameProviders : List (String, String)
+privateNameProviders = [
+  (
+    "left",
+    """
+    export interface Left a where
+      mark : a -> Unit
+    impl Left Int where
+      mark _ = ()
+    impl Left String where
+      mark _ = ()
+    """,
+  ),
+  (
+    "right",
+    """
+    interface Right a where
+      mark : a -> Unit
+    impl Right Bool where
+      mark _ = ()
+    impl Right String where
+      mark _ = ()
+    """,
+  ),
+]
+
+test "a method name two admitted interfaces declare is recorded under the one with an impl at the receiver" = expectDispatches
+  (privateNameProviders
+    ++ [
+      (
+        "m",
+        """
+        import left.*
+        import right.*
+        useLeft : Int -> Unit
+        useLeft n = mark n
+        useRight : Bool -> Unit
+        useRight b = mark b
+        """,
+      ),
+    ])
+  []
+  [
+    "useLeft: mark: Left Int <- impl Left Int",
+    "useRight: mark: Right Bool <- impl Right Bool",
+  ]
+
+test "a method name whose interface nothing decides is recorded with no goal" =
+  expectDispatches
+    (privateNameProviders
+      ++ [
+        (
+          "m",
+          """
+        import left.*
+        import right.*
+        use : String -> Unit
+        use s = mark s
+        """,
+        ),
+      ])
+    ["T-AMBIGUOUS-METHOD"]
+    ["use: mark: ? <- no route"]
+
+-- `g` is generalized, so each use passes it the dictionary its own argument needs: two
+-- givens of `both`, never one shared by both uses.
+test "each use of a generalized local forwards the given of its own argument" =
+  expectDispatches
+    [
+      (
+        "m",
+        """
+      interface Size a where
+        size : a -> Unit
+      both : (Size a, Size b) => a -> b -> Unit
+      both x y =
+        let g v = size v
+        g x
+        g y
+      """,
+      ),
+    ]
+    []
+    [
+      "local g: size: Size a <- given $dict_g$m$0$lb_0",
+      "both: g#0: Size a <- given $dict_both_0",
+      "both: g#0: Size a <- given $dict_both_1",
+    ]
+
+-- ── the record against the published evidence ─────────────────────────────────
+
+-- The words of a published route, a given reduced to the fact that it is one: a record
+-- names a given by its owner, not by the parameter the elaborated code reads.
+publishedWords : Route -> List String
+publishedWords (RNone | RScalar _) = []
+publishedWords (RDict _ | RDictFwd _) = ["given"]
+publishedWords (RProj route path) = publishedWords route ++ map debug path
+publishedWords (RKey word reqs sups) =
+  word :: flatMap publishedWords (reqs ++ sups)
+
+recordedWords : Evidence -> List String
+recordedWords (FromInstance impl_ reqs sups) =
+  impl_.implId
+    :: flatMap
+      (premise => match premise
+        Premise _ evidence => recordedWords evidence)
+      (reqs ++ sups)
+recordedWords (FromGiven _ path) = "given" :: map debug path
+recordedWords (BuiltIn _ | NoEvidence _) = []
+
+-- What the published table holds for [site]: the entry of its node, at the dictionary
+-- its use names.
+publishedAt : EvTable -> DispatchSite -> Option (List String)
+publishedAt table site =
+  let atSlot slot routes = map publishedWords (get slot routes)
+  match (filter
+    (entry => match entry
+      EvEntry (EvId m n) _ => m == site.dsModule && n == site.dsNode)
+    table)
+    (EvEntry _ value) :: _ => match (value, site.dsUse)
+      (EvMethod _ _ _ _ own, MethodConstraint _ slot) => atSlot slot own
+      (EvMethod _ _ route reqs _, _) =>
+        Some (publishedWords route ++ flatMap publishedWords reqs)
+      (EvMany routes, CallConstraint _ slot) => atSlot slot routes
+      (EvOne route, _) => Some (publishedWords route)
+      (EvLit _ route, _) => Some (publishedWords route)
+      _ => None
+    [] => None
+
+test "every record holds the evidence published for its node" =
+  let observed = observe [
+    (
+      "m",
+      """
+      \{tagDecls}
+      interface Each f where
+        each : Tag a => f a -> Unit
+      impl Each Box where
+        each (Box x) = tag x
+      impl Sub Int where
+        sub _ = ()
+      f : Sub a => a -> Unit
+      f x = tag x
+      loop stop x = if stop then f x else loop True x
+      useCall : Int -> Unit
+      useCall n = loop False n
+      useMethod : Box (Box Int) -> Unit
+      useMethod b = tag b
+      useOwn : Box (Box Int) -> Unit
+      useOwn b = each b
+      less : Int -> Int -> Bool
+      less x y = x < y
+      literal = tag 1
+      """,
+    ),
+  ]
+  expectAll [
+    expectEqual [] observed.obCodes,
+    expectEqual
+      (map
+        (s => (siteLine s, publishedAt observed.obEvidence s))
+        observed.obSites)
+      (map
+        (s => (siteLine s, Some (recordedWords s.dsEvidence)))
+        observed.obSites),
+  ]

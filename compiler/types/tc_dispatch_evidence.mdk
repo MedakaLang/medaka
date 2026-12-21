@@ -1,0 +1,420 @@
+-- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatchRecorder`): it
+-- reads a drained module's goals and the cells the stampers wrote, and renders each dispatch
+-- as a `DispatchSite`.  It solves nothing: a route is read back, and the predicates beside it
+-- are projections of the row, the interface or the occurrence the route was built from, so a
+-- record cannot disagree with the published evidence.
+--
+-- Spec: DICT section 2, section 3 (rules inst, assum and super).
+-- Closure rule: no module of the typechecker imports this one; a drive reaches it only
+-- through the sink its caller built.
+
+import frontend.ast.{EvId(..), Loc, Require(..), Route(..), TyConOrigin(..)}
+import list.{drop, indexed, reverse, zip}
+import string.{join}
+import support.ordmap.{omEmpty, omInsert, omLookup, OrdMap}
+import support.util.{contains, isNonEmptyL}
+import types.dispatch_evidence.{
+  DispatchSite(..), Evidence(..), Goal(..), ImplFacts(..), InterfaceId(..),
+  MethodBody(..), NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
+}
+import types.evidence.{ScopeId}
+import types.repr.{IfaceRef(..), Mono, ppGo, ppTyAtom}
+import types.route_key.{ifaceWordOf}
+import types.runtime_ops.{arithmeticTag}
+import types.scopes as Scopes
+import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
+import types.solver_contract.{ClassPredicate(..)}
+import types.tc_elab.{builtinClassOfMethod}
+import types.tc_env.{builtinIfaceRef, ieRowsAll, originMethodName}
+import types.tc_mono.{monoUnboundIds}
+import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
+import types.tc_shadow.{methodCellOf}
+import types.tc_solve.{
+  admittedDeclGoal, localSourceName, recPredicateArgs, reqToObligation
+}
+import types.tc_solve_entail.{
+  builtinOperandHead, directSuperGoals, occurrenceParamMonos, rowRouteKey,
+  selectedRowReqMatch
+}
+import types.tc_solve_givens.{lookupPredicateSlots}
+import types.tc_state.{currentScopeStore}
+import types.tc_types.{
+  DispatchRecorder, EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
+  GraphCtx(..), ImplRow(..), InstRef(..), MethodReturnRequest(..),
+  MethodReturnResolution(..), ModuleCtx(..), Obligation(..), PendingDictApp(..),
+  PendingMethodDict(..), PredicateSlot(..), PredicateSlotArgs(..),
+  RecDictApp(..), SiteKind(..)
+}
+
+-- What a module's records are built from: its record, and its visible impls by route word.
+data Recorder = Recorder { rcModule : ModuleCtx, rcRows : OrdMap ImplRow }
+
+-- The type-variable names of one site's record, shared by every goal it renders.
+data VarNames = VarNames (Ref (List (Int, String))) (Ref Int)
+
+-- A predicate as the solver holds it, before its arguments are rendered.
+data PosedGoal = PosedGoal IfaceRef (List Mono)
+
+-- One dispatch before rendering: what was written there, the goal it posed, the route
+-- that answers it, and the built-in operation that would leave no route.
+data SolvedUse = SolvedUse {
+  suUse : SiteUse,
+  suSpan : Option Loc,
+  suGoal : Option PosedGoal,
+  suRoute : Route,
+  suBuiltin : Option String,
+  -- the method whose body the site runs; `None` where a dictionary is only passed on
+  suMethod : Option String,
+}
+
+-- The recorder that appends each module's sites to [sites], in the order their goals
+-- were recorded.
+export
+dispatchRecorder : Ref (List DispatchSite) -> DispatchRecorder
+dispatchRecorder sites mctx goals =
+  let rc = Recorder { rcModule = mctx, rcRows = rowsByWord mctx }
+  sites := sites.value ++ flatMap (sitesOf rc) (reverse goals)
+
+-- Two impls sharing a word are a conflict the program is rejected for; the first stands.
+rowsByWord : ModuleCtx -> OrdMap ImplRow
+rowsByWord mctx =
+  fold
+    (acc row => omInsert (rowRouteKey row) row acc)
+    omEmpty
+    (reverse (ieRowsAll mctx.mcCells.bodyImplEnvRef.value))
+
+sitesOf : Recorder -> Obligation -> List DispatchSite
+sitesOf rc o = map (siteOf rc o) (solvedUses rc.rcModule o)
+
+siteOf : Recorder -> Obligation -> SolvedUse -> DispatchSite
+siteOf rc o use =
+  let (EvId mid node) = o.oNode
+  let names = VarNames (Ref []) (Ref 0)
+  let goal = map (renderGoal names) use.suGoal
+  DispatchSite {
+    dsModule = mid,
+    dsNode = node,
+    dsSpan = use.suSpan,
+    dsOwner = ownerAt rc.rcModule.mcGraph o.oScope,
+    dsUse = use.suUse,
+    dsGoal = goal,
+    dsEvidence = evidenceAt rc names use,
+    dsBody = andThen use.suMethod (bodyIn rc use.suRoute),
+  }
+
+-- Whether the instance [route] names supplies [method] or leaves it to the interface's
+-- default; `None` for a route that names no instance, whose body the caller picks.
+bodyIn : Recorder -> Route -> String -> Option MethodBody
+bodyIn rc (RKey word _ _) method = do
+  (ImplRow _ _ _ _ _ supplied _) <- omLookup word rc.rcRows
+  if contains (originMethodName rc.rcModule method) supplied then
+    Some SuppliedBody
+  else
+    Some DefaultBody
+bodyIn _ _ _ = None
+
+-- ── what a goal's site wrote, and the predicate it posed ──────────────────────
+
+solvedUses : ModuleCtx -> Obligation -> List SolvedUse
+solvedUses mctx o = match o.oPayload
+  GPSite name m (SKArg _ full omitted) =>
+    let args = optionOr [m] (occurrenceParamMonos mctx name full omitted)
+    [
+      methodUse
+        mctx
+        o
+        (map (iface => PosedGoal iface args) (methodIfaceHere mctx name)),
+    ]
+  GPSite name m (SKReturn _ full) =>
+    let args = optionOr [m] (occurrenceParamMonos mctx name full [])
+    [
+      methodUse
+        mctx
+        o
+        (map (iface => PosedGoal iface args) (methodIfaceHere mctx name)),
+    ]
+  GPSite name m (SKExactReturn _ request) =>
+    [methodUse mctx o (Some (exactReturnGoal mctx name m request))]
+  GPSite name _ (SKAdmittedReturn iface _ full) =>
+    [methodUse mctx o (admittedGoal mctx name iface.value full)]
+  GPSite name _ (SKNumReturn predicate _) =>
+    [siteUse o LiteralUse (Some name) (Some (predicateGoal predicate)) None]
+  GPSite method m (site@(SKPredicateOp _ predicate)) =>
+    let builtin = builtinOperandHead (isBinopGoal o.oKind) site method m
+    [
+      siteUse
+        o
+        (OperatorUse method)
+        (Some method)
+        (Some (predicateGoal predicate))
+        builtin,
+    ]
+  GPSite method m (site@(SKOp _)) =>
+    let iface = map (builtinIfaceRef mctx.mcGraph) (builtinClassOfMethod method)
+    let builtin = builtinOperandHead (isBinopGoal o.oKind) site method m
+    [
+      siteUse
+        o
+        (OperatorUse method)
+        (Some method)
+        (map (i => PosedGoal i [m]) iface)
+        builtin,
+    ]
+  -- Arithmetic checked without the prelude's `Num` names no method: a scalar operation,
+  -- or no answer at all.
+  GPArith m => [siteUse o ArithmeticUse None None (arithmeticTag m)]
+  GPDictApp app =>
+    slotUses
+      o.oLoc
+      (CallConstraint app.pdaCallee)
+      (dictAppGoals app.pdaMonos app.pdaIfaces app.pdaArgVecs)
+      (solvedRoutes o.oDest)
+  GPRecDictApp (RecDictApp _ callee _ mono _ _) =>
+    slotUses
+      o.oLoc
+      (CallConstraint callee)
+      (map
+        (recursiveCallGoal mctx mono)
+        (optionOr
+          []
+          (lookupPredicateSlots
+            callee
+            mctx.mcCells.funPredicateSlotsIdxRef.value)))
+      (solvedRoutes o.oDest)
+  GPMethodDict pmd => match pmd.pmdSlots
+    [] => []
+    slots =>
+      let cell = methodCellOf mctx.mcGraph o.oNode
+      slotUses
+        cell.ecLoc.value
+        (MethodConstraint cell.ecName.value)
+        (map slotGoal slots)
+        (solvedRoutes o.oDest)
+
+isBinopGoal : GoalKind -> Bool
+isBinopGoal GKBinopSite = True
+isBinopGoal _ = False
+
+-- A method occurrence reads its cell: the span and spelling written there, and the
+-- instance's `requires` dictionaries, which the cell keeps apart from the route.
+methodUse : ModuleCtx -> Obligation -> Option PosedGoal -> SolvedUse
+methodUse mctx o goal =
+  let cell = methodCellOf mctx.mcGraph o.oNode
+  SolvedUse {
+    suUse = MethodUse cell.ecName.value,
+    suSpan = cell.ecLoc.value,
+    suGoal = goal,
+    suRoute = match cell.ecTag.value
+      RKey word reqs sups => RKey word (reqs ++ cell.ecImpl.value) sups
+      route => route,
+    suBuiltin = None,
+    suMethod = Some cell.ecName.value,
+  }
+
+-- An operator or a literal: its one route cell, dispatching to [method].
+siteUse : Obligation ->
+  SiteUse ->
+  Option String ->
+  Option PosedGoal ->
+  Option String ->
+  SolvedUse
+siteUse o use method goal builtin = SolvedUse {
+  suUse = use,
+  suSpan = o.oLoc,
+  suGoal = goal,
+  suRoute = match o.oDest
+    EvRoute r => r.value
+    EvRoutes _ => RNone,
+  suBuiltin = builtin,
+  suMethod = method,
+}
+
+-- One use per dictionary a call passes, [goals] and [routes] by slot.
+slotUses : Option Loc ->
+  (Int -> SiteUse) ->
+  List (Option PosedGoal) ->
+  List Route ->
+  List SolvedUse
+slotUses span useAt goals routes =
+  map
+    ((slot, (goal, route)) => SolvedUse {
+      suUse = useAt slot,
+      suSpan = span,
+      suGoal = goal,
+      suRoute = route,
+      suBuiltin = None,
+      suMethod = None,
+    })
+    (indexed (zip goals routes))
+
+solvedRoutes : EvDest -> List Route
+solvedRoutes (EvRoute r) = [r.value]
+solvedRoutes (EvRoutes rs) = rs.value
+
+predicateGoal : ClassPredicate -> PosedGoal
+predicateGoal predicate =
+  PosedGoal predicate.predicateInterface predicate.predicateArguments
+
+-- The predicate the return solver answered; a request it never took has the occurrence's.
+exactReturnGoal : ModuleCtx ->
+  String ->
+  Mono ->
+  MethodReturnRequest ->
+  PosedGoal
+exactReturnGoal mctx name m request = match request.mrrResolution.value
+  Some resolution => predicateGoal resolution.mrrWanted.predicate
+  None =>
+    PosedGoal
+      request.mrrIface
+      (optionOr [m] (occurrenceParamMonos mctx name request.mrrOccurrence []))
+
+-- The goal of an occurrence whose spelling several visible interfaces declare: the one
+-- the stamper committed the cell to, by its [word], and no goal while it chose none.
+admittedGoal : ModuleCtx -> String -> String -> Mono -> Option PosedGoal
+admittedGoal mctx name word full = do
+  iface <- find
+    (i => ifaceWordOf i.irOrigin i.irName == word)
+    (methodAdmittedHere mctx name)
+  (declared, args) <- admittedDeclGoal (methodVisibleHere mctx name) full iface
+  Some (PosedGoal declared args)
+
+-- The predicate of each dictionary a constrained call passes: a slot's whole argument
+-- vector when it recorded one, its lead alone otherwise.  A slot with no interface
+-- poses no predicate.
+dictAppGoals : List Mono ->
+  List IfaceRef ->
+  List (List Mono) ->
+  List (Option PosedGoal)
+dictAppGoals [] _ _ = []
+dictAppGoals (_ :: ms) [] vecs = None :: dictAppGoals ms [] (drop 1 vecs)
+dictAppGoals (m :: ms) (iface :: ifaces) vecs =
+  let args = match vecs
+    v :: _ if isNonEmptyL v => v
+    _ => [m]
+  namedGoal iface args :: dictAppGoals ms ifaces (drop 1 vecs)
+
+namedGoal : IfaceRef -> List Mono -> Option PosedGoal
+namedGoal iface args =
+  if iface.irName == "" then None else Some (PosedGoal iface args)
+
+recursiveCallGoal : ModuleCtx -> Mono -> PredicateSlot -> Option PosedGoal
+recursiveCallGoal mctx mono slot =
+  namedGoal slot.psIface (optionOr [] (recPredicateArgs mctx.mcGraph mono slot))
+
+slotGoal : PredicateSlot -> Option PosedGoal
+slotGoal slot = match slot.psArgs
+  PSArgsKnown args => namedGoal slot.psIface args
+  PSArgsUnknown => namedGoal slot.psIface []
+
+-- ── routes as evidence ────────────────────────────────────────────────────────
+
+evidenceAt : Recorder -> VarNames -> SolvedUse -> Evidence
+evidenceAt rc names use = match (use.suRoute, use.suBuiltin)
+  (RNone, Some head) => BuiltIn head
+  (route, _) => match use.suGoal
+    Some (PosedGoal _ args) => routeEvidence rc names args route
+    None => routeEvidence rc names [] route
+
+-- The evidence [route] holds for a goal of arguments [args].
+routeEvidence : Recorder -> VarNames -> List Mono -> Route -> Evidence
+routeEvidence _ _ _ RNone = NoEvidence NoRoute
+routeEvidence _ _ _ (RScalar head) = BuiltIn head
+routeEvidence _ _ _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
+  givenEvidence route
+routeEvidence rc names args (RKey word reqs sups) =
+  match omLookup word rc.rcRows
+    None => NoEvidence Unexplained
+    Some (row@(ImplRow _ _ iface _ _ _ _)) =>
+      FromInstance
+        (implFacts row)
+        (premises rc names (requiredGoals rc.rcModule args row) reqs)
+        (premises rc names (superGoals rc.rcModule iface args) sups)
+
+givenEvidence : Route -> Evidence
+givenEvidence route = match givenPath route
+  Some (name, path) => FromGiven name path
+  None => NoEvidence Unexplained
+
+-- The dictionary parameter a route reads, and the superinterface taken at each step.
+givenPath : Route -> Option (String, List Int)
+givenPath (RDict name | RDictFwd name) = Some (name, [])
+givenPath (RProj base path) = do
+  (name, inner) <- givenPath base
+  Some (name, inner ++ path)
+givenPath (RKey _ _ _ | RScalar _ | RNone) = None
+
+superGoals : ModuleCtx -> IfaceRef -> List Mono -> List PosedGoal
+superGoals mctx iface args =
+  map
+    ((superIface, superArgs) => PosedGoal superIface (optionOr [] superArgs))
+    (directSuperGoals mctx.mcGraph iface args)
+
+-- Each goal beside its route, both in declaration order; a goal past the last route is
+-- one the dictionary leaves out.
+premises : Recorder -> VarNames -> List PosedGoal -> List Route -> List Premise
+premises rc names goals0 routes0 = go goals0 routes0
+  where
+    go [] _ = []
+    go (goal :: goals) [] =
+      Premise (renderGoal names goal) (NoEvidence NotCarried) :: go goals []
+    go ((goal@(PosedGoal _ args)) :: goals) (route :: routes) =
+      Premise (renderGoal names goal) (routeEvidence rc names args route)
+        :: go goals routes
+
+-- The `requires` of [row] at a goal of arguments [args].
+requiredGoals : ModuleCtx -> List Mono -> ImplRow -> List PosedGoal
+requiredGoals mctx args (row@(ImplRow _ _ _ _ written _ _)) =
+  match selectedRowReqMatch mctx args row
+    Some (subst, reqs) =>
+      map
+        (req => match reqToObligation mctx subst req
+          (iface, reqArgs) => PosedGoal iface reqArgs)
+        reqs
+    None => map (req => PosedGoal (requireInterface req) []) written
+
+requireInterface : Require -> IfaceRef
+requireInterface (Require { requireHead = name, requireOrigin = origin, ... }) =
+  IfaceRef { irName = name, irOrigin = origin }
+
+-- ── rendering ─────────────────────────────────────────────────────────────────
+
+renderGoal : VarNames -> PosedGoal -> Goal
+renderGoal (VarNames seen count) (PosedGoal iface args) = Goal {
+  goalInterface = interfaceId iface,
+  -- the precedence at which a compound argument takes its parentheses
+  goalArgs = map (ppGo seen count 3) args,
+  goalOpen = any (arg => isNonEmptyL (monoUnboundIds arg)) args,
+}
+
+interfaceId : IfaceRef -> InterfaceId
+interfaceId iface = InterfaceId {
+  interfaceModule = match iface.irOrigin
+    OriginModule m => Some m
+    OriginBuiltin | OriginUnresolved => None,
+  interfaceName = iface.irName,
+}
+
+implFacts : ImplRow -> ImplFacts
+implFacts (row@(ImplRow _ (InstRef mid _ _) iface heads reqs _ loc)) = ImplFacts {
+  implId = rowRouteKey row,
+  implModule = mid,
+  implHead = "\{iface.irName} \{join " " (map ppTyAtom heads)}",
+  implRequires = map requireText reqs,
+  implLoc = loc,
+}
+
+requireText : Require -> String
+requireText (Require { requireHead = name, requireArgs = args, ... }) =
+  "\{name} \{join " " (map ppTyAtom args)}"
+
+ownerAt : GraphCtx -> ScopeId -> Owner
+ownerAt gctx scope =
+  match (Scopes.scopeFrame (currentScopeStore gctx ()) scope).sfOwner
+    ModuleOwner => InModule
+    BindingOwner name => InBinding name
+    ImplMethodOwner iface name => InImplMethod (interfaceId iface) name
+    LocalBindingOwner name => InLocal (localSourceName name)
+    DefaultBodyOwner owner =>
+      InDefaultBody (interfaceId owner.dbiIface) owner.dbiMethod
+    PropOwner name => InProp name
+    TestOwner name => InTest name

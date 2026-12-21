@@ -3,8 +3,7 @@
 -- drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`, `runInitStep`,
 -- `DrainFinding`'s verdicts); the stamper order and its plural site resolution (`moduleStampOrder`,
 -- `stampNoting`, `stampEach`, `resolveSites`, `resolveArithSites`,
--- `resolveOpSites`), the evidence-observation writer (`noteEvidenceObservation` and its entry
--- builders), the live-goal and evidence judgments, and binder-type materialization.
+-- `resolveOpSites`), the live-goal and evidence judgments, and binder-type materialization.
 --
 -- Spec: TYPECHECK-CONTRACTS section 3 (scoped scheduling); DICT section 4.2, section 7.1; HM-CORE
 -- section 5 (owed, #2555).
@@ -27,9 +26,8 @@ import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), EvCell(..), EvDest(..), EvidenceObservationEntry(..),
-  EvidenceOutcomeKind(..), GoalKind(..), GoalPayload(..), GraphCtx(..),
-  GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
+  EnvBinding(..), EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
   MethodPredicateSlot(..), MethodSchemeRow(..), ModuleBindings(..),
   ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
   NumBoundaryDisposition(..), NumGuard(..), Obligation(..), ObligationSite(..),
@@ -40,9 +38,7 @@ import types.tc_types.{
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
 }
-import types.repr.{
-  IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize, ppMono
-}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize}
 import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, OrdMap
@@ -51,13 +47,11 @@ import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
 import types.tc_diag.{recordTypeError}
 import types.tc_mono.{monoUnboundIds, resultAfterArrows}
-import support.util.{
-  anyList, dedupBy, filterList, isEmptyL, joinWith, lenKey, listLen, reverseL
-}
+import support.util.{anyList, dedupBy, filterList, isEmptyL, lenKey, reverseL}
 import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
-  arithEntry, currentModuleMarks, dictAppEntry, goalKindName, goalKindTag,
-  goalMonos, goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
+  arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
+  goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
   refileDeterminedRows, returnPosMethodNames, siteEntry
 }
 import types.tc_state.{
@@ -76,96 +70,6 @@ import types.tc_elab.{
 import map as IdMap
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
-
--- Every route a goal carries, in slot order — one for a site, one per slot for
--- a dictionary application.
-obligationRoutes : Obligation -> List Route
-obligationRoutes o = match o.oDest
-  EvRoute r => [r.value]
-  EvRoutes rs => rs.value
-
--- The predicate mono behind each slot, aligned by position with
--- `obligationRoutes`'s answer for the SAME obligation. `GKMethodDict`'s slots
--- carry an `IfaceRef`/`PredicateSlotArgs` pair rather than a `Mono`, so it
--- answers `None` per slot rather than reconstructing one.
-obligationPredicateMonos : Obligation -> List (Option Mono)
-obligationPredicateMonos o = match o.oPayload
-  GPSite _ m _ => [Some m]
-  GPArith m => [Some m]
-  GPDictApp app => map Some app.pdaMonos
-  GPMethodDict pmd => map (_ => None) pmd.pmdSlots
-  GPRecDictApp (RecDictApp _ _ _ m _ _) => [Some m]
-
-routeOutcomeKind : Route -> EvidenceOutcomeKind
-routeOutcomeKind RNone = EOKNone
-routeOutcomeKind (RKey _ _ _) = EOKInstance
-routeOutcomeKind (RDict _) = EOKGiven
-routeOutcomeKind (RDictFwd _) = EOKGiven
-routeOutcomeKind (RScalar _) = EOKScalar
-routeOutcomeKind (RProj r _) = routeOutcomeKind r
-
-routeGivenBinder : Route -> Option String
-routeGivenBinder (RDict n) = Some n
-routeGivenBinder (RDictFwd n) = Some n
-routeGivenBinder (RProj r _) = routeGivenBinder r
-routeGivenBinder _ = None
-
-routeInstanceKey : Route -> Option String
-routeInstanceKey (RKey k _ _) = Some k
-routeInstanceKey _ = None
-
--- The nested route list an `RKey` packs at this slot: the packed
--- `requires`, exactly as `entailInst` produces them.
-routePrerequisiteRoutes : Route -> List Route
-routePrerequisiteRoutes (RKey _ rs _) = rs
-routePrerequisiteRoutes _ = []
-
-renderRouteIdentity : Route -> String
-renderRouteIdentity RNone = "RNone"
-renderRouteIdentity (RKey k _ _) = "RKey " ++ k
-renderRouteIdentity (RDict n) = "RDict " ++ n
-renderRouteIdentity (RDictFwd n) = "RDictFwd " ++ n
-renderRouteIdentity (RScalar n) = "RScalar " ++ n
-renderRouteIdentity (RProj r path) =
-  "RProj (\{renderRouteIdentity r}) \{joinWith "." (map intToString path)}"
-
-noteEvidenceObservation : GraphCtx -> Obligation -> Unit
-noteEvidenceObservation gctx o = match gctx.trace
-  Some sink =>
-    if sink.tsEvidenceObservationEnabled then
-      let routes = obligationRoutes o
-      let predicates = obligationPredicateMonos o
-      sink.tsEvidenceObservationEntries :=
-        evidenceObservationEntries o routes predicates
-          ++ sink.tsEvidenceObservationEntries.value
-  None => ()
-
-evidenceObservationEntries : Obligation ->
-  List Route ->
-  List (Option Mono) ->
-  List EvidenceObservationEntry
-evidenceObservationEntries o routes0 predicates0 = go routes0 predicates0 0
-  where
-    arity = listLen routes0
-    go [] _ _ = []
-    go (r :: rs) preds slot =
-      let (predHere, predsRest) = match preds
-        p :: ptail => (p, ptail)
-        [] => (None, [])
-      EvidenceObservationEntry {
-          eoeEv = o.oEv,
-          eoeGoalKind = goalKindName o.oKind,
-          eoeSlot = slot,
-          eoeArity = arity,
-          eoePredicate = map ppMono predHere,
-          eoeOutcome = routeOutcomeKind r,
-          eoeGivenBinder = routeGivenBinder r,
-          eoeInstanceKey = routeInstanceKey r,
-          eoePrerequisites =
-            map renderRouteIdentity (routePrerequisiteRoutes r),
-          eoeScope = o.oScope,
-        }
-        :: go rs predsRest (slot + 1)
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
@@ -758,6 +662,7 @@ runStampCtx saved ctx =
   refileDeterminedRows stamp ()
   runStampSteps stamp ctx moduleStampOrder
   recordEvidence saved.mcGraph ctx.scGoals
+  noteDispatchSites stamp ctx.scGoals
   let inits = runInitStep stamp ctx
   let liveSpans = omFromNames ctx.scLiveLocs omEmpty
   (
@@ -890,8 +795,16 @@ dictAppRoutes goals =
 recordEvidence : GraphCtx -> List Obligation -> Unit
 recordEvidence gctx gs =
   let g = gctx.graphRun
-  each (noteEvidenceObservation gctx) gs
   g.evTable := evEntriesOf gs ++ g.evTable.value
+
+-- Hands a traced drive's recorder the module's solved goals, in the record [mctx] its
+-- stamp steps ran in.
+noteDispatchSites : ModuleCtx -> List Obligation -> Unit
+noteDispatchSites mctx gs = match mctx.mcGraph.trace
+  Some sink => match sink.tsDispatchRecorder
+    Some record => record mctx gs
+    None => ()
+  None => ()
 
 evEntriesOf : List Obligation -> EvTable
 evEntriesOf gs = map (o => EvEntry o.oEv (evValueOf o.oDest)) gs

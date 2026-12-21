@@ -391,6 +391,7 @@ ifaceParamMonos mctx name fullMono = occurrenceParamMonos mctx name fullMono []
 -- `ifaceParamMonos` at an occurrence that posed its goal with [omitted]
 -- (`methodOmittedVars`): a typaram the declared type never mentions reads the
 -- goal's own variable, so the route selects on the vector §3 determined.
+export
 occurrenceParamMonos : ModuleCtx ->
   String ->
   Mono ->
@@ -484,6 +485,23 @@ binopBuiltinHead : String -> String -> Bool
 binopBuiltinHead "append" tag = binopPrimitiveHead tag || tag == "List"
 binopBuiltinHead method tag =
   binopPrimitiveHead tag || isFixedIntHead tag && isCompareMethod method
+
+isBuiltinHead : Bool -> String -> String -> Bool
+isBuiltinHead isBinop method tag =
+  if isBinop then binopBuiltinHead method tag else binopPrimitiveHead tag
+
+-- The operand head an operator site runs a target operation on: the test under which its
+-- inst route (`stampOpRouteVal`, `stampPredicateOpRouteVal`) is no instance.  It is asked
+-- of the head alone, so an operand type the program is rejected for (`True ++ False`)
+-- answers as the site's route does.
+export
+builtinOperandHead : Bool -> SiteKind -> String -> Mono -> Option String
+builtinOperandHead isBinop site method m = do
+  head <- map headKeyTag (headTyconMono m)
+  let builtin = match site
+    SKPredicateOp _ _ => isSome (predicateScalarRoute method m)
+    _ => isBuiltinHead isBinop method head
+  if builtin then Some head else None
 
 -- G4: an `==`/`<`/… INSIDE an impl body ([inImpl]) whose operand is the enclosing
 -- impl's abstract `requires`-constrained tyvar routes RDict that impl's element dict
@@ -607,8 +625,7 @@ stampOpRouteVal : SiteCtx ->
   String ->
   Route
 stampOpRouteVal sx isBinop encl useScope method operandMono tag =
-  let isBuiltin =
-    if isBinop then binopBuiltinHead method tag else binopPrimitiveHead tag
+  let isBuiltin = isBuiltinHead isBinop method tag
   -- A solved builtin operand head is positive representation evidence. Tagged
   -- fixed-width values compare as Int words; boxed64 heads retain signedness.
   if isBuiltin then

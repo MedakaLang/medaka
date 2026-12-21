@@ -1807,6 +1807,7 @@ inferPlainImpl env ce cur iface tys methods =
     []
     (scopeImplMethods
       env.teDyn.dcModule
+      iface
       (captureScope env.teDyn.dcModule ())
       methods)
 
@@ -1829,6 +1830,7 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods =
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
+      iface
       (captureScope env.teDyn.dcModule ())
       methods
   inferImplMethods
@@ -1853,10 +1855,11 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods =
     scopedMethods
 
 scopeImplMethods : ModuleCtx ->
+  IfaceRef ->
   ScopeId ->
   List ImplMethod ->
   List ScopedImplMethod
-scopeImplMethods mctx parent methods = go methods
+scopeImplMethods mctx iface parent methods = go methods
   where
     go [] = []
     go (method :: rest) =
@@ -1869,7 +1872,7 @@ scopeImplMethods mctx parent methods = go methods
           (Scopes.scopeFrame
             (currentScopeStore mctx.mcGraph ())
             parent).sfModuleId
-          (BindingOwner name)
+          (ImplMethodOwner iface name)
       ScopedImplMethod { simMethod = method, simScope = scope } :: go rest
 
 inferImplMethods : TcEnv ->
