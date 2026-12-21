@@ -1,5 +1,5 @@
 # META
-source_lines=3250
+source_lines=3217
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -85,6 +85,7 @@ import frontend.ast.{
   Attr(..),
   authTermsSurface,
 }
+import frontend.ast_walk.{childExprs}
 import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
   isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
@@ -614,63 +615,29 @@ spanStart (s, _, _, _) = s
 
 spansOf : (a -> (Int, Int, Int, Int)) -> List a -> (Int, Int, Int, Int)
 spansOf _ [] = noSpan
+spansOf f [x] = f x
 spansOf f (x :: xs) = mergeSpan (f x) (spansOf f xs)
 
 locSpan : Loc -> (Int, Int, Int, Int)
 locSpan (Loc _ sl sc el ec) = (sl, sc, el, ec)
 
+-- A node whose children include patterns merges their spans too; any other
+-- node spans its sub-expressions.
 exprSpan : Expr -> (Int, Int, Int, Int)
 exprSpan (ELoc l _) = locSpan l
-exprSpan (EApp f x) = mergeSpan (exprSpan f) (exprSpan x)
 exprSpan (ELam pats body) = mergeSpan (spansOf patSpan pats) (exprSpan body)
 exprSpan (ELet _ _ p rhs body) =
   mergeSpan (patSpan p) (mergeSpan (exprSpan rhs) (exprSpan body))
 exprSpan (EMatch sc arms) = mergeSpan (exprSpan sc) (spansOf armSpan arms)
-exprSpan (EIf c t e) =
-  mergeSpan (exprSpan c) (mergeSpan (exprSpan t) (exprSpan e))
-exprSpan (EBinOp _ l r _) = mergeSpan (exprSpan l) (exprSpan r)
-exprSpan (EUnOp _ e _) = exprSpan e
-exprSpan (EInfix _ l r) = mergeSpan (exprSpan l) (exprSpan r)
-exprSpan (EFieldAccess e _ _) = exprSpan e
-exprSpan (ETuple es) = spansOf exprSpan es
-exprSpan (EListLit es) = spansOf exprSpan es
-exprSpan (EArrayLit es) = spansOf exprSpan es
-exprSpan (ERangeList lo hi _) = mergeSpan (exprSpan lo) (exprSpan hi)
-exprSpan (ERangeArray lo hi _) = mergeSpan (exprSpan lo) (exprSpan hi)
-exprSpan (ESlice e lo hi _) =
-  mergeSpan (exprSpan e) (mergeSpan (exprSpan lo) (exprSpan hi))
 exprSpan (ELetGroup binds body) =
   mergeSpan (spansOf letBindSpan binds) (exprSpan body)
-exprSpan (ESection (SecRight _ e)) = exprSpan e
-exprSpan (ESection (SecLeft e _)) = exprSpan e
-exprSpan (ESection _) = noSpan
-exprSpan (EIndex e i) = mergeSpan (exprSpan e) (exprSpan i)
-exprSpan (EAnnot e _) = exprSpan e
-exprSpan (EHeadAnnot e _) = exprSpan e
 exprSpan (EBlock stmts) = spansOf stmtSpan stmts
 exprSpan (EDo _ stmts) = spansOf stmtSpan stmts
-exprSpan (EStringInterp parts) = spansOf interpSpan parts
 exprSpan (EGuards arms) = spansOf guardArmSpan arms
-exprSpan (ERecordCreate _ _ fs) = spansOf fieldAssignSpan fs
-exprSpan (ERecordUpdate e fs _) =
-  mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
-exprSpan (EVariantUpdate _ _ e fs) =
-  mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
-exprSpan (EMapLit _ kvs) = spansOf kvSpan kvs
-exprSpan (ESetLit _ es) = spansOf exprSpan es
-exprSpan (EAsPat _ e) = exprSpan e
-exprSpan (EOrPat es) = spansOf exprSpan es
-exprSpan _ = noSpan
-
-interpSpan : InterpPart -> (Int, Int, Int, Int)
-interpSpan (InterpExpr e) = exprSpan e
-interpSpan _ = noSpan
+exprSpan e = spansOf exprSpan (childExprs e)
 
 kvSpan : (Expr, Expr) -> (Int, Int, Int, Int)
 kvSpan (k, v) = mergeSpan (exprSpan k) (exprSpan v)
-
-fieldAssignSpan : FieldAssign -> (Int, Int, Int, Int)
-fieldAssignSpan (FieldAssign _ v) = exprSpan v
 
 letBindSpan : LetBind -> (Int, Int, Int, Int)
 letBindSpan (LetBind _ clauses _ _) = spansOf clauseSpan clauses
@@ -3255,6 +3222,7 @@ effAxesDoc axes =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "stripLocE" false) (mem "firstTyLoc" false) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "ctorBindersSurface" false) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "dDataUnresolved" false) (mem "KindAnn" true) (mem "tyParamSources" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "u64HalvesHex" false) (mem "i64HalvesLiteral" false) (mem "zipL" false) (mem "joinWith" false) (mem "listLen" false) (mem "allList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "escOneHex2" false) (mem "dedup" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("array") ((mem "partitionPoint" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sortBy" false))))
@@ -3471,52 +3439,22 @@ effAxesDoc axes =
 (DFunDef false "spanStart" ((PTuple (PVar "s") PWild PWild PWild)) (EVar "s"))
 (DTypeSig false "spansOf" (TyFun (TyFun (TyVar "a") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "spansOf" (PWild (PList)) (EVar "noSpan"))
+(DFunDef false "spansOf" ((PVar "f") (PList (PVar "x"))) (EApp (EVar "f") (EVar "x")))
 (DFunDef false "spansOf" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "f") (EVar "x"))) (EApp (EApp (EVar "spansOf") (EVar "f")) (EVar "xs"))))
 (DTypeSig false "locSpan" (TyFun (TyCon "Loc") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "locSpan" ((PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (ETuple (EVar "sl") (EVar "sc") (EVar "el") (EVar "ec")))
 (DTypeSig false "exprSpan" (TyFun (TyCon "Expr") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "exprSpan" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "locSpan") (EVar "l")))
-(DFunDef false "exprSpan" ((PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "f"))) (EApp (EVar "exprSpan") (EVar "x"))))
 (DFunDef false "exprSpan" ((PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "pats"))) (EApp (EVar "exprSpan") (EVar "body"))))
 (DFunDef false "exprSpan" ((PCon "ELet" PWild PWild (PVar "p") (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "rhs"))) (EApp (EVar "exprSpan") (EVar "body")))))
 (DFunDef false "exprSpan" ((PCon "EMatch" (PVar "sc") (PVar "arms"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "sc"))) (EApp (EApp (EVar "spansOf") (EVar "armSpan")) (EVar "arms"))))
-(DFunDef false "exprSpan" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "c"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "t"))) (EApp (EVar "exprSpan") (EVar "e")))))
-(DFunDef false "exprSpan" ((PCon "EBinOp" PWild (PVar "l") (PVar "r") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "l"))) (EApp (EVar "exprSpan") (EVar "r"))))
-(DFunDef false "exprSpan" ((PCon "EUnOp" PWild (PVar "e") PWild)) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "EInfix" PWild (PVar "l") (PVar "r"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "l"))) (EApp (EVar "exprSpan") (EVar "r"))))
-(DFunDef false "exprSpan" ((PCon "EFieldAccess" (PVar "e") PWild PWild)) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "lo"))) (EApp (EVar "exprSpan") (EVar "hi"))))
-(DFunDef false "exprSpan" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "lo"))) (EApp (EVar "exprSpan") (EVar "hi"))))
-(DFunDef false "exprSpan" ((PCon "ESlice" (PVar "e") (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "lo"))) (EApp (EVar "exprSpan") (EVar "hi")))))
 (DFunDef false "exprSpan" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EApp (EVar "spansOf") (EVar "letBindSpan")) (EVar "binds"))) (EApp (EVar "exprSpan") (EVar "body"))))
-(DFunDef false "exprSpan" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e")))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "ESection" (PCon "SecLeft" (PVar "e") PWild))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "ESection" PWild)) (EVar "noSpan"))
-(DFunDef false "exprSpan" ((PCon "EIndex" (PVar "e") (PVar "i"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EVar "exprSpan") (EVar "i"))))
-(DFunDef false "exprSpan" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "exprSpan") (EVar "e")))
 (DFunDef false "exprSpan" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "spansOf") (EVar "stmtSpan")) (EVar "stmts")))
 (DFunDef false "exprSpan" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "spansOf") (EVar "stmtSpan")) (EVar "stmts")))
-(DFunDef false "exprSpan" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "spansOf") (EVar "interpSpan")) (EVar "parts")))
 (DFunDef false "exprSpan" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "spansOf") (EVar "guardArmSpan")) (EVar "arms")))
-(DFunDef false "exprSpan" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "spansOf") (EVar "fieldAssignSpan")) (EVar "fs")))
-(DFunDef false "exprSpan" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EApp (EVar "spansOf") (EVar "fieldAssignSpan")) (EVar "fs"))))
-(DFunDef false "exprSpan" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EApp (EVar "spansOf") (EVar "fieldAssignSpan")) (EVar "fs"))))
-(DFunDef false "exprSpan" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "spansOf") (EVar "kvSpan")) (EVar "kvs")))
-(DFunDef false "exprSpan" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "EAsPat" PWild (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "EOrPat" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" (PWild) (EVar "noSpan"))
-(DTypeSig false "interpSpan" (TyFun (TyCon "InterpPart") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "interpSpan" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "interpSpan" (PWild) (EVar "noSpan"))
+(DFunDef false "exprSpan" ((PVar "e")) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EApp (EVar "childExprs") (EVar "e"))))
 (DTypeSig false "kvSpan" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "kvSpan" ((PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "k"))) (EApp (EVar "exprSpan") (EVar "v"))))
-(DTypeSig false "fieldAssignSpan" (TyFun (TyCon "FieldAssign") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "fieldAssignSpan" ((PCon "FieldAssign" PWild (PVar "v"))) (EApp (EVar "exprSpan") (EVar "v")))
 (DTypeSig false "letBindSpan" (TyFun (TyCon "LetBind") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "letBindSpan" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "spansOf") (EVar "clauseSpan")) (EVar "clauses")))
 (DTypeSig false "clauseSpan" (TyFun (TyCon "FunClause") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
@@ -4334,6 +4272,7 @@ effAxesDoc axes =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "stripLocE" false) (mem "firstTyLoc" false) (mem "EffAtomTy" true) (mem "qualifierSource" false) (mem "effAtomSurface" false) (mem "binderDomainSurface" false) (mem "ctorBindersSurface" false) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "dDataUnresolved" false) (mem "KindAnn" true) (mem "tyParamSources" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "ExternBind" true) (mem "Attr" true) (mem "authTermsSurface" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "util") ((mem "u64HalvesHex" false) (mem "i64HalvesLiteral" false) (mem "zipL" false) (mem "joinWith" false) (mem "listLen" false) (mem "allList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "escOneHex2" false) (mem "dedup" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("array") ((mem "partitionPoint" false))))
 (DUse false (UseGroup ("list") ((mem "last" false) (mem "sortBy" false))))
@@ -4550,52 +4489,22 @@ effAxesDoc axes =
 (DFunDef false "spanStart" ((PTuple (PVar "s") PWild PWild PWild)) (EVar "s"))
 (DTypeSig false "spansOf" (TyFun (TyFun (TyVar "a") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "spansOf" (PWild (PList)) (EVar "noSpan"))
+(DFunDef false "spansOf" ((PVar "f") (PList (PVar "x"))) (EApp (EVar "f") (EVar "x")))
 (DFunDef false "spansOf" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "f") (EVar "x"))) (EApp (EApp (EVar "spansOf") (EVar "f")) (EVar "xs"))))
 (DTypeSig false "locSpan" (TyFun (TyCon "Loc") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "locSpan" ((PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (ETuple (EVar "sl") (EVar "sc") (EVar "el") (EVar "ec")))
 (DTypeSig false "exprSpan" (TyFun (TyCon "Expr") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "exprSpan" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "locSpan") (EVar "l")))
-(DFunDef false "exprSpan" ((PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "f"))) (EApp (EVar "exprSpan") (EVar "x"))))
 (DFunDef false "exprSpan" ((PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EApp (EVar "spansOf") (EVar "patSpan")) (EVar "pats"))) (EApp (EVar "exprSpan") (EVar "body"))))
 (DFunDef false "exprSpan" ((PCon "ELet" PWild PWild (PVar "p") (PVar "rhs") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "patSpan") (EVar "p"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "rhs"))) (EApp (EVar "exprSpan") (EVar "body")))))
 (DFunDef false "exprSpan" ((PCon "EMatch" (PVar "sc") (PVar "arms"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "sc"))) (EApp (EApp (EVar "spansOf") (EVar "armSpan")) (EVar "arms"))))
-(DFunDef false "exprSpan" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "c"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "t"))) (EApp (EVar "exprSpan") (EVar "e")))))
-(DFunDef false "exprSpan" ((PCon "EBinOp" PWild (PVar "l") (PVar "r") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "l"))) (EApp (EVar "exprSpan") (EVar "r"))))
-(DFunDef false "exprSpan" ((PCon "EUnOp" PWild (PVar "e") PWild)) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "EInfix" PWild (PVar "l") (PVar "r"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "l"))) (EApp (EVar "exprSpan") (EVar "r"))))
-(DFunDef false "exprSpan" ((PCon "EFieldAccess" (PVar "e") PWild PWild)) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "lo"))) (EApp (EVar "exprSpan") (EVar "hi"))))
-(DFunDef false "exprSpan" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "lo"))) (EApp (EVar "exprSpan") (EVar "hi"))))
-(DFunDef false "exprSpan" ((PCon "ESlice" (PVar "e") (PVar "lo") (PVar "hi") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "lo"))) (EApp (EVar "exprSpan") (EVar "hi")))))
 (DFunDef false "exprSpan" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "mergeSpan") (EApp (EApp (EVar "spansOf") (EVar "letBindSpan")) (EVar "binds"))) (EApp (EVar "exprSpan") (EVar "body"))))
-(DFunDef false "exprSpan" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e")))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "ESection" (PCon "SecLeft" (PVar "e") PWild))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "ESection" PWild)) (EVar "noSpan"))
-(DFunDef false "exprSpan" ((PCon "EIndex" (PVar "e") (PVar "i"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EVar "exprSpan") (EVar "i"))))
-(DFunDef false "exprSpan" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "exprSpan") (EVar "e")))
 (DFunDef false "exprSpan" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "spansOf") (EVar "stmtSpan")) (EVar "stmts")))
 (DFunDef false "exprSpan" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "spansOf") (EVar "stmtSpan")) (EVar "stmts")))
-(DFunDef false "exprSpan" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "spansOf") (EVar "interpSpan")) (EVar "parts")))
 (DFunDef false "exprSpan" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "spansOf") (EVar "guardArmSpan")) (EVar "arms")))
-(DFunDef false "exprSpan" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "spansOf") (EVar "fieldAssignSpan")) (EVar "fs")))
-(DFunDef false "exprSpan" ((PCon "ERecordUpdate" (PVar "e") (PVar "fs") PWild)) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EApp (EVar "spansOf") (EVar "fieldAssignSpan")) (EVar "fs"))))
-(DFunDef false "exprSpan" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "fs"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "e"))) (EApp (EApp (EVar "spansOf") (EVar "fieldAssignSpan")) (EVar "fs"))))
-(DFunDef false "exprSpan" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "spansOf") (EVar "kvSpan")) (EVar "kvs")))
-(DFunDef false "exprSpan" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" ((PCon "EAsPat" PWild (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "exprSpan" ((PCon "EOrPat" (PVar "es"))) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EVar "es")))
-(DFunDef false "exprSpan" (PWild) (EVar "noSpan"))
-(DTypeSig false "interpSpan" (TyFun (TyCon "InterpPart") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "interpSpan" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "exprSpan") (EVar "e")))
-(DFunDef false "interpSpan" (PWild) (EVar "noSpan"))
+(DFunDef false "exprSpan" ((PVar "e")) (EApp (EApp (EVar "spansOf") (EVar "exprSpan")) (EApp (EVar "childExprs") (EVar "e"))))
 (DTypeSig false "kvSpan" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "kvSpan" ((PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EVar "mergeSpan") (EApp (EVar "exprSpan") (EVar "k"))) (EApp (EVar "exprSpan") (EVar "v"))))
-(DTypeSig false "fieldAssignSpan" (TyFun (TyCon "FieldAssign") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "fieldAssignSpan" ((PCon "FieldAssign" PWild (PVar "v"))) (EApp (EVar "exprSpan") (EVar "v")))
 (DTypeSig false "letBindSpan" (TyFun (TyCon "LetBind") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "letBindSpan" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "spansOf") (EVar "clauseSpan")) (EVar "clauses")))
 (DTypeSig false "clauseSpan" (TyFun (TyCon "FunClause") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int"))))

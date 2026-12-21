@@ -81,6 +81,7 @@ import frontend.ast.{
   Attr(..),
   authTermsSurface,
 }
+import frontend.ast_walk.{childExprs}
 import support.util.{
   u64HalvesHex, i64HalvesLiteral, zipL, joinWith, listLen, allList, isEmptyL,
   isNonEmptyL, escOneHex2, dedup, lookupAssoc, reverseL
@@ -610,63 +611,29 @@ spanStart (s, _, _, _) = s
 
 spansOf : (a -> (Int, Int, Int, Int)) -> List a -> (Int, Int, Int, Int)
 spansOf _ [] = noSpan
+spansOf f [x] = f x
 spansOf f (x :: xs) = mergeSpan (f x) (spansOf f xs)
 
 locSpan : Loc -> (Int, Int, Int, Int)
 locSpan (Loc _ sl sc el ec) = (sl, sc, el, ec)
 
+-- A node whose children include patterns merges their spans too; any other
+-- node spans its sub-expressions.
 exprSpan : Expr -> (Int, Int, Int, Int)
 exprSpan (ELoc l _) = locSpan l
-exprSpan (EApp f x) = mergeSpan (exprSpan f) (exprSpan x)
 exprSpan (ELam pats body) = mergeSpan (spansOf patSpan pats) (exprSpan body)
 exprSpan (ELet _ _ p rhs body) =
   mergeSpan (patSpan p) (mergeSpan (exprSpan rhs) (exprSpan body))
 exprSpan (EMatch sc arms) = mergeSpan (exprSpan sc) (spansOf armSpan arms)
-exprSpan (EIf c t e) =
-  mergeSpan (exprSpan c) (mergeSpan (exprSpan t) (exprSpan e))
-exprSpan (EBinOp _ l r _) = mergeSpan (exprSpan l) (exprSpan r)
-exprSpan (EUnOp _ e _) = exprSpan e
-exprSpan (EInfix _ l r) = mergeSpan (exprSpan l) (exprSpan r)
-exprSpan (EFieldAccess e _ _) = exprSpan e
-exprSpan (ETuple es) = spansOf exprSpan es
-exprSpan (EListLit es) = spansOf exprSpan es
-exprSpan (EArrayLit es) = spansOf exprSpan es
-exprSpan (ERangeList lo hi _) = mergeSpan (exprSpan lo) (exprSpan hi)
-exprSpan (ERangeArray lo hi _) = mergeSpan (exprSpan lo) (exprSpan hi)
-exprSpan (ESlice e lo hi _) =
-  mergeSpan (exprSpan e) (mergeSpan (exprSpan lo) (exprSpan hi))
 exprSpan (ELetGroup binds body) =
   mergeSpan (spansOf letBindSpan binds) (exprSpan body)
-exprSpan (ESection (SecRight _ e)) = exprSpan e
-exprSpan (ESection (SecLeft e _)) = exprSpan e
-exprSpan (ESection _) = noSpan
-exprSpan (EIndex e i) = mergeSpan (exprSpan e) (exprSpan i)
-exprSpan (EAnnot e _) = exprSpan e
-exprSpan (EHeadAnnot e _) = exprSpan e
 exprSpan (EBlock stmts) = spansOf stmtSpan stmts
 exprSpan (EDo _ stmts) = spansOf stmtSpan stmts
-exprSpan (EStringInterp parts) = spansOf interpSpan parts
 exprSpan (EGuards arms) = spansOf guardArmSpan arms
-exprSpan (ERecordCreate _ _ fs) = spansOf fieldAssignSpan fs
-exprSpan (ERecordUpdate e fs _) =
-  mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
-exprSpan (EVariantUpdate _ _ e fs) =
-  mergeSpan (exprSpan e) (spansOf fieldAssignSpan fs)
-exprSpan (EMapLit _ kvs) = spansOf kvSpan kvs
-exprSpan (ESetLit _ es) = spansOf exprSpan es
-exprSpan (EAsPat _ e) = exprSpan e
-exprSpan (EOrPat es) = spansOf exprSpan es
-exprSpan _ = noSpan
-
-interpSpan : InterpPart -> (Int, Int, Int, Int)
-interpSpan (InterpExpr e) = exprSpan e
-interpSpan _ = noSpan
+exprSpan e = spansOf exprSpan (childExprs e)
 
 kvSpan : (Expr, Expr) -> (Int, Int, Int, Int)
 kvSpan (k, v) = mergeSpan (exprSpan k) (exprSpan v)
-
-fieldAssignSpan : FieldAssign -> (Int, Int, Int, Int)
-fieldAssignSpan (FieldAssign _ v) = exprSpan v
 
 letBindSpan : LetBind -> (Int, Int, Int, Int)
 letBindSpan (LetBind _ clauses _ _) = spansOf clauseSpan clauses
