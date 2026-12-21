@@ -30,12 +30,12 @@ is3 src len pos a b c =
     && at src (pos + 2) == c
 
 collectNoUs : Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-collectNoUs src p endp
-  | p >= endp = []
-  | at src p == '_' = collectNoUs src (p + 1) endp
-  | otherwise = at src p :: collectNoUs src (p + 1) endp
+collectNoUs src p0 endp = go p0
+  where
+    go p
+      | p >= endp = []
+      | at src p == '_' = go (p + 1)
+      | otherwise = at src p :: go (p + 1)
 
 substrNoUs : Array Char -> Int -> Int -> String
 substrNoUs src start endp =
@@ -1157,18 +1157,18 @@ data ScanCursor = ScanCursor {
 }
 
 scan : Array Char -> Int -> ScanCursor -> List RawTok
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-scan src len cursor =
-  match (scanOne
-    cursor
-    src
-    len
-    !cursor.cursorPos
-    !cursor.cursorDepth
-    !cursor.cursorFrame)
-    end@(REnd _) => [end]
-    token => token :: scan src len cursor
+scan src len cursor = go ()
+  where
+    go () =
+      match (scanOne
+        cursor
+        src
+        len
+        !cursor.cursorPos
+        !cursor.cursorDepth
+        !cursor.cursorFrame)
+        end@(REnd _) => [end]
+        token => token :: go ()
 
 emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
 emitOne cursor token next depth frame =

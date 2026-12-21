@@ -219,13 +219,12 @@ firstFragNl : Bool -> List String -> Bool
 firstFragNl _leading [] = True
 firstFragNl leading _ = leading
 splitRange : Array Char -> Int -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-splitRange cs start p n
-  | p >= n = [copyCharRange cs start n]
-  | at cs p == '\n' =
-    copyCharRange cs start p :: splitRange cs (p + 1) (p + 1) n
-  | otherwise = splitRange cs start (p + 1) n
+splitRange cs start0 p0 n = go start0 p0
+  where
+    go start p
+      | p >= n = [copyCharRange cs start n]
+      | at cs p == '\n' = copyCharRange cs start p :: go (p + 1) (p + 1)
+      | otherwise = go start (p + 1)
 
 tripleRunEnd : Array Char -> Int -> Int -> Int
 tripleRunEnd src len p0 = go p0

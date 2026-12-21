@@ -286,16 +286,13 @@ planCapabilities : List Decl ->
   OrdMap PropRequest ->
   String ->
   List NativePlanOutcome
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-planCapabilities [] _ _ = []
-planCapabilities ((d@(DProp _ _ _ _)) :: rest) requests message =
-  match omLookup (propName d) requests
-    Some r =>
-      NativeCapability d r message :: planCapabilities rest requests message
-    None => planCapabilities rest requests message
-planCapabilities (_ :: rest) requests message =
-  planCapabilities rest requests message
+planCapabilities xs0 requests message = go xs0
+  where
+    go [] = []
+    go ((d@(DProp _ _ _ _)) :: rest) = match omLookup (propName d) requests
+      Some r => NativeCapability d r message :: go rest
+      None => go rest
+    go (_ :: rest) = go rest
 
 -- Planning is deliberately per declaration, before the one shared native
 -- build.  A parameter the engines cannot generate is a capability result for
@@ -311,36 +308,30 @@ plannedOutcomes : PlanEnv ->
   List Decl ->
   OrdMap PropRequest ->
   List NativePlanOutcome
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-plannedOutcomes _ _ _ [] _ = []
-plannedOutcomes env spellings modules ((d@(DProp _ _ _ _)) :: rest) requests =
-  match omLookup (propName d) requests
-    None => plannedOutcomes env spellings modules rest requests
-    Some r => match runtimePropParams modules (propName d)
-      None =>
-        NativeCapability
-            d
-            r
-            "property declaration was absent from the elaborated module"
-          :: plannedOutcomes env spellings modules rest requests
-      Some ps => match planParameters env (propName d) ps []
-        Ok plans =>
-          match (unimportableOwner
-            spellings
-            modules
-            (sharedGraph env [NativeRunnable d r plans]))
-            None =>
-              NativeRunnable d r plans
-                :: plannedOutcomes env spellings modules rest requests
-            Some (owner, why) =>
-              NativeCapability d r (unimportableOwnerMessage owner why)
-                :: plannedOutcomes env spellings modules rest requests
-        Err e =>
-          NativeCapability d r (planErrorText e)
-            :: plannedOutcomes env spellings modules rest requests
-plannedOutcomes env spellings modules (_ :: rest) requests =
-  plannedOutcomes env spellings modules rest requests
+plannedOutcomes env spellings modules xs0 requests = go xs0
+  where
+    go [] = []
+    go ((d@(DProp _ _ _ _)) :: rest) = match omLookup (propName d) requests
+      None => go rest
+      Some r => match runtimePropParams modules (propName d)
+        None =>
+          NativeCapability
+              d
+              r
+              "property declaration was absent from the elaborated module"
+            :: go rest
+        Some ps => match planParameters env (propName d) ps []
+          Ok plans =>
+            match (unimportableOwner
+              spellings
+              modules
+              (sharedGraph env [NativeRunnable d r plans]))
+              None => NativeRunnable d r plans :: go rest
+              Some (owner, why) =>
+                NativeCapability d r (unimportableOwnerMessage owner why)
+                  :: go rest
+          Err e => NativeCapability d r (planErrorText e) :: go rest
+    go (_ :: rest) = go rest
 
 -- What the probe's `import` line writes for each module keyed by its file's
 -- path, which no `import` can write, or why no spelling reaches that file.  A
@@ -463,21 +454,21 @@ plannedResults : ProbeBackend ->
   List NativePlanOutcome ->
   List PropResult ->
   List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-plannedResults _ [] _ = []
-plannedResults backend ((NativeCapability d r message) :: rest) rows =
-  PropResult
-      (probeLabel backend)
-      (propName d)
-      PropErroredResult
-      (Some PropCapabilityError)
-      message
-      (propRequestSeed r)
-      (propRequestCases r)
-    :: plannedResults backend rest rows
-plannedResults backend ((NativeRunnable d r _) :: rest) rows =
-  nativeRowFor backend (propName d) r rows :: plannedResults backend rest rows
+plannedResults backend xs0 rows = go xs0
+  where
+    go [] = []
+    go ((NativeCapability d r message) :: rest) =
+      PropResult
+          (probeLabel backend)
+          (propName d)
+          PropErroredResult
+          (Some PropCapabilityError)
+          message
+          (propRequestSeed r)
+          (propRequestCases r)
+        :: go rest
+    go ((NativeRunnable d r _) :: rest) =
+      nativeRowFor backend (propName d) r rows :: go rest
 
 nativeRowFor : ProbeBackend ->
   String ->
@@ -795,12 +786,11 @@ renderIndexed : ProbeBackend ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renderIndexed _ _ _ _ [] = []
-renderIndexed backend chunks note i ((_, request) :: rest) =
-  classifyNativeFields backend chunks note request i
-    :: renderIndexed backend chunks note (i + 1) rest
+renderIndexed backend chunks note i0 xs0 = go i0 xs0
+  where
+    go _ [] = []
+    go i ((_, request) :: rest) =
+      classifyNativeFields backend chunks note request i :: go (i + 1) rest
 
 -- What the replay of property [i] printed on [stream], one line each.
 replayed : OrdMap Chunk -> Int -> String
@@ -1584,43 +1574,20 @@ graphCtorChoiceAt : String ->
   List SoftWeight ->
   String ->
   String
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-graphCtorChoiceAt _ _ _ _ _ _ _ [] _ _ =
-  "panic \"native property runner: no finite constructor\""
-graphCtorChoiceAt nonce modules env graph prefix plan owner (ctor :: rest) (weight :: weights) picked =
-  if not (softWeightPositive weight) then
-    graphCtorChoiceAt
-      nonce
-      modules
-      env
-      graph
-      prefix
-      plan
-      owner
-      rest
-      weights
-      picked
-  else
-    let here = graphCtorValue nonce modules env graph prefix plan owner ctor
-    let tail =
-      graphCtorChoiceAt
-        nonce
-        modules
-        env
-        graph
-        prefix
-        plan
-        owner
-        rest
-        weights
-        "(\{picked} - \{softWeightExpr weight})"
-    if not (anySoftWeightPositive weights) then
-      here
-    else
-      "if \{picked} < \{softWeightExpr weight} then \{here} else \{tail}"
-graphCtorChoiceAt _ _ _ _ _ _ _ _ _ _ =
-  "panic \"native property runner: no finite constructor\""
+graphCtorChoiceAt nonce modules env graph prefix plan owner xs0 xs1 picked0 = go xs0 xs1 picked0
+  where
+    go [] _ _ = "panic \"native property runner: no finite constructor\""
+    go (ctor :: rest) (weight :: weights) picked =
+      if not (softWeightPositive weight) then
+        go rest weights picked
+      else
+        let here = graphCtorValue nonce modules env graph prefix plan owner ctor
+        let tail = go rest weights "(\{picked} - \{softWeightExpr weight})"
+        if not (anySoftWeightPositive weights) then
+          here
+        else
+          "if \{picked} < \{softWeightExpr weight} then \{here} else \{tail}"
+    go _ _ _ = "panic \"native property runner: no finite constructor\""
 
 graphCtorValue : String ->
   List PlanModule ->
@@ -1921,17 +1888,15 @@ graphListCandidateFamilies : String ->
   String ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphListCandidateFamilies _ _ _ _ _ [] = []
-graphListCandidateFamilies nonce graph prefix plan name (DeleteElements :: actions) =
-  "\{generatedPrefix nonce}delete_each \{name}"
-    :: graphListCandidateFamilies nonce graph prefix plan name actions
-graphListCandidateFamilies nonce graph prefix plan name (ShrinkChildren :: actions) =
-  "\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) \{name}"
-    :: graphListCandidateFamilies nonce graph prefix plan name actions
-graphListCandidateFamilies nonce graph prefix plan name (_ :: actions) =
-  graphListCandidateFamilies nonce graph prefix plan name actions
+graphListCandidateFamilies nonce graph prefix plan name xs0 = go xs0
+  where
+    go [] = []
+    go (DeleteElements :: actions) =
+      "\{generatedPrefix nonce}delete_each \{name}" :: go actions
+    go (ShrinkChildren :: actions) =
+      "\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) \{name}"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphArrayCandidates : String ->
   NativeGraph ->
@@ -1951,17 +1916,16 @@ graphArrayCandidateFamilies : String ->
   String ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphArrayCandidateFamilies _ _ _ _ _ [] = []
-graphArrayCandidateFamilies nonce graph prefix plan name (DeleteElements :: actions) =
-  "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}delete_each (\{generatedPrefix nonce}array_to_list \{name}))"
-    :: graphArrayCandidateFamilies nonce graph prefix plan name actions
-graphArrayCandidateFamilies nonce graph prefix plan name (ShrinkChildren :: actions) =
-  "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) (\{generatedPrefix nonce}array_to_list \{name}))"
-    :: graphArrayCandidateFamilies nonce graph prefix plan name actions
-graphArrayCandidateFamilies nonce graph prefix plan name (_ :: actions) =
-  graphArrayCandidateFamilies nonce graph prefix plan name actions
+graphArrayCandidateFamilies nonce graph prefix plan name xs0 = go xs0
+  where
+    go [] = []
+    go (DeleteElements :: actions) =
+      "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}delete_each (\{generatedPrefix nonce}array_to_list \{name}))"
+        :: go actions
+    go (ShrinkChildren :: actions) =
+      "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) (\{generatedPrefix nonce}array_to_list \{name}))"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphOptionCandidates : String ->
   NativeGraph ->
@@ -1979,16 +1943,14 @@ graphOptionCandidateFamilies : String ->
   GenPlan ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphOptionCandidateFamilies _ _ _ _ [] = []
-graphOptionCandidateFamilies nonce graph prefix plan (ReplaceEarlierNullary :: actions) =
-  "[None]" :: graphOptionCandidateFamilies nonce graph prefix plan actions
-graphOptionCandidateFamilies nonce graph prefix plan (ShrinkChildren :: actions) =
-  "\{coreAlias nonce}.map Some (\{graphShrinkRef graph prefix plan "x"})"
-    :: graphOptionCandidateFamilies nonce graph prefix plan actions
-graphOptionCandidateFamilies nonce graph prefix plan (_ :: actions) =
-  graphOptionCandidateFamilies nonce graph prefix plan actions
+graphOptionCandidateFamilies nonce graph prefix plan xs0 = go xs0
+  where
+    go [] = []
+    go (ReplaceEarlierNullary :: actions) = "[None]" :: go actions
+    go (ShrinkChildren :: actions) =
+      "\{coreAlias nonce}.map Some (\{graphShrinkRef graph prefix plan "x"})"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphResultCandidates : String ->
   NativeGraph ->
@@ -2008,14 +1970,13 @@ graphResultCandidateFamilies : String ->
   String ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphResultCandidateFamilies _ _ _ _ _ [] = []
-graphResultCandidateFamilies nonce graph prefix plan tag (ShrinkChildren :: actions) =
-  "\{coreAlias nonce}.map \{tag} (\{graphShrinkRef graph prefix plan "x"})"
-    :: graphResultCandidateFamilies nonce graph prefix plan tag actions
-graphResultCandidateFamilies nonce graph prefix plan tag (_ :: actions) =
-  graphResultCandidateFamilies nonce graph prefix plan tag actions
+graphResultCandidateFamilies nonce graph prefix plan tag xs0 = go xs0
+  where
+    go [] = []
+    go (ShrinkChildren :: actions) =
+      "\{coreAlias nonce}.map \{tag} (\{graphShrinkRef graph prefix plan "x"})"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphTupleCandidates : String ->
   NativeGraph ->
@@ -2181,24 +2142,12 @@ graphNominalFieldCandidatesByActions : String ->
   Int ->
   List ShrinkAction ->
   String
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-graphNominalFieldCandidatesByActions _ _ _ _ _ _ _ _ _ _ [] = "[]"
-graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index (ShrinkChildren :: actions) =
-  "\{graphNominalFieldCandidates nonce graph prefix ref all fields allValues values named index} ++ \{graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index actions}"
-graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index (_ :: actions) =
-  graphNominalFieldCandidatesByActions
-    nonce
-    graph
-    prefix
-    ref
-    all
-    fields
-    allValues
-    values
-    named
-    index
-    actions
+graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index xs0 = go xs0
+  where
+    go [] = "[]"
+    go (ShrinkChildren :: actions) =
+      "\{graphNominalFieldCandidates nonce graph prefix ref all fields allValues values named index} ++ \{go actions}"
+    go (_ :: actions) = go actions
 
 graphNominalFieldCandidates : String ->
   NativeGraph ->
@@ -2211,12 +2160,12 @@ graphNominalFieldCandidates : String ->
   Bool ->
   Int ->
   String
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-graphNominalFieldCandidates _nonce _ _ _ _ [] _ _ _ _ = "[]"
-graphNominalFieldCandidates nonce graph prefix ref all ((_, plan) :: rest) allValues (value :: values) named index =
-  "\{coreAlias nonce}.map (candidate => \{rebuildCtor ref all (replaceName index "candidate" allValues) named}) (\{graphShrinkRef graph prefix plan value}) ++ \{graphNominalFieldCandidates nonce graph prefix ref all rest allValues values named (index + 1)}"
-graphNominalFieldCandidates _nonce _ _ _ _ _ _ _ _ _ = "[]"
+graphNominalFieldCandidates nonce graph prefix ref all xs0 allValues xs1 named index0 = go xs0 xs1 index0
+  where
+    go [] _ _ = "[]"
+    go ((_, plan) :: rest) (value :: values) index =
+      "\{coreAlias nonce}.map (candidate => \{rebuildCtor ref all (replaceName index "candidate" allValues) named}) (\{graphShrinkRef graph prefix plan value}) ++ \{go rest values (index + 1)}"
+    go _ _ _ = "[]"
 
 graphJoinDisplays : NativeGraph ->
   String ->
@@ -2382,11 +2331,10 @@ paramSlots : String -> Int -> List PropParam -> List String
 paramSlots nonce i ps = paramSlotsGo nonce i ps 0
 
 paramSlotsGo : String -> Int -> List PropParam -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-paramSlotsGo _ _ [] _ = []
-paramSlotsGo nonce i (_ :: rest) j =
-  slotName nonce i j :: paramSlotsGo nonce i rest (j + 1)
+paramSlotsGo nonce i xs0 j0 = go xs0 j0
+  where
+    go [] _ = []
+    go (_ :: rest) j = slotName nonce i j :: go rest (j + 1)
 
 plannedFailureLines : String ->
   Int ->

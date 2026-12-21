@@ -148,12 +148,11 @@ skipZeroDigits buf i0 limit = go i0
 
 -- Map digit-buffer slots `i .. size-1` through the alphabet, in order.
 digitsToChars : Array Int -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-digitsToChars buf i size
-  | i >= size = []
-  | otherwise =
-    charAtA (digitAt i buf) alphabetChars :: digitsToChars buf (i + 1) size
+digitsToChars buf i0 size = go i0
+  where
+    go i
+      | i >= size = []
+      | otherwise = charAtA (digitAt i buf) alphabetChars :: go (i + 1)
 
 {- | Bytes -> base58btc string. A leading zero byte becomes a leading `'1'`
    character (see the module header); this is a separate step from the
@@ -254,11 +253,11 @@ foldDigitsIntoBytes xs0 buf size length0 = go xs0 length0
       go rest newLength
 
 collectBytesFrom : Array Int -> Int -> Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-collectBytesFrom buf i limit
-  | i >= limit = []
-  | otherwise = byteAt i buf :: collectBytesFrom buf (i + 1) limit
+collectBytesFrom buf i0 limit = go i0
+  where
+    go i
+      | i >= limit = []
+      | otherwise = byteAt i buf :: go (i + 1)
 
 replicateInt : Int -> Int -> List Int
 replicateInt x n

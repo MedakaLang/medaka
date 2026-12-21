@@ -582,14 +582,14 @@ mergeHead : String ->
   List String ->
   List (String, List String) ->
   List (String, List String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-mergeHead name names [] = [(name, names)]
-mergeHead name names ((n, have) :: rest) =
-  if n == name then
-    (n, mergeArgs have names) :: rest
-  else
-    (n, have) :: mergeHead name names rest
+mergeHead name names xs0 = go xs0
+  where
+    go [] = [(name, names)]
+    go ((n, have) :: rest) =
+      if n == name then
+        (n, mergeArgs have names) :: rest
+      else
+        (n, have) :: go rest
 
 mergeArgs : List String -> List String -> List String
 mergeArgs [] ys = ys
@@ -683,13 +683,12 @@ letgroupEntriesGo : List LetBind ->
   String ->
   Int ->
   List (String, DocEntry)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-letgroupEntriesGo [] _ _ _ = []
-letgroupEntriesGo ((LetBind name _ _ _) :: rest) schemes doc line =
-  let sigStr = valueSig name schemes None
-  (name, DocEntry name sigStr "" doc KPlain line)
-    :: letgroupEntriesGo rest schemes doc line
+letgroupEntriesGo xs0 schemes doc line = go xs0
+  where
+    go [] = []
+    go ((LetBind name _ _ _) :: rest) =
+      let sigStr = valueSig name schemes None
+      (name, DocEntry name sigStr "" doc KPlain line) :: go rest
 
 -- ── derived instances (`deriving (…)`) ─────────────────────────────────────
 -- `export data Duration = Duration Int deriving (Eq, Ord, Debug)`
@@ -852,19 +851,18 @@ reexportEntriesGo : String ->
   String ->
   Int ->
   List (String, DocEntry)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-reexportEntriesGo _ [] _ _ _ _ = []
-reexportEntriesGo originMod (m :: rest) schemes originSchemes doc line =
-  let local = useMemberLocal m
-  let origin = useMemberOrigin m
-  let sigStr = match lookupScheme local schemes
-    Some s => "\{local} : \{ppScheme s}"
-    None => match lookupScheme origin originSchemes
-      Some s => "\{local} : \{ppScheme s}"
-      None => "\{local} : re-export of \{originMod}.\{origin}"
-  (local, DocEntry local sigStr "" doc KPlain line)
-    :: reexportEntriesGo originMod rest schemes originSchemes doc line
+reexportEntriesGo originMod xs0 schemes originSchemes doc line = go xs0
+  where
+    go [] = []
+    go (m :: rest) =
+      let local = useMemberLocal m
+      let origin = useMemberOrigin m
+      let sigStr = match lookupScheme local schemes
+        Some s => "\{local} : \{ppScheme s}"
+        None => match lookupScheme origin originSchemes
+          Some s => "\{local} : \{ppScheme s}"
+          None => "\{local} : re-export of \{originMod}.\{origin}"
+      (local, DocEntry local sigStr "" doc KPlain line) :: go rest
 
 -- The origin-module scheme table: dotted module id -> that module's own
 -- top-level schemes, for every `export import m.{…}` in the page's raw decls.

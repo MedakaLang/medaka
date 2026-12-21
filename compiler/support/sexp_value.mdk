@@ -105,11 +105,11 @@ skipWsAt b n p0 = go p0
       | otherwise = p
 
 bareEnd : ByteBlock -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-bareEnd b n p
-  | p < n && not (isSpecialByte (byteBlockGetUnsafe p b)) = bareEnd b n (p + 1)
-  | otherwise = p
+bareEnd b n p0 = go p0
+  where
+    go p
+      | p < n && not (isSpecialByte (byteBlockGetUnsafe p b)) = go (p + 1)
+      | otherwise = p
 
 -- A bare atom may not run into a quote, `;` or `\`.
 isStrayByte : Int -> Bool
@@ -448,17 +448,17 @@ cursorList f cur =
   cursorItems f cur []
 
 cursorItems : (SexpCursor -> a) -> SexpCursor -> List a -> List a
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-cursorItems f cur acc =
-  let c = cursorPeek cur
-  if isCloseByte c then
-    cursorAdvance cur
-    reverse acc
-  else if c < 0 then
-    cursorFail cur (reverse acc)
-  else
-    cursorItems f cur (f cur :: acc)
+cursorItems f cur acc0 = go acc0
+  where
+    go acc =
+      let c = cursorPeek cur
+      if isCloseByte c then
+        cursorAdvance cur
+        reverse acc
+      else if c < 0 then
+        cursorFail cur (reverse acc)
+      else
+        go (f cur :: acc)
 
 shapeError : String -> String -> Result SexpError a
 shapeError path what =

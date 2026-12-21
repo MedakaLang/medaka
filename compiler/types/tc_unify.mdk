@@ -780,14 +780,14 @@ indexOpenClosed mctx lOpen v lClosed =
 -- obligation, so a variable is solved and a mismatch reads as an atom the
 -- bound does not cover (`wantIndexCovered`).
 indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-indexAtomsCovered _mctx [] _ = []
-indexAtomsCovered mctx (x :: rest) bound = match findAtom (atomKey x) bound
-  Some y =>
-    wantIndexCovered mctx (atomAuth x) (atomAuth y)
-    indexAtomsCovered mctx rest bound
-  None => x :: indexAtomsCovered mctx rest bound
+indexAtomsCovered mctx xs0 bound = go xs0
+  where
+    go [] = []
+    go (x :: rest) = match findAtom (atomKey x) bound
+      Some y =>
+        wantIndexCovered mctx (atomAuth x) (atomAuth y)
+        go rest
+      None => x :: go rest
 
 -- The atoms of [l1] whose label [l2] does not carry.  A shared label's two
 -- authorities were already equated by `unifyIndexAtomAuthorities`, which
@@ -2309,12 +2309,12 @@ qualConstraintKey mctx name =
 -- collecting disables.
 export
 lookupQualPayload : String -> String -> List ((String, String), a) -> Option a
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lookupQualPayload _ _ [] = None
-lookupQualPayload src name (((m, n), v) :: rest)
-  | m == src && n == name = Some v
-  | otherwise = lookupQualPayload src name rest
+lookupQualPayload src name xs0 = go xs0
+  where
+    go [] = None
+    go (((m, n), v) :: rest)
+      | m == src && n == name = Some v
+      | otherwise = go rest
 
 -- B-2.2-f (#1113): a recorded prefix, clamped to the slots it indexes into; an ABSENT
 -- one stays `CDPUnknown`, which every reader must treat as WITHHOLD (prefix 0).  Do not
