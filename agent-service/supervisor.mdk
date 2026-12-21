@@ -109,6 +109,12 @@ export
 speak : Supervisor -> String -> Unit
 speak sup revision = sup.revision := revision
 
+{- | Whether results for the client may have `structuredContent`. Revisions are
+   ISO dates, so they compare as text. -}
+export
+structured : Supervisor -> Bool
+structured sup = !sup.revision >= "2025-06-18"
+
 {- | How a call ended: a tool result to hand on, a refusal of the request with
    its JSON-RPC code, or nothing, because the caller cancelled it. -}
 public export data Outcome = Answered Json | Rejected Int String | Dropped
@@ -181,6 +187,8 @@ members j = match asObject j
   Some pairs => toList pairs
   None => []
 
+{- | A string argument of a call, when it has one. -}
+export
 textArgument : String -> Json -> Result String (Option String)
 textArgument key arguments = match get key arguments
   None | Some JNull => Ok None

@@ -1,6 +1,6 @@
 {- | The supervisor as an MCP server on standard input and output.
 
-   The handshake, the tool list, status and the bundled documents need no
+   The handshake, the tool list, status and the documentation need no
    compiler. Every other tool is a compiler worker's, reached through
    `supervisor.callTool`, and each call runs as a task of its own, so a slow
    one holds up nothing but later calls about the same checkout. -}
@@ -9,14 +9,14 @@ import async.{
   Async, Semaphore, expired, liftIO, newSemaphore, sleep, spawn, withPermit
 }
 import bytes.{Bytes, encodeUtf8, decodeUtf8}
+import docs_tools.{
+  Library, ResultForm(..), docsTools, searchDocs, showDocs, textProperty
+}
 import framing.{feed}
 import framing as Framing
-import fs.{listDir, readFile}
 import json.{
   Json(..), jArray, jObject, get, asArray, asObject, asString, parse, render
 }
-import list.{sort}
-import path.{join, stem}
 import process_async.{
   CancelToken, Deadline, deadlineWait, ReadResult(..), WriteResult(..), after,
   cancel, cancelled, newCancelToken
@@ -24,17 +24,16 @@ import process_async.{
 import stdio_async.{Stdio, StdioError(..), readUntil, writeUntil}
 import string as Str
 import supervisor.{
-  Outcome(..), Supervisor, callTool, close, speak, status, sweepIdle
+  Outcome(..), Supervisor, callTool, close, speak, status, structured, sweepIdle
 }
 import time.duration.{millis, seconds}
 
 {- | What the server offers besides its workers: the release it reports, the
-   compiler's tools as `tools/list` describes them, and the directory of the
-   bundled documents. -}
+   compiler's tools as `tools/list` describes them, and the documentation. -}
 public export data Offer = Offer {
   version : String,
   catalog : List Json,
-  documents : String,
+  library : Library,
 }
 
 data Server = Server {
@@ -184,7 +183,10 @@ answer server id "tools/list" _ =
     (resultMessage
       id
       (jObject [
-        ("tools", jArray (ownTools ++ map routed server.offer.catalog)),
+        (
+          "tools",
+          jArray (statusTool :: map routed (docsTools ++ server.offer.catalog)),
+        ),
       ]))
 answer server id "tools/call" params =
   match andThen (get "name" params) asString
@@ -205,9 +207,10 @@ toolCall server id "medaka_status" arguments = defer
     Ok state => textResult (render state) False
     Err why => textResult why True)
   reply server (resultMessage id result)
-toolCall server id "medaka_docs" arguments = defer
-  result <- liftIO (_ => document server.offer.documents arguments)
-  reply server (resultMessage id result)
+toolCall server id "medaka_search" arguments =
+  documented server id searchDocs arguments
+toolCall server id "medaka_docs" arguments =
+  documented server id showDocs arguments
 toolCall server id name arguments =
   if length !server.running >= callsAtOnce then
     reply
@@ -234,6 +237,17 @@ toolCall server id name arguments =
           Dropped => deferPure ()
         liftIO (_ =>
           server.running := filter (call => fst call /= id) !server.running))
+
+-- A call that the documentation answers.
+documented : Server ->
+  Json ->
+  (Library -> ResultForm -> Json -> <FileRead> Json) ->
+  Json ->
+  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+documented server id tool arguments = defer
+  let form = if structured server.sup then Structured else JsonText
+  result <- liftIO (_ => tool server.offer.library form arguments)
+  reply server (resultMessage id result)
 
 -- # Messages
 
@@ -311,17 +325,11 @@ handshake offer params =
     ),
   ]
 
-ownTools : List Json
-ownTools = [
-  tool
-    "medaka_status"
-    "Which Medaka compiler answers for a checkout, whether it is built, and the compiler processes running. Never starts or waits for one."
-    [workspaceProperty],
-  tool
-    "medaka_docs"
-    "Medaka's syntax and standard-library reference, for the installed release. Without `topic`, lists the topics."
-    [("topic", property "A topic from the list")],
-]
+statusTool : Json
+statusTool = tool
+  "medaka_status"
+  "Which Medaka compiler answers for a checkout, whether it is built, and the compiler processes running. Never starts or waits for one."
+  [workspaceProperty]
 
 tool : String -> String -> List (String, Json) -> Json
 tool name description properties = jObject [
@@ -333,14 +341,10 @@ tool name description properties = jObject [
   ),
 ]
 
-property : String -> Json
-property description =
-  jObject [("type", JString "string"), ("description", JString description)]
-
 workspaceProperty : (String, Json)
 workspaceProperty = (
   "workspace",
-  property
+  textProperty
     "Absolute path of the checkout to ask about. Not needed when a file is given by absolute path.",
 )
 
@@ -358,7 +362,8 @@ toolchainProperty = (
   ],
 )
 
--- A compiler tool with the supervisor's own arguments added to its schema.
+-- A tool that asks one toolchain, with the arguments that pick it added to its
+-- schema.
 routed : Json -> Json
 routed descriptor = adjustMember "inputSchema" addArguments descriptor
 
@@ -380,23 +385,6 @@ adjustMember key f j = match asObject j
       (map
         ((name, value) => (name, if name == key then f value else value))
         (toList pairs))
-
--- The bundled documents are named by their file names, so a topic can only
--- name one of them.
-document : String -> Json -> <FileRead> Json
-document dir arguments =
-  let topics = match listDir dir
-    Ok names => sort (map stem (filter (Str.endsWith ".md") names))
-    Err _ => []
-  match andThen (get "topic" arguments) asString
-    None => textResult (Str.join "\n" topics) False
-    Some topic if elem topic topics => match readFile (join dir "\{topic}.md")
-      Ok text => textResult text False
-      Err why => textResult (display why) True
-    Some topic =>
-      textResult
-        "there is no topic `\{topic}`; the topics are: \{Str.join ", " topics}"
-        True
 
 {- | The tools in a saved `tools/list` result. -}
 export

@@ -215,6 +215,15 @@ class Bench:
         (root / 'stdlib/core.mdk').write_text('')
         return root
 
+    def documented(self, name):
+        """An unbuilt compiler checkout with this checkout's documents."""
+        root = self.bare(name)
+        shutil.copytree(self.checkout / 'docs', root / 'docs')
+        for part in ('compiler/DIAGNOSTIC-CODES-DESIGN.md', 'compiler/driver/version.mdk'):
+            (root / part).parent.mkdir(exist_ok=True)
+            shutil.copy2(self.checkout / part, root / part)
+        return root
+
     def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0):
         """Puts a scripted compiler in place the way `make medaka` does."""
         new = root / 'medaka.new'
@@ -264,13 +273,13 @@ def unbuilt_checkout(bench):
     ready = time.monotonic() - client.started
     assert ready < 2, f'handshake and tool list took {ready:.2f} s'
     names = {tool['name'] for tool in tools}
-    assert {'medaka_status', 'medaka_docs', 'medaka_check', 'medaka_test'} <= names, names
+    assert {'medaka_status', 'medaka_search', 'medaka_docs', 'medaka_check', 'medaka_test'} <= names, names
     routed = next(tool for tool in tools if tool['name'] == 'medaka_check')['inputSchema']['properties']
     assert {'workspace', 'toolchain', 'file', 'source'} <= set(routed), routed
     assert 'make medaka' in client.status(root)['ownCompiler']
-    assert 'SYNTAX' in text(client.tool('medaka_docs'))
-    assert len(text(client.tool('medaka_docs', topic='SYNTAX'))) > 1000
-    assert client.tool('medaka_docs', topic='../manifest')['isError']
+    absent = client.tool('medaka_search', query='filter')
+    assert absent['isError'] and absent['structuredContent']['state'] == 'unavailable', absent
+    assert 'version.mdk' in text(absent), absent
     refused = client.check(root, 'x')
     assert refused['isError'] and 'make medaka' in text(refused), refused
     baseline = client.check(root, 'main = "x" + 1', toolchain='installed')
@@ -279,6 +288,50 @@ def unbuilt_checkout(bench):
     bench.build(root, 'fresh')
     built = client.check(root, 'x')
     assert text(built) == 'fresh:x' and said_by(built) == 'matching', built
+    client.finish()
+
+
+def documentation(bench):
+    """Search with no compiler and no network: whose documents, and which when they differ or are missing."""
+    install, root = bench.install(), bench.documented('checkout')
+    client = Client(install, bench.bare('bare'))
+    client.request('initialize', {'protocolVersion': '2025-06-18'})
+
+    def ask(query, **arguments):
+        result = client.tool('medaka_search', query=query, **arguments)
+        return result, result['structuredContent']
+
+    own, installed = {'workspace': str(root)}, {'toolchain': 'installed'}
+    for where, source, base in ((own, 'checkout', root), (installed, 'installed', install / 'docs')):
+        _, found = ask('nub', **where)
+        hit = found['hits'][0]
+        assert hit['id'] == 'list.unique' and hit['import'] == 'import list.{unique}', hit
+        assert (found['docs']['source'], found['docs']['root']) == (source, str(base)), found['docs']
+        cited = (base / hit['cite']['file']).read_text().splitlines()[hit['cite']['line'] - 1]
+        assert '`unique`' in cited, cited
+        assert client.tool('medaka_search', query='zzqx', **where)['structuredContent']['hits'] == []
+    assert found['docs']['version'] and found['docs']['build'], found['docs']
+
+    whole = text(client.tool('medaka_docs', id='list.unique', **installed))
+    assert 'unique : Ord a => List a -> List a' in whole and '```medaka' in whole, whole
+
+    # One name differs: each side answers from its own, and a page of the old
+    # documents does not continue into the new.
+    _, page = ask('sort', limit=2, **own)
+    listing = root / 'docs/stdlib/inventory.json'
+    listing.write_text(listing.read_text().replace('"name":"unique"', '"name":"qqunik"'))
+    assert ask('qqunik', **own)[1]['hits'][0]['id'] == 'list.qqunik'
+    assert ask('qqunik', **installed)[1]['hits'] == []
+    refused, stale = ask('sort', limit=2, after=page['next'], **own)
+    assert refused['isError'] and 'stale-continuation' in stale['reason'], refused
+
+    listing.write_text('[{')
+    refused, damaged = ask('sort', **own)
+    assert refused['isError'] and damaged['state'] == 'unavailable', refused
+    assert str(listing) in damaged['reason'] and 'hits' not in damaged, damaged
+    shutil.rmtree(install / 'docs')
+    refused, gone = ask('sort', **installed)
+    assert refused['isError'] and gone['state'] == 'unavailable' and 'hits' not in gone, refused
     client.finish()
 
 
@@ -315,6 +368,12 @@ def result_forms(bench):
         client = Client(bench.install(f'install-{revision}'), root)
         client.request('initialize', params)
         through = client.check(root, wrong)
+        for tool, asked in (('medaka_search', {'query': 'sort', 'limit': 2}), ('medaka_docs', {'id': 'list.sort'})):
+            found = client.tool(tool, toolchain='installed', **asked)
+            assert ('structuredContent' in found) == structured, (revision, found)
+            answer = found['structuredContent'] if structured else json.loads(text(found))
+            assert answer['state'] == 'ready' and answer['next' if tool == 'medaka_search' else 'text'], answer
+            assert answer['docs']['source'] == 'installed', answer
         client.finish()
         asked = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': params},
                  {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
@@ -564,9 +623,11 @@ def damaged_install(bench):
     shutil.copy2(altered / 'supervisor', empty / 'supervisor')
     client = Client(empty, app)
     client.request('initialize', {})
-    assert len(client.request('tools/list', {})['result']['tools']) == 2
+    assert len(client.request('tools/list', {})['result']['tools']) == 3
     assert client.status(app)['installedRelease'] is None
     assert 'without a compiler release' in text(client.check(app, 'main = 1'))
+    undocumented = client.tool('medaka_search', query='filter')
+    assert undocumented['isError'] and '"state":"unavailable"' in text(undocumented), undocumented
     client.finish()
     # A `medaka` where the supervisor stands is not an installed one.
     bench.build(app, 'stray')
@@ -717,7 +778,7 @@ def closing_down(bench):
     await_dead(pids(root))
 
 
-SCENARIOS = [unbuilt_checkout, real_semantics, result_forms, edited_manifest, real_crash, routing,
+SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
              deaf_client, damaged_install, signalled, closing_down]
 

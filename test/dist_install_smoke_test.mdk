@@ -25,7 +25,12 @@ requiredNames = [
   "runtime/medaka_stdio.c", "runtime/medaka_stdio.h", "LICENSE",
   "LICENSE-bdwgc", "README.md", "agent-service/supervisor",
   "agent-service/install.sh", "agent-service/describe.mdk",
-  "agent-service/docs/SYNTAX.md"
+  "agent-service/docs/release.json", "agent-service/docs/diagnostic-codes.md",
+  "agent-service/docs/spec/SYNTAX.md",
+  "agent-service/docs/stdlib/inventory.json",
+  "agent-service/docs/stdlib/list.md",
+  "agent-service/docs/guide/11-writing-scripts.md",
+  "agent-service/docs/advanced"
 ]
 
 -- Stat helper: a path counts as present if it is a file or a directory.

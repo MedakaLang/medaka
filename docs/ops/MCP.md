@@ -126,6 +126,7 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | `medaka_references` | `{"locations": [{"uri", "range"}]}` |
 | `medaka_fmt` with `check` | `{"clean"}` |
 
+The agent service's `medaka_search` and `medaka_docs` follow the same rule (section 4).
 `medaka_type_at`, `medaka_fmt` without `check`, and argument and unreadable-file errors
 are plain text in every revision. `tools/list` declares no `outputSchema`, because
 `medaka_fmt` answers in both forms. A client may show its model only one of the two
@@ -159,7 +160,7 @@ from a release no C compiler either. It puts everything in
 
 | Path under the prefix | What it is |
 | --- | --- |
-| `versions/<time>-<n>/` | one installation: `supervisor`, `toolchain/` (a Medaka release), `docs/`, `manifest.json`, `tools.json` |
+| `versions/<time>-<n>/` | one installation: `supervisor`, `toolchain/` (a Medaka release), `docs/` (what is searched), `manifest.json`, `tools.json` |
 | `current` | a link to the newest |
 
 For a project outside this repository, give the MCP client the command
@@ -182,6 +183,7 @@ that answers for ordinary projects, or the supervisor itself.
 | `no compiler is built in …` | `make medaka` there and call again, without reconnecting |
 | the answer is from sources that have changed since | the same |
 | `is not the compiler that was installed` | the installation is damaged: run the installer again and reconnect |
+| `unavailable:` from a documentation tool | in a checkout, restore the file it names under `docs/`; for the installed release, run the installer again and reconnect |
 | a call ended because the compiler exited or did not answer in time | call again; the next call starts a new compiler, and no call is ever repeated for you |
 | the server does not start | run `scripts/medaka-mcp-wrapper.sh < /dev/null` and read what it says |
 | you want the checkout's own `medaka mcp` instead | start the client with `MEDAKA_MCP_PREFIX=/nonexistent` |
@@ -201,8 +203,9 @@ rebuild, reconnect; until then results carry `staleBinary`, described below.
 
 ### With the agent service
 
-Two tools need no compiler: `medaka_status` and `medaka_docs` (the syntax reference
-and the standard library's pages). The tools of section 2 take two more arguments:
+Three tools need no compiler: `medaka_status`, and the two that answer from
+documentation, `medaka_search` and `medaka_docs`, described below. Those two and the
+tools of section 2 take two more arguments:
 
 - `workspace`: the absolute path of the checkout the call is about. Without it, the
   file named decides, and without a file it is the project the client was started in.
@@ -210,6 +213,41 @@ and the standard library's pages). The tools of section 2 take two more argument
 - `toolchain`: `"own"` for the compiler built in that checkout, `"installed"` for the
   installed release. The default is `own` in a checkout of the compiler and
   `installed` everywhere else.
+
+#### Searching the documentation
+
+| Tool | Args | What it does |
+|------|------|---------------|
+| `medaka_search` | `query`, `in?`, `module?`, `limit?` (1 to 50, 8 by default), `after?` | Find entries: library names, syntax, removed forms, diagnostic codes, Python and shell idioms, guide sections. `in` is a list of `stdlib`, `syntax`, `codes`, `guide` |
+| `medaka_docs` | `id?`, `after?` | One entry whole, with its examples, in parts of 12,000 characters. Without `id`, what there is |
+
+**Ask with a name or two to four words.** `filter`, `HashMap.get`, `T-NO-IMPL`, another
+language's name (`nub`, `getOrElse`) or `remove duplicates` find their entry. Matching is
+on words, not meaning, so a whole sentence is mostly matched on its common words; when no
+entry has all of its words in its name or summary, the answer says so and what to ask
+instead.
+
+The object is `{"state", "hits", "total", "next", "remarks"?, "docs"}`. A hit has `id`,
+`kind`, `name`, `import` (the line to write, or that none is needed), `signature`,
+`summary`, `matched` (why it was found) and `cite` (file, anchor and line). `medaka_docs`
+gives `id`, `kind`, `text`, `cite` and `next`. Pass `next` as `after` for the rest; it is
+refused once the documentation has changed.
+
+- `state` is `ready`, `refused` (a bad argument) or `unavailable` (documents missing or
+  damaged, with the file and the reason). No hits is `ready` with an empty list, so it is
+  never confused with documents that could not be read.
+- `docs` says whose documents answered: `source` is `checkout` or `installed`, with the
+  directory, the release and a digest. A checkout answers from its committed `docs/`, which
+  an edit of `stdlib/` leaves behind until `medaka doc` is run. The installed release
+  answers from pages its own compiler generated.
+
+Nothing is read until the first question. That one takes about half a second (0.43 to
+0.65 s on the busy development box) and about 30 MB, and so does the first about another
+checkout or after the documents change; other calls wait meanwhile. Later searches take a
+few milliseconds. At most three sets of documents are kept, so the supervisor grows from
+3 MB to 34 MB with one, 63 MB with two.
+
+#### Which compiler it was
 
 A subagent in its own worktree inherits the parent's connection, and that is enough:
 it passes `workspace` or absolute paths and is answered by the compiler built in its

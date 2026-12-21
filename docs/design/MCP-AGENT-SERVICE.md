@@ -42,7 +42,13 @@ The supervisor starts without compiling the checkout. Distribution includes a
 baseline toolchain and documentation, or installs them in the same explicit
 installation operation. Normal startup requires neither network access nor a
 package-manager download. Offline startup with an absent optional toolchain
-still offers status and bundled documentation.
+still offers status and documentation search.
+
+Documentation search is the supervisor's own (`docs_catalog.mdk`, `docs_search.mdk`,
+`docs_tools.mdk` in `agent-service/`) and runs no compiler. An installation carries
+library pages its own `medaka doc` generated when it was packed; a checkout answers
+from its committed `docs/`. The library's entries come from
+`docs/stdlib/inventory.json`, and nothing is indexed ahead of the first question.
 
 The supervisor owns transport, process management, workspace selection, output
 budgets and jobs. Medaka owns lexing, parsing, resolution, inference, diagnostics,

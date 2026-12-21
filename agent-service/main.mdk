@@ -4,6 +4,7 @@
    be absent, and the server still starts. -}
 
 import async.{run}
+import docs_tools.{newLibrary}
 import env as Env
 import fs.{isFile, readFile}
 import int as Int
@@ -26,6 +27,8 @@ main =
       Err why =>
         ePutStrLn "[medaka] tools.json: \{why}"
         []
+  let home =
+    Env.getOr "CLAUDE_PROJECT_DIR" (optionOr "/" (toOption (Env.currentDir ())))
   let sup = newSupervisor Config {
     installed =
       if isFile (join toolchain "medaka") == Ok True then
@@ -36,10 +39,7 @@ main =
         }
       else
         None,
-    home =
-      Env.getOr
-        "CLAUDE_PROJECT_DIR"
-        (optionOr "/" (toOption (Env.currentDir ()))),
+    home = home,
     environment = Env.vars (),
     callLimit = seconds (setting "MEDAKA_MCP_CALL_SECONDS" 300),
     idleLimit = seconds (setting "MEDAKA_MCP_IDLE_SECONDS" 900),
@@ -48,7 +48,7 @@ main =
   let offer = Offer {
     version = optionOr "unknown" (manifestText "version" manifest),
     catalog = catalog,
-    documents = join here "docs",
+    library = newLibrary (join here "docs") home,
   }
   match open ()
     Err why =>
