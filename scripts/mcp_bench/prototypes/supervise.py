@@ -266,6 +266,8 @@ def real_semantics(bench):
         for source, bad in (('main = 1 + 2', False), ('main = "x" + 1', True)):
             result = client.check(root, source)
             assert said_by(result) == want, (root, want, result)
+            covers = result['_meta'][PROVENANCE]['worker']['sources']['covers']
+            assert covers == ['compiler/**/*.mdk', 'stdlib/**/*.mdk'], covers
             assert ('T-NO-IMPL' in text(result)) == bad, result
             assert ('make medaka' in text(result)) == (want == 'stale'), result
             assert 'staleBinary' not in result, result
@@ -274,6 +276,20 @@ def real_semantics(bench):
     edited.write_text(original)
     assert said_by(client.check(b, 'main = 1')) == 'stale'
     assert said_by(client.check(b, 'main = 1')) == 'matching'
+    client.finish()
+
+
+def edited_manifest(bench):
+    """A running compiler reads the project's manifest anew for each call."""
+    app = bench.tmp / 'manifest-app'
+    app.mkdir()
+    (app / 'main.mdk').write_text('main = 1\n')
+    good = '[project]\nname = "app"\n'
+    client = Client(bench.install(), app)
+    for manifest, bad in ((good, False), ('[project\n', True), (good, False)):
+        (app / 'medaka.toml').write_text(manifest)
+        result = client.tool('medaka_check', file=str(app / 'main.mdk'))
+        assert ('R-PACKAGE-MANIFEST' in text(result)) == bad, (manifest, result)
     client.finish()
 
 
@@ -497,7 +513,7 @@ def closing_down(bench):
     await_dead(pids(root))
 
 
-SCENARIOS = [unbuilt_checkout, real_semantics, real_crash, routing, stuck_call, escaped_child,
+SCENARIOS = [unbuilt_checkout, real_semantics, edited_manifest, real_crash, routing, stuck_call, escaped_child,
              cancelled_call,
              failing_worker, rebuilt_compiler, bounded_workers, damaged_install, closing_down]
 

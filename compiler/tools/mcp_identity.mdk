@@ -12,8 +12,9 @@
 -- The state under "sources" is "matching" only when the stamp was compared with the
 -- compiler and stdlib sources under the worker's root and found equal. A worker
 -- with no stamp or no compiler sources answers "unknown", which is not a match.
--- The stamp does not cover `runtime/*.c`.
-import json.{Json(..), jObject, get}
+-- "covers" lists the files that comparison is about. A change to any other file,
+-- `runtime/*.c` among them, leaves the state as it was.
+import json.{Json(..), jArray, jObject, get}
 import driver.source_stamp.{BuildSources(..)}
 import types.target_profile.{TargetProfile(..), selectedProfile}
 
@@ -42,7 +43,13 @@ workerIdentity version stdlibDir sources = jObject [
   ("build", stamp (buildFingerprint ())),
   ("commit", stamp (buildCommit ())),
   ("stdlib", JString stdlibDir),
-  ("sources", jObject [("state", JString (sourcesState sources))]),
+  (
+    "sources",
+    jObject [
+      ("state", JString (sourcesState sources)),
+      ("covers", jArray (map JString stampedSources)),
+    ],
+  ),
   (
     "profile",
     match !selectedProfile
@@ -50,6 +57,10 @@ workerIdentity version stdlibDir sources = jObject [
       Some (TargetProfile name _ _ _) => JString name,
   ),
 ]
+
+-- What the stamp is computed from, `*_test.mdk` files left out.
+stampedSources : List String
+stampedSources = ["compiler/**/*.mdk", "stdlib/**/*.mdk"]
 
 -- An empty stamp is one the build did not bake.
 stamp : String -> Json
