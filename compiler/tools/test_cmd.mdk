@@ -579,7 +579,7 @@ loadTargetPins target = do
 -- `^runtime error \[E-PANIC\]`, which this note cannot match.
 -- The exemption PREDICATE alone, with no side effect — shared by the printing
 -- CLI arm (`runTest`, which pairs it with `exemptNotice`) and the silent,
--- data-returning arm (`runTestReportPinned`).
+-- data-returning arm (`runTestGradedReport`).
 -- Doctest presence still wins over the `test`/`prop` exemption (same precedence
 -- as before the factor-out).
 --
@@ -717,7 +717,7 @@ underMedakaRepoTestDir target =
   baseOf d == "test" && fileExists (joinPath (dirOf d) "compiler/medaka.toml")
 
 -- The exemption's announcement, on the printing arm only.  The silent twin
--- (`runTestReportPinned`, for MCP and `--json`) has no stderr channel of its own
+-- (`runTestGradedReport`, for MCP and `--json`) has no stderr channel of its own
 -- and makes the same decision without it.
 exemptNotice : GateRule -> TestTarget -> <IO> Unit
 exemptNotice JudgeNames target = ePutStrLn (typecheckSkipNotice target)
@@ -1788,20 +1788,20 @@ runLaterPhases options report prelude target pins trees merged =
   let (testsOk, tests) = runTestDeclsPinned options report target pins rows
   (propsOk && testsOk, [props, tests])
 
--- `runLaterPhases` with the raw rows returned and nothing printed.
+-- `runLaterPhases` with the graded rows returned and nothing printed.
 laterPhaseRows : TestOptions ->
   TestPrelude ->
   TestTarget ->
   TargetPins ->
   Result String ProgramTrees ->
   Option NativeArmResults ->
-  <IO> (List PropResult, List (Engine, String, Int, ExResult))
+  <IO> (List GradedProp, List GradedTest)
 laterPhaseRows options prelude target pins trees merged =
   let worker = evalWorkerFor options prelude target pins trees
   let rows = EngineRows { merged, worker }
   let props = propsReportPinned options target pins trees rows
   let tests = testDeclsReportPinned options target pins rows
-  (props, tests)
+  (gradeProps pins props, gradeTests pins (testRowsForPins tests))
 
 -- Ends a printed report: the total over its phases, then the seed line when
 -- something failed.  Returns [ok].
@@ -2835,9 +2835,8 @@ erroredText target told msg = match toldLine told msg
 -- The printing arm's run returned as data.  It loads, gates and runs a file
 -- through the functions the printing arm uses, so the two cannot disagree on
 -- what a file's rows are, only on how they are shown.  A file its gate refuses
--- returns that error and no rows.  An exempt file (`typecheckExempt`) runs, and
--- the last component says that its typecheck was skipped, since this path has no
--- stderr to print the notice on.
+-- returns that error and no rows.  The rows keep each raw result beside its pin
+-- verdict; the status and the counts are read off the verdict.
 --
 -- Rows are under the engines the caller asks for.  An interpreter-only run cannot
 -- see a miscompile, so a caller that asked for the interpreter presents its rows
@@ -2846,12 +2845,23 @@ erroredText target told msg = match toldLine told msg
 -- Under `PropsOnly` the `test "…"` phase is not evaluated:
 -- medaka_test passes it, because a panicking body would end the MCP server for a
 -- result the tool does not report.
-runTestReportPinned : TestOptions ->
+export
+runTestGradedReport : TestOptions ->
+  PreludeInputs ->
+  TestTarget ->
+  <IO> Result TestReportError GradedReport
+runTestGradedReport options inputs target = do
+  _ <- prepareTarget options.engines inputs.pnStdlibDir target.path
+  pins <- mapErr TestSetupError (loadTargetPins target)
+  reportPinned options inputs target pins
+
+-- `runTestGradedReport` once the target's project profile is the selected one.
+reportPinned : TestOptions ->
   PreludeInputs ->
   TestTarget ->
   TargetPins ->
-  <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-runTestReportPinned options inputs target pins =
+  <IO> Result TestReportError GradedReport
+reportPinned options inputs target pins =
   let prelude = testPrelude inputs
   let rule = gateRuleFor options.engines target
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
@@ -2859,50 +2869,33 @@ runTestReportPinned options inputs target pins =
   currentEvalFile := target.path
   if hasUseDecls target.decls then
     reportMulti options prelude target rule pins
-  else match singleFileGate prelude target rule
-    Err err => (Some err, [], [], [], False)
-    Ok held => reportSingle options prelude target rule held pins
+  else
+    map
+      (held => reportSingle options prelude target rule held pins)
+      (singleFileGate prelude target rule)
 
--- The ledger is loaded exactly once for the selected target. Declaration names
--- are checked before any name filter applies, so a stale/ambiguous pin cannot
--- disappear behind `--filter`. The returned wrappers retain every raw result;
--- callers choose their status and summaries from the attached verdict only.
+-- The graded rows of one file that passed its gate.
+public export data GradedReport = GradedReport {
+  doctests : List (Engine, RunResult),
+  props : List GradedProp,
+  tests : List GradedTest,
+  -- the file is exempt (`typecheckExempt`), and this path prints no notice
+  typecheckSkipped : Bool,
+}
+
+-- The rows an envelope shows for [outcome]: none for a file refused before any
+-- phase ran.
 export
-runTestGradedReport : TestOptions ->
-  PreludeInputs ->
-  TestTarget ->
-  <IO> (Option String, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-runTestGradedReport options inputs target =
-  let (err, runs, props, tests, skipped) =
-    runTestGradedReportParts options inputs target
-  (map renderTestReportError err, runs, props, tests, skipped)
-
-export
-runTestGradedReportParts : TestOptions ->
-  PreludeInputs ->
-  TestTarget ->
-  <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-runTestGradedReportParts options inputs target =
-  match prepareTarget options.engines inputs.pnStdlibDir target.path
-    Err failure => (Some failure, [], [], [], False)
-    Ok _ => gradedReportUnderProfile options inputs target
-
-gradedReportUnderProfile : TestOptions ->
-  PreludeInputs ->
-  TestTarget ->
-  <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-gradedReportUnderProfile options inputs target = match loadTargetPins target
-  Err err => (Some (TestSetupError err), [], [], [], False)
-  Ok pins =>
-    let (reportError, runs, props, tests, skipped) =
-      runTestReportPinned options inputs target pins
-    (
-      reportError,
-      runs,
-      gradeProps pins props,
-      gradeTests pins (testRowsForPins tests),
-      skipped,
-    )
+gradedRows : Result TestReportError GradedReport -> GradedReport
+gradedRows outcome =
+  resultOr
+    GradedReport {
+      doctests = [],
+      props = [],
+      tests = [],
+      typecheckSkipped = False,
+    }
+    outcome
 
 propNamesOf : List Decl -> List String
 propNamesOf [] = []
@@ -2914,7 +2907,7 @@ testNamesOf [] = []
 testNamesOf ((DTest _ name _) :: rest) = name :: testNamesOf rest
 testNamesOf (_ :: rest) = testNamesOf rest
 
--- The import-bearing arm of `runTestReportPinned`: the SAME one load + one
+-- The import-bearing arm of `runTestGradedReport`: the SAME one load + one
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
 -- MCP and the CLI can never disagree about a module.
 reportMulti : TestOptions ->
@@ -2922,7 +2915,7 @@ reportMulti : TestOptions ->
   TestTarget ->
   GateRule ->
   TargetPins ->
-  <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
+  <IO> Result TestReportError GradedReport
 reportMulti options prelude target rule pins =
   let allExamples = targetExamples target.source
   let batch =
@@ -2936,16 +2929,21 @@ reportMulti options prelude target rule pins =
     stdlibTrees = FromSource,
     held = False,
   }
-  match gated
-    Err err => (Some err, [], [], [], False)
-    Ok (prepared, judged) =>
+  map
+    ((prepared, judged) =>
       let trees = phaseTrees options.engines target prepared
       let merged = multiNativeRuns options target pins trees judged
       armAbortReport options.engines
       let doctests = doctestReport options target (DtPair trees) merged judged
       let (props, tests) =
         laterPhaseRows options prelude target pins trees merged
-      (None, doctests, props, tests, rule == JudgeNames)
+      GradedReport {
+        doctests = doctests,
+        props = props,
+        tests = tests,
+        typecheckSkipped = rule == JudgeNames,
+      })
+    gated
 
 -- The prelude-only arm: the prop and `test "…"` phases share one elaboration,
 -- and neither it nor the doctest arm's flat tree is built for a module that
@@ -2956,7 +2954,7 @@ reportSingle : TestOptions ->
   GateRule ->
   Option ProgramTrees ->
   TargetPins ->
-  <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
+  <IO> GradedReport
 reportSingle options prelude target rule held pins =
   let examples =
     filterExamplesByName options.filter (targetExamples target.source)
@@ -2979,7 +2977,12 @@ reportSingle options prelude target rule held pins =
       laterPhaseRows options prelude target pins trees merged
     else
       ([], [])
-  (None, doctests, props, tests, rule == JudgeNames)
+  GradedReport {
+    doctests = doctests,
+    props = props,
+    tests = tests,
+    typecheckSkipped = rule == JudgeNames,
+  }
 
 -- The doctest phase as data: what each requested engine made of [batch], and
 -- nothing printed.  A file with no doctests yields an empty result for every
@@ -4458,9 +4461,10 @@ cliEngineExamplesJson : (Engine, RunResult) -> List Json
 cliEngineExamplesJson (engine, run) =
   map (cliExampleJson engine) (runDetails run)
 
-cliTypeErrorField : Option String -> List (String, Json)
-cliTypeErrorField None = []
-cliTypeErrorField (Some errText) = [("typeError", JString errText)]
+cliTypeErrorField : Result TestReportError a -> List (String, Json)
+cliTypeErrorField (Err err) =
+  [("typeError", JString (renderTestReportError err))]
+cliTypeErrorField (Ok _) = []
 
 -- F7 (#1680/#1443): present only when True — see `mcp.mdk`'s
 -- `typecheckSkippedField` (the CLI JSON envelope's own twin of the human
@@ -4489,16 +4493,12 @@ cliPrimaryEngineName (e :: _) = engineName e
 -- status for a held pin. Drained and changed pins remain failures with their
 -- raw outcome visible; `issue` and `pin` explain why the command is red.
 export
-cliGradedTestReportOk : Option String ->
-  List (Engine, RunResult) ->
-  List GradedProp ->
-  List GradedTest ->
-  Bool
-cliGradedTestReportOk reportError runs props tests =
-  isNone reportError
-    && cliAllDoctestRunsOk runs
-    && allGradedPropsPass props
-    && allGradedTestsPass tests
+cliGradedTestReportOk : Result TestReportError GradedReport -> Bool
+cliGradedTestReportOk (Err _) = False
+cliGradedTestReportOk (Ok graded) =
+  cliAllDoctestRunsOk graded.doctests
+    && allGradedPropsPass graded.props
+    && allGradedTestsPass graded.tests
 
 allGradedPropsPass : List GradedProp -> Bool
 allGradedPropsPass [] = True
@@ -4602,27 +4602,25 @@ cliCountFailedGradedTests (row :: rest) =
 -- medaka_test's envelope carries.
 export
 cliGradedTestReportJson : String ->
-  Option String ->
   List Engine ->
-  List (Engine, RunResult) ->
-  List GradedProp ->
-  List GradedTest ->
-  Bool ->
+  Result TestReportError GradedReport ->
   Json
-cliGradedTestReportJson path reportError engines runs props tests typecheckSkipped =
+cliGradedTestReportJson path engines outcome =
+  let GradedReport { doctests, props, tests, typecheckSkipped } =
+    gradedRows outcome
   let runEngines =
-    if isNone reportError then cliDoctestRunEngineNames runs else engines
+    if isOk outcome then cliDoctestRunEngineNames doctests else engines
   let known = knownRedCountProps props + knownRedCountTests tests
-  let merged = cliMergedDoctestRun runs
+  let merged = cliMergedDoctestRun doctests
   jObject
     ([
         ("file", JString path),
         ("engine", JString (cliPrimaryEngineName runEngines)),
       ]
-      ++ cliTypeErrorField reportError
+      ++ cliTypeErrorField outcome
       ++ cliTypecheckSkippedField typecheckSkipped
       ++ [
-        ("doctests", cliDoctestsJson runs),
+        ("doctests", cliDoctestsJson doctests),
         ("properties", jArray (map cliGradedPropJson props)),
         ("tests", jArray (map cliGradedTestJson tests)),
         (
@@ -4644,7 +4642,7 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
                   + cliCountFailedGradedTests tests),
             ),
             ("knownRed", JInt known),
-            ("ok", JBool (cliGradedTestReportOk reportError runs props tests)),
+            ("ok", JBool (cliGradedTestReportOk outcome)),
           ],
         ),
       ])
@@ -4653,14 +4651,9 @@ cliGradedTestReportJson path reportError engines runs props tests typecheckSkipp
 -- JSON twin of the failing run's seed line; a green run and a refusal (a type
 -- error, where nothing ran) keep their envelope unchanged.
 export
-cliSeedOnFailure : Option String -> Bool -> Json -> <IO> Json
-cliSeedOnFailure reportError ok report = match (
-  reportError,
-  ok,
-  report,
-  !testSeedRef,
-)
-  (None, False, JObject pairs, Some n) =>
+cliSeedOnFailure : Result TestReportError GradedReport -> Json -> <IO> Json
+cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
+  (Ok _, JObject pairs, Some n) if not (cliGradedTestReportOk outcome) =>
     jObject (toList pairs ++ [("seed", JInt n)])
   _ => report
 

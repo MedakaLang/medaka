@@ -11,10 +11,10 @@ import tools.test_cmd.{
   totalLineText, Tally(..), treesUnread, childJobsPrefix, childGcMarkersPrefix,
   helperElabDiags, WrittenProgram(..), PhaseScope(..), TestOptions(..), runTest,
   besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
-  childDied, attributeEvalAbort, abortLine, parseTestQuiet, testChildArgs,
-  walkAckLine, childAckPrefix, quietDoctestRows, quietTestRows, quietPropRows,
-  Report(..)
+  armResultsFor, noSelectedResult, typecheckFirst, GradedReport(..),
+  cliGradedTestReportJson, childDied, attributeEvalAbort, abortLine,
+  parseTestQuiet, testChildArgs, walkAckLine, childAckPrefix, quietDoctestRows,
+  quietTestRows, quietPropRows, Report(..)
 }
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{
@@ -157,12 +157,13 @@ twoEngineReport : List Engine -> Json
 twoEngineReport engines =
   cliGradedTestReportJson
     "f.mdk"
-    None
     engines
-    (map (e => (e, oneEngineRun)) engines)
-    []
-    []
-    False
+    (Ok GradedReport {
+      doctests = map (e => (e, oneEngineRun)) engines,
+      props = [],
+      tests = [],
+      typecheckSkipped = False,
+    })
 
 intAt : List String -> Json -> Option Int
 intAt path doc = match J.atPath path doc

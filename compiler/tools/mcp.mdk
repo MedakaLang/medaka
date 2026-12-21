@@ -126,7 +126,9 @@ import tools.lint.{
 import driver.loader.{targetSearchRoots}
 import tools.target_parse.{TestTarget(..)}
 import tools.test_cmd.{
-  runTestGradedReportParts,
+  runTestGradedReport,
+  gradedRows,
+  GradedReport(..),
   PhaseScope(..),
   TestOptions(..),
   TestReportError(..),
@@ -1768,7 +1770,7 @@ countFailProps (p :: rest) =
   (if gradedPropPassed p then 0 else 1) + countFailProps rest
 
 -- The first (a call runs exactly one engine) doctest run, keyed off whichever engine actually
--- ran it — `runTestGradedReportParts` tags each `RunResult` by the `Engine`
+-- ran it — `runTestGradedReport` tags each `RunResult` by the `Engine`
 -- that produced it, so this never has to assume which one that was.
 primaryDoctestRun : List (Engine, RunResult) -> RunResult
 primaryDoctestRun [] = RunResult 0 0 0 0 []
@@ -1776,16 +1778,12 @@ primaryDoctestRun ((_, run) :: _) = run
 
 -- The run OVERALL passed iff the module type-checked (or was exempted, #1443)
 -- AND every engine's doctest run and every property passed.  Drives both the
--- `summary.ok` field and the result's `isError` flag.  A `Some` type error
--- means doctests/props never ran (the gate returns before any
--- phase), so it alone forces `False` regardless of `runs`/`props` (both are
--- empty in that case anyway).
-testReportOk : Option TestReportError ->
-  List (Engine, RunResult) ->
-  List GradedProp ->
-  Bool
-testReportOk typeError runs props =
-  isNone typeError && allDoctestRunsOk runs && allPropsPass props
+-- `summary.ok` field and the result's `isError` flag.  A refused file ran no
+-- phase, so it did not pass.
+testReportOk : Result TestReportError GradedReport -> Bool
+testReportOk (Err _) = False
+testReportOk (Ok graded) =
+  allDoctestRunsOk graded.doctests && allPropsPass graded.props
 
 allDoctestRunsOk : List (Engine, RunResult) -> Bool
 allDoctestRunsOk [] = True
@@ -1811,11 +1809,10 @@ primaryEngineName (e :: _) = engineName e
 -- (mirrors the CLI's `runTest`, which never reaches `driveAll` on a gate
 -- failure either). Diagnostic messages and structured ranges are separate;
 -- setup errors retain their original text.
-typeErrorField : Option TestReportError -> List (String, Json)
-typeErrorField None = []
-typeErrorField (Some (TestSetupError errText)) =
-  [("typeError", JString errText)]
-typeErrorField (Some (TestDiagnosticError triples)) = [
+typeErrorField : Result TestReportError a -> List (String, Json)
+typeErrorField (Ok _) = []
+typeErrorField (Err (TestSetupError errText)) = [("typeError", JString errText)]
+typeErrorField (Err (TestDiagnosticError triples)) = [
   (
     "typeError",
     JString (joinWith "\n" (flatMap testDiagnosticMessages triples)),
@@ -1858,54 +1855,52 @@ testDeclsSkippedField = [("testDeclsSkipped", JBool True)]
 -- caveat INTO the payload (not just the tool description) so a consumer that
 -- never read the description is still told what these results cover — and,
 -- like the description, both are DERIVED from the engines that actually ran
--- (`doctestRunEngineNames runs`) when the module type-checked, or from the
--- engines that WOULD have run (`requested`) when a type error short-
--- circuited the run before any engine touched it (`runs` is `[]` there, so
--- `doctestRunEngineNames runs` would wrongly read "unknown").
+-- (`doctestRunEngineNames`), or for a file refused before any engine touched it
+-- from the engines that would have run (`requested`).
 testReportJson : String ->
   List Engine ->
-  Option TestReportError ->
-  List (Engine, RunResult) ->
-  List GradedProp ->
-  Bool ->
+  Result TestReportError GradedReport ->
   Json
-testReportJson path requested typeError runs props typecheckSkipped =
+testReportJson path requested outcome =
+  let GradedReport { doctests, props, typecheckSkipped, ... } =
+    gradedRows outcome
   let engines =
-    if isNone typeError then doctestRunEngineNames runs else requested
+    if isOk outcome then doctestRunEngineNames doctests else requested
   jObject
     ([
         ("file", JString path),
         ("engine", JString (primaryEngineName engines)),
         ("note", JString (mcpTestCaveat engines)),
       ]
-      ++ typeErrorField typeError
+      ++ typeErrorField outcome
       ++ typecheckSkippedField typecheckSkipped
       ++ testDeclsSkippedField
       ++ [
-        ("doctests", doctestsJson (primaryDoctestRun runs)),
+        ("doctests", doctestsJson (primaryDoctestRun doctests)),
         ("properties", jArray (map propJson props)),
         (
           "summary",
           jObject [
             (
               "passed",
-              JInt (runPassed (primaryDoctestRun runs) + countPassProps props),
+              JInt
+                (runPassed (primaryDoctestRun doctests) + countPassProps props),
             ),
             (
               "failed",
               JInt
-                (runFailed (primaryDoctestRun runs)
-                  + runErrors (primaryDoctestRun runs)
+                (runFailed (primaryDoctestRun doctests)
+                  + runErrors (primaryDoctestRun doctests)
                   + countFailProps props),
             ),
             ("knownRed", JInt (knownRedCountProps props)),
-            ("ok", JBool (testReportOk typeError runs props)),
+            ("ok", JBool (testReportOk outcome)),
           ],
         ),
       ])
 
 -- medaka_test handler: read `file`, run its doctests + props through the
--- non-printing reporter (`runTestGradedReportParts`, tools.test_cmd), and return
+-- non-printing reporter (`runTestGradedReport`, tools.test_cmd), and return
 -- the per-example/per-property JSON.  isError=true iff the module failed the
 -- SAME typecheck gate `medaka test` gates on (#1443) or any example/property
 -- failed (mirrors medaka_check's convention: isError flags a bad OUTCOME, with
@@ -1929,13 +1924,11 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
 
         Err err =>
           let failure =
-            Some (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
-          toolTextResult
-            (render (testReportJson path engines failure [] [] False))
-            True
+            Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
+          toolTextResult (render (testReportJson path engines failure)) True
         Ok decls =>
-          let (typeError, runs, props, _testResults, typecheckSkipped) =
-            runTestGradedReportParts
+          let outcome =
+            runTestGradedReport
               TestOptions {
                 engines = engines,
                 cases = 100,
@@ -1950,15 +1943,8 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
                 roots = targetSearchRoots stdlibDir path,
               }
           toolTextResult
-            (render
-              (testReportJson
-                path
-                engines
-                typeError
-                runs
-                props
-                typecheckSkipped))
-            (not (testReportOk typeError runs props))
+            (render (testReportJson path engines outcome))
+            (not (testReportOk outcome))
 
 -- ── tools/call handler ───────────────────────────────────────────────────────
 

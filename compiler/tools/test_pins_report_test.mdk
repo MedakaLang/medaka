@@ -3,7 +3,9 @@
 
 import test.{expectSatisfies, Expectation, expectEach, expectEqual}
 import tools.doctest.{Engine(..), ExResult(..)}
-import tools.test_cmd.{cliGradedTestReportJson}
+import tools.test_cmd.{
+  GradedReport(..), TestReportError, cliGradedTestReportJson
+}
 import json.{Json, asInt, get}
 import tools.prop_runner.{PropFailureKind(..), PropResult(..), PropStatus(..)}
 import tools.test_pins.{
@@ -74,6 +76,14 @@ pinned =
       errorPin,
     ])
 
+propsOnly : List GradedProp -> Result TestReportError GradedReport
+propsOnly props = Ok GradedReport {
+  doctests = [],
+  props = props,
+  tests = [],
+  typecheckSkipped = False,
+}
+
 test "a law false is held while an XPASS and engine error remain failures" =
   let held = gradeProps pins [
     PropResult
@@ -119,14 +129,7 @@ test "a law false is held while an XPASS and engine error remain failures" =
         (Some 0)
         (summaryInt
           "passed"
-          (cliGradedTestReportJson
-            "main.mdk"
-            None
-            [EngNative]
-            []
-            held
-            []
-            False)),
+          (cliGradedTestReportJson "main.mdk" [EngNative] (propsOnly held))),
     ),
     (
       "the known-red count is separate from raw pass counts",
@@ -134,14 +137,7 @@ test "a law false is held while an XPASS and engine error remain failures" =
         (Some 1)
         (summaryInt
           "knownRed"
-          (cliGradedTestReportJson
-            "main.mdk"
-            None
-            [EngNative]
-            []
-            held
-            []
-            False)),
+          (cliGradedTestReportJson "main.mdk" [EngNative] (propsOnly held))),
     ),
   ]
 

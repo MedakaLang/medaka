@@ -2494,20 +2494,10 @@ runTestJsonCmd options path =
     if filterMatchedNothing options.filter target then
       Err (filterMatchedNothingText path)
     else
-      let (typeError, runs, props, tests, typecheckSkipped) =
-        runTestGradedReport options inputs target
-      let ok = cliGradedTestReportOk typeError runs props tests
-      let report =
-        cliGradedTestReportJson
-          path
-          typeError
-          options.engines
-          runs
-          props
-          tests
-          typecheckSkipped
-      putStrLn (render (cliSeedOnFailure typeError ok report))
-      Ok ok
+      let outcome = runTestGradedReport options inputs target
+      let report = cliGradedTestReportJson path options.engines outcome
+      putStrLn (render (cliSeedOnFailure outcome report))
+      Ok (cliGradedTestReportOk outcome)
   match r
     Err e => testDie e
     Ok ok => if ok then flushStaleNoticeProse () else testExit 1
