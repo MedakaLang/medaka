@@ -1,0 +1,424 @@
+{- | Finding the documentation entry that answers a question.
+
+   A search puts each entry it finds in the best of a few classes: the exact
+   name before another language's name for it, that before a name made of the
+   query's words, and that before a text that has them. Inside a class the
+   entry matching rarer words comes first. The order is total, so the same
+   catalog and query always give the same pages. -}
+
+import array.{eachWithIndex}
+import char.{isDigit, isLowerAscii, isUpperAscii}
+import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), kindName}
+import hash_map.{HashMap}
+import hash_map as H
+import int as Int
+import list.{drop, last, somes, sortOn, span, take, unique}
+import map as M
+import string as Str
+
+{- | What to look for. An empty `kinds` means any kind. `after` is the `next`
+   of the page before. -}
+public export data Query = Query {
+  text : String,
+  kinds : List DocKind,
+  module_ : Option String,
+  limit : Int,
+  after : Option String,
+} deriving (Eq, Debug)
+
+{- | Why an entry was found, best first. `ForeignName` is what another language
+   calls it. -}
+public export data Matched =
+  | Exact
+  | ForeignName String
+  | InName
+  | InSummary
+  | InText
+  deriving (Eq, Ord, Debug)
+
+{- | An entry that was found. -}
+public export data Hit = Hit {
+  entry : DocEntry,
+  matched : Matched,
+} deriving (Eq, Debug)
+
+{- | Part of what a query finds. `total` counts all of it, and `next` asks for
+   the page after this one. -}
+public export data Page = Page {
+  hits : List Hit,
+  total : Int,
+  next : Option String,
+} deriving (Eq, Debug)
+
+{- | Why a query has no answer. -}
+public export data SearchError =
+  | EmptyQuery
+  | LimitOutOfRange
+  -- | The documentation is not the one the continuation was given for.
+  | StaleContinuation
+  -- | The continuation was given for another query, or never given.
+  | ForeignContinuation
+  deriving (Eq, Debug)
+
+export impl Display SearchError where
+  display EmptyQuery = "the query is empty"
+  display LimitOutOfRange =
+    "`limit` must be from 1 to \{intToString largestPage}"
+  display StaleContinuation =
+    "stale-continuation: the documentation has changed since that page; search again without `after`"
+  display ForeignContinuation =
+    "`after` is not a continuation of this query; search again without it"
+
+{- | The most hits a page may have. -}
+export
+largestPage : Int
+largestPage = 50
+
+-- # The index
+
+{- | A catalog prepared for searching. -}
+export data Index = Index {
+  digest : String,
+  size : Int,
+  entries : Array DocEntry,
+  -- For each entry, how many words its name has.
+  nameWords : Array Int,
+  -- For each name, in every form a query may write it, the entries it names.
+  names : HashMap String (List (Int, Matched)),
+  -- For each word, the entries that have it and the best place each has it in.
+  places : HashMap String (List (Int, Field)),
+}
+
+-- Where in an entry a word is.
+data Field = Name | Alias | Summary | Body deriving (Eq, Debug)
+
+weightOf : Field -> Float
+weightOf Name = 4.0
+weightOf Alias = 3.0
+weightOf Summary = 2.0
+weightOf Body = 1.0
+
+{- | Prepares a catalog. -}
+export
+newIndex : Catalog -> Index
+newIndex catalog =
+  let entries = arrayFromList catalog.entries
+  let names = H.new ()
+  let places = H.new ()
+  eachWithIndex
+    (i e =>
+      each
+        ((name, matched) => H.insertWithInPlace (++) name [(i, matched)] names)
+        (namesOf e)
+      record places i e)
+    entries
+  Index {
+    digest = catalog.digest,
+    size = arrayLength entries,
+    entries = entries,
+    nameWords = map (e => max 1 (length (unique (termsOf e.name)))) entries,
+    names = names,
+    places = places,
+  }
+
+record : HashMap String (List (Int, Field)) -> Int -> DocEntry -> Unit
+record places i e =
+  let seen = H.new ()
+  let note field words =
+    each
+      (word =>
+        if not (H.has word seen) then
+          H.insertInPlace word () seen
+          H.insertWithInPlace (++) word [(i, field)] places)
+      words
+  note Name (joined e.name :: termsOf e.name)
+  note Alias (flatMap (name => joined name :: termsOf name) e.aliases)
+  note Summary (termsOf e.summary)
+  note Body (termsOf "\{optionOr "" e.signature}\n\{e.body}")
+
+-- A name written as one lower-case word, as "hashmap" is for `HashMap`.
+joined : String -> String
+joined name = stemmed (Str.toLower name)
+
+{- | The words of a text as they are compared: in lower case, a camel-case name
+   taken apart, and without the endings of plurals and verb forms.
+
+   > termsOf "makeDirAll creates matching directories"
+   ["mak", "dir", "all", "creat", "match", "directory"] -}
+export
+termsOf : String -> List String
+termsOf text = map (stemmed << Str.toLower) (runs (Str.chars text))
+
+-- The runs of one kind of character. A capital starts the run of small letters
+-- after it.
+runs : List Char -> List String
+runs [] = []
+runs (c :: rest)
+  | isLowerAscii c = run isLowerAscii [c] rest
+  | isUpperAscii c = match rest
+    d :: _ if isLowerAscii d => run isLowerAscii [c] rest
+    _ => run isUpperAscii [c] rest
+  | isDigit c = run isDigit [c] rest
+  | otherwise = runs rest
+
+run : (Char -> Bool) -> List Char -> List Char -> List String
+run belongs start rest =
+  let (more, after) = span belongs rest
+  Str.fromChars (start ++ more) :: runs after
+
+-- "create", "creates", "created" and "creating" are one word. What is left need
+-- not be a word itself.
+stemmed : String -> String
+stemmed word
+  | Str.length word < 4 = word
+  | Str.endsWith "ies" word = "\{cut 3 word}y"
+  | otherwise = match orElse (verbStem "ing" word) (verbStem "ed" word)
+    Some stem => stem
+    None =>
+      if Str.endsWith "s" word
+        && not (any (end => Str.endsWith end word) ["ss", "us", "is"]) then
+        withoutE (cut 1 word)
+      else
+        withoutE word
+
+cut : Int -> String -> String
+cut n word = Str.take (Str.length word - n) word
+
+withoutE : String -> String
+withoutE word =
+  if Str.length word > 3 && Str.endsWith "e" word then cut 1 word else word
+
+-- [word] without a verb ending, when a stem with a vowel is left. A doubled
+-- last letter is single again, as in "mapping".
+verbStem : String -> String -> Option String
+verbStem ending word = match Str.stripSuffix ending word
+  Some stem if Str.length stem >= 3 && Str.any isVowel stem =>
+    let last = Str.drop (Str.length stem - 1) stem
+    let doubled =
+      Str.length stem > 3
+        && Str.endsWith "\{last}\{last}" stem
+        && not (elem last ["l", "s", "z"])
+    Some (if doubled then cut 1 stem else stem)
+  _ => None
+
+isVowel : Char -> Bool
+isVowel c = elem c ['a', 'e', 'i', 'o', 'u', 'y']
+
+-- # Searching
+
+{- | One page of what a query finds, best first. -}
+export
+search : Index -> Query -> Result SearchError Page
+search index query =
+  let text = Str.trim (Str.replaceAll "`" "" query.text)
+  let mark = "\{index.digest}-\{intToString (queryMark query)}-"
+  if text == "" then
+    Err EmptyQuery
+  else if query.limit < 1 || query.limit > largestPage then
+    Err LimitOutOfRange
+  else do
+    start <- option (Ok 0) (startOf index.digest mark) query.after
+    let all =
+      filter (f => admits query index.entries[f.place]) (matches index text)
+    let total = length all
+    let stop = start + query.limit
+    if start > 0 && start >= total then
+      Err ForeignContinuation
+    else
+      Ok Page {
+        hits =
+          map
+            (hitOf index)
+            (take query.limit (drop start (best index stop all))),
+        total = total,
+        next = if stop < total then Some "\{mark}\{intToString stop}" else None,
+      }
+
+-- What tells one query from another in a continuation. The page size may
+-- change from page to page.
+queryMark : Query -> Int
+queryMark query =
+  bitAnd
+    (hash (query.text, (map kindName query.kinds, query.module_)))
+    intMaxBound
+
+-- The position a continuation holds. [mark] is what this query's begin with,
+-- and that begins with the catalog's digest.
+startOf : String -> String -> String -> Result SearchError Int
+startOf digest mark after = match andThen (Str.stripPrefix mark after) Int.parse
+  Some n if n > 0 => Ok n
+  _ if Str.startsWith "\{digest}-" after => Err ForeignContinuation
+  _ => match Str.split "-" after
+    [_, _, _] => Err StaleContinuation
+    _ => Err ForeignContinuation
+
+admits : Query -> DocEntry -> Bool
+admits query e =
+  (isEmpty query.kinds || elem e.kind query.kinds)
+    && all (m => e.module_ == Some m) query.module_
+
+-- What the words of a query add up to in one entry: `score` is more for a word
+-- fewer entries have, and for a better place. `words` counts those the entry
+-- has, `inName` those in the name, and `inHead` those in the name, aliases or
+-- summary.
+data Tally = Tally { score : Float, words : Int, inName : Int, inHead : Int }
+
+nothingFound : Tally
+nothingFound = Tally { score = 0.0, words = 0, inName = 0, inHead = 0 }
+
+-- An entry that was found, by its position in the index.
+data Found = Found { place : Int, matched : Matched, tally : Tally }
+
+hitOf : Index -> Found -> Hit
+hitOf index f = Hit { entry = index.entries[f.place], matched = f.matched }
+
+-- Everything that matches, in no order.
+matches : Index -> String -> List Found
+matches index text =
+  let words = unique (termsOf text)
+  let scored = match words
+    -- An operator has no words, so it is looked for as it is written.
+    [] => spelled index text
+    _ => tallied index words
+  let named =
+    fold
+      (acc (i, matched) => M.insertWith min i matched acc)
+      M.empty
+      (H.getOr [] text index.names)
+  let unscored = fold (acc (i, _) => M.delete i acc) named scored
+  let wanted = length words
+  map
+      ((i, tally) => Found {
+        place = i,
+        matched = M.getOr (placeOf wanted tally) i named,
+        tally = tally,
+      })
+      scored
+    ++ map
+      ((i, matched) =>
+        Found { place = i, matched = matched, tally = nothingFound })
+      (M.entries unscored)
+
+-- At least the first [wanted] of what was found, best first. A common word is
+-- in most entries, so a class is sorted only when a page reaches it.
+best : Index -> Int -> List Found -> List Found
+best index wanted all = go 0 wanted
+  where
+    go class left
+      | left <= 0 || class > worstClass = []
+      | otherwise =
+        let these = filter (f => classOf f.matched == class) all
+        sortOn (rankOf index) these ++ go (class + 1) (left - length these)
+
+-- The classes of `Matched`, in its order.
+classOf : Matched -> Int
+classOf Exact = 0
+classOf (ForeignName _) = 1
+classOf InName = 2
+classOf InSummary = 3
+classOf InText = 4
+
+worstClass : Int
+worstClass = classOf InText
+
+-- The entries that have some of [words].
+tallied : Index -> List String -> List (Int, Tally)
+tallied index words =
+  let tallies = Array.make index.size nothingFound
+  let count seen word =
+    let having = H.getOr [] word index.places
+    let rarity =
+      log (intToFloat (index.size + 1) / intToFloat (length having + 1))
+    fold
+      (acc (i, field) =>
+        let before = tallies[i]
+        Array.setInPlace i (added before (worth index rarity i field)) tallies
+        if before.words == 0 then i :: acc else acc)
+      seen
+      having
+  map (i => (i, tallies[i])) (fold count [] words)
+
+-- What one word of the query is worth in one entry.
+worth : Index -> Float -> Int -> Field -> Tally
+worth index rarity i field = Tally {
+  score = rarity * weightOf field * layerWeight index.entries[i],
+  words = 1,
+  inName = if field == Name then 1 else 0,
+  inHead = if field == Body then 0 else 1,
+}
+
+added : Tally -> Tally -> Tally
+added a b = Tally {
+  score = a.score + b.score,
+  words = a.words + b.words,
+  inName = a.inName + b.inName,
+  inHead = a.inHead + b.inHead,
+}
+
+-- A primitive the library wraps is worth less than its wrapper.
+layerWeight : DocEntry -> Float
+layerWeight e =
+  if elem e.module_ [Some "runtime", Some "fs_host", Some "env_host"] then
+    0.75
+  else
+    1.0
+
+-- The entries that have [text] in them just as it is.
+spelled : Index -> String -> List (Int, Tally)
+spelled index text =
+  filterMap
+    ((i, e) =>
+      let head = Str.contains text e.name || Str.contains text e.summary
+      if head || Str.contains text e.body then
+        Some (i, { nothingFound | inHead = if head then 1 else 0 })
+      else
+        None)
+    (toList (Array.indexed index.entries))
+
+-- What a query may call the entry, in its own names or another language's.
+namesOf : DocEntry -> List (String, Matched)
+namesOf e =
+  map (name => (name, Exact)) (e.id :: e.name :: qualified e e.name)
+    ++ flatMap
+      (alias =>
+        map (name => (name, ForeignName alias)) (alias :: qualified e alias))
+      e.aliases
+
+-- `hash_map.get` is also `HashMap.get`, as the program that imports the module
+-- writes it, and `traverse` is also `Traversable.traverse`.
+qualified : DocEntry -> String -> List String
+qualified e name =
+  map
+    (q => "\{q}.\{name}")
+    (somes [e.module_, map qualifierOf e.module_, e.parent])
+
+qualifierOf : String -> String
+qualifierOf module_ =
+  let segment = optionOr module_ (last (Str.split "." module_))
+  Str.concat (map Str.capitalize (Str.split "_" segment))
+
+-- Where the entry has the query's words, all [wanted] of them or some.
+placeOf : Int -> Tally -> Matched
+placeOf wanted tally
+  | wanted > 0 && tally.inName == wanted = InName
+  | tally.inHead >= max 1 wanted = InSummary
+  | otherwise = InText
+
+-- What the entries of a class are sorted by. Entries with the very name asked for are equally
+-- good, whatever else they say. A name made of few words besides the query's is
+-- nearer to it, and a prelude name needs no import. The rest only makes the
+-- order total.
+rankOf : Index ->
+  Found ->
+  ((Float, Int), (DocKind, Option String, String, String))
+rankOf index f =
+  let e = index.entries[f.place]
+  let score = match f.matched
+    Exact | ForeignName _ => 0.0
+    InName =>
+      f.tally.score
+        * intToFloat f.tally.inName
+        / intToFloat index.nameWords[f.place]
+    _ => f.tally.score
+  let far = if e.module_ == Some "core" then 0 else 1
+  ((negate score, far), (e.kind, e.module_, e.name, e.id))
