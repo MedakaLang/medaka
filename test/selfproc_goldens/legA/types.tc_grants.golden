@@ -27,6 +27,7 @@ markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
+operatorDepth : Expr -> Int
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit

@@ -1,5 +1,5 @@
 # META
-source_lines=681
+source_lines=692
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_grants: capability grant recording: which grants a binding records (the top, recursive,
@@ -98,8 +98,7 @@ import support.util.{
 }
 import list.{reverse}
 import types.route_key.{ifaceWordOf}
-import frontend.ast_walk.{mapChildExprs}
-import frontend.desugar.{mapExpr}
+import frontend.desugar.{mapChildren, mapExpr}
 import types.scopes as Scopes
 import types.runtime_grants.{fileGrantExterns}
 import map as IdMap
@@ -413,7 +412,7 @@ firstSpan (ELoc l _) = Some l
 firstSpan e =
   let found = Ref None
   let _ =
-    mapChildExprs
+    mapChildren
       (child =>
         match found.value
           None => found := firstSpan child
@@ -438,7 +437,15 @@ fileValueShape : Expr -> String
 fileValueShape (ELoc _ _) = "loc"
 fileValueShape (EApp f _) = "app" ++ intToString (appSpineArgCount f + 1)
 fileValueShape (ELam _ _) = "lambda"
+fileValueShape (EBinOp _ l _ _) = "op" ++ intToString (operatorDepth l + 1)
 fileValueShape _ = "value"
+
+-- The operators nested at the start of [e].  An operator carries no span of
+-- its own and begins where its left operand does, so `a |> f |> g` and its
+-- `a |> f` are told apart by this depth, as an application is by its arity.
+operatorDepth : Expr -> Int
+operatorDepth (EBinOp _ l _ _) = 1 + operatorDepth l
+operatorDepth _ = 0
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
@@ -500,7 +507,7 @@ unsettledPackedFileBound packed upper lower = match (
     unsettledPackedFileBound True uf lf || unsettledPackedFileBound True ux lx
   (TFun ud ur ux, TFun ld lr lx) =>
     packed && unsettledFileRow ur lr
-      || unsettledPackedFileBound packed ld ud
+      || unsettledPackedFileBound True ld ud
       || unsettledPackedFileBound packed ux lx
   _ => False
 
@@ -519,10 +526,14 @@ checkFileValueFlow mctx (loc, upper, lower) =
       mctx
       TFileBoundValue
       loc
-      ("a function's file bound cannot change inside a container: "
+      ("a function's file bound cannot change inside a container or a function's parameter: "
         ++ ppMonosShared [lower, upper]
-        ++ "; annotate the function with the container's FileRead or FileWrite bound before packing it")
+        ++ "; annotate the function with the FileRead or FileWrite bound it is used at, where it is written, before it is packed or passed")
 
+-- [packed] is a position no wrapper reaches: inside a container, and a
+-- function's parameter, whose argument is supplied later by other code.  A
+-- function's own arrow and its result are wrapped where it flows
+-- (`recordValueFileBound`).
 changesPackedFileBound : Bool -> Mono -> Mono -> Bool
 changesPackedFileBound packed upper lower = match (
   normalize upper,
@@ -534,7 +545,7 @@ changesPackedFileBound packed upper lower = match (
     changesPackedFileBound True uf lf || changesPackedFileBound True ux lx
   (TFun ud ur ux, TFun ld lr lx) =>
     packed && changesFileRow ur lr
-      || changesPackedFileBound packed ld ud
+      || changesPackedFileBound True ld ud
       || changesPackedFileBound packed ux lx
   _ => False
 
@@ -707,8 +718,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "mapChildExprs" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "mapChildren" false) (mem "mapExpr" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -773,7 +783,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "fileBodyLoc" ((PVar "e")) (EMatch (EApp (EVar "firstSpan") (EVar "e")) (arm (PCon "Some" (PVar "l")) ((GBool (EApp (EVar "not") (EApp (EVar "isNoLoc") (EVar "l"))))) (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "firstSpan" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstSpan" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "firstSpan" ((PVar "e")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildExprs") (ELam ((PVar "child")) (EBlock (DoExpr (EMatch (EFieldAccess (EVar "found") "value") (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "found")) (EApp (EVar "firstSpan") (EVar "child")))) (arm (PCon "Some" PWild) () (ELit LUnit)))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
+(DFunDef false "firstSpan" ((PVar "e")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "child")) (EBlock (DoExpr (EMatch (EFieldAccess (EVar "found") "value") (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "found")) (EApp (EVar "firstSpan") (EVar "child")))) (arm (PCon "Some" PWild) () (ELit LUnit)))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
 (DTypeSig true "fileBoundSite" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "String"))))
 (DFunDef false "fileBoundSite" ((PVar "mid") (PVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "mid"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "fileBoundKey") (EVar "loc")))) (ELit (LString ""))))
 (DTypeSig true "fileValueKey" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -782,7 +792,11 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "fileValueShape" ((PCon "ELoc" PWild PWild)) (ELit (LString "loc")))
 (DFunDef false "fileValueShape" ((PCon "EApp" (PVar "f") PWild)) (EBinOp "++" (ELit (LString "app")) (EApp (EVar "intToString") (EBinOp "+" (EApp (EVar "appSpineArgCount") (EVar "f")) (ELit (LInt 1))))))
 (DFunDef false "fileValueShape" ((PCon "ELam" PWild PWild)) (ELit (LString "lambda")))
+(DFunDef false "fileValueShape" ((PCon "EBinOp" PWild (PVar "l") PWild PWild)) (EBinOp "++" (ELit (LString "op")) (EApp (EVar "intToString") (EBinOp "+" (EApp (EVar "operatorDepth") (EVar "l")) (ELit (LInt 1))))))
 (DFunDef false "fileValueShape" (PWild) (ELit (LString "value")))
+(DTypeSig false "operatorDepth" (TyFun (TyCon "Expr") (TyCon "Int")))
+(DFunDef false "operatorDepth" ((PCon "EBinOp" PWild (PVar "l") PWild PWild)) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "operatorDepth") (EVar "l"))))
+(DFunDef false "operatorDepth" (PWild) (ELit (LInt 0)))
 (DTypeSig true "finishFileValueScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "finishFileValueScope" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") (PVar "rest")) () (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "scope") "oesFlows")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EVar "rest"))) (DoLet false false (PVar "flows") (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "snd") (EVar "saved")))) (DoExpr (EApp (EApp (EVar "wRestore") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "flow")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "rest")) (EApp (EVar "not") (EApp (EVar "unsettledFileValueFlow") (EVar "flow")))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (EVar "flow")) (ELit LUnit)))) (EVar "flows"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "settleFileBoundCandidates") (EVar "mctx")) (ELit LUnit))) (arm PWild () (EApp (EApp (EVar "wPushAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (EVar "unsettledFileValueFlow")) (EVar "flows"))))))) (DoExpr (ELit LUnit)))) (arm (PList) () (ELit LUnit))))
 (DTypeSig false "settleFileBoundCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
@@ -790,13 +804,13 @@ clausesOf n m = reverse (clausesAt n m)
 (DTypeSig false "unsettledFileValueFlow" (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "Bool")))
 (DFunDef false "unsettledFileValueFlow" ((PTuple PWild (PVar "upper") (PVar "lower"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")))
 (DTypeSig false "unsettledPackedFileBound" (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
-(DFunDef false "unsettledPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TVar" PWild) PWild) () (EVar "True")) (arm (PTuple PWild (PCon "TVar" PWild)) () (EVar "True")) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "unsettledFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
+(DFunDef false "unsettledPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TVar" PWild) PWild) () (EVar "True")) (arm (PTuple PWild (PCon "TVar" PWild)) () (EVar "True")) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "unsettledFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "unsettledFileRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "unsettledFileRow" ((PVar "upper") (PVar "lower")) (EBlock (DoLet false false (PTuple (PVar "ua") (PVar "ut")) (EApp (EVar "rowFlat") (EVar "upper"))) (DoLet false false (PTuple (PVar "la") (PVar "lt")) (EApp (EVar "rowFlat") (EVar "lower"))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "ut")) (EApp (EVar "isNonEmptyL") (EVar "lt"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "&&" (EApp (EVar "narrowFileAtom") (EVar "a")) (EApp (EVar "authHasVars") (EApp (EVar "atomAuth") (EVar "a")))))) (EBinOp "++" (EVar "ua") (EVar "la")))))))
 (DTypeSig false "checkFileValueFlow" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "Unit"))))
-(DFunDef false "checkFileValueFlow" ((PVar "mctx") (PTuple (PVar "loc") (PVar "upper") (PVar "lower"))) (EIf (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TFileBoundValue")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (ELit (LString "a function's file bound cannot change inside a container: ")) (EApp (EVar "ppMonosShared") (EListLit (EVar "lower") (EVar "upper")))) (ELit (LString "; annotate the function with the container's FileRead or FileWrite bound before packing it")))) (ELit LUnit)))
+(DFunDef false "checkFileValueFlow" ((PVar "mctx") (PTuple (PVar "loc") (PVar "upper") (PVar "lower"))) (EIf (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TFileBoundValue")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (ELit (LString "a function's file bound cannot change inside a container or a function's parameter: ")) (EApp (EVar "ppMonosShared") (EListLit (EVar "lower") (EVar "upper")))) (ELit (LString "; annotate the function with the FileRead or FileWrite bound it is used at, where it is written, before it is packed or passed")))) (ELit LUnit)))
 (DTypeSig false "changesPackedFileBound" (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
-(DFunDef false "changesPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "changesFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
+(DFunDef false "changesPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "changesFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "changesFileRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "changesFileRow" ((PVar "upper") (PVar "lower")) (EBlock (DoLet false false (PTuple (PVar "ua") (PVar "ut")) (EApp (EVar "rowFlat") (EVar "upper"))) (DoLet false false (PTuple (PVar "la") (PVar "lt")) (EApp (EVar "rowFlat") (EVar "lower"))) (DoExpr (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "ut")) (EApp (EApp (EVar "anyList") (ELam ((PVar "u")) (EBinOp "&&" (EApp (EVar "narrowFileAtom") (EVar "u")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "lt")) (EApp (EApp (EVar "anyList") (ELam ((PVar "l")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "atomKey") (EVar "l")) (EApp (EVar "atomKey") (EVar "u"))) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "authSub") (EApp (EVar "atomAuth") (EVar "l"))) (EApp (EVar "atomAuth") (EVar "u"))) (EApp (EApp (EVar "authSub") (EApp (EVar "atomAuth") (EVar "u"))) (EApp (EVar "atomAuth") (EVar "l")))))))) (EVar "la")))))) (EVar "ua"))))))
 (DTypeSig true "hasFileBoundValue" (TyFun (TyCon "Mono") (TyCon "Bool")))
@@ -847,8 +861,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
-(DUse false (UseGroup ("frontend" "ast_walk") ((mem "mapChildExprs" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
+(DUse false (UseGroup ("frontend" "desugar") ((mem "mapChildren" false) (mem "mapExpr" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseAlias ("map") "IdMap"))
@@ -913,7 +926,7 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "fileBodyLoc" ((PVar "e")) (EMatch (EApp (EVar "firstSpan") (EVar "e")) (arm (PCon "Some" (PVar "l")) ((GBool (EApp (EVar "not") (EApp (EVar "isNoLoc") (EVar "l"))))) (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "firstSpan" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "firstSpan" ((PCon "ELoc" (PVar "l") PWild)) (EApp (EVar "Some") (EVar "l")))
-(DFunDef false "firstSpan" ((PVar "e")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildExprs") (ELam ((PVar "child")) (EBlock (DoExpr (EMatch (EFieldAccess (EVar "found") "value") (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "found")) (EApp (EVar "firstSpan") (EVar "child")))) (arm (PCon "Some" PWild) () (ELit LUnit)))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
+(DFunDef false "firstSpan" ((PVar "e")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "child")) (EBlock (DoExpr (EMatch (EFieldAccess (EVar "found") "value") (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "found")) (EApp (EVar "firstSpan") (EVar "child")))) (arm (PCon "Some" PWild) () (ELit LUnit)))) (DoExpr (EVar "child"))))) (EVar "e"))) (DoExpr (EFieldAccess (EVar "found") "value"))))
 (DTypeSig true "fileBoundSite" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyCon "String"))))
 (DFunDef false "fileBoundSite" ((PVar "mid") (PVar "loc")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "stringLength") (EVar "mid"))))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "fileBoundKey") (EVar "loc")))) (ELit (LString ""))))
 (DTypeSig true "fileValueKey" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -922,7 +935,11 @@ clausesOf n m = reverse (clausesAt n m)
 (DFunDef false "fileValueShape" ((PCon "ELoc" PWild PWild)) (ELit (LString "loc")))
 (DFunDef false "fileValueShape" ((PCon "EApp" (PVar "f") PWild)) (EBinOp "++" (ELit (LString "app")) (EApp (EVar "intToString") (EBinOp "+" (EApp (EVar "appSpineArgCount") (EVar "f")) (ELit (LInt 1))))))
 (DFunDef false "fileValueShape" ((PCon "ELam" PWild PWild)) (ELit (LString "lambda")))
+(DFunDef false "fileValueShape" ((PCon "EBinOp" PWild (PVar "l") PWild PWild)) (EBinOp "++" (ELit (LString "op")) (EApp (EVar "intToString") (EBinOp "+" (EApp (EVar "operatorDepth") (EVar "l")) (ELit (LInt 1))))))
 (DFunDef false "fileValueShape" (PWild) (ELit (LString "value")))
+(DTypeSig false "operatorDepth" (TyFun (TyCon "Expr") (TyCon "Int")))
+(DFunDef false "operatorDepth" ((PCon "EBinOp" PWild (PVar "l") PWild PWild)) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "operatorDepth") (EVar "l"))))
+(DFunDef false "operatorDepth" (PWild) (ELit (LInt 0)))
 (DTypeSig true "finishFileValueScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
 (DFunDef false "finishFileValueScope" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") (PVar "rest")) () (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EVar "scope") "oesFlows")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes")) (EVar "rest"))) (DoLet false false (PVar "flows") (EApp (EApp (EVar "wWindow") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "snd") (EVar "saved")))) (DoExpr (EApp (EApp (EVar "wRestore") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EVar "saved"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "flow")) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "rest")) (EApp (EVar "not") (EApp (EVar "unsettledFileValueFlow") (EVar "flow")))) (EApp (EApp (EVar "checkFileValueFlow") (EVar "mctx")) (EVar "flow")) (ELit LUnit)))) (EVar "flows"))) (DoExpr (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "settleFileBoundCandidates") (EVar "mctx")) (ELit LUnit))) (arm PWild () (EApp (EApp (EVar "wPushAll") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "fileValueFlows")) (EApp (EVar "reverseL") (EApp (EApp (EVar "filterList") (EVar "unsettledFileValueFlow")) (EVar "flows"))))))) (DoExpr (ELit LUnit)))) (arm (PList) () (ELit LUnit))))
 (DTypeSig false "settleFileBoundCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
@@ -930,13 +947,13 @@ clausesOf n m = reverse (clausesAt n m)
 (DTypeSig false "unsettledFileValueFlow" (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "Bool")))
 (DFunDef false "unsettledFileValueFlow" ((PTuple PWild (PVar "upper") (PVar "lower"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")))
 (DTypeSig false "unsettledPackedFileBound" (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
-(DFunDef false "unsettledPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TVar" PWild) PWild) () (EVar "True")) (arm (PTuple PWild (PCon "TVar" PWild)) () (EVar "True")) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "unsettledFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
+(DFunDef false "unsettledPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TVar" PWild) PWild) () (EVar "True")) (arm (PTuple PWild (PCon "TVar" PWild)) () (EVar "True")) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "unsettledFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "True")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "unsettledPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "unsettledFileRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "unsettledFileRow" ((PVar "upper") (PVar "lower")) (EBlock (DoLet false false (PTuple (PVar "ua") (PVar "ut")) (EApp (EVar "rowFlat") (EVar "upper"))) (DoLet false false (PTuple (PVar "la") (PVar "lt")) (EApp (EVar "rowFlat") (EVar "lower"))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "ut")) (EApp (EVar "isNonEmptyL") (EMethodRef "lt"))) (EApp (EApp (EVar "anyList") (ELam ((PVar "a")) (EBinOp "&&" (EApp (EVar "narrowFileAtom") (EVar "a")) (EApp (EVar "authHasVars") (EApp (EVar "atomAuth") (EVar "a")))))) (EBinOp "++" (EVar "ua") (EVar "la")))))))
 (DTypeSig false "checkFileValueFlow" (TyFun (TyCon "ModuleCtx") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono")) (TyCon "Unit"))))
-(DFunDef false "checkFileValueFlow" ((PVar "mctx") (PTuple (PVar "loc") (PVar "upper") (PVar "lower"))) (EIf (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TFileBoundValue")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (ELit (LString "a function's file bound cannot change inside a container: ")) (EApp (EVar "ppMonosShared") (EListLit (EVar "lower") (EVar "upper")))) (ELit (LString "; annotate the function with the container's FileRead or FileWrite bound before packing it")))) (ELit LUnit)))
+(DFunDef false "checkFileValueFlow" ((PVar "mctx") (PTuple (PVar "loc") (PVar "upper") (PVar "lower"))) (EIf (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "False")) (EVar "upper")) (EVar "lower")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TFileBoundValue")) (EVar "loc")) (EBinOp "++" (EBinOp "++" (ELit (LString "a function's file bound cannot change inside a container or a function's parameter: ")) (EApp (EVar "ppMonosShared") (EListLit (EVar "lower") (EVar "upper")))) (ELit (LString "; annotate the function with the FileRead or FileWrite bound it is used at, where it is written, before it is packed or passed")))) (ELit LUnit)))
 (DTypeSig false "changesPackedFileBound" (TyFun (TyCon "Bool") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool")))))
-(DFunDef false "changesPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "changesFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
+(DFunDef false "changesPackedFileBound" ((PVar "packed") (PVar "upper") (PVar "lower")) (EMatch (ETuple (EApp (EVar "normalize") (EVar "upper")) (EApp (EVar "normalize") (EVar "lower"))) (arm (PTuple (PCon "TQual" (PVar "u") PWild) (PVar "l")) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PVar "u") (PCon "TQual" (PVar "l") PWild)) () (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "u")) (EVar "l"))) (arm (PTuple (PCon "TApp" (PVar "uf") (PVar "ux")) (PCon "TApp" (PVar "lf") (PVar "lx"))) () (EBinOp "||" (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "uf")) (EVar "lf")) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "ux")) (EVar "lx")))) (arm (PTuple (PCon "TFun" (PVar "ud") (PVar "ur") (PVar "ux")) (PCon "TFun" (PVar "ld") (PVar "lr") (PVar "lx"))) () (EBinOp "||" (EBinOp "||" (EBinOp "&&" (EVar "packed") (EApp (EApp (EVar "changesFileRow") (EVar "ur")) (EVar "lr"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "True")) (EVar "ld")) (EVar "ud"))) (EApp (EApp (EApp (EVar "changesPackedFileBound") (EVar "packed")) (EVar "ux")) (EVar "lx")))) (arm PWild () (EVar "False"))))
 (DTypeSig false "changesFileRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "changesFileRow" ((PVar "upper") (PVar "lower")) (EBlock (DoLet false false (PTuple (PVar "ua") (PVar "ut")) (EApp (EVar "rowFlat") (EVar "upper"))) (DoLet false false (PTuple (PVar "la") (PVar "lt")) (EApp (EVar "rowFlat") (EVar "lower"))) (DoExpr (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "ut")) (EApp (EApp (EVar "anyList") (ELam ((PVar "u")) (EBinOp "&&" (EApp (EVar "narrowFileAtom") (EVar "u")) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EMethodRef "lt")) (EApp (EApp (EVar "anyList") (ELam ((PVar "l")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "atomKey") (EVar "l")) (EApp (EVar "atomKey") (EVar "u"))) (EApp (EVar "not") (EBinOp "&&" (EApp (EApp (EVar "authSub") (EApp (EVar "atomAuth") (EVar "l"))) (EApp (EVar "atomAuth") (EVar "u"))) (EApp (EApp (EVar "authSub") (EApp (EVar "atomAuth") (EVar "u"))) (EApp (EVar "atomAuth") (EVar "l")))))))) (EVar "la")))))) (EVar "ua"))))))
 (DTypeSig true "hasFileBoundValue" (TyFun (TyCon "Mono") (TyCon "Bool")))

@@ -230,6 +230,8 @@ roster = [
   ("json", Runs 69),
   ("json/decoder", Runs 1),
   ("json/decoder_test", Runs 12),
+  ("json/encoder", Runs 10),
+  ("json/encoder_test", Runs 13),
   ("json_test", Runs 105),
   ("list", Runs 191),
   ("list_stack_test", Runs 2),

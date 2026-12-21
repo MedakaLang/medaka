@@ -32,7 +32,8 @@ import list.{last, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
 import types.effect_domain.{Param(..)}
-import types.effect_param_decode.{dtopIn}
+import types.effect_param_decode.{dtopIn, writtenParam}
+import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
 import types.effect_rows.{EffLabel(..)}
 import support.util.{lookupAssoc}
 import map as M
@@ -163,6 +164,28 @@ policyEntries domains atoms policy =
   flatMap
     ((label, grant) => map (p => (label, p)) (written (top label) grant))
     policy.grants
+
+-- The file bounds [policy] grants, as (label, elements): what a run held to it
+-- may reach, as real paths.  A label granted whole, or not at all, has none:
+-- the first needs no bound and a program that performs the second does not
+-- start.
+export
+policyFileBounds : List (String, Param) ->
+  RunPolicy ->
+  List (String, List String)
+policyFileBounds domains policy =
+  flatMap
+    (label => match lookupAssoc label policy.grants
+      Some (Elements elements) =>
+        let top = dtopIn domains (EffLabel label OriginBuiltin)
+        let granted =
+          AJoin (map (e => AConst (writtenParam top (EPLit e))) elements)
+        match authGrantShape granted
+          GrantParts (parts@(_ :: _)) _ => [(label, parts)]
+          GrantBottom => [(label, [""])]
+          _ => []
+      _ => [])
+    ["FileRead", "FileWrite"]
 
 written : Param -> Grant -> List EffParamTy
 written _ Whole = [EPTop]

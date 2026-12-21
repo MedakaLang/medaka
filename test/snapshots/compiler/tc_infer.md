@@ -1,5 +1,5 @@
 # META
-source_lines=3208
+source_lines=3244
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -1162,9 +1162,45 @@ inferBinopE env op l r dref =
   if op == "|>" then
     pipeOp at l r lt rt
   else
+    let passed = composedSlot op l r lt rt
     let result = inferBinop at.teDyn op lt rt
     if op == "::" then storedAtHead at l result
+    match passed
+      Some (first, firstType, slot) => resultStoredAt at first firstType slot
+      None => ()
     result
+
+-- The operand of a composition that runs first, its type, and the parameter
+-- its result is passed to: `g` and `h`'s parameter in `g >> h` and `h << g`.
+-- Read before the operator is typed, as an argument's slot is: a second
+-- operand that is not yet an arrow has no parameter to bind by.
+composedSlot : String ->
+  Expr ->
+  Expr ->
+  Mono ->
+  Mono ->
+  Option (Expr, Mono, Mono)
+composedSlot ">>" g _ gt ht = map (slot => (g, gt, slot)) (parameterOf ht)
+composedSlot "<<" _ g ht gt = map (slot => (g, gt, slot)) (parameterOf ht)
+composedSlot _ _ _ _ _ = None
+
+parameterOf : Mono -> Option Mono
+parameterOf t = match normalize t
+  TFun dom _ _ => Some dom
+  _ => None
+
+-- A composition passes its first function's result on with no expression of
+-- its own, so the first function is recorded as one whose result is stored at
+-- [slot] (EFFECTS-SEMANTICS §2.3).  Its own arrow is not a slot here.
+resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
+resultStoredAt env first firstType slot = match normalize firstType
+  TFun dom _ _ =>
+    recordValueFileBound
+      env.teDyn.dcModule
+      first
+      (TFun dom pureRow slot)
+      firstType
+  _ => ()
 
 -- The head of a cons is stored at the element type of the list it makes.
 storedAtHead : TcEnv -> Expr -> Mono -> Unit
@@ -3408,7 +3444,15 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "inferRecordUpdateWith" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyFun (TyCon "RecordInfo") (TyCon "Mono")))))))
 (DFunDef false "inferRecordUpdateWith" ((PVar "env") (PVar "rname") (PVar "base") (PVar "fields") (PVar "ri")) (EBlock (DoLet false false (PVar "sr") (EApp (EApp (EApp (EApp (EVar "instantiateRecordUpdate") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "rname")) (EVar "ri")) (EApp (EVar "assignedFieldNames") (EVar "fields")))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "base"))) (EApp (EVar "snd") (EVar "sr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyFieldAssignsIdx") (EVar "env")) (EVar "rname")) (EVar "ri")) (EApp (EVar "fst") (EVar "sr"))) (EVar "fields"))) (DoExpr (EApp (EVar "snd") (EVar "sr")))))
 (DTypeSig false "inferBinopE" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono")))))))
-(DFunDef false "inferBinopE" ((PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "dref")) (EBlock (DoLet false false (PVar "lt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "r"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EApp (EVar "binopSpanLoc") (EVar "l")) (EVar "r"))) (EVar "env"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordBinopGoals") (EFieldAccess (EFieldAccess (EVar "at") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EVar "lt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "|>"))) (EApp (EApp (EApp (EApp (EApp (EVar "pipeOp") (EVar "at")) (EVar "l")) (EVar "r")) (EVar "lt")) (EVar "rt")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EVar "inferBinop") (EFieldAccess (EVar "at") "teDyn")) (EVar "op")) (EVar "lt")) (EVar "rt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "::"))) (EApp (EApp (EApp (EVar "storedAtHead") (EVar "at")) (EVar "l")) (EVar "result")) (ELit LUnit))) (DoExpr (EVar "result")))))))
+(DFunDef false "inferBinopE" ((PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "dref")) (EBlock (DoLet false false (PVar "lt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "r"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EApp (EVar "binopSpanLoc") (EVar "l")) (EVar "r"))) (EVar "env"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordBinopGoals") (EFieldAccess (EFieldAccess (EVar "at") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EVar "lt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "|>"))) (EApp (EApp (EApp (EApp (EApp (EVar "pipeOp") (EVar "at")) (EVar "l")) (EVar "r")) (EVar "lt")) (EVar "rt")) (EBlock (DoLet false false (PVar "passed") (EApp (EApp (EApp (EApp (EApp (EVar "composedSlot") (EVar "op")) (EVar "l")) (EVar "r")) (EVar "lt")) (EVar "rt"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EVar "inferBinop") (EFieldAccess (EVar "at") "teDyn")) (EVar "op")) (EVar "lt")) (EVar "rt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "::"))) (EApp (EApp (EApp (EVar "storedAtHead") (EVar "at")) (EVar "l")) (EVar "result")) (ELit LUnit))) (DoExpr (EMatch (EVar "passed") (arm (PCon "Some" (PTuple (PVar "first") (PVar "firstType") (PVar "slot"))) () (EApp (EApp (EApp (EApp (EVar "resultStoredAt") (EVar "at")) (EVar "first")) (EVar "firstType")) (EVar "slot"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EVar "result")))))))
+(DTypeSig false "composedSlot" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyCon "Mono") (TyCon "Mono")))))))))
+(DFunDef false "composedSlot" ((PLit (LString ">>")) (PVar "g") PWild (PVar "gt") (PVar "ht")) (EApp (EApp (EVar "map") (ELam ((PVar "slot")) (ETuple (EVar "g") (EVar "gt") (EVar "slot")))) (EApp (EVar "parameterOf") (EVar "ht"))))
+(DFunDef false "composedSlot" ((PLit (LString "<<")) PWild (PVar "g") (PVar "ht") (PVar "gt")) (EApp (EApp (EVar "map") (ELam ((PVar "slot")) (ETuple (EVar "g") (EVar "gt") (EVar "slot")))) (EApp (EVar "parameterOf") (EVar "ht"))))
+(DFunDef false "composedSlot" (PWild PWild PWild PWild PWild) (EVar "None"))
+(DTypeSig false "parameterOf" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
+(DFunDef false "parameterOf" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "dom") PWild PWild) () (EApp (EVar "Some") (EVar "dom"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "resultStoredAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "resultStoredAt" ((PVar "env") (PVar "first") (PVar "firstType") (PVar "slot")) (EMatch (EApp (EVar "normalize") (EVar "firstType")) (arm (PCon "TFun" (PVar "dom") PWild PWild) () (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "first")) (EApp (EApp (EApp (EVar "TFun") (EVar "dom")) (EVar "pureRow")) (EVar "slot"))) (EVar "firstType"))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "storedAtHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "storedAtHead" ((PVar "env") (PVar "headExpr") (PVar "list")) (EMatch (EApp (EVar "normalize") (EVar "list")) (arm (PCon "TApp" PWild (PVar "elem")) () (EApp (EApp (EApp (EVar "storedAt") (EVar "env")) (EListLit (EVar "headExpr"))) (EVar "elem"))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "binopSpanLoc" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))
@@ -3928,7 +3972,15 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "inferRecordUpdateWith" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyFun (TyCon "RecordInfo") (TyCon "Mono")))))))
 (DFunDef false "inferRecordUpdateWith" ((PVar "env") (PVar "rname") (PVar "base") (PVar "fields") (PVar "ri")) (EBlock (DoLet false false (PVar "sr") (EApp (EApp (EApp (EApp (EVar "instantiateRecordUpdate") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "rname")) (EVar "ri")) (EApp (EVar "assignedFieldNames") (EVar "fields")))) (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EFieldAccess (EVar "env") "teDyn")) (EApp (EApp (EVar "infer") (EVar "env")) (EVar "base"))) (EApp (EVar "snd") (EVar "sr")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "unifyFieldAssignsIdx") (EVar "env")) (EVar "rname")) (EVar "ri")) (EApp (EVar "fst") (EVar "sr"))) (EVar "fields"))) (DoExpr (EApp (EVar "snd") (EVar "sr")))))
 (DTypeSig false "inferBinopE" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono")))))))
-(DFunDef false "inferBinopE" ((PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "dref")) (EBlock (DoLet false false (PVar "lt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "r"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EApp (EVar "binopSpanLoc") (EVar "l")) (EVar "r"))) (EVar "env"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordBinopGoals") (EFieldAccess (EFieldAccess (EVar "at") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EMethodRef "lt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "|>"))) (EApp (EApp (EApp (EApp (EApp (EVar "pipeOp") (EVar "at")) (EVar "l")) (EVar "r")) (EMethodRef "lt")) (EVar "rt")) (EBlock (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EVar "inferBinop") (EFieldAccess (EVar "at") "teDyn")) (EVar "op")) (EMethodRef "lt")) (EVar "rt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "::"))) (EApp (EApp (EApp (EVar "storedAtHead") (EVar "at")) (EVar "l")) (EVar "result")) (ELit LUnit))) (DoExpr (EVar "result")))))))
+(DFunDef false "inferBinopE" ((PVar "env") (PVar "op") (PVar "l") (PVar "r") (PVar "dref")) (EBlock (DoLet false false (PVar "lt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "l"))) (DoLet false false (PVar "rt") (EApp (EApp (EVar "infer") (EVar "env")) (EVar "r"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "envAtIfSome") (EApp (EApp (EVar "binopSpanLoc") (EVar "l")) (EVar "r"))) (EVar "env"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordBinopGoals") (EFieldAccess (EFieldAccess (EVar "at") "teDyn") "dcModule")) (EVar "op")) (EVar "dref")) (EMethodRef "lt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "|>"))) (EApp (EApp (EApp (EApp (EApp (EVar "pipeOp") (EVar "at")) (EVar "l")) (EVar "r")) (EMethodRef "lt")) (EVar "rt")) (EBlock (DoLet false false (PVar "passed") (EApp (EApp (EApp (EApp (EApp (EVar "composedSlot") (EVar "op")) (EVar "l")) (EVar "r")) (EMethodRef "lt")) (EVar "rt"))) (DoLet false false (PVar "result") (EApp (EApp (EApp (EApp (EVar "inferBinop") (EFieldAccess (EVar "at") "teDyn")) (EVar "op")) (EMethodRef "lt")) (EVar "rt"))) (DoExpr (EIf (EBinOp "==" (EVar "op") (ELit (LString "::"))) (EApp (EApp (EApp (EVar "storedAtHead") (EVar "at")) (EVar "l")) (EVar "result")) (ELit LUnit))) (DoExpr (EMatch (EVar "passed") (arm (PCon "Some" (PTuple (PVar "first") (PVar "firstType") (PVar "slot"))) () (EApp (EApp (EApp (EApp (EVar "resultStoredAt") (EVar "at")) (EVar "first")) (EVar "firstType")) (EVar "slot"))) (arm (PCon "None") () (ELit LUnit)))) (DoExpr (EVar "result")))))))
+(DTypeSig false "composedSlot" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyCon "Mono") (TyCon "Mono")))))))))
+(DFunDef false "composedSlot" ((PLit (LString ">>")) (PVar "g") PWild (PVar "gt") (PVar "ht")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "slot")) (ETuple (EVar "g") (EMethodRef "gt") (EVar "slot")))) (EApp (EVar "parameterOf") (EVar "ht"))))
+(DFunDef false "composedSlot" ((PLit (LString "<<")) PWild (PVar "g") (PVar "ht") (PVar "gt")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "slot")) (ETuple (EVar "g") (EMethodRef "gt") (EVar "slot")))) (EApp (EVar "parameterOf") (EVar "ht"))))
+(DFunDef false "composedSlot" (PWild PWild PWild PWild PWild) (EVar "None"))
+(DTypeSig false "parameterOf" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Mono"))))
+(DFunDef false "parameterOf" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" (PVar "dom") PWild PWild) () (EApp (EVar "Some") (EVar "dom"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "resultStoredAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Unit"))))))
+(DFunDef false "resultStoredAt" ((PVar "env") (PVar "first") (PVar "firstType") (PVar "slot")) (EMatch (EApp (EVar "normalize") (EVar "firstType")) (arm (PCon "TFun" (PVar "dom") PWild PWild) () (EApp (EApp (EApp (EApp (EVar "recordValueFileBound") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "first")) (EApp (EApp (EApp (EVar "TFun") (EVar "dom")) (EVar "pureRow")) (EVar "slot"))) (EVar "firstType"))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "storedAtHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "storedAtHead" ((PVar "env") (PVar "headExpr") (PVar "list")) (EMatch (EApp (EVar "normalize") (EVar "list")) (arm (PCon "TApp" PWild (PVar "elem")) () (EApp (EApp (EApp (EVar "storedAt") (EVar "env")) (EListLit (EVar "headExpr"))) (EDictApp "elem"))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "binopSpanLoc" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc")))))

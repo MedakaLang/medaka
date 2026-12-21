@@ -1,5 +1,5 @@
 # META
-source_lines=496
+source_lines=511
 stages=DESUGAR,MARK
 # SOURCE
 import string.{split}
@@ -223,18 +223,22 @@ pinnedPrintlnDecls decls = pinnedCopies "println" autoPrintPinName decls
 -- Copies of every signature and clause of `origin` re-bound under `pin`, marked
 -- exported so a synthesized import can reach them.
 pinnedCopies : String -> String -> List Decl -> List Decl
-pinnedCopies origin pin xs0 = go xs0
-  where
-    go [] = []
-    go ((DAttrib _ d) :: rest) = go (d :: rest)
-    go ((DTypeSig _ n ty site) :: rest) =
-      if n == origin then DTypeSig True pin ty site :: go rest else go rest
-    go ((DFunDef _ n ps body site bid) :: rest) =
-      if n == origin then
-        DFunDef True pin ps body site bid :: go rest
-      else
-        go rest
-    go (_ :: rest) = go rest
+-- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+pinnedCopies _ _ [] = []
+pinnedCopies origin pin ((DAttrib _ d) :: rest) =
+  pinnedCopies origin pin (d :: rest)
+pinnedCopies origin pin ((DTypeSig _ n ty site) :: rest) =
+  if n == origin then
+    DTypeSig True pin ty site :: pinnedCopies origin pin rest
+  else
+    pinnedCopies origin pin rest
+pinnedCopies origin pin ((DFunDef _ n ps body site bid) :: rest) =
+  if n == origin then
+    DFunDef True pin ps body site bid :: pinnedCopies origin pin rest
+  else
+    pinnedCopies origin pin rest
+pinnedCopies origin pin (_ :: rest) = pinnedCopies origin pin rest
 
 -- The trees an executing driver runs, built from the drive that judged the
 -- program.  [source] is the program the drive read and [elaborated] its trees.
@@ -446,6 +450,17 @@ asyncWrapModules : EntryKey ->
 asyncWrapModules driver bounds modules =
   wrapAsyncEntry driver bounds (map (pinAsyncDriver driver) modules)
 
+-- The entry's `main` held to the file bounds [bounds] of the policy a run was
+-- started under, around whatever a driver wrapped it in: the policy's elements
+-- are real paths, as a declared row's are (EFFECTS-SEMANTICS §2.3).
+export
+heldEntryMain : List (String, List String) ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+heldEntryMain [] modules = modules
+heldEntryMain bounds modules =
+  onEntry (map (wrapMainDecl (_ body => heldRun bounds body))) modules
+
 -- [run] inside each of [bounds], under the `ELoc` it carries.
 heldRun : List (String, List String) -> Expr -> Expr
 heldRun bounds (ELoc l run) = ELoc l (heldRun bounds run)
@@ -544,7 +559,11 @@ asyncPinImport driver =
 (DTypeSig false "pinnedPrintlnDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "pinnedPrintlnDecls" ((PVar "decls")) (EApp (EApp (EApp (EVar "pinnedCopies") (ELit (LString "println"))) (EVar "autoPrintPinName")) (EVar "decls")))
 (DTypeSig false "pinnedCopies" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DTypeSig" PWild (PVar "n") (PVar "ty") (PVar "site")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "True")) (EVar "pin")) (EVar "ty")) (EVar "site")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "pin")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "pinnedCopies" (PWild PWild (PList)) (EListLit))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EBinOp "::" (EVar "d") (EVar "rest"))))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons (PCon "DTypeSig" PWild (PVar "n") (PVar "ty") (PVar "site")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "True")) (EVar "pin")) (EVar "ty")) (EVar "site")) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "pin")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid")) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest")))
 (DTypeSig true "executedTrees" (TyFun (TyCon "EntryOutcome") (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "executedTrees" ((PVar "outcome") (PVar "driver") (PTuple (PVar "coreD") (PVar "modsD")) (PTuple (PVar "coreE") (PVar "modsE"))) (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EVar "outcome")) (EVar "coreD")) (EVar "modsD")) (EMatch (EFieldAccess (EVar "outcome") "eoAutoPrint") (arm (PCon "Some" (PVar "ev")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "autoPrintPinCore") (EVar "coreE")) (EApp (EApp (EVar "onEntry") (EApp (EVar "wrapEntryMain") (EApp (EVar "wrapCall") (EApp (EApp (EApp (EVar "EDictAt") (EVar "autoPrintPinName")) (EVar "autoPrintPinRef")) (EVar "ev"))))) (EVar "modsE"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "internal error: the typecheck published no evidence for printing the value `main`"))))) (EIf (EApp (EApp (EApp (EVar "shouldAsyncWrapMain") (EVar "outcome")) (EVar "driver")) (EVar "modsD")) (EApp (EVar "Ok") (ETuple (EVar "coreE") (EApp (EApp (EApp (EVar "asyncWrapModules") (EVar "driver")) (EFieldAccess (EVar "outcome") "eoMainRunBounds")) (EVar "modsE")))) (EApp (EVar "Ok") (ETuple (EVar "coreE") (EVar "modsE"))))))
 (DTypeSig true "executedFromReport" (TyFun (TyCon "TcReport") (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
@@ -598,6 +617,9 @@ asyncPinImport driver =
 (DFunDef false "definesFun" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "definesFun") (EVar "n")) (EVar "rest")))
 (DTypeSig true "asyncWrapModules" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "asyncWrapModules" ((PVar "driver") (PVar "bounds") (PVar "modules")) (EApp (EApp (EApp (EVar "wrapAsyncEntry") (EVar "driver")) (EVar "bounds")) (EApp (EApp (EVar "map") (EApp (EVar "pinAsyncDriver") (EVar "driver"))) (EVar "modules"))))
+(DTypeSig true "heldEntryMain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "heldEntryMain" ((PList) (PVar "modules")) (EVar "modules"))
+(DFunDef false "heldEntryMain" ((PVar "bounds") (PVar "modules")) (EApp (EApp (EVar "onEntry") (EApp (EVar "map") (EApp (EVar "wrapMainDecl") (ELam (PWild (PVar "body")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "body")))))) (EVar "modules")))
 (DTypeSig false "heldRun" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PCon "ELoc" (PVar "l") (PVar "run"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "run"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PVar "run")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "held") (PTuple (PVar "label") (PVar "elems"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EApp (EVar "runBoundName") (EVar "label")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "e"))))) (EVar "elems"))))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "held"))))) (EVar "run")) (EVar "bounds")))
@@ -659,7 +681,11 @@ asyncPinImport driver =
 (DTypeSig false "pinnedPrintlnDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "pinnedPrintlnDecls" ((PVar "decls")) (EApp (EApp (EApp (EVar "pinnedCopies") (ELit (LString "println"))) (EVar "autoPrintPinName")) (EVar "decls")))
 (DTypeSig false "pinnedCopies" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
-(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DTypeSig" PWild (PVar "n") (PVar "ty") (PVar "site")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "True")) (EVar "pin")) (EVar "ty")) (EVar "site")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "pin")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "pinnedCopies" (PWild PWild (PList)) (EListLit))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EBinOp "::" (EVar "d") (EVar "rest"))))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons (PCon "DTypeSig" PWild (PVar "n") (PVar "ty") (PVar "site")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "True")) (EVar "pin")) (EVar "ty")) (EVar "site")) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons (PCon "DFunDef" PWild (PVar "n") (PVar "ps") (PVar "body") (PVar "site") (PVar "bid")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "origin")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "pin")) (EVar "ps")) (EVar "body")) (EVar "site")) (EVar "bid")) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest"))))
+(DFunDef false "pinnedCopies" ((PVar "origin") (PVar "pin") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "pinnedCopies") (EVar "origin")) (EVar "pin")) (EVar "rest")))
 (DTypeSig true "executedTrees" (TyFun (TyCon "EntryOutcome") (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))))))
 (DFunDef false "executedTrees" ((PVar "outcome") (PVar "driver") (PTuple (PVar "coreD") (PVar "modsD")) (PTuple (PVar "coreE") (PVar "modsE"))) (EIf (EApp (EApp (EApp (EVar "shouldAutoPrintMain") (EVar "outcome")) (EVar "coreD")) (EVar "modsD")) (EMatch (EFieldAccess (EVar "outcome") "eoAutoPrint") (arm (PCon "Some" (PVar "ev")) () (EApp (EVar "Ok") (ETuple (EApp (EVar "autoPrintPinCore") (EVar "coreE")) (EApp (EApp (EVar "onEntry") (EApp (EVar "wrapEntryMain") (EApp (EVar "wrapCall") (EApp (EApp (EApp (EVar "EDictAt") (EVar "autoPrintPinName")) (EVar "autoPrintPinRef")) (EVar "ev"))))) (EVar "modsE"))))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "internal error: the typecheck published no evidence for printing the value `main`"))))) (EIf (EApp (EApp (EApp (EVar "shouldAsyncWrapMain") (EVar "outcome")) (EVar "driver")) (EVar "modsD")) (EApp (EVar "Ok") (ETuple (EVar "coreE") (EApp (EApp (EApp (EVar "asyncWrapModules") (EVar "driver")) (EFieldAccess (EVar "outcome") "eoMainRunBounds")) (EVar "modsE")))) (EApp (EVar "Ok") (ETuple (EVar "coreE") (EVar "modsE"))))))
 (DTypeSig true "executedFromReport" (TyFun (TyCon "TcReport") (TyFun (TyCon "EntryKey") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))))
@@ -713,6 +739,9 @@ asyncPinImport driver =
 (DFunDef false "definesFun" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "definesFun") (EVar "n")) (EVar "rest")))
 (DTypeSig true "asyncWrapModules" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "asyncWrapModules" ((PVar "driver") (PVar "bounds") (PVar "modules")) (EApp (EApp (EApp (EVar "wrapAsyncEntry") (EVar "driver")) (EVar "bounds")) (EApp (EApp (EMethodRef "map") (EApp (EVar "pinAsyncDriver") (EVar "driver"))) (EVar "modules"))))
+(DTypeSig true "heldEntryMain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "heldEntryMain" ((PList) (PVar "modules")) (EVar "modules"))
+(DFunDef false "heldEntryMain" ((PVar "bounds") (PVar "modules")) (EApp (EApp (EVar "onEntry") (EApp (EMethodRef "map") (EApp (EVar "wrapMainDecl") (ELam (PWild (PVar "body")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "body")))))) (EVar "modules")))
 (DTypeSig false "heldRun" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PCon "ELoc" (PVar "l") (PVar "run"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "run"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PVar "run")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "held") (PTuple (PVar "label") (PVar "elems"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EApp (EVar "runBoundName") (EVar "label")))) (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "e"))))) (EVar "elems"))))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "held"))))) (EVar "run")) (EVar "bounds")))

@@ -154,6 +154,11 @@ error: echo.mdk:1:0: `main` performs <Exec "/bin/echo">, which the policy `git.t
 
 The help line is the line `medaka manifest` prints for the refused effect.
 
+The file paths a policy grants also hold while the program runs. `FileRead =
+"notes/*"` admits a program whose row names `notes/link/*`, and each file that
+program reaches must still lie inside `notes/` as a real path, so a read through
+a link that leads out of `notes/` is refused with `ENOTCAPABLE`.
+
 An effect whose parameter is computed while the program runs has no value to
 compare, so `runCommand name []` needs `Exec = true`. `medaka repl` takes no policy
 and starts no subprocess.
