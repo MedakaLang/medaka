@@ -54,6 +54,8 @@ import json.{
   asArray,
 }
 import string.{stripCR, byteLength, startsWith}
+import driver.source_stamp.{BuildSources(..)}
+import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.mcp_telemetry.{
   TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
 }
@@ -277,7 +279,7 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
 -- can detect (not just be told in a doc to assume) that this server's binary
 -- has drifted from the compiler source at its own MEDAKA_ROOT — the same
 -- fingerprint check `checkSourceStaleness` already uses for the CLI startup
--- warning (medaka_cli.mdk's `sourceStalenessVerdict`), reused here rather than
+-- warning (medaka_cli.mdk's `buildSources`), reused here rather than
 -- reimplemented and threaded down as a closure (mcp.mdk cannot import
 -- medaka_cli — it is the top of the graph and already imports tools.mcp).
 --
@@ -295,11 +297,11 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
 -- server found `stdlib/core.mdki` stale and checks `core.mdk` instead.
 -- Fresh/unknown ⇒ `result` is returned UNCHANGED — zero added tokens in the
 -- common case.
-attachStaleness : (Unit -> <IO> Option String) -> Json -> <IO> Json
-attachStaleness stalenessCheck result =
-  let withBinary = match stalenessCheck ()
-    None => result
-    Some compilerDir =>
+attachStaleness : BuildSources -> Json -> <IO> Json
+attachStaleness sources result =
+  let withBinary = match sources
+    UnknownSources | MatchingSources => result
+    StaleSources compilerDir =>
       jsonObjectAppend
         "staleBinary"
         (JString
@@ -314,6 +316,15 @@ attachStaleness stalenessCheck result =
     None => withBinary
     Some line =>
       jsonObjectAppend "stalePreludeInterface" (JString line) withBinary
+
+-- The result with this worker's identity in its `_meta`, when [params] asks.
+attachIdentity : Json -> String -> String -> BuildSources -> Json -> <IO> Json
+attachIdentity params version stdlibDir sources result =
+  if identityRequested params then
+    let identity = workerIdentity version stdlibDir sources
+    jsonObjectAppend "_meta" (jObject [(identityKey, identity)]) result
+  else
+    result
 
 -- Append one (key, value) pair onto a `JObject`'s own Array-backed pairs,
 -- preserving insertion order (json.mdk's own invariant).  A total fallback
@@ -1966,9 +1977,10 @@ handleToolsCall : TraceContext ->
   String ->
   Json ->
   Json ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
+  String ->
   <IO> Unit
-handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params stalenessCheck =
+handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params stalenessCheck serverVersion =
   match fieldStr "name" params
     None =>
       let token = beginCall trace requestId "unknown"
@@ -1988,7 +2000,10 @@ handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params
           writeMessage response
           finishCall token "protocol_error" (responseWireSize response)
         Some result =>
-          let augmented = attachStaleness stalenessCheck result
+          let sources = stalenessCheck ()
+          let augmented =
+            attachStaleness sources result
+              |> attachIdentity params serverVersion stdlibDir sources
           let response = responseMsg idJson augmented
           writeMessage response
           finishCall
@@ -2051,7 +2066,7 @@ dispatchMsg : TraceContext ->
   String ->
   String ->
   Json ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
 dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessCheck serverVersion =
@@ -2080,10 +2095,18 @@ dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessChec
           None => unit  -- notification: no response for ANY method
           Some idJson =>
             if meth == "initialize" then
+              let result =
+                initializeResultFor (negotiateVersion msg) serverVersion
               writeMessage
-                (responseMsg
-                  idJson
-                  (initializeResultFor (negotiateVersion msg) serverVersion))
+                (responseMsg idJson (if identityRequested params then
+                  attachIdentity
+                    params
+                    serverVersion
+                    stdlibDir
+                    (stalenessCheck ())
+                    result
+                else
+                  result))
             else if meth == "ping" then
               writeMessage (responseMsg idJson (jObject []))
             else if meth == "shutdown" then
@@ -2101,6 +2124,7 @@ dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessChec
                 idJson
                 params
                 stalenessCheck
+                serverVersion
             else
               let token = beginCall trace requestId "protocol"
               let response =
@@ -2122,7 +2146,7 @@ handleLine : TraceContext ->
   String ->
   String ->
   String ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
 handleLine trace requestId state runtimeSrc coreSrc stdlibDir raw stalenessCheck serverVersion =
@@ -2149,7 +2173,7 @@ serveLoop : TraceContext ->
   String ->
   String ->
   String ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
 serveLoop trace state runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
@@ -2175,7 +2199,7 @@ serveLoop trace state runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
 -- Public entry point for the driver (`runMcpCmd` in medaka_cli.mdk).  The prelude
 -- sources + stdlib dir are threaded in so tools can run the compiler pipeline
 -- (e.g. medaka_check resolves a `file` target's imports against stdlibDir).
--- `stalenessCheck` is medaka_cli.mdk's `sourceStalenessVerdict`, threaded down
+-- `stalenessCheck` is medaka_cli.mdk's `buildSources`, threaded down
 -- as a closure (#846) — see the "staleness signal" section above.
 -- `serverVersion` is medaka_cli.mdk's bare `medakaVersion` literal (issue
 -- #74), threaded down the same way rather than restating a literal here.
@@ -2183,7 +2207,7 @@ export
 runMcpServer : String ->
   String ->
   String ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
 runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =

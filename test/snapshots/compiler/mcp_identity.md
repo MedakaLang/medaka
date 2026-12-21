@@ -1,0 +1,101 @@
+# META
+source_lines=61
+stages=DESUGAR,MARK
+# SOURCE
+-- compiler/tools/mcp_identity.mdk — what an MCP worker says about itself.
+--
+-- A supervisor that routes calls to compiler workers has to know which compiler
+-- answered. A hash of the file it launched does not say: the file can be
+-- replaced between the hash and the launch. The answer here comes from the
+-- running process, out of the stamp linked into its image.
+--
+-- A client asks with "_meta": {"medaka-lang.dev/identity": true} in the params of
+-- an initialize or tools/call request, and the result carries the identity under
+-- the same key of its own "_meta". A result nobody asked it of is unchanged.
+--
+-- The state under "sources" is "matching" only when the stamp was compared with the
+-- compiler and stdlib sources under the worker's root and found equal. A worker
+-- with no stamp or no compiler sources answers "unknown", which is not a match.
+-- The stamp does not cover `runtime/*.c`.
+import json.{Json(..), jObject, get}
+import driver.source_stamp.{BuildSources(..)}
+import types.target_profile.{TargetProfile(..), selectedProfile}
+
+export
+identityKey : String
+identityKey = "medaka-lang.dev/identity"
+
+identityVersion : Int
+identityVersion = 1
+
+-- Whether a request's params ask for the worker's identity.
+export
+identityRequested : Json -> Bool
+identityRequested params = match get "_meta" params
+  Some meta => get identityKey meta == Some (JBool True)
+  None => False
+
+-- The identity of this process: [version] is the release it reports, [stdlibDir]
+-- the library it reads, and [sources] how its stamp compares with the tree it
+-- serves.
+export
+workerIdentity : String -> String -> BuildSources -> <IO> Json
+workerIdentity version stdlibDir sources = jObject [
+  ("identityVersion", JInt identityVersion),
+  ("version", JString version),
+  ("build", stamp (buildFingerprint ())),
+  ("commit", stamp (buildCommit ())),
+  ("stdlib", JString stdlibDir),
+  ("sources", jObject [("state", JString (sourcesState sources))]),
+  (
+    "profile",
+    match !selectedProfile
+      None => JNull
+      Some (TargetProfile name _ _ _) => JString name,
+  ),
+]
+
+-- An empty stamp is one the build did not bake.
+stamp : String -> Json
+stamp text = if text == "" then JNull else JString text
+
+sourcesState : BuildSources -> String
+sourcesState UnknownSources = "unknown"
+sourcesState MatchingSources = "matching"
+sourcesState (StaleSources _) = "stale"
+# DESUGAR
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "get" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" true) (mem "selectedProfile" false))))
+(DTypeSig true "identityKey" (TyCon "String"))
+(DFunDef false "identityKey" () (ELit (LString "medaka-lang.dev/identity")))
+(DTypeSig false "identityVersion" (TyCon "Int"))
+(DFunDef false "identityVersion" () (ELit (LInt 1)))
+(DTypeSig true "identityRequested" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "identityRequested" ((PVar "params")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "_meta"))) (EVar "params")) (arm (PCon "Some" (PVar "meta")) () (EBinOp "==" (EApp (EApp (EVar "get") (EVar "identityKey")) (EVar "meta")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True"))))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "workerIdentity" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "BuildSources") (TyEffect ("IO") None (TyCon "Json"))))))
+(DFunDef false "workerIdentity" ((PVar "version") (PVar "stdlibDir") (PVar "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "identityVersion")) (EApp (EVar "JInt") (EVar "identityVersion"))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "version"))) (ETuple (ELit (LString "build")) (EApp (EVar "stamp") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ETuple (ELit (LString "commit")) (EApp (EVar "stamp") (EApp (EVar "buildCommit") (ELit LUnit)))) (ETuple (ELit (LString "stdlib")) (EApp (EVar "JString") (EVar "stdlibDir"))) (ETuple (ELit (LString "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EVar "sourcesState") (EVar "sources"))))))) (ETuple (ELit (LString "profile")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PCon "TargetProfile" (PVar "name") PWild PWild PWild)) () (EApp (EVar "JString") (EVar "name"))))))))
+(DTypeSig false "stamp" (TyFun (TyCon "String") (TyCon "Json")))
+(DFunDef false "stamp" ((PVar "text")) (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EVar "JNull") (EApp (EVar "JString") (EVar "text"))))
+(DTypeSig false "sourcesState" (TyFun (TyCon "BuildSources") (TyCon "String")))
+(DFunDef false "sourcesState" ((PCon "UnknownSources")) (ELit (LString "unknown")))
+(DFunDef false "sourcesState" ((PCon "MatchingSources")) (ELit (LString "matching")))
+(DFunDef false "sourcesState" ((PCon "StaleSources" PWild)) (ELit (LString "stale")))
+# MARK
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "jObject" false) (mem "get" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true))))
+(DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" true) (mem "selectedProfile" false))))
+(DTypeSig true "identityKey" (TyCon "String"))
+(DFunDef false "identityKey" () (ELit (LString "medaka-lang.dev/identity")))
+(DTypeSig false "identityVersion" (TyCon "Int"))
+(DFunDef false "identityVersion" () (ELit (LInt 1)))
+(DTypeSig true "identityRequested" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "identityRequested" ((PVar "params")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "_meta"))) (EVar "params")) (arm (PCon "Some" (PVar "meta")) () (EBinOp "==" (EApp (EApp (EVar "get") (EVar "identityKey")) (EVar "meta")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True"))))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig true "workerIdentity" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "BuildSources") (TyEffect ("IO") None (TyCon "Json"))))))
+(DFunDef false "workerIdentity" ((PVar "version") (PVar "stdlibDir") (PVar "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "identityVersion")) (EApp (EVar "JInt") (EVar "identityVersion"))) (ETuple (ELit (LString "version")) (EApp (EVar "JString") (EVar "version"))) (ETuple (ELit (LString "build")) (EApp (EVar "stamp") (EApp (EVar "buildFingerprint") (ELit LUnit)))) (ETuple (ELit (LString "commit")) (EApp (EVar "stamp") (EApp (EVar "buildCommit") (ELit LUnit)))) (ETuple (ELit (LString "stdlib")) (EApp (EVar "JString") (EVar "stdlibDir"))) (ETuple (ELit (LString "sources")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "state")) (EApp (EVar "JString") (EApp (EVar "sourcesState") (EVar "sources"))))))) (ETuple (ELit (LString "profile")) (EMatch (EUnOp "!" (EVar "selectedProfile")) (arm (PCon "None") () (EVar "JNull")) (arm (PCon "Some" (PCon "TargetProfile" (PVar "name") PWild PWild PWild)) () (EApp (EVar "JString") (EVar "name"))))))))
+(DTypeSig false "stamp" (TyFun (TyCon "String") (TyCon "Json")))
+(DFunDef false "stamp" ((PVar "text")) (EIf (EBinOp "==" (EVar "text") (ELit (LString ""))) (EVar "JNull") (EApp (EVar "JString") (EVar "text"))))
+(DTypeSig false "sourcesState" (TyFun (TyCon "BuildSources") (TyCon "String")))
+(DFunDef false "sourcesState" ((PCon "UnknownSources")) (ELit (LString "unknown")))
+(DFunDef false "sourcesState" ((PCon "MatchingSources")) (ELit (LString "matching")))
+(DFunDef false "sourcesState" ((PCon "StaleSources" PWild)) (ELit (LString "stale")))

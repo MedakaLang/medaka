@@ -1833,3 +1833,78 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
 
 test "mcp references and type_at read a relative file as a path, never a scheme" =
   withScratchDir pathKeyCase
+
+-- The identity a worker gives of itself, asked for in `_meta`. The state must
+-- be `matching` only for the tree the binary was built from: a root whose
+-- sources differ is `stale`, and one with no compiler sources is `unknown`,
+-- which a supervisor may not read as a match.
+identityScript : String
+identityScript = "export MEDAKA_ROOT=\"$1\"; exec \"$2\" mcp < \"$3\""
+
+identityRequest : String
+identityRequest = join "\n" [
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true},\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "",
+]
+
+-- What each answer says of the sources; None for an answer with no identity.
+statedSources : String -> List (Option String)
+statedSources out =
+  map
+    (line => match parse line
+      Err _ => Some "not JSON"
+      Ok message => andThen (get "result" message) (result => andThen (get
+        "_meta"
+        result) (meta => andThen (get
+        "medaka-lang.dev/identity"
+        meta) (identity => andThen (get "sources" identity) (sources =>
+        andThen (get "state" sources) asString)))))
+    (dropLastEmpty (split "\n" out))
+
+identityRow : String -> String -> String -> <Exec, IO, FileRead> Expectation
+identityRow input root want = match boundedVerbSeconds 30 "sh" [
+  "-c",
+  identityScript,
+  "sh",
+  root,
+  medakaBin (),
+  input,
+]
+  Err e => fail "could not spawn: \{e}"
+  Ok (code, out, _) => expectAll [
+    expectEqual 0 code,
+    expectEqual [Some want, Some want, None] (statedSources out),
+  ]
+
+-- A root with the real library and, when [compiler] names a source, a compiler
+-- directory that is not the one the binary was built from.
+otherRoot : String -> List String -> <Exec, IO, FileRead> Result String Unit
+otherRoot dir sources = do
+  mapErr display (makeDirAll dir)
+  linked <- boundedVerbSeconds 5 "ln" [
+    "-s",
+    "\{medakaRoot ()}/stdlib",
+    "\{dir}/stdlib",
+  ]
+  match sources
+    [] => Ok ()
+    name :: _ => do
+      mapErr display (makeDirAll "\{dir}/compiler")
+      map (_ => ()) (writeOk "\{dir}/compiler/\{name}" "x = 1\n")
+
+identityRoots : String -> <Exec, IO, FileRead> Result String String
+identityRoots dir = do
+  otherRoot "\{dir}/edited" ["other.mdk"]
+  otherRoot "\{dir}/shipped" []
+  writeOk "\{dir}/identity.jsonl" identityRequest
+
+test "mcp identity: given only when asked for, and matching only for the binary's own sources" = withScratchDir
+  (dir => match identityRoots dir
+    Err e => fail "identity setup: \{e}"
+    Ok input => expectEach [
+      ("own tree", identityRow input (medakaRoot ()) "matching"),
+      ("edited compiler", identityRow input "\{dir}/edited" "stale"),
+      ("no compiler sources", identityRow input "\{dir}/shipped" "unknown"),
+    ])

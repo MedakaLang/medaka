@@ -170,7 +170,7 @@ Two traps this creates:
   source at this server's `MEDAKA_ROOT` has diverged from what the running
   binary was actually built from — the same fingerprint check
   `checkSourceStaleness` uses for the CLI's own startup warning
-  (`compiler/driver/medaka_cli.mdk`'s `sourceStalenessVerdict`), recomputed on
+  (`compiler/driver/medaka_cli.mdk`'s `buildSources`), recomputed on
   every call so a mid-session rebuild-without-reconnect (the trap right above)
   is caught on the NEXT tool call, not just at server launch. A fresh binary
   gets nothing extra — the field costs zero tokens in the common case. **This

@@ -7,8 +7,8 @@
 # the repo with MEDAKA_ROOT unset (`exeDir` resolution,
 # compiler/driver/build_cmd.mdk): `medaka`, `medaka_emitter`, `stdlib/`,
 # `runtime/medaka_rt.c`, as siblings in one directory. `compiler/` is
-# deliberately NOT shipped — `sourceStalenessVerdict`
-# (compiler/driver/medaka_cli.mdk) returns None when <root>/compiler doesn't
+# deliberately NOT shipped — `buildSources`
+# (compiler/driver/medaka_cli.mdk) answers UnknownSources when <root>/compiler doesn't
 # exist, so a shipped install emits no staleness warning without it.
 #
 # Requires `medaka` and `medaka_emitter` already built (`make medaka`) — this
