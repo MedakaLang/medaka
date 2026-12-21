@@ -1,0 +1,198 @@
+-- Tests for the generator values in `stdlib/random/generator.mdk`.
+
+import random.generator.{
+  Generator(..),
+  bool,
+  bytes,
+  choice,
+  float,
+  floatBetween,
+  fromSeed,
+  intBetween,
+  sample,
+  shuffle,
+  split,
+}
+import random as R
+import list.{reverse, sort, take}
+import bytes as B
+import test.{expectAll, expectEqual, expectNotEqual}
+
+seeds : List Int
+seeds = [0, 1, 42, -1, 7, 123456789, intMaxBound, intMinBound]
+
+-- What an effectful draw gives from the seeded stream after `setSeed seed`,
+-- with the generator that the stream's state is afterwards.
+fromStream : Int -> (Unit -> <Rand> a) -> <Rand> (a, Generator)
+fromStream seed draw =
+  setSeed seed
+  let value = draw ()
+  (value, Generator (randomState ()))
+
+-- `n` draws in a row from one generator, with the generator left over.
+drawMany : Int ->
+  (Generator -> (a, Generator)) ->
+  Generator ->
+  (List a, Generator)
+drawMany n draw g0 = go n [] g0
+  where
+    go k acc g =
+      if k <= 0 then
+        (reverse acc, g)
+      else
+        let (value, rest) = draw g
+        go (k - 1) (value :: acc) rest
+
+-- `n` effectful draws in a row.
+repeatDraw : Int -> (Unit -> <Rand> a) -> <Rand> List a
+repeatDraw n draw = go n []
+  where
+    go k acc = if k <= 0 then reverse acc else go (k - 1) (draw () :: acc)
+
+-- # The same stream as the module `random`
+
+test "intBetween draws what random.intBetween draws, and leaves the same state" = expectAll
+  [
+    expectEqual
+      (map (s => fromStream s (_ => R.intBetween 1 6)) seeds)
+      (map (s => intBetween 1 6 (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.intBetween (-50) 1000)) seeds)
+      (map (s => intBetween (-50) 1000 (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.intBetween 0 1)) seeds)
+      (map (s => intBetween 0 1 (fromSeed s)) seeds),
+  ]
+
+test "intBetween over a range wider than an Int difference draws the same" = expectAll
+  [
+    expectEqual
+      (map
+        (s => fromStream s (_ => R.intBetween intMinBound intMaxBound))
+        seeds)
+      (map (s => intBetween intMinBound intMaxBound (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.intBetween (-5) intMaxBound)) seeds)
+      (map (s => intBetween (-5) intMaxBound (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.intBetween intMinBound 5)) seeds)
+      (map (s => intBetween intMinBound 5 (fromSeed s)) seeds),
+  ]
+
+test "a run of draws follows the seeded stream" = expectAll [
+  expectEqual
+    (map
+      (s => fromStream s (_ => repeatDraw 40 (_ => R.intBetween 1 1000)))
+      seeds)
+    (map (s => drawMany 40 (intBetween 1 1000) (fromSeed s)) seeds),
+  expectEqual
+    (map (s => fromStream s (_ => repeatDraw 40 R.float)) seeds)
+    (map (s => drawMany 40 float (fromSeed s)) seeds),
+  expectEqual
+    (map (s => fromStream s (_ => repeatDraw 40 R.bool)) seeds)
+    (map (s => drawMany 40 bool (fromSeed s)) seeds),
+]
+
+test "float and floatBetween draw what random's draw" = expectAll [
+  expectEqual
+    (map (s => fromStream s R.float) seeds)
+    (map (s => float (fromSeed s)) seeds),
+  expectEqual
+    (map (s => fromStream s (_ => R.floatBetween 1.0 2.0)) seeds)
+    (map (s => floatBetween 1.0 2.0 (fromSeed s)) seeds),
+  expectEqual
+    (map (s => fromStream s (_ => R.floatBetween (-1e+308) 1e+308)) seeds)
+    (map (s => floatBetween (-1e+308) 1e+308 (fromSeed s)) seeds),
+]
+
+test "bool, choice, shuffle, sample and bytes draw what random's draw" = expectAll
+  [
+    expectEqual
+      (map (s => fromStream s R.bool) seeds)
+      (map (s => bool (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.choice ["a", "b", "c", "d", "e"])) seeds)
+      (map (s => choice ["a", "b", "c", "d", "e"] (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.shuffle [1..=50])) seeds)
+      (map (s => shuffle [1..=50] (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.sample 7 [1..=50])) seeds)
+      (map (s => sample 7 [1..=50] (fromSeed s)) seeds),
+    expectEqual
+      (map (s => fromStream s (_ => R.bytes 33)) seeds)
+      (map (s => bytes 33 (fromSeed s)) seeds),
+  ]
+
+-- # Values
+
+test "a range or a count that holds nothing draws nothing" =
+  let g = fromSeed 9
+  expectAll [
+    expectEqual (5, g) (intBetween 5 5 g),
+    expectEqual (9, g) (intBetween 9 2 g),
+    expectEqual (2.5, g) (floatBetween 2.5 2.5 g),
+    expectEqual (3.0, g) (floatBetween 3.0 1.0 g),
+    expectEqual (None, g) (choice ([] : List Int) g),
+    expectEqual ([], g) (shuffle ([] : List Int) g),
+    expectEqual ([], g) (sample 0 [1, 2, 3] g),
+    expectEqual ([], g) (sample (-4) [1, 2, 3] g),
+    expectEqual (0, g) (B.length (fst (bytes 0 g)), snd (bytes 0 g)),
+  ]
+
+test "the same generator gives the same value, and a draw moves it on" =
+  let g = fromSeed 2024
+  expectAll [
+    expectEqual (intBetween 1 1000000 g) (intBetween 1 1000000 g),
+    expectEqual (shuffle [1..=20] g) (shuffle [1..=20] g),
+    expectNotEqual g (snd (intBetween 1 6 g)),
+    expectNotEqual g (snd (bool g)),
+    expectNotEqual (fromSeed 1) (fromSeed 2),
+  ]
+
+prop "intBetween stays inside its range" (seed : Int) (a : Int) (b : Int) =
+  let lo = min a b
+  let hi = max a b
+  let v = fst (intBetween lo hi (fromSeed seed))
+  v >= lo && v <= hi
+
+prop "float is in [0, 1) and floatBetween in [lo, hi)" (seed : Int) =
+  let (x, rest) = float (fromSeed seed)
+  let y = fst (floatBetween (-3.0) 7.5 rest)
+  x >= 0.0 && x < 1.0 && y >= -3.0 && y < 7.5
+
+prop "shuffle is a permutation of the list" (seed : Int) (xs : List Int) =
+  sort (fst (shuffle xs (fromSeed seed))) == sort xs
+
+prop "sample is the start of the shuffle from the same generator" (seed : Int) (xs : List Int) (k : Int) =
+  let n = k % 8
+  fst (sample n xs (fromSeed seed)) == take n (fst (shuffle xs (fromSeed seed)))
+
+prop "choice answers an element of the list" (seed : Int) (xs : List Int) =
+  match fst (choice xs (fromSeed seed))
+    None => isEmpty xs
+    Some x => elem x xs
+
+prop "bytes gives the length asked for" (seed : Int) (n : Int) =
+  B.length (fst (bytes (n % 300) (fromSeed seed))) == max 0 (n % 300)
+
+test "a long shuffle and a long run of bytes do not overflow the call depth" =
+  let (shuffled, _) = shuffle [1..=20000] (fromSeed 3)
+  expectEqual
+    (20000, 20000)
+    (length shuffled, B.length (fst (bytes 20000 (fromSeed 3))))
+
+-- # split
+
+test "split gives two generators that differ from each other and from the one split" =
+  let g = fromSeed 5
+  let (left, right) = split g
+  expectAll [
+    expectNotEqual left right,
+    expectNotEqual g left,
+    expectNotEqual g right,
+    expectEqual (split g) (left, right),
+    expectNotEqual
+      (fst (drawMany 8 (intBetween 1 1000000) left))
+      (fst (drawMany 8 (intBetween 1 1000000) right)),
+  ]

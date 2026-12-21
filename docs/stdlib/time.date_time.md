@@ -12,7 +12,9 @@ that name no date and time; `toComponents` reads the fields back, and
 and `parseIso` to and from ISO 8601 text, and `parseRfc3339` reads the
 RFC 3339 timestamps other tools write (an offset, any fraction). `shift`
 and `durationBetween` do exact arithmetic with a `Duration` of
-`time.duration`, and `weekday` and `dayOfYear` read the calendar. `now`
+`time.duration`, `addMonths` and `addYears` move the date by calendar
+months and years and keep the time of day, and `weekday` and
+`dayOfYear` read the calendar. `now`
 reads the host clock.
 
 Every `DateTime` is UTC. Where a local clock matters, a function takes an
@@ -304,6 +306,45 @@ The duration from `start` to `end`, negative when `end` is earlier.
 ```medaka
 > toMillis (durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90))
 90000
+```
+
+## `addMonths`
+
+```
+addMonths : Int -> DateTime -> DateTime
+addMonths n dt
+```
+
+The date and time a number of months later, or earlier when the number
+is negative.
+
+The time of day stays the same, and the date moves as `addMonths` of
+`time.date` moves it: the day of the month stays the same when the new
+month has it, and is otherwise the new month's last day.
+Panics when the result is outside the years -999999 to 999999.
+
+```medaka
+> map (dt => formatIso (addMonths 1 dt)) (parseIso "2024-01-31T07:08:09Z")
+Some "2024-02-29T07:08:09Z"
+```
+
+## `addYears`
+
+```
+addYears : Int -> DateTime -> DateTime
+addYears n dt
+```
+
+The date and time a number of years later, or earlier when the number
+is negative.
+
+The time of day stays the same, and February 29th becomes February 28th
+in a year that is not a leap year. `addYears n` is `addMonths (12 * n)`.
+Panics when the result is outside the years -999999 to 999999.
+
+```medaka
+> map (dt => formatIso (addYears 1 dt)) (parseIso "2024-02-29T07:08:09Z")
+Some "2025-02-28T07:08:09Z"
 ```
 
 ## `weekday`

@@ -395,3 +395,5 @@ REF	test/shadow_fixtures/d4_definer_value_pos.mdk	cited by archive/design/SHADOW
 REF	stdlib/bytebuilder.mdk	cited by dated design records (docs/design/{ATPROTO-PDS,BYTES,GZIP,MUT-SCOPING}-DESIGN.md, STYLE-RULINGS.md, docs/stdlib/*-DESIGN.md) and a perf archive listing as the module was named then; it is now stdlib/byte_builder.mdk -- legitimate history
 REF	stdlib/byteparser.mdk	cited by dated design records (docs/design/{ATPROTO-PDS,BYTES,GZIP}-DESIGN.md, docs/stdlib/*-DESIGN.md) and a perf archive listing as the module was named then; it is now stdlib/byte_parser.mdk -- legitimate history
 REF	stdlib/nonempty.mdk	cited by docs/stdlib/FP-STDLIB-DESIGN.md and a perf archive listing as the module was named then; it is now stdlib/non_empty.mdk -- legitimate history
+REF	test/check_module_fixtures/attributed_record_no_field_vote/entry.mdk	Renamed: an attributed record votes as a field owner; cited only by a 2026-11-12 perf report's raw file list.
+REF	test/check_module_fixtures/attributed_record_no_field_vote/m.mdk	Renamed: an attributed record votes as a field owner; cited only by a 2026-11-12 perf report's raw file list.

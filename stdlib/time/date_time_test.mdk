@@ -16,6 +16,8 @@
 import time.date_time.{
   Components(..),
   DateTime,
+  addMonths,
+  addYears,
   combine,
   date,
   day,
@@ -217,6 +219,66 @@ prop "durationBetween a (shift d a) == d" (n : Int) (k : Int) (m : Int) =
 prop "shift yields valid fields: its result round-trips through parseIso" (n : Int) (k : Int) (m : Int) =
   let b = shift (millis (m % 10000000000000)) (withMs (sane n) k)
   parseIso (formatIso b) == Some b
+
+test "addMonths clamps the day and keeps the time of day" = expectAll [
+  expectEqual
+    "2024-02-29T07:08:09.123Z"
+    (formatIso (addMonths 1 (at 2024 1 31 7 8 9 123))),
+  expectEqual
+    "2023-02-28T23:59:59.999Z"
+    (formatIso (addMonths 1 (at 2023 1 31 23 59 59 999))),
+  expectEqual
+    "2024-06-30T00:00:00Z"
+    (formatIso (addMonths 1 (at 2024 5 31 0 0 0 0))),
+  expectEqual
+    "2023-12-15T12:00:00Z"
+    (formatIso (addMonths (-1) (at 2024 1 15 12 0 0 0))),
+  expectEqual
+    "2026-02-28T01:02:03Z"
+    (formatIso (addMonths 25 (at 2024 1 31 1 2 3 0))),
+  expectEqual
+    "2024-01-31T01:02:03Z"
+    (formatIso (addMonths 0 (at 2024 1 31 1 2 3 0))),
+]
+
+test "addYears moves February 29th to February 28th and keeps the time of day" = expectAll
+  [
+    expectEqual
+      "2025-02-28T07:08:09.123Z"
+      (formatIso (addYears 1 (at 2024 2 29 7 8 9 123))),
+    expectEqual
+      "2028-02-29T07:08:09.123Z"
+      (formatIso (addYears 4 (at 2024 2 29 7 8 9 123))),
+    expectEqual
+      "2023-02-28T00:00:00Z"
+      (formatIso (addYears (-1) (at 2024 2 29 0 0 0 0))),
+    expectEqual
+      "2100-02-28T23:59:59.999Z"
+      (formatIso (addYears 100 (at 2000 2 29 23 59 59 999))),
+  ]
+
+test "addMonths and addYears reach the last supported instant" = expectAll [
+  expectEqual
+    (at 999999 12 31 23 59 59 999)
+    (addMonths 1 (at 999999 11 30 23 59 59 999) |> shift (days 1)),
+  expectEqual
+    (at 999999 12 31 23 59 59 999)
+    (addYears 1999998 (at (-999999) 12 31 23 59 59 999)),
+]
+
+prop "addMonths keeps the time of day and moves the date as Date.addMonths" (n : Int) (k : Int) (m : Int) =
+  let dt = withMs (sane n) k
+  let r = addMonths (m % 100000) dt
+  timeOfDay r == timeOfDay dt && date r == Date.addMonths (m % 100000) (date dt)
+
+prop "addYears keeps the time of day and moves the date as Date.addYears" (n : Int) (k : Int) (m : Int) =
+  let dt = withMs (sane n) k
+  let r = addYears (m % 10000) dt
+  timeOfDay r == timeOfDay dt && date r == Date.addYears (m % 10000) (date dt)
+
+prop "addYears n is addMonths (12 * n)" (n : Int) (k : Int) (m : Int) =
+  let dt = withMs (sane n) k
+  addYears (m % 10000) dt == addMonths (12 * (m % 10000)) dt
 
 -- # Weekday and day of the year
 

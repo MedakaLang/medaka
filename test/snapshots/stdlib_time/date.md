@@ -1,5 +1,5 @@
 # META
-source_lines=308
+source_lines=363
 stages=DESUGAR,MARK
 # SOURCE
 {- | A calendar date, with no time of day.
@@ -9,7 +9,8 @@ stages=DESUGAR,MARK
    one from a year, a month and a day and answers `None` for a day that does
    not exist, and `year`, `month` and `day` read it back. `fromEpochDays` and
    `toEpochDays` convert to and from a count of days since 1970-01-01,
-   `addDays` and `daysBetween` do arithmetic in whole days, and `weekday`,
+   `addDays` and `daysBetween` do arithmetic in whole days, `addMonths` and
+   `addYears` in calendar months and years, and `weekday`,
    `dayOfYear`, `daysInMonth` and `isLeapYear` read the calendar. `formatIso`
    and `parseIso` convert to and from ISO 8601 text. `today` reads the host
    clock.
@@ -54,6 +55,9 @@ minYear = 0 - 999999
 
 maxYear : Int
 maxYear = 999999
+
+outsideYears : String
+outsideYears = "time.date: the date is outside the years -999999 to 999999"
 
 -- Days since 1970-01-01 for a year, month and day. Hinnant's days_from_civil.
 daysFromCivil : Int -> Int -> Int -> Int
@@ -169,7 +173,7 @@ export
 fromEpochDays : Int -> Date
 fromEpochDays n =
   if n < minEpochDays || n > maxEpochDays then
-    panic "time.date: the date is outside the years -999999 to 999999"
+    panic outsideYears
   else match civilFromDays n
     (y, m, d) => Date { year = y, month = m, day = d }
 
@@ -194,6 +198,57 @@ toEpochDays d = daysFromCivil d.year d.month d.day
 export
 addDays : Int -> Date -> Date
 addDays n d = fromEpochDays (toEpochDays d + n)
+
+-- A count of months since January of year 0, negative before it.
+monthIndex : Date -> Int
+monthIndex d = d.year * 12 + (d.month - 1)
+
+-- The date in year `y` and month `m` with the day `d`, or the month's last
+-- day when it is shorter. The year must already be in range.
+clampedDate : Int -> Int -> Int -> Date
+clampedDate y m d = Date { year = y, month = m, day = min d (monthLength y m) }
+
+{- | The date a number of months later, or earlier when the number is
+   negative.
+
+   The day of the month stays the same when the new month has it, and is
+   otherwise the new month's last day: January 31st plus one month is
+   February 28th, or February 29th in a leap year.
+   Panics when the result is outside the years -999999 to 999999.
+
+   > map (d => formatIso (addMonths 1 d)) (fromYmd 2024 1 31)
+   Some "2024-02-29"
+   > map (d => formatIso (addMonths (-2) d)) (fromYmd 2024 1 15)
+   Some "2023-11-15" -}
+export
+addMonths : Int -> Date -> Date
+addMonths n d =
+  let from = monthIndex d
+  if n < minYear * 12 - from || n > maxYear * 12 + 11 - from then
+    panic outsideYears
+  else
+    let to = from + n
+    clampedDate (floorDiv to 12) (floorMod to 12 + 1) d.day
+
+{- | The date a number of years later, or earlier when the number is
+   negative.
+
+   February 29th becomes February 28th in a year that is not a leap year,
+   and every other date keeps its month and day. `addYears n` is
+   `addMonths (12 * n)`.
+   Panics when the result is outside the years -999999 to 999999.
+
+   > map (d => formatIso (addYears 1 d)) (fromYmd 2024 2 29)
+   Some "2025-02-28"
+   > map (d => formatIso (addYears 4 d)) (fromYmd 2024 2 29)
+   Some "2028-02-29" -}
+export
+addYears : Int -> Date -> Date
+addYears n d =
+  if n < minYear - d.year || n > maxYear - d.year then
+    panic outsideYears
+  else
+    clampedDate (d.year + n) d.month d.day
 
 {- | The number of days from `start` to `end`, negative when `end` is
    earlier.
@@ -328,6 +383,8 @@ today u = fromEpochDays (floorDiv (floatToInt (wallTimeSec u)) 86400)
 (DFunDef false "minYear" () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 999999))))
 (DTypeSig false "maxYear" (TyCon "Int"))
 (DFunDef false "maxYear" () (ELit (LInt 999999)))
+(DTypeSig false "outsideYears" (TyCon "String"))
+(DFunDef false "outsideYears" () (ELit (LString "time.date: the date is outside the years -999999 to 999999")))
 (DTypeSig false "daysFromCivil" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "daysFromCivil" ((PVar "y0") (PVar "m") (PVar "d")) (EBlock (DoLet false false (PVar "y") (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "y0") (ELit (LInt 1))) (EVar "y0"))) (DoLet false false (PVar "era") (EBinOp "/" (EIf (EBinOp ">=" (EVar "y") (ELit (LInt 0))) (EVar "y") (EBinOp "-" (EVar "y") (ELit (LInt 399)))) (ELit (LInt 400)))) (DoLet false false (PVar "yoe") (EBinOp "-" (EVar "y") (EBinOp "*" (EVar "era") (ELit (LInt 400))))) (DoLet false false (PVar "mp") (EIf (EBinOp ">" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "m") (ELit (LInt 3))) (EBinOp "+" (EVar "m") (ELit (LInt 9))))) (DoLet false false (PVar "doy") (EBinOp "-" (EBinOp "+" (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 153)) (EVar "mp")) (ELit (LInt 2))) (ELit (LInt 5))) (EVar "d")) (ELit (LInt 1)))) (DoLet false false (PVar "doe") (EBinOp "+" (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "yoe") (ELit (LInt 365))) (EBinOp "/" (EVar "yoe") (ELit (LInt 4)))) (EBinOp "/" (EVar "yoe") (ELit (LInt 100)))) (EVar "doy"))) (DoExpr (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "era") (ELit (LInt 146097))) (EVar "doe")) (ELit (LInt 719468))))))
 (DTypeSig false "civilFromDays" (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
@@ -349,11 +406,19 @@ today u = fromEpochDays (floorDiv (floatToInt (wallTimeSec u)) 86400)
 (DTypeSig false "maxEpochDays" (TyCon "Int"))
 (DFunDef false "maxEpochDays" () (EApp (EApp (EApp (EVar "daysFromCivil") (EVar "maxYear")) (ELit (LInt 12))) (ELit (LInt 31))))
 (DTypeSig true "fromEpochDays" (TyFun (TyCon "Int") (TyCon "Date")))
-(DFunDef false "fromEpochDays" ((PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EVar "minEpochDays")) (EBinOp ">" (EVar "n") (EVar "maxEpochDays"))) (EApp (EVar "panic") (ELit (LString "time.date: the date is outside the years -999999 to 999999"))) (EMatch (EApp (EVar "civilFromDays") (EVar "n")) (arm (PTuple (PVar "y") (PVar "m") (PVar "d")) () (ERecordCreate "Date" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EVar "d"))))))))
+(DFunDef false "fromEpochDays" ((PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EVar "minEpochDays")) (EBinOp ">" (EVar "n") (EVar "maxEpochDays"))) (EApp (EVar "panic") (EVar "outsideYears")) (EMatch (EApp (EVar "civilFromDays") (EVar "n")) (arm (PTuple (PVar "y") (PVar "m") (PVar "d")) () (ERecordCreate "Date" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EVar "d"))))))))
 (DTypeSig true "toEpochDays" (TyFun (TyCon "Date") (TyCon "Int")))
 (DFunDef false "toEpochDays" ((PVar "d")) (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "d") "year")) (EFieldAccess (EVar "d") "month")) (EFieldAccess (EVar "d") "day")))
 (DTypeSig true "addDays" (TyFun (TyCon "Int") (TyFun (TyCon "Date") (TyCon "Date"))))
 (DFunDef false "addDays" ((PVar "n") (PVar "d")) (EApp (EVar "fromEpochDays") (EBinOp "+" (EApp (EVar "toEpochDays") (EVar "d")) (EVar "n"))))
+(DTypeSig false "monthIndex" (TyFun (TyCon "Date") (TyCon "Int")))
+(DFunDef false "monthIndex" ((PVar "d")) (EBinOp "+" (EBinOp "*" (EFieldAccess (EVar "d") "year") (ELit (LInt 12))) (EBinOp "-" (EFieldAccess (EVar "d") "month") (ELit (LInt 1)))))
+(DTypeSig false "clampedDate" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Date")))))
+(DFunDef false "clampedDate" ((PVar "y") (PVar "m") (PVar "d")) (ERecordCreate "Date" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EApp (EApp (EVar "min") (EVar "d")) (EApp (EApp (EVar "monthLength") (EVar "y")) (EVar "m")))))))
+(DTypeSig true "addMonths" (TyFun (TyCon "Int") (TyFun (TyCon "Date") (TyCon "Date"))))
+(DFunDef false "addMonths" ((PVar "n") (PVar "d")) (EBlock (DoLet false false (PVar "from") (EApp (EVar "monthIndex") (EVar "d"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EBinOp "-" (EBinOp "*" (EVar "minYear") (ELit (LInt 12))) (EVar "from"))) (EBinOp ">" (EVar "n") (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "maxYear") (ELit (LInt 12))) (ELit (LInt 11))) (EVar "from")))) (EApp (EVar "panic") (EVar "outsideYears")) (EBlock (DoLet false false (PVar "to") (EBinOp "+" (EVar "from") (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "clampedDate") (EApp (EApp (EVar "floorDiv") (EVar "to")) (ELit (LInt 12)))) (EBinOp "+" (EApp (EApp (EVar "floorMod") (EVar "to")) (ELit (LInt 12))) (ELit (LInt 1)))) (EFieldAccess (EVar "d") "day"))))))))
+(DTypeSig true "addYears" (TyFun (TyCon "Int") (TyFun (TyCon "Date") (TyCon "Date"))))
+(DFunDef false "addYears" ((PVar "n") (PVar "d")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EBinOp "-" (EVar "minYear") (EFieldAccess (EVar "d") "year"))) (EBinOp ">" (EVar "n") (EBinOp "-" (EVar "maxYear") (EFieldAccess (EVar "d") "year")))) (EApp (EVar "panic") (EVar "outsideYears")) (EApp (EApp (EApp (EVar "clampedDate") (EBinOp "+" (EFieldAccess (EVar "d") "year") (EVar "n"))) (EFieldAccess (EVar "d") "month")) (EFieldAccess (EVar "d") "day"))))
 (DTypeSig true "daysBetween" (TyFun (TyCon "Date") (TyFun (TyCon "Date") (TyCon "Int"))))
 (DFunDef false "daysBetween" ((PVar "start") (PVar "end")) (EBinOp "-" (EApp (EVar "toEpochDays") (EVar "end")) (EApp (EVar "toEpochDays") (EVar "start"))))
 (DTypeSig true "weekday" (TyFun (TyCon "Date") (TyCon "Weekday")))
@@ -391,6 +456,8 @@ today u = fromEpochDays (floorDiv (floatToInt (wallTimeSec u)) 86400)
 (DFunDef false "minYear" () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 999999))))
 (DTypeSig false "maxYear" (TyCon "Int"))
 (DFunDef false "maxYear" () (ELit (LInt 999999)))
+(DTypeSig false "outsideYears" (TyCon "String"))
+(DFunDef false "outsideYears" () (ELit (LString "time.date: the date is outside the years -999999 to 999999")))
 (DTypeSig false "daysFromCivil" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "daysFromCivil" ((PVar "y0") (PVar "m") (PVar "d")) (EBlock (DoLet false false (PVar "y") (EIf (EBinOp "<=" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "y0") (ELit (LInt 1))) (EVar "y0"))) (DoLet false false (PVar "era") (EBinOp "/" (EIf (EBinOp ">=" (EVar "y") (ELit (LInt 0))) (EVar "y") (EBinOp "-" (EVar "y") (ELit (LInt 399)))) (ELit (LInt 400)))) (DoLet false false (PVar "yoe") (EBinOp "-" (EVar "y") (EBinOp "*" (EVar "era") (ELit (LInt 400))))) (DoLet false false (PVar "mp") (EIf (EBinOp ">" (EVar "m") (ELit (LInt 2))) (EBinOp "-" (EVar "m") (ELit (LInt 3))) (EBinOp "+" (EVar "m") (ELit (LInt 9))))) (DoLet false false (PVar "doy") (EBinOp "-" (EBinOp "+" (EBinOp "/" (EBinOp "+" (EBinOp "*" (ELit (LInt 153)) (EVar "mp")) (ELit (LInt 2))) (ELit (LInt 5))) (EVar "d")) (ELit (LInt 1)))) (DoLet false false (PVar "doe") (EBinOp "+" (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "yoe") (ELit (LInt 365))) (EBinOp "/" (EVar "yoe") (ELit (LInt 4)))) (EBinOp "/" (EVar "yoe") (ELit (LInt 100)))) (EVar "doy"))) (DoExpr (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "era") (ELit (LInt 146097))) (EVar "doe")) (ELit (LInt 719468))))))
 (DTypeSig false "civilFromDays" (TyFun (TyCon "Int") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
@@ -412,11 +479,19 @@ today u = fromEpochDays (floorDiv (floatToInt (wallTimeSec u)) 86400)
 (DTypeSig false "maxEpochDays" (TyCon "Int"))
 (DFunDef false "maxEpochDays" () (EApp (EApp (EApp (EVar "daysFromCivil") (EVar "maxYear")) (ELit (LInt 12))) (ELit (LInt 31))))
 (DTypeSig true "fromEpochDays" (TyFun (TyCon "Int") (TyCon "Date")))
-(DFunDef false "fromEpochDays" ((PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EVar "minEpochDays")) (EBinOp ">" (EVar "n") (EVar "maxEpochDays"))) (EApp (EVar "panic") (ELit (LString "time.date: the date is outside the years -999999 to 999999"))) (EMatch (EApp (EVar "civilFromDays") (EVar "n")) (arm (PTuple (PVar "y") (PVar "m") (PVar "d")) () (ERecordCreate "Date" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EVar "d"))))))))
+(DFunDef false "fromEpochDays" ((PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EVar "minEpochDays")) (EBinOp ">" (EVar "n") (EVar "maxEpochDays"))) (EApp (EVar "panic") (EVar "outsideYears")) (EMatch (EApp (EVar "civilFromDays") (EVar "n")) (arm (PTuple (PVar "y") (PVar "m") (PVar "d")) () (ERecordCreate "Date" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EVar "d"))))))))
 (DTypeSig true "toEpochDays" (TyFun (TyCon "Date") (TyCon "Int")))
 (DFunDef false "toEpochDays" ((PVar "d")) (EApp (EApp (EApp (EVar "daysFromCivil") (EFieldAccess (EVar "d") "year")) (EFieldAccess (EVar "d") "month")) (EFieldAccess (EVar "d") "day")))
 (DTypeSig true "addDays" (TyFun (TyCon "Int") (TyFun (TyCon "Date") (TyCon "Date"))))
 (DFunDef false "addDays" ((PVar "n") (PVar "d")) (EApp (EVar "fromEpochDays") (EBinOp "+" (EApp (EVar "toEpochDays") (EVar "d")) (EVar "n"))))
+(DTypeSig false "monthIndex" (TyFun (TyCon "Date") (TyCon "Int")))
+(DFunDef false "monthIndex" ((PVar "d")) (EBinOp "+" (EBinOp "*" (EFieldAccess (EVar "d") "year") (ELit (LInt 12))) (EBinOp "-" (EFieldAccess (EVar "d") "month") (ELit (LInt 1)))))
+(DTypeSig false "clampedDate" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Date")))))
+(DFunDef false "clampedDate" ((PVar "y") (PVar "m") (PVar "d")) (ERecordCreate "Date" ((fa "year" (EVar "y")) (fa "month" (EVar "m")) (fa "day" (EApp (EApp (EMethodRef "min") (EVar "d")) (EApp (EApp (EVar "monthLength") (EVar "y")) (EVar "m")))))))
+(DTypeSig true "addMonths" (TyFun (TyCon "Int") (TyFun (TyCon "Date") (TyCon "Date"))))
+(DFunDef false "addMonths" ((PVar "n") (PVar "d")) (EBlock (DoLet false false (PVar "from") (EApp (EVar "monthIndex") (EVar "d"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EBinOp "-" (EBinOp "*" (EVar "minYear") (ELit (LInt 12))) (EVar "from"))) (EBinOp ">" (EVar "n") (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "maxYear") (ELit (LInt 12))) (ELit (LInt 11))) (EVar "from")))) (EApp (EVar "panic") (EVar "outsideYears")) (EBlock (DoLet false false (PVar "to") (EBinOp "+" (EVar "from") (EVar "n"))) (DoExpr (EApp (EApp (EApp (EVar "clampedDate") (EApp (EApp (EVar "floorDiv") (EVar "to")) (ELit (LInt 12)))) (EBinOp "+" (EApp (EApp (EVar "floorMod") (EVar "to")) (ELit (LInt 12))) (ELit (LInt 1)))) (EFieldAccess (EVar "d") "day"))))))))
+(DTypeSig true "addYears" (TyFun (TyCon "Int") (TyFun (TyCon "Date") (TyCon "Date"))))
+(DFunDef false "addYears" ((PVar "n") (PVar "d")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (EBinOp "-" (EVar "minYear") (EFieldAccess (EVar "d") "year"))) (EBinOp ">" (EVar "n") (EBinOp "-" (EVar "maxYear") (EFieldAccess (EVar "d") "year")))) (EApp (EVar "panic") (EVar "outsideYears")) (EApp (EApp (EApp (EVar "clampedDate") (EBinOp "+" (EFieldAccess (EVar "d") "year") (EVar "n"))) (EFieldAccess (EVar "d") "month")) (EFieldAccess (EVar "d") "day"))))
 (DTypeSig true "daysBetween" (TyFun (TyCon "Date") (TyFun (TyCon "Date") (TyCon "Int"))))
 (DFunDef false "daysBetween" ((PVar "start") (PVar "end")) (EBinOp "-" (EApp (EVar "toEpochDays") (EVar "end")) (EApp (EVar "toEpochDays") (EVar "start"))))
 (DTypeSig true "weekday" (TyFun (TyCon "Date") (TyCon "Weekday")))

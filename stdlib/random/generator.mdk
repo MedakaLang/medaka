@@ -1,0 +1,260 @@
+{- | Random values from a generator that is a value.
+
+   A `Generator` is the state of a random stream. `fromSeed` makes one, and
+   each drawing function takes a generator and answers the value it drew
+   together with the generator to draw from next. Nothing here has an
+   effect: the same generator always gives the same value, so a program
+   that passes its generators along explicitly can be run again exactly.
+
+   Every function draws what the function of the same name in the module
+   `random` draws: a generator from `fromSeed n` gives the values that the
+   seeded stream gives after `setSeed n`, on every engine. Ranges and counts
+   that hold nothing are treated as they are there, and draw nothing.
+
+   `split` makes two generators from one, for handing a stream of its own to
+   each of two parts of a program.
+
+   A generator is not for secrets: its values follow from its seed. -}
+
+import array.{swapInPlace}
+import bytes.{Bytes, fromArrayAssumeByteDomain}
+import float.{isFinite}
+import u64 as U64
+
+-- The state of a SplitMix64 stream, the algorithm of the runtime's seeded
+-- stream: each function below must draw from it exactly as its twin in
+-- `stdlib/random.mdk` draws from the runtime, or a seed stops meaning the same
+-- stream in both.
+{- | The state of a random stream.
+
+   Two generators are equal when they will draw the same values. -}
+export data Generator = Generator U64 deriving (Eq, Debug)
+
+{- | The generator for a seed.
+
+   > fst (intBetween 1 6 (fromSeed 42))
+   6 -}
+export
+fromSeed : Int -> Generator
+fromSeed seed = Generator (U64.truncate seed)
+
+-- The next 64 bits of the stream.
+next : Generator -> (U64, Generator)
+next (Generator state) =
+  let s = state + 0x9E3779B97F4A7C15
+  let z1 = U64.bitXor s (U64.shiftRight s 30) * 0xBF58476D1CE4E5B9
+  let z2 = U64.bitXor z1 (U64.shiftRight z1 27) * 0x94D049BB133111EB
+  (U64.bitXor z2 (U64.shiftRight z2 31), Generator s)
+
+{- | Two generators from one.
+
+   The first starts a stream of its own, from a state that a draw chooses,
+   and the second carries on from the one given.
+
+   > (pair => fst pair == snd pair) (split (fromSeed 1))
+   False -}
+export
+split : Generator -> (Generator, Generator)
+split g =
+  let (bits, rest) = next g
+  (Generator bits, rest)
+
+-- The next draw cut to `mask`, a `2^k - 1` that fits an `Int`.
+masked : Int -> Generator -> (Int, Generator)
+masked mask g =
+  let (bits, rest) = next g
+  (U64.toIntTruncating (U64.bitAnd bits (U64.truncate mask)), rest)
+
+-- The smallest `2^k - 1` that is at least `d`. `random` cuts its draws by
+-- the same mask, which is what makes the two streams one. This copy is
+-- private, and sharing it would be an export outside the approved surface.
+maskCovering : Int -> Int
+-- lint-disable-next-line rule-duplicate-body
+maskCovering d = go 0
+  where
+    go t = if t >= d then t else go (t * 2 + 1)
+
+-- A uniform draw from `0` to `d`, `d >= 1`: a draw under the smallest mask
+-- that covers `d`, drawn again while it is above `d`.
+upTo : Int -> Generator -> (Int, Generator)
+upTo d g0 = go g0
+  where
+    go g =
+      let (v, rest) = masked (maskCovering d) g
+      if v <= d then (v, rest) else go rest
+
+-- A draw from the whole `Int` range, drawn again while it is outside
+-- `[lo, hi]`: for a range too wide to have a `checkedSub hi lo`.
+wide : Int -> Int -> Generator -> (Int, Generator)
+wide lo hi g0 = go g0
+  where
+    go g =
+      let (bits, rest) = next g
+      let v =
+        U64.toIntTruncating
+          (U64.truncate intMinBound + U64.bitAnd bits 0x7FFFFFFFFFFFFFFF)
+      if v >= lo && v <= hi then (v, rest) else go rest
+
+{- | A random integer between `lo` and `hi`, both included, exactly uniform
+   over the range. A range with `lo >= hi` answers `lo` and the generator it
+   was given.
+
+   > fst (intBetween 5 5 (fromSeed 0))
+   5
+   > fst (intBetween 1 6 (fromSeed 42))
+   6 -}
+export
+intBetween : Int -> Int -> Generator -> (Int, Generator)
+intBetween lo hi g
+  | lo >= hi = (lo, g)
+  | otherwise = match checkedSub hi lo
+    Some d =>
+      let (v, rest) = upTo d g
+      (lo + v, rest)
+    None => wide lo hi g
+
+-- `float` and `floatBetween` use 2^53 equally spaced values: every one is a
+-- `Float` exactly, so the scaling rounds nothing.
+unitSteps : Int
+unitSteps = 9007199254740992
+
+{- | A random `Float` in `[0, 1)`: a uniform multiple of `2^-53`.
+
+   > fst (float (fromSeed 42))
+   0.7248717246943267 -}
+export
+float : Generator -> (Float, Generator)
+float g =
+  let (n, rest) = intBetween 0 (unitSteps - 1) g
+  (intToFloat n / intToFloat unitSteps, rest)
+
+{- | A random `Float` in `[lo, hi)`. A range with no interior (`lo >= hi`, a
+   NaN bound, or a bound that is infinite) answers `lo` and the generator it
+   was given.
+
+   > fst (floatBetween 2.5 2.5 (fromSeed 0))
+   2.5
+   > fst (floatBetween 1.0 2.0 (fromSeed 42))
+   1.7248717246943266 -}
+export
+floatBetween : Float -> Float -> Generator -> (Float, Generator)
+floatBetween lo hi g0
+  | not (lo < hi && isFinite lo && isFinite hi) = (lo, g0)
+  | isFinite (hi - lo) = go (x => lo + x * (hi - lo)) g0
+  | otherwise = go (x => 2.0 * (lo / 2.0 + x * (hi / 2.0 - lo / 2.0))) g0
+  where
+    go place g =
+      let (x, rest) = float g
+      let v = place x
+      if v < hi then (v, rest) else go place rest
+
+{- | A fair coin.
+
+   > fst (bool (fromSeed 42))
+   True -}
+export
+bool : Generator -> (Bool, Generator)
+bool g =
+  let (bits, rest) = next g
+  (U64.bitAnd bits 1 == 1, rest)
+
+{- | A uniformly chosen element of the list, or `None` for the empty list,
+   which draws nothing.
+
+   > fst (choice ([] : List Int) (fromSeed 0))
+   None
+   > fst (choice [7] (fromSeed 0))
+   Some 7 -}
+export
+choice : List a -> Generator -> (Option a, Generator)
+choice [] g = (None, g)
+choice xs g =
+  let arr = arrayFromList xs
+  let (i, rest) = intBetween 0 (arrayLength arr - 1) g
+  (Some arr[i], rest)
+
+-- The largest range that `foldRange` hands to a direct loop.
+leafSize : Int
+leafSize = 256
+
+-- Folds `f` over each index from `lo0` up to but not including `hi0`, in
+-- increasing order. The range splits in halves down to `leafSize` indices, so
+-- the call depth is logarithmic in the range: a loop with a frame for each
+-- index overflows the evaluator's call-depth limit.
+foldRange : Int -> Int -> (s -> Int -> s) -> s -> s
+foldRange lo0 hi0 f s0 = go lo0 hi0 s0
+  where
+    go lo hi s
+      | hi - lo <= leafSize = direct lo hi s
+      | otherwise =
+        let mid = lo + (hi - lo) / 2
+        go mid hi (go lo mid s)
+    direct i hi s = if i >= hi then s else direct (i + 1) hi (f s i)
+
+-- One step of a forward Fisher-Yates shuffle: position `i` takes the element
+-- of a position drawn from `i` to the end.
+shuffleStep : Array a -> Generator -> Int -> Generator
+shuffleStep arr g i =
+  let (j, rest) = intBetween i (arrayLength arr - 1) g
+  swapInPlace i j arr
+  rest
+
+-- Conses element `m - 1 - i` of the array, so that folding `i` upwards from 0
+-- gives the first `m` elements in order.
+consFromEnd : Array a -> Int -> List a -> Int -> List a
+consFromEnd arr m acc i = arr[m - 1 - i] :: acc
+
+-- The first `k` elements of a forward Fisher-Yates shuffle of the list.
+shufflePrefix : Int -> List a -> Generator -> (List a, Generator)
+shufflePrefix k xs g =
+  let arr = arrayFromList xs
+  let m = min k (arrayLength arr)
+  if m <= 0 then
+    ([], g)
+  else
+    let rest = foldRange 0 m (shuffleStep arr) g
+    (foldRange 0 m (consFromEnd arr m) [], rest)
+
+{- | The list in a uniformly random order.
+
+   > fst (shuffle ([] : List Int) (fromSeed 0))
+   []
+   > fst (shuffle [7] (fromSeed 0))
+   [7] -}
+export
+shuffle : List a -> Generator -> (List a, Generator)
+shuffle xs g = shufflePrefix intMaxBound xs g
+
+{- | `k` distinct positions of the list, in a uniformly random order: the
+   first `k` elements that `shuffle` would give from the same generator.
+   `k <= 0` gives `[]` and `k` of at least the length gives the whole list
+   shuffled.
+
+   > fst (sample 0 [1, 2, 3] (fromSeed 0))
+   []
+   > fst (sample 3 [7] (fromSeed 0))
+   [7] -}
+export
+sample : Int -> List a -> Generator -> (List a, Generator)
+sample k xs g = shufflePrefix k xs g
+
+-- Writes the next byte of the stream at index `i`.
+byteStep : Array Int -> Generator -> Int -> Generator
+byteStep out g i =
+  let (v, rest) = masked 255 g
+  arraySetUnsafe i v out
+  rest
+
+{- | `n` bytes drawn uniformly. `n <= 0` gives empty `Bytes` and the
+   generator it was given.
+
+   > fst (bytes 4 (fromSeed 7))
+   Bytes "d71c02cb" -}
+export
+bytes : Int -> Generator -> (Bytes, Generator)
+bytes n g
+  | n <= 0 = (fromArrayAssumeByteDomain [||], g)
+  | otherwise =
+    let out = arrayMake n 0
+    let rest = foldRange 0 n (byteStep out) g
+    (fromArrayAssumeByteDomain out, rest)

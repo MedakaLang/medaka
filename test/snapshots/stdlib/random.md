@@ -1,5 +1,5 @@
 # META
-source_lines=240
+source_lines=243
 stages=DESUGAR,MARK
 # SOURCE
 {- | Random values: integers and floats in a range, choices, shuffles and
@@ -24,8 +24,11 @@ import bytes.{Bytes, fromArrayAssumeByteDomain}
 import array.{swapInPlace}
 import float.{isFinite}
 
--- The smallest `2^k - 1` that is at least `d`.
+-- The smallest `2^k - 1` that is at least `d`. `random.generator` cuts its
+-- draws by the same mask, which is what makes the two streams one. This copy
+-- is private, and sharing it would be an export outside the approved surface.
 maskCovering : Int -> Int
+-- lint-disable-next-line rule-duplicate-body
 maskCovering d = go 0
   where
     go t = if t >= d then t else go (t * 2 + 1)

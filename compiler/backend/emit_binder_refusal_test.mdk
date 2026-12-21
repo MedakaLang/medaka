@@ -14,10 +14,11 @@ import support.ordmap.{omEmpty}
 -- Each emitter refuses a program with a binder its binder table has no row for,
 -- before it emits anything, through `core_validate.validateForEmission`.
 -- The refusal is a panic, which
--- no test observes in its own process, so each case runs this file's probe test
--- in a child `medaka test` with `MEDAKA_BINDER_REFUSAL_PROBE` naming the backend,
--- and grades the child's exit and output.  In an ordinary run the probe passes
--- without emitting.
+-- no test observes in its own process, so each case runs this compiled test
+-- program again with `MEDAKA_BINDER_REFUSAL_PROBE` naming the backend, and grades
+-- the child's exit and output.  In an ordinary run the probe test passes without
+-- emitting.  The child is this file's own program, so the file must be the only
+-- one of its `medaka test` run.
 
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import backend.emit_target.{Backend(..)}
@@ -148,7 +149,8 @@ test "both emitters emit the program once x has its row" = expectAll [
 ]
 
 -- The probe: under `MEDAKA_BINDER_REFUSAL_PROBE`, the backend it names emits the
--- program without `x`'s row.  Passing means the emitter did not refuse.
+-- program without `x`'s row.  Passing means the emitter did not refuse.  Every
+-- test below it passes at once in a child, so a child starts no child of its own.
 test "probe: emit with an unstamped binder" = match getEnv probeVar
   Some "manifest-llvm" =>
     expectNotEqual
@@ -170,41 +172,34 @@ test "probe: emit with an unstamped binder" = match getEnv probeVar
   Some "wasm" => expectNotEqual "" (wasmText (program False))
   _ => pass
 
--- [backend]'s probe run, which must fail with the refusal.
-refusedBy : String -> <Exec "env", IO> Expectation
-refusedBy backend =
-  expectSpawnFails
-    "env"
-    [
-      "\{probeVar}=\{backend}",
-      medakaBin (),
-      "test",
-      "--filter",
-      "probe:",
-      underRoot "compiler/backend/emit_binder_refusal_test.mdk",
-    ]
-    refusal
+-- True in the ordinary run, False in a child started by `childRefuses`.
+isParent : Unit -> <Env> Bool
+isParent () = isNone (getEnv probeVar)
 
-test "the llvm emitter refuses a binder with no stamped type" = refusedBy "llvm"
+-- The child that emits for [selector] must fail, saying [needle].
+childRefuses : String -> String -> <Exec "env", IO> Expectation
+childRefuses selector needle =
+  expectSpawnFails "env" ["\{probeVar}=\{selector}", executablePath ()] needle
 
-test "the wasm emitter refuses a binder with no stamped type" = refusedBy "wasm"
+test "the llvm emitter refuses a binder with no stamped type" =
+  if isParent () then childRefuses "llvm" refusal else pass
+
+test "the wasm emitter refuses a binder with no stamped type" =
+  if isParent () then childRefuses "wasm" refusal else pass
 
 test "both renderers refuse paired manifest omission against an external checked requirement" =
-  expectAll
-    (map
-      (backend =>
-        expectSpawnFails
-          "env"
-          [
-            "\{probeVar}=manifest-\{backend}",
-            medakaBin (),
-            "test",
-            "--filter",
-            "probe:",
-            underRoot "compiler/backend/emit_binder_refusal_test.mdk",
-          ]
-          "manifest: missing checked entry manifest")
-      ["llvm", "wasm"])
+  if isParent () then
+    expectEach
+      (map
+        (backend => (
+          backend,
+          childRefuses
+            "manifest-\{backend}"
+            "manifest: missing checked entry manifest",
+        ))
+        ["llvm", "wasm"])
+  else
+    pass
 
 playgroundMutationHelpers : String
 playgroundMutationHelpers =
@@ -329,52 +324,55 @@ playgroundControl binary entry dir mode =
       expectFalse (contains "__MEDAKA_DIAGNOSTICS__" out),
     ]
 
-test "real playground compile and analyze reject checked corruption before either success marker" = withScratchDir
-  (dir =>
-    let original = underRoot "compiler/entries/playground_main.mdk"
-    let probe = dir ++ "/playground_manifest_probe.mdk"
-    let binary = dir ++ "/playground_manifest_probe"
-    let entry = dir ++ "/entry.mdk"
-    match readFile original
-      Err e => fail e
-      Ok source =>
-        if not
-          (contains playgroundLowering source
-            && contains "      lowered\n  if emit then" source) then
-          fail "playground mutation insertion points moved"
-        else match (
-          writeFile probe (playgroundMutationSource source),
-          writeFile entry """
+test "real playground compile and analyze reject checked corruption before either success marker" =
+  if isParent () then withScratchDir playgroundCorruption else pass
+
+playgroundCorruption : String -> <IO, Exec, FileRead, FileWrite> Expectation
+playgroundCorruption dir =
+  let original = underRoot "compiler/entries/playground_main.mdk"
+  let probe = dir ++ "/playground_manifest_probe.mdk"
+  let binary = dir ++ "/playground_manifest_probe"
+  let entry = dir ++ "/entry.mdk"
+  match readFile original
+    Err e => fail e
+    Ok source =>
+      if not
+        (contains playgroundLowering source
+          && contains "      lowered\n  if emit then" source) then
+        fail "playground mutation insertion points moved"
+      else match (
+        writeFile probe (playgroundMutationSource source),
+        writeFile entry """
 main : Float
 main = 6.0
 """,
-        )
-          (Err e, _) => fail e
-          (_, Err e) => fail e
-          _ => match (runBuildNativeRoots
-            BuildPaths {
-              bpRoot = medakaRoot (),
-              bpMedaka = medakaBin (),
-              bpCc = envOr "CC" "clang",
-              bpInput = probe,
-              bpOut = binary,
-            }
-            dir
-            { probeBuildOptions | boExtraRoots = [underRoot "compiler"] })
-            Err report =>
-              fail ("playground probe build failed: " ++ ppBuildReport report)
-            Ok _ =>
-              expectEach
-                (flatMap
-                  (mode =>
-                    (
-                        mode ++ "/valid",
-                        playgroundControl binary entry dir mode,
-                      )
-                      :: map
-                        (row => (
-                          "\{mode}/\{fst row}",
-                          playgroundRefusal binary entry dir mode row,
-                        ))
-                        playgroundMutationRows)
-                  ["compile", "analyze"]))
+      )
+        (Err e, _) => fail e
+        (_, Err e) => fail e
+        _ => match (runBuildNativeRoots
+          BuildPaths {
+            bpRoot = medakaRoot (),
+            bpMedaka = medakaBin (),
+            bpCc = envOr "CC" "clang",
+            bpInput = probe,
+            bpOut = binary,
+          }
+          dir
+          { probeBuildOptions | boExtraRoots = [underRoot "compiler"] })
+          Err report =>
+            fail ("playground probe build failed: " ++ ppBuildReport report)
+          Ok _ =>
+            expectEach
+              (flatMap
+                (mode =>
+                  (
+                      mode ++ "/valid",
+                      playgroundControl binary entry dir mode,
+                    )
+                    :: map
+                      (row => (
+                        "\{mode}/\{fst row}",
+                        playgroundRefusal binary entry dir mode row,
+                      ))
+                      playgroundMutationRows)
+                ["compile", "analyze"])
