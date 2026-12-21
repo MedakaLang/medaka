@@ -22,7 +22,9 @@ other: each takes a permit with `withPermit` only around its own work.
 finished, and performs the program's own row `e` and nothing wider. A
 program with a `main : Async e Unit` is run through `runMain`
 automatically. The `net_async`, `process_async` and `stdio_async`
-modules do input and output on top of this one.
+modules do input and output on top of this one, and `async.deadline`,
+`async.cancel_token` and `async.channel` hold time limits, cancellation
+and channels between tasks.
 
 ## `Wait`
 
@@ -31,12 +33,12 @@ data Wait (e : Effect)  -- abstract: the constructors are not exported
 ```
 
 Something a parked task waits for: a descriptor becoming readable or
-writable, a deadline passing, or a flag being set.
+writable, a moment passing, or a flag being set.
 
-Build one with `waitRead`, `waitWrite`, `deadlineAfter` or `waitFlag`,
-and park on a list of them with `awaitAny`. The row `e` holds the
-effects the wait itself needs, which is `Clock` for a descriptor or a
-deadline and nothing for a flag.
+Build one with `waitRead`, `waitWrite`, `waitAt`, `waitFlag` or
+`waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
+holds the effects the wait itself needs, which is `Clock` for a
+descriptor or a moment and nothing for a flag.
 
 ## `Async`
 
@@ -165,38 +167,28 @@ A wait for `flag` to become `True`, for `awaitAny`.
 Another task sets the flag by writing to it. The wait performs no effect
 of its own, so it fits any row.
 
-## `deadlineAfter`
+## `waitAnyFlag`
 
 ```
-deadlineAfter : Duration -> Async <Clock | e> (Wait <Clock | e>)
-deadlineAfter d
+waitAnyFlag : List (Ref Bool) -> Wait e
+waitAnyFlag flags
 ```
 
-A wait for the moment `d` from now, for `awaitAny`.
+A wait for any one of `flags` to become `True`, for `awaitAny`.
 
-It reads the clock, so its row includes `Clock`.
+With no flags the wait is never satisfied.
 
-## `expired`
-
-```
-expired : Wait e -> Async e Bool
-expired w
-```
-
-Whether a deadline from `deadlineAfter` has passed.
-
-`False` for any other kind of wait.
-
-## `expiredNow`
+## `waitAt`
 
 ```
-expiredNow : Wait e -> <e> Bool
+waitAt : Instant -> Wait <Clock | e>
+waitAt instant
 ```
 
-Whether a deadline from `deadlineAfter` has passed, checked at once
-rather than as a step of a task.
+A wait for the clock to reach `instant`, for `awaitAny`.
 
-`False` for any other kind of wait.
+It reads the clock, so its row includes `Clock`. A moment that has
+already passed is satisfied at once.
 
 ## `await`
 
@@ -208,6 +200,27 @@ await t
 The value of a spawned task, parking until the task has finished.
 
 Awaiting a task that has already finished continues at once.
+
+## `waitTask`
+
+```
+waitTask : Task a -> Wait e
+waitTask t
+```
+
+A wait for a spawned task to finish, for `awaitAny`.
+
+Use it to wait for a task together with something else, and read the
+value afterwards with `finished`.
+
+## `finished`
+
+```
+finished : Task a -> Option a
+```
+
+The value of a spawned task that has finished, or `None` while it is
+still running. It does not park.
 
 ## `concurrent`
 

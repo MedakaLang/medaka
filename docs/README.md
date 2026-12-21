@@ -187,7 +187,11 @@ What's in the standard library, what's planned, module-by-module status.
 | [`STDLIB.md`](stdlib/STDLIB.md) | Medaka Standard Library — Design Notes & Roadmap | — |
 | [`args.md`](stdlib/args.md) | args | — |
 | [`array.md`](stdlib/array.md) | array | — |
+| [`async.cancel_token.md`](stdlib/async.cancel_token.md) | async.cancel_token | — |
+| [`async.channel.md`](stdlib/async.channel.md) | async.channel | — |
+| [`async.deadline.md`](stdlib/async.deadline.md) | async.deadline | — |
 | [`async.md`](stdlib/async.md) | async | — |
+| [`async.task.md`](stdlib/async.task.md) | async.task | — |
 | [`base32.md`](stdlib/base32.md) | base32 | — |
 | [`base64.md`](stdlib/base64.md) | base64 | — |
 | [`byte_builder.md`](stdlib/byte_builder.md) | byte_builder | — |
@@ -226,7 +230,9 @@ What's in the standard library, what's planned, module-by-module status.
 | [`json.decoder.md`](stdlib/json.decoder.md) | json.decoder | — |
 | [`json.encoder.md`](stdlib/json.encoder.md) | json.encoder | — |
 | [`json.md`](stdlib/json.md) | json | — |
+| [`keyed_heap.md`](stdlib/keyed_heap.md) | keyed_heap | — |
 | [`list.md`](stdlib/list.md) | list | — |
+| [`log.md`](stdlib/log.md) | log | — |
 | [`map.md`](stdlib/map.md) | map | — |
 | [`math.md`](stdlib/math.md) | math | — |
 | [`mut_bytes.md`](stdlib/mut_bytes.md) | mut_bytes | — |

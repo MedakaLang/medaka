@@ -594,10 +594,10 @@ def main():
     original_adapter = adapter.read_text()
     mutants = {
         'offset_replay': replace_once(original_adapter,
-                                      'Ok (Committed n) => deferThen yield (_ => go (offset + n))',
-                                      'Ok (Committed n) => deferThen yield (_ => go n)'),
+                                      'writeFrom lease bytes deadline token (offset + n))',
+                                      'writeFrom lease bytes deadline token n)'),
         'stop_disabled': replace_once(original_adapter, 'True => Some True',
-                                      'True => if expiredNow (deadlineWait deadline) then Some False else None'),
+                                      'True => if Deadline.expiredNow deadline then Some False else None'),
         'missing_yield': original_adapter[:original_adapter.index('writeUntil lease bytes deadline token =')] +
             """writeUntil lease bytes deadline token = liftIO (_ => spin 0)
   where

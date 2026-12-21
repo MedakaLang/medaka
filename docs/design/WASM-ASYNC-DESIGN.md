@@ -260,7 +260,7 @@ grant gets.
 | Label | `wasmgc/node` | `wasmgc/browser-worker` | What an async program sees |
 |---|---|---|---|
 | `Stdout`, `Stderr` | granted (today) | granted (today) | `liftIO (u => putStrLn …)` works, measured |
-| `Clock` | **this design** | **this design** | `sleep`, `deadlineAfter`, `expired`, `time.now`, `time.monotonic`, `elapsedSince`; `recvWithin`-style deadlines on anything that gains an async surface later |
+| `Clock` | **this design** | **this design** | `sleep`, `Deadline.after`, `Deadline.expired`, `time.now`, `time.monotonic`, `elapsedSince`; `recvWithin`-style deadlines on anything that gains an async surface later |
 | `Net` | not granted (raw sockets, `NotProvided` on every `env` profile) | not granted | see below |
 | `Stdin` | granted (T2 ratchet row; unbuilt) | **not granted** (ruled) | see below |
 | `Rand`, `FileRead`/`FileWrite`, `Env` | per §8.1; T2 ratchet | per §8.1 | unrelated to async; the ratchet #3666 owns them |

@@ -1,0 +1,91 @@
+-- Tests for `stdlib/async/cancel_token.mdk`.
+
+import async.{Async, awaitAny, liftIO, run, spawn, yield}
+import async.cancel_token.{CancelToken}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+
+test "a new token is not cancelled" =
+  let prog : Async <> Bool =
+    deferThen (CancelToken.new ()) (token => CancelToken.isCancelled token)
+  expectFalse (run prog)
+
+test "cancel cancels the token, and it stays cancelled" =
+  let prog : Async <> (Bool, Bool, Bool) = defer
+    token <- CancelToken.new ()
+    _ <- CancelToken.cancel token
+    a <- CancelToken.isCancelled token
+    _ <- CancelToken.cancel token
+    b <- CancelToken.isCancelled token
+    deferPure (a, b, CancelToken.isCancelledNow token)
+  expectEqual (True, True, True) (run prog)
+
+test "cancelling a child leaves its parent and its sibling as they were" =
+  let prog : Async <> (Bool, Bool, Bool) = defer
+    parent <- CancelToken.new ()
+    kid <- CancelToken.child parent
+    sibling <- CancelToken.child parent
+    _ <- CancelToken.cancel kid
+    a <- CancelToken.isCancelled kid
+    b <- CancelToken.isCancelled parent
+    c <- CancelToken.isCancelled sibling
+    deferPure (a, b, c)
+  expectEqual (True, False, False) (run prog)
+
+test "cancelling a parent cancels its child and grandchild" =
+  let prog : Async <> (Bool, Bool, Bool) = defer
+    parent <- CancelToken.new ()
+    kid <- CancelToken.child parent
+    grandchild <- CancelToken.child kid
+    before <- CancelToken.isCancelled grandchild
+    _ <- CancelToken.cancel parent
+    a <- CancelToken.isCancelled kid
+    b <- CancelToken.isCancelled grandchild
+    deferPure (before, a, b)
+  expectEqual (False, True, True) (run prog)
+
+test "never is not cancelled, and cancelling it does nothing" =
+  let prog : Async <> (Bool, Bool) = defer
+    _ <- CancelToken.cancel CancelToken.never
+    a <- CancelToken.isCancelled CancelToken.never
+    kid <- CancelToken.child CancelToken.never
+    b <- CancelToken.isCancelled kid
+    deferPure (a, b)
+  expectAll [
+    expectEqual (False, False) (run prog),
+    expectFalse (CancelToken.isCancelledNow CancelToken.never),
+  ]
+
+test "a child of a cancelled parent is cancelled from the start" =
+  let prog : Async <> Bool = defer
+    parent <- CancelToken.new ()
+    _ <- CancelToken.cancel parent
+    kid <- CancelToken.child parent
+    CancelToken.isCancelled kid
+  expectTrue (run prog)
+
+-- Parks a task on the wait of the token `pick` makes from a new parent, and
+-- notes when it wakes; after a few turns the parent is cancelled. Answers the
+-- notes seen just before the cancel and at the end.
+wakeOn : (CancelToken -> Async <> CancelToken) -> (List String, List String)
+wakeOn pick =
+  let log = Ref []
+  let before = Ref []
+  let prog : Async <> Unit = defer
+    parent <- CancelToken.new ()
+    token <- pick parent
+    _ <- spawn
+      (deferThen (awaitAny [CancelToken.wait token]) (_ => liftIO (_ =>
+        log := "woke" :: !log)))
+    _ <- yield
+    _ <- yield
+    _ <- yield
+    _ <- liftIO (_ => before := !log)
+    CancelToken.cancel parent
+  let _ = run prog
+  (!before, !log)
+
+test "the wait of a token wakes a parked task once the token is cancelled" =
+  expectEqual ([], ["woke"]) (wakeOn (token => deferPure token))
+
+test "the wait of a child wakes a parked task once its parent is cancelled" =
+  expectEqual ([], ["woke"]) (wakeOn (parent => CancelToken.child parent))

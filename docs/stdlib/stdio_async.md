@@ -5,9 +5,9 @@ the async scheduler.
 
 Use it for a program that speaks a byte protocol with whatever started
 it, such as a server driven over its standard streams. `open` takes the
-two streams, `readUntil` and `writeUntil` move bytes with a deadline and
-a cancellation token from `process_async`, and `release` gives the
-streams back.
+two streams, `readUntil` and `writeUntil` move bytes with a `Deadline`
+of the `async.deadline` module and a `CancelToken` of the
+`async.cancel_token` module, and `release` gives the streams back.
 
 While the channel is open, the protocol has standard output to itself.
 Anything else the program prints, with `println` for example, goes to
@@ -77,8 +77,8 @@ output back. `open` can then be called again.
 ## `readUntil`
 
 ```
-readUntil : Stdio -> Int -> Deadline <Clock, Stdin | e> -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)
-readUntil _ limit deadline cancelToken
+readUntil : Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)
+readUntil stdio limit deadline cancelToken
 ```
 
 Reads one chunk of at most `limit` bytes, parking until some arrive.
@@ -91,8 +91,8 @@ deadline.
 ## `writeUntil`
 
 ```
-writeUntil : Stdio -> Bytes -> Deadline <Clock, Stdout | e> -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)
-writeUntil _ bytes deadline cancelToken
+writeUntil : Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)
+writeUntil stdio bytes deadline cancelToken
 ```
 
 Writes all of `bytes`, parking whenever standard output is full.

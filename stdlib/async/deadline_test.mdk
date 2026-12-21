@@ -1,0 +1,103 @@
+-- Tests for `stdlib/async/deadline.mdk`.
+--
+-- Past and future deadlines sit a second or a minute from now, so a loaded
+-- machine cannot move one across the present while a test reads it.
+
+import async.{Async, awaitAny, liftIO, run, spawn, waitFlag, yield}
+import async.deadline.{Deadline}
+import time.duration.{millis, seconds}
+import time.instant.{Instant}
+import test.{expectAll, expectEqual, expectFalse, expectGreaterThan, expectTrue}
+
+-- A deadline `ms` milliseconds from now, negative for one already passed.
+fromNow : Int -> <Clock> Deadline
+fromNow ms = Deadline.at (Instant.shift (millis ms) (Instant.now ()))
+
+test "never comes after every moment" =
+  let now = Instant.now ()
+  expectAll [
+    expectTrue (Deadline.at now < Deadline.never),
+    expectTrue
+      (Deadline.at (Instant.shift (seconds 1000000) now) < Deadline.never),
+    expectTrue
+      (Deadline.never > Deadline.at (Instant.shift (seconds (-1000)) now)),
+    expectEqual Deadline.never Deadline.never,
+  ]
+
+test "min of two deadlines is the one that passes first" =
+  let now = Instant.now ()
+  let early = Deadline.at now
+  let late = Deadline.at (Instant.shift (seconds 5) now)
+  expectAll [
+    expectEqual early (min early late),
+    expectEqual early (min late early),
+    expectEqual late (min late Deadline.never),
+    expectEqual Deadline.never (min Deadline.never Deadline.never),
+  ]
+
+test "a deadline in the past has expired and one in the future has not" =
+  let past = fromNow (-1000)
+  let future = fromNow 60000
+  expectAll [
+    expectTrue (Deadline.expiredNow past),
+    expectFalse (Deadline.expiredNow future),
+    expectFalse (Deadline.expiredNow Deadline.never),
+  ]
+
+test "expired reads the same answers as a step of a task" =
+  let prog : Async <Clock> (Bool, Bool, Bool) = defer
+    a <- Deadline.expired (fromNow (-1000))
+    b <- Deadline.expired (fromNow 60000)
+    c <- Deadline.expired Deadline.never
+    deferPure (a, b, c)
+  expectEqual (True, False, False) (run prog)
+
+test "remaining is zero once a deadline has passed" =
+  expectEqual (Some (millis 0)) (Deadline.remaining (fromNow (-1000)))
+
+test "remaining is None for never" =
+  expectEqual None (Deadline.remaining Deadline.never)
+
+test "remaining is positive and no more than the time set for a future deadline" =
+  match Deadline.remaining (fromNow 60000)
+    Some left => expectAll [
+      expectGreaterThan (millis 0) left,
+      expectTrue (left <= millis 60000),
+    ]
+    None => expectTrue False
+
+test "a deadline after a zero or negative duration has already expired" =
+  let prog : Async <Clock> (Bool, Bool) = defer
+    zero <- Deadline.after (millis 0)
+    negative <- Deadline.after (millis (-50))
+    a <- Deadline.expired zero
+    b <- Deadline.expired negative
+    deferPure (a, b)
+  expectEqual (True, True) (run prog)
+
+test "after counts from when its step runs" =
+  let prog : Async <Clock> (Bool, Bool) = defer
+    deadline <- Deadline.after (seconds 60)
+    a <- Deadline.expired deadline
+    soon <- Deadline.after (millis 2)
+    _ <- awaitAny [Deadline.wait soon]
+    b <- Deadline.expired soon
+    deferPure (a, b)
+  expectEqual (False, True) (run prog)
+
+test "the wait of a short deadline wakes a parked task" =
+  let prog : Async <Clock> Bool = defer
+    deadline <- Deadline.after (millis 5)
+    _ <- awaitAny [Deadline.wait deadline]
+    Deadline.expired deadline
+  expectTrue (run prog)
+
+test "the wait of never does not wake a task, and another wait beside it still does" =
+  let woke = Ref False
+  let prog : Async <Clock> Bool = defer
+    flag <- liftIO (_ => Ref False)
+    _ <- spawn (deferThen yield (_ => liftIO (_ => flag := True)))
+    _ <- awaitAny [Deadline.wait Deadline.never, waitFlag flag]
+    _ <- liftIO (_ => woke := True)
+    liftIO (_ => !flag)
+  expectAll [expectTrue (run prog), expectTrue !woke]

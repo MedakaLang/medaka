@@ -5,7 +5,10 @@
    `connect`, `accept`, `recv`, `send`, and `sendAll` do what their `net`
    namesakes do, as `Async` tasks that park until the socket is ready.
    `connectWithin`, `recvWithin` and `sendAllWithin` give up after a
-   `Duration` with an error of kind `io_error.TimedOut`. `serve` accepts
+   `Duration` with an error of kind `io_error.TimedOut`. `connectUntil`,
+   `recvUntil` and `sendAllUntil` take a `Deadline` and a `CancelToken`
+   instead, so several operations can share one time limit and be stopped
+   together. `serve` accepts
    connections in a loop, runs each one's handler as a task of its own, and
    closes the connection when the handler finishes.
 
@@ -26,9 +29,9 @@
 -- with `awaitAny` until the descriptor is ready, then retries.  Readiness is
 -- level-triggered, so a retry after any wake is correct.  The socket is
 -- switched to non-blocking mode by `accept` and by `connect`; a `Connection`
--- from the blocking `net.connect` is switched on first use.  Deadlines are a
--- wait set of the descriptor plus a `deadlineAfter`; the task itself decides
--- to give up, so no task is ever dropped
+-- from the blocking `net.connect` is switched on first use.  A limited
+-- operation parks on the descriptor together with its deadline and its
+-- cancel token; the task itself decides to give up, so no task is ever dropped
 -- (docs/design/ASYNC-RUNTIME-DESIGN.md §0a).
 --
 -- A handle is the runtime's socket at the authority its opening extern was
@@ -44,9 +47,9 @@ import async.{
   awaitAny,
   waitRead,
   waitWrite,
-  deadlineAfter,
-  expired,
 }
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import bytes as B
 import bytes.{Bytes, adoptByteBlockUnsafe}
 import io_error.{IoError, Kind(..), fromHostText, new}
@@ -54,9 +57,42 @@ import net.{Connection, Listener, joinHostPort}
 import net as N
 import time.duration.{Duration}
 
--- What every `*Within` gives up with.
+-- What an operation gives up with once its deadline has passed.
 timedOutError : IoError
 timedOutError = new TimedOut "timed out"
+
+-- What an operation gives up with once its token is cancelled.
+cancelledError : IoError
+cancelledError = new Interrupted "cancelled"
+
+-- What bounds a limited operation: the moment it gives up, and the token that
+-- stops it.
+data Limit = Limit Deadline CancelToken
+
+-- A limit of `d` from the moment the step runs, with nothing to cancel it.
+within : Duration -> Async <Clock | e> Limit
+within d =
+  deferMap (deadline => Limit deadline CancelToken.never) (Deadline.after d)
+
+-- The error a limited operation must stop with now, cancellation first, or
+-- `None` while it may go on.
+stopped : Limit -> Async <Clock | e> (Option IoError)
+stopped limit = liftIO (_ => stoppedNow limit)
+
+stoppedNow : Limit -> <Clock> Option IoError
+stoppedNow (Limit deadline token) =
+  if CancelToken.isCancelledNow token then
+    Some cancelledError
+  else if Deadline.expiredNow deadline then
+    Some timedOutError
+  else
+    None
+
+-- Parks until `ready` is satisfied, the deadline passes or the token is
+-- cancelled.
+parkLimited : Limit -> Wait <Clock | e> -> Async <Clock | e> Unit
+parkLimited (Limit deadline token) ready =
+  awaitAny [ready, Deadline.wait deadline, CancelToken.wait token]
 
 -- A failed dial is about the host and port it was given.
 about : String -> Result IoError a -> Result IoError a
@@ -113,41 +149,58 @@ connectWithin : Duration ->
   Int ->
   Async <Clock, Net host | e> (Result IoError (Connection host))
 connectWithin d host port =
+  deferThen (within d) (limit => connectFrom limit host port)
+
+{- | `connect` that gives up once `deadline` has passed or `token` is
+   cancelled.
+
+   A passed deadline gives an error of kind `io_error.TimedOut` and a
+   cancelled token one of kind `io_error.Interrupted`, with cancellation
+   reported first when both hold. The socket has been closed in either
+   case. -}
+export
+connectUntil : Deadline ->
+  CancelToken ->
+  (host : String) ->
+  Int ->
+  Async <Clock, Net host | e> (Result IoError (Connection host))
+connectUntil deadline token host port =
+  connectFrom (Limit deadline token) host port
+
+connectFrom : Limit ->
+  (host : String) ->
+  Int ->
+  Async <Clock, Net host | e> (Result IoError (Connection host))
+connectFrom limit host port =
   deferMap
     (about (joinHostPort host port))
-    (deferThen (deadlineAfter d) (dl => connectFrom host port dl))
+    (deferThen (startConnect host port) (started =>
+      connectLimitedStarted limit started))
 
-connectFrom : (host : String) ->
-  Int ->
-  Wait <Clock, Net host | e> ->
-  Async <Clock, Net host | e> (Result IoError (Connection host))
-connectFrom host port dl =
-  deferThen (startConnect host port) (started => connectUntilStarted started dl)
-
-connectUntilStarted : Result String (Connection h) ->
-  Wait <Clock, Net h | e> ->
+connectLimitedStarted : Limit ->
+  Result String (Connection h) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectUntilStarted (Err e) _ = deferPure (Err (fromHostText e))
-connectUntilStarted (Ok conn) dl = connectUntil conn dl
+connectLimitedStarted _ (Err e) = deferPure (Err (fromHostText e))
+connectLimitedStarted limit (Ok conn) = connectLimited limit conn
 
-connectUntil : Connection h ->
-  Wait <Clock, Net h | e> ->
+connectLimited : Limit ->
+  Connection h ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectUntil conn dl = deferThen (liftIO (u => netConnectCheck conn)) (step =>
-  connectUntilStep conn dl step)
+connectLimited limit conn = deferThen (liftIO (u =>
+  netConnectCheck conn)) (step =>
+  connectLimitedStep limit conn step)
 
-connectUntilStep : Connection h ->
-  Wait <Clock, Net h | e> ->
+connectLimitedStep : Limit ->
+  Connection h ->
   Result String (Option Unit) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectUntilStep conn dl (Ok None) = deferThen (expired dl) (late =>
-  if late then
-    abandonConnect conn timedOutError
-  else
-    deferThen (awaitAny [waitWrite (socketFd conn), dl]) (_ =>
-      connectUntil conn dl))
-connectUntilStep conn _ (Ok (Some _)) = deferPure (Ok conn)
-connectUntilStep conn _ (Err e) = abandonConnect conn (fromHostText e)
+connectLimitedStep limit conn (Ok None) = deferThen (stopped
+  limit) (reason => match reason
+  Some err => abandonConnect conn err
+  None => deferThen (parkLimited limit (waitWrite (socketFd conn))) (_ =>
+    connectLimited limit conn))
+connectLimitedStep _ conn (Ok (Some _)) = deferPure (Ok conn)
+connectLimitedStep _ conn (Err e) = abandonConnect conn (fromHostText e)
 
 -- The socket belongs to the wrapper until a `Connection` reaches the caller,
 -- so a give-up path that left it open would leak one descriptor per failed
@@ -226,38 +279,52 @@ recvWithin : Duration ->
   Connection h ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Bytes)
-recvWithin d conn n = deferThen (deadlineAfter d) (dl => recvUntil conn dl n)
+recvWithin d conn n = deferThen (within d) (limit => recvLimited limit conn n)
 
-recvUntil : Connection h ->
-  Wait <Clock, Net h | e> ->
+{- | `recv` that gives up once `deadline` has passed or `token` is
+   cancelled.
+
+   A passed deadline gives an error of kind `io_error.TimedOut` and a
+   cancelled token one of kind `io_error.Interrupted`, with cancellation
+   reported first when both hold. Bytes that have already arrived are
+   answered rather than given up. -}
+export
+recvUntil : Deadline ->
+  CancelToken ->
+  Connection h ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Bytes)
-recvUntil conn dl n =
-  deferThen (pendingRecv conn n) (step => recvUntilStep conn dl n step)
+recvUntil deadline token conn n = recvLimited (Limit deadline token) conn n
 
-recvUntilStep : Connection h ->
-  Wait <Clock, Net h | e> ->
+recvLimited : Limit ->
+  Connection h ->
+  Int ->
+  Async <Clock, Net h | e> (Result IoError Bytes)
+recvLimited limit conn n =
+  deferThen (pendingRecv conn n) (step => recvLimitedStep limit conn n step)
+
+recvLimitedStep : Limit ->
+  Connection h ->
   Int ->
   Result String (Option Bytes) ->
   Async <Clock, Net h | e> (Result IoError Bytes)
-recvUntilStep conn dl n (Ok None) =
-  deferThen (expired dl) (late => recvWake conn dl n late)
-recvUntilStep _ _ _ (Ok (Some bs)) = deferPure (Ok bs)
-recvUntilStep _ _ _ (Err e) = deferPure (Err (fromHostText e))
+recvLimitedStep limit conn n (Ok None) =
+  deferThen (stopped limit) (reason => recvWake limit conn n reason)
+recvLimitedStep _ _ _ (Ok (Some bs)) = deferPure (Ok bs)
+recvLimitedStep _ _ _ (Err e) = deferPure (Err (fromHostText e))
 
--- What the deadline-bearing loop does once `expired` has answered: give up,
--- or park on the descriptor and ask again after any wake.
-recvWake : Connection h ->
-  Wait <Clock, Net h | e> ->
+-- What the limited loop does once `stopped` has answered: give up, or park
+-- on the descriptor and ask again after any wake.
+recvWake : Limit ->
+  Connection h ->
   Int ->
-  Bool ->
+  Option IoError ->
   Async <Clock, Net h | e> (Result IoError Bytes)
-recvWake _ _ _ True = deferPure (Err timedOutError)
-recvWake conn dl n False = deferThen (awaitAny [
-  waitRead (socketFd conn),
-  dl,
-]) (_ =>
-  recvUntil conn dl n)
+recvWake _ _ _ (Some err) = deferPure (Err err)
+recvWake limit conn n None = deferThen (parkLimited
+  limit
+  (waitRead (socketFd conn))) (_ =>
+  recvLimited limit conn n)
 
 -- | Sends as much of `bytes` as the socket takes at once, parking until it
 -- takes some. The result is the number of bytes sent, which may be fewer
@@ -344,53 +411,71 @@ sendAllWithin : Duration ->
   Bytes ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendAllWithin d conn bytes =
-  let bb = B.lendByteBlockUnsafe bytes
-  let end = B.length bytes
-  deferThen (deadlineAfter d) (dl => sendUntil conn dl bb 0 end)
+  deferThen (within d) (limit => sendAllLimited limit conn bytes)
 
--- The deadline is checked before every attempt, so no round of work runs
--- past it unobserved.
-sendUntil : Connection h ->
-  Wait <Clock, Net h | e> ->
+{- | `sendAll` that gives up once `deadline` has passed or `token` is
+   cancelled.
+
+   A passed deadline gives an error of kind `io_error.TimedOut` and a
+   cancelled token one of kind `io_error.Interrupted`, with cancellation
+   reported first when both hold. Part of `bytes` may have been sent by
+   then. -}
+export
+sendAllUntil : Deadline ->
+  CancelToken ->
+  Connection h ->
+  Bytes ->
+  Async <Clock, Net h | e> (Result IoError Unit)
+sendAllUntil deadline token conn bytes =
+  sendAllLimited (Limit deadline token) conn bytes
+
+sendAllLimited : Limit ->
+  Connection h ->
+  Bytes ->
+  Async <Clock, Net h | e> (Result IoError Unit)
+sendAllLimited limit conn bytes =
+  sendLimited limit conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
+
+-- The limit is checked before every attempt, so no round of work runs past
+-- it unobserved.
+sendLimited : Limit ->
+  Connection h ->
   ByteBlock ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Unit)
-sendUntil conn dl bb off end =
+sendLimited limit conn bb off end =
   if off >= end then
     deferPure (Ok ())
   else
-    deferThen (expired dl) (late =>
-      if late then
-        deferPure (Err timedOutError)
-      else
-        sendUntilTry conn dl bb off end)
+    deferThen (stopped limit) (reason => match reason
+      Some err => deferPure (Err err)
+      None => sendLimitedTry limit conn bb off end)
 
-sendUntilTry : Connection h ->
-  Wait <Clock, Net h | e> ->
+sendLimitedTry : Limit ->
+  Connection h ->
   ByteBlock ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Unit)
-sendUntilTry conn dl bb off end = deferThen (liftIO (u =>
+sendLimitedTry limit conn bb off end = deferThen (liftIO (u =>
   trySend conn bb off end)) (step =>
-  sendUntilStep conn dl bb off end step)
+  sendLimitedStep limit conn bb off end step)
 
-sendUntilStep : Connection h ->
-  Wait <Clock, Net h | e> ->
+sendLimitedStep : Limit ->
+  Connection h ->
   ByteBlock ->
   Int ->
   Int ->
   Result String (Option Int) ->
   Async <Clock, Net h | e> (Result IoError Unit)
-sendUntilStep conn dl bb off end (Ok None) = deferThen (awaitAny [
-  waitWrite (socketFd conn),
-  dl,
-]) (_ =>
-  sendUntil conn dl bb off end)
-sendUntilStep conn dl bb off end (Ok (Some n)) =
-  sendUntil conn dl bb (off + n) end
-sendUntilStep _ _ _ _ _ (Err e) = deferPure (Err (fromHostText e))
+sendLimitedStep limit conn bb off end (Ok None) = deferThen (parkLimited
+  limit
+  (waitWrite (socketFd conn))) (_ =>
+  sendLimited limit conn bb off end)
+sendLimitedStep limit conn bb off end (Ok (Some n)) =
+  sendLimited limit conn bb (off + n) end
+sendLimitedStep _ _ _ _ _ (Err e) = deferPure (Err (fromHostText e))
 
 -- | Sends a string as UTF-8, parking as needed.
 export

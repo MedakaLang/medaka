@@ -12,13 +12,16 @@ env = dict(os.environ, MEDAKA_STRICT="1", MEDAKA_TEST_JOBS="1",
            MEDAKA_CODEGEN_JOBS="1", GC_MARKERS="1")
 
 
-def run(args, expected, success):
-    result = subprocess.run([str(x) for x in args], env=env, text=True,
+def run(args, expected, success, variables=None):
+    result = subprocess.run([str(x) for x in args], env=variables or env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            timeout=45)
+                            timeout=180)
     matched = expected in result.stdout if success else any(
         "FAIL " in line and expected in line for line in result.stdout.splitlines())
-    if (result.returncode == 0) != success or not matched:
+    # A mutant that does not build fails every test, which would read as the
+    # one failure a control expects.
+    built = "could not build" not in result.stdout
+    if (result.returncode == 0) != success or not matched or not built:
         raise RuntimeError(f"{args}: exit {result.returncode}\n{result.stdout}")
 
 
@@ -29,22 +32,33 @@ def replace(path, old, new):
     path.write_text(source.replace(old, new))
 
 
-async_source = root / "stdlib/async.mdk"
-process_source = root / "stdlib/process_async.mdk"
-tests = scratch / "process_async_test.mdk"
-shutil.copy(root / "stdlib/process_async_test.mdk", tests)
-shutil.copy(async_source, scratch / "async.mdk")
-shutil.copy(process_source, scratch / "process_async.mdk")
-replace(scratch / "async.mdk", "stepTask (Suspend k) = k ()",
+# The mutants live in a second install root, not in copies beside the test: a
+# copy of `async` beside the test is a different module from the `async` that
+# `async.deadline` and `async.cancel_token` import. The root's sources differ
+# from the compiler's fingerprint by design, so freshness is asserted once on
+# the real tree, and the mutant runs read no interface files.
+run([compiler, "check", root / "stdlib/process_async_test.mdk"], "yieldSteps", True)
+mutants = scratch / "root"
+mutants.mkdir()
+shutil.copytree(root / "stdlib", mutants / "stdlib")
+for name in ("compiler", "runtime"):
+    (mutants / name).symlink_to(root / name)
+mutant_env = dict(env, MEDAKA_ROOT=str(mutants), MEDAKA_NO_INTERFACE="1")
+del mutant_env["MEDAKA_STRICT"]
+async_source = mutants / "stdlib/async.mdk"
+process_source = mutants / "stdlib/process_async.mdk"
+tests = mutants / "stdlib/process_async_test.mdk"
+original_async = async_source.read_text()
+replace(async_source, "stepTask (Suspend k) = k ()",
         "stepTask (Suspend k) = stepTask (k ())")
-run([compiler, "check", tests], "yieldSteps", True)
-run([compiler, "test", tests], "continuous writable progress yields to cancellation", False)
-shutil.copy(async_source, scratch / "async.mdk")
-replace(scratch / "process_async.mdk",
-        "Ok (Some n) => go (offset + n)",
-        "Ok (Some n) => go offset")
-run([compiler, "check", tests], "yieldSteps", True)
-run([compiler, "test", tests], "backpressured write returns its committed prefix", False)
+run([compiler, "check", tests], "yieldSteps", True, mutant_env)
+run([compiler, "test", tests], "continuous writable progress yields to cancellation", False, mutant_env)
+async_source.write_text(original_async)
+replace(process_source,
+        "Ok (Some n) => writeFrom (offset + n) p bytes deadline token",
+        "Ok (Some n) => writeFrom offset p bytes deadline token")
+run([compiler, "check", tests], "yieldSteps", True, mutant_env)
+run([compiler, "test", tests], "backpressured write returns its committed prefix", False, mutant_env)
 
 native = scratch / "medaka_process.c"
 shutil.copy(root / "runtime/medaka_process.c", native)

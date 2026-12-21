@@ -1,5 +1,5 @@
 # META
-source_lines=446
+source_lines=444
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -9,17 +9,15 @@ import async.{
   await,
   concurrent,
   concurrentAtMost,
-  deadlineAfter,
-  expiredNow,
   liftIO,
   newSemaphore,
   run,
   sleep,
   spawnTask,
-  waitFlag,
   withPermit,
   yield,
 }
+import async.deadline.{Deadline}
 import list.{findIndex, reverse, sort, take}
 import map as M
 import time.duration.{millis}
@@ -27,13 +25,13 @@ import test.{
   expectAll, expectAtMost, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
 
-test "expiredNow checks the carried timer without yielding" =
-  let wait = run (deadlineAfter (millis 5))
+test "expiredNow reads the clock without yielding" =
+  let deadline = run (Deadline.after (millis 5))
   let _ = run (sleep (millis 20))
-  expectTrue (expiredNow wait)
+  expectTrue (Deadline.expiredNow deadline)
 
-test "expiredNow does not expire a flag wait" =
-  expectFalse (expiredNow (waitFlag (Ref True)))
+test "expiredNow does not expire the deadline that never passes" =
+  expectFalse (Deadline.expiredNow Deadline.never)
 
 -- What a pooled task did and when: the order of these events across all the
 -- tasks of a run is what the limit tests read.
@@ -450,13 +448,15 @@ prop "withPermit of finished tasks answers the values of the list for any permit
   run prog == xs
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "waitFlag" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
+(DUse false (UseAlias ("async" "deadline") "Deadline"))
 (DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
-(DTest false "expiredNow checks the carried timer without yielding" (EBlock (DoLet false false (PVar "wait") (EApp (EVar "run") (EApp (EVar "deadlineAfter") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "expiredNow") (EVar "wait"))))))
-(DTest false "expiredNow does not expire a flag wait" (EApp (EVar "expectFalse") (EApp (EVar "expiredNow") (EApp (EVar "waitFlag") (EApp (EVar "Ref") (EVar "True"))))))
+(DTest false "expiredNow reads the clock without yielding" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "run") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "Deadline.expiredNow") (EVar "deadline"))))))
+(DTest false "expiredNow does not expire the deadline that never passes" (EApp (EVar "expectFalse") (EApp (EVar "Deadline.expiredNow") (EVar "Deadline.never"))))
 (DData Private "Phase" () ((variant "Begin" (ConPos)) (variant "End" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Phase")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Begin") (PCon "Begin")) () (EVar "True")) (arm (PTuple (PCon "End") (PCon "End")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Phase")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Begin") () (ELit (LString "Begin"))) (arm (PCon "End") () (ELit (LString "End")))))))
@@ -570,13 +570,15 @@ prop "withPermit of finished tasks answers the values of the list for any permit
 (DProp false "withPermit of finished tasks answers the values of the list for any permit count from -2 to 10" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "k" (TyCon "Int"))) (EBlock (DoLet false false (PVar "n") (EBinOp "-" (EBinOp "%" (EApp (EVar "abs") (EVar "k")) (ELit (LInt 13))) (ELit (LInt 2)))) (DoLet false false (PVar "prog") (EApp (EApp (EVar "deferThen") (EApp (EVar "newSemaphore") (EVar "n"))) (ELam ((PVar "sem")) (EApp (EVar "concurrent") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (EVar "x"))))) (EVar "xs")))))) (DoExpr (EBinOp "==" (EApp (EVar "run") (EVar "prog")) (EVar "xs")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "deadlineAfter" false) (mem "expiredNow" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "waitFlag" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Semaphore" false) (mem "Task" false) (mem "await" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "liftIO" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
+(DUse false (UseAlias ("async" "deadline") "Deadline"))
 (DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("time" "duration") ((mem "millis" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectAtMost" false) (mem "expectEqual" false) (mem "expectFalse" false) (mem "expectNotEqual" false) (mem "expectTrue" false))))
-(DTest false "expiredNow checks the carried timer without yielding" (EBlock (DoLet false false (PVar "wait") (EApp (EVar "run") (EApp (EVar "deadlineAfter") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "expiredNow") (EVar "wait"))))))
-(DTest false "expiredNow does not expire a flag wait" (EApp (EVar "expectFalse") (EApp (EVar "expiredNow") (EApp (EVar "waitFlag") (EApp (EVar "Ref") (EVar "True"))))))
+(DTest false "expiredNow reads the clock without yielding" (EBlock (DoLet false false (PVar "deadline") (EApp (EVar "run") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt 5)))))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20)))))) (DoExpr (EApp (EVar "expectTrue") (EApp (EVar "Deadline.expiredNow") (EVar "deadline"))))))
+(DTest false "expiredNow does not expire the deadline that never passes" (EApp (EVar "expectFalse") (EApp (EVar "Deadline.expiredNow") (EVar "Deadline.never"))))
 (DData Private "Phase" () ((variant "Begin" (ConPos)) (variant "End" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Phase")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Begin") (PCon "Begin")) () (EVar "True")) (arm (PTuple (PCon "End") (PCon "End")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Phase")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Begin") () (ELit (LString "Begin"))) (arm (PCon "End") () (ELit (LString "End")))))))

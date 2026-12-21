@@ -1,0 +1,390 @@
+{- | Channels between tasks: a `Channel` is a bounded first-in first-out
+   queue that one task sends values into and another receives them from.
+
+   Use a channel when tasks of one `async` program hand work or results to
+   each other: a producer and a consumer, a pool of workers taking jobs, a
+   task reporting progress. Make one with `new`, giving the most values it
+   holds. `send` parks the sending task while the channel is full and `recv`
+   parks the receiving task while it is empty, so a fast producer waits for
+   a slow consumer instead of piling values up. Any number of tasks may send
+   and receive on one channel. Tasks that wait are served in the order they
+   began to wait.
+
+   ```medaka
+   import async.{Async, run, spawn}
+   import async.channel.{Channel}
+
+   produce : Channel Int -> Int -> Async e Unit
+   produce ch k =
+     if k > 3 then Channel.close ch
+     else deferThen (Channel.send ch k) (_ => produce ch (k + 1))
+
+   consume : Channel Int -> Int -> Async e Int
+   consume ch total = deferThen (Channel.recv ch) (got => match got
+     Some k => consume ch (total + k)
+     None => deferPure total)
+
+   main = println (debug (run (deferThen (Channel.new 2) (ch =>
+     deferThen (spawn (produce ch 1)) (_ => consume ch 0)))))
+   ```
+
+   This prints 6. Closing is how a sender says it is done: after `close`
+   no more values go in, the values already queued still come out, and
+   then `recv` answers `None`. `sendUntil` and `recvUntil` also stop at a
+   `Deadline` of the `async.deadline` module or a `CancelToken` of the
+   `async.cancel_token` module. -}
+
+import async.{Async, Wait, awaitAny, liftIO, waitFlag}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import deque as D
+
+-- # Channels
+
+-- A task parked on one side of a channel.  The flag is set when the task is
+-- served, when the channel closes, or when the task gives up, so a parked
+-- task whose flag is set is no longer waiting.  The slot of a receiver starts
+-- empty and is filled by the sender that serves it; the slot of a sender
+-- holds its value until a receiver moves it into the queue.
+data Parked a = Parked (Ref Bool) (Ref (Option a))
+
+-- The tasks parked on one side, oldest first, and how many of them have
+-- given up but are still in the line.  A task that gives up only sets its
+-- flag; the line is rebuilt without those tasks once they are half of it, so
+-- giving up costs constant time on average and the line does not grow with
+-- tasks that timed out.
+data Line a = Line (Ref (D.Deque (Parked a))) (Ref Int)
+
+-- The capacity, the queued values, whether the channel is closed, the
+-- waiting senders and the waiting receivers.  While a sender waits the queue
+-- is full, and while a receiver waits the queue is empty: a receiver that
+-- takes a value moves the first waiting sender's value in behind it, and a
+-- sender hands its value straight to the first waiting receiver.
+
+{- | A bounded first-in first-out queue of values between tasks.
+
+   Build one with `new`. The type is abstract: a channel is made, shared
+   among tasks, and passed to the operations of this module. -}
+export data Channel a =
+  Channel Int (Ref (D.Deque a)) (Ref Bool) (Line a) (Line a)
+
+{- | That the channel was closed, so the value was not sent. -}
+public export data ChannelClosed = ChannelClosed deriving (Eq, Debug)
+
+{- | How `sendUntil` ended: `Sent` once the value is in the channel, or the
+   reason it was not sent. -}
+public export data SendResult =
+  | Sent
+  | SendClosed
+  | SendTimedOut
+  | SendCancelled
+  deriving (Eq, Debug)
+
+{- | How `recvUntil` ended: `Received` with the oldest value, or the reason
+   there was none. -}
+public export data RecvResult a =
+  | Received a
+  | RecvClosed
+  | RecvTimedOut
+  | RecvCancelled
+  deriving (Eq, Debug)
+
+{- | A channel holding at most `n` values, made when the step runs.
+
+   An `n` below 1 is taken as 1. One `Async` value run twice makes a new
+   channel each time.
+
+   > Async.run (deferThen (new 2) (ch => deferThen (send ch "hi") (_ => recv ch)))
+   Some "hi" -}
+export
+new : Int -> Async e (Channel a)
+new n = liftIO (_ => fresh (max 1 n))
+
+fresh : Int -> Channel a
+fresh n =
+  Channel n (Ref (D.fromList [])) (Ref False) (freshLine ()) (freshLine ())
+
+freshLine : Unit -> Line a
+freshLine _ = Line (Ref (D.fromList [])) (Ref 0)
+
+-- # Sending and receiving
+
+{- | Puts `x` at the back of the channel, parking while the channel is full.
+
+   The answer is `Err ChannelClosed` when the channel is closed, whether
+   before the call or while the task was parked, and the value is then not
+   in the channel. Tasks parked on a full channel put their values in the
+   order they began to wait. -}
+export
+send : Channel a -> a -> Async e (Result ChannelClosed Unit)
+send ch x = deferMap sentOrClosed (sendWith (_ => None) [] ch x)
+
+sentOrClosed : SendResult -> Result ChannelClosed Unit
+sentOrClosed Sent = Ok ()
+sentOrClosed _ = Err ChannelClosed
+
+{- | The oldest value in the channel, parking while the channel is empty.
+
+   The answer is `None` once the channel is closed and every value sent
+   before the close has been received. Tasks parked on an empty channel
+   receive in the order they began to wait.
+
+   > Async.run (deferThen (new 4) (ch => deferThen (send ch 7) (_ => deferThen (close ch) (_ => deferThen (recv ch) (a => deferMap (b => (a, b)) (recv ch))))))
+   (Some 7, None) -}
+export
+recv : Channel a -> Async e (Option a)
+recv ch = deferMap receivedValue (recvWith (_ => None) [] ch)
+
+receivedValue : RecvResult a -> Option a
+receivedValue (Received x) = Some x
+receivedValue _ = None
+
+{- | Puts `x` at the back of the channel, parking while it is full, and
+   gives up once `deadline` passes or `token` is cancelled.
+
+   A value that can go into the channel is sent even when the deadline has
+   passed or the token is cancelled. Otherwise a closed channel is reported
+   first, then cancellation, then the deadline. A send that gives up leaves
+   nothing in the channel and does not hold up the tasks that wait after
+   it. -}
+export
+sendUntil : Channel a ->
+  a ->
+  Deadline ->
+  CancelToken ->
+  Async <Clock | e> SendResult
+sendUntil ch x deadline token =
+  sendWith
+    (_ => giveUp SendCancelled SendTimedOut deadline token)
+    [Deadline.wait deadline, CancelToken.wait token]
+    ch
+    x
+
+{- | The oldest value in the channel, parking while it is empty, or the
+   reason there was none once `deadline` passes or `token` is cancelled.
+
+   A value that is in the channel is received even when the deadline has
+   passed, the token is cancelled or the channel is closed. Otherwise a
+   closed channel is reported first, then cancellation, then the deadline.
+   A receive that gives up takes nothing, and the next value goes to the
+   task that waits after it.
+
+   > Async.run (deferThen (new 1) (ch => deferThen (send ch 5) (_ => recvUntil ch Deadline.never CancelToken.never)))
+   Received 5 -}
+export
+recvUntil : Channel a ->
+  Deadline ->
+  CancelToken ->
+  Async <Clock | e> (RecvResult a)
+recvUntil ch deadline token =
+  recvWith
+    (_ => giveUp RecvCancelled RecvTimedOut deadline token)
+    [Deadline.wait deadline, CancelToken.wait token]
+    ch
+
+{- | Closes the channel: no more values go in, and every parked task wakes.
+
+   Values already in the channel can still be received. A sender parked on
+   the full channel wakes with the channel closed, and a receiver parked on
+   the empty channel wakes with nothing to receive. Closing a closed channel
+   does nothing. -}
+export
+close : Channel a -> Async e Unit
+close ch = liftIO (_ => shut ch)
+
+shut : Channel a -> Unit
+shut (Channel _ _ closed senders receivers) =
+  closed := True
+  wakeAll senders
+  wakeAll receivers
+
+-- Why an operation that may give up must stop now, cancellation first.
+giveUp : r -> r -> Deadline -> CancelToken -> <Clock> Option r
+giveUp cancelled timedOut deadline token =
+  if CancelToken.isCancelledNow token then
+    Some cancelled
+  else if Deadline.expiredNow deadline then
+    Some timedOut
+  else
+    None
+
+-- `send` with `stop` saying when to give up and `extra` the waits that wake
+-- the task to ask it.
+sendWith : (Unit -> <e> Option SendResult) ->
+  List (Wait e) ->
+  Channel a ->
+  a ->
+  Async e SendResult
+sendWith stop extra ch x =
+  deferThen (liftIO (_ => sendNow stop extra ch x)) identity
+
+sendNow : (Unit -> <e> Option SendResult) ->
+  List (Wait e) ->
+  Channel a ->
+  a ->
+  <e> Async e SendResult
+sendNow stop extra (Channel cap queue closed senders receivers) x =
+  if !closed then
+    deferPure SendClosed
+  else if offer cap queue receivers x then
+    deferPure Sent
+  else match stop ()
+    Some given => deferPure given
+    None =>
+      let flag = Ref False
+      let slot = Ref (Some x)
+      join senders (Parked flag slot)
+      parkUntil flag extra (_ =>
+        sendSettled stop (Channel cap queue closed senders receivers) flag slot)
+
+-- What a parked sender answers once it wakes, or `None` to park again.
+sendSettled : (Unit -> <e> Option SendResult) ->
+  Channel a ->
+  Ref Bool ->
+  Ref (Option a) ->
+  <e> Option SendResult
+sendSettled stop (Channel _ _ closed senders _) flag slot = match !slot
+  None => Some Sent
+  Some _ =>
+    if !closed then
+      Some SendClosed
+    else do
+      given <- stop ()
+      let _ = leave senders flag
+      pure given
+
+-- `recv` with `stop` saying when to give up and `extra` the waits that wake
+-- the task to ask it.
+recvWith : (Unit -> <e> Option (RecvResult a)) ->
+  List (Wait e) ->
+  Channel a ->
+  Async e (RecvResult a)
+recvWith stop extra ch =
+  deferThen (liftIO (_ => recvNow stop extra ch)) identity
+
+recvNow : (Unit -> <e> Option (RecvResult a)) ->
+  List (Wait e) ->
+  Channel a ->
+  <e> Async e (RecvResult a)
+recvNow stop extra (Channel cap queue closed senders receivers) =
+  match takeOldest queue senders
+    Some x => deferPure (Received x)
+    None =>
+      if !closed then
+        deferPure RecvClosed
+      else match stop ()
+        Some given => deferPure given
+        None =>
+          let flag = Ref False
+          let slot = Ref None
+          join receivers (Parked flag slot)
+          parkUntil flag extra (_ =>
+            recvSettled
+              stop
+              (Channel cap queue closed senders receivers)
+              flag
+              slot)
+
+-- What a parked receiver answers once it wakes, or `None` to park again.
+recvSettled : (Unit -> <e> Option (RecvResult a)) ->
+  Channel a ->
+  Ref Bool ->
+  Ref (Option a) ->
+  <e> Option (RecvResult a)
+recvSettled stop (Channel _ _ closed _ receivers) flag slot = match !slot
+  Some x => Some (Received x)
+  None =>
+    if !closed then
+      Some RecvClosed
+    else do
+      given <- stop ()
+      let _ = leave receivers flag
+      pure given
+
+-- Parks on `flag` and `extra` until `settle` has an answer.  The task keeps
+-- its place in its line while it parks again.
+parkUntil : Ref Bool -> List (Wait e) -> (Unit -> <e> Option r) -> Async e r
+parkUntil flag extra settle = go ()
+  where
+    go _ = deferThen (awaitAny
+      (waitFlag flag :: extra)) (_ => deferThen (liftIO (_ =>
+      settle ())) (seen => match seen
+      Some r => deferPure r
+      None => go ()))
+
+-- Gives `x` to the first waiting receiver, or queues it when there is room.
+-- `False` when the channel is full.
+offer : Int -> Ref (D.Deque a) -> Line a -> a -> Bool
+offer cap queue receivers x = match nextWaiting receivers
+  Some (Parked flag slot) =>
+    slot := Some x
+    flag := True
+    True
+  None =>
+    if D.size !queue < cap then
+      queue := D.pushBack x !queue
+      True
+    else
+      False
+
+-- Takes the oldest queued value and moves the first waiting sender's value
+-- in behind it.
+takeOldest : Ref (D.Deque a) -> Line a -> Option a
+takeOldest queue senders = do
+  (x, rest) <- D.popFront !queue
+  let _ = queue := moveSenderIn senders rest
+  pure x
+
+-- `rest` with the value of the first waiting sender pushed on its back.
+moveSenderIn : Line a -> D.Deque a -> D.Deque a
+moveSenderIn senders rest = match nextWaiting senders
+  Some (Parked flag slot) =>
+    let held = !slot
+    slot := None
+    flag := True
+    pushSome held rest
+  None => rest
+
+pushSome : Option a -> D.Deque a -> D.Deque a
+pushSome (Some x) q = D.pushBack x q
+pushSome None q = q
+
+-- Removes and answers the oldest task in the line that is still waiting.
+nextWaiting : Line a -> Option (Parked a)
+nextWaiting (Line waiting gaveUp) = match D.popFront !waiting
+  None => None
+  Some (Parked flag slot, rest) =>
+    waiting := rest
+    if !flag then
+      gaveUp := !gaveUp - 1
+      nextWaiting (Line waiting gaveUp)
+    else
+      Some (Parked flag slot)
+
+join : Line a -> Parked a -> Unit
+join (Line waiting _) p = waiting := D.pushBack p !waiting
+
+-- Marks the task with `flag` as no longer waiting, and rebuilds the line once
+-- half of it has given up.
+leave : Line a -> Ref Bool -> Unit
+leave (Line waiting gaveUp) flag =
+  flag := True
+  gaveUp := !gaveUp + 1
+  if !gaveUp * 2 > D.size !waiting then
+    waiting := D.fromList (filter stillWaiting (toList !waiting))
+    gaveUp := 0
+
+stillWaiting : Parked a -> Bool
+stillWaiting (Parked flag _) = not !flag
+
+wakeAll : Line a -> Unit
+wakeAll (Line waiting gaveUp) =
+  wakeEach (toList !waiting)
+  waiting := D.fromList []
+  gaveUp := 0
+
+wakeEach : List (Parked a) -> Unit
+wakeEach [] = ()
+wakeEach ((Parked flag _) :: rest) =
+  flag := True
+  wakeEach rest

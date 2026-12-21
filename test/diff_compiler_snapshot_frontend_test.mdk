@@ -251,6 +251,13 @@ families = [
     floor = 1,
   },
   Family {
+    sub = "stdlib_async",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/async",
+    corpus = Dir "stdlib/async",
+    floor = 4,
+  },
+  Family {
     sub = "prelude",
     stages = "types",
     spec = "file:stdlib/core.mdk",

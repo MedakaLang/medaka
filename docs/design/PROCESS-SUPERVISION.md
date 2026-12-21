@@ -629,8 +629,8 @@ boundaries SPIKE-FIRST. The stdio half is now settled by the adopted
 trusted-supervisor model (see the stdio section below); the broker and cgroup
 half is narrowed to the #4855 acceptance below. The earlier proposed signatures
 above are design sketches, not accepted contracts or permission to add externs. In particular, `process_async`
-now exists; its landed `Deadline` and `CancelToken` remain the shared scheduler
-interfaces. The earlier `Process p` scope sketch does not establish ownership of
+now exists; its landed `Deadline` and `CancelToken` (now the `async.deadline` and
+`async.cancel_token` modules) remain the shared scheduler interfaces. The earlier `Process p` scope sketch does not establish ownership of
 a broker's child.
 
 #### Owned scope and cleanup (#4855)
@@ -647,7 +647,7 @@ API as delivered:
   `SpawnOptions` gained `group : GroupChoice`; `public export data ProcessSignal = Terminate | Kill`;
   `signal : Process p -> ProcessSignal -> <Exec p> Result ProcessError Unit`.
 - `process_async`: `public export data StopResult = Stopped ExitStatus | Killed ExitStatus | KillTimedOut`;
-  `terminateUntil : Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
+  `terminateUntil : Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
   sends Terminate, waits at most the grace Duration or the Deadline, whichever is
   earlier (`Stopped`), then sends Kill and waits to the Deadline, with one final
   nonblocking observation when the Deadline has passed (`Killed`). `KillTimedOut` leaves the `Process` owned and undisposed.
@@ -709,9 +709,10 @@ not engineered.
 
 The process-wide stdio byte channel is delivered. `stdlib/stdio_async.mdk` exports
 the abstract `Stdio` type, `StdioError`, `open`, `readUntil`, `writeUntil` and
-`release`. `ReadResult`, `WriteResult`, `Deadline` and `CancelToken` come from
-`process_async`. The module imports `async`, `bytes`, `runtime` (for
-`StdioToken`), `time` and `process_async`; it has no compiler-tools imports and
+`release`. `ReadResult` and `WriteResult` come from `process_async`, and
+`Deadline` and `CancelToken` from `async.deadline` and `async.cancel_token`. The
+module imports `async`, `async.deadline`, `async.cancel_token`, `bytes`,
+`runtime` (for `StdioToken`), `time` and `process_async`; it has no compiler-tools imports and
 no second scheduler. Its raw externs `stdioOpenRaw`, `stdioTryReadRaw`,
 `stdioTryWriteRaw`, `stdioFdRaw` and `stdioReleaseRaw` are declared in
 `stdlib/runtime.mdk` over an opaque `StdioToken`; they are not in

@@ -32,6 +32,14 @@ COMMA
 IDENT "toMillis"
 RBRACE
 NEWLINE
+IMPORT
+IDENT "time"
+DOT
+IDENT "instant"
+DOT_LBRACE
+UPPER "Instant"
+RBRACE
+NEWLINE
 DATA
 UPPER "Timer"
 LPAREN
@@ -47,7 +55,7 @@ ARROW
 LT
 IDENT "e"
 GT
-UPPER "Float"
+UPPER "Instant"
 RPAREN
 LPAREN
 UPPER "Int"
@@ -118,17 +126,20 @@ RPAREN
 NEWLINE
 PIPE
 UPPER "WaitUntil"
-UPPER "Float"
+UPPER "Instant"
 LPAREN
 UPPER "Timer"
 IDENT "e"
 RPAREN
 NEWLINE
 PIPE
-UPPER "WaitFlag"
+UPPER "WaitFlags"
+LPAREN
+UPPER "List"
 LPAREN
 UPPER "Ref"
 UPPER "Bool"
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
@@ -491,7 +502,9 @@ IDENT "u"
 FAT_ARROW
 IDENT "sleepFrom"
 LPAREN
-IDENT "monotonicSec"
+UPPER "Instant"
+DOT
+IDENT "now"
 LPAREN
 RPAREN
 RPAREN
@@ -500,7 +513,7 @@ RPAREN
 NEWLINE
 IDENT "sleepFrom"
 COLON
-UPPER "Float"
+UPPER "Instant"
 ARROW
 UPPER "Duration"
 ARROW
@@ -516,24 +529,16 @@ IDENT "sleepFrom"
 IDENT "now"
 IDENT "d"
 EQUAL
-INDENT
-LET
-IDENT "deadline"
-EQUAL
-IDENT "now"
-PLUS
-IDENT "intToFloat"
-LPAREN
-IDENT "toMillis"
-IDENT "d"
-RPAREN
-SLASH
-FLOAT 1000.0
-NEWLINE
 UPPER "Await"
 LBRACKET
-IDENT "systemDeadline"
-IDENT "deadline"
+IDENT "waitAt"
+LPAREN
+UPPER "Instant"
+DOT
+IDENT "shift"
+IDENT "d"
+IDENT "now"
+RPAREN
 RBRACKET
 LPAREN
 IDENT "u"
@@ -542,8 +547,6 @@ UPPER "Done"
 LPAREN
 RPAREN
 RPAREN
-NEWLINE
-DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -807,81 +810,57 @@ NEWLINE
 IDENT "waitFlag"
 IDENT "flag"
 EQUAL
-UPPER "WaitFlag"
+UPPER "WaitFlags"
+LBRACKET
 IDENT "flag"
+RBRACKET
 NEWLINE
 EXPORT
 NEWLINE
-IDENT "deadlineAfter"
+IDENT "waitAnyFlag"
 COLON
-UPPER "Duration"
-ARROW
-UPPER "Async"
-LT
-UPPER "Clock"
-PIPE
-IDENT "e"
-GT
+UPPER "List"
 LPAREN
+UPPER "Ref"
+UPPER "Bool"
+RPAREN
+ARROW
+UPPER "Wait"
+IDENT "e"
+NEWLINE
+IDENT "waitAnyFlag"
+IDENT "flags"
+EQUAL
+UPPER "WaitFlags"
+IDENT "flags"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "waitAt"
+COLON
+UPPER "Instant"
+ARROW
 UPPER "Wait"
 LT
 UPPER "Clock"
 PIPE
 IDENT "e"
 GT
-RPAREN
 NEWLINE
-IDENT "deadlineAfter"
-IDENT "d"
+IDENT "waitAt"
+IDENT "instant"
 EQUAL
-UPPER "Suspend"
-LPAREN
-IDENT "u"
-FAT_ARROW
 INDENT
-UPPER "Done"
-LPAREN
-IDENT "systemDeadline"
-LPAREN
-IDENT "monotonicSec"
-LPAREN
-RPAREN
-PLUS
-IDENT "intToFloat"
-LPAREN
-IDENT "toMillis"
-IDENT "d"
-RPAREN
-SLASH
-FLOAT 1000.0
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-RPAREN
-NEWLINE
-IDENT "systemDeadline"
-COLON
-UPPER "Float"
-ARROW
-UPPER "Wait"
-LT
-UPPER "Clock"
-PIPE
-IDENT "e"
-GT
-NEWLINE
-IDENT "systemDeadline"
-IDENT "t"
-EQUAL
 UPPER "WaitUntil"
-IDENT "t"
+IDENT "instant"
 LPAREN
 UPPER "Timer"
 LPAREN
 IDENT "u"
 FAT_ARROW
-IDENT "monotonicSec"
+UPPER "Instant"
+DOT
+IDENT "now"
 LPAREN
 RPAREN
 RPAREN
@@ -893,64 +872,7 @@ IDENT "ms"
 RPAREN
 RPAREN
 NEWLINE
-EXPORT
-NEWLINE
-IDENT "expired"
-COLON
-UPPER "Wait"
-IDENT "e"
-ARROW
-UPPER "Async"
-IDENT "e"
-UPPER "Bool"
-NEWLINE
-IDENT "expired"
-IDENT "w"
-EQUAL
-UPPER "Suspend"
-LPAREN
-IDENT "u"
-FAT_ARROW
-UPPER "Done"
-LPAREN
-IDENT "expiredNow"
-IDENT "w"
-RPAREN
-RPAREN
-NEWLINE
-EXPORT
-NEWLINE
-IDENT "expiredNow"
-COLON
-UPPER "Wait"
-IDENT "e"
-ARROW
-LT
-IDENT "e"
-GT
-UPPER "Bool"
-NEWLINE
-IDENT "expiredNow"
-LPAREN
-UPPER "WaitUntil"
-IDENT "t"
-LPAREN
-UPPER "Timer"
-IDENT "now"
-UNDERSCORE
-RPAREN
-RPAREN
-EQUAL
-IDENT "t"
-LEQ
-IDENT "now"
-LPAREN
-RPAREN
-NEWLINE
-IDENT "expiredNow"
-UNDERSCORE
-EQUAL
-UPPER "False"
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE
@@ -968,7 +890,7 @@ IDENT "t"
 EQUAL
 UPPER "Await"
 LBRACKET
-UPPER "WaitFlag"
+IDENT "waitFlag"
 LPAREN
 IDENT "taskDone"
 IDENT "t"
@@ -997,6 +919,45 @@ UNDERSCORE
 RPAREN
 EQUAL
 IDENT "done"
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "waitTask"
+COLON
+UPPER "Task"
+IDENT "a"
+ARROW
+UPPER "Wait"
+IDENT "e"
+NEWLINE
+IDENT "waitTask"
+IDENT "t"
+EQUAL
+IDENT "waitFlag"
+LPAREN
+IDENT "taskDone"
+IDENT "t"
+RPAREN
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "finished"
+COLON
+UPPER "Task"
+IDENT "a"
+ARROW
+UPPER "Option"
+IDENT "a"
+NEWLINE
+IDENT "finished"
+LPAREN
+UPPER "Task"
+UNDERSCORE
+IDENT "cell"
+RPAREN
+EQUAL
+BANG
+IDENT "cell"
 NEWLINE
 IDENT "awaitResume"
 COLON
@@ -1834,7 +1795,7 @@ EQUAL
 INDENT
 UPPER "Await"
 LBRACKET
-UPPER "WaitFlag"
+IDENT "waitFlag"
 IDENT "flag"
 RBRACKET
 LPAREN
@@ -2729,7 +2690,7 @@ IDENT "readNow"
 COLON
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -2739,7 +2700,7 @@ LT
 IDENT "e"
 GT
 UPPER "Option"
-UPPER "Float"
+UPPER "Instant"
 NEWLINE
 IDENT "readNow"
 UPPER "None"
@@ -2768,11 +2729,11 @@ NEWLINE
 IDENT "sleepThrough"
 COLON
 UPPER "Option"
-UPPER "Float"
+UPPER "Instant"
 ARROW
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -2824,11 +2785,11 @@ COLON
 UPPER "Bool"
 ARROW
 UPPER "Option"
-UPPER "Float"
+UPPER "Instant"
 ARROW
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -2872,9 +2833,9 @@ INT 1
 NEWLINE
 IDENT "millisUntil"
 COLON
-UPPER "Float"
+UPPER "Instant"
 ARROW
-UPPER "Float"
+UPPER "Instant"
 ARROW
 UPPER "Int"
 NEWLINE
@@ -2885,15 +2846,13 @@ EQUAL
 IDENT "max"
 INT 0
 LPAREN
-IDENT "floatToInt"
+IDENT "toMillis"
 LPAREN
-LPAREN
-IDENT "t"
-MINUS
+UPPER "Instant"
+DOT
+IDENT "durationBetween"
 IDENT "now"
-RPAREN
-STAR
-FLOAT 1000.0
+IDENT "t"
 RPAREN
 PLUS
 INT 1
@@ -3019,7 +2978,7 @@ NEWLINE
 IDENT "isReady"
 COLON
 UPPER "Option"
-UPPER "Float"
+UPPER "Instant"
 ARROW
 LPAREN
 UPPER "List"
@@ -3061,7 +3020,7 @@ NEWLINE
 IDENT "waitReady"
 COLON
 UPPER "Option"
-UPPER "Float"
+UPPER "Instant"
 ARROW
 UPPER "Wait"
 IDENT "e"
@@ -3086,12 +3045,18 @@ NEWLINE
 IDENT "waitReady"
 UNDERSCORE
 LPAREN
-UPPER "WaitFlag"
-IDENT "r"
+UPPER "WaitFlags"
+IDENT "flags"
 RPAREN
 EQUAL
+IDENT "any"
+LPAREN
+IDENT "flag"
+FAT_ARROW
 BANG
-IDENT "r"
+IDENT "flag"
+RPAREN
+IDENT "flags"
 NEWLINE
 IDENT "waitReady"
 UNDERSCORE
@@ -3152,7 +3117,7 @@ ARROW
 INDENT
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -3200,7 +3165,7 @@ RPAREN
 ARROW
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -3254,7 +3219,7 @@ IDENT "minDeadline"
 COLON
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -3263,7 +3228,7 @@ ARROW
 INDENT
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
@@ -3272,7 +3237,7 @@ ARROW
 NEWLINE
 UPPER "Option"
 LPAREN
-UPPER "Float"
+UPPER "Instant"
 COMMA
 UPPER "Timer"
 IDENT "e"
