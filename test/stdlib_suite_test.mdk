@@ -253,6 +253,8 @@ suites = [
   ("json_test", (105, VmAndNative)),
   ("json/decoder", (1, VmAndNative)),
   ("json/decoder_test", (12, VmAndNative)),
+  ("json/encoder", (10, VmAndNative)),
+  ("json/encoder_test", (13, VmAndNative)),
   ("list", (191, VmAndNative)),
   ("list_stack_test", (2, NativeSpeed)),
   ("list_test", (12, VmAndNative)),
@@ -749,6 +751,12 @@ test "stdlib/json/decoder.mdk executed >= 1 assertions" =
 
 test "stdlib/json/decoder_test.mdk executed >= 12 assertions" =
   floorExpectation "json/decoder_test"
+
+test "stdlib/json/encoder.mdk executed >= 10 assertions" =
+  floorExpectation "json/encoder"
+
+test "stdlib/json/encoder_test.mdk executed >= 13 assertions" =
+  floorExpectation "json/encoder_test"
 
 test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
 
