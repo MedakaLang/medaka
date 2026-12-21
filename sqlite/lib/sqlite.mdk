@@ -325,8 +325,18 @@ matchesGo arr i needle j0 = go j0
 --   and compare it (case-insensitively, like SQLite) to `col`.
 export
 columnIndex : String -> String -> Option Int
-columnIndex sql col =
-  ciScan (stringToChars sql) (lowerChars (stringToChars col))
+columnIndex sql col = map fst (columnDef sql col)
+
+-- | `columnIndex`, with the CREATE TABLE text that follows the column's name:
+--   its declared type, its constraints, and the rest of the statement.
+export
+columnDef : String -> String -> Option (Int, String)
+columnDef sql col =
+  let needle = lowerChars (stringToChars col)
+  map
+    ((idx, at) =>
+      (idx, stringSlice (at + arrayLength needle) (stringLength sql) sql))
+    (ciScan (stringToChars sql) needle)
 
 -- | Lowercase an array of ASCII chars (non-letters pass through) — the fold
 --   SQLite applies to identifiers, and the one `findTable` and `columnIndex`
@@ -347,7 +357,8 @@ lowerCharsGo arr i0 n acc0 = go i0 acc0
         let lc = optionOr c (charFromCode (asciiLowerCode (charCode c)))
         go (i + 1) (lc :: acc)
 
-ciScan : Array Char -> Array Char -> Option Int
+-- The column's index and the offset of its name in the statement.
+ciScan : Array Char -> Array Char -> Option (Int, Int)
 ciScan arr needle = ciGo arr needle 0 (arrayLength arr) (-1) 0 False True
 
 -- state: i cursor; n length; col current column idx (-1 before first '(');
@@ -361,7 +372,7 @@ ciGo : Array Char ->
   Int ->
   Bool ->
   Bool ->
-  Option Int
+  Option (Int, Int)
 ciGo arr needle i n col depth started atColStart
   | i >= n = None
   | otherwise = ciStep arr needle i n col depth started atColStart arr[i]
@@ -375,7 +386,7 @@ ciStep : Array Char ->
   Bool ->
   Bool ->
   Char ->
-  Option Int
+  Option (Int, Int)
 ciStep arr needle i n col depth started atColStart c
   | charCode c == 40 && started =
     ciGo arr needle (i + 1) n col (depth + 1) started False
@@ -385,7 +396,7 @@ ciStep arr needle i n col depth started atColStart c
     ciGo arr needle (i + 1) n (col + 1) depth started True
   | atColStart && depth == 1 && isSpaceChar c =
     ciGo arr needle (i + 1) n col depth started True
-  | atColStart && depth == 1 && identMatchAt arr i needle = Some col
+  | atColStart && depth == 1 && identMatchAt arr i needle = Some (col, i)
   | otherwise = ciGo arr needle (i + 1) n col depth started False
 
 -- Same predicate as json.mdk's isWs; importing all of json into sqlite for one

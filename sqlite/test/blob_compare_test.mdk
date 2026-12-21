@@ -1,18 +1,30 @@
--- | In-language test for BLOB comparison in the SELECT filter and in ORDER BY
---   (`lib.select`'s `cmpOrder` and `cellOrder`).
+-- | In-language test for the order in which the SQL engine compares values:
+--   `lib.dbwriter.compareCellsSqlite` through every clause that compares, and
+--   the column affinity a comparison operator applies first.
 --
--- A BLOB compares by byte content, memcmp-style with the shorter prefix first,
--- as SQLite's BINARY collation does.  Every expected value here is the answer
--- the sqlite3 CLI gives on the same rows.
+-- The rule is SQLite's (https://sqlite.org/datatype3.html §4): NULL, then
+-- INTEGER and REAL by value, then TEXT, then BLOB, with text and blobs compared
+-- by their bytes.  Every expected value here is the answer the sqlite3 CLI gives
+-- on the same rows.
 --
 -- Run: `medaka test test/blob_compare_test.mdk` from the sqlite root.
 
-import test.{expectAll, expectEqual}
-import lib.dbwriter.{buildDatabaseMulti}
+import test.{Expectation, expectAll, expectEach, expectEqual}
+import lib.dbwriter.{buildDatabaseMulti, buildDatabaseMultiWithIndexes}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryString}
+import lib.select.{
+  CmpOp(..),
+  Literal(..),
+  Plan(..),
+  SqlExpr(..),
+  mkE,
+  planFor,
+  selectFrom,
+  withWhere,
+}
+import lib.sqlstmt.{queryString, queryStringDistinct}
 
 createSql : String
 createSql = "CREATE TABLE b(id INTEGER PRIMARY KEY, c BLOB)"
@@ -68,3 +80,213 @@ test "ORDER BY a BLOB column sorts by bytes, empty and prefix first" =
   expectEqual
     (q "SELECT id FROM b ORDER BY c")
     (Ok [[CInt 5], [CInt 6], [CInt 3], [CInt 1], [CInt 4], [CInt 2]])
+
+-- ---------------------------------------------------------------------------
+-- Every storage class in one column
+-- ---------------------------------------------------------------------------
+
+-- Ids are NOT in value order.  Rows 5, 6 and 7 differ only in bytes that all
+-- read as U+FFFD, and row 8 is a blob with row 4's bytes.
+mixedRows : List (List Cell)
+mixedRows = [
+  [CInt 1, CBlob [|0|]],
+  [CInt 2, CNull],
+  [CInt 3, CFloat 7.5],
+  [CInt 4, CText "abc"],
+  [CInt 5, CTextRaw [|97, 255|]],
+  [CInt 6, CTextRaw [|97, 254|]],
+  [CInt 7, CText "a\u{FFFD}"],
+  [CInt 8, CBlob [|97, 98, 99|]],
+  [CInt 9, CInt 7],
+  [CInt 10, CText "7"],
+]
+
+-- `scan` and `seek` hold the same rows; only `seek` has an index, so the same
+-- equality reads one through a full scan and the other through the index.
+-- `aff` has one column of each affinity, its values stored as sqlite3 stores
+-- them.
+classDb : Result String Db
+classDb = do
+  bytes <- buildDatabaseMultiWithIndexes
+    [
+      (
+        "scan",
+        "CREATE TABLE scan(id INTEGER PRIMARY KEY, c BLOB)",
+        Some 0,
+        mixedRows,
+      ),
+      (
+        "seek",
+        "CREATE TABLE seek(id INTEGER PRIMARY KEY, c BLOB)",
+        Some 0,
+        mixedRows,
+      ),
+      (
+        "aff",
+        "CREATE TABLE aff(id INTEGER PRIMARY KEY, i INTEGER, t VARCHAR(9) DEFAULT 'INT', r DOUBLE PRECISION, b)",
+        Some 0,
+        [
+          [CInt 1, CInt 5, CText "5", CFloat 5.0, CText "5"],
+          [CInt 2, CInt 10, CText "10", CFloat 10.0, CInt 10],
+          [CInt 3, CInt 7, CText "5.0", CFloat 5.5, CBlob [|53|]],
+        ],
+      ),
+    ]
+    [("seek_c", "seek", "CREATE INDEX seek_c ON seek(c)", mixedKeys)]
+  fromBytes bytes
+
+mixedKeys : List (Cell, Int)
+mixedKeys = flatMap keyEntry mixedRows
+
+keyEntry : List Cell -> List (Cell, Int)
+keyEntry [CInt id, c] = [(c, id)]
+keyEntry _ = []
+
+-- One query and the first column of each row it returns.
+returns : (String, List Int) -> (String, Expectation)
+returns (sql, ids) = (
+  sql,
+  expectEqual
+    (Ok (map (id => [CInt id]) ids))
+    (flatMap (db => queryString db sql tCells) classDb),
+)
+
+test "a comparison orders storage classes, and text and blobs by bytes" =
+  expectEach
+    (map
+      ((cond, ids) =>
+        returns ("SELECT id FROM scan WHERE \{cond} ORDER BY id", ids))
+      [
+        ("c = 'abc'", [4]),
+        ("c <> 'abc'", [1, 3, 5, 6, 7, 8, 9, 10]),
+        ("c > 'abc'", [1, 5, 6, 7, 8]),
+        ("c < 'abc'", [3, 9, 10]),
+        ("c >= 7", [1, 3, 4, 5, 6, 7, 8, 9, 10]),
+        ("c <= 7.5", [3, 9]),
+        ("c < X''", [3, 4, 5, 6, 7, 9, 10]),
+        ("'z' < c", [1, 8]),
+        ("NOT (c = 'abc')", [1, 3, 5, 6, 7, 8, 9, 10]),
+        ("c IN (7, X'616263')", [8, 9]),
+        ("c BETWEEN 7 AND 'abc'", [3, 4, 9, 10]),
+        ("c = 'a\u{FFFD}'", [7]),
+        ("c < 'a\u{FFFD}'", [3, 4, 9, 10]),
+      ])
+
+test "an equality has one answer through the index and through a scan" =
+  expectEach
+    (flatMap
+      ((lit, ids) => [
+        returns ("SELECT id FROM scan WHERE c = \{lit} ORDER BY id", ids),
+        returns ("SELECT id FROM seek WHERE c = \{lit} ORDER BY id", ids),
+      ])
+      [
+        ("7", [9]),
+        ("'7'", [10]),
+        ("7.5", [3]),
+        ("'abc'", [4]),
+        ("X'616263'", [8]),
+        ("'a\u{FFFD}'", [7]),
+        ("NULL", []),
+      ])
+
+test "joins, subqueries, grouping and sorting use the same order" =
+  expectEach
+    (map returns [
+      ("SELECT id FROM scan ORDER BY c", [2, 9, 3, 10, 4, 7, 6, 5, 1, 8]),
+      ("SELECT id FROM scan ORDER BY c DESC", [8, 1, 5, 6, 7, 4, 10, 3, 9, 2]),
+      (
+        "SELECT a.id FROM scan a JOIN seek b ON a.c = b.c ORDER BY a.id",
+        [1, 3, 4, 5, 6, 7, 8, 9, 10],
+      ),
+      (
+        "SELECT id FROM scan WHERE c IN (SELECT c FROM seek WHERE id = 5)",
+        [5],
+      ),
+      (
+        "SELECT min(id) FROM scan GROUP BY c",
+        [2, 9, 3, 10, 4, 7, 6, 5, 1, 8],
+      ),
+      (
+        "SELECT id FROM scan INTERSECT SELECT id FROM scan WHERE c > 'b'",
+        [1, 8],
+      ),
+    ])
+
+test "DISTINCT and a set operation merge equal numbers and no unequal text" = expectAll
+  [
+    expectEqual
+      (Ok [[CInt 5], [CText "5"]])
+      (flatMap
+        (db =>
+          queryString
+            db
+            "SELECT i FROM aff WHERE id = 1 UNION SELECT r FROM aff WHERE id = 1 UNION SELECT t FROM aff WHERE id = 1"
+            tCells)
+        classDb),
+    expectEqual
+      (Ok 10)
+      (map
+        length
+        (flatMap
+          (db => queryStringDistinct db "SELECT DISTINCT c FROM scan" tCells)
+          classDb)),
+  ]
+
+test "a comparison converts its operands to the column's affinity first" =
+  expectEach
+    (map
+      ((cond, ids) =>
+        returns ("SELECT id FROM aff WHERE \{cond} ORDER BY id", ids))
+      [
+        ("i = '5'", [1]),
+        ("i > '5'", [2, 3]),
+        ("i = ' 5.0 '", [1]),
+        ("i < 'abc'", [1, 2, 3]),
+        ("i < 'inf'", [1, 2, 3]),
+        ("id = '2'", [2]),
+        ("rowid = '2'", [2]),
+        ("r = '5.5'", [3]),
+        ("t = 5", [1]),
+        ("t = 5.0", [3]),
+        ("t > 5", [3]),
+        ("b = 5", []),
+        ("b = '5'", [1]),
+        -- Two columns: a numeric one converts the other; TEXT against a column
+        -- with no declared type converts neither.
+        ("i = t", [1, 2]),
+        ("i = b", [1, 2]),
+        ("t = b", [1]),
+        -- An expression has no affinity, and neither has a listed value.
+        ("i + 0 = '5'", []),
+        ("coalesce(i, 0) = '5'", []),
+        ("i IN ('5', '7')", [1, 3]),
+        ("5 IN (t)", []),
+        ("t IN (SELECT i FROM aff)", [1, 2, 3]),
+        ("5 IN (SELECT t FROM aff WHERE id = 3)", []),
+        ("CASE i WHEN '5' THEN 1 ELSE 0 END", [1]),
+      ])
+
+test "a GROUP BY key keeps its column's affinity in HAVING; an aggregate has none" =
+  expectEach
+    (map returns [
+      ("SELECT min(id) FROM aff GROUP BY t HAVING t = 5", [1]),
+      ("SELECT min(id) FROM aff GROUP BY i HAVING max(i) = '5'", []),
+    ])
+
+-- The plan for `col = lit` over `aff`.
+planOf : String -> Literal -> Result String Plan
+planOf col lit =
+  map
+    (db =>
+      planFor
+        db
+        (withWhere (mkE (EBin OpEq (ECol col) (ELit lit))) (selectFrom "aff")))
+    classDb
+
+test "a seek target is the literal in the column's affinity" = expectAll [
+  expectEqual (Ok (PlanSeekIndex "i" (CInt 5))) (planOf "i" (LText "5")),
+  expectEqual (Ok (PlanSeekIndex "t" (CText "5"))) (planOf "t" (LInt 5)),
+  expectEqual (Ok (PlanSeekIndex "b" (CInt 5))) (planOf "b" (LInt 5)),
+  expectEqual (Ok (PlanSeekRowid 2)) (planOf "id" (LText "2")),
+  expectEqual (Ok PlanScan) (planOf "id" (LText "x")),
+]

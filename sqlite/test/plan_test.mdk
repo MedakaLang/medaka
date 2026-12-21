@@ -278,8 +278,8 @@ test "planFor: a non-rowid column equality is an index seek" =
       peopleDb
       (withWhere (eEq (eColInt "age") (eLitI 25)) (selectFrom "people")))
 
--- A float against the rowid matches under the scan (`cmpOrder` compares CInt
--- and CFloat numerically) but is not an Int, so it is never coerced into a seek.
+-- A float against the rowid matches under the scan, which compares numerically,
+-- but is not an Int, so it is never coerced into a seek.
 test "planFor: a FLOAT literal against the rowid stays a scan" =
   expectEqual
     (Ok PlanScan)

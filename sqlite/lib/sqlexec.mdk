@@ -42,7 +42,7 @@ import lib.sqlstmt.{
   runSelect,
 }
 import lib.select.{
-  SqlExpr(..), Literal(..), ArithOp(..), Expr, mkE, compileValue
+  SqlExpr(..), Literal(..), ArithOp(..), Expr, Resolver, mkE, compileValue
 }
 import lib.mutate.{Assign(..), insert, update, delete, createTableIn}
 import list.{reverse}
@@ -174,5 +174,5 @@ constApply _ (Ok g) = Ok (g [])
 
 -- The resolver that knows no columns: it is what makes `compileValue` reject a
 -- column reference inside a VALUES list.
-noColumns : String -> Option Int
+noColumns : Resolver
 noColumns _ = None
