@@ -1,0 +1,17 @@
+-- Paths chosen at run time under a declared pattern, in a tree whose `cfg/`
+-- holds links: `in` stays in `cfg/`, and `link` and `out` lead out of it, so
+-- the runtime refuses the reads through them.
+import fs.{errCode}
+
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg name = readFile ("cfg/" ++ name)
+
+code : Result String a -> String
+code (Ok _) = "Ok"
+code (Err e) = errCode e
+
+main =
+  println
+    (map
+      (name => code (readCfg name))
+      ["a.txt", "in", "sub/../a.txt", "link/a.txt", "out"])
