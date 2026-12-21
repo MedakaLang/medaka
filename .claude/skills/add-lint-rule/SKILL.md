@@ -91,7 +91,9 @@ entry there raises the expected count in the matching narrowed-failures call in
 2. Read the findings. A false positive is fixed by TIGHTENING the rule, never by suppressing sites.
 3. Drain the real findings in the same PR so the rule lands gated at zero.
 4. A site-specific `-- lint-disable-next-line <rule>` needs a comment in its block stating the
-   constraint that forced it (`rule-directive-reason`).
+   constraint that forced it (`rule-directive-reason`). A suppression waiting on an issue names it
+   in the reason's last sentence with no `:` after it (`... until the pass lands (#N).`), so
+   `make lint-expiry-census` reports it once #N closes.
 5. Regenerate baselines only by tool: `sh test/diff_compiler_lint_baseline.sh --write`.
 
 ## 6. Perf budget
