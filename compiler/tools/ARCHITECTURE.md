@@ -60,6 +60,10 @@ set of entries (#4141).
 | `test_seed.mdk` | The one seed of a run, and how a failed or aborted run reports it | `initTestSeed`, `armAbortReport` |
 | `test_gate.mdk` | How a target is judged before its tests run: the rule, its trust, the refusal text | `gateRuleFor`, `gateRefusal`, `TestReportError` |
 | `test_trees.mdk` | The prelude, graph and elaborated trees a run prepares, and the gate verdict read off the same elaboration | `prepareMulti`, `singleFileGate`, `ProgramTrees` |
+| `test_doctests.mdk` | The doctest phase: the engine a batch runs on, and the interpreter's rendering | `runChosenOn`, `doctestReport` |
+| `test_props.mdk` | The property phase: planning, custom `Arbitrary` bridges, the compiled engines' rows | `propsReportPinned`, `planProps` |
+| `test_decls.mdk` | The `test "…"` phase: declarations with their lines, each engine's results, the refusal of an extern the interpreter lacks | `testDeclsReportPinned`, `rootTestsOf` |
+| `test_worker.mdk` | The interpreter child: the parent that supervises it and the child's own body | `evalWorkerFor`, `runEvalWorker` |
 | `test_report.mdk` | The graded rows of a run and the human report printed from them | `GradedReport`, `Tally`, `printTotalLine` |
 | `test_json.mdk` | The `--json` envelope of one file | `cliGradedTestReportJson` |
 | `test_walk.mdk` | A directory run: each child's argv and environment, and how its result is read | `testFilesGo`, `checkTestMdkRoster` |
@@ -73,7 +77,7 @@ set of entries (#4141).
 | `prop_plan.mdk` | Engine-neutral property planning: parameter types, constructors, shrink order | plan layer |
 | `prop_helpers.mdk` | Typed bridge bindings for custom `Arbitrary` parameters | bridge bindings |
 | `prop_runner.mdk` | The interpreted property runner: generate, check, shrink | `PropResult` |
-| `eval_props.mdk` | Nonce-framed rows between `test_cmd` and the isolated property worker | worker protocol |
+| `eval_props.mdk` | Nonce-framed rows between `test_worker` and the isolated property worker | worker protocol |
 | `test_pins.mdk` | The typed known-red ledger schema and parser | `medaka-test-pins.toml` |
 | `test_pins_io.mdk` | The filesystem context for that ledger | project pin lookup |
 | `test_pins_report.mdk` | Verdict grading of raw runner outcomes against the ledger | pin verdicts |

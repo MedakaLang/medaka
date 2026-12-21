@@ -1,6 +1,6 @@
 -- compiler/tools/test_groups.mdk — the group probes of one `medaka test` walk.
 --
--- A walk hands every file to a child process (`test_cmd.testFilesGo`).  Before
+-- A walk hands every file to a child process (`test_walk.testFilesGo`).  Before
 -- it does, it plans which of its files can share a compiled probe
 -- (`tools/probe_group.mdk`), builds each group in a process of its own, and
 -- names the result to the children in their environment.  A child decides for

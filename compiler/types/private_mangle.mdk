@@ -476,7 +476,7 @@ renameUnitEntry (mid, (rm, decls)) = (
 --
 -- Idempotent: after one pass the surviving names are `<mid>__<Ctor>`, distinct per
 -- unit, so a second pass finds no collision and returns its input unchanged.  That
--- is what lets the drivers apply it defensively while `tools/test_cmd.mdk` applies
+-- is what lets the drivers apply it defensively while `tools/test_trees.mdk` applies
 -- it EARLIER (it must: the `test`/prop phases pull their bodies out of the same
 -- elaborated module list they hand the driver, so the bodies have to be renamed by
 -- the same pass, not merely evaluated in a renamed env).

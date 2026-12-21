@@ -180,7 +180,7 @@ inlang-stdlib-suite-test:
 	./medaka test --native test/stdlib_suite_test.mdk
 
 ## The one DIRECTORY target, and the only thing anywhere that reaches
-## `checkTestMdkRoster` (compiler/driver/medaka_cli.mdk): the roster check runs
+## `checkTestMdkRoster` (compiler/tools/test_walk.mdk): the roster check runs
 ## inside `runTestManyTargets`, which only a multi-target/directory invocation
 ## takes, so with file targets alone its "git-tracked but never walked" arm was
 ## dead code. Directory discovery walks all tracked `compiler/types/*_test.mdk`
@@ -427,7 +427,7 @@ inlang-driver-build-cmd-test:
 
 inlang-tools-test-cmd-test:
 	./medaka test compiler/tools/test_cmd_test.mdk
-	./medaka test compiler/tools/test_options_test.mdk compiler/tools/test_seed_test.mdk compiler/tools/test_report_test.mdk compiler/tools/test_json_test.mdk compiler/tools/test_trees_test.mdk compiler/tools/test_walk_test.mdk
+	./medaka test compiler/tools/test_options_test.mdk compiler/tools/test_seed_test.mdk compiler/tools/test_report_test.mdk compiler/tools/test_json_test.mdk compiler/tools/test_trees_test.mdk compiler/tools/test_walk_test.mdk compiler/tools/test_decls_test.mdk compiler/tools/test_worker_test.mdk
 
 ## S-two-way-draws-are-random (#2344): compiler/tools/prop_runner_test.mdk
 ## is outside every entry's import closure ([W-MODULE-BLIND]), so without

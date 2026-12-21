@@ -1,5 +1,5 @@
 # META
-source_lines=3859
+source_lines=3847
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -173,31 +173,19 @@ import driver.main_autoprint.{
   valueMainCandidate,
 }
 import eval.eval.{runJsonMode}
-import tools.test_cmd.{
-  runTestGradedReport,
-  filterMatchedNothing,
-  filterMatchedNothingText,
-  testHelpText,
-  testArgSpec,
-  parseTestEngines,
-  parseTestCasesFlag,
-  parseTestIntFlag,
-  parseTestQuiet,
-  adoptTestPolicy,
-  Report(..),
-  PhaseScope(..),
-  TestOptions(..),
-  runTestOne,
-  initTestSeed,
-  printTestSeedLine,
-  cliGradedTestReportOk,
-  cliGradedTestReportJson,
-  cliSeedOnFailure,
-  checkTestMdkRoster,
-  testFilesGo,
-  WalkOutcome(..),
-  runEvalWorker,
+import tools.test_cmd.{runTestGradedReport, runTestOne}
+import tools.test_json.{
+  cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
 }
+import tools.test_options.{
+  testHelpText, testArgSpec, parseTestEngines, parseTestCasesFlag,
+  parseTestIntFlag, parseTestQuiet, adoptTestPolicy, Report(..), PhaseScope(..),
+  TestOptions(..)
+}
+import tools.test_seed.{initTestSeed, printTestSeedLine}
+import tools.test_selection.{filterMatchedNothing, filterMatchedNothingText}
+import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
+import tools.test_worker.{runEvalWorker}
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.eval_props.{EvalWorkerRequest(..)}
@@ -3912,7 +3900,13 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "shouldAutoPrintMain" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "PhaseScope" true) (mem "TestOptions" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "WalkOutcome" true) (mem "runEvalWorker" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
+(DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "PhaseScope" true) (mem "TestOptions" true))))
+(DUse false (UseGroup ("tools" "test_seed") ((mem "initTestSeed" false) (mem "printTestSeedLine" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false))))
+(DUse false (UseGroup ("tools" "test_walk") ((mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "WalkOutcome" true))))
+(DUse false (UseGroup ("tools" "test_worker") ((mem "runEvalWorker" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true))))
@@ -4417,7 +4411,13 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "shouldAutoPrintMain" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "PhaseScope" true) (mem "TestOptions" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "WalkOutcome" true) (mem "runEvalWorker" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
+(DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "PhaseScope" true) (mem "TestOptions" true))))
+(DUse false (UseGroup ("tools" "test_seed") ((mem "initTestSeed" false) (mem "printTestSeedLine" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false))))
+(DUse false (UseGroup ("tools" "test_walk") ((mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "WalkOutcome" true))))
+(DUse false (UseGroup ("tools" "test_worker") ((mem "runEvalWorker" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true))))

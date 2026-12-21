@@ -1,5 +1,5 @@
 # META
-source_lines=498
+source_lines=507
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -47,6 +47,7 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_backend.{
   ProbeBackend,
   buildProbe,
+  probeBackendOf,
   probeLinksLibraries,
   probeNamed,
   runProbeWith,
@@ -70,7 +71,7 @@ import tools.probe_transcript.{
   withTarget,
 }
 import tools.doctest.{
-  DoctestBatch(..), ExResult, RunResult(..), buildDetailsFrom
+  DoctestBatch(..), Engine, ExResult, RunResult(..), buildDetailsFrom
 }
 import tools.native_doctest.{
   doctestProbePrefixes,
@@ -104,6 +105,14 @@ import tools.prop_runner.{PropResult, PropRequest}
 -- an expected error, in the order those tests were given.
 public export data NativeArmResults =
   NativeArmResults ProbeBackend RunResult (List PropResult) (List ExResult) (List (List ExResult))
+
+-- The merged probe's results when [engine] built it.  A probe one backend
+-- built never stands for another engine's run.
+export
+armResultsFor : Engine -> Option NativeArmResults -> Option NativeArmResults
+armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
+  | probeBackendOf engine == Some backend = Some arms
+armResultsFor _ _ = None
 
 -- The native property runner a caller's property phase reaches with its final
 -- requests: the target and its source, the plan modules, the requests.  The
@@ -509,15 +518,18 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropRequest" false))))
 (DData Public "NativeArmResults" () ((variant "NativeArmResults" (ConPos (TyCon "ProbeBackend") (TyCon "RunResult") (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))) ())
+(DTypeSig true "armResultsFor" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyApp (TyCon "Option") (TyCon "NativeArmResults")))))
+(DFunDef false "armResultsFor" ((PVar "engine") (PCon "Some" (PAs "arms" (PCon "NativeArmResults" (PVar "backend") PWild PWild PWild PWild)))) (EIf (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "engine")) (EApp (EVar "Some") (EVar "backend"))) (EApp (EVar "Some") (EVar "arms")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "armResultsFor" (PWild PWild) (EVar "None"))
 (DTypeAlias true "NativePropLeaf" () (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
 (DData Private "Arm" () ((variant "DocArm" (ConPos (TyCon "DoctestBatch"))) (variant "TestArm" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (variant "PropArm" (ConPos (TyCon "NativePropPlan") (TyApp (TyCon "List") (TyCon "PlanModule"))))) ())
 (DData Private "ArmOut" () ((variant "DocOut" (ConPos (TyCon "RunResult"))) (variant "TestOut" (ConPos (TyApp (TyCon "List") (TyCon "ExResult")))) (variant "PropOut" (ConPos (TyApp (TyCon "List") (TyCon "PropResult"))))) ())
@@ -613,15 +625,18 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropRequest" false))))
 (DData Public "NativeArmResults" () ((variant "NativeArmResults" (ConPos (TyCon "ProbeBackend") (TyCon "RunResult") (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))) ())
+(DTypeSig true "armResultsFor" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyApp (TyCon "Option") (TyCon "NativeArmResults")))))
+(DFunDef false "armResultsFor" ((PVar "engine") (PCon "Some" (PAs "arms" (PCon "NativeArmResults" (PVar "backend") PWild PWild PWild PWild)))) (EIf (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "engine")) (EApp (EVar "Some") (EVar "backend"))) (EApp (EVar "Some") (EVar "arms")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "armResultsFor" (PWild PWild) (EVar "None"))
 (DTypeAlias true "NativePropLeaf" () (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
 (DData Private "Arm" () ((variant "DocArm" (ConPos (TyCon "DoctestBatch"))) (variant "TestArm" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (variant "PropArm" (ConPos (TyCon "NativePropPlan") (TyApp (TyCon "List") (TyCon "PlanModule"))))) ())
 (DData Private "ArmOut" () ((variant "DocOut" (ConPos (TyCon "RunResult"))) (variant "TestOut" (ConPos (TyApp (TyCon "List") (TyCon "ExResult")))) (variant "PropOut" (ConPos (TyApp (TyCon "List") (TyCon "PropResult"))))) ())

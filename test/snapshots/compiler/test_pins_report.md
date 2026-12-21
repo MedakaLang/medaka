@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- Command-layer grading for the typed known-red ledger. Engine runners return
@@ -126,6 +126,7 @@ gradedTestPassed (GradedTest _ _ _ raw verdict) = match verdict
   Some value => pinVerdictPassed value
   None => rawTestPassed raw
 
+export
 rawTestPassed : ExResult -> Bool
 rawTestPassed (Pass _ _) = True
 rawTestPassed _ = False
@@ -219,7 +220,7 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "gradedTestVerdict" ((PCon "GradedTest" PWild PWild PWild PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedTestPassed" (TyFun (TyCon "GradedTest") (TyCon "Bool")))
 (DFunDef false "gradedTestPassed" ((PCon "GradedTest" PWild PWild PWild (PVar "raw") (PVar "verdict"))) (EMatch (EVar "verdict") (arm (PCon "Some" (PVar "value")) () (EApp (EVar "pinVerdictPassed") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "rawTestPassed") (EVar "raw")))))
-(DTypeSig false "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
+(DTypeSig true "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "rawTestPassed" ((PCon "Pass" PWild PWild)) (EVar "True"))
 (DFunDef false "rawTestPassed" (PWild) (EVar "False"))
 (DTypeSig true "gradedTestStatus" (TyFun (TyCon "GradedTest") (TyCon "String")))
@@ -293,7 +294,7 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "gradedTestVerdict" ((PCon "GradedTest" PWild PWild PWild PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedTestPassed" (TyFun (TyCon "GradedTest") (TyCon "Bool")))
 (DFunDef false "gradedTestPassed" ((PCon "GradedTest" PWild PWild PWild (PVar "raw") (PVar "verdict"))) (EMatch (EVar "verdict") (arm (PCon "Some" (PVar "value")) () (EApp (EVar "pinVerdictPassed") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "rawTestPassed") (EVar "raw")))))
-(DTypeSig false "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
+(DTypeSig true "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "rawTestPassed" ((PCon "Pass" PWild PWild)) (EVar "True"))
 (DFunDef false "rawTestPassed" (PWild) (EVar "False"))
 (DTypeSig true "gradedTestStatus" (TyFun (TyCon "GradedTest") (TyCon "String")))

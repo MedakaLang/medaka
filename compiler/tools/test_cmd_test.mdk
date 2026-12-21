@@ -1,17 +1,11 @@
 -- End-to-end tests of `medaka test`, and unit tests of `tools/test_cmd.mdk`'s
 -- own entry points.
 
-import tools.doctest.{Engine(..), ExResult(..), RunResult(..)}
-import tools.test_options.{
-  PhaseScope(..), TestOptions(..), typecheckFirst, Report(..)
-}
-import tools.test_cmd.{
-  runTest, besideRuntime, noSelectedResult, attributeEvalAbort
-}
+import tools.doctest.{Engine(..), RunResult(..)}
+import tools.test_options.{PhaseScope(..), TestOptions(..), Report(..)}
+import tools.test_cmd.{runTest, besideRuntime}
 import tools.native_probe.{armResultsFor, NativeArmResults(..)}
 import tools.probe_transcript.{abortLine}
-import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
-import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
 import tools.probe_backend.{ProbeBackend(..)}
 import io.{runVerb}
 import string.{
@@ -27,24 +21,6 @@ import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
 import int as Int
 import json as J
-
-erroredText : ExResult -> String
-erroredText (Errored text) = text
-erroredText _ = ""
-
-test "a compiled engine's rows name the engine that ran them" = expectAll [
-  expectEqual
-    (erroredText (noSelectedResult "native"))
-    "native test runner returned no selected result",
-  expectEqual
-    (erroredText (noSelectedResult "wasm"))
-    "wasm test runner returned no selected result",
-  expectTrue (typecheckFirst [EngNative]),
-  expectTrue (typecheckFirst [EngWasm]),
-  expectTrue (typecheckFirst [EngVm]),
-  expectTrue (typecheckFirst [EngInterp, EngWasm]),
-  expectFalse (typecheckFirst [EngInterp]),
-]
 
 nativeBuilt : Option NativeArmResults
 nativeBuilt =
@@ -2149,106 +2125,6 @@ test "a prop file on a faulted manifest prints the manifest's fault alone" =
     (manifestFaultRow "p.mdk" [
       ("app/p.mdk", "prop \"id\" (n : Int) = n == n\n"),
     ])
-
--- # Attributing an interpreter worker's abort over a mixed request list
-
-mixedList : List EvalWorkerRequest
-mixedList = [
-  EvalPropRequest (PropRequest "p1" 7 3),
-  EvalPropRequest (PropRequest "p2" 7 3),
-  EvalTestRequest 0 "t0" 10,
-  EvalTestRequest 1 "t1" 11,
-  EvalTestRequest 2 "t2" 12,
-]
-
-passedProp : String -> PropResult
-passedProp name = PropResult "eval" name PropPassedResult None "" 7 3
-
--- Each decided row as text: properties as name and detail, tests as name, line
--- and outcome.
-decidedText : EvalWorkerRows -> (List String, List String)
-decidedText (EvalWorkerRows props tests) = (
-  map
-    (row => match row
-      PropResult _ name _ _ detail _ _ => "\{name}|\{detail}")
-    props,
-  map
-    (row => match row
-      (name, line, Pass _ _) => "\{name}:\{intToString line}:pass"
-      (name, line, Fail _ _ _) => "\{name}:\{intToString line}:fail"
-      (name, line, Errored message) =>
-        "\{name}:\{intToString line}:error:\{message}")
-    tests,
-)
-
-requestText : EvalWorkerRequest -> String
-requestText (EvalPropRequest (PropRequest name _ _)) = "prop:\{name}"
-requestText (EvalTestRequest index name line) =
-  "test:\{intToString index}:\{name}:\{intToString line}"
-
-attributed : Option EvalWorkerRows -> ((List String, List String), List String)
-attributed finished =
-  let (decided, later) = attributeEvalAbort mixedList "PD" "TD" finished
-  (decidedText decided, map requestText later)
-
-culpritClause : String
-culpritClause = "; the abort happened while this test was running"
-
-test "an abort in the property phase errors that property and re-runs the rest, tests included" =
-  expectEqual
-    (
-      (["p1|", "p2|PD"], []),
-      ["test:0:t0:10", "test:1:t1:11", "test:2:t2:12"],
-    )
-    (attributed (Some (EvalWorkerRows [passedProp "p1"] [])))
-
-test "an abort in the test phase keeps the finished rows, names the running test and re-runs the later ones" =
-  expectEqual
-    (
-      (
-        ["p1|", "p2|"],
-        ["t0:10:pass", "t1:11:error:TD\{culpritClause}"],
-      ),
-      ["test:2:t2:12"],
-    )
-    (attributed
-      (Some
-        (EvalWorkerRows
-          [passedProp "p1", passedProp "p2"]
-          [("t0", 10, Pass "1" "1")])))
-
-test "an abort on the first test of the phase takes that test and re-runs the others" =
-  expectEqual
-    (
-      (["p1|", "p2|"], ["t0:10:error:TD\{culpritClause}"]),
-      ["test:1:t1:11", "test:2:t2:12"],
-    )
-    (attributed (Some (EvalWorkerRows [passedProp "p1", passedProp "p2"] [])))
-
-allErroredText : ((List String, List String), List String)
-allErroredText = (
-  (
-    ["p1|PD", "p2|PD"],
-    ["t0:10:error:TD", "t1:11:error:TD", "t2:12:error:TD"],
-  ),
-  [],
-)
-
-test "an abort before the marker, or after every row, errors every request and re-runs none" =
-  expectEqual
-    [allErroredText, allErroredText]
-    [
-      attributed None,
-      attributed
-        (Some
-          (EvalWorkerRows
-            [passedProp "p1", passedProp "p2"]
-            [
-              ("t0", 10, Pass "1" "1"),
-              ("t1", 11, Pass "1" "1"),
-              ("t2", 12, Pass "1" "1"),
-            ])),
-    ]
 
 -- The lines `--quiet` leaves out of the human report: the doctest header, the
 -- note that a file has no doctests, an `ok` line, a passing property's row,

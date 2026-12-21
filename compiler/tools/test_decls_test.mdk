@@ -1,0 +1,24 @@
+-- Unit tests for `tools/test_decls.mdk`: the row of a test no engine answered.
+
+import tools.doctest.{Engine(..), ExResult(..)}
+import tools.test_decls.{noSelectedResult}
+import tools.test_options.{typecheckFirst}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+
+erroredText : ExResult -> String
+erroredText (Errored text) = text
+erroredText _ = ""
+
+test "a compiled engine's rows name the engine that ran them" = expectAll [
+  expectEqual
+    (erroredText (noSelectedResult "native"))
+    "native test runner returned no selected result",
+  expectEqual
+    (erroredText (noSelectedResult "wasm"))
+    "wasm test runner returned no selected result",
+  expectTrue (typecheckFirst [EngNative]),
+  expectTrue (typecheckFirst [EngWasm]),
+  expectTrue (typecheckFirst [EngVm]),
+  expectTrue (typecheckFirst [EngInterp, EngWasm]),
+  expectFalse (typecheckFirst [EngInterp]),
+]
