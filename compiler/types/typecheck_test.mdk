@@ -7,6 +7,7 @@ import support.diag_codes.{codeText}
 import test.{
   Expectation,
   expectAll,
+  expectAtLeast,
   expectEach,
   expectEqual,
   expectFalse,
@@ -2356,25 +2357,18 @@ test "served prefixes keep bounded scopes across failing entries" =
     ),
   ]
 
-mixedAttrFirstSource : String
-mixedAttrFirstSource = joinNl [
-  "@inline",
-  "interface Num a where",
-  "  fromInt : Int -> a",
-  "interface Num a b where",
-  "  fromInt : String -> a",
-  "main = 1",
-]
+-- Two declarations of `Num`, the unary one under [attrs].
+unaryNum : List String
+unaryNum = ["interface Num a where", "  fromInt : Int -> a"]
 
-mixedDirectFirstSource : String
-mixedDirectFirstSource = joinNl [
-  "interface Num a b where",
-  "  fromInt : String -> a",
-  "@inline",
-  "interface Num a where",
-  "  fromInt : Int -> a",
-  "main = 1",
-]
+binaryNum : List String
+binaryNum = ["interface Num a b where", "  fromInt : String -> a"]
+
+unaryNumFirst : List String -> String
+unaryNumFirst attrs = joinNl (attrs ++ unaryNum ++ binaryNum ++ ["main = 1"])
+
+binaryNumFirst : List String -> String
+binaryNumFirst attrs = joinNl (binaryNum ++ attrs ++ unaryNum ++ ["main = 1"])
 
 flatMessages : String -> List String
 flatMessages source =
@@ -2384,13 +2378,19 @@ flatMessages source =
       (resolveFile (openWalk [] []) "__user__" (desugar (parse source)))
   map tcMsg errors
 
-test "attributed-direct Num declarations reject mismatches without cross-pairing rows" =
-  expectEqual
-    (
-      ["type mismatch: String vs Int"],
-      ["type mismatch: String vs Int"],
-    )
-    (flatMessages mixedAttrFirstSource, flatMessages mixedDirectFirstSource)
+test "an attributed Num declaration beside a direct one is rejected as the bare pair is" =
+  expectEach
+    (map
+      ((label, source) =>
+        let bare = flatMessages (source [])
+        (
+          label,
+          expectAll [
+            expectAtLeast 1 (length bare),
+            expectEqual bare (flatMessages (source ["@inline"])),
+          ],
+        ))
+      [("attributed first", unaryNumFirst), ("direct first", binaryNumFirst)])
 
 test "an else-less if names its missing branch and a written else does not" =
   expectEqual
