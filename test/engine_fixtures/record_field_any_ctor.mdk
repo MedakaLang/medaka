@@ -1,0 +1,44 @@
+-- A field every constructor of a type declares at one position is readable whichever
+-- constructor built the value.  Expected values, read from the constructions:
+--   Shape   `name` and `size` lead all three constructors, which differ in arity:
+--           (dot, 1.5), (box, 2.5), (tri, 4.0); the sizes sum to 8.0.
+--   Slot    a parameter field, one named `value`, and a `Ref` field written through:
+--           7 and 8, then the second cell holds 21.
+--   Plain   one constructor beside them, updated: (3, 5).
+data Shape =
+  | Dot { name : String, size : Float }
+  | Box { name : String, size : Float, depth : Int }
+  | Tri { name : String, size : Float, base : Int, height : Int }
+
+data Slot a =
+  | Left { value : a, cell : Ref Int }
+  | Right { value : a, cell : Ref Int, note : String }
+
+data Plain = Plain { x : Int, y : Int }
+
+shapes : List Shape
+shapes = [
+  Dot { name = "dot", size = 1.5 },
+  Box { name = "box", size = 2.5, depth = 3 },
+  Tri { name = "tri", size = 4.0, base = 1, height = 2 },
+]
+
+total : List Shape -> Float
+total [] = 0.0
+total (s :: rest) = s.size + total rest
+
+bump : Slot Int -> Unit
+bump s = s.cell := !s.cell + s.value
+
+main =
+  println (map (s => (s.name, s.size)) shapes)
+  println (total shapes)
+  let l = Left { value = 7, cell = Ref 1 }
+  let r = Right { value = 8, cell = Ref 5, note = "n" }
+  bump l
+  bump r
+  bump r
+  println (l.value, r.value, !r.cell)
+  let p = Plain { x = 1, y = 5 }
+  let moved = { p | x = 3 }
+  println (moved.x, moved.y)
