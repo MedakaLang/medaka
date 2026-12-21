@@ -103,17 +103,8 @@ lowerContainerLiterals : Expr -> Expr
 lowerDo : Bool -> List DoStmt -> Expr
 lowerLiteralsAndDo : List String -> Expr -> Expr
 lowerSugar : Expr -> Expr
-mapArm : (Expr -> Expr) -> Arm -> Arm
-mapChildren : (Expr -> Expr) -> Expr -> Expr
 mapDecl : (Expr -> Expr) -> Decl -> Decl
-mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapExpr : (Expr -> Expr) -> Expr -> Expr
-mapGuard : (Expr -> Expr) -> Guard -> Guard
-mapGuardArm : (Expr -> Expr) -> GuardArm -> GuardArm
-mapInterp : (Expr -> Expr) -> InterpPart -> InterpPart
-mapKids : (Expr -> Expr) -> Expr -> Expr
-mapKv : (Expr -> Expr) -> (Expr, Expr) -> (Expr, Expr)
-mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapProg : (Expr -> Expr) -> List Decl -> List Decl
 mentionsAny : List String -> Expr -> Bool
 mergeIfaceDecl : Decl -> Decl
