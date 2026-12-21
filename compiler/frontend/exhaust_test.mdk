@@ -423,14 +423,14 @@ nonExhaustiveWarning src = indexOf "non-exhaustive" (exhaustToLines (parse src))
 test "a non-exhaustive local function inside a map literal is warned about" =
   expectSome
     (nonExhaustiveWarning
-      "main =\n  let t = Map { \"k\" => (let rec f (Some x) = x in f (Some 1)) }\n  println t\n")
+      "main =\n  let t = Map { \"k\" => (match 1\n    _ => f (Some 1) where\n      f (Some x) = x) }\n  println t\n")
 
 test "a non-exhaustive local function inside a set literal is warned about" =
   expectSome
     (nonExhaustiveWarning
-      "main =\n  let t = Set { (let rec f (Some x) = x in f (Some 1)), 2 }\n  println t\n")
+      "main =\n  let t = Set { (match 1\n    _ => f (Some 1) where\n      f (Some x) = x), 2 }\n  println t\n")
 
 test "an exhaustive local function inside a map literal is not warned about" =
   expectNone
     (nonExhaustiveWarning
-      "main =\n  let t = Map { \"k\" => (let rec f x = x in f 1) }\n  println t\n")
+      "main =\n  let t = Map { \"k\" => (match 1\n    _ => f 1 where\n      f x = x) }\n  println t\n")

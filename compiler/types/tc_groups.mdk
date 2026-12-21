@@ -494,11 +494,10 @@ checkRecBindNonFunction mctx name e
   | otherwise =
     pushTypeErrorAt mctx TNonrecValueLet (exprLoc e) (letRecNonFunctionMsg name)
 
--- inferLetGroup's ELetGroup is DIFFERENT: it is the SAME node `where` clauses
--- desugar to (parser.mdk whereEol/whereTail/guard-arm-where — verified: no
--- `rec` keyword involved, no AST field distinguishing the two), and a `where`
--- group routinely bundles plain, NON-recursive value helpers alongside real
--- functions (e.g. stdlib/list.mdk's `split`: `where sepLen = length sep; go
+-- inferLetGroup's ELetGroup is different: only a `where` clause builds it
+-- (parser.mdk whereEol/whereTail/ownLineWhereFor), no `rec` keyword is
+-- involved, and a `where` group routinely bundles plain, non-recursive value
+-- helpers alongside real functions (e.g. stdlib/list.mdk's `split`: `where sepLen = length sep; go
 -- ys = …` — sepLen never mentions itself or any sibling). Applying
 -- checkRecBindNonFunction's blunt "not a lambda ⇒ reject" rule here false-
 -- positived on exactly that (confirmed against the tree before landing this).

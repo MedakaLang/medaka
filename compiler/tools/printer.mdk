@@ -1777,7 +1777,7 @@ letBlockPieces (ELetGroup binds body) = do
 -- lint-disable-next-line rule-walker-wildcard
 letBlockPieces _ = None
 
--- One `let rec name args = rhs` statement per binding; a binding of several
+-- One `let` statement per binding (`groupLetKeyword`); a binding of several
 -- clauses has no one-statement spelling, so the group stays `let rec … in`.
 letRecPieces : List LetBind -> Option (List Piece)
 letRecPieces [] = Some []
@@ -1789,12 +1789,19 @@ letRecPiece : String -> List Pat -> Expr -> Piece
 letRecPiece name pats rhs = match exprSpan rhs
   (s, sc, en, ec) => Piece s sc en ec (_ =>
     Cat
-      (text "let rec ")
+      (groupLetKeyword pats rhs)
       (Cat
         (text name)
         (Cat
           (concatD (map (p => Cat (text " ") (printPatAtom p)) pats))
           (sepBody " =" rhs))))
+
+-- The keyword that spells a group's binding as a `let` of its own: `let rec`
+-- takes functions only, so a value binding is a plain `let`.
+groupLetKeyword : List Pat -> Expr -> Doc
+groupLetKeyword pats rhs = match unwrapLams pats rhs
+  ([], _) => text "let "
+  _ => text "let rec "
 
 printDoStmt : DoStmt -> Doc
 printDoStmt (DoBind pat e) =
@@ -1868,6 +1875,8 @@ printDoLetRec isMut pat rhs =
 -- step below the line-final `in`.
 printELet : Bool -> Pat -> Expr -> Expr -> Doc
 printELet True (PVar f _ _) rhs e2 = match unwrapLams [] rhs
+  -- `let rec` of a value is an error, which a plain `let` would hide.
+  ([], _) => letInDoc (text "let rec \{f}") rhs e2
   (args, body) =>
     let headD =
       Cat
@@ -1930,22 +1939,18 @@ unwrapLams acc body = (acc, body)
 
 -- Expression-position `let rec f args = rhs in body` (one binding).  A group
 -- with several bindings cannot be spelled in expression position; it prints as
--- nested `let rec … in` forms.
+-- nested `let … in` forms.
 letRecInDoc : List LetBind -> Expr -> Doc
-letRecInDoc binds body = letRecInDocWith printExprBody binds body
-
--- `final` prints the innermost body.
-letRecInDocWith : (Expr -> Doc) -> List LetBind -> Expr -> Doc
-letRecInDocWith final xs0 body = go xs0
+letRecInDoc binds body = go binds
   where
-    go [] = final body
+    go [] = printExprBody body
     go ((LetBind name clauses _ _) :: rest) =
       let inner = go rest
       match clauses
         [FunClause pats rhs] =>
           let headD =
             Cat
-              (text "let rec ")
+              (groupLetKeyword pats rhs)
               (Cat
                 (text name)
                 (concatD (map (p => Cat (text " ") (printPatAtom p)) pats)))
@@ -2151,20 +2156,14 @@ matchArmDoc (Arm pat guards body) =
 -- a comment on the body's line belongs to the body, not to the bindings after
 -- it, whose lines the group's span covers.
 --
--- Several bindings: `where` follows the body on its last line, bindings indented
--- under it (`multiWhereArmDoc`).  The body's trailing comment moves to that
--- `where` line, since any text after the body's own line would sit inside the
--- comment.  The nested `let rec … in` spelling (`letRecInDocWith`) would scope
--- each binding over only the ones after it, which breaks a binding that refers
--- to a later one, so several bindings never take it.  A single binding nests
--- safely.
+-- `where` follows the body on its last line, bindings indented under it.  The
+-- body's trailing comment moves to that `where` line, since any text after the
+-- body's own line would sit inside the comment.  No `let … in` form reads back
+-- as the group: `let rec` takes functions only, and nested `let`s scope each
+-- binding over only the ones after it.
 armBodyDoc : Expr -> Doc
 armBodyDoc body = match stripLocE body
-  ELetGroup binds inner =>
-    if isMultiBindGroup binds then
-      multiWhereArmDoc binds inner
-    else
-      nestedArmDoc binds inner
+  ELetGroup binds inner => whereArmDoc binds inner
   _ => sepBody " =>" body
 
 -- The body is printed once, without claiming its comments.  A body that breaks
@@ -2173,8 +2172,8 @@ armBodyDoc body = match stripLocE body
 -- whose last line sits inside a block it opens (`endsInLayoutBlock`) is
 -- parenthesized: `where` on that line would join the inner block's last arm or
 -- statement instead of the arm.
-multiWhereArmDoc : List LetBind -> Expr -> Doc
-multiWhereArmDoc binds inner =
+whereArmDoc : List LetBind -> Expr -> Doc
+whereArmDoc binds inner =
   let bodyD = noClaimDoc (_ => printExprBody inner)
   match exprSpan inner
     (_, _, en, ec) =>
@@ -2190,19 +2189,6 @@ multiWhereArmDoc binds inner =
       Cat
         headD
         (Cat (text " where") (Cat trailDoc (Nest 2 (letGroupClauses binds))))
-
-nestedArmDoc : List LetBind -> Expr -> Doc
-nestedArmDoc binds inner =
-  Cat
-    (text " =>")
-    (group
-      (nest
-        (Cat
-          Line
-          (letRecInDocWith
-            (e => soloDoc e (_ => printExprBody e))
-            binds
-            inner))))
 
 -- Does the expression's printed last line belong to a layout block it opens (a
 -- `match` arm, a `do` or block statement)?  Follows the form that prints last
@@ -2224,10 +2210,6 @@ endsInLayoutBlock e = match stripLocE e
   EBinOp ":=" _ r _ => endsInLayoutBlock r
   ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
     False
-
-isMultiBindGroup : List LetBind -> Bool
-isMultiBindGroup (_ :: _ :: _) = True
-isMultiBindGroup _ = False
 
 matchGuardsDoc : List Guard -> Doc
 matchGuardsDoc [] = Nil

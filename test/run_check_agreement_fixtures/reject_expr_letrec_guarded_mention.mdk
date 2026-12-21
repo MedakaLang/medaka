@@ -1,0 +1,4 @@
+-- An expression-level `let rec` takes a lambda on the right, also where the value
+-- names itself only under a lambda and so would not read itself early.
+main =
+  println (let rec v = if True then (x => v x) else (x => x) in 1)
