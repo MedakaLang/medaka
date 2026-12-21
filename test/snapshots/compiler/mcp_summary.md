@@ -1,5 +1,5 @@
 # META
-source_lines=449
+source_lines=451
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_summary.mdk — an MCP tool's JSON answer as text.
@@ -28,6 +28,7 @@ intField key j = andThen (get key j) asInt
 countField : String -> Json -> Int
 countField key j = optionOr 0 (intField key j)
 
+export
 items : String -> Json -> List Json
 items key j = option [] toList (andThen (get key j) asArray)
 
@@ -40,6 +41,7 @@ counted : Int -> String -> String
 counted 1 noun = "1 \{noun}"
 counted n noun = "\{n} \{noun}s"
 
+export
 positionsNote : String
 positionsNote = "Lines and columns are zero-based (UTF-16)."
 
@@ -465,14 +467,14 @@ referenceLine (uses@(first :: _)) =
 (DFunDef false "intField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asInt")))
 (DTypeSig false "countField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Int"))))
 (DFunDef false "countField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "intField") (EVar "key")) (EVar "j"))))
-(DTypeSig false "items" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "Json")))))
+(DTypeSig true "items" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "items" ((PVar "key") (PVar "j")) (EApp (EApp (EApp (EVar "option") (EListLit)) (EVar "toList")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asArray"))))
 (DTypeSig false "isSet" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Bool"))))
 (DFunDef false "isSet" ((PVar "key") (PVar "j")) (EBinOp "==" (EApp (EApp (EVar "get") (EVar "key")) (EVar "j")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True")))))
 (DTypeSig false "counted" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "counted" ((PLit (LInt 1)) (PVar "noun")) (EBinOp "++" (EBinOp "++" (ELit (LString "1 ")) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString ""))))
 (DFunDef false "counted" ((PVar "n") (PVar "noun")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString "s"))))
-(DTypeSig false "positionsNote" (TyCon "String"))
+(DTypeSig true "positionsNote" (TyCon "String"))
 (DFunDef false "positionsNote" () (ELit (LString "Lines and columns are zero-based (UTF-16).")))
 (DTypeSig false "indented" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "indented" ((PVar "text")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "\n"))) (ELit (LString "\n  "))) (EVar "text")))
@@ -596,14 +598,14 @@ referenceLine (uses@(first :: _)) =
 (DFunDef false "intField" ((PVar "key") (PVar "j")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asInt")))
 (DTypeSig false "countField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Int"))))
 (DFunDef false "countField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "intField") (EVar "key")) (EVar "j"))))
-(DTypeSig false "items" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "Json")))))
+(DTypeSig true "items" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "Json")))))
 (DFunDef false "items" ((PVar "key") (PVar "j")) (EApp (EApp (EApp (EVar "option") (EListLit)) (EMethodRef "toList")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asArray"))))
 (DTypeSig false "isSet" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Bool"))))
 (DFunDef false "isSet" ((PVar "key") (PVar "j")) (EBinOp "==" (EApp (EApp (EVar "get") (EVar "key")) (EVar "j")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "True")))))
 (DTypeSig false "counted" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "counted" ((PLit (LInt 1)) (PVar "noun")) (EBinOp "++" (EBinOp "++" (ELit (LString "1 ")) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString ""))))
 (DFunDef false "counted" ((PVar "n") (PVar "noun")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "noun"))) (ELit (LString "s"))))
-(DTypeSig false "positionsNote" (TyCon "String"))
+(DTypeSig true "positionsNote" (TyCon "String"))
 (DFunDef false "positionsNote" () (ELit (LString "Lines and columns are zero-based (UTF-16).")))
 (DTypeSig false "indented" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "indented" ((PVar "text")) (EApp (EApp (EApp (EVar "replaceAll") (ELit (LString "\n"))) (ELit (LString "\n  "))) (EVar "text")))

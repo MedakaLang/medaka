@@ -183,6 +183,7 @@ if mcp:
         "- Find every use of X (whole project) -> medaka_references.\n"
         "- Find a declaration by name -> medaka_symbols with `query`.\n"
         "- Which impls exist -> medaka_implementations.\n"
+        "- Which impl a use runs, and why -> medaka_explain_dispatch.\n"
         "- Format a file -> medaka_fmt.\n"
         "- Lint a file -> medaka_lint.\n"
         "- Run a file's doctests -> medaka_test.\n"

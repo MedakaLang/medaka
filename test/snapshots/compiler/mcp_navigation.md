@@ -1,5 +1,5 @@
 # META
-source_lines=710
+source_lines=696
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
@@ -59,23 +59,9 @@ import tools.agent_symbols.{
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
+import tools.mcp_schema.{objectSchema, property}
 
 -- ── schemas ──────────────────────────────────────────────────────────────────
-
-property : String -> String -> String -> (String, Json)
-property name kind description = (
-  name,
-  jObject [("type", JString kind), ("description", JString description)],
-)
-
-objectSchema : List (String, Json) -> List String -> Json
-objectSchema properties required =
-  jObject
-    ([("type", JString "object"), ("properties", jObject properties)]
-      ++ (if isEmpty required then
-        []
-      else
-        [("required", jArray (map JString required))]))
 
 placeProperties : List (String, Json)
 placeProperties = [
@@ -723,10 +709,7 @@ symbolFields snap uri s site =
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "identifierTokens" false) (mem "implementations" false) (mem "kindName" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "sourceText" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
-(DTypeSig false "property" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "property" ((PVar "name") (PVar "kind") (PVar "description")) (ETuple (EVar "name") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "description")))))))
-(DTypeSig false "objectSchema" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Json"))))
-(DFunDef false "objectSchema" ((PVar "properties") (PVar "required")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EVar "properties")))) (EIf (EApp (EVar "isEmpty") (EVar "required")) (EListLit) (EListLit (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "required")))))))))
+(DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DTypeSig false "placeProperties" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))
 (DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Path to the .mdk file to query."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based line of the position (LSP-style, first line is 0)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A symbol's `handle` from medaka_symbols, instead of file/line/col.")))))
 (DTypeSig false "limitProperty" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))
@@ -855,10 +838,7 @@ symbolFields snap uri s site =
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "identifierTokens" false) (mem "implementations" false) (mem "kindName" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "sourceText" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
-(DTypeSig false "property" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))))
-(DFunDef false "property" ((PVar "name") (PVar "kind") (PVar "description")) (ETuple (EVar "name") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "description")))))))
-(DTypeSig false "objectSchema" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Json"))))
-(DFunDef false "objectSchema" ((PVar "properties") (PVar "required")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EVar "properties")))) (EIf (EApp (EMethodRef "isEmpty") (EVar "required")) (EListLit) (EListLit (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "required")))))))))
+(DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DTypeSig false "placeProperties" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))
 (DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Path to the .mdk file to query."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based line of the position (LSP-style, first line is 0)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A symbol's `handle` from medaka_symbols, instead of file/line/col.")))))
 (DTypeSig false "limitProperty" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))

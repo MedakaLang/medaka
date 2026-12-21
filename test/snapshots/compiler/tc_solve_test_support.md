@@ -1,5 +1,5 @@
 # META
-source_lines=324
+source_lines=315
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_test_support: the whole-check drive, trace sinks and graph probes the drive-level
@@ -21,16 +21,13 @@ import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl, listLen, reverseL}
 import string.{join}
-import support.ordmap.{omEmpty}
 import types.tc_types.{
-  AssumptionTraceEntry(..), DispatchTrace(..), DriveInputs(..), GraphCtx(..),
-  TraceSink(..), MethodReturnMemoView(..), ModuleCtx(..),
-  NumericPredicateTraceEntry(..), DriveOutputs(..), InvocationView(..),
-  TcConfig(..), ElabFacts(..)
+  AssumptionTraceEntry(..), DriveInputs(..), GraphCtx(..), TraceSink(..),
+  MethodReturnMemoView(..), ModuleCtx(..), NumericPredicateTraceEntry(..),
+  DriveOutputs(..), InvocationView(..), TcConfig(..), ElabFacts(..)
 }
-import types.dispatch_evidence.{DispatchSite}
+import types.dispatch_evidence.{DispatchSite, ModuleDispatches(..)}
 import types.evidence.{ScopeId(..)}
-import types.tc_dispatch_evidence.{dispatchRecorder}
 import types.scopes as Scopes
 import types.tc_state.{currentScopeStore}
 import frontend.resolve.{openWalk, resolveFile}
@@ -293,16 +290,10 @@ export
 beginMethodReturnTrace : Unit -> TraceSink
 beginMethodReturnTrace _ = { offTraceSink () | tsMethodReturnEnabled = True }
 
--- A sink whose drive appends every dispatch it settled to [sites]
--- (`tc_dispatch_evidence`).
+-- Every dispatch a drive traced by `dispatchTrace record` settled.
 export
-beginDispatchTrace : Ref (List DispatchSite) -> TraceSink
-beginDispatchTrace sites = { offTraceSink () |
-  tsDispatch = Some DispatchTrace {
-    dtRecorder = dispatchRecorder sites,
-    dtSelections = Ref omEmpty,
-  },
-}
+dispatchSites : Ref (List ModuleDispatches) -> List DispatchSite
+dispatchSites record = flatMap (m => m.mdSites) record.value
 
 -- Test visibility (`typecheck_test.mdk`): the length of [gctx]'s method-cell index,
 -- which spans only its graph lineage.
@@ -336,11 +327,9 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AssumptionTraceEntry" true) (mem "DispatchTrace" true) (mem "DriveInputs" true) (mem "GraphCtx" true) (mem "TraceSink" true) (mem "MethodReturnMemoView" true) (mem "ModuleCtx" true) (mem "NumericPredicateTraceEntry" true) (mem "DriveOutputs" true) (mem "InvocationView" true) (mem "TcConfig" true) (mem "ElabFacts" true))))
-(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AssumptionTraceEntry" true) (mem "DriveInputs" true) (mem "GraphCtx" true) (mem "TraceSink" true) (mem "MethodReturnMemoView" true) (mem "ModuleCtx" true) (mem "NumericPredicateTraceEntry" true) (mem "DriveOutputs" true) (mem "InvocationView" true) (mem "TcConfig" true) (mem "ElabFacts" true))))
+(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" false) (mem "ModuleDispatches" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchRecorder" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveFile" false))))
@@ -430,8 +419,8 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DFunDef false "finishNumericPredicateTrace" ((PVar "sink")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "sink") "tsNumericPredicateEntries") "value")))
 (DTypeSig true "beginMethodReturnTrace" (TyFun (TyCon "Unit") (TyCon "TraceSink")))
 (DFunDef false "beginMethodReturnTrace" (PWild) (ERecordUpdate (EApp (EVar "offTraceSink") (ELit LUnit)) ((fa "tsMethodReturnEnabled" (EVar "True")))))
-(DTypeSig true "beginDispatchTrace" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "DispatchSite"))) (TyCon "TraceSink")))
-(DFunDef false "beginDispatchTrace" ((PVar "sites")) (ERecordUpdate (EApp (EVar "offTraceSink") (ELit LUnit)) ((fa "tsDispatch" (EApp (EVar "Some") (ERecordCreate "DispatchTrace" ((fa "dtRecorder" (EApp (EVar "dispatchRecorder") (EVar "sites"))) (fa "dtSelections" (EApp (EVar "Ref") (EVar "omEmpty"))))))))))
+(DTypeSig true "dispatchSites" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "ModuleDispatches"))) (TyApp (TyCon "List") (TyCon "DispatchSite"))))
+(DFunDef false "dispatchSites" ((PVar "record")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "mdSites"))) (EFieldAccess (EVar "record") "value")))
 (DTypeSig true "evCellsSpanProbe" (TyFun (TyCon "GraphCtx") (TyCon "Int")))
 (DFunDef false "evCellsSpanProbe" ((PVar "gctx")) (EApp (EVar "arrayLength") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "evCells") "value")))
 (DTypeSig true "scopeTraceContext" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -450,11 +439,9 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocated" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AssumptionTraceEntry" true) (mem "DispatchTrace" true) (mem "DriveInputs" true) (mem "GraphCtx" true) (mem "TraceSink" true) (mem "MethodReturnMemoView" true) (mem "ModuleCtx" true) (mem "NumericPredicateTraceEntry" true) (mem "DriveOutputs" true) (mem "InvocationView" true) (mem "TcConfig" true) (mem "ElabFacts" true))))
-(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AssumptionTraceEntry" true) (mem "DriveInputs" true) (mem "GraphCtx" true) (mem "TraceSink" true) (mem "MethodReturnMemoView" true) (mem "ModuleCtx" true) (mem "NumericPredicateTraceEntry" true) (mem "DriveOutputs" true) (mem "InvocationView" true) (mem "TcConfig" true) (mem "ElabFacts" true))))
+(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" false) (mem "ModuleDispatches" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
-(DUse false (UseGroup ("types" "tc_dispatch_evidence") ((mem "dispatchRecorder" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "openWalk" false) (mem "resolveFile" false))))
@@ -544,8 +531,8 @@ matchWarningsNow mctx = match mctx.mcCells.matchWarnings.value
 (DFunDef false "finishNumericPredicateTrace" ((PVar "sink")) (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "sink") "tsNumericPredicateEntries") "value")))
 (DTypeSig true "beginMethodReturnTrace" (TyFun (TyCon "Unit") (TyCon "TraceSink")))
 (DFunDef false "beginMethodReturnTrace" (PWild) (ERecordUpdate (EApp (EVar "offTraceSink") (ELit LUnit)) ((fa "tsMethodReturnEnabled" (EVar "True")))))
-(DTypeSig true "beginDispatchTrace" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "DispatchSite"))) (TyCon "TraceSink")))
-(DFunDef false "beginDispatchTrace" ((PVar "sites")) (ERecordUpdate (EApp (EVar "offTraceSink") (ELit LUnit)) ((fa "tsDispatch" (EApp (EVar "Some") (ERecordCreate "DispatchTrace" ((fa "dtRecorder" (EApp (EVar "dispatchRecorder") (EVar "sites"))) (fa "dtSelections" (EApp (EVar "Ref") (EVar "omEmpty"))))))))))
+(DTypeSig true "dispatchSites" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "ModuleDispatches"))) (TyApp (TyCon "List") (TyCon "DispatchSite"))))
+(DFunDef false "dispatchSites" ((PVar "record")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "mdSites"))) (EFieldAccess (EVar "record") "value")))
 (DTypeSig true "evCellsSpanProbe" (TyFun (TyCon "GraphCtx") (TyCon "Int")))
 (DFunDef false "evCellsSpanProbe" ((PVar "gctx")) (EApp (EVar "arrayLength") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "evCells") "value")))
 (DTypeSig true "scopeTraceContext" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyTuple (TyCon "String") (TyCon "String")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=582
+source_lines=602
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatch`): it
@@ -22,8 +22,8 @@ import support.ordmap.{
 import support.util.{contains, isNonEmptyL}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
-  InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
-  Owner(..), Premise(..), SiteUse(..)
+  InstanceFacts(..), InterfaceId(..), MethodBody(..), ModuleDispatches(..),
+  NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
 }
 import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono, ppGo, ppTyAtom}
@@ -47,12 +47,12 @@ import types.tc_solve_entail.{
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_state.{currentScopeStore, renderEvidenceBinder}
 import types.tc_types.{
-  DispatchRecorder, EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GivenEntry(..), GivenProvenance(..), GraphCtx(..), GraphRun(..), ImplRow(..),
-  InstRef(..), MethodReturnRequest(..), MethodReturnResolution(..),
-  ModuleCells(..), ModuleCtx(..), Obligation(..), PendingDictApp(..),
-  PendingMethodDict(..), PredicateSlot(..), PredicateSlotArgs(..),
-  RecDictApp(..), SelectionNote(..), SiteKind(..)
+  DispatchRecorder, DispatchTrace(..), TraceSink(..), EvCell(..), EvDest(..),
+  GoalKind(..), GoalPayload(..), GivenEntry(..), GivenProvenance(..),
+  GraphCtx(..), GraphRun(..), ImplRow(..), InstRef(..), MethodReturnRequest(..),
+  MethodReturnResolution(..), ModuleCells(..), ModuleCtx(..), Obligation(..),
+  PendingDictApp(..), PendingMethodDict(..), PredicateSlot(..),
+  PredicateSlotArgs(..), RecDictApp(..), SelectionNote(..), SiteKind(..)
 }
 
 -- What a module's records are built from: its record, its visible impls by route word, its
@@ -91,11 +91,27 @@ data SolvedUse = SolvedUse {
   suMethod : Option String,
 }
 
--- The recorder that adds each module's sites to [sites], in the order their goals were
--- recorded, ahead of those of the modules drained before it.
+-- A trace whose drive adds to [record] the dispatches of each module it drains, the latest
+-- module first, and records nothing else.
 export
-dispatchRecorder : Ref (List DispatchSite) -> DispatchRecorder
-dispatchRecorder sites mctx selections goals =
+dispatchTrace : Ref (List ModuleDispatches) -> TraceSink
+dispatchTrace record = TraceSink {
+  tsAssumptionEnabled = False,
+  tsAssumptionEntries = Ref [],
+  tsNumericPredicateEnabled = False,
+  tsNumericPredicateEntries = Ref [],
+  tsMethodReturnEnabled = False,
+  tsMethodReturnEntries = Ref [],
+  tsDispatch = Some DispatchTrace {
+    dtRecorder = dispatchRecorder record,
+    dtSelections = Ref omEmpty,
+  },
+}
+
+-- The recorder that adds each module's dispatches to [record], a module's in the order
+-- their goals were recorded.
+dispatchRecorder : Ref (List ModuleDispatches) -> DispatchRecorder
+dispatchRecorder record mctx selections goals =
   let rc = Recorder {
     rcModule = mctx,
     rcRows = rowsByWord mctx,
@@ -103,7 +119,11 @@ dispatchRecorder sites mctx selections goals =
     rcInferred = omFromNames mctx.mcCells.promotedRef.value omEmpty,
     rcSelections = selectionsByGoal selections,
   }
-  sites := flatMap (sitesOf rc) (reverse goals) ++ sites.value
+  let here = ModuleDispatches {
+    mdModule = mctx.mcCells.currentModuleRef.value,
+    mdSites = flatMap (sitesOf rc) (reverse goals),
+  }
+  record := here :: record.value
 
 -- Two impls sharing a word are a conflict the program is rejected for; the first stands.
 rowsByWord : ModuleCtx -> OrdMap ImplRow
@@ -561,12 +581,12 @@ interfaceId iface = InterfaceId {
 }
 
 implFacts : ImplRow -> ImplFacts
-implFacts (row@(ImplRow _ (InstRef mid _ _) iface heads reqs _ loc)) = ImplFacts {
+implFacts (row@(ImplRow _ (InstRef mid _ _) iface heads reqs _ source)) = ImplFacts {
   implId = rowRouteKey row,
   implModule = mid,
   implHead = "\{iface.irName} \{join " " (map ppTyAtom heads)}",
   implRequires = map requireText reqs,
-  implLoc = loc,
+  implSource = source,
 }
 
 requireText : Require -> String
@@ -591,7 +611,7 @@ ownerAt gctx scope =
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "isNonEmptyL" false))))
-(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SiteUse" true))))
+(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "ModuleDispatches" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SiteUse" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" false) (mem "ppGo" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
@@ -608,14 +628,16 @@ ownerAt gctx scope =
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "directSuperGoals" false) (mem "occurrenceParamMonos" false) (mem "rowRouteKey" false) (mem "selectedRowReqMatch" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DispatchRecorder" false) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "RecDictApp" true) (mem "SelectionNote" true) (mem "SiteKind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DispatchRecorder" false) (mem "DispatchTrace" true) (mem "TraceSink" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "RecDictApp" true) (mem "SelectionNote" true) (mem "SiteKind" true))))
 (DData Private "Recorder" () ((variant "Recorder" (ConNamed (field "rcModule" (TyCon "ModuleCtx")) (field "rcRows" (TyApp (TyCon "OrdMap") (TyCon "ImplRow"))) (field "rcGivens" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "GivenEntry")))) (field "rcInferred" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rcSelections" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SelectionNote"))))))) ())
 (DData Private "VarNames" () ((variant "VarNames" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DData Private "Reader" () ((variant "Reader" (ConNamed (field "rdRecorder" (TyCon "Recorder")) (field "rdScope" (TyCon "ScopeId")) (field "rdNames" (TyCon "VarNames"))))) ())
 (DData Private "PosedGoal" () ((variant "PosedGoal" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) ())
 (DData Private "SolvedUse" () ((variant "SolvedUse" (ConNamed (field "suUse" (TyCon "SiteUse")) (field "suSpan" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "suGoal" (TyApp (TyCon "Option") (TyCon "PosedGoal"))) (field "suRoute" (TyCon "Route")) (field "suBuiltin" (TyApp (TyCon "Option") (TyCon "String"))) (field "suMethod" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DTypeSig true "dispatchRecorder" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "DispatchSite"))) (TyCon "DispatchRecorder")))
-(DFunDef false "dispatchRecorder" ((PVar "sites") (PVar "mctx") (PVar "selections") (PVar "goals")) (EBlock (DoLet false false (PVar "rc") (ERecordCreate "Recorder" ((fa "rcModule" (EVar "mctx")) (fa "rcRows" (EApp (EVar "rowsByWord") (EVar "mctx"))) (fa "rcGivens" (EApp (EVar "givensByName") (EVar "mctx"))) (fa "rcInferred" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value")) (EVar "omEmpty"))) (fa "rcSelections" (EApp (EVar "selectionsByGoal") (EVar "selections")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sites")) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "sitesOf") (EVar "rc"))) (EApp (EVar "reverse") (EVar "goals"))) (EFieldAccess (EVar "sites") "value"))))))
+(DTypeSig true "dispatchTrace" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "ModuleDispatches"))) (TyCon "TraceSink")))
+(DFunDef false "dispatchTrace" ((PVar "record")) (ERecordCreate "TraceSink" ((fa "tsAssumptionEnabled" (EVar "False")) (fa "tsAssumptionEntries" (EApp (EVar "Ref") (EListLit))) (fa "tsNumericPredicateEnabled" (EVar "False")) (fa "tsNumericPredicateEntries" (EApp (EVar "Ref") (EListLit))) (fa "tsMethodReturnEnabled" (EVar "False")) (fa "tsMethodReturnEntries" (EApp (EVar "Ref") (EListLit))) (fa "tsDispatch" (EApp (EVar "Some") (ERecordCreate "DispatchTrace" ((fa "dtRecorder" (EApp (EVar "dispatchRecorder") (EVar "record"))) (fa "dtSelections" (EApp (EVar "Ref") (EVar "omEmpty"))))))))))
+(DTypeSig false "dispatchRecorder" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "ModuleDispatches"))) (TyCon "DispatchRecorder")))
+(DFunDef false "dispatchRecorder" ((PVar "record") (PVar "mctx") (PVar "selections") (PVar "goals")) (EBlock (DoLet false false (PVar "rc") (ERecordCreate "Recorder" ((fa "rcModule" (EVar "mctx")) (fa "rcRows" (EApp (EVar "rowsByWord") (EVar "mctx"))) (fa "rcGivens" (EApp (EVar "givensByName") (EVar "mctx"))) (fa "rcInferred" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value")) (EVar "omEmpty"))) (fa "rcSelections" (EApp (EVar "selectionsByGoal") (EVar "selections")))))) (DoLet false false (PVar "here") (ERecordCreate "ModuleDispatches" ((fa "mdModule" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (fa "mdSites" (EApp (EApp (EVar "flatMap") (EApp (EVar "sitesOf") (EVar "rc"))) (EApp (EVar "reverse") (EVar "goals"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "record")) (EBinOp "::" (EVar "here") (EFieldAccess (EVar "record") "value"))))))
 (DTypeSig false "rowsByWord" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyCon "ImplRow"))))
 (DFunDef false "rowsByWord" ((PVar "mctx")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "rowRouteKey") (EVar "row"))) (EVar "row")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverse") (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))))
 (DTypeSig false "givensByName" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "GivenEntry")))))
@@ -712,7 +734,7 @@ ownerAt gctx scope =
 (DTypeSig false "interfaceId" (TyFun (TyCon "IfaceRef") (TyCon "InterfaceId")))
 (DFunDef false "interfaceId" ((PVar "iface")) (ERecordCreate "InterfaceId" ((fa "interfaceModule" (EMatch (EFieldAccess (EVar "iface") "irOrigin") (arm (PCon "OriginModule" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (POr (PCon "OriginBuiltin") (PCon "OriginUnresolved")) () (EVar "None")))) (fa "interfaceName" (EFieldAccess (EVar "iface") "irName")))))
 (DTypeSig false "implFacts" (TyFun (TyCon "ImplRow") (TyCon "ImplFacts")))
-(DFunDef false "implFacts" ((PAs "row" (PCon "ImplRow" PWild (PCon "InstRef" (PVar "mid") PWild PWild) (PVar "iface") (PVar "heads") (PVar "reqs") PWild (PVar "loc")))) (ERecordCreate "ImplFacts" ((fa "implId" (EApp (EVar "rowRouteKey") (EVar "row"))) (fa "implModule" (EVar "mid")) (fa "implHead" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppTyAtom")) (EVar "heads"))))) (ELit (LString "")))) (fa "implRequires" (EApp (EApp (EVar "map") (EVar "requireText")) (EVar "reqs"))) (fa "implLoc" (EVar "loc")))))
+(DFunDef false "implFacts" ((PAs "row" (PCon "ImplRow" PWild (PCon "InstRef" (PVar "mid") PWild PWild) (PVar "iface") (PVar "heads") (PVar "reqs") PWild (PVar "source")))) (ERecordCreate "ImplFacts" ((fa "implId" (EApp (EVar "rowRouteKey") (EVar "row"))) (fa "implModule" (EVar "mid")) (fa "implHead" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppTyAtom")) (EVar "heads"))))) (ELit (LString "")))) (fa "implRequires" (EApp (EApp (EVar "map") (EVar "requireText")) (EVar "reqs"))) (fa "implSource" (EVar "source")))))
 (DTypeSig false "requireText" (TyFun (TyCon "Require") (TyCon "String")))
 (DFunDef false "requireText" ((PRec "Require" ((rf "requireHead" (PVar "name")) (rf "requireArgs" (PVar "args"))) true)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppTyAtom")) (EVar "args"))))) (ELit (LString ""))))
 (DTypeSig false "ownerAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyCon "Owner"))))
@@ -724,7 +746,7 @@ ownerAt gctx scope =
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "isNonEmptyL" false))))
-(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SiteUse" true))))
+(DUse false (UseGroup ("types" "dispatch_evidence") ((mem "DispatchSite" true) (mem "Evidence" true) (mem "GivenFacts" true) (mem "Goal" true) (mem "ImplFacts" true) (mem "InstanceFacts" true) (mem "InterfaceId" true) (mem "MethodBody" true) (mem "ModuleDispatches" true) (mem "NoEvidenceReason" true) (mem "Owner" true) (mem "Premise" true) (mem "SiteUse" true))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" false) (mem "ppGo" false) (mem "ppTyAtom" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "ifaceWordOf" false))))
@@ -741,14 +763,16 @@ ownerAt gctx scope =
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "builtinOperandHead" false) (mem "directSuperGoals" false) (mem "occurrenceParamMonos" false) (mem "rowRouteKey" false) (mem "selectedRowReqMatch" false))))
 (DUse false (UseGroup ("types" "tc_solve_givens") ((mem "lookupPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DispatchRecorder" false) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "RecDictApp" true) (mem "SelectionNote" true) (mem "SiteKind" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DispatchRecorder" false) (mem "DispatchTrace" true) (mem "TraceSink" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GivenEntry" true) (mem "GivenProvenance" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplRow" true) (mem "InstRef" true) (mem "MethodReturnRequest" true) (mem "MethodReturnResolution" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "RecDictApp" true) (mem "SelectionNote" true) (mem "SiteKind" true))))
 (DData Private "Recorder" () ((variant "Recorder" (ConNamed (field "rcModule" (TyCon "ModuleCtx")) (field "rcRows" (TyApp (TyCon "OrdMap") (TyCon "ImplRow"))) (field "rcGivens" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "GivenEntry")))) (field "rcInferred" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "rcSelections" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SelectionNote"))))))) ())
 (DData Private "VarNames" () ((variant "VarNames" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DData Private "Reader" () ((variant "Reader" (ConNamed (field "rdRecorder" (TyCon "Recorder")) (field "rdScope" (TyCon "ScopeId")) (field "rdNames" (TyCon "VarNames"))))) ())
 (DData Private "PosedGoal" () ((variant "PosedGoal" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) ())
 (DData Private "SolvedUse" () ((variant "SolvedUse" (ConNamed (field "suUse" (TyCon "SiteUse")) (field "suSpan" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "suGoal" (TyApp (TyCon "Option") (TyCon "PosedGoal"))) (field "suRoute" (TyCon "Route")) (field "suBuiltin" (TyApp (TyCon "Option") (TyCon "String"))) (field "suMethod" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DTypeSig true "dispatchRecorder" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "DispatchSite"))) (TyCon "DispatchRecorder")))
-(DFunDef false "dispatchRecorder" ((PVar "sites") (PVar "mctx") (PVar "selections") (PVar "goals")) (EBlock (DoLet false false (PVar "rc") (ERecordCreate "Recorder" ((fa "rcModule" (EVar "mctx")) (fa "rcRows" (EApp (EVar "rowsByWord") (EVar "mctx"))) (fa "rcGivens" (EApp (EVar "givensByName") (EVar "mctx"))) (fa "rcInferred" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value")) (EVar "omEmpty"))) (fa "rcSelections" (EApp (EVar "selectionsByGoal") (EVar "selections")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "sites")) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "sitesOf") (EVar "rc"))) (EApp (EVar "reverse") (EVar "goals"))) (EFieldAccess (EVar "sites") "value"))))))
+(DTypeSig true "dispatchTrace" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "ModuleDispatches"))) (TyCon "TraceSink")))
+(DFunDef false "dispatchTrace" ((PVar "record")) (ERecordCreate "TraceSink" ((fa "tsAssumptionEnabled" (EVar "False")) (fa "tsAssumptionEntries" (EApp (EVar "Ref") (EListLit))) (fa "tsNumericPredicateEnabled" (EVar "False")) (fa "tsNumericPredicateEntries" (EApp (EVar "Ref") (EListLit))) (fa "tsMethodReturnEnabled" (EVar "False")) (fa "tsMethodReturnEntries" (EApp (EVar "Ref") (EListLit))) (fa "tsDispatch" (EApp (EVar "Some") (ERecordCreate "DispatchTrace" ((fa "dtRecorder" (EApp (EVar "dispatchRecorder") (EVar "record"))) (fa "dtSelections" (EApp (EVar "Ref") (EVar "omEmpty"))))))))))
+(DTypeSig false "dispatchRecorder" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "ModuleDispatches"))) (TyCon "DispatchRecorder")))
+(DFunDef false "dispatchRecorder" ((PVar "record") (PVar "mctx") (PVar "selections") (PVar "goals")) (EBlock (DoLet false false (PVar "rc") (ERecordCreate "Recorder" ((fa "rcModule" (EVar "mctx")) (fa "rcRows" (EApp (EVar "rowsByWord") (EVar "mctx"))) (fa "rcGivens" (EApp (EVar "givensByName") (EVar "mctx"))) (fa "rcInferred" (EApp (EApp (EVar "omFromNames") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "promotedRef") "value")) (EVar "omEmpty"))) (fa "rcSelections" (EApp (EVar "selectionsByGoal") (EVar "selections")))))) (DoLet false false (PVar "here") (ERecordCreate "ModuleDispatches" ((fa "mdModule" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (fa "mdSites" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "sitesOf") (EVar "rc"))) (EApp (EVar "reverse") (EVar "goals"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "record")) (EBinOp "::" (EVar "here") (EFieldAccess (EVar "record") "value"))))))
 (DTypeSig false "rowsByWord" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyCon "ImplRow"))))
 (DFunDef false "rowsByWord" ((PVar "mctx")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "row")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "rowRouteKey") (EVar "row"))) (EVar "row")) (EVar "acc")))) (EVar "omEmpty")) (EApp (EVar "reverse") (EApp (EVar "ieRowsAll") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "bodyImplEnvRef") "value")))))
 (DTypeSig false "givensByName" (TyFun (TyCon "ModuleCtx") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "GivenEntry")))))
@@ -845,7 +869,7 @@ ownerAt gctx scope =
 (DTypeSig false "interfaceId" (TyFun (TyCon "IfaceRef") (TyCon "InterfaceId")))
 (DFunDef false "interfaceId" ((PVar "iface")) (ERecordCreate "InterfaceId" ((fa "interfaceModule" (EMatch (EFieldAccess (EVar "iface") "irOrigin") (arm (PCon "OriginModule" (PVar "m")) () (EApp (EVar "Some") (EVar "m"))) (arm (POr (PCon "OriginBuiltin") (PCon "OriginUnresolved")) () (EVar "None")))) (fa "interfaceName" (EFieldAccess (EVar "iface") "irName")))))
 (DTypeSig false "implFacts" (TyFun (TyCon "ImplRow") (TyCon "ImplFacts")))
-(DFunDef false "implFacts" ((PAs "row" (PCon "ImplRow" PWild (PCon "InstRef" (PVar "mid") PWild PWild) (PVar "iface") (PVar "heads") (PVar "reqs") PWild (PVar "loc")))) (ERecordCreate "ImplFacts" ((fa "implId" (EApp (EVar "rowRouteKey") (EVar "row"))) (fa "implModule" (EVar "mid")) (fa "implHead" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "ppTyAtom")) (EVar "heads"))))) (ELit (LString "")))) (fa "implRequires" (EApp (EApp (EMethodRef "map") (EVar "requireText")) (EVar "reqs"))) (fa "implLoc" (EVar "loc")))))
+(DFunDef false "implFacts" ((PAs "row" (PCon "ImplRow" PWild (PCon "InstRef" (PVar "mid") PWild PWild) (PVar "iface") (PVar "heads") (PVar "reqs") PWild (PVar "source")))) (ERecordCreate "ImplFacts" ((fa "implId" (EApp (EVar "rowRouteKey") (EVar "row"))) (fa "implModule" (EVar "mid")) (fa "implHead" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "iface") "irName"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "ppTyAtom")) (EVar "heads"))))) (ELit (LString "")))) (fa "implRequires" (EApp (EApp (EMethodRef "map") (EVar "requireText")) (EVar "reqs"))) (fa "implSource" (EVar "source")))))
 (DTypeSig false "requireText" (TyFun (TyCon "Require") (TyCon "String")))
 (DFunDef false "requireText" ((PRec "Require" ((rf "requireHead" (PVar "name")) (rf "requireArgs" (PVar "args"))) true)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "ppTyAtom")) (EVar "args"))))) (ELit (LString ""))))
 (DTypeSig false "ownerAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyCon "Owner"))))

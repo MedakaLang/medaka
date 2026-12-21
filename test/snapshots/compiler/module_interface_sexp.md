@@ -139,7 +139,7 @@ factsFileCodecReading reader = ModuleFileCodec {
 
 export
 moduleFormatVersion : Int
-moduleFormatVersion = 13
+moduleFormatVersion = 14
 
 fileTag : String
 fileTag = "medaka-module"
@@ -912,7 +912,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "factsFileCodecReading" (TyFun (TyCon "SectionReader") (TyCon "ModuleFileCodec")))
 (DFunDef false "factsFileCodecReading" ((PVar "reader")) (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "fileTag")) (fa "mfEncode" (EVar "sectionLine")) (fa "mfDecode" (EVar "reader")))))
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 13)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 14)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig true "isModuleFile" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1070,7 +1070,7 @@ stale (Some component) = Err (StaleKey component)
 (DTypeSig true "factsFileCodecReading" (TyFun (TyCon "SectionReader") (TyCon "ModuleFileCodec")))
 (DFunDef false "factsFileCodecReading" ((PVar "reader")) (ERecordCreate "ModuleFileCodec" ((fa "mfTag" (EVar "fileTag")) (fa "mfEncode" (EVar "sectionLine")) (fa "mfDecode" (EVar "reader")))))
 (DTypeSig true "moduleFormatVersion" (TyCon "Int"))
-(DFunDef false "moduleFormatVersion" () (ELit (LInt 13)))
+(DFunDef false "moduleFormatVersion" () (ELit (LInt 14)))
 (DTypeSig false "fileTag" (TyCon "String"))
 (DFunDef false "fileTag" () (ELit (LString "medaka-module")))
 (DTypeSig true "isModuleFile" (TyFun (TyCon "String") (TyCon "Bool")))
