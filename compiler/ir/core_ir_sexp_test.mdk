@@ -17,7 +17,6 @@ import test.{
   expectEach,
   expectEqual,
   expectFalse,
-  expectNotEqual,
   expectTextContainsAll,
   expectTrue,
   fail,
@@ -69,6 +68,8 @@ import test_process.{underRoot}
 import support.util.{listLen, escStr}
 import list.{sortOn}
 import map as BM
+import set as DS
+import env as Env
 import string as S
 import types.capability_manifest.{
   EntryKey(..),
@@ -565,8 +566,41 @@ corpusExclusions = [
   "string_ranges_infix.mdk",
 ]
 
+-- True in the tier that round-trips every engine fixture.
+deep : Unit -> <IO> Bool
+deep () = Env.getOr "CORE_SEXP_DEEP" "0" == "1"
+
+-- The fixtures the default tier round-trips.  Their dumps carry every form in
+-- `roundTripFields`, nearly all of them in two fixtures.  debug_control_chars
+-- and to_fixed are here for their literals: escaped control characters and
+-- floats written with an exponent.
+corpusSample : List String
+corpusSample = [
+  "arrays_ranges.mdk",
+  "authority_handle.mdk",
+  "debug_control_chars.mdk",
+  "fs_family_links_times.mdk",
+  "fs_family_messy_tree.mdk",
+  "fs_family_stat_size.mdk",
+  "fs_family_stat_tuple.mdk",
+  "i32_signed_edges.mdk",
+  "i64_signed_edges.mdk",
+  "int_range_top_bound.mdk",
+  "named_authority.mdk",
+  "or_pattern_guards.mdk",
+  "or_pattern_match.mdk",
+  "range_pat_tree.mdk",
+  "record_field_order_unscanned_ctor.mdk",
+  "record_ordinals_written_vs_declared.mdk",
+  "record_positional_one_shape.mdk",
+  "to_fixed.mdk",
+  "wide_literal_bystanders.mdk",
+]
+
 -- The printed forms of the fields a dump must carry through a round trip.  The
--- corpus must exercise every one, or a fixpoint over it proves nothing of it.
+-- fixtures of either tier must exercise every one, or a fixpoint over them
+-- proves nothing of it.  Every construct that some engine fixture's dump lacks
+-- is named here, which the deep tier checks, so the sample drops none.
 roundTripFields : List String
 roundTripFields = [
   "CallExact true)",
@@ -576,24 +610,95 @@ roundTripFields = [
   "CallDynamic",
   "(CFieldAccess ",
   "(CRecord ",
+  "(cf ",
   "(CRecordUpdate ",
+  "(CVariantUpdate ",
+  "(CLet ",
+  "(CRangeList ",
+  "(CRangeArray ",
+  "(CGBool ",
+  "(CGBind ",
+  "(CTGuard ",
+  "(armalt ",
+  "(CTBranch HCons ",
+  "(CTBranch HUnit ",
+  "(HLit ",
+  "(PAs ",
+  "(PRng ",
   "(LFloat ",
+  "(LI64 ",
+  " RTU8",
+  " RTU16",
+  " RTU32",
+  " RTI32",
+  " RTI64",
+  "(join ",
+  "(path none)",
+  "(path (some ",
+  "(prefix none)",
+  "(prefix (some ",
   "(binder-types",
   "(init-order",
   "(LInt 4611686018427387903)",
   "(LInt -4611686018427387904)",
 ]
 
--- The verdict on one fixture, and the fields its dump carries.
-roundTripFixture : List Decl ->
+-- Every other piece of a list, from the first.
+alternate : List a -> List a
+alternate (x :: _ :: rest) = x :: alternate rest
+alternate xs = xs
+
+-- The node tags and bare words of [text], a dump or a printed form: what is left
+-- once its string literals and numbers are gone.
+constructsOf : String -> DS.Set String
+constructsOf text =
+  let unescaped = S.replaceAll "\\\"" "" (S.replaceAll "\\\\" "" text)
+  let bare = S.join " " (alternate (S.split "\"" unescaped))
+  let isNumber w = any (d => S.startsWith d w) numberStarts
+  fold
+    (seen w => if DS.has w seen || isNumber w then seen else DS.insert w seen)
+    DS.empty
+    (S.words (S.replaceAll "(" " " (S.replaceAll ")" " " bare)))
+
+numberStarts : List String
+numberStarts = ["-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
+-- The constructs that some of [dumps] carry and others lack, less those
+-- `roundTripFields` names.
+unlistedConstructs : List (DS.Set String) -> List String
+unlistedConstructs [] = []
+unlistedConstructs (first :: rest) =
+  let common = fold DS.intersection first rest
+  let listed = constructsOf (S.join " " roundTripFields)
+  toList (DS.difference (DS.unions (first :: rest)) (DS.union common listed))
+
+test "a dump's constructs are its tags and words, not its strings or numbers" =
+  expectEqual
+    ["CApp", "CLit", "CallExact", "LInt", "LString", "true"]
+    (toList
+      (constructsOf
+        "(CApp (CLit (LString \"a (CVar \\\" \\\\\")) ((CLit (LInt -3))) CallExact true)"))
+
+test "a construct only some dumps carry is unlisted unless a field names it" =
+  expectEqual
+    ["CStatic"]
+    (unlistedConstructs
+      (map constructsOf [
+        "(CVar AGlobal)", "(CStatic (CVar AGlobal))", "(CLet (CVar AGlobal))"
+      ]))
+
+-- The verdict on one fixture, the fields its dump carries, and, in the deep
+-- tier, its constructs.
+roundTripFixture : Bool ->
+  List Decl ->
   List Decl ->
   String ->
-  <IO> ((String, Expectation), List String)
-roundTripFixture runtimeDecls coreDecls name =
+  <IO> ((String, Expectation), List String, DS.Set String)
+roundTripFixture full runtimeDecls coreDecls name =
   let dir = underRoot "test/engine_fixtures"
   let roots = [dir, underRoot "stdlib"]
   match loweredEntry runtimeDecls coreDecls "\{dir}/\{name}" roots
-    Err e => ((name, fail e), [])
+    Err e => ((name, fail e), [], DS.empty)
     Ok prog =>
       let text = cprogramToSexp prog
       let back = parseCProgram text
@@ -616,36 +721,52 @@ roundTripFixture runtimeDecls coreDecls name =
           ],
         ),
         filter (f => S.contains f text) roundTripFields,
+        if full then constructsOf text else DS.empty,
       )
 
--- Every engine fixture's verdict, and the check that together they carry every
--- field a dump must round-trip.
-corpusRoundTrip : Unit -> <IO, FileRead> Result String Expectation
-corpusRoundTrip () = do
+-- The verdict on every fixture of the tier, and the check that together they
+-- carry every field a dump must round-trip.
+corpusRoundTrip : Bool -> <IO, FileRead> Result String Expectation
+corpusRoundTrip full = do
   entries <- listDir (underRoot "test/engine_fixtures")
   rsrc <- readFile (underRoot "stdlib/runtime.mdk")
   csrc <- readFile (underRoot "stdlib/core.mdk")
   let runtimeDecls = desugar (parse rsrc)
   let coreDecls = desugar (parse csrc)
   let names =
-    sortOn
-      (n => n)
-      (filter
-        (n => S.endsWith ".mdk" n && not (elem n corpusExclusions))
-        entries)
-  let results = map (roundTripFixture runtimeDecls coreDecls) names
-  let seen = flatMap snd results
+    if full then
+      sortOn
+        (n => n)
+        (filter
+          (n => S.endsWith ".mdk" n && not (elem n corpusExclusions))
+          entries)
+    else
+      corpusSample
+  let results = map (roundTripFixture full runtimeDecls coreDecls) names
+  let seen = flatMap ((_, fields, _) => fields) results
+  let unlisted =
+    if full then
+      unlistedConstructs (map ((_, _, constructs) => constructs) results)
+    else
+      []
   Ok
     (expectAll [
-      labelFail "the corpus is not empty" (expectNotEqual [] names),
       labelFail
-        "the corpus carries every field"
+        "the sample is part of the corpus"
+        (expectEqual [] (filter (n => not (elem n entries)) corpusSample)),
+      labelFail
+        "the fixtures carry every field"
         (expectEqual [] (filter (f => not (elem f seen)) roundTripFields)),
-      expectEach (map fst results),
+      labelFail
+        "roundTripFields names every construct that some dump lacks"
+        (expectEqual [] unlisted),
+      expectEach (map ((verdict, _, _) => verdict) results),
     ])
 
-test "every engine fixture's lowered program round-trips through its dump" =
-  match corpusRoundTrip ()
+-- CORE_SEXP_DEEP=1 (the nightly `compiler-breadth` job) takes every engine
+-- fixture; otherwise `corpusSample`.
+test "the engine fixtures' lowered programs round-trip through their dumps (a sample; all of them under CORE_SEXP_DEEP=1)" =
+  match corpusRoundTrip (deep ())
     Ok verdict => verdict
     Err e => fail e
 
