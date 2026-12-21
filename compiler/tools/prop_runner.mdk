@@ -151,9 +151,6 @@ export
 buildGenEnv : List Decl -> List Decl -> GenEnv
 buildGenEnv _ allDecls = GenEnv (buildPlanEnv allDecls) omEmpty
 
-buildGenEnvWithPlan : List Decl -> PlanEnv -> GenEnv
-buildGenEnvWithPlan _ planEnv = GenEnv planEnv omEmpty
-
 export
 buildGenEnvWithHelpers : List Decl -> PlanEnv -> List PropHelper -> GenEnv
 buildGenEnvWithHelpers _ planEnv helpers =
@@ -1207,28 +1204,6 @@ runAllPropRequestsResults facts requests propLines evalEnv program allDecls =
     (buildGenEnv program allDecls)
     evalEnv
     (filterProps program)
-
--- The command path supplies the paired raw/elaborated graph retained by its
--- loader.  Keep the historical entry above for direct callers, while making
--- identity/visibility decisions from the graph rather than a spelling scan.
-export
-runAllPlannedPropRequestsResults : String ->
-  List PlanModule ->
-  List PropRequest ->
-  List (String, Int) ->
-  EvalEnv (Value e) ->
-  List Decl ->
-  <e> List PropResult
-runAllPlannedPropRequestsResults root modules requests propLines evalEnv program =
-  match buildPlanEnvModules root modules
-    Ok planEnv =>
-      runPropRequestsInEnv
-        requests
-        propLines
-        (buildGenEnvWithPlan (runtimeModuleDecls modules) planEnv)
-        evalEnv
-        (filterProps program)
-    Err err => map (requestPlanError err) requests
 
 export
 preparePlannedPropRequests : String ->
