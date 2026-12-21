@@ -366,6 +366,25 @@ link = "production"
 # were wrong because of it. It is now `tiers` and it is DERIVED-AND-CHECKED —
 # see the `tiers` section above and test/diff_compiler_tier_drift.sh.
 
+# A gate name may not hold '-' (`medaka gate verify`), so a project directory's is
+# spelled '_' here; `test/preflight.sh`'s project arm matches either.
+[[gate]]
+name = "agent_service/test/check"
+area = "infra"
+shard = "gates_4"
+project = "agent-service"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "agent-service/test/check_test.mdk"
+oracles = []
+sources = ["agent-service/*", "scripts/make_dist.sh", "scripts/medaka-mcp-wrapper.sh", ".mcp.json", "compiler/tools/mcp.mdk", "compiler/tools/mcp_identity.mdk"]
+corpus = []
+toolchain = ["clang"]
+prepare = []
+link = "production"
+
 [[gate]]
 name = "gzip/test/deflate_oracle"
 area = "engines"
@@ -4675,7 +4694,7 @@ kind = "exec"
 migration = "shell:external-harness"
 run = "test/diff_compiler_mcp_prototypes.sh"
 oracles = []
-sources = ["scripts/mcp_bench/*"]
+sources = ["scripts/mcp_bench/*", "agent-service/test/offline.py"]
 corpus = []
 toolchain = []
 prepare = []
