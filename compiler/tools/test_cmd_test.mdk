@@ -21,7 +21,8 @@ import tools.prop_runner.{
   propResultName
 }
 import tools.test_pins.{
-  PinIndex, PinKind(..), TestExpectedFailure(..), TestPin(..), buildPinIndex
+  PinIndex, PinKind(..), TargetPins(..), TestExpectedFailure(..), TestPin(..),
+  buildPinIndex
 }
 import tools.test_pins_report.{
   GradedProp, GradedTest, gradeProps, gradeTests, gradedPropRaw, gradedTestRaw
@@ -2629,6 +2630,9 @@ test "a directory child is told --quiet only when the run is quiet" = expectAll
         (testChildArgs [EngInterp] OmitPlainPasses 100 None None "f.mdk")),
   ]
 
+quietPins : TargetPins
+quietPins = TargetPins { file = "q.mdk", index = quietPinIndex }
+
 quietPinIndex : PinIndex
 quietPinIndex =
   resultOr
@@ -2658,7 +2662,7 @@ propRowNames : List GradedProp -> List String
 propRowNames rows = map (row => propResultName (gradedPropRaw row)) rows
 
 test "a quiet test phase keeps every row that is not a plain pass" =
-  let rows = gradeTests quietPinIndex "q.mdk" [
+  let rows = gradeTests quietPins [
     ("eval", "fine", 3, Pass "a" "a"),
     ("eval", "fails", 5, Fail "m" "e" "a"),
     ("eval", "errs", 7, Errored "m"),
@@ -2674,7 +2678,7 @@ test "a quiet test phase keeps every row that is not a plain pass" =
   ]
 
 test "a quiet property phase keeps every row that is not a plain pass" =
-  let rows = gradeProps quietPinIndex "q.mdk" [
+  let rows = gradeProps quietPins [
     PropResult "eval" "ok" PropPassedResult None "100 tests" 1 100,
     PropResult "eval" "bad" PropFailedResult (Some PropLawFalse) "false" 1 100,
     PropResult "eval" "err" PropErroredResult (Some PropRuntimeError) "x" 1 100,

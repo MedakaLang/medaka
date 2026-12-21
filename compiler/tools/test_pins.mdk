@@ -48,6 +48,10 @@ public export data TestPin = Pin {
 
 export type PinIndex = OrdMap TestPin
 
+-- The known-red ledger as it applies to one target: its canonical path under the
+-- project root, the selector a pin names it by, and the project's pins.
+public export data TargetPins = TargetPins { file : String, index : PinIndex }
+
 public export data PinObservation =
   | PinPassed
   | PinLawFailure
@@ -377,15 +381,11 @@ buildPinIndexGo (pin :: rest) index =
         "\{pinOrigin}: duplicate selector for '\{pin.pinFile}' / \{pinKindKey pin.pinKind} '\{pin.pinName}' / \{pin.pinEngine}"
     None => buildPinIndexGo rest (omInsert key pin index)
 
+-- The pin on the [kind] declaration [name] of the target under [engine].
 export
-pinFromIndex : PinIndex ->
-  String ->
-  PinKind ->
-  String ->
-  String ->
-  Option TestPin
-pinFromIndex index file kind name engine =
-  omLookup (selectorKey file kind name engine) index
+targetPin : TargetPins -> PinKind -> String -> String -> Option TestPin
+targetPin pins kind name engine =
+  omLookup (selectorKey pins.file kind name engine) pins.index
 
 pinNamePresent : TestPin -> OrdMap Unit -> OrdMap Unit -> Bool
 pinNamePresent pin propNames testNames = match pin.pinKind
