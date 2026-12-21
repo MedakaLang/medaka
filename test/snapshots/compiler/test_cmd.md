@@ -1,5 +1,5 @@
 # META
-source_lines=6493
+source_lines=6367
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
@@ -2467,29 +2467,27 @@ runEnginesTagged : List Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-runEnginesTagged [] _ _ _ _ _ _ _ _ = (True, noTally)
-runEnginesTagged (e :: rest) report trees native target tsrc userDecls examples synthResults =
-  putStrLn ""
-  putStrLn "-- \{engineName e} --"
-  let (ok, tally) =
-    reportDoctests
-      report
-      target
-      (runChosenOn e trees native target tsrc userDecls examples synthResults)
-  let (restOk, restTally) =
-    runEnginesTagged
-      rest
-      report
-      trees
-      native
-      target
-      tsrc
-      userDecls
-      examples
-      synthResults
-  (ok && restOk, tallyAdd tally restTally)
+runEnginesTagged xs0 report trees native target tsrc userDecls examples synthResults = go xs0
+  where
+    go [] = (True, noTally)
+    go (e :: rest) =
+      putStrLn ""
+      putStrLn "-- \{engineName e} --"
+      let (ok, tally) =
+        reportDoctests
+          report
+          target
+          (runChosenOn
+            e
+            trees
+            native
+            target
+            tsrc
+            userDecls
+            examples
+            synthResults)
+      let (restOk, restTally) = go rest
+      (ok && restOk, tallyAdd tally restTally)
 
 -- ── engine dispatch (#81 Stage 3) ────────────────────────────────────────────
 -- The SINGLE call site that picks an execution engine. `EngInterp` runs
@@ -2614,13 +2612,12 @@ renderExamplesGo : List (String, Value e) ->
   Int ->
   List Example ->
   <e> List (Result String String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renderExamplesGo _ _ _ _ [] = []
-renderExamplesGo _ _ [] _ (_ :: _) = []
-renderExamplesGo env diags (sr :: srRest) i (ex :: rest) =
-  renderOneExample env diags sr i ex
-    :: renderExamplesGo env diags srRest (i + 1) rest
+renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
+  where
+    go _ _ [] = []
+    go [] _ (_ :: _) = []
+    go (sr :: srRest) i (ex :: rest) =
+      renderOneExample env diags sr i ex :: go srRest (i + 1) rest
 
 -- An example whose synth result is `Err` (it did not parse, or resolve rejected
 -- it) has no binding of its own, so it is never looked up.  Its verdict is that
@@ -3857,20 +3854,15 @@ doctestReportGo : List Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> List (Engine, RunResult)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-doctestReportGo [] _ _ _ _ _ _ _ = []
-doctestReportGo (e :: rest) trees native target tsrc userDecls examples synthResults =
-  (e, runChosenOn e trees native target tsrc userDecls examples synthResults)
-    :: doctestReportGo
-      rest
-      trees
-      native
-      target
-      tsrc
-      userDecls
-      examples
-      synthResults
+doctestReportGo xs0 trees native target tsrc userDecls examples synthResults = go xs0
+  where
+    go [] = []
+    go (e :: rest) =
+      (
+          e,
+          runChosenOn e trees native target tsrc userDecls examples synthResults,
+        )
+        :: go rest
 
 -- Prop phase as pure data: same single-file/multi-module split as the human
 -- path, with raw engine outcomes graded only after both engines complete.
@@ -4019,46 +4011,30 @@ propsReportEngines : List Engine ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-propsReportEngines [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEngines (engine :: rest) worker runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  let here = match probeBackendOf engine
-    None => workerPropRows worker
-    Some backend =>
-      propsReportEnginesInProcess
-        (runNativePlannedPropRequests backend)
-        [engine]
-        runtimeM
-        rawCoreM
-        coreM
-        rawM
-        modsM
-        factsM
-        target
-        tsrc
-        userDecls
-        cases
-        filterOpt
-        file
-        index
-  here
-    ++ propsReportEngines
-      rest
-      worker
-      runtimeM
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
+propsReportEngines xs0 worker runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (engine :: rest) =
+      let here = match probeBackendOf engine
+        None => workerPropRows worker
+        Some backend =>
+          propsReportEnginesInProcess
+            (runNativePlannedPropRequests backend)
+            [engine]
+            runtimeM
+            rawCoreM
+            coreM
+            rawM
+            modsM
+            factsM
+            target
+            tsrc
+            userDecls
+            cases
+            filterOpt
+            file
+            index
+      here ++ go rest
 
 -- The evaluator child runs every selected law and `test` of a file in one
 -- process, so refs and memoized globals stay shared between them. A panic
@@ -4684,54 +4660,32 @@ propsReportEnginesPlain : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-propsReportEnginesPlain _ [] _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEnginesPlain leaf (EngInterp :: rest) rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  withRootEvalEnv factsM coreM modsM (evalEnv =>
-      runAllPlannedPropRequestsResults
-        (rootPlanModuleId rawM target)
-        (planModules rawCoreM coreM rawM modsM)
-        (propRequestsFor index file "eval" userDecls cases filterOpt)
-        (propLineTests tsrc)
-        evalEnv
-        (elaboratedRootProps modsM userDecls))
-    ++ propsReportEnginesPlain
+propsReportEnginesPlain leaf xs0 rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (EngInterp :: rest) =
+      withRootEvalEnv factsM coreM modsM (evalEnv =>
+          runAllPlannedPropRequestsResults
+            (rootPlanModuleId rawM target)
+            (planModules rawCoreM coreM rawM modsM)
+            (propRequestsFor index file "eval" userDecls cases filterOpt)
+            (propLineTests tsrc)
+            evalEnv
+            (elaboratedRootProps modsM userDecls))
+        ++ go rest
+    go (engine :: rest) =
       leaf
-      rest
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
-propsReportEnginesPlain leaf (engine :: rest) rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  leaf
-      target
-      tsrc
-      (planModules rawCoreM coreM rawM modsM)
-      (propRequestsFor index file (engineName engine) userDecls cases filterOpt)
-    ++ propsReportEnginesPlain
-      leaf
-      rest
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
+          target
+          tsrc
+          (planModules rawCoreM coreM rawM modsM)
+          (propRequestsFor
+            index
+            file
+            (engineName engine)
+            userDecls
+            cases
+            filterOpt)
+        ++ go rest
 
 preparedPlans : List PreparedPropRequest -> List GenPlan
 preparedPlans rows = preparedPlansGo rows []
@@ -4775,39 +4729,38 @@ validateHelperPlansGo : PlanEnv ->
   OrdMap Unit ->
   OrdMap String ->
   HelperValidation
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-validateHelperPlansGo planEnv runtimeM rawCoreM rawM plans baseline rejected =
-  let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
-  match helpers
-    [] =>
-      HelperValidation (helperPair runtimeM rawCoreM rawM []) [] rejected None
-    _ =>
-      let (candidate, diags) = helperElaboration runtimeM rawCoreM rawM decls
-      let delta = helperDiagDelta baseline diags
-      let helperFiles = helperFileIndex helpers 0 omEmpty
-      let (bad, unexpected) = helperDiagFailures helperFiles delta omEmpty False
-      if isEmpty (omKeys bad) then
-        if unexpected then
+validateHelperPlansGo planEnv runtimeM rawCoreM rawM plans0 baseline rejected0 = go plans0 rejected0
+  where
+    go plans rejected =
+      let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
+      match helpers
+        [] =>
           HelperValidation
             (helperPair runtimeM rawCoreM rawM [])
             []
             rejected
-            (Some
-              "property helper elaboration produced an unattributed diagnostic")
-        else
-          HelperValidation candidate helpers rejected None
-      else
-        let merged = mergeHelperFailures rejected bad
-        let kept = filterHelperPlans planEnv merged plans
-        validateHelperPlansGo
-          planEnv
-          runtimeM
-          rawCoreM
-          rawM
-          kept
-          baseline
-          merged
+            None
+        _ =>
+          let (candidate, diags) =
+            helperElaboration runtimeM rawCoreM rawM decls
+          let delta = helperDiagDelta baseline diags
+          let helperFiles = helperFileIndex helpers 0 omEmpty
+          let (bad, unexpected) =
+            helperDiagFailures helperFiles delta omEmpty False
+          if isEmpty (omKeys bad) then
+            if unexpected then
+              HelperValidation
+                (helperPair runtimeM rawCoreM rawM [])
+                []
+                rejected
+                (Some
+                  "property helper elaboration produced an unattributed diagnostic")
+            else
+              HelperValidation candidate helpers rejected None
+          else
+            let merged = mergeHelperFailures rejected bad
+            let kept = filterHelperPlans planEnv merged plans
+            go kept merged
 
 helperPair : List Decl ->
   List Decl ->
@@ -5022,51 +4975,39 @@ runProtocolHelperEnginesGo : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-runProtocolHelperEnginesGo _ [] _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-runProtocolHelperEnginesGo leaf (engine :: rest) message rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  let engineText = engineName engine
-  let requests = propRequestsFor index file engineText userDecls cases filterOpt
-  let root = rootPlanModuleId rawM target
-  let modules = planModules rawCoreM coreM rawM modsM
-  let next =
-    runProtocolHelperEnginesGo
-      leaf
-      rest
-      message
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
-  match (planPropRequestsTimed
-    root
-    modules
-    requests
-    (elaboratedRootProps modsM userDecls))
-    Err err =>
-      preparedResults (map (preparedPlanError engineText err) requests) ++ next
-    Ok (env, prepared) =>
-      let rows = rejectPreparedProtocolCustom env engineText message prepared
-      let here = match probeBackendOf engine
-        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
-          runPreparedPropRequestsResults
-            env
-            []
-            rows
-            (propLineTests tsrc)
-            evalEnv
-            (coreM ++ flatMap snd modsM))
-        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
-      here ++ next
+runProtocolHelperEnginesGo leaf xs0 message rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (engine :: rest) =
+      let engineText = engineName engine
+      let requests =
+        propRequestsFor index file engineText userDecls cases filterOpt
+      let root = rootPlanModuleId rawM target
+      let modules = planModules rawCoreM coreM rawM modsM
+      let next = go rest
+      match (planPropRequestsTimed
+        root
+        modules
+        requests
+        (elaboratedRootProps modsM userDecls))
+        Err err =>
+          preparedResults (map (preparedPlanError engineText err) requests)
+            ++ next
+        Ok (env, prepared) =>
+          let rows =
+            rejectPreparedProtocolCustom env engineText message prepared
+          let here = match probeBackendOf engine
+            None => withRootEvalEnv factsM coreM modsM (evalEnv =>
+              runPreparedPropRequestsResults
+                env
+                []
+                rows
+                (propLineTests tsrc)
+                evalEnv
+                (coreM ++ flatMap snd modsM))
+            Some _ =>
+              runPreparedNativeRows engineText leaf rows target tsrc modules
+          here ++ next
 
 runValidatedPropEnginesGo : NativePropLeaf ->
   List Engine ->
@@ -5085,69 +5026,37 @@ runValidatedPropEnginesGo : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-runValidatedPropEnginesGo _ [] _helpers _rejected _rawCoreM _coreM _rawM _modsM _factsM _target _tsrc _userDecls _cases _filterOpt _file _index =
-  []
-runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  let engineText = engineName engine
-  let requests = propRequestsFor index file engineText userDecls cases filterOpt
-  let root = rootPlanModuleId rawM target
-  let modules = planModules rawCoreM coreM rawM modsM
-  match (planPropRequestsTimed
-    root
-    modules
-    requests
-    (elaboratedRootProps modsM userDecls))
-    Err err =>
-      preparedResults (map (preparedPlanError engineText err) requests)
-        ++ runValidatedPropEnginesGo
-          leaf
-          rest
-          helpers
-          rejected
-          rawCoreM
-          coreM
-          rawM
-          modsM
-          factsM
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index
-    Ok (env, prepared) =>
-      let rows = rejectPreparedHelpers env engineText rejected prepared
-      let here = match probeBackendOf engine
-        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
-          runPreparedPropRequestsResults
-            env
-            helpers
-            rows
-            (propLineTests tsrc)
-            evalEnv
-            (coreM ++ flatMap snd modsM))
-        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
-      here
-        ++ runValidatedPropEnginesGo
-          leaf
-          rest
-          helpers
-          rejected
-          rawCoreM
-          coreM
-          rawM
-          modsM
-          factsM
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index
+runValidatedPropEnginesGo leaf xs0 helpers rejected rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (engine :: rest) =
+      let engineText = engineName engine
+      let requests =
+        propRequestsFor index file engineText userDecls cases filterOpt
+      let root = rootPlanModuleId rawM target
+      let modules = planModules rawCoreM coreM rawM modsM
+      match (planPropRequestsTimed
+        root
+        modules
+        requests
+        (elaboratedRootProps modsM userDecls))
+        Err err =>
+          preparedResults (map (preparedPlanError engineText err) requests)
+            ++ go rest
+        Ok (env, prepared) =>
+          let rows = rejectPreparedHelpers env engineText rejected prepared
+          let here = match probeBackendOf engine
+            None => withRootEvalEnv factsM coreM modsM (evalEnv =>
+              runPreparedPropRequestsResults
+                env
+                helpers
+                rows
+                (propLineTests tsrc)
+                evalEnv
+                (coreM ++ flatMap snd modsM))
+            Some _ =>
+              runPreparedNativeRows engineText leaf rows target tsrc modules
+          here ++ go rest
 
 runPreparedNativeRows : String ->
   NativePropLeaf ->
@@ -5327,21 +5236,20 @@ protocolPropResults xs0 message userDecls cases filterOpt = go xs0
         ++ go rest
 
 protocolPropsForEngine : String -> String -> List Decl -> Int -> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-protocolPropsForEngine _ _ [] _ = []
-protocolPropsForEngine engine message ((DProp _ name _ _) :: rest) cases =
-  PropResult
-      engine
-      name
-      PropErroredResult
-      (Some PropProtocolError)
-      message
-      (propSeedValue ())
-      cases
-    :: protocolPropsForEngine engine message rest cases
-protocolPropsForEngine engine message (_ :: rest) cases =
-  protocolPropsForEngine engine message rest cases
+protocolPropsForEngine engine message xs0 cases = go xs0
+  where
+    go [] = []
+    go ((DProp _ name _ _) :: rest) =
+      PropResult
+          engine
+          name
+          PropErroredResult
+          (Some PropProtocolError)
+          message
+          (propSeedValue ())
+          cases
+        :: go rest
+    go (_ :: rest) = go rest
 
 -- The loader and elaborator produce these graphs in the same dependency-first
 -- order. Keep the source declarations beside their elaborated counterparts so
@@ -5392,16 +5300,15 @@ propRequestsForGo : PinIndex ->
   Int ->
   List Decl ->
   List PropRequest
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-propRequestsForGo _ _ _ _ _ [] = []
-propRequestsForGo index file engine seed cases ((DProp _ name _ _) :: rest) =
-  let request = match pinFromIndex index file PropPin name engine
-    Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
-    None => PropRequest name seed cases
-  request :: propRequestsForGo index file engine seed cases rest
-propRequestsForGo index file engine seed cases (_ :: rest) =
-  propRequestsForGo index file engine seed cases rest
+propRequestsForGo index file engine seed cases xs0 = go xs0
+  where
+    go [] = []
+    go ((DProp _ name _ _) :: rest) =
+      let request = match pinFromIndex index file PropPin name engine
+        Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
+        None => PropRequest name seed cases
+      request :: go rest
+    go (_ :: rest) = go rest
 
 pinSeedOr : Int -> TestPin -> Int
 pinSeedOr fallback pin = optionOr fallback pin.pinSeed
@@ -5456,22 +5363,14 @@ testDeclsReportEngines : List Engine ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-testDeclsReportEngines [] _ _ _ _ _ _ _ = []
-testDeclsReportEngines (e :: rest) native worker target tsrc filterOpt file index =
-  map
-      (t => tagWithEngine e t)
-      (testDeclsReportOn e native worker target tsrc filterOpt file index)
-    ++ testDeclsReportEngines
-      rest
-      native
-      worker
-      target
-      tsrc
-      filterOpt
-      file
-      index
+testDeclsReportEngines xs0 native worker target tsrc filterOpt file index = go xs0
+  where
+    go [] = []
+    go (e :: rest) =
+      map
+          (t => tagWithEngine e t)
+          (testDeclsReportOn e native worker target tsrc filterOpt file index)
+        ++ go rest
 
 tagWithEngine : Engine ->
   (String, Int, ExResult) ->
@@ -5565,45 +5464,20 @@ nativeTestsWithPinnedErrors : String ->
   List ExResult ->
   List (List ExResult) ->
   List (String, Int, ExResult)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-nativeTestsWithPinnedErrors _ _ _ [] _ _ = []
-nativeTestsWithPinnedErrors engine index file ((name, line, _) :: rest) ordinary pinned =
-  if isExpectedNativeError engine index file name then match pinned
-    [result] :: pinnedRest =>
-      (name, line, result)
-        :: nativeTestsWithPinnedErrors
-          engine
-          index
-          file
-          rest
-          ordinary
-          pinnedRest
-    _ :: pinnedRest =>
-      (name, line, noSelectedResult engine)
-        :: nativeTestsWithPinnedErrors
-          engine
-          index
-          file
-          rest
-          ordinary
-          pinnedRest
-    [] =>
-      (name, line, noSelectedResult engine)
-        :: nativeTestsWithPinnedErrors engine index file rest ordinary []
-  else match ordinary
-    [] =>
-      (name, line, noSelectedResult engine)
-        :: nativeTestsWithPinnedErrors engine index file rest [] pinned
-    result :: ordinaryRest =>
-      (name, line, result)
-        :: nativeTestsWithPinnedErrors
-          engine
-          index
-          file
-          rest
-          ordinaryRest
-          pinned
+nativeTestsWithPinnedErrors engine index file xs0 ordinary0 pinned0 = go xs0 ordinary0 pinned0
+  where
+    go [] _ _ = []
+    go ((name, line, _) :: rest) ordinary pinned =
+      if isExpectedNativeError engine index file name then match pinned
+        [result] :: pinnedRest =>
+          (name, line, result) :: go rest ordinary pinnedRest
+        _ :: pinnedRest =>
+          (name, line, noSelectedResult engine) :: go rest ordinary pinnedRest
+        [] => (name, line, noSelectedResult engine) :: go rest ordinary []
+      else match ordinary
+        [] => (name, line, noSelectedResult engine) :: go rest [] pinned
+        result :: ordinaryRest =>
+          (name, line, result) :: go rest ordinaryRest pinned
 
 noSelectedResult : String -> ExResult
 noSelectedResult engine =
@@ -6764,8 +6638,7 @@ summaryLineFor lead line
 (DFunDef false "runEngines" ((PList (PVar "e")) (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EApp (EVar "reportDoctests") (EVar "report")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))))
 (DFunDef false "runEngines" ((PVar "engines") (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEnginesTagged") (EVar "engines")) (EVar "report")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))
 (DTypeSig false "runEnginesTagged" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "DoctestTrees") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))))))))
-(DFunDef false "runEnginesTagged" ((PList) PWild PWild PWild PWild PWild PWild PWild PWild) (ETuple (EVar "True") (EVar "noTally")))
-(DFunDef false "runEnginesTagged" ((PCons (PVar "e") (PVar "rest")) (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EBlock (DoExpr (EApp (EVar "putStrLn") (ELit (LString "")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "-- ")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "e")))) (ELit (LString " --"))))) (DoLet false false (PTuple (PVar "ok") (PVar "tally")) (EApp (EApp (EApp (EVar "reportDoctests") (EVar "report")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))) (DoLet false false (PTuple (PVar "restOk") (PVar "restTally")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEnginesTagged") (EVar "rest")) (EVar "report")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (DoExpr (ETuple (EBinOp "&&" (EVar "ok") (EVar "restOk")) (EApp (EApp (EVar "tallyAdd") (EVar "tally")) (EVar "restTally"))))))
+(DFunDef false "runEnginesTagged" ((PVar "xs0") (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (ELetGroup ((lgb "go" (clause ((PList)) (ETuple (EVar "True") (EVar "noTally"))) (clause ((PCons (PVar "e") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "putStrLn") (ELit (LString "")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "-- ")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "e")))) (ELit (LString " --"))))) (DoLet false false (PTuple (PVar "ok") (PVar "tally")) (EApp (EApp (EApp (EVar "reportDoctests") (EVar "report")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))) (DoLet false false (PTuple (PVar "restOk") (PVar "restTally")) (EApp (EVar "go") (EVar "rest"))) (DoExpr (ETuple (EBinOp "&&" (EVar "ok") (EVar "restOk")) (EApp (EApp (EVar "tallyAdd") (EVar "tally")) (EVar "restTally")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "runChosenOn" (TyFun (TyCon "Engine") (TyFun (TyCon "DoctestTrees") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "RunResult")))))))))))
 (DFunDef false "runChosenOn" ((PVar "engine") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "runChosen") (EVar "trees")) (EVar "examples")) (EVar "synthResults"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledDoctests") (EVar "engine")) (EVar "backend")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))))
 (DTypeSig false "compiledDoctests" (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "RunResult")))))))))))
@@ -6777,9 +6650,7 @@ summaryLineFor lead line
 (DTypeSig false "renderExamples" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))
 (DFunDef false "renderExamples" ((PVar "env") (PVar "diags") (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EApp (EApp (EVar "renderExamplesGo") (EVar "env")) (EVar "diags")) (EVar "synthResults")) (ELit (LInt 0))) (EVar "examples")))
 (DTypeSig false "renderExamplesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))
-(DFunDef false "renderExamplesGo" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderExamplesGo" (PWild PWild (PList) PWild (PCons PWild PWild)) (EListLit))
-(DFunDef false "renderExamplesGo" ((PVar "env") (PVar "diags") (PCons (PVar "sr") (PVar "srRest")) (PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOneExample") (EVar "env")) (EVar "diags")) (EVar "sr")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EApp (EApp (EVar "renderExamplesGo") (EVar "env")) (EVar "diags")) (EVar "srRest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderExamplesGo" ((PVar "env") (PVar "diags") (PVar "srs0") (PVar "i0") (PVar "exs0")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PList) PWild (PCons PWild PWild)) (EListLit)) (clause ((PCons (PVar "sr") (PVar "srRest")) (PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOneExample") (EVar "env")) (EVar "diags")) (EVar "sr")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EVar "go") (EVar "srRest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EApp (EVar "go") (EVar "srs0")) (EVar "i0")) (EVar "exs0"))))
 (DTypeSig false "renderOneExample" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))
 (DFunDef false "renderOneExample" (PWild PWild (PCon "Err" (PVar "synthMsg")) PWild PWild) (EApp (EVar "Err") (EVar "synthMsg")))
 (DFunDef false "renderOneExample" ((PVar "env") (PVar "diags") (PCon "Ok" PWild) (PVar "i") (PVar "ex")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex")))) (EVar "diags")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupBinding") (EApp (EVar "synthBinderName") (EVar "i"))) (EVar "env")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "exampleLabel") (EVar "ex"))))) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "ppValue") (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))))))))
@@ -6964,16 +6835,14 @@ summaryLineFor lead line
 (DFunDef false "emptyDoctestRuns" ((PList)) (EListLit))
 (DFunDef false "emptyDoctestRuns" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "e") (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (EApp (EVar "emptyDoctestRuns") (EVar "rest"))))
 (DTypeSig false "doctestReportGo" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "DoctestTrees") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))))))))))))
-(DFunDef false "doctestReportGo" ((PList) PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "doctestReportGo" ((PCons (PVar "e") (PVar "rest")) (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EBinOp "::" (ETuple (EVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestReportGo") (EVar "rest")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "doctestReportGo" ((PVar "xs0") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "propsReportPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))
 (DFunDef false "propsReportPinned" ((PVar "engines") (PVar "pair") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "userDecls"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "pair") (arm (PCon "TestPairErr" PWild) () (EListLit)) (arm (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EApp (EApp (EApp (EVar "nativePropRowsOr") (EVar "engines")) (EVar "native")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "engines")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "propsReportEnginesInProcess" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))))))
 (DFunDef false "propsReportEnginesInProcess" (PWild (PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
 (DFunDef false "propsReportEnginesInProcess" ((PVar "leaf") (PVar "engines") (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "planningRequests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (ELit (LString "eval"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "planningRequests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "engines")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planningRows"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "planningRows"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "engines")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))) (arm PWild () (EBlock (DoLet false false (PVar "validation") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EApp (EApp (EApp (EVar "helperElabDiags") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM"))) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "plans"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedPropEngines") (EVar "leaf")) (EVar "engines")) (EVar "validation")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index")))))))))))))
 (DTypeSig false "propsReportEngines" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))))))
-(DFunDef false "propsReportEngines" ((PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "propsReportEngines" ((PCons (PVar "engine") (PVar "rest")) (PVar "worker") (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerPropRows") (EVar "worker"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesInProcess") (EApp (EVar "runNativePlannedPropRequests") (EVar "backend"))) (EListLit (EVar "engine"))) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "rest")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))))
+(DFunDef false "propsReportEngines" ((PVar "xs0") (PVar "worker") (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerPropRows") (EVar "worker"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesInProcess") (EApp (EVar "runNativePlannedPropRequests") (EVar "backend"))) (EListLit (EVar "engine"))) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "propWorkerCli" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka"))))))
 (DTypeSig false "workerPropRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "PropResult"))))
@@ -7054,9 +6923,7 @@ summaryLineFor lead line
 (DTypeSig false "emitTestRequestErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitTestRequestErrors" ((PVar "nonce") (PVar "message") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalPropRequest" PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EVar "message")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
 (DTypeSig false "propsReportEnginesPlain" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))))))
-(DFunDef false "propsReportEnginesPlain" (PWild (PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "propsReportEnginesPlain" ((PVar "leaf") (PCons (PCon "EngInterp") (PVar "rest")) (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runAllPlannedPropRequestsResults") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (ELit (LString "eval"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "rest")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))
-(DFunDef false "propsReportEnginesPlain" ((PVar "leaf") (PCons (PVar "engine") (PVar "rest")) (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "target")) (EVar "tsrc")) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (EApp (EVar "engineName") (EVar "engine"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "rest")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))
+(DFunDef false "propsReportEnginesPlain" ((PVar "leaf") (PVar "xs0") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "EngInterp") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runAllPlannedPropRequestsResults") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (ELit (LString "eval"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "target")) (EVar "tsrc")) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (EApp (EVar "engineName") (EVar "engine"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "preparedPlans" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "GenPlan"))))
 (DFunDef false "preparedPlans" ((PVar "rows")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rows")) (EListLit)))
 (DTypeSig false "preparedPlansGo" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
@@ -7069,7 +6936,7 @@ summaryLineFor lead line
 (DTypeSig false "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "HelperValidation"))))))))
 (DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "baseline") (PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "plans")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlansGo") (EVar "planEnv")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "plans")) (EApp (EVar "helperDiagIndex") (EVar "baseline"))) (EVar "omEmpty")))
 (DTypeSig false "validateHelperPlansGo" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "HelperValidation")))))))))
-(DFunDef false "validateHelperPlansGo" ((PVar "planEnv") (PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "plans") (PVar "baseline") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "candidate") (PVar "diags")) (EApp (EApp (EApp (EApp (EVar "helperElaboration") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EVar "candidate")) (EVar "helpers")) (EVar "rejected")) (EVar "None"))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlansGo") (EVar "planEnv")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "kept")) (EVar "baseline")) (EVar "merged"))))))))))))
+(DFunDef false "validateHelperPlansGo" ((PVar "planEnv") (PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "plans0") (PVar "baseline") (PVar "rejected0")) (ELetGroup ((lgb "go" (clause ((PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "candidate") (PVar "diags")) (EApp (EApp (EApp (EApp (EVar "helperElaboration") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EVar "candidate")) (EVar "helpers")) (EVar "rejected")) (EVar "None"))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (DoExpr (EApp (EApp (EVar "go") (EVar "kept")) (EVar "merged")))))))))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "rejected0"))))
 (DTypeSig false "helperPair" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TestPair"))))))
 (DFunDef false "helperPair" ((PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "decls")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "helperElaboration") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "decls"))))
 (DTypeSig false "helperElaboration" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "TestPair") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))))
@@ -7115,11 +6982,9 @@ summaryLineFor lead line
 (DFunDef false "runProtocolHelperEngines" (PWild (PVar "engines") (PCon "TestPairErr" (PVar "err")) PWild PWild PWild (PVar "userDecls") (PVar "cases") (PVar "filterOpt") PWild PWild) (EApp (EApp (EApp (EApp (EApp (EVar "protocolPropResults") (EVar "engines")) (EVar "err")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")))
 (DFunDef false "runProtocolHelperEngines" ((PVar "leaf") (PVar "engines") (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "message") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProtocolHelperEnginesGo") (EVar "leaf")) (EVar "engines")) (EVar "message")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index")))
 (DTypeSig false "runProtocolHelperEnginesGo" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))))))
-(DFunDef false "runProtocolHelperEnginesGo" (PWild (PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "runProtocolHelperEnginesGo" ((PVar "leaf") (PCons (PVar "engine") (PVar "rest")) (PVar "message") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProtocolHelperEnginesGo") (EVar "leaf")) (EVar "rest")) (EVar "message")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EVar "next"))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "env")) (EVar "engineText")) (EVar "message")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EListLit)) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EVar "next")))))))))
+(DFunDef false "runProtocolHelperEnginesGo" ((PVar "leaf") (PVar "xs0") (PVar "message") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EVar "next"))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "env")) (EVar "engineText")) (EVar "message")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EListLit)) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EVar "next"))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "runValidatedPropEnginesGo" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))))))))
-(DFunDef false "runValidatedPropEnginesGo" (PWild (PList) (PVar "_helpers") (PVar "_rejected") (PVar "_rawCoreM") (PVar "_coreM") (PVar "_rawM") (PVar "_modsM") (PVar "_factsM") (PVar "_target") (PVar "_tsrc") (PVar "_userDecls") (PVar "_cases") (PVar "_filterOpt") (PVar "_file") (PVar "_index")) (EListLit))
-(DFunDef false "runValidatedPropEnginesGo" ((PVar "leaf") (PCons (PVar "engine") (PVar "rest")) (PVar "helpers") (PVar "rejected") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedPropEnginesGo") (EVar "leaf")) (EVar "rest")) (EVar "helpers")) (EVar "rejected")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index")))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "env")) (EVar "engineText")) (EVar "rejected")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedPropEnginesGo") (EVar "leaf")) (EVar "rest")) (EVar "helpers")) (EVar "rejected")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))))))))
+(DFunDef false "runValidatedPropEnginesGo" ((PVar "leaf") (PVar "xs0") (PVar "helpers") (PVar "rejected") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EVar "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EVar "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "env")) (EVar "engineText")) (EVar "rejected")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "runPreparedNativeRows" (TyFun (TyCon "String") (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "runPreparedNativeRows" ((PVar "engine") (PVar "leaf") (PVar "rows") (PVar "target") (PVar "tsrc") (PVar "modules")) (EApp (EApp (EApp (EVar "mergeNativePreparedRows") (EVar "engine")) (EVar "rows")) (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EVar "preparedRequests") (EVar "rows")))))
 (DTypeSig false "preparedRequests" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PropRequest"))))
@@ -7158,9 +7023,7 @@ summaryLineFor lead line
 (DTypeSig false "protocolPropResults" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
 (DFunDef false "protocolPropResults" ((PVar "xs0") (PVar "message") (PVar "userDecls") (PVar "cases") (PVar "filterOpt")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "protocolPropsForEngine") (EApp (EVar "engineName") (EVar "engine"))) (EVar "message")) (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "userDecls")))) (EVar "cases")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "protocolPropsForEngine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "PropResult")))))))
-(DFunDef false "protocolPropsForEngine" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "protocolPropsForEngine" ((PVar "engine") (PVar "message") (PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest")) (PVar "cases")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EVar "message")) (EApp (EVar "propSeedValue") (ELit LUnit))) (EVar "cases")) (EApp (EApp (EApp (EApp (EVar "protocolPropsForEngine") (EVar "engine")) (EVar "message")) (EVar "rest")) (EVar "cases"))))
-(DFunDef false "protocolPropsForEngine" ((PVar "engine") (PVar "message") (PCons PWild (PVar "rest")) (PVar "cases")) (EApp (EApp (EApp (EApp (EVar "protocolPropsForEngine") (EVar "engine")) (EVar "message")) (EVar "rest")) (EVar "cases")))
+(DFunDef false "protocolPropsForEngine" ((PVar "engine") (PVar "message") (PVar "xs0") (PVar "cases")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EVar "message")) (EApp (EVar "propSeedValue") (ELit LUnit))) (EVar "cases")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "planModules" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "PlanModule")))))))
 (DFunDef false "planModules" ((PVar "rawCore") (PVar "coreM") (PVar "rawModules") (PVar "runtimeModules")) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (ELit (LString "core"))) (EVar "rawCore")) (EVar "coreM")) (EApp (EApp (EVar "planModulesGo") (EVar "rawModules")) (EVar "runtimeModules"))))
 (DTypeSig false "planModulesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "PlanModule")))))
@@ -7174,9 +7037,7 @@ summaryLineFor lead line
 (DTypeSig false "propRequestsFor" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PropRequest")))))))))
 (DFunDef false "propRequestsFor" ((PVar "index") (PVar "file") (PVar "engine") (PVar "userDecls") (PVar "cases") (PVar "filterOpt")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EVar "index")) (EVar "file")) (EVar "engine")) (EApp (EVar "propSeedValue") (ELit LUnit))) (EVar "cases")) (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "userDecls")))))
 (DTypeSig false "propRequestsForGo" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PropRequest")))))))))
-(DFunDef false "propRequestsForGo" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "propRequestsForGo" ((PVar "index") (PVar "file") (PVar "engine") (PVar "seed") (PVar "cases") (PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EVar "index")) (EVar "file")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EVar "index")) (EVar "file")) (EVar "engine")) (EVar "seed")) (EVar "cases")) (EVar "rest"))))))
-(DFunDef false "propRequestsForGo" ((PVar "index") (PVar "file") (PVar "engine") (PVar "seed") (PVar "cases") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EVar "index")) (EVar "file")) (EVar "engine")) (EVar "seed")) (EVar "cases")) (EVar "rest")))
+(DFunDef false "propRequestsForGo" ((PVar "index") (PVar "file") (PVar "engine") (PVar "seed") (PVar "cases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EVar "index")) (EVar "file")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "pinSeedOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
 (DFunDef false "pinSeedOr" ((PVar "fallback") (PVar "pin")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EFieldAccess (EVar "pin") "pinSeed")))
 (DTypeSig false "pinCasesOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
@@ -7184,8 +7045,7 @@ summaryLineFor lead line
 (DTypeSig false "testDeclsReportPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))))))))))
 (DFunDef false "testDeclsReportPinned" ((PVar "engines") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasTests") (EVar "userDecls"))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportEngines") (EVar "engines")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EVar "index")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "testDeclsReportEngines" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))))))
-(DFunDef false "testDeclsReportEngines" ((PList) PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "testDeclsReportEngines" ((PCons (PVar "e") (PVar "rest")) (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "tagWithEngine") (EVar "e")) (EVar "t")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "e")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportEngines") (EVar "rest")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))))
+(DFunDef false "testDeclsReportEngines" ((PVar "xs0") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "e") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "tagWithEngine") (EVar "e")) (EVar "t")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "e")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EVar "index"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "tagWithEngine" (TyFun (TyCon "Engine") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
 (DFunDef false "tagWithEngine" ((PVar "e") (PTuple (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EVar "e") (EVar "name") (EVar "line") (EVar "result")))
 (DTypeSig false "testDeclsReportOn" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))))))
@@ -7199,8 +7059,7 @@ summaryLineFor lead line
 (DTypeSig false "nativeTestArms" (TyFun (TyCon "Engine") (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))))))
 (DFunDef false "nativeTestArms" ((PVar "engine") (PVar "index") (PVar "file") (PVar "tests")) (ETuple (EApp (EApp (EVar "filterList") (EApp (EApp (EApp (EVar "notExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "index")) (EVar "file"))) (EVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "isExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EVar "index")) (EVar "file")) (EApp (EVar "fst3") (EVar "t"))))) (EVar "tests"))))
 (DTypeSig false "nativeTestsWithPinnedErrors" (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))))))
-(DFunDef false "nativeTestsWithPinnedErrors" (PWild PWild PWild (PList) PWild PWild) (EListLit))
-(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "index") (PVar "file") (PCons (PTuple (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned")))))))
+(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "index") (PVar "file") (PVar "xs0") (PVar "ordinary0") (PVar "pinned0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EVar "index")) (EVar "file")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "ordinary0")) (EVar "pinned0"))))
 (DTypeSig false "noSelectedResult" (TyFun (TyCon "String") (TyCon "ExResult")))
 (DFunDef false "noSelectedResult" ((PVar "engine")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString " test runner returned no selected result")))))
 (DTypeSig true "testHelpText" (TyCon "String"))
@@ -7626,8 +7485,7 @@ summaryLineFor lead line
 (DFunDef false "runEngines" ((PList (PVar "e")) (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EApp (EVar "reportDoctests") (EVar "report")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))))
 (DFunDef false "runEngines" ((PVar "engines") (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEnginesTagged") (EVar "engines")) (EVar "report")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))
 (DTypeSig false "runEnginesTagged" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "DoctestTrees") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyTuple (TyCon "Bool") (TyCon "Tally")))))))))))))
-(DFunDef false "runEnginesTagged" ((PList) PWild PWild PWild PWild PWild PWild PWild PWild) (ETuple (EVar "True") (EVar "noTally")))
-(DFunDef false "runEnginesTagged" ((PCons (PVar "e") (PVar "rest")) (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EBlock (DoExpr (EApp (EVar "putStrLn") (ELit (LString "")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "-- ")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "e")))) (ELit (LString " --"))))) (DoLet false false (PTuple (PVar "ok") (PVar "tally")) (EApp (EApp (EApp (EVar "reportDoctests") (EVar "report")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))) (DoLet false false (PTuple (PVar "restOk") (PVar "restTally")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEnginesTagged") (EVar "rest")) (EVar "report")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (DoExpr (ETuple (EBinOp "&&" (EVar "ok") (EVar "restOk")) (EApp (EApp (EVar "tallyAdd") (EVar "tally")) (EVar "restTally"))))))
+(DFunDef false "runEnginesTagged" ((PVar "xs0") (PVar "report") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (ELetGroup ((lgb "go" (clause ((PList)) (ETuple (EVar "True") (EVar "noTally"))) (clause ((PCons (PVar "e") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "putStrLn") (ELit (LString "")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "-- ")) (EApp (EVar "$core.display") (EApp (EVar "engineName") (EVar "e")))) (ELit (LString " --"))))) (DoLet false false (PTuple (PVar "ok") (PVar "tally")) (EApp (EApp (EApp (EVar "reportDoctests") (EVar "report")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))) (DoLet false false (PTuple (PVar "restOk") (PVar "restTally")) (EApp (EVar "go") (EVar "rest"))) (DoExpr (ETuple (EBinOp "&&" (EVar "ok") (EVar "restOk")) (EApp (EApp (EVar "tallyAdd") (EVar "tally")) (EVar "restTally")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "runChosenOn" (TyFun (TyCon "Engine") (TyFun (TyCon "DoctestTrees") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "RunResult")))))))))))
 (DFunDef false "runChosenOn" ((PVar "engine") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "runChosen") (EVar "trees")) (EVar "examples")) (EVar "synthResults"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compiledDoctests") (EVar "engine")) (EVar "backend")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults")))))
 (DTypeSig false "compiledDoctests" (TyFun (TyCon "Engine") (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "RunResult")))))))))))
@@ -7639,9 +7497,7 @@ summaryLineFor lead line
 (DTypeSig false "renderExamples" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))
 (DFunDef false "renderExamples" ((PVar "env") (PVar "diags") (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EApp (EApp (EVar "renderExamplesGo") (EVar "env")) (EVar "diags")) (EVar "synthResults")) (ELit (LInt 0))) (EVar "examples")))
 (DTypeSig false "renderExamplesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))
-(DFunDef false "renderExamplesGo" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderExamplesGo" (PWild PWild (PList) PWild (PCons PWild PWild)) (EListLit))
-(DFunDef false "renderExamplesGo" ((PVar "env") (PVar "diags") (PCons (PVar "sr") (PVar "srRest")) (PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOneExample") (EVar "env")) (EVar "diags")) (EVar "sr")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EApp (EApp (EVar "renderExamplesGo") (EVar "env")) (EVar "diags")) (EVar "srRest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderExamplesGo" ((PVar "env") (PVar "diags") (PVar "srs0") (PVar "i0") (PVar "exs0")) (ELetGroup ((lgb "go" (clause (PWild PWild (PList)) (EListLit)) (clause ((PList) PWild (PCons PWild PWild)) (EListLit)) (clause ((PCons (PVar "sr") (PVar "srRest")) (PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOneExample") (EVar "env")) (EVar "diags")) (EVar "sr")) (EVar "i")) (EVar "ex")) (EApp (EApp (EApp (EVar "go") (EVar "srRest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EApp (EVar "go") (EVar "srs0")) (EVar "i0")) (EVar "exs0"))))
 (DTypeSig false "renderOneExample" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))))
 (DFunDef false "renderOneExample" (PWild PWild (PCon "Err" (PVar "synthMsg")) PWild PWild) (EApp (EVar "Err") (EVar "synthMsg")))
 (DFunDef false "renderOneExample" ((PVar "env") (PVar "diags") (PCon "Ok" PWild) (PVar "i") (PVar "ex")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex")))) (EVar "diags")) (arm (PCon "Some" (PVar "msg")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "lookupBinding") (EApp (EVar "synthBinderName") (EVar "i"))) (EVar "env")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "could not evaluate: ")) (EApp (EVar "exampleLabel") (EVar "ex"))))) (arm (PCon "Some" (PVar "v")) () (EApp (EVar "Ok") (EApp (EVar "ppValue") (EApp (EVar "force") (EApp (EApp (EVar "applyValue") (EApp (EVar "force") (EVar "v"))) (EVar "VUnit"))))))))))
@@ -7826,16 +7682,14 @@ summaryLineFor lead line
 (DFunDef false "emptyDoctestRuns" ((PList)) (EListLit))
 (DFunDef false "emptyDoctestRuns" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "e") (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit))) (EApp (EVar "emptyDoctestRuns") (EVar "rest"))))
 (DTypeSig false "doctestReportGo" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "DoctestTrees") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "RunResult")))))))))))))
-(DFunDef false "doctestReportGo" ((PList) PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "doctestReportGo" ((PCons (PVar "e") (PVar "rest")) (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EBinOp "::" (ETuple (EVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestReportGo") (EVar "rest")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "doctestReportGo" ((PVar "xs0") (PVar "trees") (PVar "native") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "e") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runChosenOn") (EVar "e")) (EVar "trees")) (EVar "native")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "propsReportPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "TestPair") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))
 (DFunDef false "propsReportPinned" ((PVar "engines") (PVar "pair") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasProps") (EVar "userDecls"))) (EListLit) (EIf (EVar "otherwise") (EMatch (EVar "pair") (arm (PCon "TestPairErr" PWild) () (EListLit)) (arm (PCon "TestPair" (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) () (EApp (EApp (EApp (EVar "nativePropRowsOr") (EVar "engines")) (EVar "native")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "engines")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "propsReportEnginesInProcess" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))))))
 (DFunDef false "propsReportEnginesInProcess" (PWild (PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
 (DFunDef false "propsReportEnginesInProcess" ((PVar "leaf") (PVar "engines") (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "planningRequests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (ELit (LString "eval"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "planningRequests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "engines")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))) (arm (PCon "Ok" (PTuple (PVar "planEnv") (PVar "planningRows"))) () (EBlock (DoLet false false (PVar "plans") (EApp (EVar "preparedPlans") (EVar "planningRows"))) (DoExpr (EMatch (EApp (EApp (EVar "customPlansReachable") (EVar "planEnv")) (EVar "plans")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "engines")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))) (arm PWild () (EBlock (DoLet false false (PVar "validation") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlans") (EVar "planEnv")) (EApp (EApp (EApp (EVar "helperElabDiags") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM"))) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "plans"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedPropEngines") (EVar "leaf")) (EVar "engines")) (EVar "validation")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")))))))))))))
 (DTypeSig false "propsReportEngines" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))))))
-(DFunDef false "propsReportEngines" ((PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "propsReportEngines" ((PCons (PVar "engine") (PVar "rest")) (PVar "worker") (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerPropRows") (EVar "worker"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesInProcess") (EApp (EVar "runNativePlannedPropRequests") (EVar "backend"))) (EListLit (EVar "engine"))) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEngines") (EVar "rest")) (EVar "worker")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))))
+(DFunDef false "propsReportEngines" ((PVar "xs0") (PVar "worker") (PVar "runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EVar "workerPropRows") (EVar "worker"))) (arm (PCon "Some" (PVar "backend")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesInProcess") (EApp (EVar "runNativePlannedPropRequests") (EVar "backend"))) (EListLit (EVar "engine"))) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "propWorkerCli" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "propWorkerCli" ((PVar "stdlibDir")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" PWild) () (EApp (EVar "executablePath") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "joinPath") (EApp (EVar "dirOf") (EVar "stdlibDir"))) (ELit (LString "medaka"))))))
 (DTypeSig false "workerPropRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyCon "PropResult"))))
@@ -7916,9 +7770,7 @@ summaryLineFor lead line
 (DTypeSig false "emitTestRequestErrors" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "emitTestRequestErrors" ((PVar "nonce") (PVar "message") (PVar "requests0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "tag") (PCons (PCon "EvalPropRequest" PWild) (PVar "rest"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))) (clause ((PVar "tag") (PCons (PCon "EvalTestRequest" PWild (PVar "name") (PVar "line")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitEvalTestRow") (EVar "nonce")) (EVar "tag")) (EVar "name")) (EVar "line")) (EApp (EVar "Errored") (EVar "message")))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "tag") (ELit (LInt 1)))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "requests0"))))
 (DTypeSig false "propsReportEnginesPlain" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))))))
-(DFunDef false "propsReportEnginesPlain" (PWild (PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "propsReportEnginesPlain" ((PVar "leaf") (PCons (PCon "EngInterp") (PVar "rest")) (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runAllPlannedPropRequestsResults") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (ELit (LString "eval"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "rest")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))
-(DFunDef false "propsReportEnginesPlain" ((PVar "leaf") (PCons (PVar "engine") (PVar "rest")) (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "target")) (EVar "tsrc")) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (EApp (EVar "engineName") (EVar "engine"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propsReportEnginesPlain") (EVar "leaf")) (EVar "rest")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))
+(DFunDef false "propsReportEnginesPlain" ((PVar "leaf") (PVar "xs0") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "EngInterp") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runAllPlannedPropRequestsResults") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (ELit (LString "eval"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "target")) (EVar "tsrc")) (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (EApp (EVar "engineName") (EVar "engine"))) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "preparedPlans" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "GenPlan"))))
 (DFunDef false "preparedPlans" ((PVar "rows")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rows")) (EListLit)))
 (DTypeSig false "preparedPlansGo" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
@@ -7931,7 +7783,7 @@ summaryLineFor lead line
 (DTypeSig false "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyCon "HelperValidation"))))))))
 (DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "baseline") (PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "plans")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlansGo") (EVar "planEnv")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "plans")) (EApp (EVar "helperDiagIndex") (EVar "baseline"))) (EVar "omEmpty")))
 (DTypeSig false "validateHelperPlansGo" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "HelperValidation")))))))))
-(DFunDef false "validateHelperPlansGo" ((PVar "planEnv") (PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "plans") (PVar "baseline") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "candidate") (PVar "diags")) (EApp (EApp (EApp (EApp (EVar "helperElaboration") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EVar "candidate")) (EVar "helpers")) (EVar "rejected")) (EVar "None"))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "validateHelperPlansGo") (EVar "planEnv")) (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "kept")) (EVar "baseline")) (EVar "merged"))))))))))))
+(DFunDef false "validateHelperPlansGo" ((PVar "planEnv") (PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "plans0") (PVar "baseline") (PVar "rejected0")) (ELetGroup ((lgb "go" (clause ((PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "candidate") (PVar "diags")) (EApp (EApp (EApp (EApp (EVar "helperElaboration") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EApp (EApp (EApp (EApp (EVar "helperPair") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EListLit))) (EListLit)) (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (EApp (EApp (EApp (EApp (EVar "HelperValidation") (EVar "candidate")) (EVar "helpers")) (EVar "rejected")) (EVar "None"))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoLet false false (PVar "kept") (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (DoExpr (EApp (EApp (EVar "go") (EVar "kept")) (EVar "merged")))))))))))))) (EApp (EApp (EVar "go") (EVar "plans0")) (EVar "rejected0"))))
 (DTypeSig false "helperPair" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TestPair"))))))
 (DFunDef false "helperPair" ((PVar "runtimeM") (PVar "rawCoreM") (PVar "rawM") (PVar "decls")) (EApp (EVar "fst") (EApp (EApp (EApp (EApp (EVar "helperElaboration") (EVar "runtimeM")) (EVar "rawCoreM")) (EVar "rawM")) (EVar "decls"))))
 (DTypeSig false "helperElaboration" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "TestPair") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))))
@@ -7977,11 +7829,9 @@ summaryLineFor lead line
 (DFunDef false "runProtocolHelperEngines" (PWild (PVar "engines") (PCon "TestPairErr" (PVar "err")) PWild PWild PWild (PVar "userDecls") (PVar "cases") (PVar "filterOpt") PWild PWild) (EApp (EApp (EApp (EApp (EApp (EVar "protocolPropResults") (EVar "engines")) (EVar "err")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")))
 (DFunDef false "runProtocolHelperEngines" ((PVar "leaf") (PVar "engines") (PCon "TestPair" (PVar "_runtimeM") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM")) (PVar "message") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProtocolHelperEnginesGo") (EVar "leaf")) (EVar "engines")) (EVar "message")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")))
 (DTypeSig false "runProtocolHelperEnginesGo" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))))))))))))))))))
-(DFunDef false "runProtocolHelperEnginesGo" (PWild (PList) PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "runProtocolHelperEnginesGo" ((PVar "leaf") (PCons (PVar "engine") (PVar "rest")) (PVar "message") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runProtocolHelperEnginesGo") (EVar "leaf")) (EVar "rest")) (EVar "message")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EVar "next"))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "env")) (EVar "engineText")) (EVar "message")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EListLit)) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EVar "next")))))))))
+(DFunDef false "runProtocolHelperEnginesGo" ((PVar "leaf") (PVar "xs0") (PVar "message") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoLet false false (PVar "next") (EApp (EVar "go") (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EVar "next"))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedProtocolCustom") (EVar "env")) (EVar "engineText")) (EVar "message")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EListLit)) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EVar "next"))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "runValidatedPropEnginesGo" (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))))))))
-(DFunDef false "runValidatedPropEnginesGo" (PWild (PList) (PVar "_helpers") (PVar "_rejected") (PVar "_rawCoreM") (PVar "_coreM") (PVar "_rawM") (PVar "_modsM") (PVar "_factsM") (PVar "_target") (PVar "_tsrc") (PVar "_userDecls") (PVar "_cases") (PVar "_filterOpt") (PVar "_file") (PVar "_index")) (EListLit))
-(DFunDef false "runValidatedPropEnginesGo" ((PVar "leaf") (PCons (PVar "engine") (PVar "rest")) (PVar "helpers") (PVar "rejected") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedPropEnginesGo") (EVar "leaf")) (EVar "rest")) (EVar "helpers")) (EVar "rejected")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "env")) (EVar "engineText")) (EVar "rejected")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runValidatedPropEnginesGo") (EVar "leaf")) (EVar "rest")) (EVar "helpers")) (EVar "rejected")) (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM")) (EVar "factsM")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))))))))
+(DFunDef false "runValidatedPropEnginesGo" ((PVar "leaf") (PVar "xs0") (PVar "helpers") (PVar "rejected") (PVar "rawCoreM") (PVar "coreM") (PVar "rawM") (PVar "modsM") (PVar "factsM") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "cases") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBlock (DoLet false false (PVar "engineText") (EApp (EVar "engineName") (EVar "engine"))) (DoLet false false (PVar "requests") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsFor") (EMethodRef "index")) (EVar "file")) (EVar "engineText")) (EVar "userDecls")) (EVar "cases")) (EVar "filterOpt"))) (DoLet false false (PVar "root") (EApp (EApp (EVar "rootPlanModuleId") (EVar "rawM")) (EVar "target"))) (DoLet false false (PVar "modules") (EApp (EApp (EApp (EApp (EVar "planModules") (EVar "rawCoreM")) (EVar "coreM")) (EVar "rawM")) (EVar "modsM"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "planPropRequestsTimed") (EVar "root")) (EVar "modules")) (EVar "requests")) (EApp (EApp (EVar "elaboratedRootProps") (EVar "modsM")) (EVar "userDecls"))) (arm (PCon "Err" (PVar "err")) () (EBinOp "++" (EApp (EVar "preparedResults") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "preparedPlanError") (EVar "engineText")) (EVar "err"))) (EVar "requests"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Ok" (PTuple (PVar "env") (PVar "prepared"))) () (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "rejectPreparedHelpers") (EVar "env")) (EVar "engineText")) (EVar "rejected")) (EVar "prepared"))) (DoLet false false (PVar "here") (EMatch (EApp (EVar "probeBackendOf") (EVar "engine")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "withRootEvalEnv") (EVar "factsM")) (EVar "coreM")) (EVar "modsM")) (ELam ((PVar "evalEnv")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedPropRequestsResults") (EVar "env")) (EVar "helpers")) (EVar "rows")) (EApp (EVar "propLineTests") (EVar "tsrc"))) (EVar "evalEnv")) (EBinOp "++" (EVar "coreM") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modsM"))))))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPreparedNativeRows") (EVar "engineText")) (EVar "leaf")) (EVar "rows")) (EVar "target")) (EVar "tsrc")) (EVar "modules"))))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EVar "go") (EVar "rest")))))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "runPreparedNativeRows" (TyFun (TyCon "String") (TyFun (TyCon "NativePropLeaf") (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "runPreparedNativeRows" ((PVar "engine") (PVar "leaf") (PVar "rows") (PVar "target") (PVar "tsrc") (PVar "modules")) (EApp (EApp (EApp (EVar "mergeNativePreparedRows") (EVar "engine")) (EVar "rows")) (EApp (EApp (EApp (EApp (EVar "leaf") (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EApp (EVar "preparedRequests") (EVar "rows")))))
 (DTypeSig false "preparedRequests" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyApp (TyCon "List") (TyCon "PropRequest"))))
@@ -8020,9 +7870,7 @@ summaryLineFor lead line
 (DTypeSig false "protocolPropResults" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
 (DFunDef false "protocolPropResults" ((PVar "xs0") (PVar "message") (PVar "userDecls") (PVar "cases") (PVar "filterOpt")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "engine") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "protocolPropsForEngine") (EApp (EVar "engineName") (EVar "engine"))) (EVar "message")) (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "userDecls")))) (EVar "cases")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "protocolPropsForEngine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "PropResult")))))))
-(DFunDef false "protocolPropsForEngine" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "protocolPropsForEngine" ((PVar "engine") (PVar "message") (PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest")) (PVar "cases")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EVar "message")) (EApp (EVar "propSeedValue") (ELit LUnit))) (EVar "cases")) (EApp (EApp (EApp (EApp (EVar "protocolPropsForEngine") (EVar "engine")) (EVar "message")) (EVar "rest")) (EVar "cases"))))
-(DFunDef false "protocolPropsForEngine" ((PVar "engine") (PVar "message") (PCons PWild (PVar "rest")) (PVar "cases")) (EApp (EApp (EApp (EApp (EVar "protocolPropsForEngine") (EVar "engine")) (EVar "message")) (EVar "rest")) (EVar "cases")))
+(DFunDef false "protocolPropsForEngine" ((PVar "engine") (PVar "message") (PVar "xs0") (PVar "cases")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropProtocolError"))) (EVar "message")) (EApp (EVar "propSeedValue") (ELit LUnit))) (EVar "cases")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "planModules" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "PlanModule")))))))
 (DFunDef false "planModules" ((PVar "rawCore") (PVar "coreM") (PVar "rawModules") (PVar "runtimeModules")) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (ELit (LString "core"))) (EVar "rawCore")) (EVar "coreM")) (EApp (EApp (EVar "planModulesGo") (EVar "rawModules")) (EVar "runtimeModules"))))
 (DTypeSig false "planModulesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "PlanModule")))))
@@ -8036,9 +7884,7 @@ summaryLineFor lead line
 (DTypeSig false "propRequestsFor" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PropRequest")))))))))
 (DFunDef false "propRequestsFor" ((PVar "index") (PVar "file") (PVar "engine") (PVar "userDecls") (PVar "cases") (PVar "filterOpt")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EMethodRef "index")) (EVar "file")) (EVar "engine")) (EApp (EVar "propSeedValue") (ELit LUnit))) (EVar "cases")) (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "userDecls")))))
 (DTypeSig false "propRequestsForGo" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PropRequest")))))))))
-(DFunDef false "propRequestsForGo" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "propRequestsForGo" ((PVar "index") (PVar "file") (PVar "engine") (PVar "seed") (PVar "cases") (PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EMethodRef "index")) (EVar "file")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EMethodRef "index")) (EVar "file")) (EVar "engine")) (EVar "seed")) (EVar "cases")) (EVar "rest"))))))
-(DFunDef false "propRequestsForGo" ((PVar "index") (PVar "file") (PVar "engine") (PVar "seed") (PVar "cases") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propRequestsForGo") (EMethodRef "index")) (EVar "file")) (EVar "engine")) (EVar "seed")) (EVar "cases")) (EVar "rest")))
+(DFunDef false "propRequestsForGo" ((PVar "index") (PVar "file") (PVar "engine") (PVar "seed") (PVar "cases") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DProp" PWild (PVar "name") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "request") (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EMethodRef "index")) (EVar "file")) (EVar "PropPin")) (EVar "name")) (EVar "engine")) (arm (PCon "Some" (PVar "pin")) () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EApp (EApp (EVar "pinSeedOr") (EVar "seed")) (EVar "pin"))) (EApp (EApp (EVar "pinCasesOr") (EVar "cases")) (EVar "pin")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))))) (DoExpr (EBinOp "::" (EVar "request") (EApp (EVar "go") (EVar "rest")))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "pinSeedOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
 (DFunDef false "pinSeedOr" ((PVar "fallback") (PVar "pin")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EFieldAccess (EVar "pin") "pinSeed")))
 (DTypeSig false "pinCasesOr" (TyFun (TyCon "Int") (TyFun (TyCon "TestPin") (TyCon "Int"))))
@@ -8046,8 +7892,7 @@ summaryLineFor lead line
 (DTypeSig false "testDeclsReportPinned" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))))))))))
 (DFunDef false "testDeclsReportPinned" ((PVar "engines") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "filterOpt") (PVar "file") (PVar "index")) (EIf (EApp (EVar "not") (EApp (EVar "hasTests") (EVar "userDecls"))) (EListLit) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportEngines") (EVar "engines")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "testDeclsReportEngines" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))))))
-(DFunDef false "testDeclsReportEngines" ((PList) PWild PWild PWild PWild PWild PWild PWild) (EListLit))
-(DFunDef false "testDeclsReportEngines" ((PCons (PVar "e") (PVar "rest")) (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "filterOpt") (PVar "file") (PVar "index")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EVar "tagWithEngine") (EVar "e")) (EVar "t")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "e")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportEngines") (EVar "rest")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))))
+(DFunDef false "testDeclsReportEngines" ((PVar "xs0") (PVar "native") (PVar "worker") (PVar "target") (PVar "tsrc") (PVar "filterOpt") (PVar "file") (PVar "index")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "e") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EVar "tagWithEngine") (EVar "e")) (EVar "t")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testDeclsReportOn") (EVar "e")) (EVar "native")) (EVar "worker")) (EVar "target")) (EVar "tsrc")) (EVar "filterOpt")) (EVar "file")) (EMethodRef "index"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "tagWithEngine" (TyFun (TyCon "Engine") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
 (DFunDef false "tagWithEngine" ((PVar "e") (PTuple (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EVar "e") (EVar "name") (EVar "line") (EVar "result")))
 (DTypeSig false "testDeclsReportOn" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyFun (TyCon "EvalWorkerRows") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))))))))))
@@ -8061,8 +7906,7 @@ summaryLineFor lead line
 (DTypeSig false "nativeTestArms" (TyFun (TyCon "Engine") (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr")))))))))
 (DFunDef false "nativeTestArms" ((PVar "engine") (PVar "index") (PVar "file") (PVar "tests")) (ETuple (EApp (EApp (EVar "filterList") (EApp (EApp (EApp (EVar "notExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EMethodRef "index")) (EVar "file"))) (EVar "tests")) (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EApp (EApp (EApp (EVar "isExpectedNativeError") (EApp (EVar "engineName") (EVar "engine"))) (EMethodRef "index")) (EVar "file")) (EApp (EVar "fst3") (EVar "t"))))) (EVar "tests"))))
 (DTypeSig false "nativeTestsWithPinnedErrors" (TyFun (TyCon "String") (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyFun (TyApp (TyCon "List") (TyCon "ExResult")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult"))))))))))
-(DFunDef false "nativeTestsWithPinnedErrors" (PWild PWild PWild (PList) PWild PWild) (EListLit))
-(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "index") (PVar "file") (PCons (PTuple (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeTestsWithPinnedErrors") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned")))))))
+(DFunDef false "nativeTestsWithPinnedErrors" ((PVar "engine") (PVar "index") (PVar "file") (PVar "xs0") (PVar "ordinary0") (PVar "pinned0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PTuple (PVar "name") (PVar "line") PWild) (PVar "rest")) (PVar "ordinary") (PVar "pinned")) (EIf (EApp (EApp (EApp (EApp (EVar "isExpectedNativeError") (EVar "engine")) (EMethodRef "index")) (EVar "file")) (EVar "name")) (EMatch (EVar "pinned") (arm (PCons (PList (PVar "result")) (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PCons PWild (PVar "pinnedRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EVar "pinnedRest")))) (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinary")) (EListLit))))) (EMatch (EVar "ordinary") (arm (PList) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EApp (EVar "noSelectedResult") (EVar "engine"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EListLit)) (EVar "pinned")))) (arm (PCons (PVar "result") (PVar "ordinaryRest")) () (EBinOp "::" (ETuple (EVar "name") (EVar "line") (EVar "result")) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "ordinaryRest")) (EVar "pinned"))))))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "ordinary0")) (EVar "pinned0"))))
 (DTypeSig false "noSelectedResult" (TyFun (TyCon "String") (TyCon "ExResult")))
 (DFunDef false "noSelectedResult" ((PVar "engine")) (EApp (EVar "Errored") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "engine"))) (ELit (LString " test runner returned no selected result")))))
 (DTypeSig true "testHelpText" (TyCon "String"))

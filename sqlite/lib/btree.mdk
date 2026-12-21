@@ -392,7 +392,7 @@ decodeIndexCells : Bytes ->
   Int ->
   List (List Cell, Int) ->
   Result String (List (List Cell, Int))
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: the self-call sits in a `do` continuation and go would take 8 parameters and captures (lambda-lift cap: six), so it would not be lifted and would allocate a closure.
 -- lint-disable-next-line rule-threaded-invariant
 decodeIndexCells bytes pageSize usable pageBase cpArrayStart nCells i acc
   | i >= nCells = Ok (reverse acc)
@@ -506,7 +506,7 @@ scanIndexInteriorCells : Bytes ->
   Int ->
   List (List (List Cell, Int)) ->
   Result String (List (List Cell, Int))
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: the self-call sits in a `do` continuation and go would take 9 parameters and captures (lambda-lift cap: six), so it would not be lifted and would allocate a closure.
 -- lint-disable-next-line rule-threaded-invariant
 scanIndexInteriorCells bytes pageSize usable cpArrayStart pageBase nCells i rightmost chunks
   | i >= nCells = do
@@ -605,7 +605,7 @@ scanInteriorCells : Bytes ->
   Int ->
   List (List Row) ->
   Result String (List Row)
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: the self-call sits in a `do` continuation and go would take 9 parameters and captures (lambda-lift cap: six), so it would not be lifted and would allocate a closure.
 -- lint-disable-next-line rule-threaded-invariant
 scanInteriorCells bytes pageSize usable cpArrayStart pageBase nCells i rightmost chunks
   | i >= nCells = do
@@ -718,7 +718,7 @@ seekInteriorCells : Bytes ->
   Int ->
   Int ->
   Result String (Option Row)
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: the self-call sits in a `do` continuation and go would take 9 parameters and captures (lambda-lift cap: six), so it would not be lifted and would allocate a closure.
 -- lint-disable-next-line rule-threaded-invariant
 seekInteriorCells bytes pageSize usable cpArrayStart pageBase nCells i rightmost target
   | i >= nCells = do

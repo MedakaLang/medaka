@@ -319,7 +319,7 @@ getOr d k m = go m
    99 -}
 export
 insert : Ord k => k -> v -> Map k v -> Map k v
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
 -- lint-disable-next-line rule-threaded-invariant
 insert k v Tip = singleton k v
 insert k v (Bin s k2 v2 l r) = match compare k k2
@@ -336,7 +336,7 @@ insert k v (Bin s k2 v2 l r) = match compare k k2
    15 -}
 export
 insertWith : Ord k => (v -> v -> <e> v) -> k -> v -> Map k v -> <e> Map k v
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
 -- lint-disable-next-line rule-threaded-invariant
 insertWith _f k v Tip = singleton k v
 insertWith f k v (Bin s k2 v2 l r) = match compare k k2

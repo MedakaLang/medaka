@@ -251,14 +251,14 @@ identTokens s =
   identTokGo cs (arrayLength cs) 0
 
 identTokGo : Array Char -> Int -> Int -> List String
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-identTokGo cs n i
-  | i >= n = []
-  | isIdentStart (arrayGetUnsafe i cs) =
-    let j = identEnd cs n (i + 1)
-    charsSlice cs i j :: identTokGo cs n j
-  | otherwise = identTokGo cs n (i + 1)
+identTokGo cs n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | isIdentStart (arrayGetUnsafe i cs) =
+        let j = identEnd cs n (i + 1)
+        charsSlice cs i j :: go j
+      | otherwise = go (i + 1)
 
 -- `Array Char` slice re-encoded straight to `String`, O(j - i).  `stringSlice`
 -- takes a CODEPOINT index and rescans from the string's start to convert it to

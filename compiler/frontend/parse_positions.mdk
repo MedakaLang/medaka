@@ -228,16 +228,13 @@ zipVariantIdxs : Array Token ->
   List Variant ->
   List Int ->
   List (Option Int)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-zipVariantIdxs _ _ [] _ = []
-zipVariantIdxs toks e ((Variant _ (ConNamed fs True)) :: vs) (b :: bs) =
-  zipFieldIdxs fs (fieldNameIdxsIn toks (b + 1) e)
-    ++ zipVariantIdxs toks e vs bs
-zipVariantIdxs toks e ((Variant _ _) :: vs) (b :: bs) =
-  Some b :: zipVariantIdxs toks e vs bs
-zipVariantIdxs toks e (v :: vs) [] =
-  variantNoneIdxs v ++ zipVariantIdxs toks e vs []
+zipVariantIdxs toks e xs0 xs1 = go xs0 xs1
+  where
+    go [] _ = []
+    go ((Variant _ (ConNamed fs True)) :: vs) (b :: bs) =
+      zipFieldIdxs fs (fieldNameIdxsIn toks (b + 1) e) ++ go vs bs
+    go ((Variant _ _) :: vs) (b :: bs) = Some b :: go vs bs
+    go (v :: vs) [] = variantNoneIdxs v ++ go vs []
 variantNoneIdxs : Variant -> List (Option Int)
 variantNoneIdxs (Variant _ (ConNamed fs True)) = map (_ => None) fs
 variantNoneIdxs (Variant _ _) = [None]
@@ -508,11 +505,10 @@ allChainLines : Array Token ->
   Array Int ->
   List (Decl, Int, Int) ->
   List (List Int)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-allChainLines _toks _lines [] = []
-allChainLines toks lines ((d, s, e) :: rest) =
-  declChainLines toks lines d s e :: allChainLines toks lines rest
+allChainLines toks lines xs0 = go xs0
+  where
+    go [] = []
+    go ((d, s, e) :: rest) = declChainLines toks lines d s e :: go rest
 lastContentLineOf : Array Token -> Array Int -> List (Decl, Int, Int) -> Int
 lastContentLineOf toks lines spans = lastContentLineGo toks lines spans 0
 

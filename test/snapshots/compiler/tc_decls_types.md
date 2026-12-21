@@ -1419,7 +1419,7 @@ fromAstTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Mono
 -- stamped on the `Ty.TyCon` this conversion is reading, and the record pattern
 -- puts it in scope for free — there is nowhere else it could come from and no
 -- ambient module id to get it wrong from.
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level (#5417).
 -- lint-disable-next-line rule-threaded-invariant
 fromAstTypeE mctx etbl tvs (TyCon { tyConName = n, tyConOrigin = o }) =
   match lookupTab (tyTabKey o n) mctx.mcCells.aliasTableRef.value

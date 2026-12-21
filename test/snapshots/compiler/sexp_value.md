@@ -109,11 +109,11 @@ skipWsAt b n p0 = go p0
       | otherwise = p
 
 bareEnd : ByteBlock -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-bareEnd b n p
-  | p < n && not (isSpecialByte (byteBlockGetUnsafe p b)) = bareEnd b n (p + 1)
-  | otherwise = p
+bareEnd b n p0 = go p0
+  where
+    go p
+      | p < n && not (isSpecialByte (byteBlockGetUnsafe p b)) = go (p + 1)
+      | otherwise = p
 
 -- A bare atom may not run into a quote, `;` or `\`.
 isStrayByte : Int -> Bool
@@ -452,17 +452,17 @@ cursorList f cur =
   cursorItems f cur []
 
 cursorItems : (SexpCursor -> a) -> SexpCursor -> List a -> List a
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-cursorItems f cur acc =
-  let c = cursorPeek cur
-  if isCloseByte c then
-    cursorAdvance cur
-    reverse acc
-  else if c < 0 then
-    cursorFail cur (reverse acc)
-  else
-    cursorItems f cur (f cur :: acc)
+cursorItems f cur acc0 = go acc0
+  where
+    go acc =
+      let c = cursorPeek cur
+      if isCloseByte c then
+        cursorAdvance cur
+        reverse acc
+      else if c < 0 then
+        cursorFail cur (reverse acc)
+      else
+        go (f cur :: acc)
 
 shapeError : String -> String -> Result SexpError a
 shapeError path what =
@@ -513,7 +513,7 @@ cursorSkipText cur =
     cursorSlice cur (byteBlockGetUnsafe p cur.scBytes) p e
 
 skipNodeAt : ByteBlock -> Int -> Int -> Int -> Bool -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 skipNodeAt b n p depth inQ
   | p >= n = n
@@ -579,7 +579,7 @@ skipNodeAt b n p depth inQ
 (DTypeSig false "skipWsAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "skipWsAt" ((PVar "b") (PVar "n") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "n")) (EApp (EVar "isWsByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b")))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "p") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "bareEnd" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "bareEnd" ((PVar "b") (PVar "n") (PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "n")) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))))) (EApp (EApp (EApp (EVar "bareEnd") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "p") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "bareEnd" ((PVar "b") (PVar "n") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "n")) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "p") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "isStrayByte" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isStrayByte" ((PVar "b")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isQuoteByte") (EVar "b")) (EApp (EVar "isSemiByte") (EVar "b"))) (EApp (EVar "isBackslashByte") (EVar "b"))))
 (DTypeSig false "scanQuote" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyTuple (TyCon "Int") (TyCon "Bool")))))))
@@ -641,7 +641,7 @@ skipNodeAt b n p depth inQ
 (DTypeSig true "cursorList" (TyFun (TyFun (TyCon "SexpCursor") (TyVar "a")) (TyFun (TyCon "SexpCursor") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "cursorList" ((PVar "f") (PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "cursorItems") (EVar "f")) (EVar "cur")) (EListLit)))))
 (DTypeSig false "cursorItems" (TyFun (TyFun (TyCon "SexpCursor") (TyVar "a")) (TyFun (TyCon "SexpCursor") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "cursorItems" ((PVar "f") (PVar "cur") (PVar "acc")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoExpr (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoExpr (EApp (EVar "reverse") (EVar "acc")))) (EIf (EBinOp "<" (EVar "c") (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "reverse") (EVar "acc"))) (EApp (EApp (EApp (EVar "cursorItems") (EVar "f")) (EVar "cur")) (EBinOp "::" (EApp (EVar "f") (EVar "cur")) (EVar "acc"))))))))
+(DFunDef false "cursorItems" ((PVar "f") (PVar "cur") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "acc")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoExpr (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoExpr (EApp (EVar "reverse") (EVar "acc")))) (EIf (EBinOp "<" (EVar "c") (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "reverse") (EVar "acc"))) (EApp (EVar "go") (EBinOp "::" (EApp (EVar "f") (EVar "cur")) (EVar "acc")))))))))) (EApp (EVar "go") (EVar "acc0"))))
 (DTypeSig false "shapeError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DFunDef false "shapeError" ((PVar "path") (PVar "what")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EVar "path")) (fa "seWhat" (EVar "what"))))))
 (DTypeSig true "expectAtom" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "String")))))
@@ -694,7 +694,7 @@ skipNodeAt b n p depth inQ
 (DTypeSig false "skipWsAt" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "skipWsAt" ((PVar "b") (PVar "n") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "n")) (EApp (EVar "isWsByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b")))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "p") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "bareEnd" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "bareEnd" ((PVar "b") (PVar "n") (PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "n")) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))))) (EApp (EApp (EApp (EVar "bareEnd") (EVar "b")) (EVar "n")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "p") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "bareEnd" ((PVar "b") (PVar "n") (PVar "p0")) (ELetGroup ((lgb "go" (clause ((PVar "p")) (EIf (EBinOp "&&" (EBinOp "<" (EVar "p") (EVar "n")) (EApp (EVar "not") (EApp (EVar "isSpecialByte") (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "p")) (EVar "b"))))) (EApp (EVar "go") (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "p") (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "p0"))))
 (DTypeSig false "isStrayByte" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isStrayByte" ((PVar "b")) (EBinOp "||" (EBinOp "||" (EApp (EVar "isQuoteByte") (EVar "b")) (EApp (EVar "isSemiByte") (EVar "b"))) (EApp (EVar "isBackslashByte") (EVar "b"))))
 (DTypeSig false "scanQuote" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyTuple (TyCon "Int") (TyCon "Bool")))))))
@@ -756,7 +756,7 @@ skipNodeAt b n p depth inQ
 (DTypeSig true "cursorList" (TyFun (TyFun (TyCon "SexpCursor") (TyVar "a")) (TyFun (TyCon "SexpCursor") (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "cursorList" ((PVar "f") (PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoExpr (EApp (EApp (EApp (EVar "cursorItems") (EVar "f")) (EVar "cur")) (EListLit)))))
 (DTypeSig false "cursorItems" (TyFun (TyFun (TyCon "SexpCursor") (TyVar "a")) (TyFun (TyCon "SexpCursor") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "cursorItems" ((PVar "f") (PVar "cur") (PVar "acc")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoExpr (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoExpr (EApp (EVar "reverse") (EVar "acc")))) (EIf (EBinOp "<" (EVar "c") (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "reverse") (EVar "acc"))) (EApp (EApp (EApp (EVar "cursorItems") (EVar "f")) (EVar "cur")) (EBinOp "::" (EApp (EVar "f") (EVar "cur")) (EVar "acc"))))))))
+(DFunDef false "cursorItems" ((PVar "f") (PVar "cur") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "acc")) (EBlock (DoLet false false (PVar "c") (EApp (EVar "cursorPeek") (EVar "cur"))) (DoExpr (EIf (EApp (EVar "isCloseByte") (EVar "c")) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoExpr (EApp (EVar "reverse") (EVar "acc")))) (EIf (EBinOp "<" (EVar "c") (ELit (LInt 0))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "reverse") (EVar "acc"))) (EApp (EVar "go") (EBinOp "::" (EApp (EVar "f") (EVar "cur")) (EVar "acc")))))))))) (EApp (EVar "go") (EVar "acc0"))))
 (DTypeSig false "shapeError" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))))
 (DFunDef false "shapeError" ((PVar "path") (PVar "what")) (EApp (EVar "Err") (ERecordCreate "SexpError" ((fa "seOffset" (ELit (LInt 0))) (fa "sePath" (EVar "path")) (fa "seWhat" (EVar "what"))))))
 (DTypeSig true "expectAtom" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyCon "String")))))
