@@ -703,7 +703,8 @@ in-group descendant survives. No group kill happens on supervisor death. The
 subreaper are not used: PDEATHSIG kills the leader only and binds to the creating
 thread (the persistent submission worker), and a subreaper without `waitpid(-1)`
 accumulates zombies. Supervisors must handle their own death; this is documented,
-not engineered.
+not engineered. One that holds the stdio channel is told of a termination signal
+as end of input (see Stdio and backpressure below). Nothing covers SIGKILL.
 
 #### Stdio and backpressure (#4854)
 
@@ -742,6 +743,31 @@ restore when `main` returns or `exit()` runs with the channel still open; abort,
 `_exit` and fatal signals leave the descriptors repointed. A pin shares its open file description
 with fd 0 or fd 1, so the flag restore returns the borrowed descriptors to their
 original state.
+
+Termination: a client may stop its server by signal, and a supervisor that dies at
+once leaves its workers running. While the channel is open, the first SIGHUP,
+SIGINT or SIGTERM is held back and every later read reports end of input, even with
+bytes waiting, so the program ends the way it does when its client hangs up.
+
+- The handler does one lock-free atomic compare-and-exchange. `readUntil` parks for
+  at most 10 ms at a time, so it finds the flag on its next attempt. A self-pipe
+  would save less than that and cost two descriptors and a third readiness source.
+  The kernel may run the handler on any thread, so an interrupted `poll` is not
+  relied on. If the 10 ms tick is ever removed, a wake descriptor is needed.
+- When the program exits, the `atexit` handler raises the held signal under its
+  default disposition. A caller sees a process terminated by that signal, whatever
+  status the program exited with, an error status included.
+- A repeat of the same signal has its default effect (`SA_RESETHAND`). A different
+  one does not: Claude Code sends SIGINT, then SIGTERM, then SIGKILL.
+- Only default dispositions are taken over. An ignored signal stays ignored, and a
+  handler the program installed stays in charge. `release` restores the default.
+- The request belongs to the process: a channel opened later reads end of input
+  too, and takes nothing over.
+- A child launched through `process` starts with default dispositions and the mask
+  its parent had; launch blocks every signal until the child has reset them.
+- Not covered: SIGKILL; a program that does not read its channel, which notices
+  nothing until the same signal comes again; and a second identical signal that
+  arrives before the workers are stopped.
 
 Measured with `scripts/mcp_bench/prototypes/stdio_endpoint_launcher.py`:
 

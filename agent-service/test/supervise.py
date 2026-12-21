@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,19 @@ def alive(pid):
         return False
 
 
+def held_signals(pid):
+    """The signals a process has blocked, and those it ignores, as bit sets."""
+    fields = dict(line.split(':\t') for line in Path(f'/proc/{pid}/status').read_text().splitlines() if ':\t' in line)
+    return int(fields['SigBlk'], 16), int(fields['SigIgn'], 16)
+
+
+def fresh():
+    """The state a client starts a server in, whatever this driver was started with."""
+    offline()
+    for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, signal.SIG_DFL)
+
+
 def await_dead(pids, timeout=8):
     end = time.monotonic() + timeout
     while any(alive(pid) for pid in pids):
@@ -122,7 +136,7 @@ class Client:
         self.started = time.monotonic()
         self.process = subprocess.Popen(command or [str(install / 'supervisor')], cwd=home, env=env, text=True,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, preexec_fn=offline)
+                                        stderr=subprocess.PIPE, preexec_fn=fresh)
         self.answers, self.arrived, self.next = {}, threading.Condition(), 0
         self.stray = queue.Queue()
         threading.Thread(target=self.listen, daemon=True).start()
@@ -616,19 +630,35 @@ def deaf_client(bench):
 
 
 def signalled(bench):
-    """A known limit: a supervisor ended by a signal in the middle of a call leaves the compiler running."""
-    root = bench.fake('signalled')
-    client = Client(bench.install(), root)
-    client.start('medaka_check', workspace=str(root), source='hang')
-    child = int(await_file(root / 'child'))
-    client.process.terminate()
-    client.process.wait()
-    time.sleep(0.5)
-    left = [pid for pid in [child] + pids(root) if alive(pid)]
-    for pid in left:
-        os.kill(pid, 9)
-    # When termination is handled, this turns red and the claim can be made.
-    assert left, 'nothing was left running: state the stronger guarantee'
+    """A supervisor told to end by a signal stops every compiler first, even in the middle of a call."""
+    # The last is a client that does not wait long for the first signal to work.
+    for case, signals in enumerate(([signal.SIGTERM], [signal.SIGINT], [signal.SIGHUP],
+                                    [signal.SIGINT, signal.SIGTERM])):
+        root, idle = bench.fake(f'signalled-{case}'), bench.fake(f'signalled-idle-{case}')
+        client = Client(bench.install(f'install-{case}'), root)
+        client.check(idle, 'x')
+        call = client.start('medaka_check', workspace=str(root), source='hang')
+        child = int(await_file(root / 'child'))
+        started = [child] + pids(root) + pids(idle)
+        try:
+            assert all(alive(pid) for pid in started), started
+            for pid in started:
+                blocked, ignored = held_signals(pid)
+                for number in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                    assert not (blocked | ignored) >> (number - 1) & 1, (pid, number)
+            for number in signals:
+                client.process.send_signal(number)
+                time.sleep(0.005)
+            code = client.process.wait(timeout=5)
+            # No answer, no complaint, and an end its client can recognise.
+            assert code == -signals[0] and client.process.stderr.read() == '', code
+            assert call not in client.answers, client.answers
+            assert not any(alive(pid) for pid in started), 'the supervisor left before its compilers'
+        finally:
+            client.process.kill()
+            for pid in started:
+                if alive(pid):
+                    os.kill(pid, 9)
 
 
 def closing_down(bench):

@@ -206,9 +206,13 @@ more than it is, its text says so too, in a line starting `[medaka]`. A change t
 | `MEDAKA_MCP_IDLE_SECONDS` | 900 | how long an unused compiler is kept, up to twice this |
 | `MEDAKA_MCP_WORKERS` | 4 | how many compilers run at once |
 
-They are read when the connection starts. Two limits: a process that a compiler
-starts in a new process group is not stopped with it, and a supervisor ended by a
-signal in the middle of a call leaves that compiler running.
+They are read when the connection starts.
+
+Ending the supervisor with SIGTERM, SIGINT or SIGHUP stops its compilers first, as
+closing the connection does. Two limits: a process that a compiler starts in a new
+process group is not stopped with it, and SIGKILL gives the supervisor no chance to
+stop anything. After a SIGKILL an idle compiler leaves by itself, but one in the
+middle of a call runs until that call ends, and what it started may stay.
 
 ### Without it
 

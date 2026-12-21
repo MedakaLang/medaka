@@ -1,5 +1,5 @@
 # META
-source_lines=165
+source_lines=174
 stages=DESUGAR,MARK
 # SOURCE
 {- | The program's own standard input and output as a byte channel, for
@@ -15,6 +15,15 @@ stages=DESUGAR,MARK
    Anything else the program prints, with `println` for example, goes to
    standard error instead, and the ordinary input functions such as
    `readLine` read end of input.
+
+   A request to terminate also looks like end of input. While the channel is
+   open, SIGTERM, SIGINT or SIGHUP does not end the program at once. Every
+   read from then on reports end of input, whatever input is left, so the
+   program can stop what it started and return. It then ends as killed by
+   that signal, not with an exit code. The same signal sent again ends it at
+   once, and SIGKILL always does. A signal that was ignored when the channel
+   was opened stays ignored. A program that is not reading does not notice
+   the request.
 
    This works only in a program built with `medaka build`. -}
 
