@@ -498,8 +498,7 @@ checkRecBindNonFunction mctx name e
 -- A `where` group's values obey the rule top-level values do (language-design I3, read by
 -- `localCycles`): a value may not evaluate itself, directly or through a sibling function
 -- it calls, while it is computed, and may mention itself where that is read only when
--- called.  Unlike a block's `let rec`, a group holds values that are not lambdas: `where`
--- and an inline `let rec ... in` parse to the same node.
+-- called.  Unlike a `let rec`, a group holds values that are not lambdas.
 export
 checkLetGroupCycles : ModuleCtx -> List LetBind -> Unit
 checkLetGroupCycles mctx binds

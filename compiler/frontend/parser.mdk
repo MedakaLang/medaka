@@ -1717,7 +1717,7 @@ branchBlock = ParserE (ctx pos =>
 
 -- expression-level `let`: `let [mut] pat = e in e2`, function-let
 -- `let f a… = e in e2`, annotated `let [mut] x : ty = e in e2`, and
--- mutually-recursive `let rec f = … with g = … in e2` (→ ELetGroup).
+-- `let rec f a… = e in e2`.
 parseLet : Parser Expr
 parseLet = defer
   ctx <- contextP
@@ -1803,26 +1803,22 @@ letPatExpr = defer
   e2 <- parseExpr
   deferPure (ELet noDeclLoc False pat e1 e2)
 
--- `let rec f a… = e in e2` → ELetGroup with a single binding (Phase 57 inline
--- form). Mutual-recursion grouping via `with` has been removed — each
--- recursive binding is its own `let rec`.
+-- `let rec f a… = e in e2`, the node `letRecStmt` builds for the block form, so
+-- one rule asks both for a function on the right.  Each recursive binding is its
+-- own `let rec`.
 letRecExpr : Parser Expr
 letRecExpr = defer
-  expectTok TRec
-  clause <- letRecInlineClause
-  expectLetIn
-  e2 <- parseExpr
-  deferPure (ELetGroup (coalesceClauses [clause]) e2)
-
-letRecInlineClause : Parser (String, List Pat, Expr, Loc)
-letRecInlineClause = defer
   ctx <- contextP
+  expectTok TRec
   s <- getPos
   name <- identNameP
   pats <- many parseParamPat
   expectTok TEqual
-  body <- parseExpr
-  deferPure (name, pats, body, locOfSpan ctx s (s + 1))
+  e1 <- parseExpr
+  expectLetIn
+  e2 <- parseExpr
+  let binder = PVar name (locOfSpan ctx s (s + 1)) noBinderId
+  deferPure (ELet noDeclLoc True binder (curryLam pats e1) e2)
 
 parseMatch : Parser Expr
 parseMatch = defer

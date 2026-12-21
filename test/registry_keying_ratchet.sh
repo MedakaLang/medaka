@@ -1200,8 +1200,8 @@ bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record
 curEffect - -- stack of effect rows of the walk; not keyed
 currentFn W -- one String; not a table
 currentImplBody W -- one Bool; not a table
-currentImportDefinersRef W -- OrdMap keyed by the local spelling of this module`s own imports to the defining module
-currentImportOriginsRef W -- OrdMap keyed by the local spelling of this module`s own imports to the origin name
+currentImportDefinersRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the defining module
+currentImportOriginsRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the origin name
 currentLevel W -- one Int; not a table
 currentModuleRef - -- one String, the module id; not a table
 currentScope W -- cursor into the scope store; not a table

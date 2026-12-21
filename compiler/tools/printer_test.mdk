@@ -215,6 +215,30 @@ test "a comment of a `where` block stays in the block" = expectEach [
   ],
 ]
 
+test "an arm's `where` of one binding stays a `where`" = expectEach [
+  unchanged "a value" [
+    "f : Int -> Int",
+    "f x = match x",
+    "  0 => 1",
+    "  _ => a + 1 where",
+    "    a = x * 2",
+  ],
+  unchanged "a function of two clauses" [
+    "f : Int -> Int",
+    "f x = match x",
+    "  0 => 1",
+    "  _ => g x where",
+    "    g 1 = 10",
+    "    g m = m",
+  ],
+]
+
+test "`let rec … in` of a value keeps the keyword that makes it an error" = expectEach
+  [
+    unchanged "a value" ["f = let rec v = 1 in v"],
+    unchanged "a function" ["f = let g x = g x in g 1"],
+  ]
+
 test "a record update keeps its parentheses after a bare constructor" = expectEach
   [
     unchanged "the constructor is the argument before it" [
@@ -463,6 +487,19 @@ test "a let rec over a block body reads back as one block" =
       expectTrue (isSome (parseWithPositionsOpt "g xs = \{printed}\n")),
     ),
   ]
+
+test "a value binding over a block body becomes a plain let" =
+  let printed =
+    propBodyText
+      (join "\n" [
+        "prop \"p\" (x : Int) =",
+        "  let n = length tree",
+        "  n >= 0",
+        "  where",
+        "    tree = [x]",
+        "",
+      ])
+  expectTrue (contains "\n  let tree = [x]\n" printed)
 
 test "a let rec whose right side ends in a match reads back" =
   let printed =

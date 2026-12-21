@@ -154,8 +154,8 @@ declaredConstraintFor mctx name = match qualConstraintDecl mctx name
   -- (`q.f`), and per-module tyvarCounter reset makes its constraint id collide with a fresh
   -- instantiation var → the call site records a phantom `Display Z` obligation and
   -- run/build OVER-REJECT a valid program (#739).  Mirrors the check-path
-  -- declaredCrossModuleObls source-exact discipline (#673/#738).  Only local / wildcard /
-  -- re-export / check-path (mid "") names — absent from currentImportDefinersRef — still
+  -- declaredCrossModuleObls source-exact discipline (#673/#738).  Only names absent
+  -- from currentImportDefinersRef (local, check-path, unconstrained prelude) still
   -- take the bare-name path (byte-identical when there is no collision).
   None =>
     if hasImportDefiner mctx name then

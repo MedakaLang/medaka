@@ -1619,10 +1619,10 @@ lookupStandaloneValue env name = do
   binding <- lookupBinding env name
   binding.ebStandalone
 
--- #739: is [name] an explicitly-imported value (has a known source module)?  A miss in
+-- #739: is [name] an imported or constrained prelude value (has a known source module)?  A miss in
 -- the qual constraint table for such a name is authoritative ("unconstrained in its
 -- source"), so `declaredConstraintFor` must NOT fall through to the source-blind bare-name
--- table for it.  A local / wildcard / re-export name is absent here and keeps the old path.
+-- table for it.  A local name and an unconstrained prelude one are absent here.
 export
 hasImportDefiner : ModuleCtx -> String -> Bool
 hasImportDefiner mctx name =
