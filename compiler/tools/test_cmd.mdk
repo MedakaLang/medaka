@@ -199,9 +199,7 @@ import tools.prop_plan.{
 }
 import tools.prop_runner.{
   hasProps,
-  runAllPlannedPropRequestsResults,
   preparePlannedPropRequests,
-  runPreparedPropRequestsResults,
   streamPreparedPropRequests,
   PreparedPropRequest(..),
   PropHelper(..),
@@ -2335,16 +2333,15 @@ nativePropPhase engine pair target tsrc userDecls cases filterOpt file index lea
   | not (hasProps userDecls) = []
   | otherwise = match pair
     TestPairErr _ => []
-    TestPair runtimeM rawCoreM coreM rawM modsM factsM =>
-      propsReportEnginesInProcess
+    TestPair runtimeM rawCoreM coreM rawM modsM _ =>
+      compiledPropRows
+        engine
         leaf
-        [engine]
         runtimeM
         rawCoreM
         coreM
         rawM
         modsM
-        factsM
         target
         tsrc
         userDecls
@@ -2841,7 +2838,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
     TestPairErr err =>
       ePutStrLn err
       (False, noTally)
-    TestPair runtimeM rawCoreM coreM rawM modsM factsM =>
+    TestPair runtimeM rawCoreM coreM rawM modsM _ =>
       let rows =
         gradeProps
           index
@@ -2855,7 +2852,6 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
               coreM
               rawM
               modsM
-              factsM
               target
               tsrc
               userDecls
@@ -3831,7 +3827,7 @@ propsReportPinned engines pair native worker target tsrc userDecls cases filterO
   | not (hasProps userDecls) = []
   | otherwise = match pair
     TestPairErr _ => []
-    TestPair runtimeM rawCoreM coreM rawM modsM factsM => nativePropRowsOr
+    TestPair runtimeM rawCoreM coreM rawM modsM _ => nativePropRowsOr
       engines
       native
       (_ =>
@@ -3843,7 +3839,6 @@ propsReportPinned engines pair native worker target tsrc userDecls cases filterO
           coreM
           rawM
           modsM
-          factsM
           target
           tsrc
           userDecls
@@ -3852,14 +3847,17 @@ propsReportPinned engines pair native worker target tsrc userDecls cases filterO
           file
           index)
 
-propsReportEnginesInProcess : NativePropLeaf ->
-  List Engine ->
+-- One compiled engine's properties, run on [leaf].  Bridges are elaborated only
+-- for a file with a custom `Arbitrary` parameter.  The plan that finds them is
+-- made from the interpreter's requests: a pin can give each engine its own seed
+-- and case count, so these are not the requests the engine runs.
+compiledPropRows : Engine ->
+  NativePropLeaf ->
   List Decl ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   List (String, List Decl) ->
-  ProgramFacts ->
   String ->
   String ->
   List Decl ->
@@ -3868,72 +3866,31 @@ propsReportEnginesInProcess : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
-propsReportEnginesInProcess _ [] _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEnginesInProcess leaf engines runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
+compiledPropRows engine leaf runtimeM rawCoreM coreM rawM modsM target tsrc userDecls cases filterOpt file index =
   let modules = planModules rawCoreM coreM rawM modsM
-  let root = rootPlanModuleId rawM target
-  let planningRequests =
-    propRequestsFor index file "eval" userDecls cases filterOpt
+  let requestsOn name =
+    propRequestsFor index file name userDecls cases filterOpt
+  let requests = requestsOn (engineName engine)
+  let structural = _ => leaf target tsrc modules requests
   match (planPropRequestsTimed
-    root
+    (rootPlanModuleId rawM target)
     modules
-    planningRequests
+    (requestsOn (engineName EngInterp))
     (elaboratedRootProps modsM userDecls))
-    Err _ =>
-      propsReportEnginesPlain
-        leaf
-        engines
-        rawCoreM
-        coreM
-        rawM
-        modsM
-        factsM
-        target
-        tsrc
-        userDecls
-        cases
-        filterOpt
-        file
-        index
-    Ok (planEnv, planningRows) =>
-      let plans = preparedPlans planningRows
+    Err _ => structural ()
+    Ok (planEnv, planned) =>
+      let plans = preparedPlans planned
       match customPlansReachable planEnv plans
-        [] =>
-          propsReportEnginesPlain
-            leaf
-            engines
-            rawCoreM
-            coreM
-            rawM
-            modsM
-            factsM
-            target
-            tsrc
-            userDecls
-            cases
-            filterOpt
-            file
-            index
+        [] => structural ()
         _ =>
-          let validation =
-            validateHelperPlans
+          validateHelperPlans
               planEnv
               (helperElabDiags runtimeM rawCoreM rawM)
               runtimeM
               rawCoreM
               rawM
               plans
-          runValidatedPropEngines
-            leaf
-            engines
-            validation
-            target
-            tsrc
-            userDecls
-            cases
-            filterOpt
-            file
-            index
+            |> bridgedPropRows engine leaf target tsrc userDecls requests
 
 -- The parent keeps the native engine in-process, but isolates every interpreter
 -- property batch. A language panic cannot cross this process boundary, so native
@@ -3945,7 +3902,6 @@ propsReportEngines : List Engine ->
   List Decl ->
   List (String, List Decl) ->
   List (String, List Decl) ->
-  ProgramFacts ->
   String ->
   String ->
   List Decl ->
@@ -3954,30 +3910,26 @@ propsReportEngines : List Engine ->
   String ->
   PinIndex ->
   <IO> List PropResult
-propsReportEngines xs0 worker runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+propsReportEngines engines worker runtimeM rawCoreM coreM rawM modsM target tsrc userDecls cases filterOpt file index = flatMap rowsOf engines
   where
-    go [] = []
-    go (engine :: rest) =
-      let here = match probeBackendOf engine
-        None => workerPropRows worker
-        Some backend =>
-          propsReportEnginesInProcess
-            (runNativePlannedPropRequests backend)
-            [engine]
-            runtimeM
-            rawCoreM
-            coreM
-            rawM
-            modsM
-            factsM
-            target
-            tsrc
-            userDecls
-            cases
-            filterOpt
-            file
-            index
-      here ++ go rest
+    rowsOf engine = match probeBackendOf engine
+      None => workerPropRows worker
+      Some backend =>
+        compiledPropRows
+          engine
+          (runNativePlannedPropRequests backend)
+          runtimeM
+          rawCoreM
+          coreM
+          rawM
+          modsM
+          target
+          tsrc
+          userDecls
+          cases
+          filterOpt
+          file
+          index
 
 -- The evaluator child runs every selected law and `test` of a file in one
 -- process, so refs and memoized globals stay shared between them. A panic
@@ -4396,50 +4348,15 @@ runValidatedEvalRequests : String ->
   List Decl ->
   List PropRequest ->
   <IO> Unit
-runValidatedEvalRequests nonce (HelperValidation pair helpers rejected protocol) target tsrc userDecls requests =
-  match protocol
-    Some message =>
-      runPlannedEvalRequests
-        nonce
-        pair
-        []
-        (env rows => rejectPreparedProtocolCustom env "eval" message rows)
-        target
-        tsrc
-        userDecls
-        requests
-    None =>
-      runPlannedEvalRequests
-        nonce
-        pair
-        helpers
-        (env rows => rejectPreparedHelpers env "eval" rejected rows)
-        target
-        tsrc
-        userDecls
-        requests
-
--- [reject] marks the requests the helper validation ruled out; the rest run.
-runPlannedEvalRequests : String ->
-  TestPair ->
-  List PropHelper ->
-  (PlanEnv -> List PreparedPropRequest -> List PreparedPropRequest) ->
-  String ->
-  String ->
-  List Decl ->
-  List PropRequest ->
-  <IO> Unit
-runPlannedEvalRequests nonce (TestPairErr message) _ _ _ _ _ requests =
+runValidatedEvalRequests nonce (HelperValidation (TestPairErr message) _ _ _) _ _ _ requests =
   emitWorkerRuntimeRows
     nonce
     requests
     "interpreter property helpers could not prepare: \{message}"
-runPlannedEvalRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) helpers reject target tsrc userDecls requests =
-  let root = rootPlanModuleId rawM target
-  let modules = planModules rawCoreM coreM rawM modsM
+runValidatedEvalRequests nonce (validation@(HelperValidation (TestPair _ rawCoreM coreM rawM modsM factsM) helpers _ _)) target tsrc userDecls requests =
   match (planPropRequestsTimed
-    root
-    modules
+    (rootPlanModuleId rawM target)
+    (planModules rawCoreM coreM rawM modsM)
     requests
     (elaboratedRootProps modsM userDecls))
     Err err => emitPlanErrorRows nonce err requests
@@ -4448,7 +4365,7 @@ runPlannedEvalRequests nonce (TestPair _runtimeM rawCoreM coreM rawM modsM facts
         nonce
         planEnv
         helpers
-        (reject planEnv rows)
+        (rejectUnbridged planEnv "eval" validation rows)
         tsrc
         coreM
         modsM
@@ -4586,49 +4503,6 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
     go tag ((EvalTestRequest _ name line) :: rest) =
       emitEvalTestRow nonce tag name line (Errored message)
       go (tag + 1) rest
-
--- The structural-only path keeps the established engine behavior unchanged.
-propsReportEnginesPlain : NativePropLeaf ->
-  List Engine ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  ProgramFacts ->
-  String ->
-  String ->
-  List Decl ->
-  Int ->
-  Option String ->
-  String ->
-  PinIndex ->
-  <IO> List PropResult
-propsReportEnginesPlain leaf xs0 rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
-  where
-    go [] = []
-    go (EngInterp :: rest) =
-      withRootEvalEnv factsM coreM modsM (evalEnv =>
-          runAllPlannedPropRequestsResults
-            (rootPlanModuleId rawM target)
-            (planModules rawCoreM coreM rawM modsM)
-            (propRequestsFor index file "eval" userDecls cases filterOpt)
-            (propLineTests tsrc)
-            evalEnv
-            (elaboratedRootProps modsM userDecls))
-        ++ go rest
-    go (engine :: rest) =
-      leaf
-          target
-          tsrc
-          (planModules rawCoreM coreM rawM modsM)
-          (propRequestsFor
-            index
-            file
-            (engineName engine)
-            userDecls
-            cases
-            filterOpt)
-        ++ go rest
 
 preparedPlans : List PreparedPropRequest -> List GenPlan
 preparedPlans rows = preparedPlansGo rows []
@@ -4817,189 +4691,44 @@ plansHaveNoRejectedCarrier env rejected plans =
 customRejected : OrdMap String -> CustomPlan -> Bool
 customRejected rejected (CustomPlan _ _ word) = omHasKey word rejected
 
-runValidatedPropEngines : NativePropLeaf ->
-  List Engine ->
+-- One compiled engine's properties over the graph [validation] elaborated.  A
+-- row whose bridge did not elaborate reports that; the rest run on [leaf].
+bridgedPropRows : Engine ->
+  NativePropLeaf ->
+  String ->
+  String ->
+  List Decl ->
+  List PropRequest ->
   HelperValidation ->
-  String ->
-  String ->
-  List Decl ->
-  Int ->
-  Option String ->
-  String ->
-  PinIndex ->
   <IO> List PropResult
-runValidatedPropEngines _ [] _ _ _ _ _ _ _ _ = []
-runValidatedPropEngines leaf engines (HelperValidation pair helpers rejected protocol) target tsrc userDecls cases filterOpt file index =
-  match protocol
-    Some message =>
-      runProtocolHelperEngines
-        leaf
-        engines
-        pair
-        message
-        target
-        tsrc
-        userDecls
-        cases
-        filterOpt
-        file
-        index
-    None => match pair
-      TestPairErr message =>
-        protocolPropResults engines message userDecls cases filterOpt
-      TestPair _runtimeM rawCoreM coreM rawM modsM factsM =>
-        runValidatedPropEnginesGo
-          leaf
-          engines
-          helpers
-          rejected
-          rawCoreM
-          coreM
-          rawM
-          modsM
-          factsM
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index
+bridgedPropRows engine _ _ _ _ requests (HelperValidation (TestPairErr message) _ _ _) =
+  map (helperProtocolResult (engineName engine) message) requests
+bridgedPropRows engine leaf target tsrc userDecls requests (validation@(HelperValidation (TestPair _ rawCoreM coreM rawM modsM _) _ _ _)) =
+  let label = engineName engine
+  let modules = planModules rawCoreM coreM rawM modsM
+  match (planPropRequestsTimed
+    (rootPlanModuleId rawM target)
+    modules
+    requests
+    (elaboratedRootProps modsM userDecls))
+    Err err => preparedResults (map (preparedPlanError label err) requests)
+    Ok (env, planned) =>
+      let rows = rejectUnbridged env label validation planned
+      runPreparedNativeRows label leaf rows target tsrc modules
 
--- If elaborating a generated bridge changes diagnostics outside its synthetic
--- source location, only properties which need a bridge become protocol rows.
--- Structural properties continue against the original graph.
-runProtocolHelperEngines : NativePropLeaf ->
-  List Engine ->
-  TestPair ->
+-- Marks the rows whose bridge did not elaborate.  When elaborating the bridges
+-- changed a diagnostic outside their own source, no bridge is trusted: every row
+-- that needs one is a protocol error, and the structural rows run against the
+-- original graph.
+rejectUnbridged : PlanEnv ->
   String ->
-  String ->
-  String ->
-  List Decl ->
-  Int ->
-  Option String ->
-  String ->
-  PinIndex ->
-  <IO> List PropResult
-runProtocolHelperEngines _ [] _ _ _ _ _ _ _ _ _ = []
-runProtocolHelperEngines _ engines (TestPairErr err) _ _ _ userDecls cases filterOpt _ _ =
-  protocolPropResults engines err userDecls cases filterOpt
-runProtocolHelperEngines leaf engines (TestPair _runtimeM rawCoreM coreM rawM modsM factsM) message target tsrc userDecls cases filterOpt file index =
-  runProtocolHelperEnginesGo
-    leaf
-    engines
-    message
-    rawCoreM
-    coreM
-    rawM
-    modsM
-    factsM
-    target
-    tsrc
-    userDecls
-    cases
-    filterOpt
-    file
-    index
-
-runProtocolHelperEnginesGo : NativePropLeaf ->
-  List Engine ->
-  String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  ProgramFacts ->
-  String ->
-  String ->
-  List Decl ->
-  Int ->
-  Option String ->
-  String ->
-  PinIndex ->
-  <IO> List PropResult
-runProtocolHelperEnginesGo leaf xs0 message rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
-  where
-    go [] = []
-    go (engine :: rest) =
-      let engineText = engineName engine
-      let requests =
-        propRequestsFor index file engineText userDecls cases filterOpt
-      let root = rootPlanModuleId rawM target
-      let modules = planModules rawCoreM coreM rawM modsM
-      let next = go rest
-      match (planPropRequestsTimed
-        root
-        modules
-        requests
-        (elaboratedRootProps modsM userDecls))
-        Err err =>
-          preparedResults (map (preparedPlanError engineText err) requests)
-            ++ next
-        Ok (env, prepared) =>
-          let rows =
-            rejectPreparedProtocolCustom env engineText message prepared
-          let here = match probeBackendOf engine
-            None => withRootEvalEnv factsM coreM modsM (evalEnv =>
-              runPreparedPropRequestsResults
-                env
-                []
-                rows
-                (propLineTests tsrc)
-                evalEnv
-                (coreM ++ flatMap snd modsM))
-            Some _ =>
-              runPreparedNativeRows engineText leaf rows target tsrc modules
-          here ++ next
-
-runValidatedPropEnginesGo : NativePropLeaf ->
-  List Engine ->
-  List PropHelper ->
-  OrdMap String ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  ProgramFacts ->
-  String ->
-  String ->
-  List Decl ->
-  Int ->
-  Option String ->
-  String ->
-  PinIndex ->
-  <IO> List PropResult
-runValidatedPropEnginesGo leaf xs0 helpers rejected rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
-  where
-    go [] = []
-    go (engine :: rest) =
-      let engineText = engineName engine
-      let requests =
-        propRequestsFor index file engineText userDecls cases filterOpt
-      let root = rootPlanModuleId rawM target
-      let modules = planModules rawCoreM coreM rawM modsM
-      match (planPropRequestsTimed
-        root
-        modules
-        requests
-        (elaboratedRootProps modsM userDecls))
-        Err err =>
-          preparedResults (map (preparedPlanError engineText err) requests)
-            ++ go rest
-        Ok (env, prepared) =>
-          let rows = rejectPreparedHelpers env engineText rejected prepared
-          let here = match probeBackendOf engine
-            None => withRootEvalEnv factsM coreM modsM (evalEnv =>
-              runPreparedPropRequestsResults
-                env
-                helpers
-                rows
-                (propLineTests tsrc)
-                evalEnv
-                (coreM ++ flatMap snd modsM))
-            Some _ =>
-              runPreparedNativeRows engineText leaf rows target tsrc modules
-          here ++ go rest
+  HelperValidation ->
+  List PreparedPropRequest ->
+  List PreparedPropRequest
+rejectUnbridged env label (HelperValidation _ _ rejected fault) rows =
+  match fault
+    Some message => rejectPreparedProtocolCustom env label message rows
+    None => rejectPreparedHelpers env label rejected rows
 
 runPreparedNativeRows : String ->
   NativePropLeaf ->
@@ -5160,39 +4889,6 @@ unexpectedNativeProtocolResult engine =
 propResultForEngine : String -> PropResult -> PropResult
 propResultForEngine engine (PropResult _ name status kind detail seed cases) =
   PropResult engine name status kind detail seed cases
-
-protocolPropResults : List Engine ->
-  String ->
-  List Decl ->
-  Int ->
-  Option String ->
-  List PropResult
-protocolPropResults xs0 message userDecls cases filterOpt = go xs0
-  where
-    go [] = []
-    go (engine :: rest) =
-      protocolPropsForEngine
-          (engineName engine)
-          message
-          (filterPropsByName filterOpt (filterProps userDecls))
-          cases
-        ++ go rest
-
-protocolPropsForEngine : String -> String -> List Decl -> Int -> List PropResult
-protocolPropsForEngine engine message xs0 cases = go xs0
-  where
-    go [] = []
-    go ((DProp _ name _ _) :: rest) =
-      PropResult
-          engine
-          name
-          PropErroredResult
-          (Some PropProtocolError)
-          message
-          (propSeedValue ())
-          cases
-        :: go rest
-    go (_ :: rest) = go rest
 
 -- The loader and elaborator produce these graphs in the same dependency-first
 -- order. Keep the source declarations beside their elaborated counterparts so
