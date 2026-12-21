@@ -1942,15 +1942,13 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
                 filter = None,
                 phases = PropsOnly,
               }
-              runtimeSrc
-              coreSrc
+              (shippedInputs stdlibDir runtimeSrc coreSrc)
               TestTarget {
                 path = path,
                 source = tsrc,
                 decls = desugar decls,
                 roots = targetSearchRoots stdlibDir path,
               }
-              stdlibDir
           toolTextResult
             (render
               (testReportJson

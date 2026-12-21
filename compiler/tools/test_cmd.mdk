@@ -85,7 +85,6 @@ import driver.loader.{
   stdlibOwnership,
   dropPathTriple,
   modIdToPath,
-  loadErrorMessage,
   LoadError(..),
   packageFaultsOf,
   targetSearchRoots,
@@ -108,7 +107,6 @@ import driver.interface_files.{
   treesLoaded,
   seedStdlibTreeFiles,
   shippedModuleParser,
-  shippedInputs,
   withHeldPrelude,
   FileVerdict,
   SideFile(..),
@@ -435,7 +433,7 @@ runTestUnderProfile options report runtimeP path roots =
     Err e =>
       ePutStrLn e
       False
-    Ok prelude => match readSource path
+    Ok inputs => match readSource path
       Err e =>
         ePutStrLn e
         False
@@ -456,28 +454,17 @@ runTestUnderProfile options report runtimeP path roots =
             decls = targetDesugared source,
             roots = roots,
           }
-          let exempt =
-            typecheckExempt target && not (typecheckFirst options.engines)
-          exemptNotice exempt target
+          let rule = gateRuleFor options.engines target
+          exemptNotice rule target
           match loadTargetPins target
             Err err =>
               ePutStrLn err
               False
             Ok pins =>
-              holdTestPrelude True prelude
+              holdTestPrelude True inputs
               -- The prelude halves go through the content-keyed `desugaredPrelude`
               -- memo; only the user source is parsed and desugared fresh here.
-              driveAll
-                options
-                report
-                (desugaredPrelude prelude.pnRuntimeSrc)
-                (desugaredPrelude prelude.pnCoreSrc)
-                prelude.pnRuntimeSrc
-                prelude.pnCoreSrc
-                prelude.pnStdlibDir
-                target
-                exempt
-                pins
+              driveAll options report (testPrelude inputs) target rule pins
 
 -- Hold the prelude's interface and elaborated trees for this process, so the
 -- drives built by `testDriveInputs` skip core's pass.  [report] is the verb's
@@ -599,7 +586,7 @@ loadTargetPins target = do
 -- The exemption suppresses the typechecker's VERDICT, not the typecheck: the
 -- phases evaluate trees that come out of an elaboration, so an exempt module
 -- is still elaborated and its type diagnostics are simply not rendered.  It is
--- not exempt from the load or from resolve: a load fault (`loadGate`) or a name
+-- not exempt from the load or from resolve: a load fault (`loadFailure`) or a name
 -- error refuses the module (exit 1) before any engine runs it
 -- (`exemptResolveGate`).
 --
@@ -614,6 +601,22 @@ typecheckExempt target
   | isNonEmptyL (targetExamples target.source) = False
   | isNewVehiclePath target.path = False
   | otherwise = hasProps target.decls || hasTests target.decls
+
+-- How a file is judged before anything runs.
+data GateRule =
+  -- as `medaka check` judges it
+  | JudgeTypes
+  -- the same, of an exempt file a compiled engine has to build
+  | JudgeTypesForBuild
+  -- an exempt file under the interpreter alone: resolve is its only gate
+  | JudgeNames
+  deriving (Eq)
+
+gateRuleFor : List Engine -> TestTarget -> <IO> GateRule
+gateRuleFor engines target
+  | not (typecheckExempt target) = JudgeTypes
+  | typecheckFirst engines = JudgeTypesForBuild
+  | otherwise = JudgeNames
 
 -- The `[P-TEST-SIBLING]` convention (AGENTS.md): a `*_test.mdk` sibling is the
 -- in-tree test vehicle (S-2), and must not inherit the `test`/`prop` exemption
@@ -716,9 +719,9 @@ underMedakaRepoTestDir target =
 -- The exemption's announcement, on the printing arm only.  The silent twin
 -- (`runTestReportPinned`, for MCP and `--json`) has no stderr channel of its own
 -- and makes the same decision without it.
-exemptNotice : Bool -> TestTarget -> <IO> Unit
-exemptNotice False _ = ()
-exemptNotice True target = ePutStrLn (typecheckSkipNotice target)
+exemptNotice : GateRule -> TestTarget -> <IO> Unit
+exemptNotice JudgeNames target = ePutStrLn (typecheckSkipNotice target)
+exemptNotice _ _ = ()
 
 -- Does the run typecheck an exempt file whole before any engine runs it?  A
 -- compiled engine cannot run an ill-typed file: its build enforces the
@@ -772,29 +775,24 @@ graphTrust target roots stdlibDir mods = match !testPolicyRef
 -- grants `allow-internal`, as `medaka check` judges it.
 -- Import-bearing modules are gated by `gatedDrive` below instead, off the
 -- ONE elaboration the phases already need.
--- Returns two components: the structured diagnostics, non-empty iff the module has an error,
--- and the held pair, `None` for an exempt module (one that is not type-checked).
--- An exempt module is refused on resolve's errors alone (`nameGateFail`),
--- an unbound name with `check`'s import remedy.
-singleFileGateParts : Bool ->
-  List Decl ->
-  List Decl ->
-  String ->
-  String ->
-  String ->
+-- The trees are `None` for a module judged on its names alone, which nothing
+-- has elaborated; an unbound name carries `check`'s import remedy.
+singleFileGate : TestPrelude ->
   TestTarget ->
-  <IO> (Option TestReportError, Option ProgramTrees)
-singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target =
+  GateRule ->
+  <IO> Result TestReportError (Option ProgramTrees)
+singleFileGate prelude target JudgeNames =
+  let stdlibDir = prelude.inputs.pnStdlibDir
   let trust = targetTrust target.path stdlibDir
   let guard = internalGuardFor trust.etTrusted trust.etClass
   match (resolveProgramG2
     guard
-    runtimeDecls
-    coreDecls
+    prelude.runtimeDecls
+    prelude.coreDecls
     (targetDesugared target.source))
-    [] => (None, None)
-    errs => (
-      Some
+    [] => Ok None
+    errs =>
+      Err
         (TestDiagnosticError [
           (
             target.path,
@@ -803,10 +801,9 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target =
               diagOfResError
               (hintResErrors (stdlibExportsReader stdlibDir) errs),
           ),
-        ]),
-      None,
-    )
-singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target =
+        ])
+singleFileGate prelude target _ =
+  let stdlibDir = prelude.inputs.pnStdlibDir
   let rootId = singleRootId target.roots target.path
   let trust = targetTrust target.path stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
@@ -814,17 +811,16 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target =
       (stdlibExportsReader stdlibDir)
       (d =>
         singlePairDrive
-          runtimeDecls
-          coreDecls
+          prelude
           { target | decls = frontUserDecls d target.decls }
           d.fdResolved)
       FrontInput {
-        fiInputs = testDriveInputs [] coreDecls,
+        fiInputs = testDriveInputs [] prelude.coreDecls,
         fiAllowInternal = trust.etTrusted,
         fiTrusted = [],
         fiClasses = ownClasses trust.etClass,
-        fiRuntimeSrc = rsrc,
-        fiCoreSrc = csrc,
+        fiRuntimeSrc = prelude.inputs.pnRuntimeSrc,
+        fiCoreSrc = prelude.inputs.pnCoreSrc,
         fiPolicy = NeverDriveRejected,
         fiProgram =
           FrontNamedFile
@@ -833,26 +829,9 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target =
       })
   let diags = flatMap snd front.foDiags
   if isNonEmptyL (filter diagIsError diags) then
-    (Some (TestDiagnosticError [(target.path, target.source, diags)]), None)
+    Err (TestDiagnosticError [(target.path, target.source, diags)])
   else
-    (None, front.foDriven)
-
--- `singleFileGateParts` with its error as the refusal to print (`gateRefusal`).
-singleFileGate : Bool ->
-  List Decl ->
-  List Decl ->
-  String ->
-  String ->
-  String ->
-  TestTarget ->
-  <IO> (Option String, Option ProgramTrees)
-singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target =
-  let (err, held) =
-    singleFileGateParts exempt runtimeDecls coreDecls rsrc csrc stdlibDir target
-  (
-    map (gateRefusal exempt (typecheckExempt target) target.path) err,
-    held,
-  )
+    Ok front.foDriven
 
 -- The prelude a single-file elaboration runs against: none when the file under
 -- test is the prelude.
@@ -886,25 +865,26 @@ frontUserDecls d fallback = match resolvedModules d.fdResolved
 -- value-main obligation the check drive poses, and keeps the pair the phases
 -- go on to read.  It does not apply the target profile's capability check, so a
 -- profile-gated `main` that `check` refuses can still pass this gate.
-singlePairDrive : List Decl ->
-  List Decl ->
+singlePairDrive : TestPrelude ->
   TestTarget ->
   ResolvedProgram ->
   <IO> (ProgramTrees, TcReport, DriveOutputs)
-singlePairDrive runtimeDecls coreDecls target resolved =
-  let (livePrelude, rootId) = singleRootScope coreDecls target
+singlePairDrive prelude target resolved =
+  let (livePrelude, rootId) = singleRootScope prelude.coreDecls target
   let rawM = [(rootId, target.decls)]
   -- [resolved] reads the whole prelude; the prelude under test resolves against
   -- none, so that one program is resolved again.
   let driven =
     if programIsCore target.decls then
-      resolveSingle runtimeDecls livePrelude rootId target.decls
+      resolveSingle prelude.runtimeDecls livePrelude rootId target.decls
     else
       resolved
   let ((core, modules), facts, _, report, outputs) =
-    elaborateModulesMangledReport (valueMainCandidate coreDecls rawM) driven
+    elaborateModulesMangledReport
+      (valueMainCandidate prelude.coreDecls rawM)
+      driven
   let written = WrittenProgram {
-    runtime = runtimeDecls,
+    runtime = prelude.runtimeDecls,
     core = livePrelude,
     modules = rawM,
   }
@@ -930,48 +910,41 @@ singleDoctestPhase phase =
 -- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
 -- resolve rejected the graph, and the gate is then an error.  An unbound name
 -- a module under [stdlibDir] exports carries `check`'s import remedy.  The verdict is
--- read off [written], the graph as `prepareMultiParts` resolved it once, with
+-- read off [written], the graph as `prepareMulti` resolved it once, with
 -- the internal-extern guard lifted for the modules [trusted] names.
-gatedDrive : String ->
-  List SiblingPair ->
-  List String ->
-  TrustClasses ->
-  String ->
-  String ->
-  String ->
+gatedDrive : MultiRequest ->
+  ResolveWalk ->
   OrdMap String ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
-  <IO> (Option TestReportError, Option ElabResult)
-gatedDrive stdlibDir sibling trusted classes rsrc csrc chainKey sources mods written drive =
+  <IO> Result TestReportError (Option ElabResult)
+gatedDrive request walk sources mods written drive =
+  let TestTarget { path, roots, ... } = request.target
+  let inputs = request.prelude.inputs
   let front =
     frontEnd
-      (stdlibExportsReader stdlibDir)
+      (stdlibExportsReader inputs.pnStdlibDir)
       (d => drive d.fdResolved)
       FrontInput {
         fiInputs = { driveInputsFor !selectedProfile False [] |
-          diSibling = sibling,
+          diSibling = walk.rwSibling,
         },
         fiAllowInternal = False,
-        fiTrusted = trusted,
-        fiClasses = classes,
-        fiRuntimeSrc = rsrc,
-        fiCoreSrc = csrc,
-        fiPolicy = DriveUnblockedOf chainKey NoSteps written,
+        fiTrusted = walk.rwTrusted,
+        fiClasses = walk.rwClasses,
+        fiRuntimeSrc = inputs.pnRuntimeSrc,
+        fiCoreSrc = inputs.pnCoreSrc,
+        fiPolicy = DriveUnblockedOf (chainKeyOf path roots) NoSteps written,
         fiProgram = FrontGraph mods (desugaredModPairs mods),
       }
-  (diagnosticGate sources front.foDiags, front.foDriven)
+  unlessRefused front.foDriven (diagnosticGate sources front.foDiags)
 
--- A load failure reaches the gate as the diagnostic `analyzeProject` attributes
--- to it: a parse failure to the module that owns it, anything else (unknown
--- module, cycle, unreadable file, package fault) to the entry.  An exempt
--- target is refused here too: the exemption suppresses the typechecker's
--- verdict, and a load that failed gives the native probe's scratch project
--- nothing true to report.
-loadGate : String -> String -> LoadError -> <IO> Option TestReportError
-loadGate stdlibDir target le = Some (loadFailure stdlibDir target le)
-
+-- A load failure as the diagnostic `analyzeProject` attributes to it: a parse
+-- failure to the module that owns it, anything else (unknown module, cycle,
+-- unreadable file, package fault) to the entry.  It refuses an exempt target
+-- too: the exemption suppresses the typechecker's verdict, and a load that
+-- failed gives the native probe's scratch project nothing true to report.
 loadFailure : String -> String -> LoadError -> <IO> TestReportError
 loadFailure stdlibDir target le =
   let tsrc = resultOr "" (readSource target)
@@ -1023,17 +996,20 @@ nameGateHead target =
   "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:"
 
 -- What a gate's refusal prints: [err]'s diagnostics under the line that says
--- which kind of fault refused the file.  An exempt module's gate is resolve
--- alone.  A module of the exempt class that a compiled engine has typechecked
--- first (`typecheckFirst`) keeps that line for a refusal that is resolve's
--- alone, so its scope fault reads the same under every engine.
-gateRefusal : Bool -> Bool -> String -> TestReportError -> String
-gateRefusal exempt exemptClass target err =
+-- which kind of fault refused the file.  A file judged for a build keeps the
+-- name line for a refusal that is resolve's alone, so its scope fault reads the
+-- same under every engine.
+gateRefusal : GateRule -> TestTarget -> TestReportError -> String
+gateRefusal rule target err =
   let text = renderTestReportError err
-  if exempt || exemptClass && namesAlone err then
-    nameGateFail target text
+  let namesOnly = match rule
+    JudgeTypes => False
+    JudgeTypesForBuild => namesAlone err
+    JudgeNames => True
+  if namesOnly then
+    nameGateFail target.path text
   else
-    typecheckGateFail target text
+    typecheckGateFail target.path text
 
 -- Is every error of [err] one of resolve's?
 namesAlone : TestReportError -> Bool
@@ -1047,7 +1023,7 @@ isNameDiag : Diag -> Bool
 isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
 
 -- The exempt gate over a loaded graph: the errors of [written], the graph as
--- `prepareMultiParts` resolved it with the gated arm's guard and sibling view,
+-- `prepareMulti` resolved it with the gated arm's guard and sibling view,
 -- each against its own file.  The typechecker's verdict and `R-CANNOT-DERIVE`
 -- stay exempt, so this reads resolve alone; nothing is elaborated, so a graph
 -- resolve rejected never reaches an elaboration, and an exempt module's one
@@ -1103,17 +1079,16 @@ injectedResolved walk written synthDecls =
 -- it.  An example runs the module's code, so its internal externs are judged by
 -- the module's trust, as the module's body is, though `medaka check` reads no
 -- example.
-singleExamplesResolved : List Decl ->
-  List Decl ->
-  String ->
+singleExamplesResolved : TestPrelude ->
   TestTarget ->
   List Example ->
   <IO> (List (Result String (List Decl)), Option ResolvedProgram)
-singleExamplesResolved runtimeDecls coreDecls stdlibDir target examples =
-  let livePrelude = livePreludeOf coreDecls target.decls
+singleExamplesResolved prelude target examples =
+  let stdlibDir = prelude.inputs.pnStdlibDir
+  let livePrelude = livePreludeOf prelude.coreDecls target.decls
   let synthResults = buildSynthResults target.decls examples
   let trust = targetTrust target.path stdlibDir
-  let walk = { openWalk runtimeDecls livePrelude |
+  let walk = { openWalk prelude.runtimeDecls livePrelude |
     rwAllowInternal = trust.etTrusted,
     rwClasses = ownClasses trust.etClass,
   }
@@ -1281,55 +1256,63 @@ data HelperValidation = HelperValidation {
 -- handed it on.
 data DoctestTrees =
   | DtPair (Result String ProgramTrees)
-  | DtSingle (List Decl) (List Decl) TestTarget (Option ResolvedProgram)
+  | DtSingle TestPrelude TestTarget (Option ResolvedProgram)
 
 -- The gate judges the graph as written. Only a phase that runs can force
 -- its prepared trees. Interpreter doctests elaborate their injected entry then;
 -- every other phase receives the pair already computed by the gate.
 type Prepared = Unit -> <IO> Result String ProgramTrees
 
--- One import-bearing target as `prepareMulti` is asked to prepare it: the
--- stdlib directory and the prelude sources, the target, the three facts that
--- choose the gate's arm (below), and the examples with their synth bindings.
-data MultiRequest = MultiRequest {
-  mrStdlibDir : String,
-  mrShipped : Option PreludeInputs,
-  mrRuntimeSrc : String,
-  mrCoreSrc : String,
-  mrTarget : TestTarget,
-  mrExempt : Bool,
-  -- `typecheckExempt` of the target, which `mrExempt` narrows by engine
-  mrExemptClass : Bool,
-  mrTreesUnread : Bool,
-  mrInjectDoctests : Bool,
-  mrExamples : List Example,
-  mrSynthResults : List (Result String (List Decl)),
-  -- a group probe already compiled the target (`heldByGroup`)
-  mrHeld : Bool,
+-- The prelude a run is checked and evaluated against: its sources, and both
+-- halves desugared.  Desugaring draws binder ids at first demand, so a verb
+-- builds this once, where it first needs either half (`testPrelude`).
+data TestPrelude = TestPrelude {
+  inputs : PreludeInputs,
+  runtimeDecls : List Decl,
+  coreDecls : List Decl,
 }
 
--- A request for [target] that reads its trees and injects nothing, with no
--- examples: a run that only drives the module graph.
-multiRequestOf : String ->
-  String ->
-  String ->
-  TestTarget ->
-  Bool ->
-  MultiRequest
-multiRequestOf stdlibDir rsrc csrc target exempt = MultiRequest {
-  mrStdlibDir = stdlibDir,
-  mrShipped = None,
-  mrRuntimeSrc = rsrc,
-  mrCoreSrc = csrc,
-  mrTarget = target,
-  mrExempt = exempt,
-  mrExemptClass = exempt,
-  mrTreesUnread = False,
-  mrInjectDoctests = False,
-  mrExamples = [],
-  mrSynthResults = [],
-  mrHeld = False,
+testPrelude : PreludeInputs -> TestPrelude
+testPrelude inputs =
+  let runtimeDecls = desugaredPrelude inputs.pnRuntimeSrc
+  let coreDecls = desugaredPrelude inputs.pnCoreSrc
+  TestPrelude { inputs, runtimeDecls, coreDecls }
+
+-- Which elaborated trees the phases of a run read: none, the graph as written,
+-- or the graph with the examples' synth bindings in its entry.
+data TreeUse = TreesUnread | TreesAsWritten | TreesWithExamples deriving (Eq)
+
+-- The interpreter's doctests read the injected tree; compiled ones build their
+-- own probe.  [examples] is every example of the file, whatever `--filter`
+-- keeps, so a filter does not move the interpreter's gate.
+treeUseOf : List Engine -> TestTarget -> List Example -> TreeUse
+treeUseOf engines target examples
+  | treesUnread engines target.decls = TreesUnread
+  | hasInterpEngine engines && isNonEmptyL examples = TreesWithExamples
+  | otherwise = TreesAsWritten
+
+-- Where the trees of an imported stdlib module come from: the files the
+-- toolchain ships, or an elaboration of its source.
+data StdlibTrees = FromShippedFiles | FromSource
+
+-- One import-bearing target as `prepareMulti` is asked to prepare it.
+data MultiRequest = MultiRequest {
+  prelude : TestPrelude,
+  target : TestTarget,
+  rule : GateRule,
+  treeUse : TreeUse,
+  examples : List Example,
+  synthResults : List (Result String (List Decl)),
+  stdlibTrees : StdlibTrees,
+  -- a group probe already compiled the target (`heldByGroup`)
+  held : Bool,
 }
+
+-- The prelude files an import's trees are read beside, when they are.
+shippedTrees : MultiRequest -> Option PreludeInputs
+shippedTrees request = match request.stdlibTrees
+  FromShippedFiles => Some request.prelude.inputs
+  FromSource => None
 
 -- Whether the walk this process is a child of already compiled [target] with
 -- every one of its tests, in a group probe (`tools/probe_group.mdk`); a target
@@ -1376,35 +1359,27 @@ heldByGroup options target = match (options.engines, options.filter)
 --
 -- On either arm a graph resolve rejects is never elaborated (`gatedDrive`,
 -- `exemptResolveGate`); an exempt module's gate is resolve alone.
--- `mrInjectDoctests` uses unfiltered doctest presence and the selected engines:
--- native doctests compile their own probe and do not read the injected tree.
--- Unfiltered presence keeps `--filter` from moving the interpreter's gate.
 --
--- `mrTreesUnread` is `treesUnread` for the run. An exempt target needing no
--- injection has no tree reader, so the elaboration is skipped and only its
--- resolve gate runs; the load and `modulePathMap` still happen.
-prepareMultiParts : MultiRequest ->
-  <IO> (Option TestReportError, Prepared, List (Result String (List Decl)))
-prepareMultiParts request =
-  let TestTarget { path, roots, ... } = request.mrTarget
-  let exempt = request.mrExempt
-  let injectDoctests = request.mrInjectDoctests
-  let rsrc = request.mrRuntimeSrc
-  let csrc = request.mrCoreSrc
-  let stdlibDir = request.mrStdlibDir
+-- A target judged on its names alone whose trees no phase reads is not
+-- elaborated; only its resolve gate runs, after the load has set
+-- `modulePathMap`.
+prepareMulti : MultiRequest ->
+  <IO> Result TestReportError (Prepared, List (Result String (List Decl)))
+prepareMulti request =
+  let TestTarget { path, roots, ... } = request.target
+  let PreludeInputs { pnStdlibDir = stdlibDir, pnRuntimeSrc, pnCoreSrc, ... } =
+    request.prelude.inputs
   let (loaded, sources) = perfRow "test-load" path (_ =>
     loadProgramFilesLocatedCachedSourcesNotesE
-      (shippedModuleParser (msg => reportTestLine (Some msg)) request.mrShipped)
+      (shippedModuleParser
+        (msg => reportTestLine (Some msg))
+        (shippedTrees request))
       (Ref omEmpty)
       (_ => None)
       path
       roots)
   match loaded
-    Err le => (
-      loadGate stdlibDir path le,
-      preparedPair (Err (loadErrorMessage le)),
-      request.mrSynthResults,
-    )
+    Err le => Err (loadFailure stdlibDir path le)
     Ok (mods, _) =>
       modulePathMap := map modIdToPath mods
       let sibling = siblingPairsOf roots mods
@@ -1413,28 +1388,29 @@ prepareMultiParts request =
       -- Internal externs are judged as `medaka check` judges them.
       let (trusted, classes) =
         graphTrust path roots stdlibDir (map dropPathTriple mods)
-      let walk = guardedFrontWalk False trusted classes sibling rsrc csrc
+      let walk =
+        guardedFrontWalk False trusted classes sibling pnRuntimeSrc pnCoreSrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (resolved, injectedProgram) =
         examplesResolved
           walk
           written
           stdlibDir
-          request.mrExamples
-          request.mrSynthResults
-      if (exempt || request.mrHeld)
-        && request.mrTreesUnread
-        && not injectDoctests then
-        (
-          exemptResolveGate stdlibDir sources mods written,
-          preparedPair unreadTrees,
-          resolved,
-        )
-      else
-        let (gate, prepared) =
+          request.examples
+          request.synthResults
+      let prepared =
+        if (request.rule == JudgeNames || request.held)
+          && request.treeUse == TreesUnread then
+          unlessRefused
+            (preparedPair unreadTrees)
+            (exemptResolveGate stdlibDir sources mods written)
+        else
           perfRow
             "test-gate"
-            (if injectDoctests then "check" else "elaborate")
+            (if request.treeUse == TreesWithExamples then
+              "check"
+            else
+              "elaborate")
             (_ =>
               elaborateFor
                 request
@@ -1444,19 +1420,12 @@ prepareMultiParts request =
                 written
                 (buildSynthDecls resolved)
                 injectedProgram)
-        (gate, prepared, resolved)
+      map (work => (work, resolved)) prepared
 
-prepareMulti : MultiRequest ->
-  <IO> (Option String, Prepared, List (Result String (List Decl)))
-prepareMulti request =
-  let (gate, prepared, resolved) = prepareMultiParts request
-  (
-    map
-      (gateRefusal request.mrExempt request.mrExemptClass request.mrTarget.path)
-      gate,
-    prepared,
-    resolved,
-  )
+-- [value], or a gate's refusal when it has one.
+unlessRefused : a -> Option TestReportError -> Result TestReportError a
+unlessRefused _ (Some err) = Err err
+unlessRefused value None = Ok value
 
 elaborateFor : MultiRequest ->
   ResolveWalk ->
@@ -1465,99 +1434,54 @@ elaborateFor : MultiRequest ->
   ResolvedProgram ->
   List Decl ->
   Option ResolvedProgram ->
-  <IO> (Option TestReportError, Prepared)
+  <IO> Result TestReportError Prepared
 elaborateFor request walk sources mods written synthDecls injectedProgram =
-  let stdlibDir = request.mrStdlibDir
-  let rsrc = request.mrRuntimeSrc
-  let csrc = request.mrCoreSrc
-  let TestTarget { path, roots, ... } = request.mrTarget
-  let exempt = request.mrExempt
-  let sibling = siblingPairsOf roots mods
-  if request.mrInjectDoctests then
-    let chainKey = chainKeyOf path roots
-    let drive = recordingTestDrive request sibling chainKey mods
-    let gate =
-      if exempt then
-        None
-      else
-        fst
-          (gatedDrive
-            stdlibDir
-            sibling
-            walk.rwTrusted
-            walk.rwClasses
-            rsrc
-            csrc
-            chainKey
-            sources
-            mods
-            written
-            (drive
-              (valueMainCandidate
-                (desugaredPrelude csrc)
-                (desugaredModPairs mods))))
-    (
-      gate,
+  let prelude = request.prelude
+  let rawModules = desugaredModPairs mods
+  if request.treeUse == TreesWithExamples then
+    let drive = recordingTestDrive request walk mods
+    let verbatim = drive (valueMainCandidate prelude.coreDecls rawModules)
+    let injected =
       _ => perfRow "test-elab" "injected" (_ =>
         forceInjected
+          prelude
           walk
-          sibling
-          rsrc
-          csrc
           drive
           mods
           synthDecls
           written
-          injectedProgram),
-    )
+          injectedProgram)
+    map (_ => injected) (gatedDrive request walk sources mods written verbatim)
   else
-    let rawModules = desugaredModPairs mods
-    let drive = oneShotElab request mods sibling
-    if exempt then match exemptResolveGate stdlibDir sources mods written
-      None =>
-        let (elaborated, _, _) = drive written
-        (
-          None,
-          preparedPair
-            (Ok (treesOfElab sibling rsrc csrc rawModules elaborated)),
-        )
-      refused => (refused, preparedPair unelaboratedTrees)
-    else
-      let (gate, elaborated) =
-        gatedDrive
-          stdlibDir
-          sibling
-          walk.rwTrusted
-          walk.rwClasses
-          rsrc
-          csrc
-          (chainKeyOf path roots)
-          sources
-          mods
-          written
-          drive
-      (
-        gate,
-        preparedPair
-          (option
-            unelaboratedTrees
-            (elaborated =>
-              Ok (treesOfElab sibling rsrc csrc rawModules elaborated))
-            elaborated),
-      )
+    let drive = oneShotElab request walk mods
+    let trees = treesOfElab prelude walk rawModules
+    match request.rule
+      JudgeNames =>
+        let stdlibDir = prelude.inputs.pnStdlibDir
+        match exemptResolveGate stdlibDir sources mods written
+          Some err => Err err
+          None =>
+            let (elaborated, _, _) = drive written
+            Ok (preparedPair (Ok (trees elaborated)))
+      _ =>
+        map
+          (elaborated =>
+            preparedPair
+              (option unelaboratedTrees (e => Ok (trees e)) elaborated))
+          (gatedDrive request walk sources mods written drive)
 
 -- The graph as written supplies both the gate and the test phases. Its subject
 -- remains a fresh check so a test sibling sees the subject's private bindings.
 oneShotElab : MultiRequest ->
+  ResolveWalk ->
   List (String, String, List Decl) ->
-  List SiblingPair ->
   ResolvedProgram ->
   <IO> (ElabResult, TcReport, DriveOutputs)
-oneShotElab request mods sibling resolved =
+oneShotElab request walk mods resolved =
   let coreDecls = resolvedCore resolved
   let decls = resolvedModules resolved
   let valueMain = valueMainCandidate coreDecls decls
-  let inputs = testDriveInputs sibling coreDecls
+  let inputs = testDriveInputs walk.rwSibling coreDecls
   let seeded = seedTestTrees request mods resolved
   match savedTreeKeys (omKeys seeded) mods resolved
     None => elaborateModulesWithReport inputs valueMain None resolved
@@ -1567,28 +1491,28 @@ seedTestTrees : MultiRequest ->
   List (String, String, List Decl) ->
   ResolvedProgram ->
   <IO> OrdMap String
-seedTestTrees request mods resolved = match request.mrShipped
+seedTestTrees request mods resolved = match shippedTrees request
   None => omEmpty
-  Some prelude =>
+  Some inputs =>
     let (_, owned) =
       stdlibOwnership
-        request.mrTarget.path
-        request.mrTarget.roots
-        prelude.pnStdlibDir
+        request.target.path
+        request.target.roots
+        inputs.pnStdlibDir
         (map dropPathTriple mods)
-    seedStdlibTreeFiles failWith prelude owned mods (resolvedModules resolved)
+    seedStdlibTreeFiles failWith inputs owned mods (resolvedModules resolved)
 
 -- The phases' trees: [modules] beside their elaboration.
-treesOfElab : List SiblingPair ->
-  String ->
-  String ->
+treesOfElab : TestPrelude ->
+  ResolveWalk ->
   List (String, List Decl) ->
   ElabResult ->
   ProgramTrees
-treesOfElab sibling rsrc csrc rawModules elaborated =
+treesOfElab prelude walk rawModules elaborated =
+  let sibling = walk.rwSibling
   let written = WrittenProgram {
-    runtime = desugaredPrelude rsrc,
-    core = desugaredPrelude csrc,
+    runtime = prelude.runtimeDecls,
+    core = prelude.coreDecls,
     modules = rawModules,
   }
   let (core, modules) =
@@ -1608,11 +1532,11 @@ type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, Driv
 -- The verbatim and injected drives share the same imports and their binders.
 -- Relocate their files once so an in-process recording keeps its imports' identities.
 recordingTestDrive : MultiRequest ->
-  List SiblingPair ->
-  String ->
+  ResolveWalk ->
   List (String, String, List Decl) ->
   TestTreeDrive
-recordingTestDrive request sibling chainKey mods =
+recordingTestDrive request walk mods =
+  let chainKey = chainKeyOf request.target.path request.target.roots
   let held = Ref None
   valueMain resolved =>
     let keys = match held.value
@@ -1624,7 +1548,7 @@ recordingTestDrive request sibling chainKey mods =
         held := Some first
         first
     elaborateModulesChainReport
-      (testDriveInputs sibling (resolvedCore resolved))
+      (testDriveInputs walk.rwSibling (resolvedCore resolved))
       valueMain
       chainKey
       keys
@@ -1675,24 +1599,22 @@ firstMessagePerLine lineMsgs =
 -- The injected elaboration drives [injectedProgram], the examples' resolve of
 -- this same tree, when `examplesResolved` handed it on; otherwise it derives
 -- the tree from [written] by resolving the entry alone again under [walk].
-forceInjected : ResolveWalk ->
-  List SiblingPair ->
-  String ->
-  String ->
+forceInjected : TestPrelude ->
+  ResolveWalk ->
   TestTreeDrive ->
   List (String, String, List Decl) ->
   List Decl ->
   ResolvedProgram ->
   Option ResolvedProgram ->
   <IO> Result String ProgramTrees
-forceInjected walk sibling rsrc csrc drive mods synthDecls written injectedProgram =
+forceInjected prelude walk drive mods synthDecls written injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
   let resolved = match injectedProgram
     Some program => program
     None => injectedResolved walk written synthDecls
   let (elab, _, _) = drive False resolved
   injectedExampleDiags := exampleDiagLines elab.erPerModule
-  Ok (treesOfElab sibling rsrc csrc injected elab)
+  Ok (treesOfElab prelude walk injected elab)
 
 -- The phases' trees, or `unreadTrees` when no phase under `engines` reads
 -- them.  The gate is decided before this and does not depend on it.
@@ -1726,14 +1648,13 @@ unreadTrees =
 -- stdlib/core.mdk` does not double-prepend it).  Built once and shared by the
 -- two phases, rather than elaborated once in each.  Nothing is injected, so the
 -- diagnostics beside it are the `helperElabDiags` of the program.
-prepareSingle : List Decl ->
-  List Decl ->
+prepareSingle : TestPrelude ->
   TestTarget ->
   <IO> (ProgramTrees, List (String, TcDiag))
-prepareSingle runtimeDecls coreDecls target =
-  let (livePrelude, rootId) = singleRootScope coreDecls target
+prepareSingle prelude target =
+  let (livePrelude, rootId) = singleRootScope prelude.coreDecls target
   let written = WrittenProgram {
-    runtime = runtimeDecls,
+    runtime = prelude.runtimeDecls,
     core = livePrelude,
     modules = [(rootId, target.decls)],
   }
@@ -1764,64 +1685,48 @@ planProps target trees requests =
 
 driveAll : TestOptions ->
   Report ->
-  List Decl ->
-  List Decl ->
-  String ->
-  String ->
-  String ->
+  TestPrelude ->
   TestTarget ->
-  Bool ->
+  GateRule ->
   TargetPins ->
   <IO> Bool
-driveAll options report runtimeDecls coreDecls rsrc csrc stdlibDir target exempt pins
+driveAll options report prelude target rule pins
   | hasUseDecls target.decls =
-    driveMulti options report rsrc csrc stdlibDir target exempt pins
-  | otherwise =
-    let (gate, held) =
-      singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target
-    match gate
-      Some refusal =>
-        ePutStrLn refusal
-        False
-      None =>
-        driveSingle
-          options
-          report
-          runtimeDecls
-          coreDecls
-          stdlibDir
-          target
-          held
-          pins
+    driveMulti options report prelude target rule pins
+  | otherwise = match singleFileGate prelude target rule
+    Err err =>
+      ePutStrLn (gateRefusal rule target err)
+      False
+    Ok held => driveSingle options report prelude target held pins
 
 driveMulti : TestOptions ->
   Report ->
-  String ->
-  String ->
-  String ->
+  TestPrelude ->
   TestTarget ->
-  Bool ->
+  GateRule ->
   TargetPins ->
   <IO> Bool
-driveMulti options report rsrc csrc stdlibDir target exempt pins =
+driveMulti options report prelude target rule pins =
   currentEvalFile := target.path
   let allExamples = targetExamples target.source
   let examples = filterExamplesByName options.filter allExamples
-  let gated = prepareMulti { multiRequestOf stdlibDir rsrc csrc target exempt |
-    mrExemptClass = typecheckExempt target,
-    mrShipped = Some (shippedInputs stdlibDir rsrc csrc),
-    mrTreesUnread = treesUnread options.engines target.decls,
-    mrInjectDoctests =
-      hasInterpEngine options.engines && isNonEmptyL allExamples,
-    mrExamples = examples,
-    mrSynthResults = buildSynthResults target.decls examples,
-    mrHeld = heldByGroup options target,
+  let synthResults = buildSynthResults target.decls examples
+  let held = heldByGroup options target
+  let gated = prepareMulti MultiRequest {
+    prelude = prelude,
+    target = target,
+    rule = rule,
+    treeUse = treeUseOf options.engines target allExamples,
+    examples = examples,
+    synthResults = synthResults,
+    stdlibTrees = FromShippedFiles,
+    held = held,
   }
   match gated
-    (Some refusal, _, _) =>
-      ePutStrLn refusal
+    Err err =>
+      ePutStrLn (gateRefusal rule target err)
       False
-    (None, prepared, synthResults) =>
+    Ok (prepared, synthResults) =>
       if filterMatchedNothing options.filter target then
         filterMatchedNothingNotice target.path
         False
@@ -1839,7 +1744,8 @@ driveMulti options report rsrc csrc stdlibDir target exempt pins =
             target
             examples
             synthResults
-        let worker = evalWorkerFor options stdlibDir pair target pins
+        let worker =
+          evalWorkerFor options prelude.inputs.pnStdlibDir pair target pins
         let (propsOk, propsTally) =
           runPropsPinned options report pair native worker target pins
         let (testsOk, testsTally) =
@@ -1855,14 +1761,12 @@ driveMulti options report rsrc csrc stdlibDir target exempt pins =
 -- elaboration happens for a module that declares nothing for it to run.
 driveSingle : TestOptions ->
   Report ->
-  List Decl ->
-  List Decl ->
-  String ->
+  TestPrelude ->
   TestTarget ->
   Option ProgramTrees ->
   TargetPins ->
   <IO> Bool
-driveSingle options report runtimeDecls coreDecls stdlibDir target held pins =
+driveSingle options report prelude target held pins =
   currentEvalFile := target.path
   let examples =
     filterExamplesByName options.filter (targetExamples target.source)
@@ -1871,9 +1775,8 @@ driveSingle options report runtimeDecls coreDecls stdlibDir target held pins =
     False
   else
     let (synthResults, examplesProgram) =
-      singleExamplesResolved runtimeDecls coreDecls stdlibDir target examples
-    let trees =
-      _ => singlePhaseTrees options.engines runtimeDecls coreDecls target held
+      singleExamplesResolved prelude target examples
+    let trees = _ => singlePhaseTrees options.engines prelude target held
     let (early, native) =
       singleNativeRuns options target pins trees examples synthResults
     armAbortReport options.engines
@@ -1881,7 +1784,7 @@ driveSingle options report runtimeDecls coreDecls stdlibDir target held pins =
       runDoctests
         options.engines
         report
-        (DtSingle runtimeDecls coreDecls target examplesProgram)
+        (DtSingle prelude target examplesProgram)
         native
         target
         examples
@@ -1890,7 +1793,8 @@ driveSingle options report runtimeDecls coreDecls stdlibDir target held pins =
       let pair = match early
         Some p => p
         None => trees ()
-      let worker = evalWorkerFor options stdlibDir pair target pins
+      let worker =
+        evalWorkerFor options prelude.inputs.pnStdlibDir pair target pins
       let (propsOk, propsTally) =
         runPropsPinned options report pair native worker target pins
       let (testsOk, testsTally) =
@@ -1907,17 +1811,16 @@ driveSingle options report runtimeDecls coreDecls stdlibDir target held pins =
 -- under `engines` reads it.  [held] is the gate's pair; only an exempt module,
 -- which holds no pair, elaborates one here.
 singlePhaseTrees : List Engine ->
-  List Decl ->
-  List Decl ->
+  TestPrelude ->
   TestTarget ->
   Option ProgramTrees ->
   <IO> Result String ProgramTrees
-singlePhaseTrees engines runtimeDecls coreDecls target held =
+singlePhaseTrees engines prelude target held =
   if treesUnread engines target.decls then
     unreadTrees
   else match held
     Some trees => Ok trees
-    None => Ok (fst (prepareSingle runtimeDecls coreDecls target))
+    None => Ok (fst (prepareSingle prelude target))
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or
@@ -2245,15 +2148,15 @@ runChosen (DtPair (Ok trees)) examples synthResults =
         trees.modules
     renderExamples env injectedExampleDiags.value synthResults examples
   buildDetailsFrom (Ok rendered) synthResults examples
-runChosen (DtSingle runtimeDecls coreDecls target examplesProgram) examples synthResults =
+runChosen (DtSingle prelude target examplesProgram) examples synthResults =
   let allUser = target.decls ++ buildSynthDecls synthResults
   let isCore = programIsCore target.decls
-  let livePrelude = livePreludeOf coreDecls target.decls
+  let livePrelude = livePreludeOf prelude.coreDecls target.decls
   let resolved = match examplesProgram
     Some program => program
     None =>
       resolveSingle
-        runtimeDecls
+        prelude.runtimeDecls
         livePrelude
         (singleRootId target.roots target.path)
         allUser
@@ -2982,41 +2885,21 @@ erroredText target told msg = match toldLine told msg
 -- medaka_test passes it, because a panicking body would end the MCP server for a
 -- result the tool does not report.
 runTestReportPinned : TestOptions ->
-  String ->
-  String ->
+  PreludeInputs ->
   TestTarget ->
-  String ->
   TargetPins ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-runTestReportPinned options runtimeSrc coreSrc target stdlibDir pins =
-  -- The prelude halves come from the content-keyed `desugaredPrelude` memo.
-  let runtimeDecls = desugaredPrelude runtimeSrc
-  let coreDecls = desugaredPrelude coreSrc
-  let exempt = typecheckExempt target && not (typecheckFirst options.engines)
+runTestReportPinned options inputs target pins =
+  let prelude = testPrelude inputs
+  let rule = gateRuleFor options.engines target
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
   currentEvalFile := target.path
   if hasUseDecls target.decls then
-    reportMulti options runtimeSrc coreSrc stdlibDir target exempt pins
-  else match (singleFileGateParts
-    exempt
-    runtimeDecls
-    coreDecls
-    runtimeSrc
-    coreSrc
-    stdlibDir
-    target)
-    (Some errText, _) => (Some errText, [], [], [], False)
-    (None, held) =>
-      reportSingle
-        options
-        runtimeDecls
-        coreDecls
-        stdlibDir
-        target
-        exempt
-        held
-        pins
+    reportMulti options prelude target rule pins
+  else match singleFileGate prelude target rule
+    Err err => (Some err, [], [], [], False)
+    Ok held => reportSingle options prelude target rule held pins
 
 -- The ledger is loaded exactly once for the selected target. Declaration names
 -- are checked before any name filter applies, so a stale/ambiguous pin cannot
@@ -3024,47 +2907,40 @@ runTestReportPinned options runtimeSrc coreSrc target stdlibDir pins =
 -- callers choose their status and summaries from the attached verdict only.
 export
 runTestGradedReport : TestOptions ->
-  String ->
-  String ->
+  PreludeInputs ->
   TestTarget ->
-  String ->
   <IO> (Option String, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-runTestGradedReport options runtimeSrc coreSrc target stdlibDir =
+runTestGradedReport options inputs target =
   let (err, runs, props, tests, skipped) =
-    runTestGradedReportParts options runtimeSrc coreSrc target stdlibDir
+    runTestGradedReportParts options inputs target
   (map renderTestReportError err, runs, props, tests, skipped)
 
 export
 runTestGradedReportParts : TestOptions ->
-  String ->
-  String ->
+  PreludeInputs ->
   TestTarget ->
-  String ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-runTestGradedReportParts options runtimeSrc coreSrc target stdlibDir =
-  match prepareTarget options.engines stdlibDir target.path
+runTestGradedReportParts options inputs target =
+  match prepareTarget options.engines inputs.pnStdlibDir target.path
     Err failure => (Some failure, [], [], [], False)
-    Ok _ => gradedReportUnderProfile options runtimeSrc coreSrc target stdlibDir
+    Ok _ => gradedReportUnderProfile options inputs target
 
 gradedReportUnderProfile : TestOptions ->
-  String ->
-  String ->
+  PreludeInputs ->
   TestTarget ->
-  String ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-gradedReportUnderProfile options runtimeSrc coreSrc target stdlibDir =
-  match loadTargetPins target
-    Err err => (Some (TestSetupError err), [], [], [], False)
-    Ok pins =>
-      let (reportError, runs, props, tests, skipped) =
-        runTestReportPinned options runtimeSrc coreSrc target stdlibDir pins
-      (
-        reportError,
-        runs,
-        gradeProps pins props,
-        gradeTests pins (testRowsForPins tests),
-        skipped,
-      )
+gradedReportUnderProfile options inputs target = match loadTargetPins target
+  Err err => (Some (TestSetupError err), [], [], [], False)
+  Ok pins =>
+    let (reportError, runs, props, tests, skipped) =
+      runTestReportPinned options inputs target pins
+    (
+      reportError,
+      runs,
+      gradeProps pins props,
+      gradeTests pins (testRowsForPins tests),
+      skipped,
+    )
 
 propNamesOf : List Decl -> List String
 propNamesOf [] = []
@@ -3080,27 +2956,27 @@ testNamesOf (_ :: rest) = testNamesOf rest
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
 -- MCP and the CLI can never disagree about a module.
 reportMulti : TestOptions ->
-  String ->
-  String ->
-  String ->
+  TestPrelude ->
   TestTarget ->
-  Bool ->
+  GateRule ->
   TargetPins ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-reportMulti options rsrc csrc stdlibDir target exempt pins =
+reportMulti options prelude target rule pins =
   let allExamples = targetExamples target.source
   let examples = filterExamplesByName options.filter allExamples
-  let prepared = prepareMultiParts
-    { multiRequestOf stdlibDir rsrc csrc target exempt |
-      mrTreesUnread = treesUnread options.engines target.decls,
-      mrInjectDoctests =
-        hasInterpEngine options.engines && isNonEmptyL allExamples,
-      mrExamples = examples,
-      mrSynthResults = buildSynthResults target.decls examples,
-    }
-  match prepared
-    (Some errText, _, _) => (Some errText, [], [], [], False)
-    (None, prepared, synthResults) =>
+  let gated = prepareMulti MultiRequest {
+    prelude = prelude,
+    target = target,
+    rule = rule,
+    treeUse = treeUseOf options.engines target allExamples,
+    examples = examples,
+    synthResults = buildSynthResults target.decls examples,
+    stdlibTrees = FromSource,
+    held = False,
+  }
+  match gated
+    Err err => (Some err, [], [], [], False)
+    Ok (prepared, synthResults) =>
       let pair = phaseTrees options.engines target prepared
       let native =
         multiNativeRuns options target pins pair examples synthResults
@@ -3113,41 +2989,39 @@ reportMulti options rsrc csrc stdlibDir target exempt pins =
           target
           examples
           synthResults
-      let worker = evalWorkerFor options stdlibDir pair target pins
+      let worker =
+        evalWorkerFor options prelude.inputs.pnStdlibDir pair target pins
       (
         None,
         doctestRuns,
         propsReportPinned options pair native worker target pins,
         testDeclsReportPinned options native worker target pins,
-        exempt,
+        rule == JudgeNames,
       )
 
 -- The prelude-only arm: the prop and `test "…"` phases share one elaboration,
 -- and neither it nor the doctest arm's flat tree is built for a module that
 -- declares nothing for it to run.
 reportSingle : TestOptions ->
-  List Decl ->
-  List Decl ->
-  String ->
+  TestPrelude ->
   TestTarget ->
-  Bool ->
+  GateRule ->
   Option ProgramTrees ->
   TargetPins ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-reportSingle options runtimeDecls coreDecls stdlibDir target exempt held pins =
+reportSingle options prelude target rule held pins =
   let examples =
     filterExamplesByName options.filter (targetExamples target.source)
   let (synthResults, examplesProgram) =
-    singleExamplesResolved runtimeDecls coreDecls stdlibDir target examples
-  let trees =
-    _ => singlePhaseTrees options.engines runtimeDecls coreDecls target held
+    singleExamplesResolved prelude target examples
+  let trees = _ => singlePhaseTrees options.engines prelude target held
   let (early, native) =
     singleNativeRuns options target pins trees examples synthResults
   armAbortReport options.engines
   let doctestRuns = singleDoctestPhase (_ =>
     doctestReport
       options.engines
-      (DtSingle runtimeDecls coreDecls target examplesProgram)
+      (DtSingle prelude target examplesProgram)
       native
       target
       examples
@@ -3156,16 +3030,17 @@ reportSingle options runtimeDecls coreDecls stdlibDir target exempt held pins =
     let pair = match early
       Some p => p
       None => trees ()
-    let worker = evalWorkerFor options stdlibDir pair target pins
+    let worker =
+      evalWorkerFor options prelude.inputs.pnStdlibDir pair target pins
     (
       None,
       doctestRuns,
       propsReportPinned options pair native worker target pins,
       testDeclsReportPinned options native worker target pins,
-      exempt,
+      rule == JudgeNames,
     )
   else
-    (None, doctestRuns, [], [], exempt)
+    (None, doctestRuns, [], [], rule == JudgeNames)
 
 -- Doctest phase as pure data: extraction + runChosenOn per requested engine,
 -- minus reportDoctests' printing.  A file with zero doctests yields the empty
@@ -3534,13 +3409,13 @@ runEvalWorker target filterOpt requests =
   let stdlibDir = joinPath root "stdlib"
   match readPreludeSources stdlibDir
     Err message => evalWorkerDie "could not read the prelude: \{message}"
-    Ok prelude => match readSource target
+    Ok inputs => match readSource target
       Err message => evalWorkerDie "could not read worker target: \{message}"
       Ok source => match parseTargetResult source
         Err _ => evalWorkerDie "could not parse worker target"
         Ok _ =>
           let parsed = parsedTarget stdlibDir target source
-          runEvalWorkerSource parsed nonce filterOpt requests prelude
+          runEvalWorkerSource parsed nonce filterOpt requests inputs
 
 evalWorkerDie : String -> <IO> Unit
 evalWorkerDie message = do
@@ -3553,27 +3428,31 @@ runEvalWorkerSource : TestTarget ->
   List EvalWorkerRequest ->
   PreludeInputs ->
   <IO> Unit
-runEvalWorkerSource target nonce filterOpt requests prelude =
-  let runtimeSrc = prelude.pnRuntimeSrc
-  let coreSrc = prelude.pnCoreSrc
-  let stdlibDir = prelude.pnStdlibDir
-  holdTestPrelude False prelude
-  let runtimeDecls = desugaredPrelude runtimeSrc
-  let coreDecls = desugaredPrelude coreSrc
-  let exempt = typecheckExempt target
+runEvalWorkerSource target nonce filterOpt requests inputs =
+  holdTestPrelude False inputs
+  let prelude = testPrelude inputs
+  let rule = gateRuleFor [EngInterp] target
   currentEvalFile := target.path
   if hasUseDecls target.decls then
-    let prepared =
-      prepareMulti (multiRequestOf stdlibDir runtimeSrc coreSrc target exempt)
+    let prepared = prepareMulti MultiRequest {
+      prelude = prelude,
+      target = target,
+      rule = rule,
+      treeUse = TreesAsWritten,
+      examples = [],
+      synthResults = [],
+      stdlibTrees = FromSource,
+      held = False,
+    }
     match prepared
-      (Some refusal, _, _) => evalWorkerDie refusal
-      (None, work, _) =>
+      Err err => evalWorkerDie (gateRefusal rule target err)
+      Ok (work, _) =>
         runEvalRequestRows nonce (work ()) None target filterOpt requests
         emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let (trees, diags) = prepareSingle runtimeDecls coreDecls target
+    let (trees, diags) = prepareSingle prelude target
     runEvalRequestRows nonce (Ok trees) (Some diags) target filterOpt requests
     emitEvalPropEnd nonce
 

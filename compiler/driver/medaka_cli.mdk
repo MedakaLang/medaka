@@ -2486,8 +2486,8 @@ runTestJsonCmd options path =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
   let r = do
-    prelude <- readPreludeSources stdlibDir
-    let _ = seedCheckPrelude prelude
+    inputs <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude inputs
     source <- readSource path
     _ <- parseTargetOrRefuse path source
     let target = parsedTarget stdlibDir path source
@@ -2495,12 +2495,7 @@ runTestJsonCmd options path =
       Err (filterMatchedNothingText path)
     else
       let (typeError, runs, props, tests, typecheckSkipped) =
-        runTestGradedReport
-          options
-          prelude.pnRuntimeSrc
-          prelude.pnCoreSrc
-          target
-          stdlibDir
+        runTestGradedReport options inputs target
       let ok = cliGradedTestReportOk typeError runs props tests
       let report =
         cliGradedTestReportJson
