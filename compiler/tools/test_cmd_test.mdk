@@ -1,71 +1,42 @@
--- Unit tests for test_cmd.mdk's `treesUnread`: whether a `medaka test` run
--- may skip elaborating the trees that only the prop planner and the
--- interpreter arms read.
+-- End-to-end tests of `medaka test`, and unit tests of `tools/test_cmd.mdk`'s
+-- own entry points.
 
 import frontend.ast.{Decl}
-import frontend.parser.{parse}
-import tools.doctest.{
-  Engine(..), Example(..), ExResult(..), RunResult(..), engineName, exampleLine
-}
+import frontend.parser.{parse, parseLocated}
+import tools.doctest.{Engine(..), ExResult(..), RunResult(..)}
 import tools.test_cmd.{
-  totalLineText, Tally(..), treesUnread, childJobsPrefix, childGcMarkersPrefix,
-  helperElabDiags, WrittenProgram(..), PhaseScope(..), TestOptions(..), runTest,
-  besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
-  armResultsFor, noSelectedResult, typecheckFirst, GradedReport(..),
-  cliGradedTestReportJson, childDied, attributeEvalAbort, abortLine,
-  parseTestQuiet, testChildArgs, walkAckLine, childAckPrefix, quietDoctestRows,
-  quietTestRows, quietPropRows, Report(..)
+  treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags,
+  WrittenProgram(..), runTest, besideRuntime, noSelectedResult, childDied,
+  attributeEvalAbort, testChildArgs, walkAckLine, childAckPrefix
 }
+import tools.test_options.{
+  PhaseScope(..), TestOptions(..), typecheckFirst, Report(..)
+}
+import tools.native_probe.{armResultsFor, NativeArmResults(..)}
+import tools.probe_transcript.{abortLine}
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
-import tools.prop_runner.{
-  PropFailureKind(..), PropResult(..), PropStatus(..), PropRequest(..),
-  propResultName
-}
-import tools.test_pins.{
-  PinIndex, PinKind(..), TargetPins(..), TestExpectedFailure(..), TestPin(..),
-  buildPinIndex
-}
-import tools.test_pins_report.{
-  GradedProp, GradedTest, gradeProps, gradeTests, gradedPropRaw, gradedTestRaw
-}
-import support.ordmap.{omEmpty}
-import tools.native_probe.{NativeArmResults(..)}
+import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
 import tools.probe_backend.{ProbeBackend(..)}
-import args as Args
 import frontend.desugar.{desugar}
-import frontend.parser.{parseLocated}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
-import eval.eval.{Value(..), evalOneFacts, force, currentEvalFile}
-import driver.diagnostics.{
-  cjAllToJsonWith, abortEnvelopeFields, mkDiag, Severity(..)
-}
-import support.diag_codes.{DiagCode(..)}
+import eval.eval.{Value(..), evalOneFacts, force}
 import types.program_facts.{factsOfElab}
 import support.util.{lookupAssoc}
 import io.{runVerb}
 import string.{
-  contains,
-  indexOf,
-  trim,
-  lines,
-  words,
-  startsWith,
-  join,
-  endsWith,
-  repeat,
-  replaceAll,
-  countOccurrences,
+  contains, indexOf, trim, lines, words, startsWith, join, endsWith, repeat,
+  countOccurrences
 }
-import int as Int
 import list.{reverse, take}
 import test.{
   Expectation, expectAll, expectEqual, expectFalse, expectLessThan,
   expectNotEqual, expectTextContainsAll, expectTrue, fail, labelFail
 }
 import json.{Json(..)}
-import json as J
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
+import int as Int
+import json as J
 
 noProps : List Decl
 noProps = parse "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f 1 == 2\n"
@@ -102,125 +73,6 @@ test "any interpreter engine reads the trees" = expectAll [
 
 test "a target with props reads the trees, even native-only" =
   expectFalse (treesUnread [EngNative] withProp)
-
--- The engine names `medaka test` selects for [argv].
-enginesOf : List String -> Result String (List String)
-enginesOf argv = do
-  a <- Args.parse testArgSpec argv
-  map (map engineName) (parseTestEngines a)
-
-test "--engines takes wasm alone and beside the other engines" = expectAll [
-  expectEqual (enginesOf ["--engines", "wasm", "f.mdk"]) (Ok ["wasm"]),
-  expectEqual
-    (enginesOf ["--engines", "vm,native,vm", "f.mdk"])
-    (Ok ["vm", "native"]),
-  expectEqual
-    (enginesOf ["--engines", "native,wasm", "f.mdk"])
-    (Ok ["native", "wasm"]),
-  expectEqual
-    (enginesOf ["--engines", "eval,native,wasm", "f.mdk"])
-    (Ok ["eval", "native", "wasm"]),
-]
-
-test "an unknown or empty engine list names the available engines" = expectAll [
-  expectEqual
-    (enginesOf ["--engines", "wasmgc", "f.mdk"])
-    (Err "unknown engine `wasmgc` (known: eval, native, wasm, vm)"),
-  expectEqual
-    (enginesOf ["--engines", ",", "f.mdk"])
-    (Err "--engines requires at least one of: eval, native, wasm, vm"),
-]
-
-test "a repeated engine is dropped, the first occurrence keeping its place" = expectAll
-  [
-    expectEqual
-      (enginesOf ["--engines", "native,eval,native", "f.mdk"])
-      (Ok ["native", "eval"]),
-    expectEqual
-      (enginesOf ["--engines", "wasm, eval,wasm,native,eval", "f.mdk"])
-      (Ok ["wasm", "eval", "native"]),
-    expectEqual (enginesOf ["--engines", "eval,eval", "f.mdk"]) (Ok ["eval"]),
-  ]
-
--- One engine's doctest run: one example that passed and one that errored.  The
--- rows are `Errored` because `Pass` and `Fail` are also the constructors of
--- `test`'s `Expectation`, which the test runner matches by name.
-oneEngineRun : RunResult
-oneEngineRun = RunResult 2 1 0 1 [
-  (Example "f 1" None 3, Errored "a"),
-  (Example "f 2" None 5, Errored "b"),
-]
-
--- The graded envelope of a doctest-only file run under [engines], each engine
--- having produced [oneEngineRun].
-twoEngineReport : List Engine -> Json
-twoEngineReport engines =
-  cliGradedTestReportJson
-    "f.mdk"
-    engines
-    (Ok GradedReport {
-      doctests = map (e => (e, oneEngineRun)) engines,
-      props = [],
-      tests = [],
-      typecheckSkipped = False,
-    })
-
-intAt : List String -> Json -> Option Int
-intAt path doc = match J.atPath path doc
-  Ok j => J.asInt j
-  Err _ => None
-
-rowEngine : Json -> String
-rowEngine row = optionOr "" (flatMap J.asString (J.get "engine" row))
-
-exampleEngines : Json -> List String
-exampleEngines doc = match J.atPath ["doctests", "examples"] doc
-  Ok j => match J.asArray j
-    Some rows => map rowEngine (toList rows)
-    None => []
-  Err _ => []
-
-test "every engine's doctest examples carry their engine and are counted" = expectAll
-  [
-    expectEqual (exampleEngines (twoEngineReport [EngNative, EngWasm])) [
-      "native", "native", "wasm", "wasm"
-    ],
-    expectEqual (exampleEngines (twoEngineReport [EngWasm, EngNative])) [
-      "wasm", "wasm", "native", "native"
-    ],
-    expectEqual (map
-      (path => intAt path (twoEngineReport [EngWasm, EngNative]))
-      [
-        ["doctests", "total"],
-        ["doctests", "passed"],
-        ["doctests", "failed"],
-        ["summary", "passed"],
-        ["summary", "failed"],
-      ]) [
-      Some 4,
-      Some 2,
-      Some 0,
-      Some 2,
-      Some 2,
-    ],
-    expectEqual (map
-      (path => intAt path (twoEngineReport [EngNative]))
-      [["doctests", "total"], ["summary", "passed"], ["summary", "failed"]]) [
-      Some 2,
-      Some 1,
-      Some 1,
-    ],
-  ]
-
-test "--native is still the native engine alone, and refuses --engines" = expectAll
-  [
-    expectEqual (enginesOf ["--native", "f.mdk"]) (Ok ["native"]),
-    expectEqual (enginesOf ["f.mdk"]) (Ok ["native"]),
-    expectEqual
-      (enginesOf ["--native", "--engines", "wasm", "f.mdk"])
-      (Err
-        "--native and --engines are mutually exclusive; --native is shorthand for --engines native"),
-  ]
 
 nativeBuilt : Option NativeArmResults
 nativeBuilt =
@@ -1623,51 +1475,6 @@ test "a --json parse-error refusal prints no seed" =
       expectEqual None (jsonMember "seed" out),
     ]))
 
--- [s] as the body of a Medaka string literal.
-medakaStringBody : String -> String
-medakaStringBody s =
-  s
-    |> replaceAll "\\" "\\\\"
-    |> replaceAll "\"" "\\\""
-    |> replaceAll "\n" "\\n"
-    |> replaceAll "\u{01}" "\\u{01}"
-    |> replaceAll "\u{02}" "\\u{02}"
-
-escSrc : String -> String
-escSrc tmpl =
-  """
-main =
-  setAbortReport "" "\{medakaStringBody tmpl}"
-  panic "\{medakaStringBody hostileMessage}"
-"""
-
-hostileMessage : String
-hostileMessage = "q\"b\\n\nu\u{01}é"
-
-test "the runtime fills the abort template as the envelope serializer renders the diagnostic" =
-  let tmpl = abortEnvelopeTemplate ()
-  let expected = cjAllToJsonWith (abortEnvelopeFields ()) [
-    (!currentEvalFile, "", [mkDiag SevError EPanic hostileMessage None]),
-  ]
-  withFixtures
-    [("esc.mdk", escSrc tmpl)]
-    (dir => match runVerb (medakaBin ()) [
-      "build",
-      "--allow-internal",
-      "\{dir}/esc.mdk",
-      "-o",
-      "\{dir}/esc",
-    ]
-      Ok (0, _, _) => withSpawn (runVerb
-        "\{dir}/esc"
-        []) ((code, out, err) => expectAll [
-        expectEqual 1 code,
-        expectEqual "" out,
-        expectEqual "\{expected}\n" err,
-      ])
-      Ok (_, _, err) => fail "medaka build failed: \{err}"
-      Err e => fail e)
-
 siblingFixtureRun : String ->
   String ->
   <Exec, IO> Result String (Int, String, String)
@@ -2600,28 +2407,6 @@ test "an abort before the marker, or after every row, errors every request and r
             ])),
     ]
 
--- ── medaka test --quiet ────────────────────────────────────────────────────
-
-quietOf : List String -> Result String Report
-quietOf argv = do
-  a <- Args.parse testArgSpec argv
-  parseTestQuiet a
-
-test "--quiet is off unless given, takes no short form, and refuses --json" = expectAll
-  [
-    expectEqual (quietOf ["f.mdk"]) (Ok EveryRow),
-    expectEqual (quietOf ["--quiet", "f.mdk"]) (Ok OmitPlainPasses),
-    expectEqual
-      (quietOf ["f.mdk", "--quiet", "--engines", "eval"])
-      (Ok OmitPlainPasses),
-    expectEqual (quietOf ["--json", "f.mdk"]) (Ok EveryRow),
-    expectEqual
-      (quietOf ["--quiet", "--json", "f.mdk"])
-      (Err
-        "--quiet and --json do not combine; --json already prints no per-test lines"),
-    expectTrue (isErr (quietOf ["-q", "f.mdk"])),
-  ]
-
 test "a directory child is told --quiet only when the run is quiet" = expectAll
   [
     expectEqual
@@ -2632,85 +2417,6 @@ test "a directory child is told --quiet only when the run is quiet" = expectAll
       (count
         (== "--quiet")
         (testChildArgs evalRun OmitPlainPasses None "f.mdk")),
-  ]
-
-quietPins : TargetPins
-quietPins = TargetPins { file = "q.mdk", index = quietPinIndex }
-
-quietPinIndex : PinIndex
-quietPinIndex =
-  resultOr
-    omEmpty
-    (buildPinIndex [
-      Pin {
-        pinFile = "q.mdk",
-        pinKind = TestPin,
-        pinName = "held",
-        pinEngine = "eval",
-        pinIssue = 73,
-        pinSeed = None,
-        pinCases = None,
-        pinDetail = Some "boom",
-        pinExpected = Some (ExpectAssertion "boom"),
-      },
-    ])
-
-testRowNames : List GradedTest -> List String
-testRowNames rows =
-  map
-    (row => match gradedTestRaw row
-      (_, name, _, _) => name)
-    rows
-
-propRowNames : List GradedProp -> List String
-propRowNames rows = map (row => propResultName (gradedPropRaw row)) rows
-
-test "a quiet test phase keeps every row that is not a plain pass" =
-  let rows = gradeTests quietPins [
-    ("eval", "fine", 3, Pass "a" "a"),
-    ("eval", "fails", 5, Fail "m" "e" "a"),
-    ("eval", "errs", 7, Errored "m"),
-    ("eval", "held", 9, Fail "boom" "e" "a"),
-  ]
-  expectAll [
-    expectEqual
-      ["fine", "fails", "errs", "held"]
-      (testRowNames (quietTestRows EveryRow rows)),
-    expectEqual
-      ["fails", "errs", "held"]
-      (testRowNames (quietTestRows OmitPlainPasses rows)),
-  ]
-
-test "a quiet property phase keeps every row that is not a plain pass" =
-  let rows = gradeProps quietPins [
-    PropResult "eval" "ok" PropPassedResult None "100 tests" 1 100,
-    PropResult "eval" "bad" PropFailedResult (Some PropLawFalse) "false" 1 100,
-    PropResult "eval" "err" PropErroredResult (Some PropRuntimeError) "x" 1 100,
-  ]
-  expectAll [
-    expectEqual
-      ["ok", "bad", "err"]
-      (propRowNames (quietPropRows EveryRow rows)),
-    expectEqual
-      ["bad", "err"]
-      (propRowNames (quietPropRows OmitPlainPasses rows)),
-  ]
-
-test "a quiet doctest phase keeps every example that is not a pass" =
-  let rows = [
-    (Example "f 1" None 3, Pass "1" "1"),
-    (Example "f 2" None 5, Fail "m" "1" "2"),
-    (Example "f 3" None 7, Errored "x"),
-  ]
-  expectAll [
-    expectEqual
-      [3, 5, 7]
-      (map (row => exampleLine (fst row)) (quietDoctestRows EveryRow rows)),
-    expectEqual
-      [5, 7]
-      (map
-        (row => exampleLine (fst row))
-        (quietDoctestRows OmitPlainPasses rows)),
   ]
 
 -- The lines `--quiet` leaves out of the human report: the doctest header, the
@@ -3267,24 +2973,3 @@ test "--quiet with --json is a usage error that says the two do not combine" =
       expectEqual "" out,
       expectTrue (contains "--quiet and --json do not combine" err),
     ]))
-
-test "the total line counts errors apart from failures, as each section's line does" =
-  let tally p f e = Tally {
-    tallyPassed = p,
-    tallyFailed = f,
-    tallyErrors = e,
-    tallyKnownRed = 0,
-  }
-  expectEqual
-    [
-      "f: total 0/14 passed (2 failed, 12 errors)",
-      "f: total 1/3 passed (2 errors)",
-      "f: total 2/3 passed (1 failed)",
-      "f: total 3/3 passed",
-    ]
-    [
-      totalLineText "f" (tally 0 14 12),
-      totalLineText "f" (tally 1 2 2),
-      totalLineText "f" (tally 2 1 0),
-      totalLineText "f" (tally 3 0 0),
-    ]

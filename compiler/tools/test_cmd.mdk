@@ -1,350 +1,142 @@
--- compiler/tools/test_cmd.mdk — `medaka test` logic (doctests + property tests),
--- factored out of test_main.mdk so BOTH the interpreted driver (test_main.mdk)
--- and the native CLI (medaka_cli.mdk's runTestCmd) share one implementation.
+-- compiler/tools/test_cmd.mdk — `medaka test` of one file, from its path to its
+-- report: the arm that prints and the arm that returns the rows as data, and
+-- whether the compiled engines share one probe (`mergingEngine`).
 --
--- This file is over 3,000 code lines because the driver, its report twin and the
--- three engines' per-file orchestration share one prepared pair and one abort
--- rule, so they live together.  The merged-probe glue (`mergingEngine` and
--- the functions it calls) stays here: it reads `ProgramTrees` and the property
--- phase, which `native_probe.mdk` cannot import without a cycle.
---
--- Exports:
---   runTest options report runtimeP coreP target roots
---                                         read the three sources + drive
---   rootsOrDefault target roots           default roots to [dirOf target]
---   dirOf path                            dirname on a POSIX path
---
--- Mirrors `./_build/default/bin/main.exe test <file.mdk>` byte-for-byte for the
--- doctest phase and (passing) prop phase:
---
---   running doctests in <file>
---     ok   <file>:<line>: <input>
---     FAIL <file>:<line>: <input>
---          expected: <e>
---            actual: <a>
---     ERROR <file>:<line>: <input>
---           <msg>
---   <blank>
---   <file>: P/T passed[ (F failed, E errors)]
---   Testing "<prop>" ... OK (100 tests)        -- prop phase, only if props exist
---   <blank>
---   N passed, M failed
---
--- The doctest/prop phases route EVERY file through the multi-module path
--- (DRIVER-COLLAPSE Phase 1+3): a no-import file uses the degenerate 1-module case
--- (elaborateOne/elaborateModules over [(rootId, decls)] + evalModulesRootEnvFacts); an import-bearing file loads its real sibling graph
--- (the located loader + elaborateModules + evalModulesWith), so cross-module
--- instances/values resolve.  Neither path calls the flat
--- elaborateDict/evalProgram anymore.  An import-bearing target loads and
--- elaborates its graph exactly ONCE per invocation: `prepareMulti` owns that
--- load, that elaboration and the typecheck gate derived from it.
--- `rootId` is `canonicalPathId deps roots target`,
--- the key the loader's mint gives this file when a sibling's `import <name>`
--- reaches it: measured from the outermost search root containing it, and the
--- file's own path when its spelling names another module (a stdlib module's
--- name, a dotted name); a file behind a symlinked directory is measured at
--- the target's path as typed, as an import of it is.  So a module that is
--- both a test target and a sibling's import dependency carries one key,
--- whether or not the two files share a directory: the outermost root depends
--- only on the set of roots each file's own `entrySearchRoots` walk reaches,
--- and both walk up to the same
--- `medaka.toml`.  The entry of a graph load keeps its first-root key
--- (`mintEntry`), which differs from this one for a target below its own
--- `medaka.toml`.
+-- Both arms gate a file, prepare its trees and run its phases through the same
+-- functions, so they cannot disagree on what the file's rows are.  Each phase and
+-- each step before it is a module of its own (`tools/test_*.mdk`); this one holds
+-- only their order.  The probe decision is here because it reads the prepared
+-- trees and the property phase, which `tools/native_probe.mdk` cannot import
+-- without a cycle.
 
-import support.diag_codes.{DiagCode(..)}
-import frontend.ast.{Decl(..), Expr, Loc(..)}
+import frontend.ast.{
+  Decl, Expr, Loc(..), SiblingPair, programIsCore, injectIntoLast
+}
 import tools.target_parse.{
-  TestTarget(..),
-  parsedTarget,
-  parseTargetResult,
-  targetRaw,
-  targetDesugared,
-  targetExamples,
+  TestTarget(..), parsedTarget, parseTargetResult, targetRaw, targetDesugared,
+  targetExamples
 }
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.resolve.{
-  ResError,
-  ResolvedProgram,
-  TrustClasses,
-  internalGuardFor,
-  openWalk,
-  ownClasses,
-  resErrorLoc,
-  resolveFile,
-  ResolveWalk,
-  resolveGraph,
-  resolveLastAgain,
-  resolveProgramG2,
-  resolvedCore,
-  resolvedErrorsByFile,
-  resolvedErrorsByModule,
-  resolvedModules,
+  ResError, ResolvedProgram, internalGuardFor, openWalk, ownClasses,
+  resErrorLoc, resolveFile, ResolveWalk, resolveGraph, resolveLastAgain,
+  resolveProgramG2, resolvedCore, resolvedErrorsByModule, resolvedModules
 }
 import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesNotesE,
-  stdlibOwnership,
-  dropPathTriple,
-  modIdToPath,
-  LoadError(..),
-  packageFaultsOf,
-  targetSearchRoots,
-  canonicalPathId,
-  readDeps,
-  findProjectRoot,
-  findProjectRootOrSelf,
-  readSource,
-  projectTrust,
-  heldTrust,
-  EntryTrust(..),
-  entryTrust,
-  heldEntryTrust,
+  loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership, dropPathTriple,
+  modIdToPath, packageFaultsOf, targetSearchRoots, canonicalPathId, readDeps,
+  findProjectRootOrSelf, readSource
 }
 import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
 import driver.package_graph.{entryDirOfRoots}
 import driver.interface_files.{
-  loadPreludeInterface,
-  loadPreludeElab,
-  treesLoaded,
-  seedStdlibTreeFiles,
-  shippedModuleParser,
-  withHeldPrelude,
-  FileVerdict,
-  SideFile(..),
-  PreludeInputs(..),
-  staleLine,
-  preludeDeclsVerdict,
-  reportStaleLine,
+  loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
+  shippedModuleParser, withHeldPrelude, FileVerdict, SideFile(..),
+  PreludeInputs(..), staleLine, preludeDeclsVerdict, reportStaleLine
 }
 import driver.profile_select.{carryManifestProfile}
 import types.typecheck.{
-  TcDiag(..),
-  driveInputsFor,
-  elaborateModules,
-  elaborateModulesChainReport,
-  elaborateModulesWithReport,
+  TcDiag(..), driveInputsFor, elaborateModules, elaborateModulesChainReport,
+  elaborateModulesWithReport
 }
-import types.tc_types.{
-  DriveInputs(..), DriveOutputs, ElabResult(..), StepKeys(..)
-}
+import types.tc_types.{DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)}
 import types.publish.{TcReport}
 import types.module_interface.{retainModuleInterfaces}
 import types.target_profile.{selectedProfile}
 import driver.main_autoprint.{valueMainCandidate}
 import types.private_mangle.{mangleCtorCollisionsPair}
 import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
-import frontend.ast.{SiblingPair, programIsCore, injectIntoLast}
 import eval.eval.{
-  Value(..),
-  EvalEnv,
-  evalOneRootEnvFacts,
-  evalModulesRootEvalEnvFacts,
-  evalModulesRootEnvFacts,
-  currentEvalFile,
-  modulePathMap,
-  readOutput,
-  resetOutput,
-  testCapableExterns,
-  seedRunRng,
-  runJsonMode,
-  lookupBinding,
-  force,
-  applyValue,
-  ppValue,
+  Value(..), EvalEnv, evalOneRootEnvFacts, evalModulesRootEvalEnvFacts,
+  evalModulesRootEnvFacts, currentEvalFile, modulePathMap, readOutput,
+  resetOutput, testCapableExterns, seedRunRng, lookupBinding, force, applyValue,
+  ppValue
 }
 import tools.doctest.{
-  Example,
-  ExResult(..),
-  withPrinted,
-  withoutPrinted,
-  RunResult(..),
-  Engine(..),
-  engineName,
-  DoctestBatch(..),
-  doctestBatch,
-  buildSynthDecls,
-  withLineErrors,
-  buildDetailsFrom,
-  doctestFailSuffix,
-  hasUseDecls,
-  printDoctestDetails,
-  runDetails,
-  runPassed,
-  runFailed,
-  runErrors,
-  exampleExpected,
-  exampleInput,
-  exampleLabel,
-  exampleLine,
-  synthBinderName,
-  exResultJsonFields,
+  Example, ExResult(..), withPrinted, RunResult(..), Engine(..), engineName,
+  DoctestBatch(..), doctestBatch, buildSynthDecls, withLineErrors,
+  buildDetailsFrom, hasUseDecls, exampleExpected, exampleLabel, exampleLine,
+  synthBinderName
 }
 import tools.native_doctest.{runNativeDoctests}
 import tools.native_test_decls.{runNativeTests, testsHeldByGroup}
 import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
 import tools.native_props.{propLines, runNativePlannedPropRequests}
 import tools.native_probe.{
-  NativeArmResults(..),
-  NativePropLeaf,
-  runMergedNativeArms,
+  NativeArmResults(..), NativePropLeaf, runMergedNativeArms, armResultsFor
 }
-import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
+import tools.probe_backend.{ProbeBackend, probeBackendOf}
 import tools.prop_plan.{
-  PlanModule(..),
-  CustomPlan(..),
-  GenPlan,
-  PlanEnv,
-  PlanError(..),
-  PlanErrorReason(..),
-  customPlansReachable,
-  planErrorText,
+  PlanModule(..), CustomPlan(..), GenPlan, PlanEnv, PlanError(..),
+  PlanErrorReason(..), customPlansReachable, planErrorText
 }
 import tools.prop_runner.{
-  hasProps,
-  preparePlannedPropRequests,
-  streamPreparedPropRequests,
-  PreparedPropRequest(..),
-  PropHelper(..),
-  PropResult(..),
-  PropStatus(..),
-  PropFailureKind(..),
-  PropRequest(..),
-  filterProps,
-  filterPropsByName,
-  propResultName,
-  propResultPassed,
-  propResultDetail,
-  propResultEngine,
-  propResultSeed,
-  propResultCases,
-  propResultFailureKind,
-  propSeedValue,
+  hasProps, preparePlannedPropRequests, streamPreparedPropRequests,
+  PreparedPropRequest(..), PropHelper(..), PropResult(..), PropStatus(..),
+  PropFailureKind(..), PropRequest(..)
 }
 import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
 import tools.eval_props.{
-  EvalWorkerRequest(..),
-  EvalWorkerRows(..),
-  emitEvalPropPrepared,
-  emitEvalPropRow,
-  emitEvalTestRow,
-  emitEvalPropRows,
-  emitEvalPropEnd,
-  decodeEvalPropRows,
-  decodeEvalPropPrefix,
-  propFailureKindJson,
-  startEvalPropWorker,
-  takeEvalPropBootstrap,
+  EvalWorkerRequest(..), EvalWorkerRows(..), emitEvalPropPrepared,
+  emitEvalPropRow, emitEvalTestRow, emitEvalPropRows, emitEvalPropEnd,
+  decodeEvalPropRows, decodeEvalPropPrefix, startEvalPropWorker,
+  takeEvalPropBootstrap
 }
 import tools.probe_transcript.{
-  abortLine, testSeedRef, testPolicyRef, policyFlagArgs, seedAssignments,
-  runUnderSeed
+  abortLine, testSeedRef, policyFlagArgs, seedAssignments, runUnderSeed
 }
-import tools.run_policy.{readPolicy}
 import tools.test_pins.{
-  TargetPins(..),
-  PinKind(..),
-  TestExpectedFailure(..),
-  TestPin,
-  buildPinIndex,
-  targetPin,
-  validatePinNames,
+  TargetPins, PinKind(..), TestExpectedFailure(..), TestPin, targetPin
 }
-import tools.test_pins_io.{loadPinContext}
 import tools.test_pins_report.{
-  GradedProp,
-  GradedTest,
-  gradeProps,
-  gradeTests,
-  gradedPropPassed,
-  gradedTestPassed,
-  gradedPropRaw,
-  gradedTestRaw,
-  knownRedCountProps,
-  knownRedCountTests,
-  gradedPropStatus,
-  gradedPropRawStatus,
-  gradedPropIssue,
-  gradedPropPinDetail,
-  gradedTestStatus,
-  gradedTestRawStatus,
-  gradedTestIssue,
-  gradedTestPinDetail,
+  GradedProp, GradedTest, gradeProps, gradeTests, knownRedCountProps,
+  knownRedCountTests
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
-import tools.test_runner.{
-  collectTests, runOneTestEnv, hasTests, uncapableExternsEnv
-}
+import tools.test_runner.{collectTests, runOneTestEnv, uncapableExternsEnv}
 import driver.diagnostics.{
-  frontEnd,
-  resDiagText,
-  FrontInput(..),
-  FrontDriveIn(..),
-  FrontOutput(..),
-  FrontPolicy(..),
-  FrontProgram(..),
-  FrontNaming(..),
-  ChainSteps(..),
-  siblingPairsOf,
-  chainKeyOf,
-  graphIdOf,
-  savedTreeKeys,
-  GraphId(..),
-  desugaredModPairs,
-  mkDiag,
-  Severity(..),
-  DiagId(..),
-  loadErrorDiag,
-  ppDiagOrBare,
-  ppDiagCliSrc,
-  ppDiagCliLines,
-  srcLinesArr,
-  parseErrDiag,
-  Diag(..),
-  diagIsError,
-  diagIdKind,
-  diagOfResError,
-  hintResErrors,
-  hintResErrorPairs,
-  stdlibExportsReader,
-  guardedFrontWalk,
-  cjAllToJsonWith,
-  abortEnvelopeFields,
+  frontEnd, resDiagText, FrontInput(..), FrontDriveIn, FrontPolicy(..),
+  FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
+  graphIdOf, savedTreeKeys, desugaredModPairs, ppDiagCliSrc, parseErrDiag,
+  diagIsError, diagOfResError, hintResErrors, stdlibExportsReader,
+  guardedFrontWalk
 }
-export import support.util.{rootsOrDefault}
 import support.util.{
-  envOr,
-  listLen,
-  testFileSuffix,
-  joinNl,
-  isNonEmptyL,
-  filterList,
-  endsWith,
-  splitOnChar,
-  contains,
-  joinWith,
-  splitNl,
-  startsWith,
-  reverseL,
-  anyList,
+  envOr, listLen, testFileSuffix, isNonEmptyL, filterList, endsWith, contains,
+  joinWith, splitNl, startsWith, reverseL, anyList
 }
-import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf, hostTextAt}
+import support.path.{dirOf, baseOf, joinPath, canonicalOrSelf}
 import support.stage_count.{forwardStageLines, stageExit, failWith}
-import args.{
-  ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
-}
-import json.{Json(..), jObject, jArray, render}
-import string.{replaceAll, trimAscii, split, words, indexOf}
-import int as Int
-import list.{take, drop, unique, indexed, zipWith, somes}
+import json.{Json(..), render}
+import string.{replaceAll, split, words}
+import list.{drop, indexed, zipWith}
 import test_process.{testJobs}
 import support.timer.{perfEnabled, now, emitPhase}
 import types.tc_diag_text.{tcDiagGoalKey}
-
--- `medaka test --filter <substring>`: does `needle` occur anywhere in
--- `haystack`? Same tiny definition as `prop_runner.mdk`'s copy, kept local to
--- each module rather than added to support/util.mdk.
-substringMatch : String -> String -> Bool
-substringMatch needle haystack = isSome (stringIndexOf needle haystack)
+import tools.test_gate.{
+  GateRule(..), TestReportError(..), diagnosticGate, exemptNotice,
+  exemptResolveGate, gateRefusal, gateRuleFor, graphTrust, loadFailure,
+  nameGateHead, renderTestReportError, targetTrust, typecheckGateHead
+}
+import tools.test_options.{
+  PhaseScope(..), Report(..), TestOptions, engineNotReady, enginesReady,
+  hasInterpEngine
+}
+import tools.test_report.{
+  GradedReport(..), Tally(..), cliCountFailedGradedProps,
+  cliCountFailedGradedTests, cliCountPassedGradedProps,
+  cliCountPassedGradedTests, countsSep, gradedTestHumanFailureCounts, noTally,
+  plainKind, printGradedPropRows, printGradedTestRows, printPropSummary,
+  printTotalLine, propRowArrow, propRowLead, propertyKind, quietPropRows,
+  reportDoctests, summaryCounts, summaryLead, tallyAdd, totalKind
+}
+import tools.test_seed.{armAbortReport, dropSeedLine, seedHintUnless}
+import tools.test_selection.{
+  filterExamplesByName, filterMatchedNothing, filterMatchedNothingNotice,
+  filterMatchedNothingText, filterTestsByName, loadTargetPins, nativeRawTests,
+  propRequestsFor, runsLaterPhases, runsTests, substringMatch
+}
+import int as Int
 
 -- Returns True iff every doctest AND every prop passed.  A file that parses
 -- clean with zero doctests/props is vacuously True (nothing ran, nothing
@@ -400,19 +192,6 @@ prepareTarget engines stdlibDir target =
           "the package graph judged the manifest above"
           (carryManifestProfile stdlibDir target)
         Ok ()
-
--- Every tool the selected engines need, checked before anything is built: the
--- first missing one, as the sentence that says how to supply it.
-enginesReady : List Engine -> <IO> Result String Unit
-enginesReady [] = Ok ()
-enginesReady (engine :: rest) = match probeBackendOf engine
-  Some backend => do
-    _ <- probeBackendReady backend
-    enginesReady rest
-  None => enginesReady rest
-
-engineNotReady : String -> String -> String
-engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 
 -- Is [coreP] the `core.mdk` in the directory [runtimeP] is in?  The directories
 -- are compared resolved, so `//`, `.` and a symlinked directory name the same
@@ -493,277 +272,6 @@ testDriveInputs sibling coreDecls =
   let held =
     withHeldPrelude coreDecls (driveInputsFor !selectedProfile False [])
   { held | diSibling = sibling }
-
--- The known-red ledger as it applies to [target].  Its rows' names are checked
--- against the target's declarations before any `--filter` applies, so a stale or
--- ambiguous pin cannot disappear behind one.
-loadTargetPins : TestTarget -> <IO> Result String TargetPins
-loadTargetPins target = do
-  context <- loadPinContext target.path
-  _ <- validatePinNames
-    context.contextPins
-    context.contextFile
-    (propNamesOf target.decls)
-    (testNamesOf target.decls)
-  index <- buildPinIndex context.contextPins
-  Ok TargetPins { file = context.contextFile, index = index }
-
--- ── typecheck gate (issues #260, #1229) ──────────────────────────────────────
--- `medaka test` must not GREEN-LIGHT a module whose DOCTESTS `medaka check`
--- REJECTS: the doctest driver ELABORATES the module (dict-passing) but never
--- surfaces the accumulated type errors, so a module with type errors — even ones
--- in functions no doctest exercises — passes `test` while `check` fails
--- (test-green / check-dies, the repo's #1 bug class inverted).  So type-check the
--- whole module FIRST — exactly the way `medaka
--- check` does — and fail the run (before running any example) if it doesn't check.
---
--- ⚠️ The EXEMPTION is `test "…"` / `prop "…"`-BEARING modules, NOT "everything
--- without a doctest" (issue #1229 narrowed it).  Those two phases DELIBERATELY
--- exercise eval on constructs the type checker rejects — the ported
--- eval-regression corpus (`test/ported/*.mdk`, run by `diff_compiler_ported.sh`)
--- has 0 doctests and 200+ `test "…"` assertions over `let rec` non-function RHSs,
--- `deriving (Num)`, ambiguous instances resolved by eval's arg-tag, etc.  Gating
--- those would break a suite whose entire point is eval-vs-check divergence.
---
--- ── issue #1229: the zero-doctest hole ──────────────────────────────────────
--- The exemption must not be keyed on doctests ALONE (`[] => None`): a module
--- with NO test-facing construct of any kind — no doctest, no `test "…"`, no
--- `prop "…"` — skips the gate too, prints `(no doctests found)` and exits 0
--- WITHOUT EVER BEING TYPE-CHECKED: `medaka test broken.mdk` reported success on
--- source `medaka check` rejects.  That shape has no eval-vs-check-divergence
--- rationale to preserve (there is nothing for eval to run), so it is gated now.
--- A module that type-checks and declares no tests still exits 0 with the same
--- `(no doctests found)` report — the run is no longer vacuous, it type-checked
--- the file.  It is NOT the "a gate that ran nothing must never report green"
--- case: a source file with no tests is a legitimate steady state, not a phantom
--- skip, and it is the OVERWHELMING majority of the tree — so a nonzero exit here
--- would make `medaka test <dir>` permanently red on any real project.  Derive
--- the majority rather than trusting a number in a comment:
---   for f in $(git ls-files '*.mdk'); do grep -qE '^[[:space:]]*(-- )?> ' "$f" && continue
---     grep -qE '^[[:space:]]*(prop|test) "' "$f" || echo "$f"; done | wc -l
--- (2807 of 2886 tracked `.mdk` files, measured 2026-08-09.)
--- ⚠️ That `(-- )?` is NOT optional polish.  `isInputLine` (tools/doctest.mdk) tests
--- `startsWith "-- > "` AFTER `expandBlock`/`expandLines` have trimmed each inner line
--- of a `{- … -}` lexeme and RE-PREFIXED it with `"-- "`, so a bare `> expr` inside a
--- block comment is a doctest too — and that is the DOMINANT form in stdlib.  A
--- line-comment-only `grep -- '-- >'` scores stdlib/list.mdk at 0 doctests when it has
--- 123, and mis-reports the exempt set as 36 files (including core/list) when it is 18.
--- `isInputLine` + `expandBlock` are the authority; the grep above is an approximation
--- of them, not a second definition.
---
--- ⚠️ PRECEDENCE: doctest presence WINS over the `test`/`prop` exemption — the first
--- guard below is checked first, so a module carrying BOTH is type-checked.  That is
--- deliberate (#260's fix must not be weakened by adding one `test "…"` decl) and it
--- is load-bearing for 24 tracked files that carry both, stdlib/{core,list,map,json,
--- array,…} among them — i.e. most of the stdlib would silently stop being gated if
--- the guards were reordered.  Derive that set the same block-aware way:
---   for f in $(git ls-files '*.mdk'); do grep -qE '^[[:space:]]*(-- )?> ' "$f" || continue
---     grep -qE '^[[:space:]]*(prop|test) "' "$f" && echo "$f"; done
---
--- ── issue #1680: the exemption must not be SILENT ────────────────────────────
--- The exemption above is settled and stays.  What was wrong is that it was
--- INVISIBLE: `medaka test` on
---     f : Int -> Int
---     test "t" = f "x" == 3
--- skipped the type checker without saying so and then died with a bare
--- `runtime error [E-PANIC]: unknown op '+'` — a type error rendered as an
--- interpreter crash, with nothing in the output connecting the two.  So the
--- exempted arm now ANNOUNCES itself on stderr (`typecheckSkipNotice`) before the
--- run proceeds: which module was not type-checked, which disjunct of the
--- predicate exempted it, and the `medaka check` command that WILL type-check it.
--- This is deliberately a note, not a failure — exit codes are unchanged, because
--- test/ported/*.mdk must keep exiting 0.
--- ⚠️ It goes to STDERR, not stdout: the doctest/prop/test reports on stdout are
--- parsed for counts by `test/diff_compiler_ported.sh`, and a line injected into
--- that stream would be graded as report text.  (The in-language floor gates read
--- `--json`'s `summary.passed`, not this stream.)  The ported gate classifies stderr by
--- `^runtime error \[E-PANIC\]`, which this note cannot match.
--- The exemption PREDICATE alone, with no side effect — shared by the printing
--- CLI arm (`runTest`, which pairs it with `exemptNotice`) and the silent,
--- data-returning arm (`runTestGradedReport`).
--- Doctest presence still wins over the `test`/`prop` exemption (same precedence
--- as before the factor-out).
---
--- The exemption suppresses the typechecker's VERDICT, not the typecheck: the
--- phases evaluate trees that come out of an elaboration, so an exempt module
--- is still elaborated and its type diagnostics are simply not rendered.  It is
--- not exempt from the load or from resolve: a load fault (`loadFailure`) or a name
--- error refuses the module (exit 1) before any engine runs it
--- (`exemptResolveGate`).
---
--- #1445/#2513: the exemption is narrowed by PATH, not just by decl shape —
--- `isNewVehiclePath` below excludes the `[P-TEST-SIBLING]` `*_test.mdk`
--- convention (AGENTS.md) so a test sibling that lives in the tree — under
--- `compiler/`/`stdlib/`, or in a real project's own `test/` directory — is
--- always type-checked, never silently swallowed the way `test/ported/*.mdk`
--- deliberately still is.
-typecheckExempt : TestTarget -> <IO> Bool
-typecheckExempt target
-  | isNonEmptyL (targetExamples target.source) = False
-  | isNewVehiclePath target.path = False
-  | otherwise = hasProps target.decls || hasTests target.decls
-
--- How a file is judged before anything runs.
-data GateRule =
-  -- as `medaka check` judges it
-  | JudgeTypes
-  -- the same, of an exempt file a compiled engine has to build
-  | JudgeTypesForBuild
-  -- an exempt file under the interpreter alone: resolve is its only gate
-  | JudgeNames
-  deriving (Eq)
-
-gateRuleFor : List Engine -> TestTarget -> <IO> GateRule
-gateRuleFor engines target
-  | not (typecheckExempt target) = JudgeTypes
-  | typecheckFirst engines = JudgeTypesForBuild
-  | otherwise = JudgeNames
-
--- The `[P-TEST-SIBLING]` convention (AGENTS.md): a `*_test.mdk` sibling is the
--- in-tree test vehicle (S-2), and must not inherit the `test`/`prop` exemption
--- meant for the eval-vs-check divergence corpus (`test/ported/*.mdk`) — that
--- corpus predates the convention and keeps the exemption unchanged, which it
--- does for free: not one of its files carries the `_test.mdk` suffix
--- (`git ls-files 'test/ported/*_test.mdk'` is empty).
---
--- The rule is the suffix AND one of two path shapes: a `compiler`/`stdlib`
--- SEGMENT, or a real project's own `test/` directory.  The suffix alone is too
--- wide — it also claims a scratch or synthetic `*_test.mdk` that belongs to no
--- project at all, and a directory that merely CONTAINS the text `compiler` or
--- `stdlib` in its name.
---
--- The segment half is a `/`-delimited SEGMENT match over the CANONICALIZED
--- target, not a substring test over the string the CLI was handed.  Both halves
--- are load-bearing, and a bare `substringMatch "compiler/"` got each one wrong
--- in the opposite direction:
---   • canonicalization, because the classification must not depend on the
---     invocation FORM.  `medaka test compiler/types/x_test.mdk` and, from
---     inside that directory, `medaka test x_test.mdk` name the same module; the
---     second carries no `compiler/` substring, so the substring form silently
---     re-exempted the file the convention exists to guard.
---   • segment matching, because `compiler`/`stdlib` must be real path
---     components.  A tree under `…/mycompiler/…` or `…/newstdlib/…` contains
---     the substring without containing the directory.
--- `canonicalOrSelf` returns its input unchanged on an unresolvable path, so an
--- already-relative, already-`compiler/`-rooted target still classifies the same.
---
--- The project half (`underProjectTestDir`) covers the vehicles that live
--- outside `compiler/`/`stdlib/` — `pds/test/*_test.mdk`,
--- `sqlite/test/*_test.mdk` and any future project's — which are ordinary
--- type-checkable code, not eval-vs-check divergence corpora: gating all 26
--- tracked `*_test.mdk` files outside `compiler/`/`stdlib/` surfaced four type
--- errors, every one of them ordinary (a missing `deriving`, an unimported type
--- name, an under-general signature, an unannotated ambiguous literal).  It asks
--- the filesystem instead of consulting a roster, so a project added later is in
--- scope with no edit here ([W-PROJECT-BY-MANIFEST]) — the same live derivation
--- `test/preflight.sh` and `test/diff_compiler_project_enrolment.sh` use.
---
--- The third half (`underMedakaRepoTestDir`) is this repository's OWN `test/`
--- directory, which the project half cannot reach: the medaka repo root carries
--- no `medaka.toml` of its own (`compiler/` and each sibling project has one,
--- the root does not), so `findProjectRoot` walks past it to the filesystem root
--- and answers `None`.  The repo's `test/*_test.mdk` gate-tests are ordinary
--- type-checkable code by the same argument as any project's, and were the last
--- `*_test.mdk` files still inheriting the exemption (#2679).  It too asks the
--- filesystem — the `test/` directory whose SIBLING is the compiler project —
--- rather than naming a root.
-isNewVehiclePath : String -> <IO> Bool
-isNewVehiclePath target =
-  if endsWith testFileSuffix target then
-    let canon = canonicalOrSelf target
-    hasVehicleSegment canon
-      || underProjectTestDir canon
-      || underMedakaRepoTestDir canon
-  else
-    False
-
--- Is `compiler` or `stdlib` a whole `/`-delimited component of `path`?
-hasVehicleSegment : String -> Bool
-hasVehicleSegment path =
-  isNonEmptyL
-    (filterList
-      (seg => seg == "compiler" || seg == "stdlib")
-      (splitOnChar '/' path))
-
--- Does `target` sit directly in the `test/` directory of a REAL project — a
--- directory named exactly `test` with a `medaka.toml` at or above it?  The
--- manifest is what makes it a project ([W-PROJECT-BY-MANIFEST]); WHICH project
--- is irrelevant, so nothing here enumerates them.  A scratch tree with no
--- manifest anywhere above it answers `None` and keeps the exemption.
---
--- Takes the CANONICAL path, like its two siblings above.  `baseOf (dirOf p)`
--- is a spelling test, so on a raw argument `test/./x_test.mdk` answers `.`
--- rather than `test` and the exemption survives a path a user can type by
--- accident -- the same file, addressed two ways, typechecked one way and not
--- the other.
-underProjectTestDir : String -> <IO> Bool
-underProjectTestDir target =
-  let d = dirOf target
-  if baseOf d == "test" then isSome (findProjectRoot d) else False
-
--- Does `target` sit directly in the medaka repository's own `test/` directory?
--- That directory has no manifest at or above it, so `underProjectTestDir`
--- cannot see it; what identifies it instead is its SIBLING — a `test/` whose
--- parent also holds the compiler project's `medaka.toml` is this tree's `test/`
--- and no other.  Derived, not a roster, and worktree-local: it answers about
--- the checkout the target lives in, not about the one the running binary was
--- built from.
---
--- The direct-child rule matters: `test/ported/*.mdk` sits a directory deeper
--- (its `dirOf` is `…/test/ported`), so the eval-vs-check divergence corpus is
--- untouched and keeps its exemption.
-underMedakaRepoTestDir : String -> <IO> Bool
-underMedakaRepoTestDir target =
-  let d = dirOf target
-  baseOf d == "test" && fileExists (joinPath (dirOf d) "compiler/medaka.toml")
-
--- The exemption's announcement, on the printing arm only.  The silent twin
--- (`runTestGradedReport`, for MCP and `--json`) has no stderr channel of its own
--- and makes the same decision without it.
-exemptNotice : GateRule -> TestTarget -> <IO> Unit
-exemptNotice JudgeNames target = ePutStrLn (typecheckSkipNotice target)
-exemptNotice _ _ = ()
-
--- Does the run typecheck an exempt file whole before any engine runs it?  A
--- compiled engine cannot run an ill-typed file: its build enforces the
--- typechecker's verdict, and under `--filter` it builds only the selected
--- tests, so an unselected ill-typed one would never meet a typechecker.  Both
--- arms therefore gate the file as `medaka check` does (`gateRefusal`): each error
--- is reported once, at its place in the source, where the build would report
--- it at a position in the generated probe and fail every test of the file with
--- it.  The skip note is not printed for such a run.  The interpreter arm stays
--- exempt: it runs the file untyped.  A mixed run takes the compiled engine's
--- rule.
-typecheckFirst : List Engine -> Bool
-typecheckFirst engines = isSome (compiledBuildName engines)
-
--- Setup failures have no structured location; diagnostic failures retain per-file source.
--- lint-disable-next-line rule-clone-type
-public export data TestReportError =
-  | TestSetupError String
-  | TestDiagnosticError (List (String, String, List Diag))
-
-renderTestReportError : TestReportError -> String
-renderTestReportError (TestSetupError text) = text
-renderTestReportError (TestDiagnosticError triples) =
-  joinNl (flatMap renderFileErrors triples)
-
--- The trust judgement of a test target: `check`'s, and the held one when the
--- run is held to a policy.
-targetTrust : String -> String -> <IO> EntryTrust
-targetTrust target stdlibDir = match !testPolicyRef
-  Some _ => heldEntryTrust target stdlibDir
-  None => entryTrust target stdlibDir
-
--- `targetTrust` for a loaded graph.
-graphTrust : String ->
-  List String ->
-  String ->
-  List (String, List Decl) ->
-  <IO> (List String, TrustClasses)
-graphTrust target roots stdlibDir mods = match !testPolicyRef
-  Some _ => heldTrust target roots stdlibDir mods
-  None => projectTrust target roots stdlibDir mods
 
 -- Type-check the module the way `medaka check` does.  A prelude-only (no
 -- non-core imports) module goes through `frontEnd`, the single-file front end
@@ -941,109 +449,6 @@ gatedDrive request walk sources mods written drive =
       }
   unlessRefused front.foDriven (diagnosticGate sources front.foDiags)
 
--- A load failure as the diagnostic `analyzeProject` attributes to it: a parse
--- failure to the module that owns it, anything else (unknown module, cycle,
--- unreadable file, package fault) to the entry.  It refuses an exempt target
--- too: the exemption suppresses the typechecker's verdict, and a load that
--- failed gives the native probe's scratch project nothing true to report.
-loadFailure : String -> String -> LoadError -> <IO> TestReportError
-loadFailure stdlibDir target le =
-  let tsrc = resultOr "" (readSource target)
-  let (file, src, d) = loadErrorDiag (Some stdlibDir) tsrc target le
-  TestDiagnosticError [(file, src, [d])]
-
-diagnosticGate : OrdMap String ->
-  List (String, List Diag) ->
-  Option TestReportError
-diagnosticGate sources results =
-  let triples =
-    map
-      ((path, ds) => (
-        path,
-        option "" identity (omLookup path sources),
-        ds,
-      ))
-      results
-  if isNonEmptyL (filter diagIsError (flatMap ((_, _, ds) => ds) triples)) then
-    Some (TestDiagnosticError triples)
-  else
-    None
-
-renderFileErrors : (String, String, List Diag) -> List String
-renderFileErrors (path, src, diags) =
-  -- #2044: split the source ONCE, not once per diagnostic.
-  map
-    (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) path))
-    (filter diagIsError diags)
-
-typecheckGateFail : String -> String -> String
-typecheckGateFail target errText = "\{typecheckGateHead target}\n\{errText}"
-
--- The first line of `typecheckGateFail`, which a directory run reads off a
--- child's stderr to tell a file that failed its typecheck from a dead runner.
-typecheckGateHead : String -> String
-typecheckGateHead target =
-  "type error in \{target}; `medaka test` requires it to `medaka check` first:"
-
--- The refusal of a file whose names do not resolve: a scope fault is not
--- called a type error.
-nameGateFail : String -> String -> String
-nameGateFail target errText = "\{nameGateHead target}\n\{errText}"
-
--- The first line of `nameGateFail`; a directory run reads it as it reads
--- `typecheckGateHead`.
-nameGateHead : String -> String
-nameGateHead target =
-  "name error in \{target}; `medaka test` requires its names to resolve, as `medaka check` reports:"
-
--- What a gate's refusal prints: [err]'s diagnostics under the line that says
--- which kind of fault refused the file.  A file judged for a build keeps the
--- name line for a refusal that is resolve's alone, so its scope fault reads the
--- same under every engine.
-gateRefusal : GateRule -> TestTarget -> TestReportError -> String
-gateRefusal rule target err =
-  let text = renderTestReportError err
-  let namesOnly = match rule
-    JudgeTypes => False
-    JudgeTypesForBuild => namesAlone err
-    JudgeNames => True
-  if namesOnly then
-    nameGateFail target.path text
-  else
-    typecheckGateFail target.path text
-
--- Is every error of [err] one of resolve's?
-namesAlone : TestReportError -> Bool
-namesAlone (TestSetupError _) = False
-namesAlone (TestDiagnosticError triples) =
-  match filter diagIsError (flatMap ((_, _, ds) => ds) triples)
-    [] => False
-    errors => all isNameDiag errors
-
-isNameDiag : Diag -> Bool
-isNameDiag (Diag _ ident _ _ _ _) = diagIdKind ident == "resolve"
-
--- The exempt gate over a loaded graph: the errors of [written], the graph as
--- `prepareMulti` resolved it with the gated arm's guard and sibling view,
--- each against its own file.  The typechecker's verdict and `R-CANNOT-DERIVE`
--- stay exempt, so this reads resolve alone; nothing is elaborated, so a graph
--- resolve rejected never reaches an elaboration, and an exempt module's one
--- elaboration drives [written] as it is.
--- An unbound name carries `check`'s import remedy (`hintResErrorPairs`).
-exemptResolveGate : String ->
-  OrdMap String ->
-  List (String, String, List Decl) ->
-  ResolvedProgram ->
-  <IO> Option TestReportError
-exemptResolveGate stdlibDir sources mods written =
-  diagnosticGate
-    sources
-    (map
-      ((file, errs) => (file, map diagOfResError errs))
-      (hintResErrorPairs
-        (stdlibExportsReader stdlibDir)
-        (resolvedErrorsByFile (map modIdToPath mods) written)))
-
 -- The doctest examples of a loaded graph, each resolved in its module's own
 -- scope: the synth bindings, under names no module can declare
 -- (`buildSynthResults`), are appended to the entry of [written], the graph as
@@ -1151,52 +556,6 @@ resErrorLines examples errs =
 
 resErrorText : ResError -> String
 resErrorText e = "name error: \{resDiagText e}"
-
--- The announcement for the `test "…"`/`prop "…"` exemption (issue #1680).  Names
--- the module, the disjunct of `hasProps || hasTests` that exempted it, and the
--- command that DOES type-check it.  The note is printed before the resolve gate
--- runs, so it says a name error is refused as one.  Only an interpreter-only
--- run is exempt (`typecheckFirst`), and that run evaluates the file untyped, so
--- an ensuing panic may be an uncaught type error.
-typecheckSkipNotice : TestTarget -> String
-typecheckSkipNotice target =
-  "note: typechecking was skipped for \{target.path}: it declares \{skipReasonDecls target.decls} and no doctests, so an unresolved name is still refused as a name error, but `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check \{target.path}`"
-
--- Keep native and wasm first in mixed-engine notices.
-compiledBuildName : List Engine -> Option Engine
-compiledBuildName engines
-  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
-  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
-  | anyList (e => probeBackendOf e == Some VmProbe) engines = Some EngVm
-  | otherwise = None
-
--- Which disjunct of the exemption predicate fired.  Both are reported when both
--- hold: the two are independent reasons and a reader debugging one should not be
--- told only about the other.
-skipReasonDecls : List Decl -> String
-skipReasonDecls userDecls
-  | hasTests userDecls && hasProps userDecls =
-    "`test \"…\"` and `prop \"…\"` decls"
-  | hasTests userDecls = "`test \"…\"` decls"
-  | otherwise = "`prop \"…\"` decls"
-
--- #2340: `--filter <sub>` matching NOTHING across all three phases (doctests,
--- props, `test "…"`) would otherwise report `0/0 passed` and exit 0 — a filter typo
--- would look identical to a genuinely clean run. A module that declares zero
--- doctests/props/tests to begin with (no `--filter` involved, or `--filter`
--- given but every phase was already empty) stays the existing vacuous pass
--- (P0-212, `test_cmd.mdk`'s zero-doctest note above) — this only fires when a
--- filter was GIVEN and matched nothing anywhere.
-export
-filterMatchedNothing : Option String -> TestTarget -> Bool
-filterMatchedNothing None _ = False
-filterMatchedNothing (Some sub) target =
-  not
-    (isNonEmptyL
-        (filterExamplesByName (Some sub) (targetExamples target.source))
-      || isNonEmptyL (filterPropsByName (Some sub) (filterProps target.decls))
-      || isNonEmptyL
-        (filterTestsByName (Some sub) (nativeRawTests target.source)))
 
 -- ── one load, one elaboration per invocation ────────────────────────────────
 -- An import-bearing target loads its graph once, with the LOCATED loader, and
@@ -1622,11 +981,6 @@ treesUnread : List Engine -> List Decl -> Bool
 treesUnread engines userDecls =
   not (hasInterpEngine engines) && not (hasProps userDecls)
 
-hasInterpEngine : List Engine -> Bool
-hasInterpEngine [] = False
-hasInterpEngine (EngInterp :: _) = True
-hasInterpEngine (_ :: rest) = hasInterpEngine rest
-
 -- Stands in for the trees whenever `treesUnread` holds.
 unreadTrees : Result String ProgramTrees
 unreadTrees =
@@ -1866,16 +1220,6 @@ nativeProbeCount options target pins engine batch =
   let props = if hasProps target.decls then 1 else 0
   doctests + tests + props
 
--- Whether this run evaluates the target's `test "…"` decls.
-runsTests : TestOptions -> TestTarget -> Bool
-runsTests options target =
-  options.phases == PropsAndTests && hasTests target.decls
-
--- Whether anything runs after the doctests.
-runsLaterPhases : TestOptions -> TestTarget -> Bool
-runsLaterPhases options target =
-  hasProps target.decls || runsTests options target
-
 nativeTestArmsOf : TestOptions ->
   TestTarget ->
   TargetPins ->
@@ -1985,31 +1329,6 @@ data EngineRows = EngineRows {
   merged : Option NativeArmResults,
   worker : EvalWorkerRows,
 }
-
--- The merged probe's results when [engine] built it.  A probe one backend
--- built never stands for another engine's run.
-armResultsFor : Engine -> Option NativeArmResults -> Option NativeArmResults
-armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
-  | probeBackendOf engine == Some backend = Some arms
-armResultsFor _ _ = None
-
-export
-filterMatchedNothingText : String -> String
-filterMatchedNothingText target =
-  "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
-
-filterMatchedNothingNotice : String -> <IO> Unit
-filterMatchedNothingNotice target = ePutStrLn (filterMatchedNothingText target)
-
--- ── doctest phase ────────────────────────────────────────────────────────────
-
--- `medaka test --filter <substring>` (#2295) keeps only examples whose input
--- expression contains the substring — doctests have no separate "name", the
--- input line IS the identity a reader would filter by.
-filterExamplesByName : Option String -> List Example -> List Example
-filterExamplesByName None examples = examples
-filterExamplesByName (Some sub) examples =
-  filterList (ex => substringMatch sub (exampleInput ex)) examples
 
 runDoctests : TestOptions ->
   Report ->
@@ -2208,124 +1527,11 @@ renderOneExample env diags (Ok _) i ex =
 -- Exported so a caller derives the id through this function: an id recomputed
 -- inline can drift from it silently.  The doctest module identity this id feeds
 -- is still open for import-bearing doctests (MedakaLang/medaka#1223).
-export
 singleRootId : List String -> String -> <IO> String
 singleRootId roots target =
   let home = entryDirOfRoots roots target
   let deps = readDeps (findProjectRootOrSelf home)
   canonicalPathId deps roots target
-
--- ── doctest reporting ─────────────────────────────────────────────────────
-
--- The per-example lines and the `(F failed, E errors)` suffix live in
--- `compiler/tools/doctest.mdk` (#81 Stage 2), beside `RunResult`: a native engine must
--- report a `RunResult` identically to this one, and three copies of the printer
--- is how that silently stops being true.
-reportDoctests : Report -> String -> RunResult -> <IO> (Bool, Tally)
-reportDoctests report target result =
-  printDoctestDetails target (quietDoctestRows report (runDetails result))
-  let total = runPassed result + runFailed result + runErrors result
-  putStr ("\n" ++ summaryLineText target plainKind (runPassed result) total)
-  putStr (doctestFailSuffix result)
-  putStr "\n"
-  (
-    runFailed result == 0 && runErrors result == 0,
-    Tally {
-      tallyPassed = runPassed result,
-      tallyFailed = runFailed result + runErrors result,
-      tallyErrors = runErrors result,
-      tallyKnownRed = 0,
-    },
-  )
-
--- One phase's rows as the report's total line counts them: passed, failed
--- (failures and errors), known-red.  They are the numbers `--json` `summary`
--- carries, so the two cannot disagree.
--- `tallyErrors` counts the rows of `tallyFailed` that errored rather than
--- failed, so the total line can split them as each section's line does.
-data Tally = Tally {
-  tallyPassed : Int,
-  tallyFailed : Int,
-  tallyErrors : Int,
-  tallyKnownRed : Int,
-}
-
-noTally : Tally
-noTally =
-  Tally { tallyPassed = 0, tallyFailed = 0, tallyErrors = 0, tallyKnownRed = 0 }
-
-tallyAdd : Tally -> Tally -> Tally
-tallyAdd (Tally p f e k) (Tally p2 f2 e2 k2) = Tally {
-  tallyPassed = p + p2,
-  tallyFailed = f + f2,
-  tallyErrors = e + e2,
-  tallyKnownRed = k + k2,
-}
-
-tallyRows : Tally -> Int
-tallyRows (Tally p f _ k) = p + f + k
-
--- Closes a report that shows more than one section, or one section under more
--- than one engine: those print several summary lines, and a failure that
--- belongs to no summary line (a prop that did not build) is counted only here.
--- `total` keeps the line out of the `<file>: P/T passed` shape the per-engine
--- summaries have.
-printTotalLine : List Engine -> String -> List Tally -> <IO> Unit
-printTotalLine engines target tallies =
-  let shown = count (t => tallyRows t > 0) tallies
-  let several = shown >= 2 || shown >= 1 && listLen engines >= 2
-  if several then
-    putStrLn ("\n" ++ totalLineText target (fold tallyAdd noTally tallies))
-
-totalLineText : String -> Tally -> String
-totalLineText target (Tally p f e k) =
-  summaryLineText target totalKind p (p + f + k) ++ totalLineSuffix (f - e) e k
-
--- The `<target>: P/T passed` line: `plainKind` for one section's summary,
--- `totalKind` for the closing total.
--- `childDied` recognises a finished report by these same pieces.
-summaryLineText : String -> String -> Int -> Int -> String
-summaryLineText target kind passed total =
-  summaryLead target kind ++ summaryCounts passed total
-
-summaryLead : String -> String -> String
-summaryLead target kind = "\{target}: \{kind}"
-
-plainKind : String
-plainKind = ""
-
-totalKind : String
-totalKind = "total "
-
-propertyKind : String
-propertyKind = "properties "
-
-summaryCounts : Int -> Int -> String
-summaryCounts passed total =
-  "\{intToString passed}\{countsSep}\{intToString total} passed"
-
-countsSep : String
-countsSep = "/"
-
--- A property result row opens with this prefix and carries no file name.
-propRowPrefix : String -> String -> String
-propRowPrefix name engine = "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}"
-
-propRowLead : String
-propRowLead = "Testing \""
-
-propRowArrow : String
-propRowArrow = "] ... "
-
-totalLineSuffix : Int -> Int -> Int -> String
-totalLineSuffix 0 0 0 = ""
-totalLineSuffix f e k =
-  let parts = [
-    if f > 0 || e == 0 then Some "\{intToString f} failed" else None,
-    if e > 0 then Some "\{intToString e} errors" else None,
-    if k > 0 then Some "\{intToString k} known-red" else None,
-  ]
-  " (\{joinWith ", " (somes parts)})"
 
 -- ── prop phase ───────────────────────────────────────────────────────────────
 -- Only runs (and prints) if the file declares props — mirrors the OCaml short
@@ -2411,90 +1617,6 @@ runPropsPinned options report target pins trees rows
         },
       )
 
--- The `<target>: properties P/T passed` line that closes the property phase,
--- as the doctest and `test` phases close with theirs; under `--quiet` it is
--- the only line a passing property leaves.
-printPropSummary : String -> List GradedProp -> <IO> Unit
-printPropSummary _ [] = ()
-printPropSummary target rows =
-  putStr
-    ("\n"
-      ++ summaryLineText
-        target
-        propertyKind
-        (cliCountPassedGradedProps rows)
-        (listLen rows))
-  putStr
-    (gradedTestSummarySuffix
-      (cliCountFailedGradedProps rows)
-      0
-      (knownRedCountProps rows))
-  putStr "\n"
-
--- `told` is the long detail the rows above last printed in full, with the
--- name of the property that printed it.  A file that does not build gives
--- every one of its properties the same error, and the report prints it under
--- the first only.
-printGradedPropRows : Option (String, String) -> List GradedProp -> <IO> Bool
-printGradedPropRows _ [] = True
-printGradedPropRows told (row :: rest) =
-  let raw = gradedPropRaw row
-  let fullDetail = propResultDetail raw
-  let ownDetail = withoutPrinted fullDetail
-  let shownDetail = match toldProp told ownDetail
-    Some first => "the same error as \"\{first}\", above"
-    None => ownDetail
-  let rawDetail = match gradedPropPinDetail row
-    Some pin => "\{shownDetail}; \{pin}"
-    None => shownDetail
-  let detail =
-    if propResultPassed raw && rawDetail == "" then
-      "\{intToString (propResultCases raw)} tests passed"
-    else
-      rawDetail
-  putStrLn
-    "\{propRowPrefix (propResultName raw) (propResultEngine raw)}\{gradedPropHumanStatus row} (\{detail})"
-  let _ =
-    if gradedPropStatus row == "pass" then
-      ()
-    else
-      putStrLn
-        "  Seed: \{intToString (propResultSeed raw)}; Cases: \{intToString (propResultCases raw)}"
-  let _ = match printedPart ownDetail fullDetail
-    "" => ()
-    printed => putStrLn (joinNl (map ("  " ++ _) (splitNl printed)))
-  let nextTold =
-    if isLongDetail ownDetail && isNone (toldProp told ownDetail) then
-      Some (ownDetail, propResultName raw)
-    else
-      told
-  let restPassed = printGradedPropRows nextTold rest
-  gradedPropPassed row && restPassed
-
--- The lines of [full] after [plain], its first part: what the replay of a
--- failed law's counterexample printed, under the stream headings.
-printedPart : String -> String -> String
-printedPart plain full
-  | stringLength full > stringLength plain =
-    stringSlice (stringLength plain + 1) (stringLength full) full
-  | otherwise = ""
-
--- The name of the property above that printed `detail` in full, when one did.
--- A one-line detail is as short as a pointer to it, so it is printed each time.
-toldProp : Option (String, String) -> String -> Option String
-toldProp (Some (shown, name)) detail =
-  if shown == detail && isLongDetail detail then Some name else None
-toldProp None _ = None
-
-isLongDetail : String -> Bool
-isLongDetail detail = isSome (indexOf "\n" detail)
-
-gradedPropHumanStatus : GradedProp -> String
-gradedPropHumanStatus row
-  | gradedPropStatus row == "known-red" = "KNOWN-RED"
-  | gradedPropPassed row = "OK"
-  | otherwise = "FAILED"
-
 -- The root module's elaborated decls — the prop and `test "…"` bodies both come
 -- from here.  The root module is the LAST in the list (the loader returns
 -- modules dependency-first, so the entry is last), and the degenerate 1-module
@@ -2544,122 +1666,6 @@ runTestDeclsPinned options report target pins rows
       },
     )
 
-printGradedTestRows : List Engine ->
-  Report ->
-  String ->
-  List GradedTest ->
-  <IO> Bool
-printGradedTestRows [] _ _ _ = True
-printGradedTestRows [engine] report target rows =
-  printGradedTestGroup
-    report
-    target
-    (gradedTestsForEngine (engineName engine) rows)
-printGradedTestRows engines report target rows =
-  printGradedTestEngineGroups engines report target rows
-
-printGradedTestEngineGroups : List Engine ->
-  Report ->
-  String ->
-  List GradedTest ->
-  <IO> Bool
-printGradedTestEngineGroups xs0 report target rows = go xs0
-  where
-    go [] = True
-    go (engine :: rest) =
-      putStrLn ""
-      putStrLn "-- \{engineName engine} --"
-      let passed =
-        printGradedTestGroup
-          report
-          target
-          (gradedTestsForEngine (engineName engine) rows)
-      let restPassed = go rest
-      passed && restPassed
-
-gradedTestsForEngine : String -> List GradedTest -> List GradedTest
-gradedTestsForEngine _ [] = []
-gradedTestsForEngine engine (row :: rest) =
-  let next = gradedTestsForEngine engine rest
-  let (rowEngine, _, _, _) = gradedTestRaw row
-  if rowEngine == engine then row :: next else next
-
--- Reuses the doctest reporting SHAPE (`ok`/`FAIL <f>:<line>: <name>`, then the
--- `<f>: P/T passed[ (F failed, E errors)]` summary). Returns True iff every
--- test passed.
-printGradedTestGroup : Report -> String -> List GradedTest -> <IO> Bool
-printGradedTestGroup report target rows =
-  let passed = printGradedTestLines report target (quietTestRows report rows)
-  let passedCount = cliCountPassedGradedTests rows
-  let (failedCount, errorCount) = gradedTestHumanFailureCounts rows
-  let knownRed = knownRedCountTests rows
-  let total = listLen rows
-  putStr ("\n" ++ summaryLineText target plainKind passedCount total)
-  putStr (gradedTestSummarySuffix failedCount errorCount knownRed)
-  putStr "\n"
-  passed
-
-printGradedTestLines : Report -> String -> List GradedTest -> <IO> Bool
-printGradedTestLines report target rows = go None rows
-  where
-    go _ [] = True
-    go told (row :: rest) =
-      let (engine, name, line, raw) = gradedTestRaw row
-      let label = "\{name} [\{engine}]"
-      if report == EveryRow then printTestRunning target line label
-      let _ =
-        if gradedTestStatus row == "known-red" then
-          putStrLn
-            "  known-red \{target}:\{intToString line}: \{label} (\{gradedTestPinDetailText row})"
-        else do
-          let _ = printTestVerdict target told line label raw
-          match gradedTestPinDetail row
-            Some detail => putStrLn "  pin: \{detail}"
-            None => ()
-      let restPassed = go (toldAfter told line raw) rest
-      gradedTestPassed row && restPassed
-
--- The long error the rows above last printed in full, with the line of the
--- test that printed it.  A file that does not build gives every one of its
--- tests the same error, and the report prints it under the first only.
-toldAfter : Option (String, Int) -> Int -> ExResult -> Option (String, Int)
-toldAfter told line (Errored msg)
-  | isSome (toldLine told msg) = told
-  | otherwise = Some (msg, line)
-toldAfter told _ _ = told
-
--- The line of the test above that printed `msg` in full, when one did.  A
--- one-line error is as short as a pointer to it, so it is printed each time.
-toldLine : Option (String, Int) -> String -> Option Int
-toldLine (Some (shown, line)) msg =
-  if shown == msg && isSome (indexOf "\n" msg) then Some line else None
-toldLine None _ = None
-
--- Human summaries preserve raw test failures and errors, while a held pin gets
--- its own count rather than being laundered into the pass numerator.
-gradedTestHumanFailureCounts : List GradedTest -> (Int, Int)
-gradedTestHumanFailureCounts [] = (0, 0)
-gradedTestHumanFailureCounts (row :: rest) =
-  let (failed, errors) = gradedTestHumanFailureCounts rest
-  if gradedTestStatus row == "known-red" then
-    (failed, errors)
-  else
-    let (_, _, _, raw) = gradedTestRaw row
-    match raw
-      Pass _ _ =>
-        if gradedTestPassed row then (failed, errors) else (failed + 1, errors)
-      Fail _ _ _ => (failed + 1, errors)
-      Errored _ => (failed, errors + 1)
-
-gradedTestSummarySuffix : Int -> Int -> Int -> String
-gradedTestSummarySuffix failed errors knownRed
-  | failed == 0 && errors == 0 && knownRed == 0 = ""
-  | otherwise =
-    " (\{intToString failed} failed, \{intToString errors} errors, \{intToString knownRed} known-red)"
-
-gradedTestPinDetailText : GradedTest -> String
-gradedTestPinDetailText row = optionOr "" (gradedTestPinDetail row)
-
 testRowsForPins : List (Engine, String, Int, ExResult) ->
   List (String, String, Int, ExResult)
 testRowsForPins [] = []
@@ -2679,32 +1685,10 @@ rootTestsOf filterOpt target modsM =
       (testLineTests target.source)
       (collectTests (elaboratedRootProps modsM target.decls)))
 
--- ── the native arm ──────────────────────────────────────────────────────────
--- The probe compiles the file's SOURCE, so it needs the RAW (parsed, not
--- desugared, not elaborated) bodies: those are what `printer.declToString` can
--- render back as ordinary bindings for the probe program.  The interpreter arm
--- needs the opposite — the elaborated bodies, whose `expectEqual` call sites
--- already carry their dictionary argument.  Both lists come from the same
--- source through the same `--filter`, so index `i` names the same test in each.
-nativeRawTests : String -> List (String, Int, Expr)
-nativeRawTests tsrc = collectTests (targetRaw tsrc)
-
 -- Line map keyed by test name, from the located parse of the source held by
 -- `targetDesugared` (an unlocated `parse` would leave placeholder line-1 locs).
 testLineTests : String -> List (String, Int, Expr)
 testLineTests tsrc = collectTests (targetDesugared tsrc)
-
--- `medaka test --filter <substring>` (#2295): keep only `test "…"` decls whose
--- name contains the substring.
-filterTestsByName : Option String ->
-  List (String, Int, Expr) ->
-  List (String, Int, Expr)
-filterTestsByName None tests = tests
-filterTestsByName (Some sub) tests =
-  filterList (t => substringMatch sub (fst3 t)) tests
-
-fst3 : (a, b, c) -> a
-fst3 (a, _, _) = a
 
 -- The elaborated (dict-passed) body loses its leading ELoc (the marker rewrites
 -- the leftmost method EVar into a dict node), so take each test's line from the
@@ -2756,82 +1740,6 @@ joinCommas [] = ""
 joinCommas [n] = "`\{n}`"
 joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
 
--- The `running` line is part of the pinned `medaka test` output
--- (test/diff_compiler_fmt_test.mdk). It does not attribute a death: the rows
--- print after the whole phase has run, in the interpreter worker or the
--- compiled probe, and a panic is uncatchable by design, so the worker or probe
--- names the test that was running in that test's own errored row.
--- `--quiet` drops this line for every row: a row it keeps prints its location
--- and name on its own verdict line, which this line would only repeat.
-printTestRunning : String -> Int -> String -> <IO> Unit
-printTestRunning target line name =
-  putStrLn "  running \{target}:\{intToString line}: \{name}"
-
--- Which rows of the human report print: every row, or (`--quiet`) every row but
--- a plain pass.  The three report printers (doctests, properties, `test "…"`
--- decls) take it; nothing else in the report depends on it.
-public export data Report = EveryRow | OmitPlainPasses deriving (Eq, Debug)
-
--- What `--quiet` leaves of a doctest phase's rows: everything but a pass.
-quietDoctestRows : Report ->
-  List (Example, ExResult) ->
-  List (Example, ExResult)
-quietDoctestRows EveryRow rows = rows
-quietDoctestRows OmitPlainPasses rows =
-  filterList (row => not (isPassResult (snd row))) rows
-
-isPassResult : ExResult -> Bool
-isPassResult (Pass _ _) = True
-isPassResult _ = False
-
--- A row that passed with no pin verdict attached.  A pin's verdict (held,
--- drained, changed) is information about the ledger, so it is never plain.
-gradedTestPlainPass : GradedTest -> Bool
-gradedTestPlainPass row =
-  gradedTestPassed row && isNone (gradedTestPinDetail row)
-
-gradedPropPlainPass : GradedProp -> Bool
-gradedPropPlainPass row =
-  gradedPropPassed row && isNone (gradedPropPinDetail row)
-
-quietTestRows : Report -> List GradedTest -> List GradedTest
-quietTestRows EveryRow rows = rows
-quietTestRows OmitPlainPasses rows =
-  filterList (row => not (gradedTestPlainPass row)) rows
-
-quietPropRows : Report -> List GradedProp -> List GradedProp
-quietPropRows EveryRow rows = rows
-quietPropRows OmitPlainPasses rows =
-  filterList (row => not (gradedPropPlainPass row)) rows
-
--- Prefixes every line of `msg` with the 7-space runner indent, not just the
--- first — a multi-line message (e.g. `expectNoFindings`'s `unlines`-joined
--- body) would otherwise read as outdented against the surrounding report.
-indentVerdictMsg : String -> String
-indentVerdictMsg msg = joinNl (map ("       " ++ _) (splitNl msg))
-
-printTestVerdict : String ->
-  Option (String, Int) ->
-  Int ->
-  String ->
-  ExResult ->
-  <IO> Unit
-printTestVerdict target told line name result =
-  let loc = "\{target}:\{intToString line}"
-  match result
-    Pass _ _ => putStrLn "  ok   \{loc}: \{name}"
-    Fail msg _ _ =>
-      putStrLn "  FAIL \{loc}: \{name}"
-      putStrLn (indentVerdictMsg msg)
-    Errored msg =>
-      putStrLn "  FAIL \{loc}: \{name}"
-      putStrLn (indentVerdictMsg (erroredText target told msg))
-
-erroredText : String -> Option (String, Int) -> String -> String
-erroredText target told msg = match toldLine told msg
-  Some first => "the same error as \{target}:\{intToString first}, above"
-  None => msg
-
 -- ── the structured report: `--json` and `medaka mcp`'s medaka_test ───────────
 -- The printing arm's run returned as data.  It loads, gates and runs a file
 -- through the functions the printing arm uses, so the two cannot disagree on
@@ -2874,39 +1782,6 @@ reportPinned options inputs target pins =
     map
       (held => reportSingle options prelude target rule held pins)
       (singleFileGate prelude target rule)
-
--- The graded rows of one file that passed its gate.
-public export data GradedReport = GradedReport {
-  doctests : List (Engine, RunResult),
-  props : List GradedProp,
-  tests : List GradedTest,
-  -- the file is exempt (`typecheckExempt`), and this path prints no notice
-  typecheckSkipped : Bool,
-}
-
--- The rows an envelope shows for [outcome]: none for a file refused before any
--- phase ran.
-export
-gradedRows : Result TestReportError GradedReport -> GradedReport
-gradedRows outcome =
-  resultOr
-    GradedReport {
-      doctests = [],
-      props = [],
-      tests = [],
-      typecheckSkipped = False,
-    }
-    outcome
-
-propNamesOf : List Decl -> List String
-propNamesOf [] = []
-propNamesOf ((DProp _ name _ _) :: rest) = name :: propNamesOf rest
-propNamesOf (_ :: rest) = propNamesOf rest
-
-testNamesOf : List Decl -> List String
-testNamesOf [] = []
-testNamesOf ((DTest _ name _) :: rest) = name :: testNamesOf rest
-testNamesOf (_ :: rest) = testNamesOf rest
 
 -- The import-bearing arm of `runTestGradedReport`: the SAME one load + one
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
@@ -3091,20 +1966,6 @@ workerTestRows (EvalWorkerRows _ tests) = tests
 appendWorkerRows : EvalWorkerRows -> EvalWorkerRows -> EvalWorkerRows
 appendWorkerRows (EvalWorkerRows props tests) (EvalWorkerRows moreProps moreTests) =
   EvalWorkerRows (props ++ moreProps) (tests ++ moreTests)
-
--- Which phases run after the doctests: a report that carries no `test` decls
--- asks for the properties alone, and then no `test` body is evaluated.
-public export data PhaseScope = PropsAndTests | PropsOnly deriving (Eq)
-
--- What the caller asked one run of a file to do: the engines to run it under,
--- the cases each property draws, the substring `--filter` keeps names by, and
--- the phases to run.
-public export data TestOptions = TestOptions {
-  engines : List Engine,
-  cases : Int,
-  filter : Option String,
-  phases : PhaseScope,
-}
 
 -- The worker's rows for a file under [engines], or none when no interpreter
 -- engine runs, the trees are unavailable, or nothing was selected.
@@ -3939,41 +2800,6 @@ rootPlanModuleId [] fallback = fallback
 rootPlanModuleId [(moduleId, _)] _ = moduleId
 rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 
-propRequestsFor : TestOptions ->
-  TestTarget ->
-  TargetPins ->
-  Engine ->
-  List PropRequest
-propRequestsFor options target pins engine =
-  propRequestsForGo
-    pins
-    (engineName engine)
-    (propSeedValue ())
-    options.cases
-    (filterPropsByName options.filter (filterProps target.decls))
-
-propRequestsForGo : TargetPins ->
-  String ->
-  Int ->
-  Int ->
-  List Decl ->
-  List PropRequest
-propRequestsForGo pins engine seed cases xs0 = go xs0
-  where
-    go [] = []
-    go ((DProp _ name _ _) :: rest) =
-      let request = match targetPin pins PropPin name engine
-        Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
-        None => PropRequest name seed cases
-      request :: go rest
-    go (_ :: rest) = go rest
-
-pinSeedOr : Int -> TestPin -> Int
-pinSeedOr fallback pin = optionOr fallback pin.pinSeed
-
-pinCasesOr : Int -> TestPin -> Int
-pinCasesOr fallback pin = optionOr fallback pin.pinCases
-
 -- ── test-decl phase as pure data (#2295 (d)) ────────────────────────────────
 -- One row per `test "…"` decl, which both the printing phase and `medaka test
 -- --json` read, so the two report the same counts.
@@ -4062,7 +2888,7 @@ nativeTestArms : Engine ->
 nativeTestArms engine pins tests = (
   filterList (notExpectedNativeError (engineName engine) pins) tests,
   filterList
-    (t => isExpectedNativeError (engineName engine) pins (fst3 t))
+    ((name, _, _) => isExpectedNativeError (engineName engine) pins name)
     tests,
 )
 
@@ -4094,314 +2920,6 @@ noSelectedResult : String -> ExResult
 noSelectedResult engine =
   Errored "\{engine} test runner returned no selected result"
 
--- ── test: flags, engine selection, --json rendering ─────────────────────
--- Moved from `driver/medaka_cli.mdk` (S-test-verb): the engine/flag
--- vocabulary and the `--json` envelope for `medaka test`. The verb's entry
--- point (`runTestCmd`/`runTestJsonCmd`/`runTestManyTargets`) stays in
--- `medaka_cli.mdk` because it calls `requireArgs`/`dieMsg`, both defined
--- there and shared across verbs; routing those calls through here would
--- make this file import `driver.medaka_cli` while `medaka_cli.mdk` already
--- imports this module, a cycle `driver/loader.mdk` rejects.
-
-export
-testHelpText : String
-testHelpText = stringConcat [
-  "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
-  "  medaka test [--native | --engines eval,native,wasm,vm] [--json | --quiet]\n",
-  "              [--filter <substring>] [--seed <n>] [--cases <n>]\n",
-  "              [--policy <file>] [file.mdk | dir]\n", "\n",
-  "  --native            run doctests, properties and `test \"…\"` decls through a\n",
-  "                      compiled native binary (the default; shorthand\n",
-  "                      for --engines native)\n",
-  "  --engines e1,e2,...  run the listed engine set (known: eval, native,\n",
-  "                      wasm, vm); all selected engines must pass. `eval`\n",
-  "                      walks the tree and `vm` executes bytecode. `wasm` builds for\n",
-  "                      wasmgc/node and runs it under node; property tests\n",
-  "                      follow this selection\n",
-  "  --json               emit a {\"file\":...,\"engine\":...,\"doctests\":...,\n",
-  "                      \"properties\":...,\"tests\":...,\"summary\":...} JSON\n",
-  "                      object instead of human text (single file.mdk target\n",
-  "                      only; agrees with the human report's pass/fail counts\n",
-  "                      on all three phases)\n",
-  "  --quiet              print only what is not a plain pass: a passing doctest,\n",
-  "                      property or `test \"…\"` prints no line, and neither does\n",
-  "                      the `running doctests in <file>` header or a test's\n",
-  "                      `running` line. A failure keeps its verdict line, its\n",
-  "                      detail and its seed; summary\n",
-  "                      lines, refusals and the exit code do not change, on\n",
-  "                      every engine. Cannot be combined with --json\n",
-  "  --filter <substring> restrict to doctests/`test \"…\"`/`prop \"…\"` whose\n",
-  "                      name (or, for a doctest, input expression) contains\n",
-  "                      <substring>\n",
-  "  --seed <n>           seed the property-test RNG (printed on every prop\n",
-  "                      failure so the counterexample is replayable); never\n",
-  "                      affects a program under test's own random draws\n",
-  "  --cases <n>           run each property with <n> generated cases\n",
-  "                      instead of the default 100\n",
-  "  --policy <file>      hold the run to the policy in <file>, the file\n",
-  "                      `medaka run --policy` reads. Needs `--engines vm`: only\n",
-  "                      the VM starts a program under a policy. Without one, a\n",
-  "                      test that starts a subprocess is refused on the VM;\n",
-  "                      under a policy that grants `Exec` it runs. The report\n",
-  "                      is written to standard output and each test is marked\n",
-  "                      on standard error, so `Stdout` and `Stderr` are granted\n",
-  "                      besides what the file grants\n", "\n",
-  "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
-  "\n",
-  "Random draws in the program under test use one seed per run: MEDAKA_SEED\n",
-  "when set, else OS entropy. A run whose tests failed prints `seed: N (rerun with\n",
-  "MEDAKA_SEED=N)` after the summary; a failing --json run adds a top-level\n",
-  "`seed` member instead and keeps stderr empty. An abort under the eval\n",
-  "engine (a runtime error, a stack overflow, running out of memory) ends the\n",
-  "run with no summary: a single-file run prints the seed line on stderr after\n",
-  "the error, a directory or project run prints it once on stdout, and under\n",
-  "--json the run --json error envelope goes to stderr with a top-level `seed`\n",
-  "(nothing on stdout).\n", "\n",
-  "--native and --engines are mutually exclusive. With neither, the default\n",
-  "is the native backend alone.\n", "\n",
-  "--engines wasm needs MEDAKA_WASM_EMITTER set to a wasm emitter (build one\n",
-  "with `sh test/wasm/build_wasm_oracle.sh`), wasm-tools and node on PATH, and\n",
-  "<root>/test/wasm/run.js, where <root> is MEDAKA_ROOT, else the directory of\n",
-  "the medaka binary. A missing piece is reported once per file, before\n",
-  "anything is built, and that file fails.\n", "\n",
-  "With no target, tests the project containing the current directory: the\n",
-  "nearest directory at or above it with a medaka.toml, walked like a dir\n",
-  "target. Outside any project, pass a file.mdk or dir target.\n"
-]
-
--- Any `--`-prefixed token must be one of the known `medaka test` flags.
--- Dropping an unrecognized `--`-shaped token would let `--engines=native` (the
--- `=`-form, which nothing parses as `--engines`) vanish, so the run would fall
--- back to the default engine and exit 0 with no diagnostic.  The spec below
--- rejects it instead.
--- Declaration order is the roster order, reproducing the old
--- `testBoolFlags ++ testValueFlags` rendering.
---
--- `--seed`/`--cases` are `value`, not `intValue`, and `--engines` is `value`,
--- not `oneOf`: their rejection sentences are `parseTestIntFlag`'s and
--- `parseEngineNames`'s own hand-written ones, kept verbatim here (converging
--- them onto `args.mdk`'s `invalidValueMessage` is a separate decision).
--- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
--- path; it is rejected as an unknown flag, like `--x`.
-export
-testArgSpec : ArgSpec
-testArgSpec =
-  withStrictDash
-    (spec "test" [
-      switch ["--native"] "shorthand for --engines native",
-      switch ["--json"] "emit the structured-diagnostics envelope",
-      switch ["--quiet"] "print failures and summaries only",
-      value
-        ["--engines"]
-        "eval,native,wasm,vm"
-        "engines to run each example under",
-      value ["--filter"] "SUBSTRING" "run only matching examples",
-      value ["--seed"] "N" "seed the property RNG",
-      value ["--cases"] "N" "property cases per test",
-      value ["--policy"] "FILE" "policy the vm engine's run is held to",
-      internal
-        (switch
-          ["--eval-worker"]
-          "INTERNAL: run the isolated interpreter worker"),
-    ])
-
--- `--cases <n>`/`--seed <n>` must parse as integers — same "named + located"
--- rejection style as an unknown engine name (`parseEngineNames`), not a
--- silent fall-through to the default.
-export
-parseTestIntFlag : String -> Args -> Result String (Option Int)
-parseTestIntFlag nm a = match flagValue nm a
-  None => Ok None
-  Some s => match Int.parse s
-    Some n => Ok (Some n)
-    None => Err "\{nm} requires an integer value, got `\{s}`"
-
--- `--cases 0`/`--cases -3` parse as integers but `findFailure`'s `run >
--- maxTests` guard makes any `n <= 0` an instant vacuous pass (0 draws,
--- exit 0) — reject non-positive `--cases` the same "named + located" way
--- as an unparseable one, instead of silently degrading to a vacuous green.
-export
-parseTestCasesFlag : Args -> Result String (Option Int)
-parseTestCasesFlag a = match parseTestIntFlag "--cases" a
-  Err msg => Err msg
-  Ok None => Ok None
-  Ok (Some n) =>
-    if n <= 0 then
-      Err "--cases requires a positive integer, got \{intToString n}"
-    else
-      Ok (Some n)
-
--- `--engines <list>` and `--native` are MUTUALLY EXCLUSIVE — not "--engines
--- silently wins". Letting one silently override the other reproduces, in
--- miniature, the exact "flag quietly does something other than what the user
--- asked" failure the whole --native/--engines split exists to remove: a user
--- who typed --native and got only `--engines`'s answer, with no diagnostic,
--- has no way to know --native was ignored. So both together is a hard error
--- naming both flags, not a silent pick.  With neither given, the default is
--- `[EngNative]`: the engine `medaka build` ships, so a test observes the
--- tail-call and TRMC space laws (docs/spec/EMITTER-SEMANTICS.md §6) and the
--- host externs the interpreter does not bind.
-export
-parseTestEngines : Args -> Result String (List Engine)
-parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
-  (Some _, True) =>
-    Err
-      "--native and --engines are mutually exclusive; --native is shorthand for --engines native"
-  (Some spec, False) => parseEngineList spec
-  (None, True) => Ok [EngNative]
-  (None, False) => Ok [EngNative]
-
--- `--policy <file>` holds the run to a policy, as `medaka run --policy` does.
--- Only the VM starts a program under one: a native or wasm probe is a built
--- program that nothing holds, and the tree evaluator starts no subprocess.  So
--- the flag is refused unless `vm` is the only engine, where letting it apply
--- to some engines would report tests as held that were not.  The file is read
--- here, so a policy that cannot be read fails a run that builds no probe too.
-export
-adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
-adoptTestPolicy a engines = match flagValue "--policy" a
-  None => Ok ()
-  Some path =>
-    if not (onlyVm engines) then
-      Err
-        "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
-    else match readFile path
-      Err reason =>
-        Err "cannot read the policy \{path}: \{hostTextAt path reason}"
-      Ok text => match readPolicy path text
-        Err reason => Err "the policy \{reason}"
-        Ok _ =>
-          testPolicyRef := Some path
-          Ok ()
-
-onlyVm : List Engine -> Bool
-onlyVm [EngVm] = True
-onlyVm _ = False
-
--- `--quiet` shortens the human report; `--json` has no human report to
--- shorten, so asking for both is refused rather than one flag winning.
-export
-parseTestQuiet : Args -> Result String Report
-parseTestQuiet a = match (flag "--quiet" a, flag "--json" a)
-  (True, True) =>
-    Err
-      "--quiet and --json do not combine; --json already prints no per-test lines"
-  (True, False) => Ok OmitPlainPasses
-  (False, _) => Ok EveryRow
-
--- Comma list of engine names (`eval`/`native`/`wasm`) — mirrors `medaka snapshot
--- --stages a,b`'s `parseStages`: an unknown name is a hard error naming the
--- known set, not a silent drop.  The list is a set that keeps first-occurrence
--- order: a repeated engine would run, and be counted, twice.
-parseEngineList : String -> Result String (List Engine)
-parseEngineList spec =
-  let names = split "," spec |> map trimAscii |> filterList (/= "") |> unique
-  match names
-    [] => Err "--engines requires at least one of: eval, native, wasm, vm"
-    _ => parseEngineNames names
-
-parseEngineNames : List String -> Result String (List Engine)
-parseEngineNames [] = Ok []
-parseEngineNames (n :: rest) = match engineOfName n
-  None => Err "unknown engine `\{n}` (known: eval, native, wasm, vm)"
-  Some e => map (e :: _) (parseEngineNames rest)
-
-engineOfName : String -> Option Engine
-engineOfName "eval" = Some EngInterp
-engineOfName "native" = Some EngNative
-engineOfName "wasm" = Some EngWasm
-engineOfName "vm" = Some EngVm
-engineOfName _ = None
-
--- The hand-rolled flag and target readers are gone: `Args.positionals` is exactly the
--- non-flag args minus every value-taking flag's VALUE, and `flagValue` is the
--- first-occurrence read they performed.  Their final `startsWith "--"` arms
--- were already unreachable (the flag floor ran first), so nothing that could
--- silently drop a token survives.
-
--- ── the run's seed ──────────────────────────────────────────────────────
--- One seed per `medaka test` invocation: MEDAKA_SEED when set, else OS entropy.
--- The in-process eval engine draws from it (`seedRunRng`) and every spawned
--- native probe, props worker and per-file child gets it as MEDAKA_SEED
--- (`seedAssignments`). Entropy seeds are 56-bit so the printed value is a plain
--- decimal Int on every engine.
-export
-initTestSeed : Unit -> <IO> Result String Unit
-initTestSeed _ = match getEnv "MEDAKA_SEED"
-  Some text => match Int.parse text
-    Some n => Ok (adoptTestSeed n)
-    None => Err "MEDAKA_SEED must be a decimal integer, got \{debug text}"
-  None => Ok (adoptTestSeed (entropySeed (osEntropyBytes 8)))
-
--- The first seven of the entropy bytes, big-endian: 56 bits, always a
--- non-negative Int.
-entropySeed : Array Int -> Int
-entropySeed bytes = fold (acc b => acc * 256 + b) 0 (take 7 (toList bytes))
-
-adoptTestSeed : Int -> Unit
-adoptTestSeed n =
-  testSeedRef := Some n
-  seedRunRng n
-
-testSeedLine : Int -> String
-testSeedLine n =
-  "seed: \{intToString n} (rerun with MEDAKA_SEED=\{intToString n})"
-
--- Called where a driver is about to evaluate the target's tests in this process,
--- after its gate passed: from here an abort the runtime reports (a panic in the
--- evaluator, a trap, the stack-overflow backstop) prints the seed, under
--- `--json` inside the envelope.  It arms nothing outside the CLI `test` verb,
--- which alone adopts a seed, or for a run with no eval engine.
-armAbortReport : List Engine -> Unit
-armAbortReport engines = match !testSeedRef
-  Some n if hasInterpEngine engines =>
-    if !runJsonMode then
-      setAbortReport "" (abortEnvelopeTemplate ())
-    else
-      setAbortReport (testSeedLine n) ""
-  _ => ()
-
--- The envelope `runtimePanic` writes under `--json`, for a diagnostic of no
--- location, with its code text replaced by byte 0x01 and its message by byte
--- 0x02: the runtime writes the code there and the message JSON-escaped.  Each
--- replaced member is matched with its key, which only the structure can spell
--- unescaped.
-abortEnvelopeTemplate : Unit -> String
-abortEnvelopeTemplate _ =
-  let diag = mkDiag SevError EPanic "\u{02}" None
-  cjAllToJsonWith (abortEnvelopeFields ()) [(!currentEvalFile, "", [diag])]
-    |> replaceAll "\"code\":\"E-PANIC\"" "\"code\":\"\u{01}\""
-    |> replaceAll "\"message\":\"\\u0002\"" "\"message\":\"\u{02}\""
-
--- Printed once after the summary of a run in which something failed; a green
--- run prints nothing.
-export
-printTestSeedLine : Unit -> <IO> Unit
-printTestSeedLine _ = match !testSeedRef
-  Some n => putStrLn (testSeedLine n)
-  None => ()
-
--- Passes [ok] through, printing the seed line first when the tests ran and
--- something failed. A refusal before any test ran returns False without
--- reaching this, so it prints no rerun hint.
-seedHintUnless : Bool -> <IO> Bool
-seedHintUnless ok =
-  if ok then
-    True
-  else
-    printTestSeedLine ()
-    False
-
--- A per-file child prints its own seed line when its tests ran and failed; the
--- parent strips them and prints the one line itself. The Bool says whether the
--- child printed one.
-dropSeedLine : String -> (String, Bool)
-dropSeedLine out = match !testSeedRef
-  Some n =>
-    let shown = replaceAll (testSeedLine n ++ "\n") "" out
-    (shown, shown /= out)
-  None => (out, False)
-
 -- Original single-file path, unchanged: read <MEDAKA_ROOT>/stdlib sources,
 -- build search roots, run `runTest`, exit 1 on any failure/read-error.
 export
@@ -4417,246 +2935,6 @@ runTestOne options report target =
     stageExit 1
   else if envOr walkAckEnv "" == target then
     putStrLn (walkAckLine target)
-
-cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
-cliAllDoctestRunsOk [] = True
-cliAllDoctestRunsOk ((_, run) :: rest) =
-  runFailed run == 0 && runErrors run == 0 && cliAllDoctestRunsOk rest
-
--- Every engine's doctest run as one: the counts add, the examples follow in
--- engine order.  The `doctests` block and the `summary` count a row once per
--- engine that ran it.
-cliMergedDoctestRun : List (Engine, RunResult) -> RunResult
-cliMergedDoctestRun runs = fold addRun (RunResult 0 0 0 0 []) runs
-  where
-    addRun (RunResult t p f e d) (_, RunResult t2 p2 f2 e2 d2) =
-      RunResult (t + t2) (p + p2) (f + f2) (e + e2) (d ++ d2)
-
--- The same rows as mcp.mdk's `exampleJson` plus the row's `engine`, which the
--- MCP envelope leaves out because an `mcp` call runs one engine.
-cliExampleJson : Engine -> (Example, ExResult) -> Json
-cliExampleJson engine (ex, res) =
-  jObject
-    ([
-        ("line", JInt (exampleLine ex)),
-        ("input", JString (exampleInput ex)),
-        ("engine", JString (engineName engine)),
-      ]
-      ++ exResultJsonFields res)
-
-cliDoctestsJson : List (Engine, RunResult) -> Json
--- mcp.mdk's `doctestsJson` builds the same four counts from its one run;
--- sharing them would add an export to tools/doctest.mdk for two four-line
--- bodies.
-cliDoctestsJson runs =
-  let run = cliMergedDoctestRun runs
-  jObject [
-    ("total", JInt (runPassed run + runFailed run + runErrors run)),
-    ("passed", JInt (runPassed run)),
-    ("failed", JInt (runFailed run)),
-    ("errors", JInt (runErrors run)),
-    ("examples", jArray (flatMap cliEngineExamplesJson runs)),
-  ]
-
-cliEngineExamplesJson : (Engine, RunResult) -> List Json
-cliEngineExamplesJson (engine, run) =
-  map (cliExampleJson engine) (runDetails run)
-
-cliTypeErrorField : Result TestReportError a -> List (String, Json)
-cliTypeErrorField (Err err) =
-  [("typeError", JString (renderTestReportError err))]
-cliTypeErrorField (Ok _) = []
-
--- F7 (#1680/#1443): present only when True — see `mcp.mdk`'s
--- `typecheckSkippedField` (the CLI JSON envelope's own twin of the human
--- arm's stderr `typecheckSkipNotice`).
-cliTypecheckSkippedField : Bool -> List (String, Json)
-cliTypecheckSkippedField False = []
-cliTypecheckSkippedField True = [("typecheckSkipped", JBool True)]
-
--- #2341: which engine the (possibly type-error-short-circuited) doctest run
--- reflects, mirroring `mcp.mdk`'s `doctestRunEngineNames`/`primaryEngineName`
--- pair — not shared across a module boundary (mcp.mdk already imports
--- test_cmd.mdk, so the reverse import would cycle).
--- lint-disable-next-line rule-duplicate-body
-cliDoctestRunEngineNames : List (Engine, RunResult) -> List Engine
-cliDoctestRunEngineNames [] = []
-cliDoctestRunEngineNames ((e, _) :: rest) = e :: cliDoctestRunEngineNames rest
-
--- #2341: mirrors `mcp.mdk`'s `primaryEngineName`, not shared across the
--- module boundary for the same reason as `cliDoctestRunEngineNames` above.
--- lint-disable-next-line rule-duplicate-body
-cliPrimaryEngineName : List Engine -> String
-cliPrimaryEngineName [] = "unknown"
-cliPrimaryEngineName (e :: _) = engineName e
-
--- Ledger-aware JSON keeps raw operands/detail and only changes the reported
--- status for a held pin. Drained and changed pins remain failures with their
--- raw outcome visible; `issue` and `pin` explain why the command is red.
-export
-cliGradedTestReportOk : Result TestReportError GradedReport -> Bool
-cliGradedTestReportOk (Err _) = False
-cliGradedTestReportOk (Ok graded) =
-  cliAllDoctestRunsOk graded.doctests
-    && allGradedPropsPass graded.props
-    && allGradedTestsPass graded.tests
-
-allGradedPropsPass : List GradedProp -> Bool
-allGradedPropsPass [] = True
-allGradedPropsPass (row :: rest) =
-  gradedPropPassed row && allGradedPropsPass rest
-
-allGradedTestsPass : List GradedTest -> Bool
-allGradedTestsPass [] = True
-allGradedTestsPass (row :: rest) =
-  gradedTestPassed row && allGradedTestsPass rest
-
-cliGradedPropJson : GradedProp -> Json
-cliGradedPropJson row =
-  let raw = gradedPropRaw row
-  jObject
-    ([
-        ("engine", JString (propResultEngine raw)),
-        ("name", JString (propResultName raw)),
-        ("status", JString (gradedPropStatus row)),
-        ("rawStatus", JString (gradedPropRawStatus row)),
-        ("detail", JString (propResultDetail raw)),
-        ("failureKind", propFailureKindJson (propResultFailureKind raw)),
-        ("seed", JInt (propResultSeed raw)),
-        ("cases", JInt (propResultCases raw)),
-      ]
-      ++ cliIssueField (gradedPropIssue row)
-      ++ cliPinField (gradedPropPinDetail row))
-
-cliGradedTestJson : GradedTest -> Json
-cliGradedTestJson row =
-  let (engine, name, line, raw) = gradedTestRaw row
-  jObject
-    ([
-        ("name", JString name),
-        ("line", JInt line),
-        ("engine", JString engine),
-        ("status", JString (gradedTestStatus row)),
-        ("rawStatus", JString (gradedTestRawStatus row)),
-      ]
-      ++ cliRawTestOperands raw
-      ++ cliIssueField (gradedTestIssue row)
-      ++ cliPinField (gradedTestPinDetail row))
-
-cliRawTestOperands : ExResult -> List (String, Json)
-cliRawTestOperands (Pass expected actual) = [
-  ("expected", JString expected),
-  ("actual", JString actual),
-]
-cliRawTestOperands (Fail detail expected actual) =
-  [("expected", JString expected), ("actual", JString actual)]
-    ++ (if detail == "" then [] else [("detail", JString detail)])
-cliRawTestOperands (Errored detail) = [("detail", JString detail)]
-
-cliIssueField : Option Int -> List (String, Json)
-cliIssueField None = []
-cliIssueField (Some issue) = [("issue", JInt issue)]
-
-cliPinField : Option String -> List (String, Json)
-cliPinField None = []
-cliPinField (Some detail) = [("pin", JString detail)]
-
-cliCountPassedGradedProps : List GradedProp -> Int
-cliCountPassedGradedProps [] = 0
-cliCountPassedGradedProps (row :: rest) =
-  (if propResultPassed (gradedPropRaw row) && gradedPropPassed row then
-      1
-    else
-      0)
-    + cliCountPassedGradedProps rest
-
-cliCountFailedGradedProps : List GradedProp -> Int
-cliCountFailedGradedProps [] = 0
-cliCountFailedGradedProps (row :: rest) =
-  (if gradedPropPassed row then 0 else 1) + cliCountFailedGradedProps rest
-
-cliCountPassedGradedTests : List GradedTest -> Int
-cliCountPassedGradedTests [] = 0
-cliCountPassedGradedTests (row :: rest) =
-  let (_, _, _, raw) = gradedTestRaw row
-  (if rawTestPassed raw && gradedTestPassed row then 1 else 0)
-    + cliCountPassedGradedTests rest
-
-rawTestPassed : ExResult -> Bool
-rawTestPassed (Pass _ _) = True
-rawTestPassed _ = False
-
-cliCountFailedGradedTests : List GradedTest -> Int
-cliCountFailedGradedTests [] = 0
-cliCountFailedGradedTests (row :: rest) =
-  (if gradedTestPassed row then 0 else 1) + cliCountFailedGradedTests rest
-
--- The full envelope: doctests + properties (same shape medaka_test's
--- `testReportJson` uses) PLUS a `tests` array for `test "…"` decls, and a
--- `summary` folding all three phases together — the field `testReportJson`
--- cannot provide, because it never runs the `test "…"` phase.
---
--- A row is counted once per engine that ran it: the `doctests` block and the
--- `summary` add every engine's examples, and each example, property and test
--- row names its own `engine`, so the same row under two engines can be told
--- apart.  The top-level `engine` is the first-requested engine, the field
--- medaka_test's envelope carries.
-export
-cliGradedTestReportJson : String ->
-  List Engine ->
-  Result TestReportError GradedReport ->
-  Json
-cliGradedTestReportJson path engines outcome =
-  let GradedReport { doctests, props, tests, typecheckSkipped } =
-    gradedRows outcome
-  let runEngines =
-    if isOk outcome then cliDoctestRunEngineNames doctests else engines
-  let known = knownRedCountProps props + knownRedCountTests tests
-  let merged = cliMergedDoctestRun doctests
-  jObject
-    ([
-        ("file", JString path),
-        ("engine", JString (cliPrimaryEngineName runEngines)),
-      ]
-      ++ cliTypeErrorField outcome
-      ++ cliTypecheckSkippedField typecheckSkipped
-      ++ [
-        ("doctests", cliDoctestsJson doctests),
-        ("properties", jArray (map cliGradedPropJson props)),
-        ("tests", jArray (map cliGradedTestJson tests)),
-        (
-          "summary",
-          jObject [
-            (
-              "passed",
-              JInt
-                (runPassed merged
-                  + cliCountPassedGradedProps props
-                  + cliCountPassedGradedTests tests),
-            ),
-            (
-              "failed",
-              JInt
-                (runFailed merged
-                  + runErrors merged
-                  + cliCountFailedGradedProps props
-                  + cliCountFailedGradedTests tests),
-            ),
-            ("knownRed", JInt known),
-            ("ok", JBool (cliGradedTestReportOk outcome)),
-          ],
-        ),
-      ])
-
--- Adds the run seed as a top-level `seed` member when the run failed, the
--- JSON twin of the failing run's seed line; a green run and a refusal (a type
--- error, where nothing ran) keep their envelope unchanged.
-export
-cliSeedOnFailure : Result TestReportError GradedReport -> Json -> <IO> Json
-cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
-  (Ok _, JObject pairs, Some n) if not (cliGradedTestReportOk outcome) =>
-    jObject (toList pairs ++ [("seed", JInt n)])
-  _ => report
 
 -- #2589 item 2: roster-completeness for `*_test.mdk` discovery. The recursive
 -- walk (`expandLintTarget`/`collectMdkFiles` in
@@ -4809,11 +3087,9 @@ childGcMarkersPrefix caller budget =
 walkAckEnv : String
 walkAckEnv = "MEDAKA_TEST_WALK_ACK"
 
-export
 walkAckLine : String -> String
 walkAckLine file = "medaka test: \{file}: ran to the end"
 
-export
 childAckPrefix : String -> List String
 childAckPrefix file = ["\{walkAckEnv}=\{file}"]
 

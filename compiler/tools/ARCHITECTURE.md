@@ -54,7 +54,13 @@ set of entries (#4141).
 | `snapshot_syntax.mdk` | Binds a source revision to admitted syntax and the shared source index, or budget metadata alone | `prepareSnapshotSyntax`, `snapshotSyntaxSource` |
 | `snapshot.mdk` | `medaka snapshot`: the in-process snapshot runner | snapshot verb |
 | `vm_test_probe.mdk` | Writes a prepared test object and its entry index, and executes one section in a fresh process | `writeVmProbe`, `executeVmProbe` |
-| `test_cmd.mdk` | `medaka test`: doctests, properties and `test` blocks, shared by CLI and probe | `runTest` |
+| `test_cmd.mdk` | `medaka test` of one file: its gate, trees and phases in order, printed or returned as data | `runTest`, `runTestGradedReport` |
+| `test_options.mdk` | What a caller asks a `medaka test` run to do: flags, help text, engine names | `testArgSpec`, `parseTestEngines`, `TestOptions`, `Report` |
+| `test_selection.mdk` | Which doctests, properties and tests of a target one run selects: `--filter`, the phases asked for, the pins' seeds and case counts | `loadTargetPins`, `propRequestsFor`, `runsTests` |
+| `test_seed.mdk` | The one seed of a run, and how a failed or aborted run reports it | `initTestSeed`, `armAbortReport` |
+| `test_gate.mdk` | How a target is judged before its tests run: the rule, its trust, the refusal text | `gateRuleFor`, `gateRefusal`, `TestReportError` |
+| `test_report.mdk` | The graded rows of a run and the human report printed from them | `GradedReport`, `Tally`, `printTotalLine` |
+| `test_json.mdk` | The `--json` envelope of one file | `cliGradedTestReportJson` |
 | `test_runner.mdk` | The `test "…"` declaration runner returning an `Expectation` value | test rows |
 | `doctest.mdk` | Doctest extraction and running | `ExResult` |
 | `native_doctest.mdk` | The native doctest engine: compile the module plus examples, run, report | native engine |
