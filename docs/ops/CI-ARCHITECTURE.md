@@ -439,6 +439,8 @@ carries a comment naming the clause(s) it claims.
   must be caused by the diff it gates (`nightly.yml`'s `must-fail-census` job
   states this explicitly for its own case), and none of these produce a verdict
   on the diff under test.
+  A gate may also split by mode: `diff_interface_onoff` runs its controls and a
+  sample at `merge` and the whole corpus at `nightly/ONOFF_TIER=full`.
 - **NEVER — the soundness floor.** A gate whose failure means a wrong answer
   shipped with no error (typecheck, the must-fail *gate* as opposed to its
   *census*, the self-compile fixpoint) stays tier 2 regardless of cost, breadth, or

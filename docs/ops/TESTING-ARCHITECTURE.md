@@ -396,7 +396,8 @@ that already exists.
   every gate-adding PR carries a `Gate-Budget-Override: uncosted:<name>` trailer until
   then. That is the intended moment of acknowledgment, and it stacks with
   [W-SHARD-DERIVED]'s existing `ci-gen-drift` red; the message says both.
-- `diff_compiler_stage_ir_scaling` runs a two-shape merge-tier proxy
+- **Superseded 2026-12-21:** both perf gates below are nightly only; `diff_compiler_ir_scaling`
+  is the merge tier's superlinearity gate. As first proposed: `diff_compiler_stage_ir_scaling` runs a two-shape merge-tier proxy
   (`STAGE_IR_ONLY="match modules"`) and the full eight-shape sweep at
   `nightly/STAGE_IR_FULL=1`; `perf_scaling`'s deterministic alloc/op arms stay merge, its
   wall-clock arm goes nightly. All arms are non-soundness-class under the §3.6 charter

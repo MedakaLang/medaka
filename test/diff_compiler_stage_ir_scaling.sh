@@ -340,12 +340,9 @@ GUARDWILD_N="${STAGE_IR_GUARDWILD_N:-25}"
 # S-5-scoperefs-attribution's report for the full derivation table.
 #
 # PLACEMENT (per [W-SHARD-DERIVED]): this shape is graded by the `full` tier only —
-# nightly, not per-PR. It rode the merge cadence until #2596, which found this gate to
-# be the indivisible floor of the merge queue's `gates` matrix at 668.6s and split it
-# into tiers (see STAGE_IR_TIER below). The ~1 min/shape callgrind cost that the merge
-# cadence had accepted is what the split moved. #2172's MODULE-level ceiling
+# nightly, not per-PR (see STAGE_IR_TIER below), at ~1 min of callgrind. #2172's MODULE-level ceiling
 # (KNOWN_CEIL_scoperefs in test/diff_compiler_ir_scaling.sh, a separate merge-tier
-# gate) is unaffected and still runs on every PR; what moved to nightly is the
+# gate) is unaffected and still runs on every PR; nightly holds the
 # per-stage attribution half graded here.
 SCOPEREFS_N="${STAGE_IR_SCOPEREFS_N:-35}"
 
@@ -884,18 +881,15 @@ fi
 # guard at the foot of this file live, and prints a PASS-class verdict. That is
 # what STAGE_IR_ONLY above deliberately does not do.
 #
-#   merge  the default, and what the `gates` matrix runs: `match` + `modules`.
+#   merge  the default, for a local run: `match` + `modules`. No CI job runs it.
 #   full   every unit; run nightly (.github/workflows/nightly.yml, job
 #          `stage-ir-scaling-full`, which sets STAGE_IR_TIER=full).
 #
-# Grading all eight units costs ~11 min of Callgrind, which made this gate the
-# indivisible floor of the merge queue's `gates` matrix (`medaka gate balance
-# --check`). `match` is the cheapest single-module shape and `modules` is the
-# only multi-module driver, so the merge pair still exercises BOTH profilers and
+# Grading all eight units costs ~11 min of Callgrind. `match` is the cheapest single-module shape and `modules` is the
+# only multi-module driver, so the default pair still exercises BOTH profilers and
 # both grading paths (grade_shape and grade_modules). The six shape-specific
 # ledgered ceilings — #2125's in the `guardwild` band, #2172's attribution in
-# `gen_scoperefs` — are asserted by the nightly `full` tier, not on the merge
-# path. Derive the unit set, do not trust this comment:
+# `gen_scoperefs` — are asserted by the `full` tier only. Derive the unit set, do not trust this comment:
 #
 #   grep -n '^grade_shape \|^grade_modules$' test/diff_compiler_stage_ir_scaling.sh
 STAGE_IR_ALL_UNITS="match xref vchain constrained wideiface guardwild scoperefs modules"
