@@ -9,11 +9,12 @@ import tools.doctest.{
 }
 import tools.test_cmd.{
   totalLineText, Tally(..), treesUnread, childJobsPrefix, childGcMarkersPrefix,
-  helperElabDiags, WrittenProgram(..), runTest, besideRuntime,
-  abortEnvelopeTemplate, parseTestEngines, testArgSpec, armResultsFor,
-  noSelectedResult, typecheckFirst, cliGradedTestReportJson, childDied,
-  attributeEvalAbort, abortLine, parseTestQuiet, testChildArgs, walkAckLine,
-  childAckPrefix, quietDoctestRows, quietTestRows, quietPropRows, Report(..)
+  helperElabDiags, WrittenProgram(..), PhaseScope(..), TestOptions(..), runTest,
+  besideRuntime, abortEnvelopeTemplate, parseTestEngines, testArgSpec,
+  armResultsFor, noSelectedResult, typecheckFirst, cliGradedTestReportJson,
+  childDied, attributeEvalAbort, abortLine, parseTestQuiet, testChildArgs,
+  walkAckLine, childAckPrefix, quietDoctestRows, quietTestRows, quietPropRows,
+  Report(..)
 }
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{
@@ -828,6 +829,15 @@ test "an ill-typed doctest example fails alone under the interpreter" = withScra
       ]
       _ => fail "could not spawn medaka test")
 
+-- A whole run of a file under the interpreter alone.
+evalRun : TestOptions
+evalRun = TestOptions {
+  engines = [EngInterp],
+  cases = 100,
+  filter = None,
+  phases = PropsAndTests,
+}
+
 -- The prelude is read from the directory of runtime.mdk, so a core.mdk from
 -- anywhere else is refused (the verb exits 1 on the False).  The pair beside it
 -- is what every `medaka test` run uses.
@@ -842,15 +852,10 @@ test "runTest refuses a core.mdk that is not the one beside runtime.mdk" = withS
         Err e => fail e
         Ok _ =>
           expectFalse
-            (runTest
-              [EngInterp]
-              EveryRow
-              (underRoot "stdlib/runtime.mdk")
-              "\{dir}/core.mdk"
-              target
-              [dir]
-              100
-              None)
+            (runTest evalRun EveryRow (underRoot
+              "stdlib/runtime.mdk") "\{dir}/core.mdk" target [
+              dir,
+            ])
       _ => fail "could not stage the scratch files")
 
 -- Spellings of the one directory are the same directory, and a symlink to it
@@ -2620,14 +2625,12 @@ test "a directory child is told --quiet only when the run is quiet" = expectAll
   [
     expectEqual
       0
-      (count
-        (== "--quiet")
-        (testChildArgs [EngInterp] EveryRow 100 None None "f.mdk")),
+      (count (== "--quiet") (testChildArgs evalRun EveryRow None "f.mdk")),
     expectEqual
       1
       (count
         (== "--quiet")
-        (testChildArgs [EngInterp] OmitPlainPasses 100 None None "f.mdk")),
+        (testChildArgs evalRun OmitPlainPasses None "f.mdk")),
   ]
 
 quietPins : TargetPins

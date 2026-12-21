@@ -125,7 +125,12 @@ import tools.lint.{
 }
 import driver.loader.{targetSearchRoots}
 import tools.target_parse.{TestTarget(..)}
-import tools.test_cmd.{runTestGradedReportParts, TestReportError(..)}
+import tools.test_cmd.{
+  runTestGradedReportParts,
+  PhaseScope(..),
+  TestOptions(..),
+  TestReportError(..),
+}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -1838,8 +1843,7 @@ typecheckSkippedField : Bool -> List (String, Json)
 typecheckSkippedField False = []
 typecheckSkippedField True = [("typecheckSkipped", JBool True)]
 
--- `runTestTool` always calls `runTestGradedReportParts` with `includeTestDecls =
--- False` (a panicking `test "…"` body must not crash the MCP server),
+-- `runTestTool` always asks for `PropsOnly` (a panicking `test "…"` body must not crash the MCP server),
 -- so the `test "…"` phase never runs here at all, and unlike
 -- `typecheckSkippedField` above there is no live/absent case to distinguish
 -- — the field is unconditional, always `true`, for exactly the one call site
@@ -1919,9 +1923,9 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
     Ok engines => match readFile path
       Err e => cannotReadFile "medaka_test" path e
       Ok tsrc => match parseResult tsrc
-        -- medaka_test covers doctests and properties only.  `includeTestDecls =
-        -- False` leaves the `test "…"` phase unevaluated, not merely unreported,
-        -- so a panicking `test "…"` decl in the target cannot end the server.
+        -- medaka_test covers doctests and properties only.  `PropsOnly` leaves
+        -- the `test "…"` phase unevaluated, not merely unreported, so a panicking
+        -- `test "…"` decl in the target cannot end the server.
 
         Err err =>
           let failure =
@@ -1932,7 +1936,12 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
         Ok decls =>
           let (typeError, runs, props, _testResults, typecheckSkipped) =
             runTestGradedReportParts
-              engines
+              TestOptions {
+                engines = engines,
+                cases = 100,
+                filter = None,
+                phases = PropsOnly,
+              }
               runtimeSrc
               coreSrc
               TestTarget {
@@ -1942,9 +1951,6 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
                 roots = targetSearchRoots stdlibDir path,
               }
               stdlibDir
-              100
-              None
-              False
           toolTextResult
             (render
               (testReportJson
