@@ -136,10 +136,10 @@ default:
       printf 'main = println 1928\n' > "$RUNNER_TEMP/artifact_probe.mdk"
       MEDAKA_STRICT=1 ./medaka run "$RUNNER_TEMP/artifact_probe.mdk"
       stamped="$(cat .medaka_emitter.srcstamp)"
-      fp_entry="$(sed -n 's/^FP_ENTRY="\(.*\)"$/\1/p' test/build_native_medaka.sh)"
-      fp_roots="$(sed -n 's/^FP_ROOTS="\(.*\)"$/\1/p' test/build_native_medaka.sh)"
+      fp_entry="$(sed -n 's/^FP_ENTRY="\(.*\)"$/\1/p' test/lib/emitter_fingerprint.sh)"
+      fp_roots="$(sed -n 's/^FP_ROOTS="\(.*\)"$/\1/p' test/lib/emitter_fingerprint.sh)"
       if [ -z "$fp_entry" ] || [ -z "$fp_roots" ]; then
-        echo "ERROR: could not read FP_ENTRY/FP_ROOTS from test/build_native_medaka.sh."; exit 1
+        echo "ERROR: could not read FP_ENTRY/FP_ROOTS from test/lib/emitter_fingerprint.sh."; exit 1
       fi
       if grep -q '^[[:space:]]*\[dependencies\]' compiler/medaka.toml 2>/dev/null; then
         closure="$(find compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
@@ -481,7 +481,7 @@ detect:
         case "$f" in
           test/must_fail_fixtures/*|test/MUST-FAIL-NOT-PINNABLE.txt) soundness_corpora=true ;;
           test/diff_compiler_must_fail.sh|test/check_fingerprint_parity.sh) soundness_corpora=true ;;
-          test/emitter_source_set.awk) soundness_corpora=true ;;
+          test/emitter_source_set.awk|test/lib/emitter_fingerprint.sh) soundness_corpora=true ;;
           test/typecheck_compiler_source.sh|test/registry_keying_ratchet.sh) soundness_corpora=true ;;
           test/arch_ratchet.sh|test/arch_goldens/*) soundness_corpora=true ;;
           test/selfcompile_fixpoint.sh|test/build_oracles.sh) soundness_corpora=true ;;

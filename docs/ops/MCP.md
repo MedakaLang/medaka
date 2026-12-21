@@ -182,6 +182,7 @@ that answers for ordinary projects, or the supervisor itself.
 | --- | --- |
 | `no compiler is built in …` | `make medaka` there and call again, without reconnecting |
 | the answer is from sources that have changed since | the same |
+| `a medaka_emitter built from other sources`, or one that `did not say`, right after `make medaka` | the emitter was put there by hand: `FORCE_EMITTER_REBUILD=1 make medaka` |
 | `is not the compiler that was installed` | the installation is damaged: run the installer again and reconnect |
 | `unavailable:` from a documentation tool | in a checkout, restore the file it names under `docs/`; for the installed release, run the installer again and reconnect |
 | a call ended because the compiler exited or did not answer in time | call again; the next call starts a new compiler, and no call is ever repeated for you |
@@ -257,14 +258,20 @@ Every result says who answered in `_meta["medaka-lang.dev/provenance"].answeredB
 
 | `answeredBy` | The answer is from |
 | --- | --- |
-| `matching` | the checkout's compiler, built from the `compiler/` and `stdlib/` sources now there |
-| `stale` | the checkout's compiler, but those sources have changed since; run `make medaka` |
+| `matching` | the checkout's compiler, built from the `compiler/` and `stdlib/` sources now there; for a native `medaka_test`, compiled by a `medaka_emitter` that was too |
+| `stale` | the checkout's compiler, but one of the two was built from other sources; run `make medaka` |
 | `installed` | the installed release, which knows nothing of the checkout's compiler changes |
 | `unproven` | a compiler, or an emitter behind it, that did not say what it was built from |
 
 Only `matching` checks a change to the compiler. When the answer could be taken for
 more than it is, its text says so too, in a line starting `[medaka]`. A change to
-`runtime/*.c` alone is not noticed.
+`runtime/*.c` alone makes a native `medaka_test` stale and is not noticed by the
+other tools.
+
+A native `medaka_test` rests on two programs, `medaka` and the `medaka_emitter` it
+compiles with. Each says which sources it was built from, and
+`worker.emitter.state` in the provenance has the emitter's part: `unused` when the
+call compiled nothing, as for a file with a type error.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

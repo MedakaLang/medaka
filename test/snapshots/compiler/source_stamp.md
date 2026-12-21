@@ -28,7 +28,7 @@ public export data BuildSources =
   | UnknownSources
   | MatchingSources
   | StaleSources String
-  deriving (Eq)
+  deriving (Eq, Debug)
 
 -- The rows a walk has gathered, one per source, and the newest modification
 -- time among them.
@@ -149,6 +149,7 @@ sourceFingerprintAt startedAt root hashContents =
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DData Public "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "BuildSources")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UnknownSources") () (ELit (LString "UnknownSources"))) (arm (PCon "MatchingSources") () (ELit (LString "MatchingSources"))) (arm (PCon "StaleSources" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StaleSources ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Private "Rows" () ((variant "Rows" (ConNamed (field "gathered" (TyApp (TyCon "List") (TyCon "String"))) (field "newest" (TyCon "Float"))))) ())
 (DTypeSig false "maxDepth" (TyCon "Int"))
 (DFunDef false "maxDepth" () (ELit (LInt 16)))
@@ -179,6 +180,7 @@ sourceFingerprintAt startedAt root hashContents =
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DData Public "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "BuildSources")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "UnknownSources") () (ELit (LString "UnknownSources"))) (arm (PCon "MatchingSources") () (ELit (LString "MatchingSources"))) (arm (PCon "StaleSources" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "StaleSources ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Private "Rows" () ((variant "Rows" (ConNamed (field "gathered" (TyApp (TyCon "List") (TyCon "String"))) (field "newest" (TyCon "Float"))))) ())
 (DTypeSig false "maxDepth" (TyCon "Int"))
 (DFunDef false "maxDepth" () (ELit (LInt 16)))

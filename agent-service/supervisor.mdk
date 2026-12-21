@@ -30,7 +30,7 @@ import worker.{
 }
 import workspace.{
   Kind(..), Match(..), Toolchain(..), defaultToolchain, fileStamp, judge,
-  kindOf, matchName, rootOf, sourcesState
+  judgeNative, kindOf, matchName, rootOf, sourcesState
 }
 
 {- | An installed release: its directory, and what the manifest says of its
@@ -295,7 +295,11 @@ callIn sup slot r name token = defer
       match answer
         Ok result => defer
           verdict <- liftIO (_ => verdictOn slot w result)
-          let native = verdict == Matching && buildsNatively name r.arguments
+          let whole =
+            if buildsNatively name r.arguments then
+              judgeNative verdict (identityOf result)
+            else
+              verdict
           now <- liftIO (_ => snapshot r.files)
           if outlivedItsSources w || othersNeed sup then
             discard sup slot w
@@ -303,16 +307,8 @@ callIn sup slot r name token = defer
             deferPure ()
           let remarks =
             remarksOn slot r verdict trouble (changedIn before now)
-              ++ (if native then [emitterRemark] else [])
-          deferPure
-            (Answered
-              (attributed
-                slot
-                (if native then Unproven else verdict)
-                remarks
-                before
-                now
-                result))
+              ++ (if whole == verdict then [] else [emitterRemark slot whole])
+          deferPure (Answered (attributed slot whole remarks before now result))
         Err (CallRefused code message) => deferPure (Rejected code message)
         Err why => defer
           discard sup slot w
@@ -342,15 +338,19 @@ leave sup w = defer
   stop w
   liftIO (_ => sup.processes := !sup.processes - 1)
 
--- Whether a tool compiles with the checkout's `medaka_emitter`. That program
--- does not say what it was built from, so its work is not proved to match.
+-- Whether a tool compiles with the checkout's `medaka_emitter`, a second
+-- program that can be older or newer than the compiler that runs it.
 buildsNatively : String -> List (String, Json) -> Bool
 buildsNatively name arguments =
   name == "medaka_test" && lookup "engine" arguments /= Some (JString "eval")
 
-emitterRemark : String
-emitterRemark =
-  "[medaka] The compiler matches this checkout. The tests ran through `medaka_emitter`, which does not say what it was built from."
+-- What to say when the compiler matches and the emitter lowers the verdict to
+-- [whole].
+emitterRemark : Slot -> Match -> String
+emitterRemark slot Stale =
+  "[medaka] The compiler matches this checkout, but the tests were compiled by a `medaka_emitter` built from other sources. Run `make medaka` in \{slot.root} and call again (no reconnect is needed)."
+emitterRemark _ _ =
+  "[medaka] The compiler matches this checkout. The tests were compiled by a `medaka_emitter` that did not say what it was built from."
 
 failed : String -> Json
 failed text = jObject [("content", jArray [note text]), ("isError", JBool True)]

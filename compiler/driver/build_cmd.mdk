@@ -66,6 +66,7 @@ import types.target_profile.{
 }
 import backend.wasm_loader.{edgeLoader, edgeBytesLoader}
 import backend.runtime_layout.{abiVersion}
+import driver.emitter_stamp.{hearingEmitter}
 import driver.front_gate.{
   GateAsk,
   gateAssignments,
@@ -2529,10 +2530,15 @@ runEmitterFor frontGate options diagPath prog args =
   let gateSet = match frontGate
     Some ask => gateAssignments ask diagPath ackPath
     None => noGateAssignments
-  let res =
+  let res = hearingEmitter (dirOf diagPath) (stampSet =>
     runCommand
       "env"
-      (siblingSet ++ standInSet ++ profileSet ++ gateSet ++ [prog] ++ args)
+      (siblingSet
+        ++ standInSet
+        ++ profileSet
+        ++ gateSet
+        ++ [stampSet, prog]
+        ++ args))
   match (frontGate, res)
     (Some _, Ok (0, _, _)) =>
       if fileExists ackPath then

@@ -1,4 +1,4 @@
-import support.path.{hostText, hostTextAt}
+import support.path.{dirOf, hostText, hostTextAt}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -54,6 +54,7 @@ import json.{
   asArray,
 }
 import string.{stripCR, byteLength}
+import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.mcp_reply.{
@@ -329,10 +330,12 @@ noticedResult style judgesItself sources prelude reply =
   fold (acc (key, value) => jsonObjectAppend key value acc) result quiet
 
 -- The result with this worker's identity in its `_meta`, when [params] asks.
+-- What the emitters the call ran said is compared with the sources only then.
 attachIdentity : Json -> String -> String -> BuildSources -> Json -> <IO> Json
 attachIdentity params version stdlibDir sources result =
   if identityRequested params then
-    let identity = workerIdentity version stdlibDir sources
+    let emitter = emitterSources (dirOf stdlibDir) (emittersHeard ())
+    let identity = workerIdentity version stdlibDir sources emitter
     jsonObjectAppend "_meta" (jObject [(identityKey, identity)]) result
   else
     result
@@ -2014,6 +2017,7 @@ handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson para
       let args = fieldOr "arguments" params
       logMcpCall "tools/call" name (render args)
       selectToolProfile stdlibDir args
+      if identityRequested params then listenForEmitters ()
       match callTool session.syntaxState runtimeSrc coreSrc stdlibDir name args
         None =>
           let response =

@@ -41,6 +41,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # test/diff_compiler_partition_stability.sh can source the exact code this
 # script runs, without running a build (#2780).
 . "$ROOT/test/lib/pcg_partition.sh"
+# FP_ENTRY, FP_ROOTS, HASH_KIND, hash_stream, fp_full_file_list, src_fingerprint_full.
+. "$ROOT/test/lib/emitter_fingerprint.sh"
 CC="${CC:-clang}"
 STACK_SIZE="${STACK_SIZE:-0x20000000}"
 
@@ -71,12 +73,6 @@ DRIVER="$ROOT/compiler/entries/llvm_emit_modules_main.mdk"
 CLI="$ROOT/compiler/driver/medaka_cli.mdk"
 SELFHOST="$ROOT/compiler"
 STDLIB="$ROOT/stdlib"
-# The same entry + search roots emit_graph hands the emitter for stage A, spelled
-# repo-relative for test/emitter_source_set.awk (see FP_FULL below). The two must
-# name the same graph: the fingerprint's whole claim is that it covers everything
-# stage A actually compiles.
-FP_ENTRY="compiler/entries/llvm_emit_modules_main.mdk"
-FP_ROOTS="compiler:stdlib"
 FORCE_EMITTER_REBUILD="${FORCE_EMITTER_REBUILD:-0}"
 # OPT-IN, DEFAULT OFF (issue #1928 follow-up). When 1, stage B skips the clang link
 # of ./medaka if a `.medaka.srcstamp` beside it says it was already built from
@@ -368,25 +364,6 @@ CLI_TOOLCHAIN_STAMP="$ROOT/.medaka/cli-toolchain.srcstamp"
 CLI_STAMP_APPLIES=0
 [ "$OUT" = "$ROOT/medaka" ] && CLI_STAMP_APPLIES=1
 
-# sha256 where available (Linux coreutils / macOS `shasum`); `cksum` is the POSIX
-# floor. The digest is both the staleness fingerprint and the build-cache key and
-# entry checksum, so a 32-bit CRC collision on the cache path would serve a wrong
-# binary. The cksum floor is therefore cache-ineligible (CACHE_DIR is emptied below);
-# the staleness fingerprints still use it, where a weak hash only risks a missed
-# rebuild, which FORCE_EMITTER_REBUILD=1 always overrides.
-# HASH_KIND is decided once here; hash_stream and the cache gate both read it.
-if command -v sha256sum >/dev/null 2>&1; then HASH_KIND=sha256sum
-elif command -v shasum >/dev/null 2>&1; then HASH_KIND=shasum
-else HASH_KIND=cksum
-fi
-hash_stream() {
-  case "$HASH_KIND" in
-    sha256sum) sha256sum ;;
-    shasum) shasum -a 256 ;;
-    *) cksum ;;
-  esac
-}
-
 # Source stamps also serve consumers that need only the source digest. Keep the
 # compiler/linker identity separately so changing LLVM cannot reuse an old binary.
 toolchain_fingerprint() {
@@ -446,7 +423,8 @@ promote_binary() {
 #                  that closure cannot reach the emitter binary at all, and used
 #                  to force a full ~4-minute rebuild for nothing (issue #2680).
 #
-#                  The closure itself comes from test/emitter_source_set.awk, a
+#                  Computed by test/lib/emitter_fingerprint.sh. The closure itself
+#                  comes from test/emitter_source_set.awk, a
 #                  STATIC walker — this runs on the cold path with no ./medaka in
 #                  existence, so it cannot ask the real loader. That makes it a
 #                  reimplementation of driver.loader's resolution and therefore
@@ -492,35 +470,6 @@ src_fingerprint_compiler() {
     done ) | hash_stream | cut -d' ' -f1
 }
 
-# The FP_FULL file set, one repo-relative path per line, LC_ALL=C sorted.
-# Run with $ROOT as cwd.
-#
-# The walker is skipped outright (not just on failure) when compiler/medaka.toml
-# grows a `[dependencies]` section: it models `findInRoots` only, so a declared
-# cross-project dep would resolve to a root it never searches and it would
-# UNDER-report the closure — the one direction that is unsafe.
-fp_full_file_list() {
-  _closure=""
-  if ! grep -q '^[[:space:]]*\[dependencies\]' compiler/medaka.toml 2>/dev/null; then
-    _closure="$(awk -v entry="$FP_ENTRY" -v roots="$FP_ROOTS" -f test/emitter_source_set.awk /dev/null)" || _closure=""
-  fi
-  if [ -z "$_closure" ]; then
-    echo "note: emitter import-closure walk unavailable — hashing all of compiler/ for FP_FULL." >&2
-    _closure="$(find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
-  fi
-  { printf '%s\n' "$_closure"
-    find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print
-    find -H runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o \( -name '*.c' -o -name '*.h' -o \( -path 'runtime/bdwgc/*' -type f \) \) -print
-  } | LC_ALL=C sort -u
-}
-
-src_fingerprint_full() {
-  ( cd "$ROOT" && fp_full_file_list | while IFS= read -r f; do
-      printf '%s\n' "$f"
-      cat "$f"
-    done ) | hash_stream | cut -d' ' -f1
-}
-
 # Runtime C sources and headers are separate from FP_COMPILER, because
 # `liveSourceFingerprint` (a Medaka mirror) cannot read C. Its one consumer is $CLI_KEY
 # below: stage B LINKS $RT into ./medaka, so two trees differing only in an uncommitted
@@ -541,9 +490,31 @@ src_fingerprint_runtime() {
 # expensive step on a fresh worktree. Neither computation needs a binary: they hash
 # source files, and the FP_FULL closure walker is the static awk one for exactly this
 # reason.
+#
+# BUILD_BEGAN is older than every fingerprint, so a source written since then may not
+# be the one a fingerprint read (see sources_moved).
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+BUILD_BEGAN="$WORK/began"
+: > "$BUILD_BEGAN"
 FP_FULL="$(src_fingerprint_full)"
 FP_COMPILER="$(src_fingerprint_compiler)"
 FP_RUNTIME="$(src_fingerprint_runtime)"
+
+# What the emitter and the CLI of this build may claim to be built from. Each is
+# replaced when the claim would be false, and is what the binary carries and its
+# .srcstamp records.
+EMITTER_FP="$FP_FULL"
+CLI_FP="$FP_COMPILER"
+
+# Whether a compiler or stdlib source was written, added or removed after the
+# fingerprints were taken. The emitter read some of them later than that, so the
+# binary may hold source no fingerprint describes, even when the edit is since undone:
+# hence the change time, which putting the old file back does not restore.
+sources_moved() {
+  [ -n "$(cd "$ROOT" && find -H compiler stdlib -name '*.mdk' -not -name '*_test.mdk' -cnewer "$BUILD_BEGAN" -print)" ] \
+    || [ "$(src_fingerprint_compiler)" != "$FP_COMPILER" ]
+}
 
 # VERSION PROVENANCE (issue #74 W8): commit + build date baked alongside
 # FP_COMPILER below, at the SAME clang link, so `medaka --version` can report
@@ -901,9 +872,6 @@ if [ -n "$PCG_BIN" ]; then
   esac
 fi
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-
 # pcg_partition() now lives in test/lib/pcg_partition.sh (sourced near the top
 # of this script), so test/diff_compiler_partition_stability.sh can exercise
 # the exact awk this script runs without running a build (#2780). See that
@@ -1172,7 +1140,11 @@ reseed_emitter() {
   rm -f "$EMITTER_TOOLCHAIN_STAMP" || return 1
   echo "  existing emitter is incompatible with current source or runtime — re-bootstrapping from the gzipped seed ..."
   SEED_TOLERANT=1 sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
-  [ "$?" = 0 ] && [ -x "$EMITTER" ]
+  _reseed_rc=$?
+  # This binary carries no stamp, so no .srcstamp may vouch for it either: the next
+  # build then replaces it.
+  EMITTER_FP=""
+  [ "$_reseed_rc" = 0 ] && [ -x "$EMITTER" ]
 }
 
 # emit_graph OUT_LL ERR_FILE TARGET_MDK — run the emitter over a graph; on
@@ -1268,10 +1240,28 @@ else
   if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$ROOT/runtime/medaka_emitter_heap.c" -o "$HEAP_O" 2>"$WORK/heap.err"; then
     echo "FAIL (clang emitter_heap.c): $(cat "$WORK/heap.err")"; exit 1
   fi
+  # THE EMITTER'S STAMP: what `medaka mcp` asks a running emitter for, through
+  # compiler/driver/emitter_stamp.mdk. A plain object for the reason stage B's
+  # provenance object is one. It is FP_FULL, not FP_COMPILER: an edit outside the
+  # emitter's closure moves FP_COMPILER without rebuilding the emitter. FP_FULL also
+  # keys the build cache, so a cached emitter carries the stamp of its key.
+  if sources_moved; then
+    echo "stage A: a source changed during this build, so this emitter claims no source and is not cached; run the build again."
+    EMITTER_FP=""
+    EMITTER_KEY=""
+  else
+    EMITTER_FP="$FP_FULL"
+  fi
+  EMITTER_STAMP_C="$WORK/emitter_stamp.c"
+  EMITTER_STAMP_O="$WORK/emitter_stamp.o"
+  printf 'const char mdk_build_fingerprint_str[] = "%s";\n' "$EMITTER_FP" > "$EMITTER_STAMP_C"
+  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$EMITTER_STAMP_C" -o "$EMITTER_STAMP_O" 2>"$WORK/emitter_stamp.err"; then
+    echo "FAIL (clang emitter_stamp.c): $(cat "$WORK/emitter_stamp.err")"; exit 1
+  fi
   LINK_A_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage A: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $EMITTER ..."
-    if ! pcg_link "$EMIT_LL" "$EMIT_NEW" "${EMITTER_OPT:--O2}" "$WORK/emitA-cc.err" "$HEAP_O"; then
+    if ! pcg_link "$EMIT_LL" "$EMIT_NEW" "${EMITTER_OPT:--O2}" "$WORK/emitA-cc.err" "$HEAP_O" "$EMITTER_STAMP_O"; then
       rm -f "$EMIT_NEW"
       echo "FAIL ($PCG_MODE codegen, fresh emitter): $(cat "$WORK/emitA-cc.err")"; exit 1
     fi
@@ -1281,7 +1271,7 @@ else
     # "which codegen path did this build take" is only answerable from a log when
     # the answer happens to be "thinlto".
     echo "stage A: plain clang ${EMITTER_OPT:--O2} link (parallel codegen disabled or its LLVM tools not found) -> $EMITTER ..."
-    if ! "$CC" -pthread "${EMITTER_OPT:--O2}" "$HEAP_O" $GC_SECTION_CFLAGS $GC_CFLAGS "$EMIT_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$EMIT_NEW" 2>"$WORK/emitA-cc.err"; then
+    if ! "$CC" -pthread "${EMITTER_OPT:--O2}" "$HEAP_O" "$EMITTER_STAMP_O" $GC_SECTION_CFLAGS $GC_CFLAGS "$EMIT_LL" "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$EMIT_NEW" 2>"$WORK/emitA-cc.err"; then
       rm -f "$EMIT_NEW"
       echo "FAIL (clang fresh emitter): $(cat "$WORK/emitA-cc.err")"; exit 1
     fi
@@ -1405,8 +1395,15 @@ else
   # user programs stay at the weak 0. The fifth line brings in ./medaka's
   # collector settings (runtime/medaka_cli_gc.c), which nothing else links; it
   # reads gc.h, hence $GC_CFLAGS, the same libgc the link below takes.
+  # A binary emitted while its sources moved matches no tree, so it carries a digest
+  # no tree has: an empty stamp would switch its staleness warning off.
+  if sources_moved; then
+    echo "stage B: a source changed during this build, so ./medaka will report itself stale and is not cached; run the build again."
+    CLI_FP="$(printf 'moved %s\n' "$FP_COMPILER" | hash_stream | cut -d' ' -f1)"
+    CLI_KEY=""
+  fi
   printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n#include "%s"\n' \
-    "$FP_COMPILER" "$BUILD_COMMIT" "$BUILD_DATE" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
+    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
   if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
     rm -f "$OUT_NEW"
     echo "FAIL (clang provenance.c): $(cat "$WORK/prov.err")"; exit 1
@@ -1464,13 +1461,14 @@ fi
 
 # Record WHICH SOURCE this emitter was built from — FP_FULL (compiler + runtime), so
 # a later medaka_rt.c change re-triggers stage A (issue #182). Correct on every path
-# that got here: stage A rebuilt it, or its stamp already matched, or emit_graph's
-# reseed rebuilt it from the current-source re-emission. Written last, so a failed
+# that got here: stage A rebuilt it, or its stamp already matched. EMITTER_FP is empty
+# for a binary that carries no stamp (a source moved, or stage B reseeded), and an empty
+# record makes the next build replace it. Written last, so a failed
 # build never leaves a stamp claiming a provenance the binary does not have.
 # Staged + renamed the same way as $EMITTER/$OUT above: two concurrent builds must
 # not be able to interleave partial writes into $SRC_STAMP either.
 STAMP_NEW="$SRC_STAMP.new.$$"
-printf '%s\n' "$FP_FULL" > "$STAMP_NEW"
+printf '%s\n' "$EMITTER_FP" > "$STAMP_NEW"
 mv "$STAMP_NEW" "$SRC_STAMP"
 stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP"
 
@@ -1481,7 +1479,7 @@ stamp_toolchain "$EMITTER_TOOLCHAIN_STAMP"
 # CLI_STAMP above): a build that linked somewhere else must not vouch for $ROOT/medaka.
 if [ "$CLI_STAMP_APPLIES" = "1" ]; then
   CLI_STAMP_NEW="$CLI_STAMP.new.$$"
-  printf '%s\n' "$FP_COMPILER" > "$CLI_STAMP_NEW"
+  printf '%s\n' "$CLI_FP" > "$CLI_STAMP_NEW"
   mv "$CLI_STAMP_NEW" "$CLI_STAMP"
   mkdir -p "$(dirname "$CLI_RUNTIME_STAMP")"
   CLI_RUNTIME_STAMP_NEW="$CLI_RUNTIME_STAMP.new.$$"

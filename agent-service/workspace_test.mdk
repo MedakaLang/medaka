@@ -3,7 +3,8 @@ import json.{Json, parse}
 import test.{Expectation, expectAll, expectEqual, fail}
 import test_process.{withScratchDir}
 import workspace.{
-  Kind(..), Match(..), Toolchain(..), defaultToolchain, judge, kindOf, rootOf
+  Kind(..), Match(..), Toolchain(..), defaultToolchain, judge, judgeNative,
+  kindOf, rootOf
 }
 
 -- A scratch tree: a compiler checkout with a project nested in it, a worktree
@@ -85,3 +86,22 @@ test "a worker that started on edited sources never matches" =
   expectEqual
     (Stale, Stale)
     (said "stale" "matching", said "unknown" "matching")
+
+emitterSaying : String -> Option Json
+emitterSaying state = toOption (parse "{\"emitter\":{\"state\":\"\{state}\"}}")
+
+test "a natively compiled answer matches only when the emitter does too" = expectAll
+  [
+    expectEqual Matching (judgeNative Matching (emitterSaying "matching")),
+    expectEqual Matching (judgeNative Matching (emitterSaying "unused")),
+    expectEqual Stale (judgeNative Matching (emitterSaying "stale")),
+    expectEqual Unproven (judgeNative Matching (emitterSaying "unknown")),
+    expectEqual Unproven (judgeNative Matching (saying "matching")),
+    expectEqual Unproven (judgeNative Matching None),
+  ]
+
+test "a matching emitter does not make up for the compiler" = expectAll [
+  expectEqual Stale (judgeNative Stale (emitterSaying "matching")),
+  expectEqual Unproven (judgeNative Unproven (emitterSaying "matching")),
+  expectEqual Baseline (judgeNative Baseline (emitterSaying "stale")),
+]

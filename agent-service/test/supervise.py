@@ -42,6 +42,8 @@ for line in sys.stdin:
     message = json.loads(line)
     params = message['params']
     identity = {%(key)r: {'build': NAME, 'sources': {'state': %(state)r}}}
+    if %(emitter)r:
+        identity[%(key)r]['emitter'] = {'state': %(emitter)r}
     reply = {'jsonrpc': '2.0', 'id': message['id']}
     if message['method'] == 'initialize':
         with open(os.path.join(HERE, 'starts'), 'a') as log:
@@ -224,11 +226,11 @@ class Bench:
             shutil.copy2(self.checkout / part, root / part)
         return root
 
-    def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0):
+    def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0, emitter=None):
         """Puts a scripted compiler in place the way `make medaka` does."""
         new = root / 'medaka.new'
         new.write_text(FAKE % {'python': sys.executable, 'name': name, 'state': state,
-                               'protocol': protocol, 'key': IDENTITY,
+                               'protocol': protocol, 'key': IDENTITY, 'emitter': emitter,
                                'fail_first': fail_first, 'slow_start': slow_start})
         new.chmod(0o755)
         new.rename(root / 'medaka')
@@ -244,6 +246,10 @@ class Bench:
         for part in ('compiler', 'stdlib', 'runtime'):
             shutil.copytree(self.checkout / part, root / part, symlinks=True,
                             ignore=shutil.ignore_patterns('.medaka'))
+        # What a compiler reads to judge the emitter's stamp.
+        for part in ('test/lib/emitter_fingerprint.sh', 'test/emitter_source_set.awk'):
+            (root / part).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.checkout / part, root / part)
         (root / '.git').write_text('gitdir: elsewhere\n')
         shutil.copy2(self.checkout / 'medaka', root / 'medaka')
         shutil.copy2(self.checkout / 'medaka_emitter', root / 'medaka_emitter')
@@ -702,6 +708,75 @@ def foreign_environment(bench):
     client.finish()
 
 
+def native_verdicts(bench):
+    """A native test answer is `matching` only when the compiler and the emitter both are."""
+    root = bench.bare('verdicts')
+    client = Client(bench.install(), root)
+    for number, (compiler, emitter, want, says) in enumerate((
+            ('matching', 'matching', 'matching', None),
+            ('matching', 'stale', 'stale', 'built from other sources'),
+            ('stale', 'matching', 'stale', 'have changed since'),
+            ('stale', 'stale', 'stale', 'have changed since'),
+            ('matching', 'unused', 'matching', None),
+            ('matching', 'unknown', 'unproven', 'did not say'),
+            ('matching', 'matching?', 'unproven', 'did not say'),
+            ('matching', None, 'unproven', 'did not say'),
+            ('unknown', 'matching', 'unproven', 'did not say'))):
+        bench.build(root, f'build-{number}', state=compiler, emitter=emitter)
+        for engine in ({}, {'engine': 'native'}):
+            result = client.tool('medaka_test', workspace=str(root), source='x', **engine)
+            assert text(result).startswith(f'build-{number}:x'), result
+            assert said_by(result) == want, (compiler, emitter, result)
+            assert (says in text(result)) if says else ('[medaka]' not in text(result)), result
+            assert ('make medaka' in text(result)) == (want == 'stale'), result
+        # The emitter has no part in these.
+        alone = {'matching': 'matching', 'stale': 'stale', 'unknown': 'unproven'}[compiler]
+        assert said_by(client.tool('medaka_test', workspace=str(root), source='x', engine='eval')) == alone
+        assert said_by(client.check(root, 'x')) == alone
+    client.finish()
+
+
+def real_emitter(bench):
+    """The real emitter says what it was built from, and the real compiler judges it."""
+    root = bench.real('real-emitter')
+    probe, wrong = root / 'probe.mdk', root / 'wrong.mdk'
+    probe.write_text('-- > f + 1\n-- 2\nf : Int\nf = 1\n')
+    wrong.write_text('f : Int\nf = "x"\n')
+    client = Client(bench.install(), root)
+
+    def judged(path=probe):
+        result = client.tool('medaka_test', file=str(path))
+        worker = result['_meta'][PROVENANCE]['worker']
+        assert result['isError'] == (path == wrong), result
+        return said_by(result), worker['sources']['state'], worker['emitter']['state']
+
+    assert judged() == ('matching', 'matching', 'matching')
+    # No emitter runs for a file that does not type-check.
+    assert judged(wrong) == ('matching', 'matching', 'unused')
+    # A source of the emitter alone: the compiler does not notice, the emitter's stamp does.
+    heap = root / 'runtime/medaka_emitter_heap.c'
+    original = heap.read_text()
+    heap.write_text(original + '\n/* an edit */\n')
+    assert judged() == ('stale', 'matching', 'stale')
+    assert said_by(client.check(root, 'main = 1')) == 'matching'
+    heap.write_text(original)
+    assert judged() == ('matching', 'matching', 'matching')
+    # A source of the compiler alone.
+    tool = root / 'compiler/tools/mcp.mdk'
+    original = tool.read_text()
+    tool.write_text(original + '\n-- an edit\n')
+    assert judged() == ('stale', 'stale', 'matching')
+    tool.write_text(original)
+    assert said_by(client.check(root, 'main = 1')) == 'matching'
+    # An emitter that works and keeps quiet about itself.
+    emitter = root / 'medaka_emitter'
+    emitter.rename(root / 'quiet')
+    emitter.write_text(f'#!/bin/sh\nunset MEDAKA_EMITTER_STAMP\nexec "{root}/quiet" "$@"\n')
+    emitter.chmod(0o755)
+    assert judged() == ('unproven', 'matching', 'unknown')
+    client.finish()
+
+
 def deaf_client(bench):
     """A client that stops reading and leaves does not keep the supervisor alive."""
     root = bench.fake('deaf')
@@ -780,7 +855,7 @@ def closing_down(bench):
 
 SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
-             deaf_client, damaged_install, signalled, closing_down]
+             native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down]
 
 
 def main(argv):
