@@ -38,6 +38,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-promissory-reader`](#rule-promissory-reader) | internal | style | gated | not-fixable | file |
 | [`rule-orelse-staircase`](#rule-orelse-staircase) | universal | complexity | gated | not-fixable | file |
 | [`rule-clone-type`](#rule-clone-type) | universal | style | baselined | not-fixable | file |
+| [`rule-param-clump`](#rule-param-clump) | universal | complexity | baselined | not-fixable | file |
 | [`rule-clause-map`](#rule-clause-map) | universal | style | baselined | not-fixable | file |
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
@@ -524,6 +525,30 @@ Before:
   data Maybe2 a = Nope | Yep a
 After:
   use `Option a`
+```
+
+## rule-param-clump
+
+four or more parameters travel together through four or more functions of the file. Name the concept they form and pass it as a record
+
+Parameters that appear side by side in signature after signature form a concept the program has not named. Every function that needs one of them has to spell out all of them, and adding one more touches every signature. Give the concept a record and pass that. Name the one thing the parameters are: when they form several, write several small records, not one catch-all context record.
+
+A parameter is matched by its name and its declared type together, so order does not matter and a leading underscore is ignored. A parameter does not count when a function's clauses give it different names, or when fewer than two thirds of the calls between the functions that share it pass it on unchanged: that is the state of a loop, such as a position or an accumulator.
+
+One finding is reported per group, on the signature of its first function. The group is the four parameters shared by the most functions, with every other parameter all of those functions share. A function or a parameter already reported is not counted again.
+
+```
+Before:
+  serve : Dir -> Store -> Limiter -> Census -> Request -> Response
+  reply : Dir -> Store -> Limiter -> Census -> Response -> Unit
+  retry : Dir -> Store -> Limiter -> Census -> Int -> Unit
+  close : Dir -> Store -> Limiter -> Census -> Unit
+After:
+  data Service = Service { dir : Dir, store : Store, limiter : Limiter, census : Census }
+  serve : Service -> Request -> Response
+  reply : Service -> Response -> Unit
+  retry : Service -> Int -> Unit
+  close : Service -> Unit
 ```
 
 ## rule-clause-map
