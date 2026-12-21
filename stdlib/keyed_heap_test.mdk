@@ -1,0 +1,332 @@
+-- Tests for `stdlib/keyed_heap.mdk`.
+--
+-- The fixed cases state each answer as worked out by hand. The properties
+-- run generated sequences of inserts and deletes against a reference
+-- reading: an association list of (key, priority, value) triples, one per
+-- key, whose entries in queue order are the triples sorted by priority and
+-- then key. The last rows run 20,000 entries, which keeps the evaluator's
+-- call depth in bounds only when no walk recurses once per entry.
+
+import keyed_heap.{
+  KeyedHeap, alter, atMostView, delete, deleteMin, empty, entries, fromList,
+  get, getMin, has, insert, insertIfLower, minView, singleton, size
+}
+import list.{lookup, sort, unfold}
+import map.{Map}
+import test.{
+  expectAll, expectEqual, expectFalse, expectNone, expectNotEqual, expectTrue
+}
+
+-- # The reference reading
+
+-- The entries popped one at a time, in the order popped.
+drain : KeyedHeap Int Int Int -> List (Int, Int, Int)
+drain q = unfold popEntry q
+
+popEntry : KeyedHeap Int Int Int ->
+  Option ((Int, Int, Int), KeyedHeap Int Int Int)
+popEntry q = map splitView (minView q)
+
+splitView : (k, p, v, KeyedHeap k p v) -> ((k, p, v), KeyedHeap k p v)
+splitView (k, p, v, rest) = ((k, p, v), rest)
+
+-- One step of a generated sequence: a pair whose second number is a
+-- multiple of 5 deletes the key, any other inserts it. Keys run 0 to 5 and
+-- priorities 0 to 3, so replacements and ties are common.
+data Step = Put Int Int Int | Drop Int
+
+stepOf : (Int, Int) -> Step
+stepOf (a, b) =
+  let k = (a % 6 + 6) % 6
+  if b % 5 == 0 then Drop k else Put k ((b % 4 + 4) % 4) (a + b)
+
+applyStep : KeyedHeap Int Int Int -> Step -> KeyedHeap Int Int Int
+applyStep q (Put k p v) = insert k p v q
+applyStep q (Drop k) = delete k q
+
+-- The model: an association list with at most one triple per key.
+modelStep : List (Int, Int, Int) -> Step -> List (Int, Int, Int)
+modelStep m (Put k p v) = (k, p, v) :: without k m
+modelStep m (Drop k) = without k m
+
+without : Int -> List (Int, Int, Int) -> List (Int, Int, Int)
+without k m = filter (t => keyOf t /= k) m
+
+keyOf : (Int, Int, Int) -> Int
+keyOf (k, _, _) = k
+
+-- The model's triples in queue order: by priority, then by key.
+modelEntries : List (Int, Int, Int) -> List (Int, Int, Int)
+modelEntries m = map fromPKV (sort (map toPKV m))
+
+toPKV : (Int, Int, Int) -> (Int, Int, Int)
+toPKV (k, p, v) = (p, k, v)
+
+fromPKV : (Int, Int, Int) -> (Int, Int, Int)
+fromPKV (p, k, v) = (k, p, v)
+
+modelGet : Int -> List (Int, Int, Int) -> Option (Int, Int)
+modelGet k m =
+  lookup
+    k
+    (map
+      (t => match t
+        (k2, p, v) => (k2, (p, v)))
+      m)
+
+queueOf : List (Int, Int) -> KeyedHeap Int Int Int
+queueOf ps = fold applyStep (empty : KeyedHeap Int Int Int) (map stepOf ps)
+
+modelOf : List (Int, Int) -> List (Int, Int, Int)
+modelOf ps = fold modelStep [] (map stepOf ps)
+
+-- # Fixed cases
+
+test "the empty queue has no entries" =
+  let q : KeyedHeap Int Int Int = empty
+  expectAll [
+    expectEqual 0 (size q),
+    expectEqual [] (entries q),
+    expectNone (getMin q),
+    expectNone (minView q),
+    expectEqual q (deleteMin q),
+    expectEqual ([], q) (atMostView 5 q),
+    expectNone (get 1 q),
+    expectFalse (has 1 q),
+    expectEqual q (delete 1 q),
+  ]
+
+test "a queue of one entry" =
+  let q = singleton "a" 3 'x'
+  expectAll [
+    expectEqual 1 (size q),
+    expectEqual [("a", 3, 'x')] (entries q),
+    expectEqual (Some ("a", 3, 'x')) (getMin q),
+    expectEqual (Some (3, 'x')) (get "a" q),
+    expectTrue (has "a" q),
+    expectEqual (empty : KeyedHeap String Int Char) (deleteMin q),
+  ]
+
+test "fromList keeps the last entry for a key" =
+  let q = fromList [(1, 5, "a"), (2, 3, "b"), (1, 1, "c"), (2, 9, "d")]
+  expectAll [
+    expectEqual 2 (size q),
+    expectEqual [(1, 1, "c"), (2, 9, "d")] (entries q),
+  ]
+
+test "insert replaces a key's priority and value" =
+  let q = insert "b" 0 "new" (fromList [("a", 1, "x"), ("b", 2, "y")])
+  expectAll [
+    expectEqual [("b", 0, "new"), ("a", 1, "x")] (entries q),
+    expectEqual 2 (size q),
+    expectEqual (Some (0, "new")) (get "b" q),
+  ]
+
+test "insertIfLower replaces only a strictly higher priority" =
+  let q = fromList [("a", 4, "old")]
+  expectAll [
+    expectEqual [("a", 2, "new")] (entries (insertIfLower "a" 2 "new" q)),
+    expectEqual [("a", 4, "old")] (entries (insertIfLower "a" 4 "new" q)),
+    expectEqual [("a", 4, "old")] (entries (insertIfLower "a" 6 "new" q)),
+    expectEqual
+      [("a", 4, "old"), ("b", 9, "new")]
+      (entries (insertIfLower "b" 9 "new" q)),
+  ]
+
+test "equal priorities come out smallest key first" =
+  let q = fromList [("c", 1, ()), ("a", 1, ()), ("d", 0, ()), ("b", 1, ())]
+  expectAll [
+    expectEqual
+      [("d", 0, ()), ("a", 1, ()), ("b", 1, ()), ("c", 1, ())]
+      (entries q),
+    expectEqual (Some ("d", 0, ())) (getMin q),
+    expectEqual (Some ("a", 1, ())) (getMin (deleteMin q)),
+  ]
+
+test "delete removes a key and leaves an absent key alone" =
+  let q = fromList [(1, 10, 'a'), (2, 20, 'b')]
+  expectAll [
+    expectEqual [(2, 20, 'b')] (entries (delete 1 q)),
+    expectFalse (has 1 (delete 1 q)),
+    expectEqual q (delete 3 q),
+    expectEqual 2 (size (delete 3 q)),
+  ]
+
+test "alter inserts, changes and removes one key" =
+  let q = fromList [("a", 1, 10), ("b", 2, 20)]
+  expectAll [
+    expectEqual
+      [("c", 0, 30), ("a", 1, 10), ("b", 2, 20)]
+      (entries (alter (_ => Some (0, 30)) "c" q)),
+    expectEqual
+      [("b", 2, 20), ("a", 5, 11)]
+      (entries (alter (map (pv => (fst pv + 4, snd pv + 1))) "a" q)),
+    expectEqual [("a", 1, 10)] (entries (alter (_ => None) "b" q)),
+    expectEqual q (alter (_ => None) "z" q),
+    expectEqual q (alter (pv => pv) "z" q),
+    expectEqual
+      (Some (2, 21))
+      (get "b" (alter (map (pv => (fst pv, snd pv + 1))) "b" q)),
+    expectEqual
+      (Some (7, 0))
+      (get "z" (alter (old => if old == None then Some (7, 0) else old) "z" q)),
+  ]
+
+test "atMostView takes the entries at or below a priority" =
+  let q = fromList [("a", 2, ()), ("b", 1, ()), ("c", 3, ()), ("d", 2, ())]
+  let below = atMostView 0 q
+  let at = atMostView 2 q
+  let above = atMostView 3 q
+  expectAll [
+    expectEqual [] (fst below),
+    expectEqual q (snd below),
+    expectEqual [("b", 1, ()), ("a", 2, ()), ("d", 2, ())] (fst at),
+    expectEqual [("c", 3, ())] (entries (snd at)),
+    expectEqual 1 (size (snd at)),
+    expectFalse (has "a" (snd at)),
+    expectEqual (entries q) (fst above),
+    expectEqual 0 (size (snd above)),
+    expectEqual [("b", 1, ())] (fst (atMostView 1 q)),
+  ]
+
+test "minView drains in ascending priority, then key" =
+  let q = fromList [(3, 2, 30), (1, 2, 10), (2, 0, 20), (4, 1, 40)]
+  expectAll [
+    expectEqual [(2, 0, 20), (4, 1, 40), (1, 2, 10), (3, 2, 30)] (drain q),
+    expectEqual
+      (Some 3)
+      (map
+        (t => match t
+          (_, _, _, rest) => size rest)
+        (minView q)),
+  ]
+
+test "changing a queue leaves the original alone" =
+  let q = fromList [(1, 1, 'a'), (2, 2, 'b')]
+  let changed = deleteMin (insert 1 9 'z' (delete 2 q))
+  expectAll [
+    expectEqual [(1, 1, 'a'), (2, 2, 'b')] (entries q),
+    expectEqual [] (entries changed),
+  ]
+
+test "Foldable and Mappable visit the values in ascending priority" =
+  let q = fromList [("x", 3, 1), ("y", 1, 2), ("z", 2, 3)]
+  expectAll [
+    expectEqual [2, 3, 1] (toList q),
+    expectEqual 231 (fold (acc v => acc * 10 + v) 0 q),
+    expectEqual 132 (foldRight (v acc => acc * 10 + v) 0 q),
+    expectEqual 3 (length q),
+    expectFalse (isEmpty q),
+    expectTrue (isEmpty (empty : KeyedHeap Int Int Int)),
+    expectEqual
+      [("y", 1, 20), ("z", 2, 30), ("x", 3, 10)]
+      (entries (map (* 10) q)),
+    expectEqual
+      23
+      (foldUntil
+        (acc v => if v == 1 then Break acc else Continue (acc * 10 + v))
+        0
+        q),
+  ]
+
+test "equality compares entries, not how a queue was built" =
+  let a = fromList [(1, 1, 'a'), (2, 2, 'b')]
+  expectAll [
+    expectEqual a (insert 1 1 'a' (singleton 2 2 'b')),
+    expectEqual a (delete 3 (insert 3 0 'c' a)),
+    expectNotEqual a (insert 1 5 'a' a),
+    expectNotEqual a (insert 1 1 'z' a),
+    expectNotEqual a (delete 2 a),
+  ]
+
+test "debug and display render fromList in ascending priority" =
+  let q : KeyedHeap String Int String = fromList [("b", 2, "y"), ("a", 1, "x")]
+  expectAll [
+    expectEqual "fromList [(\"a\", 1, \"x\"), (\"b\", 2, \"y\")]" (debug q),
+    expectEqual "fromList [(a, 1, x), (b, 2, y)]" (display q),
+    expectEqual "fromList []" (debug (empty : KeyedHeap Int Int Int)),
+  ]
+
+-- # Shortest paths
+
+-- The six-node graph: each node's edges as (target, weight).
+roads : String -> List (String, Int)
+roads "a" = [("b", 7), ("c", 9), ("f", 14)]
+roads "b" = [("c", 10), ("d", 15)]
+roads "c" = [("d", 11), ("f", 2)]
+roads "d" = [("e", 6)]
+roads "f" = [("e", 9)]
+roads _ = []
+
+-- Dijkstra: settle the nearest node, then lower each unsettled neighbour.
+dijkstra : Map String Int -> KeyedHeap String Int Unit -> Map String Int
+dijkstra done q = match minView q
+  None => done
+  Some (n, d, _, rest) =>
+    let settled = Map.insert n d done
+    dijkstra settled (fold (relax settled d) rest (roads n))
+
+relax : Map String Int ->
+  Int ->
+  KeyedHeap String Int Unit ->
+  (String, Int) ->
+  KeyedHeap String Int Unit
+relax settled d q (m, w) =
+  if Map.has m settled then q else insertIfLower m (d + w) () q
+
+test "Dijkstra on a six-node graph" =
+  expectEqual
+    [("a", 0), ("b", 7), ("c", 9), ("d", 20), ("e", 20), ("f", 11)]
+    (Map.entries (dijkstra Map.empty (singleton "a" 0 ())))
+
+-- # Against the reference
+
+prop "inserts and deletes give the model's entries" (ps : List (Int, Int)) =
+  entries (queueOf ps) == modelEntries (modelOf ps)
+
+prop "size is the number of distinct keys" (ps : List (Int, Int)) =
+  size (queueOf ps) == length (modelOf ps)
+
+prop "get agrees with the model" (ps : List (Int, Int)) (k : Int) =
+  let key = (k % 6 + 6) % 6
+  get key (queueOf ps) == modelGet key (modelOf ps)
+
+prop "draining gives the sorted entries" (ps : List (Int, Int)) =
+  drain (queueOf ps) == modelEntries (modelOf ps)
+
+prop "fromList agrees with inserting in order" (ts : List (Int, Int, Int)) =
+  fromList ts
+    == fold
+      (q t => match t
+        (k, p, v) => insert k p v q)
+      (empty : KeyedHeap Int Int Int)
+      ts
+
+prop "atMostView splits the entries at a priority" (ps : List (Int, Int)) (p : Int) =
+  let cut = (p % 5 + 5) % 5
+  let model = modelEntries (modelOf ps)
+  let (due, rest) = atMostView cut (queueOf ps)
+  due == filter (t => priorityOf t <= cut) model
+    && entries rest == filter (t => priorityOf t > cut) model
+    && size rest == length (entries rest)
+
+priorityOf : (Int, Int, Int) -> Int
+priorityOf (_, p, _) = p
+
+-- # Size
+
+-- Drains `q`, counting entries and checking each comes after the one before.
+drainCount : Int -> (Int, Int) -> Bool -> KeyedHeap Int Int Int -> (Int, Bool)
+drainCount n last ok q = match minView q
+  None => (n, ok)
+  Some (k, p, _, rest) => drainCount (n + 1) (p, k) (ok && last < (p, k)) rest
+
+-- 20,000 entries, priorities repeating every 1,000.
+bigQueue : KeyedHeap Int Int Int
+bigQueue = fromList (map (i => (i, i * 7919 % 1000, i)) [1..=20000])
+
+test "20,000 entries build and drain in order" = expectAll [
+  expectEqual 20000 (size bigQueue),
+  expectEqual (20000, True) (drainCount 0 (-1, -1) True bigQueue),
+  expectEqual 20 (length (fst (atMostView 0 bigQueue))),
+]
