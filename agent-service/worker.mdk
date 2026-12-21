@@ -10,7 +10,9 @@ import async.{Async, expired, liftIO, spawn}
 import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
 import framing.{Partial, feed}
 import framing as Framing
-import json.{Json(..), jObject, get, asString, asInt, parse, render}
+import json.{
+  Json(..), jObject, get, asArray, asObject, asString, asInt, parse, render
+}
 import process.{
   ExitStatus(..), OutputStream(..), PipeChoice(..), GroupChoice(..),
   StartError(..), closeStdin, dispose, pid, pollExit, spawnOptions
@@ -46,6 +48,7 @@ export data Worker = Worker {
   usable : Ref Bool,
   identity : Ref (Option Json),
   introduced : Ref (Option Json),
+  tools : Ref (Option (List (String, List String))),
 }
 
 {- | Why a call has no answer. -}
@@ -117,6 +120,12 @@ export
 firstIdentity : Worker -> Option Json
 firstIdentity w = !w.introduced
 
+{- | The worker's own tools, each with the names of the arguments it takes.
+   `None` when it did not say. -}
+export
+declaredTools : Worker -> Option (List (String, List String))
+declaredTools w = !w.tools
+
 {- | The worker's process id, while it runs. -}
 export
 processId : Worker -> <Exec> Option Int
@@ -182,6 +191,7 @@ begin how stamp token = defer
         usable = Ref True,
         identity = Ref None,
         introduced = Ref None,
+        tools = Ref None,
       }
       defer
         spawn (listen w)
@@ -210,7 +220,15 @@ introduce w token = defer
       let version = andThen (get "protocolVersion" result) asString
       if version == Some w.launched.revision then defer
         liftIO (_ => w.introduced := !w.identity)
-        deferPure (Ok w)
+        listed <- call w "tools/list" (jObject []) startLimit token
+        match listed
+          Ok tools => defer
+            liftIO (_ => w.tools := readTools tools)
+            deferPure (Ok w)
+          Err (CallRefused _ _) => deferPure (Ok w)
+          Err why => defer
+            stop w
+            deferPure (Err (failureText w.launched.program why))
       else defer
         stop w
         deferPure
@@ -219,6 +237,19 @@ introduce w token = defer
     Err why => defer
       stop w
       deferPure (Err (failureText w.launched.program why))
+
+{- | The tools of a `tools/list` result, each with the names of its arguments. -}
+export
+readTools : Json -> Option (List (String, List String))
+readTools listed = do
+  tools <- andThen (get "tools" listed) asArray
+  traverse
+    (tool => do
+      name <- andThen (get "name" tool) asString
+      schema <- get "inputSchema" tool
+      properties <- andThen (get "properties" schema) asObject
+      Some (name, map fst (toList properties)))
+    (toList tools)
 
 {- | A failure in a sentence, about the compiler at `program`. -}
 export

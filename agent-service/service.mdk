@@ -345,7 +345,7 @@ workspaceProperty : (String, Json)
 workspaceProperty = (
   "workspace",
   textProperty
-    "Absolute path of the checkout to ask about. Not needed when a file is given by absolute path.",
+    "Absolute path of the checkout to ask about. Not needed when a file is given by absolute path. A `handle` or a `query` without a file is about the session's own checkout unless this is given.",
 )
 
 toolchainProperty : (String, Json)

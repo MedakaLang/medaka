@@ -20,13 +20,13 @@ import process_async.{
   CancelToken, Deadline, after, cancel, cancelWait, cancelled, deadlineWait,
   newCancelToken
 }
-import string.{startsWith}
+import string.{join as joinText, startsWith}
 import time.duration.{Duration, millis, seconds}
 import time.instant.{Instant, elapsed, now as clockNow}
 import worker.{
-  CallFailure(..), Launch(..), Worker, askingIdentity, call, failureText,
-  firstIdentity, identityOf, isUsable, lastIdentity, launch, launchStamp,
-  launchedProgram, processId, spokenRevision, stop
+  CallFailure(..), Launch(..), Worker, askingIdentity, call, declaredTools,
+  failureText, firstIdentity, identityOf, isUsable, lastIdentity, launch,
+  launchStamp, launchedProgram, processId, spokenRevision, stop
 }
 import workspace.{
   Kind(..), Match(..), Toolchain(..), defaultToolchain, fileStamp, judge,
@@ -285,6 +285,8 @@ callIn sup slot r name token = defer
   match ready
     Err _ if cancelled token => deferPure Dropped
     Err why => deferPure (Answered (failed why))
+    Ok (w, _) if (Some why) <- unknownTo sup slot w name r.arguments =>
+      deferPure (Answered (failed why))
     Ok (w, trouble) => defer
       before <- liftIO (_ => snapshot r.files)
       let params = askingIdentity [
@@ -318,6 +320,40 @@ callIn sup slot r name token = defer
             Answered
               (failed
                 "\{failureText (programOf sup slot) why}. The call was not repeated; the next one starts a new compiler process."))
+
+-- Why a compiler cannot be asked this. The tools a client sees are the installed
+-- release's, and a checkout's own compiler may be older: it would do its older
+-- work without a word about an argument it does not know.
+unknownTo : Supervisor ->
+  Slot ->
+  Worker ->
+  String ->
+  List (String, Json) ->
+  Option String
+unknownTo sup slot w name arguments = do
+  tools <- declaredTools w
+  what <- match lookup name tools
+    None => Some "has no tool `\{name}`"
+    Some known => match filter (isUnknown known) arguments
+      [] => None
+      unknown =>
+        let names = joinText ", " (map (fst >> quoted) unknown)
+        Some
+          "does not know \{names} in `\{name}`, which takes \{joinText ", " (map quoted known)}"
+  let remedy = match (slot.toolchain, sup.config.installed)
+    (Installed, _) => ""
+    (Own, None) =>
+      " If the checkout's sources are newer than its compiler, run `make medaka` there and call again."
+    (Own, Some _) =>
+      " If the checkout's sources are newer than its compiler, run `make medaka` there and call again; otherwise pass `toolchain: \"installed\"` to ask the installed release."
+  Some
+    "The compiler in \{toolchainDir sup slot} \{what}, so it was not asked.\{remedy}"
+
+isUnknown : List String -> (String, Json) -> Bool
+isUnknown known (key, value) = value /= JNull && not (elem key known)
+
+quoted : String -> String
+quoted name = "`\{name}`"
 
 -- Whether the sources have come to match a worker's build since it started.
 -- What it read then is not what is there now, so the next call gets a new one.
@@ -724,7 +760,15 @@ remarksOn slot r verdict trouble changed =
       "[medaka] The rebuilt compiler did not start, so the build before it answered: \{why}",
     ]
   let place =
-    if r.assumed && r.kind == CompilerCheckout then
+    if not r.assumed then
+      []
+    else if any
+      (key => isSome (lookup key r.arguments))
+      ["handle", "query"] then
+      [
+        "[medaka] The call named no workspace, so this is about \{slot.root}. Pass `workspace` for another checkout, also with a `handle` that came from it.",
+      ]
+    else if r.kind == CompilerCheckout then
       ["[medaka] The call named no workspace, so this is about \{slot.root}."]
     else
       []

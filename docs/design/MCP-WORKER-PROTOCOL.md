@@ -37,6 +37,12 @@ owns the answer and `agent-service/workspace.mdk` decides what may
 be concluded from it. The supervisor tells its own client who answered under
 `_meta["medaka-lang.dev/provenance"]`.
 
+After the handshake the supervisor asks a worker for its `tools/list`. A client sees
+the installed release's tools, and a checkout's own compiler may be older: it would
+ignore an argument it does not know and answer another question. So a call with a tool
+or an argument the worker does not declare is an error that says which, and the worker
+is not asked. A worker that has no `tools/list` is asked whatever the client asks.
+
 The [2026-12-21 report](../findings/mcp-m0-packaging/MEDAKA-2026-12-21.md) has the
 evidence and its limits.
 

@@ -50,6 +50,14 @@ for line in sys.stdin:
             log.write('%%s %%d\n' %% (NAME, os.getpid()))
         send(dict(reply, result={'protocolVersion': %(protocol)r or params['protocolVersion'], '_meta': identity}))
         continue
+    if message['method'] == 'tools/list':
+        declares = %(declares)r
+        if declares is None:
+            send(dict(reply, error={'code': -32601, 'message': 'scripted: no list'}))
+        else:
+            send(dict(reply, result={'tools': [{'name': tool, 'inputSchema': {'type': 'object', 'properties': {
+                key: {'type': 'string'} for key in keys}}} for tool, keys in declares.items()]}))
+        continue
     source = params['arguments'].get('source', '')
     with open(os.path.join(HERE, 'calls'), 'a') as log:
         log.write(source + '\n')
@@ -226,12 +234,12 @@ class Bench:
             shutil.copy2(self.checkout / part, root / part)
         return root
 
-    def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0, emitter=None):
+    def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0, emitter=None, declares=None):
         """Puts a scripted compiler in place the way `make medaka` does."""
         new = root / 'medaka.new'
         new.write_text(FAKE % {'python': sys.executable, 'name': name, 'state': state,
                                'protocol': protocol, 'key': IDENTITY, 'emitter': emitter,
-                               'fail_first': fail_first, 'slow_start': slow_start})
+                               'fail_first': fail_first, 'slow_start': slow_start, 'declares': declares})
         new.chmod(0o755)
         new.rename(root / 'medaka')
 
@@ -401,6 +409,91 @@ def result_forms(bench):
     stale = client.check(root, wrong)
     remarks = stale['structuredContent']['remarks']
     assert len(remarks) == 1 and 'make medaka' in remarks[0] and remarks[0] in text(stale), stale
+    client.finish()
+
+
+def navigation(bench):
+    """A search, and what its handles mean: in one checkout, in another, after its compiler ended, after an edit."""
+    def app(name, body):
+        root = bench.tmp / name
+        root.mkdir()
+        (root / 'medaka.toml').write_text(f'[project]\nname = "{name}"\n')
+        (root / 'shapes.mdk').write_text(
+            f'export interface Area a where\n  area : a -> Int\n\nexport twice : Int -> Int\ntwice n = {body}\n\n'
+            'public export data Square = Square Int\n\nimpl Area Square where\n  area (Square n) = n * n\n')
+        (root / 'main.mdk').write_text('import shapes.{twice}\n\nmain = twice 2\n')
+        return root
+
+    def search(client, root, query):
+        found = client.tool('medaka_symbols', workspace=str(root), query=query)
+        rows = found['structuredContent']['symbols']
+        assert rows and rows[0]['name'] == query and rows[0]['handle'] in text(found), found
+        return rows[0]['handle']
+
+    def refused(result):
+        assert result['isError'] and 'belongs to other sources' in text(result) and 'medaka_symbols' in text(result), result
+        return True
+
+    a, b = app('nav-a', 'n + n'), app('nav-b', '2 * n')
+    client = Client(bench.install(), a)
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+    twice, other = search(client, a, 'twice'), search(client, b, 'twice')
+    assert twice != other
+    # A handle alone is about the client's own checkout.
+    for arguments in ({}, {'workspace': str(a)}):
+        used = client.tool('medaka_references', handle=twice, **arguments)
+        uses = {(Path(row['uri']).name, row['range']['start']['line']) for row in used['structuredContent']['locations']}
+        assert uses == {('shapes.mdk', 3), ('shapes.mdk', 4), ('main.mdk', 0), ('main.mdk', 2)}, used
+        assert 'main.mdk' in text(used) and '2:7-2:12' in text(used), used
+        assert ('named no workspace' in text(used)) == (not arguments), used
+    impls = client.tool('medaka_implementations', workspace=str(a), handle=search(client, a, 'Area'))
+    assert [row['header'] for row in impls['structuredContent']['implementations']] == ['impl Area Square'], impls
+    assert 'impl Area Square' in text(impls), impls
+    # Another checkout's handle is refused, and the caller told where it is looked up.
+    lost = client.tool('medaka_definition', handle=other)
+    assert refused(lost) and f'this is about {a}' in text(lost) and '`workspace`' in text(lost), lost
+    assert 'structuredContent' in client.tool('medaka_definition', workspace=str(b), handle=other)
+    # The compiler that gave a handle is gone; the next one never saw it.
+    for worker in client.status(a)['workers']:
+        if worker['workspace'] == str(a):
+            os.kill(worker['pid'], 9)
+            await_dead([worker['pid']])
+    ended = client.tool('medaka_definition', workspace=str(a), handle=twice)
+    assert ended['isError'] and 'the next one starts a new compiler process' in text(ended), ended
+    refused(client.tool('medaka_definition', workspace=str(a), handle=twice))
+    again = search(client, a, 'twice')
+    assert not client.tool('medaka_definition', workspace=str(a), handle=again).get('isError')
+    (a / 'main.mdk').write_text('import shapes.{twice}\n\nmain = twice 3\n')
+    refused(client.tool('medaka_definition', workspace=str(a), handle=again))
+    typo = client.tool('medaka_symbols', workspace=str(a), querry='twice')
+    assert typo['isError'] and '`querry`' in text(typo) and '`query`' in text(typo), typo
+    client.finish()
+    idle = Client(bench.install('install-idle'), a, IDLE_SECONDS=1)
+    idle.request('initialize', {'protocolVersion': '2025-11-25'})
+    handle = search(idle, a, 'twice')
+    await_dead([worker['pid'] for worker in idle.status(a)['workers']], timeout=8)
+    refused(idle.tool('medaka_definition', handle=handle))
+    idle.finish()
+
+
+def older_compiler(bench):
+    """A checkout whose compiler lacks a tool or an argument is told so; the compiler is not asked."""
+    root = bench.fake('older', declares={'medaka_symbols': ['file'], 'medaka_definition': ['file', 'line', 'col'],
+                                         'medaka_check': ['file', 'source']})
+    (root / 'f.mdk').write_text('')
+    client = Client(bench.install(), root)
+    for name, arguments, what in (
+            ('medaka_symbols', {'file': str(root / 'f.mdk'), 'query': 'x'}, '`query`'),
+            ('medaka_definition', {'handle': 'a:1:x'}, '`handle`'),
+            ('medaka_implementations', {'handle': 'a:1:x'}, 'no tool `medaka_implementations`')):
+        unasked = client.tool(name, workspace=str(root), **arguments)
+        assert unasked['isError'] and what in text(unasked), unasked
+        assert 'make medaka' in text(unasked) and '"installed"' in text(unasked), unasked
+    assert not (root / 'calls').exists(), calls(root)
+    assert text(client.tool('medaka_symbols', file=str(root / 'f.mdk'))) == 'older:'
+    # A rebuild brings the tool, with no reconnect.
+    bench.build(root, 'newer', declares={'medaka_symbols': ['file', 'query']})
+    assert text(client.tool('medaka_symbols', workspace=str(root), query='x')) == 'newer:'
     client.finish()
 
 
@@ -853,7 +946,7 @@ def closing_down(bench):
     await_dead(pids(root))
 
 
-SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, edited_manifest, real_crash, routing,
+SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, older_compiler, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
              native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down]
 
