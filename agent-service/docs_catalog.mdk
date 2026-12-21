@@ -1,0 +1,688 @@
+{- | The documentation of one Medaka toolchain, as entries to search and cite.
+
+   The entries come from files the toolchain keeps already: the library
+   inventory and pages that `medaka doc` generates, the syntax reference, the
+   guides, and the registry of diagnostic codes. Each entry says which line of
+   which file it is on. -}
+
+import crypto.sha256_fast as Sha256
+import bytes.{encodeUtf8}
+import char as Char
+import fs.{listDir, readFile, stat}
+import hex as Hex
+import json.{Json, asArray, asString, get, parse}
+import list.{drop, dropWhile, head, indexed, sort, span, takeWhile}
+import map.{Map}
+import map as M
+import path.{join, stem}
+import regex.{Regex, compileOrPanic}
+import regex as Regex
+import set as S
+import string as Str
+import workspace.{Toolchain(..)}
+
+{- | What an entry documents. -}
+public export data DocKind =
+  | StdlibValue
+  | StdlibMethod
+  | StdlibType
+  | StdlibInterface
+  | StdlibInstance
+  | StdlibModule
+  | SyntaxSection
+  | RemovedSyntax
+  | DiagnosticCode
+  | Idiom
+  | GuideSection
+  deriving (Eq, Ord, Debug)
+
+{- | The word a client reads for a kind. -}
+export
+kindName : DocKind -> String
+kindName StdlibValue = "value"
+kindName StdlibMethod = "method"
+kindName StdlibType = "type"
+kindName StdlibInterface = "interface"
+kindName StdlibInstance = "instance"
+kindName StdlibModule = "module"
+kindName SyntaxSection = "syntax"
+kindName RemovedSyntax = "removed-syntax"
+kindName DiagnosticCode = "diagnostic-code"
+kindName Idiom = "idiom"
+kindName GuideSection = "guide"
+
+{- | One documented thing.
+
+   `id` is unique in a catalog. `parent` is a method's interface or a section's
+   document. `aliases` are what other languages call it. `file` is relative to
+   the catalog's `root`, and `line` counts from 1. -}
+public export data DocEntry = DocEntry {
+  id : String,
+  kind : DocKind,
+  name : String,
+  module_ : Option String,
+  parent : Option String,
+  signature : Option String,
+  summary : String,
+  body : String,
+  aliases : List String,
+  file : String,
+  anchor : String,
+  line : Int,
+} deriving (Eq, Debug)
+
+{- | A toolchain's documentation. `source` says whether it is the installed
+   release's or a checkout's, `version` is the release it documents, `build` the
+   compiler that generated it when that was recorded, and `digest` tells one
+   content from another. -}
+public export data Catalog = Catalog {
+  source : Toolchain,
+  root : String,
+  version : String,
+  build : Option String,
+  digest : String,
+  entries : List DocEntry,
+}
+
+-- # Where the files are
+
+-- [docs] is the documents' directory and [codes] the file holding the registry
+-- of diagnostic codes, both relative to [root].
+data Layout = Layout {
+  source : Toolchain,
+  root : String,
+  docs : String,
+  codes : String,
+  release : String,
+}
+
+-- A documents directory made for an installation has only what is searched.
+installedLayout : String -> Layout
+installedLayout root = Layout {
+  source = Installed,
+  root = root,
+  docs = "",
+  codes = "diagnostic-codes.md",
+  release = "release.json",
+}
+
+checkoutLayout : String -> Layout
+checkoutLayout root = Layout {
+  source = Own,
+  root = root,
+  docs = "docs/",
+  codes = "compiler/DIAGNOSTIC-CODES-DESIGN.md",
+  release = "compiler/driver/version.mdk",
+}
+
+{- | The catalog of the documents directory of an installation, or why there is
+   none. -}
+export
+loadInstalled : String -> <FileRead> Result String Catalog
+loadInstalled root = load (installedLayout root)
+
+{- | The catalog of the documents committed in a compiler checkout, or why there
+   is none. -}
+export
+loadCheckout : String -> <FileRead> Result String Catalog
+loadCheckout root = load (checkoutLayout root)
+
+{- | What the files of a catalog look like on disk. Two equal stamps mean the
+   documents have not been written to between them. -}
+public export data Stamp =
+  Stamp (List (String, Option (Int, Float)))
+  deriving (Eq, Debug)
+
+{- | The stamp of the documents `loadInstalled` or `loadCheckout` would read. -}
+export
+stampOf : Toolchain -> String -> <FileRead> Stamp
+stampOf source root =
+  let at = match source
+    Installed => installedLayout root
+    Own => checkoutLayout root
+  Stamp
+    (map
+      (file => (file, fileStamp (join root file)))
+      ([at.codes, at.release, syntaxFile at, inventoryFile at]
+        ++ flatMap (resultOr [] << markdownIn at) [
+          "stdlib", "guide", "advanced"
+        ]))
+
+fileStamp : String -> <FileRead> Option (Int, Float)
+fileStamp path = map (s => (s.size, s.mtime)) (toOption (stat path))
+
+syntaxFile : Layout -> String
+syntaxFile at = "\{at.docs}spec/SYNTAX.md"
+
+inventoryFile : Layout -> String
+inventoryFile at = "\{at.docs}stdlib/inventory.json"
+
+-- The documents of one directory, in name order. `OUTLINE.md` is a plan of the
+-- guide, not a chapter of it.
+markdownIn : Layout -> String -> <FileRead> Result String (List String)
+markdownIn at dir = match listDir (join at.root "\{at.docs}\{dir}")
+  Err why => Err (display why)
+  Ok names =>
+    names
+      |> filter (n => Str.endsWith ".md" n && n /= "OUTLINE.md")
+      |> sort
+      |> map (n => "\{at.docs}\{dir}/\{n}")
+      |> Ok
+
+-- # Loading
+
+load : Layout -> <FileRead> Result String Catalog
+load at = do
+  release <- text at at.release
+  (version, build) <- releaseOf at release
+  inventory <- text at (inventoryFile at)
+  rows <- mapErr (inFile at (inventoryFile at)) (readInventory inventory)
+  pages <- texts at (map (m => "\{at.docs}stdlib/\{m}.md") (modulesOf rows))
+  syntax <- text at (syntaxFile at)
+  codes <- text at at.codes
+  guides <- markdownIn at "guide"
+  advanced <- markdownIn at "advanced"
+  chapters <- texts at (guides ++ advanced)
+  registry <- mapErr (inFile at at.codes) (codeEntries at.codes codes)
+  Ok Catalog {
+    source = at.source,
+    root = at.root,
+    version = version,
+    build = build,
+    digest =
+      digestOf
+        ([release, inventory, syntax, codes] ++ map snd (pages ++ chapters)),
+    entries =
+      uniqueIds
+        (stdlibEntries rows pages
+          ++ syntaxEntries (syntaxFile at) syntax
+          ++ registry
+          ++ flatMap ((file, chapter) => guideEntries file chapter) chapters),
+  }
+
+text : Layout -> String -> <FileRead> Result String String
+text at file =
+  mapErr
+    (why => inFile at file "it cannot be read (\{display why})")
+    (readFile (join at.root file))
+
+texts : Layout ->
+  List String ->
+  <FileRead> Result String (List (String, String))
+texts at files = traverse (file => map (t => (file, t)) (text at file)) files
+
+inFile : Layout -> String -> String -> String
+inFile at file why = "\{join at.root file}: \{why}"
+
+digestOf : List String -> String
+digestOf parts =
+  Str.take 16 (Hex.encode (Sha256.digest (encodeUtf8 (Str.join "\n" parts))))
+
+-- A checkout states its version in the compiler's source, and an installation
+-- in the file written when it was assembled.
+releaseOf : Layout -> String -> Result String (String, Option String)
+releaseOf at content = match at.source
+  Own => match map (m => m.groups) (Regex.find versionRe content)
+    Some [Some version] => Ok (version.text, None)
+    _ => unversioned
+  Installed => match parse content
+    Err why => Err (inFile at at.release why)
+    Ok release => match andThen (get "version" release) asString
+      Some version => Ok (version, andThen (get "build" release) asString)
+      None => unversioned
+  where
+    unversioned = Err (inFile at at.release "it states no version")
+
+versionRe : Regex
+versionRe = compileOrPanic "medakaVersion = \"([^\"]+)\""
+
+-- Two headings, or two rows of a table, can be spelled alike. The later one's
+-- id is numbered, as its anchor would be.
+uniqueIds : List DocEntry -> List DocEntry
+uniqueIds entries = go M.empty entries
+  where
+    go _ [] = []
+    go seen (e :: rest) =
+      let n = M.getOr 0 e.id seen
+      let named = if n == 0 then e else { e | id = "\{e.id}~\{intToString n}" }
+      named :: go (M.insert e.id (n + 1) seen) rest
+
+-- # The standard library
+
+-- One row of `inventory.json`.
+data Row = Row {
+  name : String,
+  kind : DocKind,
+  module_ : String,
+  parent : Option String,
+  signature : String,
+  call : Option String,
+  summary : String,
+  doc : String,
+  aliases : List String,
+  anchor : String,
+}
+
+readInventory : String -> Result String (List Row)
+readInventory content = do
+  value <- parse content
+  rows <- okOr "it is not an array" (asArray value)
+  traverse readRow (toList rows)
+
+readRow : Json -> Result String Row
+readRow j =
+  let field key = andThen (get key j) asString
+  let need key =
+    okOr
+      "an entry has no `\{key}`: it was generated by an older `medaka doc`; run `medaka doc --out docs/stdlib stdlib/*.mdk stdlib/*/*.mdk` with this checkout's compiler"
+      (field key)
+  do
+    kind <- need "kind"
+    entryKind <- stdlibKind kind
+    name <- need "name"
+    moduleName <- need "module"
+    signature <- need "signature"
+    anchor <- need "anchor"
+    Ok Row {
+      name = name,
+      kind = entryKind,
+      module_ = moduleName,
+      parent = field "parent",
+      signature = signature,
+      call = field "call",
+      summary = optionOr "" (field "summary"),
+      doc = optionOr "" (field "doc"),
+      aliases = match andThen (get "aliases" j) asArray
+        Some names => filterMap asString (toList names)
+        None => [],
+      anchor = anchor,
+    }
+
+stdlibKind : String -> Result String DocKind
+stdlibKind word =
+  let kinds = [
+    StdlibValue,
+    StdlibMethod,
+    StdlibType,
+    StdlibInterface,
+    StdlibInstance,
+  ]
+  okOr
+    "`\{word}` is not a kind of library entry"
+    (find (k => kindName k == word) kinds)
+
+modulesOf : List Row -> List String
+modulesOf rows = toList (S.fromList (map (r => r.module_) rows))
+
+-- An entry for each row, and one for each module, whose text is the
+-- introduction of its page.
+stdlibEntries : List Row -> List (String, String) -> List DocEntry
+stdlibEntries rows pages =
+  let sections =
+    map ((file, page) => (stem file, (file, sectionsOf page))) pages
+  let places =
+    M.fromList (map ((m, (file, s)) => (m, (file, linesOf s))) sections)
+  let docs = M.fromList (map (r => ((r.module_, r.name), r.doc)) rows)
+  flatMap ((name, (file, s)) => moduleEntry name file s) sections
+    ++ flatMap (stdlibEntry places docs) rows
+
+moduleEntry : String -> String -> List Section -> List DocEntry
+moduleEntry _ _ [] = []
+moduleEntry name file (intro :: _) = [
+  DocEntry {
+    id = "module/\{name}",
+    kind = StdlibModule,
+    name = name,
+    module_ = Some name,
+    parent = None,
+    signature = None,
+    summary = firstSentence (textOf intro.lines),
+    body = textOf intro.lines,
+    aliases = [],
+    file = file,
+    anchor = intro.anchor,
+    line = intro.line,
+  },
+]
+
+-- An instance with nothing said of it is left out: it is listed with its type.
+stdlibEntry : Map String (String, Map String Int) ->
+  Map (String, String) String ->
+  Row ->
+  List DocEntry
+stdlibEntry _ _ row
+  | row.kind == StdlibInstance && row.doc == "" = []
+stdlibEntry places docs row = match M.get row.module_ places
+  None => []
+  Some (file, lines) => [
+    DocEntry {
+      id = "\{row.module_}.\{row.name}",
+      kind = row.kind,
+      name = row.name,
+      module_ = Some row.module_,
+      parent = row.parent,
+      signature = Some row.signature,
+      summary = row.summary,
+      body =
+        Str.join
+          "\n\n"
+          (filter
+            (/= "")
+            [
+              optionOr "" (map (call => "Called as `\{call}`.") row.call),
+              row.doc,
+              -- What there is to read about a method is its interface's text.
+              match row.parent
+                Some interface_ => M.getOr "" (row.module_, interface_) docs
+                None => "",
+            ]),
+      aliases = row.aliases,
+      file = file,
+      anchor = row.anchor,
+      line = M.getOr 1 row.anchor lines,
+    },
+  ]
+
+linesOf : List Section -> Map String Int
+linesOf sections = M.fromList (map (s => (s.anchor, s.line)) sections)
+
+-- # Markdown
+
+{- | A heading of a document with the lines under it, up to the next heading of
+   any level. `line` is the heading's, and `lines` are numbered as in the
+   file. -}
+public export data Section = Section {
+  title : String,
+  level : Int,
+  anchor : String,
+  line : Int,
+  lines : List (Int, String),
+} deriving (Eq, Debug)
+
+{- | The sections of a document. A `#` inside a fenced block is no heading. -}
+export
+sectionsOf : String -> List Section
+sectionsOf content =
+  let numbered = map ((i, line) => (i + 1, line)) (indexed (Str.lines content))
+  anchored (splitSections (outsideFences numbered))
+
+-- A line, its number, and whether it is outside every fenced block.
+data Line = Line { number : Int, text : String, outside : Bool }
+
+outsideFences : List (Int, String) -> List Line
+outsideFences numbered = go None numbered
+  where
+    go _ [] = []
+    go fence ((n, line) :: rest) = match (fence, fenceOf line)
+      (None, Some mark) => fenced n line :: go (Some mark) rest
+      (Some opening, Some mark) if mark == opening =>
+        fenced n line :: go None rest
+      (Some _, _) => fenced n line :: go fence rest
+      (None, None) =>
+        Line { number = n, text = line, outside = True } :: go None rest
+
+fenced : Int -> String -> Line
+fenced n line = Line { number = n, text = line, outside = False }
+
+-- The marker a line opens or closes a fenced block with.
+fenceOf : String -> Option String
+fenceOf line =
+  let start = Str.trimLeft line
+  find (mark => Str.startsWith mark start) ["```", "~~~"]
+
+-- The headings with the lines under them. What comes before the first heading
+-- belongs to none.
+splitSections : List Line -> List (Int, String, List Line)
+splitSections lines =
+  let under = span (l => isNone (headingOf l))
+  match snd (under lines)
+    [] => []
+    heading :: rest =>
+      let (own, others) = under rest
+      match headingOf heading
+        Some (level, title) =>
+          (level, title, Line { heading | text = title } :: own)
+            :: splitSections others
+        None => []
+
+headingOf : Line -> Option (Int, String)
+headingOf l =
+  let marks = Str.length (Str.takeWhile (== '#') l.text)
+  if l.outside
+    && marks >= 1
+    && marks <= 6
+    && Str.startsWith " " (Str.drop marks l.text) then
+    Some (marks, Str.trim (Str.drop marks l.text))
+  else
+    None
+
+-- Gives each heading its anchor: the later of two spelled alike is numbered.
+anchored : List (Int, String, List Line) -> List Section
+anchored headings = go M.empty headings
+  where
+    go _ [] = []
+    go seen ((level, title, lines) :: rest) =
+      let slug = slugOf title
+      let n = M.getOr 0 slug seen
+      let line = option 0 (l => l.number) (head lines)
+      Section {
+          title = Str.replaceAll "`" "" title,
+          level = level,
+          anchor = if n == 0 then slug else "\{slug}-\{intToString n}",
+          line = line,
+          lines = map (l => (l.number, l.text)) (drop 1 lines),
+        }
+        :: go (M.insert slug (n + 1) seen) rest
+
+-- The anchor GitHub gives a heading: its letters, digits, `-` and `_` in lower
+-- case, with a `-` for each space.
+slugOf : String -> String
+slugOf title =
+  Str.toLower title
+    |> Str.chars
+    |> filter (c =>
+      c == ' ' || c == '-' || c == '_' || charIsAlpha c || Char.isDigit c)
+    |> map (c => if c == ' ' then '-' else c)
+    |> Str.fromChars
+
+textOf : List (Int, String) -> String
+textOf lines = Str.trim (Str.join "\n" (map snd lines))
+
+isTableLine : (Int, String) -> Bool
+isTableLine (_, line) = Str.startsWith "|" line
+
+-- The cells of each row of a section's tables, the rows of dashes left out.
+tableRows : List (Int, String) -> List (Int, List String)
+tableRows lines =
+  lines
+    |> filter isTableLine
+    |> map ((n, line) => (n, cellsOf line))
+    |> filter ((_, cells) =>
+      not (all (Str.all (c => c == '-' || c == ':')) cells))
+
+-- A `|` inside a cell is written `\|`.
+cellsOf : String -> List String
+cellsOf line =
+  let inner = Str.replaceAll "\\|" "\0" (Str.trim line)
+  Str.split "|" (cutEnds inner)
+    |> map (cell => Str.trim (Str.replaceAll "\0" "|" cell))
+
+cutEnds : String -> String
+cutEnds row =
+  let opened = optionOr row (Str.stripPrefix "|" row)
+  optionOr opened (Str.stripSuffix "|" opened)
+
+{- | The first sentence of the prose of a Markdown text, its examples and
+   tables passed over. -}
+export
+firstSentence : String -> String
+firstSentence body =
+  let prose =
+    Str.lines body
+      |> map (line => (0, line))
+      |> outsideFences
+      |> map (l =>
+        if l.outside && not (isTableLine (0, l.text)) then l.text else "")
+      |> dropWhile (line => Str.trim line == "")
+      |> takeWhile (line => Str.trim line /= "")
+      |> Str.join " "
+  match Regex.find sentenceEnd prose
+    Some end => Str.take (end.start + 1) prose
+    None => prose
+
+sentenceEnd : Regex
+sentenceEnd = compileOrPanic "\\.(\\s|$)"
+
+-- # The syntax reference and the guides
+
+sectionEntry : DocKind ->
+  String ->
+  String ->
+  String ->
+  Section ->
+  String ->
+  DocEntry
+sectionEntry kind id file parent s body = DocEntry {
+  id = id,
+  kind = kind,
+  name = s.title,
+  module_ = None,
+  parent = Some parent,
+  signature = None,
+  summary = firstSentence body,
+  body = body,
+  aliases = [],
+  file = file,
+  anchor = s.anchor,
+  line = s.line,
+}
+
+-- An entry that is a row of a table in [s].
+rowEntry : DocKind ->
+  String ->
+  String ->
+  Section ->
+  Int ->
+  String ->
+  String ->
+  DocEntry
+rowEntry kind id file s line name body = DocEntry {
+  id = id,
+  kind = kind,
+  name = name,
+  module_ = None,
+  parent = Some s.title,
+  signature = None,
+  summary = body,
+  body = body,
+  aliases = [],
+  file = file,
+  anchor = s.anchor,
+  line = line,
+}
+
+{- | The entries of the syntax reference: one for each section, and one for each
+   row of the table of removed forms. -}
+export
+syntaxEntries : String -> String -> List DocEntry
+syntaxEntries file content = flatMap syntaxSection (drop 1 (sectionsOf content))
+  where
+    syntaxSection s
+      | Str.startsWith "Removed" s.title =
+        entryFor s (filter (not << isTableLine) s.lines)
+          :: filterMap (removedForm s) (drop 1 (tableRows s.lines))
+      | otherwise = [entryFor s s.lines]
+    entryFor s lines =
+      sectionEntry
+        SyntaxSection
+        "syntax/\{s.anchor}"
+        file
+        "Syntax"
+        s
+        (textOf lines)
+    removedForm s (n, cells) = match cells
+      [form, instead] =>
+        let name = Str.replaceAll "`" "" form
+        Some
+          (rowEntry
+            RemovedSyntax
+            "removed/\{slugOf name}"
+            file
+            s
+            n
+            name
+            "Removed from the language. Write instead: \{instead}")
+      _ => None
+
+{- | The entries of a guide chapter: one for each section, and one for each row
+   of its table of idioms. -}
+export
+guideEntries : String -> String -> List DocEntry
+guideEntries file content =
+  let sections = sectionsOf content
+  let chapter = option (stem file) (s => s.title) (head sections)
+  flatMap (guideSection file chapter) sections
+
+guideSection : String -> String -> Section -> List DocEntry
+guideSection file chapter s =
+  let entryFor lines =
+    sectionEntry
+      GuideSection
+      "guide/\{stem file}#\{s.anchor}"
+      file
+      chapter
+      s
+      (textOf lines)
+  let idiom (n, cells) = match cells
+    [foreign, _, medaka] =>
+      let name = Str.replaceAll "`" "" foreign
+      Some
+        (rowEntry
+          Idiom
+          "idiom/\{slugOf name}"
+          file
+          s
+          n
+          name
+          "In Medaka: \{medaka}")
+    _ => None
+  match tableRows s.lines
+    (_, "Python or shell" :: _) :: rows =>
+      entryFor (filter (not << isTableLine) s.lines) :: filterMap idiom rows
+    _ => [entryFor s.lines]
+
+-- # Diagnostic codes
+
+{- | The entries of the registry of diagnostic codes in `content`, or what is
+   wrong with it. A code that is no longer reported says so in its summary. -}
+export
+codeEntries : String -> String -> Result String (List DocEntry)
+codeEntries file content = do
+  s <- okOr
+    "it has no registry of diagnostic codes"
+    (find (s => any (isMark "begin") s.lines) (sectionsOf content))
+  let marked =
+    s.lines
+      |> dropWhile (not << isMark "begin")
+      |> takeWhile (not << isMark "end")
+  match drop 1 (tableRows marked)
+    [] => Err "its registry of diagnostic codes is empty"
+    rows => traverse ((n, cells) => codeEntry file s n cells) rows
+
+isMark : String -> (Int, String) -> Bool
+isMark word (_, line) = Str.trim line == "<!-- registry:\{word} -->"
+
+codeEntry : String -> Section -> Int -> List String -> Result String DocEntry
+codeEntry file s n [cell, status, meaning] =
+  let code = Str.replaceAll "`" "" cell
+  let entry note =
+    rowEntry DiagnosticCode code file s n code "\{note}\{meaning}"
+  match status
+    "live" => Ok (entry "")
+    "runtime" => Ok (entry "Reported by a running program: ")
+    "retired" => Ok (entry "Retired, so this release never reports it: ")
+    "reserved" => Ok (entry "Reserved, so this release never reports it: ")
+    _ =>
+      Err "line \{intToString n} gives `\{code}` the unknown status `\{status}`"
+codeEntry _ _ n _ =
+  Err "line \{intToString n} is not a code, its status and its meaning"
