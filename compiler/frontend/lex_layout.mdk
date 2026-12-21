@@ -5,9 +5,11 @@ import frontend.lex_token.{
 }
 
 frameHasLive : List BracketFrame -> Bool
-frameHasLive ((BracketFrame f _) :: _) = f > 0
+frameHasLive ((BracketFrame f _ _) :: _) = f > 0
 frameHasLive [] = False
 
+-- An interpolation hole is a bracket pair for layout: `TInterpOpen` opens it,
+-- `TInterpEnd` closes it, and a `TInterpMid` ends one hole and starts the next.
 bracketOpener : Token -> Bool
 bracketOpener TLParen = True
 bracketOpener TLBracket = True
@@ -15,6 +17,7 @@ bracketOpener TLBracketTight = True
 bracketOpener TLArray = True
 bracketOpener TLBrace = True
 bracketOpener TDotLBrace = True
+bracketOpener (TInterpOpen _) = True
 bracketOpener _ = False
 
 bracketCloser : Token -> Bool
@@ -22,6 +25,7 @@ bracketCloser TRParen = True
 bracketCloser TRBracket = True
 bracketCloser TRArray = True
 bracketCloser TRBrace = True
+bracketCloser (TInterpEnd _) = True
 bracketCloser _ = False
 
 isOpener : Token -> Bool
@@ -35,8 +39,35 @@ isOpener _ = False
 -- `match` header's arms-block flag must survive its scrutinee's own brackets
 -- (`match (a, b)⏎  arms`) but must not leak INTO them, or the first newline
 -- inside a wrapped scrutinee (`match (a,⏎  b)`) would be read as opening the
--- arms block (#932).
-public export data BracketFrame = BracketFrame Int Bool
+-- arms block (#932).  The last field is True between the `if` or `|` that
+-- starts a guard in the innermost live context and the `=>` or `=` that ends
+-- it: a `,` there joins two guard qualifiers and closes no context.
+public export data BracketFrame = BracketFrame Int Bool Bool
+
+-- Whether `t` ends the elements before it at the frame's own level, so that
+-- the layout contexts they opened close first.
+endsElement : Token -> List BracketFrame -> Bool
+endsElement (TInterpMid _) frames = frameHasLive frames
+endsElement t ((BracketFrame f _ inGuard) :: _) =
+  f > 0 && not inGuard && isCommaTok t
+endsElement _ [] = False
+
+-- The frames after `t`, a token that is no bracket, is read after `prev`.  An
+-- `if` starts a guard only after a token that ends a pattern; an `if`
+-- expression never follows one.
+trackGuard : Token -> Token -> List BracketFrame -> List BracketFrame
+trackGuard prev TIf frames
+  | canEndExpr prev = setInGuard True frames
+  | otherwise = frames
+trackGuard _ TPipe frames = setInGuard True frames
+trackGuard _ TFatArrow frames = setInGuard False frames
+trackGuard _ TEqual frames = setInGuard False frames
+trackGuard _ _ frames = frames
+
+setInGuard : Bool -> List BracketFrame -> List BracketFrame
+setInGuard inGuard ((BracketFrame f saved _) :: fs)
+  | f > 0 = BracketFrame f saved inGuard :: fs
+setInGuard _ frames = frames
 
 -- a token that can syntactically END an expression (atom-ender whitelist)
 canEndExpr : Token -> Bool
@@ -117,12 +148,12 @@ canStartAtom _ = False
 
 bumpFrame : List BracketFrame -> List BracketFrame
 bumpFrame [] = []
-bumpFrame ((BracketFrame f s) :: fs) = BracketFrame (f + 1) s :: fs
+bumpFrame ((BracketFrame f s g) :: fs) = BracketFrame (f + 1) s g :: fs
 
 -- Decrement the innermost bracket frame's open-context count (no-op at top level).
 dropFrame : List BracketFrame -> List BracketFrame
 dropFrame [] = []
-dropFrame ((BracketFrame f s) :: fs) = BracketFrame (f - 1) s :: fs
+dropFrame ((BracketFrame f s g) :: fs) = BracketFrame (f - 1) s g :: fs
 
 armsHeraldTok : Bool -> Token -> Bool
 armsHeraldTok _ TDo = True
@@ -143,22 +174,27 @@ layoutWith project [] stack _frames _prev _opener =
   closeAllPairs project stack 0
 layoutWith project ((REnd end) :: _) stack _frames _prev _opener =
   closeAllPairs project stack end
-layoutWith project ((RTok t s e) :: rest) stack frames _prev opener
+layoutWith project ((RTok t s e) :: rest) stack frames prev opener
   | bracketOpener t =
     project t s e
       :: layoutWith
         project
         rest
         stack
-        (BracketFrame 0 (opener || isOpener t) :: frames)
+        (BracketFrame 0 (opener || isOpener t) False :: frames)
         t
         False
   | bracketCloser t = flushClosePairs project t s e rest stack frames opener
-  | isCommaTok t && frameHasLive frames =
-    flushSepPairs project t s e rest stack frames opener
+  | endsElement t frames = flushSepPairs project t s e rest stack frames opener
   | otherwise =
     project t s e
-      :: layoutWith project rest stack frames t (opener || isOpener t)
+      :: layoutWith
+        project
+        rest
+        stack
+        (trackGuard prev t frames)
+        t
+        (opener || isOpener t)
 layoutWith project ((RComment _ _) :: rest) stack frames prev opener =
   layoutWith project rest stack frames prev opener
 layoutWith project ((RNewline col off) :: rest) stack frames prev opener =
@@ -200,8 +236,17 @@ flushSepPairs : (Token -> Int -> Int -> a) ->
   List a
 flushSepPairs project t s e rest stack [] opener =
   project t s e :: layoutWith project rest stack [] t opener
-flushSepPairs project t s e rest stack ((BracketFrame f saved) :: fs) opener =
-  flushSepPairsGo project t s e rest stack f (BracketFrame 0 saved :: fs) opener
+flushSepPairs project t s e rest stack ((BracketFrame f saved _) :: fs) opener =
+  flushSepPairsGo
+    project
+    t
+    s
+    e
+    rest
+    stack
+    f
+    (BracketFrame 0 saved False :: fs)
+    opener
 
 flushSepPairsGo : (Token -> Int -> Int -> a) ->
   Token ->
@@ -236,7 +281,7 @@ flushClosePairs : (Token -> Int -> Int -> a) ->
   List a
 flushClosePairs project t s e rest stack [] opener =
   project t s e :: layoutWith project rest stack [] t (opener || isOpener t)
-flushClosePairs project t s e rest stack ((BracketFrame f saved) :: fs) _ =
+flushClosePairs project t s e rest stack ((BracketFrame f saved _) :: fs) _ =
   flushClosePairsGo project t s e rest stack f fs saved
 
 flushClosePairsGo : (Token -> Int -> Int -> a) ->
@@ -288,7 +333,7 @@ applyNlFramePairs : (Token -> Int -> Int -> a) ->
   List a
 applyNlFramePairs project col off top stack rest [] prev opener =
   applyNlTopPairs project col off top stack rest [] prev opener
-applyNlFramePairs project col off top stack rest ((BracketFrame f saved) :: fs) prev opener
+applyNlFramePairs project col off top stack rest ((BracketFrame f saved inGuard) :: fs) prev opener
   | f > 0 =
     applyNlTopPairs
       project
@@ -297,7 +342,7 @@ applyNlFramePairs project col off top stack rest ((BracketFrame f saved) :: fs) 
       top
       stack
       rest
-      (BracketFrame f saved :: fs)
+      (BracketFrame f saved inGuard :: fs)
       prev
       opener
   | col > top
@@ -308,11 +353,17 @@ applyNlFramePairs project col off top stack rest ((BracketFrame f saved) :: fs) 
         project
         rest
         (col :: stack)
-        (BracketFrame 1 saved :: fs)
+        (BracketFrame 1 saved False :: fs)
         TNewline
         False
   | otherwise =
-    layoutWith project rest stack (BracketFrame f saved :: fs) prev opener
+    layoutWith
+      project
+      rest
+      stack
+      (BracketFrame f saved inGuard :: fs)
+      prev
+      opener
 
 applyNlTopPairs : (Token -> Int -> Int -> a) ->
   Int ->

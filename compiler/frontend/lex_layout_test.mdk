@@ -128,3 +128,148 @@ test "extern bind exact ranges" =
 extern f : String -> String
   bind c "f"
 """)
+
+layoutTokens : String -> List String
+layoutTokens src = map tokenToString (applyLayoutTokens (scanRaw src))
+
+test "a comma between guard qualifiers keeps the arms block of a bracket open" = expectEach
+  [
+    (
+      "match arm",
+      expectEqual
+        [
+          "LPAREN",
+          "MATCH",
+          "IDENT \"o\"",
+          "INDENT",
+          "IDENT \"x\"",
+          "IF",
+          "IDENT \"a\"",
+          "COMMA",
+          "IDENT \"b\"",
+          "FAT_ARROW",
+          "INT 1",
+          "NEWLINE",
+          "DEDENT",
+          "COMMA",
+          "INT 2",
+          "RPAREN",
+          "NEWLINE",
+          "NEWLINE",
+          "EOF",
+        ]
+        (layoutTokens """
+(match o
+  x if a, b => 1, 2)
+"""),
+    ),
+    (
+      "clause guard",
+      expectEqual
+        [
+          "LPAREN",
+          "IDENT \"x\"",
+          "FAT_ARROW",
+          "INDENT",
+          "IDENT \"h\"",
+          "PIPE",
+          "IDENT \"a\"",
+          "COMMA",
+          "IDENT \"b\"",
+          "EQUAL",
+          "INT 1",
+          "NEWLINE",
+          "DEDENT",
+          "COMMA",
+          "INT 2",
+          "RPAREN",
+          "NEWLINE",
+          "NEWLINE",
+          "EOF",
+        ]
+        (layoutTokens """
+(x =>
+  h | a, b = 1, 2)
+"""),
+    ),
+    (
+      "an if expression in an arm body",
+      expectEqual
+        [
+          "LPAREN",
+          "MATCH",
+          "IDENT \"o\"",
+          "INDENT",
+          "IDENT \"x\"",
+          "FAT_ARROW",
+          "IF",
+          "IDENT \"a\"",
+          "THEN",
+          "INT 1",
+          "ELSE",
+          "INT 2",
+          "NEWLINE",
+          "DEDENT",
+          "COMMA",
+          "INT 3",
+          "RPAREN",
+          "NEWLINE",
+          "NEWLINE",
+          "EOF",
+        ]
+        (layoutTokens """
+(match o
+  x => if a then 1 else 2, 3)
+"""),
+    ),
+  ]
+
+test "an interpolation hole is free-form, and its end closes the blocks inside it" =
+  let hole = [
+    "INTERP_OPEN \"x\"",
+    "STRING \"z\"",
+    "INTERP_END \"y\"",
+    "NEWLINE",
+    "NEWLINE",
+    "EOF",
+  ]
+  expectEach [
+    (
+      "line break after a line comment",
+      expectEqual hole (layoutTokens "\"x\\{\n-- \\{ \"\n\"z\"}y\"\n"),
+    ),
+    (
+      "line break after a trailing comment",
+      expectEqual hole (layoutTokens "\"x\\{ -- c\n    \"z\"\n  }y\"\n"),
+    ),
+    ("no comment", expectEqual hole (layoutTokens "\"x\\{\n  \"z\"}y\"\n")),
+    (
+      "a match block in each of two holes",
+      expectEqual
+        [
+          "INTERP_OPEN \"\"",
+          "MATCH",
+          "IDENT \"o\"",
+          "INDENT",
+          "IDENT \"x\"",
+          "FAT_ARROW",
+          "INT 1",
+          "NEWLINE",
+          "DEDENT",
+          "INTERP_MID \"\"",
+          "MATCH",
+          "IDENT \"o\"",
+          "INDENT",
+          "IDENT \"x\"",
+          "FAT_ARROW",
+          "INT 2",
+          "NEWLINE",
+          "DEDENT",
+          "INTERP_END \"\"",
+          "NEWLINE",
+          "NEWLINE",
+          "EOF",
+        ]
+        (layoutTokens "\"\\{match o\n  x => 1}\\{match o\n  x => 2}\"\n"),
+    ),
+  ]
