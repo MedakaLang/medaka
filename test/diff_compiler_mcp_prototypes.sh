@@ -1,5 +1,5 @@
 #!/bin/sh
-# shell-because: external-harness The subject is scripts/mcp_bench/prototypes/exercise.py and its installed subprocess experiment.
+# shell-because: external-harness The subjects are the installed supervisor experiments, driven by scripts/mcp_bench/prototypes/{exercise,supervise}.py.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -17,7 +17,11 @@ MEDAKA_STRICT=1 "$root/medaka" build "$root/scripts/mcp_bench/prototypes/install
 sh "$root/scripts/make_dist.sh" "$tmp"
 tar -xzf "$tmp"/*.tar.gz -C "$tmp"
 bundle=$(find "$tmp" -type d -name 'medaka-*' -prune)
-python3 "$root/scripts/mcp_bench/prototypes/exercise.py" "$bundle" "$tmp/supervisor" "$root"
+python3 "$root/scripts/mcp_bench/prototypes/exercise.py" "$bundle"
+for part in framing workspace worker supervisor; do
+  "$root/medaka" test "$root/scripts/mcp_bench/prototypes/${part}_test.mdk"
+done
+python3 "$root/scripts/mcp_bench/prototypes/supervise.py" "$bundle" "$tmp/supervisor" "$root"
 
 case $(uname -s) in
   Linux|Darwin) ;;

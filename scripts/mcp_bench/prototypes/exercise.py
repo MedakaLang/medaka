@@ -1,4 +1,7 @@
-"""Independent subprocess checks for the two installed supervisor experiments."""
+"""Independent subprocess checks for the installed Python supervisor experiment.
+
+The Medaka supervisor is checked by `supervise.py`.
+"""
 import json
 import ctypes
 import errno
@@ -80,11 +83,9 @@ def semantic(result, bad):
         raise AssertionError('semantic delegation control failed: ' + text)
 
 
-def exercise(candidate, scenario):
-    if candidate != 'paired':
-        raise ValueError('expected paired experiment')
+def exercise(scenario):
     transcript.clear()
-    bundle, supervisor = scenario['bundle'], scenario['supervisor']
+    bundle = scenario['bundle']
     if sys.platform != 'linux':
         raise RuntimeError('offline control currently requires Linux seccomp')
     control = subprocess.run([sys.executable, '-c', 'import socket; socket.socket()'], preexec_fn=offline, capture_output=True, text=True)
@@ -95,9 +96,6 @@ def exercise(candidate, scenario):
         a.mkdir(); b.mkdir()
         assert not (a / 'medaka').exists()
         manifest = assemble('python', {'bundle': bundle}, [], root / 'installed')
-        assemble('medaka', {'bundle': bundle, 'supervisor': supervisor}, [], root / 'medaka-installed')
-        failure = subprocess.check_output([str(root / 'medaka-installed' / 'supervisor')], cwd=a, text=True)
-        assert 'unavailable' in failure
         worker = manifest['worker']
         def fake_worker(name, initialize, tool="{'result': {}}", child=False, exit_after=False):
             path = root / name
@@ -214,11 +212,10 @@ for line in sys.stdin:
                     os.kill(int(pid_file.read_text()), 9)
                 except ProcessLookupError:
                     pass
-        return {'python': 'offline seccomp control, A/B/A, replacement, hash/missing, stdout and semantic controls passed',
-                'medaka': 'live lifecycle unavailable (candidate disqualified)'}
+        return {'python': 'offline seccomp control, A/B/A, replacement, hash/missing, stdout and semantic controls passed'}
 
 
 if __name__ == '__main__':
-    result = exercise('paired', {'bundle': sys.argv[1], 'supervisor': sys.argv[2], 'checkout': sys.argv[3]})
+    result = exercise({'bundle': sys.argv[1]})
     for candidate, observation in result.items():
         print(candidate + ': ' + observation)

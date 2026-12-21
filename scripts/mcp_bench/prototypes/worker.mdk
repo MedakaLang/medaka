@@ -1,0 +1,360 @@
+{- | One `medaka mcp` process: started, asked, and stopped.
+
+   A worker answers one call at a time, so its owner must not start a second
+   call before the first has returned. A call that ends any other way than with
+   an answer leaves the worker unusable: what it was doing cannot be taken
+   back, and a late answer would be read as the next call's. Stop it and
+   launch another. -}
+
+import async.{Async, liftIO, spawn}
+import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
+import framing.{Partial, feed}
+import framing as Framing
+import json.{Json(..), jObject, get, asString, asInt, parse, render}
+import process.{
+  ExitStatus(..), OutputStream(..), PipeChoice(..), GroupChoice(..),
+  StartError(..), closeStdin, dispose, pid, pollExit, spawnOptions
+}
+import process_async.{
+  CancelToken, Deadline, ReadResult(..), StartResult(..), WaitResult(..),
+  WriteResult(..), after, newCancelToken, readUntil, startUntil, terminateUntil,
+  waitUntil, writeUntil
+}
+import string.{drop, trim}
+import time.duration.{Duration, millis, seconds}
+import workspace.{fileStamp}
+
+{- | Where and how a worker runs: the compiler to run, the directory a
+   relative path in a call is read from, and its whole environment. -}
+public export data Launch = Launch {
+  program : String,
+  workDir : String,
+  environment : List (String, String),
+}
+
+{- | A running worker. -}
+export data Worker = Worker {
+  process : Process *,
+  launched : Launch,
+  stamp : (Int, Float),
+  partial : Ref Partial,
+  lines : Ref (List Bytes),
+  complaints : Ref String,
+  nextId : Ref Int,
+  usable : Ref Bool,
+  identity : Ref (Option Json),
+  introduced : Ref (Option Json),
+}
+
+{- | Why a call has no answer. -}
+public export data CallFailure =
+  -- | The worker ended, with what is known of how.
+  | WorkerEnded String
+  -- | The time limit passed.
+  | CallTimedOut
+  -- | The caller cancelled it.
+  | CallCancelled
+  -- | The worker answered with something that is not an answer to this call.
+  | BadAnswer String
+  -- | The worker refused the call, with its error code and message.
+  | CallRefused Int String
+  deriving (Eq, Debug)
+
+{- | The key a worker's identity travels under in `_meta`. -}
+export
+identityKey : String
+identityKey = "medaka-lang.dev/identity"
+
+{- | `params` with the request for the worker's identity added. -}
+export
+askingIdentity : List (String, Json) -> Json
+askingIdentity params =
+  jObject (params ++ [("_meta", jObject [(identityKey, JBool True)])])
+
+{- | The identity a result carries, if it carries one. -}
+export
+identityOf : Json -> Option Json
+identityOf result = andThen (get "_meta" result) (get identityKey)
+
+-- The longest message a worker may send.
+answerLimit : Int
+answerLimit = 64 * 1024 * 1024
+
+startLimit : Duration
+startLimit = seconds 30
+
+{- | Whether a worker can take another call: its last one was answered, and it
+   has not ended since. -}
+export
+isUsable : Worker -> <Exec> Bool
+isUsable w = !w.usable && pollExit w.process == Ok None
+
+{- | The executable file the worker was launched from, as it was then. -}
+export
+launchStamp : Worker -> (Int, Float)
+launchStamp w = w.stamp
+
+{- | The executable the worker was launched from. -}
+export
+launchedProgram : Worker -> String
+launchedProgram w = w.launched.program
+
+{- | What the worker last said of itself. -}
+export
+lastIdentity : Worker -> Option Json
+lastIdentity w = !w.identity
+
+{- | What the worker said of itself when it started. It reads the prelude once,
+   then, so this is what it still holds however the sources move later. -}
+export
+firstIdentity : Worker -> Option Json
+firstIdentity w = !w.introduced
+
+{- | The worker's process id, while it runs. -}
+export
+processId : Worker -> <Exec> Option Int
+processId w = toOption (pid w.process)
+
+{- | Starts a worker and has it introduce itself.
+
+   The executable is examined before the launch and again after, and a launch
+   it changed under is thrown away and tried again, so the worker's stamp is
+   that of the file it runs. -}
+export
+launch : Launch -> Async <Clock, Exec, FileRead | e> (Result String Worker)
+launch how = attempt 3
+  where
+    attempt tries = defer
+      before <- liftIO (_ => fileStamp how.program)
+      match before
+        None => deferPure (Err "there is no compiler at \{how.program}")
+        Some stamp => defer
+          started <- begin how stamp
+          now <- liftIO (_ => fileStamp how.program)
+          match started
+            Err why => deferPure (Err why)
+            Ok w if now == before => deferPure (Ok w)
+            Ok w => defer
+              stop w
+              if tries <= 1 then
+                deferPure
+                  (Err "\{how.program} kept changing while it was started")
+              else
+                attempt (tries - 1)
+
+begin : Launch ->
+  (Int, Float) ->
+  Async <Clock, Exec, FileRead | e> (Result String Worker)
+begin how stamp = defer
+  deadline <- after startLimit
+  let options = { spawnOptions |
+    arguments = ["mcp"],
+    workDir = how.workDir,
+    environment = how.environment,
+    stdin = Piped,
+    stdout = Piped,
+    stderr = Piped,
+    group = OwnGroup,
+  }
+  started <- startUntil how.program options deadline (newCancelToken ())
+  match started
+    Err (StartRejected e) => deferPure (Err (display e))
+    Err (StartCleanupPending e _) => deferPure (Err (display e))
+    Ok (Started process) =>
+      let w = Worker {
+        process = process,
+        launched = how,
+        stamp = stamp,
+        partial = Ref Framing.empty,
+        lines = Ref [],
+        complaints = Ref "",
+        nextId = Ref 1,
+        usable = Ref True,
+        identity = Ref None,
+        introduced = Ref None,
+      }
+      defer
+        spawn (listen w)
+        introduce w
+    Ok _ => deferPure (Err "\{how.program} did not start in time")
+
+-- The handshake. A worker that does not complete it is stopped here.
+introduce : Worker -> Async <Clock, Exec, FileRead | e> (Result String Worker)
+introduce w = defer
+  let params = askingIdentity [
+    ("protocolVersion", JString workerProtocol),
+    ("capabilities", jObject []),
+    (
+      "clientInfo",
+      jObject [
+        ("name", JString "medaka-supervisor"),
+        ("version", JString "1"),
+      ],
+    ),
+  ]
+  answer <- call w "initialize" params startLimit (newCancelToken ())
+  match answer
+    Ok result =>
+      let version = andThen (get "protocolVersion" result) asString
+      if version == Some workerProtocol then defer
+        liftIO (_ => w.introduced := !w.identity)
+        deferPure (Ok w)
+      else defer
+        stop w
+        deferPure
+          (Err
+            "\{w.launched.program} does not speak MCP \{workerProtocol}, the version this supervisor uses")
+    Err why => defer
+      stop w
+      deferPure (Err (failureText w.launched.program why))
+
+-- The MCP revision spoken with workers, whatever the client speaks.
+workerProtocol : String
+workerProtocol = "2025-11-25"
+
+{- | A failure in a sentence, about the compiler at `program`. -}
+export
+failureText : String -> CallFailure -> String
+failureText program (WorkerEnded how) = "\{program} \{how}"
+failureText program CallTimedOut = "\{program} did not answer in time"
+failureText _ CallCancelled = "the call was cancelled"
+failureText program (BadAnswer what) = "\{program} \{what}"
+failureText _ (CallRefused _ message) = message
+
+-- Keeps the end of what the worker writes to standard error, until it ends.
+listen : Worker -> Async <Clock, Exec, FileRead | e> Unit
+listen w = deferThen (after (seconds 315360000)) go
+  where
+    go forever = defer
+      got <- readUntil w.process ChildStderr 4096 forever (newCancelToken ())
+      match got
+        Ok (Read bytes) =>
+          w.complaints := keepEnd 2000 (!w.complaints ++ decodeUtf8Lossy bytes)
+          go forever
+        _ => deferPure ()
+
+-- The last [n] characters of [text].
+keepEnd : Int -> String -> String
+keepEnd n text = drop (max 0 (stringLength text - n)) text
+
+{- | Sends one request and waits for its answer, for at most `limit`. -}
+export
+call : Worker ->
+  String ->
+  Json ->
+  Duration ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
+call w method params limit token = defer
+  deadline <- after limit
+  let id = !w.nextId
+  let request = jObject [
+    ("jsonrpc", JString "2.0"),
+    ("id", JInt id),
+    ("method", JString method),
+    ("params", params),
+  ]
+  liftIO (_ => w.nextId := id + 1)
+  sent <- writeUntil
+    w.process
+    (encodeUtf8 (render request ++ "\n"))
+    deadline
+    token
+  outcome <- match sent
+    Ok (Written _) => answerTo w id deadline token
+    Ok (WriteTimedOut _) => deferPure (Err CallTimedOut)
+    Ok (WriteCancelled _) => deferPure (Err CallCancelled)
+    Err _ => ending w
+  liftIO (_ => settle w outcome)
+  deferPure outcome
+
+settle : Worker -> Result CallFailure Json -> Unit
+settle w (Ok result) = match identityOf result
+  None => ()
+  known => w.identity := known
+settle _ (Err (CallRefused _ _)) = ()
+settle w (Err _) = w.usable := False
+
+answerTo : Worker ->
+  Int ->
+  Deadline <Clock, Exec, FileRead | e> ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
+answerTo w id deadline token = go ()
+  where
+    go _ = match !w.lines
+      line :: rest => defer
+        liftIO (_ => w.lines := rest)
+        match readAnswer id (decodeUtf8Lossy line)
+          Some outcome => deferPure outcome
+          None => go ()
+      [] => defer
+        got <- readUntil w.process ChildStdout 65536 deadline token
+        match got
+          Ok (Read bytes) => match feed answerLimit bytes !w.partial
+            Ok (lines, partial) => defer
+              liftIO (_ =>
+                w.lines := lines
+                w.partial := partial)
+              go ()
+            Err size =>
+              deferPure
+                (Err
+                  (BadAnswer
+                    "sent an answer longer than \{intToString answerLimit} bytes (\{intToString size})"))
+          Ok EndOfStream => ending w
+          Ok ReadTimedOut => deferPure (Err CallTimedOut)
+          Ok ReadCancelled => deferPure (Err CallCancelled)
+          Err _ => ending w
+
+{- | What one line from a worker means to the call `id`. `None` is a
+   notification, which answers nothing. -}
+export
+readAnswer : Int -> String -> Option (Result CallFailure Json)
+readAnswer id line = match parse line
+  Err _ => Some (Err (BadAnswer "sent a line that is not JSON"))
+  Ok message => match (
+    get "id" message,
+    get "result" message,
+    get "error" message,
+  )
+    (None, _, _) if isSome (get "method" message) => None
+    (Some (JInt n), result, error) if n == id
+      && get "jsonrpc" message == Some (JString "2.0") => match (result, error)
+      (Some value, None) => Some (Ok value)
+      (None, Some e) => match (
+        andThen (get "code" e) asInt,
+        andThen (get "message" e) asString,
+      )
+        (Some code, Some text) => Some (Err (CallRefused code text))
+        _ => Some (Err (BadAnswer "sent a malformed error"))
+      _ => Some (Err (BadAnswer "sent neither a result nor an error"))
+    _ => Some (Err (BadAnswer "answered a call it was not asked"))
+
+-- How the worker ended, once its pipes say it has.
+ending : Worker -> Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
+ending w = defer
+  deadline <- after (seconds 2)
+  waited <- waitUntil w.process deadline (newCancelToken ())
+  let how = match waited
+    Ok (ChildExited (Exited code)) => "exited with status \{intToString code}"
+    Ok (ChildExited (Signalled number _)) =>
+      "was killed by signal \{intToString number}"
+    _ => "closed its output"
+  let said = trim !w.complaints
+  deferPure
+    (Err (WorkerEnded (if said == "" then how else "\{how}, saying: \{said}")))
+
+{- | Stops a worker and every process it started that is still in its group,
+   and releases it. -}
+export
+stop : Worker -> Async <Clock, Exec, FileRead | e> Unit
+stop w = defer
+  liftIO (_ => w.usable := False)
+  liftIO (_ => bestEffort "the signal below stops it" (closeStdin w.process))
+  deadline <- after (seconds 10)
+  stopped <- terminateUntil w.process (millis 500) deadline
+  liftIO (_ =>
+    bestEffort
+      "a process that cannot be collected stays listed"
+      (dispose w.process))

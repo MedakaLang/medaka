@@ -1,0 +1,33 @@
+import bytes.{encodeUtf8, decodeUtf8Lossy}
+import framing.{empty, feed, held}
+import list.{reverse}
+import test.{expectEqual}
+
+-- The lines a list of chunks yields, and the bytes left over.
+feedAll : Int -> List String -> Result Int (List String, Int)
+feedAll limit chunks = go chunks empty []
+  where
+    go [] partial lines = Ok (reverse lines, held partial)
+    go (c :: rest) partial lines = match feed limit (encodeUtf8 c) partial
+      Err size => Err size
+      Ok (more, next) =>
+        go rest next (reverse (map decodeUtf8Lossy more) ++ lines)
+
+test "a line split over chunks comes out whole" =
+  expectEqual (Ok (["abcd", "e"], 1)) (feedAll 10 ["ab", "cd\ne\n", "f"])
+
+test "one chunk may hold several lines, and empty ones" =
+  expectEqual (Ok (["a", "", "b"], 0)) (feedAll 10 ["a\n\nb\n"])
+
+test "a character split between chunks is not damaged" =
+  match feed 10 (encodeUtf8 "é\n") empty
+    Ok (lines, _) => expectEqual ["é"] (map decodeUtf8Lossy lines)
+    Err _ => expectEqual "a line" "too long"
+
+test "a line at the limit passes and one byte more is refused" =
+  expectEqual
+    (Ok (["abc"], 0), Err 4)
+    (feedAll 3 ["ab", "c\n"], feedAll 3 ["ab", "cd\n"])
+
+test "an unfinished line is bounded too" =
+  expectEqual (Err 4) (feedAll 3 ["ab", "cd"])

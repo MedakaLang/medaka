@@ -1,0 +1,87 @@
+import fs.{makeDirAll, writeFile, createSymlink, canonicalizePath}
+import json.{Json, parse}
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{withScratchDir}
+import workspace.{
+  Kind(..), Match(..), Toolchain(..), defaultToolchain, judge, kindOf, rootOf
+}
+
+-- A scratch tree: a compiler checkout with a project nested in it, a worktree
+-- of it (whose `.git` is a file), and a project outside any repository, with an empty
+-- `.git` directory in it that makes no repository.
+tree : String -> <FileLink, FileRead, FileWrite> Result String String
+tree given = mapErr display (do
+  dir <- canonicalizePath given
+  makeDirAll "\{dir}/repo/.git"
+  makeDirAll "\{dir}/repo/compiler/tools"
+  makeDirAll "\{dir}/repo/stdlib"
+  makeDirAll "\{dir}/repo/nested/lib"
+  makeDirAll "\{dir}/repo/wt/compiler"
+  makeDirAll "\{dir}/repo/wt/stdlib"
+  makeDirAll "\{dir}/app/src"
+  makeDirAll "\{dir}/app/src/.git"
+  writeFile "\{dir}/repo/.git/HEAD" "ref: refs/heads/main"
+  writeFile "\{dir}/repo/compiler/medaka.toml" ""
+  writeFile "\{dir}/repo/stdlib/core.mdk" ""
+  writeFile "\{dir}/repo/nested/medaka.toml" ""
+  writeFile "\{dir}/repo/wt/.git" "gitdir: elsewhere"
+  writeFile "\{dir}/app/medaka.toml" ""
+  createSymlink "\{dir}/repo" "\{dir}/alias"
+  Ok dir)
+
+inTree : (String -> <FileLink, FileRead, FileWrite> Expectation) ->
+  <IO> Expectation
+inTree check = withScratchDir (given => match tree given
+  Err e => fail e
+  Ok dir => check dir)
+
+test "a path belongs to the nearest checkout above it" = inTree
+  (dir => expectAll [
+    expectEqual
+      (Ok "\{dir}/repo")
+      (rootOf "\{dir}/repo/compiler/tools/mcp.mdk"),
+    expectEqual (Ok "\{dir}/repo") (rootOf "\{dir}/repo/nested/lib/a.mdk"),
+    expectEqual (Ok "\{dir}/repo/wt") (rootOf "\{dir}/repo/wt/compiler/a.mdk"),
+    expectEqual (Ok "\{dir}/app") (rootOf "\{dir}/app/src/main.mdk"),
+  ])
+
+test "a symlink to a checkout is the same workspace" = inTree (dir =>
+  expectEqual (Ok "\{dir}/repo") (rootOf "\{dir}/alias/stdlib/core.mdk"))
+
+test "a relative path names no workspace" =
+  expectEqual
+    (Err "`src/main.mdk` is not an absolute path")
+    (rootOf "src/main.mdk")
+
+test "only a compiler checkout is answered for by its own build" = inTree
+  (dir =>
+    expectEqual
+      (Own, Installed)
+      (
+        defaultToolchain (kindOf "\{dir}/repo"),
+        defaultToolchain (kindOf "\{dir}/app"),
+      ))
+
+saying : String -> Option Json
+saying state = toOption (parse "{\"sources\":{\"state\":\"\{state}\"}}")
+
+-- The verdict for a worker that said [first] when it started and [now] after
+-- the call, with its executable unchanged.
+said : String -> String -> Match
+said first now = judge Own (saying first) (saying now) True
+
+test "only the worker's own word makes an answer matching" = expectAll [
+  expectEqual Matching (said "matching" "matching"),
+  expectEqual Stale (said "matching" "stale"),
+  expectEqual Unproven (said "matching" "unknown"),
+  expectEqual Unproven (judge Own (saying "matching") None True),
+  expectEqual Stale (judge Own (saying "matching") (saying "matching") False),
+  expectEqual
+    Baseline
+    (judge Installed (saying "matching") (saying "matching") True),
+]
+
+test "a worker that started on edited sources never matches" =
+  expectEqual
+    (Stale, Stale)
+    (said "stale" "matching", said "unknown" "matching")
