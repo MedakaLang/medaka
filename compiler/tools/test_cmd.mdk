@@ -599,7 +599,7 @@ pinIndexForTarget target userDecls = do
 -- `^runtime error \[E-PANIC\]`, which this note cannot match.
 -- The exemption PREDICATE alone, with no side effect — shared by the printing
 -- CLI arm (`runTest`, which pairs it with `exemptNotice`) and the silent,
--- data-returning arm `runTestReport`/`medaka mcp`'s medaka_test uses (#1443).
+-- data-returning arm (`runTestReportPinned`).
 -- Doctest presence still wins over the `test`/`prop` exemption (same precedence
 -- as before the factor-out).
 --
@@ -720,9 +720,9 @@ underMedakaRepoTestDir target =
   let d = dirOf target
   baseOf d == "test" && fileExists (joinPath (dirOf d) "compiler/medaka.toml")
 
--- The exemption ANNOUNCEMENT, on the printing arm only (#1680).  The silent
--- twin (`runTestReport`, for MCP/`--json`) has no stderr channel of its own and
--- makes the same decision without it.
+-- The exemption's announcement, on the printing arm only.  The silent twin
+-- (`runTestReportPinned`, for MCP and `--json`) has no stderr channel of its own
+-- and makes the same decision without it.
 exemptNotice : Bool -> String -> List Decl -> <IO> Unit
 exemptNotice False _ _ = ()
 exemptNotice True target userDecls =
@@ -3313,74 +3313,21 @@ erroredText target told msg = match toldLine told msg
   Some first => "the same error as \{target}:\{intToString first}, above"
   None => msg
 
--- ── structured (non-printing) report — for `medaka mcp`'s medaka_test (#252) ──
--- Returns the doctest RunResult (per-example ExResult details) plus a PropResult
--- per property for `target`, WITHOUT printing anything: the human `medaka test`
--- path (runTest/driveAll above) is left entirely intact.  It reuses the SAME
--- drivers — `prepareMulti`/`prepareSingle` for the trees, `runChosen` for
--- doctests, `propsReportPinned` for props — so
--- what medaka_test decides can never diverge from what `medaka test` would
--- decide, only how it is reported.  The prelude sources are parsed+desugared
--- here (mirroring runTest), and the module-search roots are derived exactly as
--- the CLI does (entry dir + project root, then stdlib).
+-- ── the structured report: `--json` and `medaka mcp`'s medaka_test ───────────
+-- The printing arm's run returned as data.  It loads, gates and runs a file
+-- through the functions the printing arm uses, so the two cannot disagree on
+-- what a file's rows are, only on how they are shown.  A file its gate refuses
+-- returns that error and no rows.  An exempt file (`typecheckExempt`) runs, and
+-- the last component says that its typecheck was skipped, since this path has no
+-- stderr to print the notice on.
 --
--- #1443: gated by the SAME exemption decision (`typecheckExempt`, less
--- `typecheckFirst`) and the same two gates `runTest` uses (`singleFileGate`
--- prelude-only, `prepareMulti`'s per-module verdict import-bearing), so a module that fails the type check can
--- no longer report a green (empty, `"ok":true`) summary here — the located
--- type-error text is returned as the first element instead, and no phase runs
--- (mirrors `runTest`, which never reaches a phase on a gate failure).  A
--- correctly EXEMPTED module (`test`/`prop`-bearing, no doctest) still runs
--- doctests+props normally with `None` here, just without the CLI's stderr
--- notice, since this path has no stderr channel of its own.
+-- Rows are under the engines the caller asks for.  An interpreter-only run cannot
+-- see a miscompile, so a caller that asked for the interpreter presents its rows
+-- as passing under eval, never as an unqualified pass.
 --
--- Results are under the engine(s) the caller asks for.  An interpreter-only run
--- cannot see a native-only miscompile (see #81), so a caller that asked for the
--- interpreter must present its results as "passes under eval", never as an
--- unqualified pass.
---
--- #2295 (d): the return tuple carries a 4th element, the `test "…"` phase's
--- structured results (`testDeclsReportPinned`, above), plus a 5th, whether the
--- module was exempted from typechecking (`typecheckExempt`, F7: #1680/#1443's
--- skip marker would otherwise be human-arm-stderr-only, invisible to `--json`/MCP).
---
--- `cases`/`filterOpt` (F1) and `includeTestDecls` (F3) are per-caller: `medaka
--- mcp`'s `medaka_test` (#252/#1443) passes `(100, None, False)` — unchanged
--- counts/filtering (MCP has no --cases/--filter of its own) AND, as of F3,
--- the test-decl phase is no longer EVALUATED AT ALL on this path (previously
--- it always ran and only its result was discarded, so a panicking `test "…"`
--- decl could still kill the MCP server even though medaka_test never reports
--- test decls).  `medaka test --json` (the CLI, #2295) passes the user's own
--- `--cases`/`--filter` and `True`, so the JSON and human `medaka test` arms
--- agree on ALL THREE phases' counts for one target.
-export
-runTestReport : List Engine ->
-  String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Int ->
-  Option String ->
-  Bool ->
-  <IO> (Option String, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-runTestReport engines runtimeSrc coreSrc target tsrc stdlibDir cases filterOpt includeTestDecls =
-  let (err, runs, props, tests, skipped) =
-    runTestReportPinned
-      engines
-      runtimeSrc
-      coreSrc
-      target
-      tsrc
-      (targetDesugared tsrc)
-      stdlibDir
-      cases
-      filterOpt
-      includeTestDecls
-      ""
-      omEmpty
-  (map renderTestReportError err, runs, props, tests, skipped)
-
+-- With [includeTestDecls] False the `test "…"` phase is not evaluated:
+-- medaka_test passes it, because a panicking body would end the MCP server for a
+-- result the tool does not report.
 runTestReportPinned : List Engine ->
   String ->
   String ->
@@ -3566,7 +3513,7 @@ testNamesOf [] = []
 testNamesOf ((DTest _ name _) :: rest) = name :: testNamesOf rest
 testNamesOf (_ :: rest) = testNamesOf rest
 
--- The import-bearing arm of `runTestReport`: the SAME one load + one
+-- The import-bearing arm of `runTestReportPinned`: the SAME one load + one
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
 -- MCP and the CLI can never disagree about a module.
 reportMulti : List Engine ->
@@ -5313,18 +5260,10 @@ pinCasesOr : Int -> TestPin -> Int
 pinCasesOr fallback pin = optionOr fallback pin.pinCases
 
 -- ── test-decl phase as pure data (#2295 (d)) ────────────────────────────────
--- Symmetric with `propsReportPinned` above: the same single-file/multi-module split
--- `runTestDecls` uses, but collecting a `(name, line, ExResult)` per `test
--- "…"` decl instead of printing.  Exists so `medaka test --json` can report
--- the SAME `test "…"` counts the human runner does — `runTestReport`'s
--- structured contract (medaka mcp's medaka_test, #1443) deliberately excludes
--- this phase entirely (see `runTestReport`'s `includeTestDecls` parameter),
--- so this is a second, CLI-only consumer of the same discovery/eval
--- machinery, not a change to what medaka_test reports.  `filterOpt` mirrors
--- `runTestDeclsPinned`'s `filterTestsByName` (F1).
+-- One row per `test "…"` decl, which both the printing phase and `medaka test
+-- --json` read, so the two report the same counts.
 --
--- #2588: each result carries the `Engine` that produced it, so `--json` can tag
--- it.  Under `--engines eval,native` a file's tests appear once per engine —
+-- Each result carries the `Engine` that produced it, so `--json` can tag it.  Under `--engines eval,native` a file's tests appear once per engine —
 -- the same test judged twice is two results, not one, because that is exactly
 -- the disagreement a second engine exists to expose.
 testDeclsReportPinned : List Engine ->
@@ -6159,16 +6098,12 @@ export
 testFilesGo : List Engine ->
   Report ->
   String ->
-  String ->
-  String ->
   Int ->
   Option String ->
   Option Int ->
   List String ->
-  (Bool, Bool) ->
-  <IO> (Bool, Bool)
-testFilesGo _ _ _ _ _ _ _ _ [] acc = acc
-testFilesGo engines report _ _ stdlibDir cases filterOpt seedOpt files acc =
+  <IO> WalkOutcome
+testFilesGo engines report stdlibDir cases filterOpt seedOpt files =
   let medaka = executablePath ()
   let childArgvs =
     map (testChildArgs engines report cases filterOpt seedOpt) files
@@ -6185,24 +6120,18 @@ testFilesGo engines report _ _ stdlibDir cases filterOpt seedOpt files acc =
         seedAssignments () ++ prefix ++ childAckPrefix f ++ [medaka] ++ argv)
       files
       childArgvs
-  let (failedSoFar, seenSoFar) = acc
-  let (WalkOutcome failed seen notMissed) =
+  let walk =
     if jobs <= 1 then
-      testFilesSerial
-        "env"
-        files
-        argvs
-        (WalkOutcome failedSoFar seenSoFar False)
+      testFilesSerial "env" files argvs nothingWalked
     else
-      testFilesReport
-        files
-        (runCommandBatch "env" jobs argvs)
-        (WalkOutcome failedSoFar seenSoFar False)
+      testFilesReport files (runCommandBatch "env" jobs argvs) nothingWalked
   closeGroupWalk groups
   -- With `--filter`, a directory run fails when no file matched anything: a
   -- file whose tests all miss the filter is not a failure, but a filter that
   -- misses every file is as much an error as it is for a single file.
-  (failed || isSome filterOpt && not notMissed, seen)
+  { walk |
+    walkFailed = walk.walkFailed || isSome filterOpt && not walk.walkNotMissed,
+  }
 
 -- The `env` assignment that splits the core budget (an explicit
 -- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at
@@ -6242,11 +6171,15 @@ dropAckLine file out = replaceAll (walkAckLine file ++ "\n") "" out
 -- a seed line, and some child was not a filter miss. A child that did not start
 -- or that died is not a miss, so only a child that ran and matched nothing
 -- leaves the last field False.
-data WalkOutcome = WalkOutcome {
+public export data WalkOutcome = WalkOutcome {
   walkFailed : Bool,
   walkSeed : Bool,
   walkNotMissed : Bool,
 }
+
+nothingWalked : WalkOutcome
+nothingWalked =
+  WalkOutcome { walkFailed = False, walkSeed = False, walkNotMissed = False }
 
 walkJoin : WalkOutcome -> WalkOutcome -> WalkOutcome
 walkJoin (WalkOutcome f s n) (WalkOutcome f2 s2 n2) =
@@ -6261,8 +6194,7 @@ testFilesSerial : String ->
   WalkOutcome ->
   <IO> WalkOutcome
 testFilesSerial medaka (f :: rest) (argv :: argvs) acc =
-  let one =
-    testFilesReport [f] [runCommand medaka argv] (WalkOutcome False False False)
+  let one = testFilesReport [f] [runCommand medaka argv] nothingWalked
   testFilesSerial medaka rest argvs (walkJoin acc one)
 testFilesSerial _ _ _ acc = acc
 

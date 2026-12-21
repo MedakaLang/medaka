@@ -189,6 +189,7 @@ import tools.test_cmd.{
   cliSeedOnFailure,
   checkTestMdkRoster,
   testFilesGo,
+  WalkOutcome(..),
   runEvalWorker,
 }
 import tools.probe_transcript.{testSeedRef}
@@ -2472,16 +2473,10 @@ runTestProjectCmd engines report cases filterOpt seedOpt =
 -- now (mirrors this slice's scope — the directory/multi-target walk stays
 -- human-text-only).
 --
--- Built on `runTestReport` rather than `mcp.mdk`'s `testReportJson`: that
--- function's envelope deliberately excludes the `test "…"` phase (#1443,
--- #252 scope), and this slice's acceptance requires the JSON and human arms
--- to agree INCLUDING that phase — so a CLI-side renderer that folds in the
--- `test "…"` results `runTestReport` now also returns is needed; adapting
--- `testReportJson` in place would have changed medaka_test's (unrelated,
--- settled) contract.  F1: `cases`/`filterOpt` ARE now threaded through (they
--- are easy to drop here, and dropping them makes `--json --filter`/`--cases`
--- report on ALL tests regardless) — `--seed` already reaches this path
--- unchanged, via `seedPropRng` in `runTestCmd` before this function is called.
+-- `mcp.mdk`'s `testReportJson` is a different envelope: medaka_test does not run
+-- the `test "…"` phase, and the JSON and human arms of `medaka test` agree on all
+-- three phases.  `--seed` reaches this path through `seedPropRng` in `runTestCmd`,
+-- before this function is called.
 runTestJsonCmd : List Engine -> Int -> Option String -> String -> <IO> Unit
 runTestJsonCmd engines cases filterOpt target =
   -- An eval-engine panic aborts this process before the report prints; the
@@ -2565,19 +2560,10 @@ runTestManyTargets engines report cases filterOpt seedOpt targets =
       let stdlibDir = root ++ "/stdlib"
       let rosterOk = checkTestMdkRoster root targets files
       reportSupervisedTrees stdlibDir rtPath corePath
-      let (anyFailed, seedSeen) = testFilesGo
-        engines
-        report
-        rtPath
-        corePath
-        stdlibDir
-        cases
-        filterOpt
-        seedOpt
-        files
-        (False, False)
-      if anyFailed || not rosterOk then
-        if seedSeen then printTestSeedLine ()
+      let walk =
+        testFilesGo engines report stdlibDir cases filterOpt seedOpt files
+      if walk.walkFailed || not rosterOk then
+        if walk.walkSeed then printTestSeedLine ()
         stageExit 1
 
 -- The trees' verdict for a `test` run that hands every file to a child process:
