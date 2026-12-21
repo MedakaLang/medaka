@@ -5,7 +5,7 @@
 -- This file is over 3,000 code lines because the driver, its report twin and the
 -- three engines' per-file orchestration share one prepared pair and one abort
 -- rule, so they live together.  The merged-probe glue (`mergesNativeArms` and
--- the functions it calls) stays here: it reads `TestPair` and the property phase,
+-- the functions it calls) stays here: it reads `ProgramTrees` and the property phase,
 -- which `native_probe.mdk` cannot import without a cycle.
 --
 -- Exports:
@@ -792,7 +792,7 @@ singleFileGateParts : Bool ->
   String ->
   List String ->
   List Decl ->
-  <IO> (Option TestReportError, Option TestPair)
+  <IO> (Option TestReportError, Option ProgramTrees)
 singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
   let trust = targetTrust target stdlibDir
   let guard = internalGuardFor trust.etTrusted trust.etClass
@@ -855,7 +855,7 @@ singleFileGate : Bool ->
   String ->
   List String ->
   List Decl ->
-  <IO> (Option String, Option TestPair)
+  <IO> (Option String, Option ProgramTrees)
 singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots userDecls =
   let (err, held) =
     singleFileGateParts
@@ -906,7 +906,7 @@ frontUserDecls d fallback = match resolvedModules d.fdResolved
   (_, decls) :: _ => decls
   [] => fallback
 
--- `prepareSingleDiags`' elaboration as the gate's one drive: it poses the
+-- `prepareSingle`'s elaboration as the gate's one drive: it poses the
 -- value-main obligation the check drive poses, and keeps the pair the phases
 -- go on to read.  It does not apply the target profile's capability check, so a
 -- profile-gated `main` that `check` refuses can still pass this gate.
@@ -916,7 +916,7 @@ singlePairDrive : List Decl ->
   List String ->
   List Decl ->
   ResolvedProgram ->
-  <IO> (TestPair, TcReport, DriveOutputs)
+  <IO> (ProgramTrees, TcReport, DriveOutputs)
 singlePairDrive runtimeDecls coreDecls target roots userDecls resolved =
   let (livePrelude, rootId) = singleRootScope coreDecls target roots userDecls
   let rawM = [(rootId, userDecls)]
@@ -927,9 +927,14 @@ singlePairDrive runtimeDecls coreDecls target roots userDecls resolved =
       resolveSingle runtimeDecls livePrelude rootId userDecls
     else
       resolved
-  let ((coreM, modsM), factsM, _, report, outputs) =
+  let ((core, modules), facts, _, report, outputs) =
     elaborateModulesMangledReport (valueMainCandidate coreDecls rawM) driven
-  (TestPair runtimeDecls livePrelude coreM rawM modsM factsM, report, outputs)
+  let written = WrittenProgram {
+    runtime = runtimeDecls,
+    core = livePrelude,
+    modules = rawM,
+  }
+  (ProgramTrees { written, core, modules, facts }, report, outputs)
 
 -- The doctest phase elaborates its own tree under its own module path, after
 -- the gate's pair was elaborated and before that pair is evaluated, so the
@@ -1257,26 +1262,37 @@ filterMatchedNothing (Some sub) tsrc userDecls =
 -- and `test "…"` phases select their bodies by decl SHAPE out of the elaborated
 -- root module, so sharing the injected trees with them is inert; the injection
 -- is empty for a module with no doctests.
---
---   TestPair runtime rawCore core raw mods facts  loaded source declarations paired
---                                   with the elaborated, ctor-mangled graph every
---                                   phase evaluates and the facts of the
---                                   elaboration that produced it
---   TestPairErr msg     a loader failure standing in for it, so each phase
---                       reports it exactly as it always has
-data TestPair =
-  | TestPair (List Decl) (List Decl) (List Decl) (List (String, List Decl)) (List (String, List Decl)) ProgramFacts
-  | TestPairErr String
 
--- Helper elaboration is a second, temporary graph elaboration used only by
--- custom Arbitrary property parameters.  It carries the reduced helper graph
--- and the route words whose helpers the typechecker rejected.
-data HelperValidation =
-  HelperValidation TestPair (List PropHelper) (OrdMap String) (Option String)
+-- A program as written: desugared, not yet elaborated.
+data WrittenProgram = WrittenProgram {
+  runtime : List Decl,
+  core : List Decl,
+  modules : List (String, List Decl),
+}
 
--- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are NOT
--- interchangeable, which is why this is a separate type rather than a third
--- `TestPair` constructor: the single-file arm elaborates the one `__main__` unit
+-- A program as written beside its elaboration: the constructor-mangled trees
+-- every phase evaluates, and the facts of the elaboration that produced them.
+data ProgramTrees = ProgramTrees {
+  written : WrittenProgram,
+  core : List Decl,
+  modules : List (String, List Decl),
+  facts : ProgramFacts,
+}
+
+-- What came of elaborating the bridges custom `Arbitrary` parameters need, a
+-- second graph elaboration beside the program's own: the graph with the accepted
+-- [helpers] in its last module, the message for each route word whose bridge
+-- the typechecker rejected, and a [fault] when a bridge changed a diagnostic
+-- outside its own source, which leaves no helper in use.
+data HelperValidation = HelperValidation {
+  trees : ProgramTrees,
+  helpers : List PropHelper,
+  rejected : OrdMap String,
+  fault : Option String,
+}
+
+-- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are not
+-- interchangeable: the single-file arm elaborates the one `__main__` unit
 -- beside the whole of core, and a core file under test (`programIsCore`) runs
 -- with core folded into that unit, so cross-unit constructor mangling sees a
 -- different program than the pair form's shape does.
@@ -1287,13 +1303,13 @@ data HelperValidation =
 -- examples' resolve of the tree it elaborates, when `singleExamplesResolved`
 -- handed it on.
 data DoctestTrees =
-  | DtPair TestPair
+  | DtPair (Result String ProgramTrees)
   | DtSingle (List Decl) (List Decl) String (List String) (List Decl) (Option ResolvedProgram)
 
 -- The gate judges the graph as written. Only a phase that runs can force
 -- its prepared trees. Interpreter doctests elaborate their injected entry then;
 -- every other phase receives the pair already computed by the gate.
-type Prepared = Unit -> <IO> TestPair
+type Prepared = Unit -> <IO> Result String ProgramTrees
 
 -- One import-bearing target as `prepareMulti` is asked to prepare it: the
 -- stdlib directory and the prelude sources, the target and its search roots,
@@ -1409,7 +1425,7 @@ prepareMultiParts request =
   match loaded
     Err le => (
       loadGate stdlibDir target le,
-      preparedPair (TestPairErr (loadErrorMessage le)),
+      preparedPair (Err (loadErrorMessage le)),
       request.mrSynthResults,
     )
     Ok (mods, _) =>
@@ -1526,7 +1542,8 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
         let (elaborated, _, _) = drive written
         (
           None,
-          preparedPair (pairOfElab sibling rsrc csrc rawModules elaborated),
+          preparedPair
+            (Ok (treesOfElab sibling rsrc csrc rawModules elaborated)),
         )
       refused => (refused, preparedPair unelaboratedTrees)
     else
@@ -1548,7 +1565,8 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
         preparedPair
           (option
             unelaboratedTrees
-            (pairOfElab sibling rsrc csrc rawModules)
+            (elaborated =>
+              Ok (treesOfElab sibling rsrc csrc rawModules elaborated))
             elaborated),
       )
 
@@ -1584,27 +1602,29 @@ seedTestTrees request mods resolved = match request.mrShipped
         (map dropPathTriple mods)
     seedStdlibTreeFiles failWith prelude owned mods (resolvedModules resolved)
 
--- The phases' trees: [modules] paired with their elaboration.
-pairOfElab : List SiblingPair ->
+-- The phases' trees: [modules] beside their elaboration.
+treesOfElab : List SiblingPair ->
   String ->
   String ->
   List (String, List Decl) ->
   ElabResult ->
-  TestPair
-pairOfElab sibling rsrc csrc modules elaborated = match elaborated
-  ElabResult { erCore = coreE, erModules = modulesE, ... } =>
-    uncurryPair
-      (desugaredPrelude rsrc)
-      (desugaredPrelude csrc)
-      modules
-      (mangleCtorCollisionsPair sibling (coreE, modulesE))
-      (withSibling sibling (factsOfElab elaborated))
+  ProgramTrees
+treesOfElab sibling rsrc csrc rawModules elaborated =
+  let written = WrittenProgram {
+    runtime = desugaredPrelude rsrc,
+    core = desugaredPrelude csrc,
+    modules = rawModules,
+  }
+  let (core, modules) =
+    mangleCtorCollisionsPair sibling (elaborated.erCore, elaborated.erModules)
+  let facts = withSibling sibling (factsOfElab elaborated)
+  ProgramTrees { written, core, modules, facts }
 
 -- Stands in for the trees of a graph resolve rejected.  Its gate is an error, so
 -- no phase reads them.
-unelaboratedTrees : TestPair
+unelaboratedTrees : Result String ProgramTrees
 unelaboratedTrees =
-  TestPairErr
+  Err
     "medaka test: internal error: a graph resolve rejected has no elaborated trees"
 
 type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)
@@ -1634,7 +1654,7 @@ recordingTestDrive request sibling chainKey mods =
       keys
       resolved
 
-preparedPair : TestPair -> Prepared
+preparedPair : Result String ProgramTrees -> Prepared
 preparedPair pair =
   _ =>
     injectedExampleDiags := omEmpty
@@ -1688,21 +1708,22 @@ forceInjected : ResolveWalk ->
   List Decl ->
   ResolvedProgram ->
   Option ResolvedProgram ->
-  <IO> TestPair
+  <IO> Result String ProgramTrees
 forceInjected walk sibling rsrc csrc drive mods synthDecls written injectedProgram =
   let injected = injectIntoLast synthDecls (desugaredModPairs mods)
   let resolved = match injectedProgram
     Some program => program
     None => injectedResolved walk written synthDecls
   let (elab, _, _) = drive False resolved
-  match elab
-    ElabResult { erPerModule = perModule, ... } =>
-      injectedExampleDiags := exampleDiagLines perModule
-      pairOfElab sibling rsrc csrc injected elab
+  injectedExampleDiags := exampleDiagLines elab.erPerModule
+  Ok (treesOfElab sibling rsrc csrc injected elab)
 
 -- The phases' trees, or `unreadTrees` when no phase under `engines` reads
 -- them.  The gate is decided before this and does not depend on it.
-phaseTrees : List Engine -> List Decl -> Prepared -> <IO> TestPair
+phaseTrees : List Engine ->
+  List Decl ->
+  Prepared ->
+  <IO> Result String ProgramTrees
 phaseTrees engines userDecls prepared =
   if treesUnread engines userDecls then unreadTrees else prepared ()
 
@@ -1719,45 +1740,30 @@ hasInterpEngine (EngInterp :: _) = True
 hasInterpEngine (_ :: rest) = hasInterpEngine rest
 
 -- Stands in for the trees whenever `treesUnread` holds.
-unreadTrees : TestPair
+unreadTrees : Result String ProgramTrees
 unreadTrees =
-  TestPairErr
+  Err
     "medaka test: internal error: the elaborated trees were skipped because no selected phase reads them"
-
-uncurryPair : List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  (List Decl, List (String, List Decl)) ->
-  ProgramFacts ->
-  TestPair
-uncurryPair runtimeDecls rawCore rawModules (core, mods) facts =
-  TestPair runtimeDecls rawCore core rawModules mods facts
 
 -- The single-file prop/`test "…"` arm's elaboration: the degenerate 1-module
 -- list over the whole prelude (`programIsCore` ⇒ [], so `medaka test
 -- stdlib/core.mdk` does not double-prepend it).  Built once and shared by the
--- two phases, rather than elaborated once in each.
+-- two phases, rather than elaborated once in each.  Nothing is injected, so the
+-- diagnostics beside it are the `helperElabDiags` of the program.
 prepareSingle : List Decl ->
   List Decl ->
   String ->
   List String ->
   List Decl ->
-  <IO> TestPair
+  <IO> (ProgramTrees, List (String, TcDiag))
 prepareSingle runtimeDecls coreDecls target roots userDecls =
-  fst (prepareSingleDiags runtimeDecls coreDecls target roots userDecls)
-
--- `prepareSingle` beside its elaboration's diagnostics.  Nothing is injected,
--- so they are the `helperElabDiags` of the pair it returns.
-prepareSingleDiags : List Decl ->
-  List Decl ->
-  String ->
-  List String ->
-  List Decl ->
-  <IO> (TestPair, List (String, TcDiag))
-prepareSingleDiags runtimeDecls coreDecls target roots userDecls =
   let (livePrelude, rootId) = singleRootScope coreDecls target roots userDecls
-  perfRow "test-elab" "single" (_ =>
-    helperElaboration runtimeDecls livePrelude [(rootId, userDecls)] [])
+  let written = WrittenProgram {
+    runtime = runtimeDecls,
+    core = livePrelude,
+    modules = [(rootId, userDecls)],
+  }
+  perfRow "test-elab" "single" (_ => helperElaboration written [])
 
 -- One `[perf]` row (`MEDAKA_PERF`, support/timer.mdk) around a step of the
 -- harness itself, so the parent's load, gate, phase elaboration and prop
@@ -1769,16 +1775,19 @@ perfRow label ops work =
   emitPhase (perfEnabled ()) label (now () - t0) ops
   result
 
--- `preparePlannedPropRequests` under the `prop-plan` row.
-planPropRequestsTimed : String ->
-  List PlanModule ->
-  List PropRequest ->
+-- [requests] planned against the program's root module, under the `prop-plan`
+-- row.
+planProps : String ->
   List Decl ->
+  ProgramTrees ->
+  List PropRequest ->
   <IO> Result PlanError (PlanEnv, List PreparedPropRequest)
-planPropRequestsTimed root modules requests rootProps = perfRow
-  "prop-plan"
-  root
-  (_ => preparePlannedPropRequests root modules requests rootProps)
+planProps target userDecls trees requests =
+  let root = rootPlanModuleId trees.written.modules target
+  let modules = planModules trees
+  let props = elaboratedRootProps trees.modules userDecls
+  perfRow "prop-plan" root (_ =>
+    preparePlannedPropRequests root modules requests props)
 
 driveAll : List Engine ->
   Report ->
@@ -1970,7 +1979,7 @@ driveSingle : List Engine ->
   Int ->
   Option String ->
   List Decl ->
-  Option TestPair ->
+  Option ProgramTrees ->
   String ->
   PinIndex ->
   <IO> Bool
@@ -2086,14 +2095,15 @@ singlePhaseTrees : List Engine ->
   String ->
   List String ->
   List Decl ->
-  Option TestPair ->
-  <IO> TestPair
+  Option ProgramTrees ->
+  <IO> Result String ProgramTrees
 singlePhaseTrees engines runtimeDecls coreDecls target roots userDecls held =
   if treesUnread engines userDecls then
     unreadTrees
   else match held
-    Some pair => pair
-    None => prepareSingle runtimeDecls coreDecls target roots userDecls
+    Some trees => Ok trees
+    None =>
+      Ok (fst (prepareSingle runtimeDecls coreDecls target roots userDecls))
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or
@@ -2181,7 +2191,7 @@ nativeTestArmsOf engine includeTests userDecls tsrc filterOpt file index =
 
 -- `nativeRunsFor` on the import-bearing arm, whose pair is already prepared.
 multiNativeRuns : List Engine ->
-  TestPair ->
+  Result String ProgramTrees ->
   String ->
   String ->
   List Decl ->
@@ -2224,7 +2234,7 @@ multiNativeRuns engines pair target tsrc userDecls examples synthResults include
 -- phase evaluates is elaborated in between.  The first component is that early
 -- pair, None when each arm runs on a probe of its own; [trees] builds it.
 singleNativeRuns : List Engine ->
-  (Unit -> <IO> TestPair) ->
+  (Unit -> <IO> Result String ProgramTrees) ->
   String ->
   String ->
   List Decl ->
@@ -2236,7 +2246,7 @@ singleNativeRuns : List Engine ->
   Option String ->
   String ->
   PinIndex ->
-  <IO> (Option TestPair, Option NativeArmResults)
+  <IO> (Option (Result String ProgramTrees), Option NativeArmResults)
 singleNativeRuns engines trees target tsrc userDecls examples synthResults laterPhases includeTests cases filterOpt file index =
   let merges =
     mergesNativeArms
@@ -2274,7 +2284,7 @@ singleNativeRuns engines trees target tsrc userDecls examples synthResults later
 -- engine; `pair` the trees the property phase reads.
 nativeRunsFor : Bool ->
   List Engine ->
-  TestPair ->
+  Result String ProgramTrees ->
   String ->
   String ->
   List Decl ->
@@ -2319,7 +2329,7 @@ nativeRunsFor _ _ _ _ _ _ _ _ _ _ _ _ _ = None
 -- The compiled property phase on the leaf the merged probe hands it: the path
 -- `propsReportEngines` takes for a compiled engine.
 nativePropPhase : Engine ->
-  TestPair ->
+  Result String ProgramTrees ->
   String ->
   String ->
   List Decl ->
@@ -2332,16 +2342,12 @@ nativePropPhase : Engine ->
 nativePropPhase engine pair target tsrc userDecls cases filterOpt file index leaf
   | not (hasProps userDecls) = []
   | otherwise = match pair
-    TestPairErr _ => []
-    TestPair runtimeM rawCoreM coreM rawM modsM _ =>
+    Err _ => []
+    Ok trees =>
       compiledPropRows
         engine
         leaf
-        runtimeM
-        rawCoreM
-        coreM
-        rawM
-        modsM
+        trees
         target
         tsrc
         userDecls
@@ -2548,13 +2554,18 @@ runChosen : DoctestTrees ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> RunResult
-runChosen (DtPair (TestPairErr e)) examples synthResults =
+runChosen (DtPair (Err e)) examples synthResults =
   buildDetailsFrom (Err e) synthResults examples
-runChosen (DtPair (TestPair _runtimeM _rawCoreM coreM _rawM modsM facts)) examples synthResults =
+runChosen (DtPair (Ok trees)) examples synthResults =
   -- The root's full env (locals, imports, globals); an example's synth binding
   -- is in its local cells, first in this flattened list.
   let rendered =
-    let env = evalModulesRootEnvFacts facts (testCapableExterns ()) coreM modsM
+    let env =
+      evalModulesRootEnvFacts
+        trees.facts
+        (testCapableExterns ())
+        trees.core
+        trees.modules
     renderExamples env injectedExampleDiags.value synthResults examples
   buildDetailsFrom (Ok rendered) synthResults examples
 runChosen (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram) examples synthResults =
@@ -2821,7 +2832,7 @@ elaborateModulesMangledReport valueMain resolved =
 -- prop would "fail".
 runPropsPinned : List Engine ->
   Report ->
-  TestPair ->
+  Result String ProgramTrees ->
   Option NativeArmResults ->
   EvalWorkerRows ->
   String ->
@@ -2835,10 +2846,10 @@ runPropsPinned : List Engine ->
 runPropsPinned engines report pair native worker target tsrc userDecls cases filterOpt file index
   | not (hasProps userDecls) = (True, noTally)
   | otherwise = match pair
-    TestPairErr err =>
+    Err err =>
       ePutStrLn err
       (False, noTally)
-    TestPair runtimeM rawCoreM coreM rawM modsM _ =>
+    Ok trees =>
       let rows =
         gradeProps
           index
@@ -2847,11 +2858,7 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
             propsReportEngines
               engines
               worker
-              runtimeM
-              rawCoreM
-              coreM
-              rawM
-              modsM
+              trees
               target
               tsrc
               userDecls
@@ -3623,7 +3630,7 @@ reportSingle : List Engine ->
   Bool ->
   List Decl ->
   Bool ->
-  Option TestPair ->
+  Option ProgramTrees ->
   String ->
   PinIndex ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
@@ -3812,7 +3819,7 @@ doctestReportGo xs0 trees native target tsrc userDecls examples synthResults = g
 -- for its selected file, derives per-engine requests (including a pin's replay
 -- seed/case count), then grades the raw rows separately.
 propsReportPinned : List Engine ->
-  TestPair ->
+  Result String ProgramTrees ->
   Option NativeArmResults ->
   EvalWorkerRows ->
   String ->
@@ -3826,26 +3833,19 @@ propsReportPinned : List Engine ->
 propsReportPinned engines pair native worker target tsrc userDecls cases filterOpt file index
   | not (hasProps userDecls) = []
   | otherwise = match pair
-    TestPairErr _ => []
-    TestPair runtimeM rawCoreM coreM rawM modsM _ => nativePropRowsOr
-      engines
-      native
-      (_ =>
-        propsReportEngines
-          engines
-          worker
-          runtimeM
-          rawCoreM
-          coreM
-          rawM
-          modsM
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index)
+    Err _ => []
+    Ok trees => nativePropRowsOr engines native (_ =>
+      propsReportEngines
+        engines
+        worker
+        trees
+        target
+        tsrc
+        userDecls
+        cases
+        filterOpt
+        file
+        index)
 
 -- One compiled engine's properties, run on [leaf].  Bridges are elaborated only
 -- for a file with a custom `Arbitrary` parameter.  The plan that finds them is
@@ -3853,11 +3853,7 @@ propsReportPinned engines pair native worker target tsrc userDecls cases filterO
 -- and case count, so these are not the requests the engine runs.
 compiledPropRows : Engine ->
   NativePropLeaf ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
+  ProgramTrees ->
   String ->
   String ->
   List Decl ->
@@ -3866,17 +3862,12 @@ compiledPropRows : Engine ->
   String ->
   PinIndex ->
   <IO> List PropResult
-compiledPropRows engine leaf runtimeM rawCoreM coreM rawM modsM target tsrc userDecls cases filterOpt file index =
-  let modules = planModules rawCoreM coreM rawM modsM
+compiledPropRows engine leaf trees target tsrc userDecls cases filterOpt file index =
   let requestsOn name =
     propRequestsFor index file name userDecls cases filterOpt
   let requests = requestsOn (engineName engine)
-  let structural = _ => leaf target tsrc modules requests
-  match (planPropRequestsTimed
-    (rootPlanModuleId rawM target)
-    modules
-    (requestsOn (engineName EngInterp))
-    (elaboratedRootProps modsM userDecls))
+  let structural = _ => leaf target tsrc (planModules trees) requests
+  match planProps target userDecls trees (requestsOn (engineName EngInterp))
     Err _ => structural ()
     Ok (planEnv, planned) =>
       let plans = preparedPlans planned
@@ -3885,10 +3876,8 @@ compiledPropRows engine leaf runtimeM rawCoreM coreM rawM modsM target tsrc user
         _ =>
           validateHelperPlans
               planEnv
-              (helperElabDiags runtimeM rawCoreM rawM)
-              runtimeM
-              rawCoreM
-              rawM
+              (helperElabDiags trees.written)
+              trees.written
               plans
             |> bridgedPropRows engine leaf target tsrc userDecls requests
 
@@ -3897,11 +3886,7 @@ compiledPropRows engine leaf runtimeM rawCoreM coreM rawM modsM target tsrc user
 -- results still arrive after a panicking generator, shrinker, or property body.
 propsReportEngines : List Engine ->
   EvalWorkerRows ->
-  List Decl ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
+  ProgramTrees ->
   String ->
   String ->
   List Decl ->
@@ -3910,7 +3895,7 @@ propsReportEngines : List Engine ->
   String ->
   PinIndex ->
   <IO> List PropResult
-propsReportEngines engines worker runtimeM rawCoreM coreM rawM modsM target tsrc userDecls cases filterOpt file index = flatMap rowsOf engines
+propsReportEngines engines worker trees target tsrc userDecls cases filterOpt file index = flatMap rowsOf engines
   where
     rowsOf engine = match probeBackendOf engine
       None => workerPropRows worker
@@ -3918,11 +3903,7 @@ propsReportEngines engines worker runtimeM rawCoreM coreM rawM modsM target tsrc
         compiledPropRows
           engine
           (runNativePlannedPropRequests backend)
-          runtimeM
-          rawCoreM
-          coreM
-          rawM
-          modsM
+          trees
           target
           tsrc
           userDecls
@@ -3972,7 +3953,7 @@ workerScopeOf False = PropsOnly
 evalWorkerFor : WorkerScope ->
   List Engine ->
   String ->
-  TestPair ->
+  Result String ProgramTrees ->
   String ->
   String ->
   List Decl ->
@@ -3981,24 +3962,20 @@ evalWorkerFor : WorkerScope ->
   String ->
   PinIndex ->
   <IO> EvalWorkerRows
-evalWorkerFor _ _ _ (TestPairErr _) _ _ _ _ _ _ _ = EvalWorkerRows [] []
-evalWorkerFor scope engines stdlibDir (TestPair _ _ _ _ modsM _) target tsrc userDecls cases filterOpt file index
+evalWorkerFor _ _ _ (Err _) _ _ _ _ _ _ _ = EvalWorkerRows [] []
+evalWorkerFor scope engines stdlibDir (Ok trees) target tsrc userDecls cases filterOpt file index
   | not (hasInterpEngine engines) = EvalWorkerRows [] []
   | otherwise =
+    let props = propRequestsFor index file "eval" userDecls cases filterOpt
+    let tests = match scope
+      PropsAndTests => rootTestsOf filterOpt tsrc trees.modules userDecls
+      PropsOnly => []
     superviseEvalWorker
       (propWorkerCli stdlibDir)
       (dirOf stdlibDir)
       target
       filterOpt
-      (evalWorkerRequests (propRequestsFor
-        index
-        file
-        "eval"
-        userDecls
-        cases
-        filterOpt) (match scope
-        PropsAndTests => rootTestsOf filterOpt tsrc modsM userDecls
-        PropsOnly => []))
+      (evalWorkerRequests props tests)
 
 -- The properties first, then each test by its position among [tests].
 evalWorkerRequests : List PropRequest ->
@@ -4235,7 +4212,6 @@ runEvalWorkerSource target nonce filterOpt requests prelude tsrc userDecls =
           nonce
           (work ())
           None
-          runtimeDecls
           target
           tsrc
           userDecls
@@ -4245,13 +4221,12 @@ runEvalWorkerSource target nonce filterOpt requests prelude tsrc userDecls =
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let (pair, diags) =
-      prepareSingleDiags runtimeDecls coreDecls target roots userDecls
+    let (trees, diags) =
+      prepareSingle runtimeDecls coreDecls target roots userDecls
     runEvalRequestRows
       nonce
-      pair
+      (Ok trees)
       (Some diags)
-      runtimeDecls
       target
       tsrc
       userDecls
@@ -4274,102 +4249,69 @@ emitPlanErrorRows nonce err requests =
 -- makes helper validation drive its own baseline. Every row reaches stdout
 -- through [nonce]'s framing, one at a time as it is known.
 runEvalRequestRows : String ->
-  TestPair ->
+  Result String ProgramTrees ->
   Option (List (String, TcDiag)) ->
-  List Decl ->
   String ->
   String ->
   List Decl ->
   Option String ->
   List EvalWorkerRequest ->
   <IO> Unit
-runEvalRequestRows nonce pair held runtimeDecls target tsrc userDecls filterOpt requests =
+runEvalRequestRows nonce pair held target tsrc userDecls filterOpt requests =
   let props = workerPropRequests requests
   if isNonEmptyL props then
     runEvalPropRows nonce pair held target tsrc userDecls props
   if any isTestRequest requests then
-    runEvalTestRows
-      nonce
-      pair
-      runtimeDecls
-      target
-      tsrc
-      userDecls
-      filterOpt
-      requests
+    runEvalTestRows nonce pair target tsrc userDecls filterOpt requests
 
 runEvalPropRows : String ->
-  TestPair ->
+  Result String ProgramTrees ->
   Option (List (String, TcDiag)) ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
   <IO> Unit
-runEvalPropRows nonce (TestPairErr message) _ _ _ _ requests =
+runEvalPropRows nonce (Err message) _ _ _ _ requests =
   emitWorkerRuntimeRows
     nonce
     requests
     "interpreter property worker could not prepare properties: \{message}"
-runEvalPropRows nonce (TestPair runtimeM rawCoreM coreM rawM modsM factsM) held target tsrc userDecls requests =
-  let root = rootPlanModuleId rawM target
-  let modules = planModules rawCoreM coreM rawM modsM
-  match (planPropRequestsTimed
-    root
-    modules
-    requests
-    (elaboratedRootProps modsM userDecls))
+runEvalPropRows nonce (Ok trees) held target tsrc userDecls requests =
+  match planProps target userDecls trees requests
     Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
-      match customPlansReachable planEnv (preparedPlans rows)
-        [] => runEvalPreparedRows nonce planEnv [] rows tsrc coreM modsM factsM
+      let plans = preparedPlans rows
+      match customPlansReachable planEnv plans
+        [] => runEvalPreparedRows nonce planEnv [] rows tsrc trees
         _ =>
           let baseline = match held
             Some diags => diags
-            None => helperElabDiags runtimeM rawCoreM rawM
-          runValidatedEvalRequests
-            nonce
-            (validateHelperPlans
-              planEnv
-              baseline
-              runtimeM
-              rawCoreM
-              rawM
-              (preparedPlans rows))
-            target
-            tsrc
-            userDecls
-            requests
+            None => helperElabDiags trees.written
+          validateHelperPlans planEnv baseline trees.written plans
+            |> runValidatedEvalRequests nonce target tsrc userDecls requests
 
+-- The rows whose bridge did not elaborate report that; the rest run over the
+-- graph [validation] elaborated.
 runValidatedEvalRequests : String ->
-  HelperValidation ->
   String ->
   String ->
   List Decl ->
   List PropRequest ->
+  HelperValidation ->
   <IO> Unit
-runValidatedEvalRequests nonce (HelperValidation (TestPairErr message) _ _ _) _ _ _ requests =
-  emitWorkerRuntimeRows
-    nonce
-    requests
-    "interpreter property helpers could not prepare: \{message}"
-runValidatedEvalRequests nonce (validation@(HelperValidation (TestPair _ rawCoreM coreM rawM modsM factsM) helpers _ _)) target tsrc userDecls requests =
-  match (planPropRequestsTimed
-    (rootPlanModuleId rawM target)
-    (planModules rawCoreM coreM rawM modsM)
-    requests
-    (elaboratedRootProps modsM userDecls))
+runValidatedEvalRequests nonce target tsrc userDecls requests validation =
+  match planProps target userDecls validation.trees requests
     Err err => emitPlanErrorRows nonce err requests
-    Ok (planEnv, rows) =>
+    Ok (planEnv, planned) =>
+      let rows = rejectUnbridged planEnv "eval" validation planned
       runEvalPreparedRows
         nonce
         planEnv
-        helpers
-        (rejectUnbridged planEnv "eval" validation rows)
+        validation.helpers
+        rows
         tsrc
-        coreM
-        modsM
-        factsM
+        validation.trees
 
 -- The marker goes out once the root environment exists and before the first
 -- law runs; each row follows as its law finishes.
@@ -4378,14 +4320,10 @@ runEvalPreparedRows : String ->
   List PropHelper ->
   List PreparedPropRequest ->
   String ->
-  List Decl ->
-  List (String, List Decl) ->
-  ProgramFacts ->
+  ProgramTrees ->
   <IO> Unit
-runEvalPreparedRows nonce env helpers rows tsrc coreM modsM factsM = withRootEvalEnv
-  factsM
-  coreM
-  modsM
+runEvalPreparedRows nonce env helpers rows tsrc trees = withRootEvalEnv
+  trees
   (evalEnv =>
     emitEvalPropPrepared nonce
     streamPreparedPropRequests
@@ -4394,19 +4332,23 @@ runEvalPreparedRows nonce env helpers rows tsrc coreM modsM factsM = withRootEva
       rows
       (propLineTests tsrc)
       evalEnv
-      (coreM ++ flatMap snd modsM)
+      (programDecls trees)
       (emitEvalPropRow nonce))
 
--- [consume] over the root environment of [coreM] and [modsM], inside the bracket
--- of [facts], the facts of the elaboration that produced them.
-withRootEvalEnv : ProgramFacts ->
-  List Decl ->
-  List (String, List Decl) ->
-  (EvalEnv (Value <IO>) -> <IO> a) ->
-  <IO> a
-withRootEvalEnv facts coreM modsM consume =
+-- [consume] over the root environment of [trees], inside the bracket of the
+-- facts of the elaboration that produced them.
+withRootEvalEnv : ProgramTrees -> (EvalEnv (Value <IO>) -> <IO> a) -> <IO> a
+withRootEvalEnv trees consume =
   consume
-    (evalModulesRootEvalEnvFacts facts (testCapableExterns ()) coreM modsM)
+    (evalModulesRootEvalEnvFacts
+      trees.facts
+      (testCapableExterns ())
+      trees.core
+      trees.modules)
+
+-- The elaborated core and every elaborated module as one list.
+programDecls : ProgramTrees -> List Decl
+programDecls trees = trees.core ++ flatMap snd trees.modules
 
 -- The `test` requests of the mixed [requests] list, which also holds the
 -- properties before them; a row's tag is its request's position in the list.
@@ -4422,31 +4364,28 @@ withRootEvalEnv facts coreM modsM consume =
 -- compiler cannot read the stream's state, so the tests after a culprit draw
 -- from the seed again, not from where the culprit left it.
 runEvalTestRows : String ->
-  TestPair ->
-  List Decl ->
+  Result String ProgramTrees ->
   String ->
   String ->
   List Decl ->
   Option String ->
   List EvalWorkerRequest ->
   <IO> Unit
-runEvalTestRows nonce (TestPairErr message) _ _ _ _ _ requests =
+runEvalTestRows nonce (Err message) _ _ _ _ requests =
   if markerOut requests then () else emitEvalPropPrepared nonce
   emitTestRequestErrors
     nonce
     "interpreter test worker could not prepare tests: \{message}"
     requests
-runEvalTestRows nonce (TestPair _ _ coreM _ modsM factsM) runtimeDecls target tsrc userDecls filterOpt requests = withRootEvalEnv
-  factsM
-  coreM
-  modsM
+runEvalTestRows nonce (Ok trees) target tsrc userDecls filterOpt requests = withRootEvalEnv
+  trees
   (evalEnv =>
     if markerOut requests then () else emitEvalPropPrepared nonce
     seedTestDraws ()
-    let tests = rootTestsOf filterOpt tsrc modsM userDecls
+    let tests = rootTestsOf filterOpt tsrc trees.modules userDecls
     let refused =
       uncapableExternsEnv
-        (runtimeDecls ++ coreM ++ flatMap snd modsM)
+        (trees.written.runtime ++ programDecls trees)
         evalEnv
         tests
     match refused
@@ -4517,104 +4456,75 @@ prependPlans : List GenPlan -> List GenPlan -> List GenPlan
 prependPlans [] acc = acc
 prependPlans (plan :: rest) acc = prependPlans rest (plan :: acc)
 
--- Baseline diagnostics are keyed by their complete typecheck goal.  A helper
--- pass is allowed to add only diagnostics located in a synthetic helper body.
--- `baseline` is the program's own elaboration diagnostics, as
+-- Elaborates [written] with the bridges [plans] need, dropping the plans of
+-- each bridge the typechecker rejects until the rest elaborate.  Baseline
+-- diagnostics are keyed by their complete typecheck goal.  A helper pass is
+-- allowed to add only diagnostics located in a synthetic helper body.
+-- [baseline] is the program's own elaboration diagnostics, as
 -- `helperElabDiags` computes them.
 validateHelperPlans : PlanEnv ->
   List (String, TcDiag) ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
+  WrittenProgram ->
   List GenPlan ->
   HelperValidation
-validateHelperPlans planEnv baseline runtimeM rawCoreM rawM plans =
-  validateHelperPlansGo
-    planEnv
-    runtimeM
-    rawCoreM
-    rawM
-    plans
-    (helperDiagIndex baseline)
-    omEmpty
-
-validateHelperPlansGo : PlanEnv ->
-  List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List GenPlan ->
-  OrdMap Unit ->
-  OrdMap String ->
-  HelperValidation
-validateHelperPlansGo planEnv runtimeM rawCoreM rawM plans0 baseline rejected0 = go plans0 rejected0
+validateHelperPlans planEnv baseline written plans0 = go plans0 omEmpty
   where
+    known = helperDiagIndex baseline
+    withoutHelpers rejected fault = HelperValidation {
+      trees = fst (helperElaboration written []),
+      helpers = [],
+      rejected = rejected,
+      fault = fault,
+    }
     go plans rejected =
       let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
       match helpers
-        [] =>
-          HelperValidation
-            (helperPair runtimeM rawCoreM rawM [])
-            []
-            rejected
-            None
+        [] => withoutHelpers rejected None
         _ =>
-          let (candidate, diags) =
-            helperElaboration runtimeM rawCoreM rawM decls
-          let delta = helperDiagDelta baseline diags
+          let (trees, diags) = helperElaboration written decls
+          let delta = helperDiagDelta known diags
           let helperFiles = helperFileIndex helpers 0 omEmpty
           let (bad, unexpected) =
             helperDiagFailures helperFiles delta omEmpty False
           if isEmpty (omKeys bad) then
             if unexpected then
-              HelperValidation
-                (helperPair runtimeM rawCoreM rawM [])
-                []
+              withoutHelpers
                 rejected
                 (Some
                   "property helper elaboration produced an unattributed diagnostic")
             else
-              HelperValidation candidate helpers rejected None
+              HelperValidation {
+                trees = trees,
+                helpers = helpers,
+                rejected = rejected,
+                fault = None,
+              }
           else
             let merged = mergeHelperFailures rejected bad
-            let kept = filterHelperPlans planEnv merged plans
-            go kept merged
+            go (filterHelperPlans planEnv merged plans) merged
 
-helperPair : List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List Decl ->
-  TestPair
-helperPair runtimeM rawCoreM rawM decls =
-  fst (helperElaboration runtimeM rawCoreM rawM decls)
-
--- One drive over the program with [decls] injected into its last module: the
+-- One drive over [program] with [decls] injected into its last module: the
 -- trees with their facts, and the diagnostics of the same elaboration.
-helperElaboration : List Decl ->
+helperElaboration : WrittenProgram ->
   List Decl ->
-  List (String, List Decl) ->
-  List Decl ->
-  (TestPair, List (String, TcDiag))
-helperElaboration runtimeM rawCoreM rawM decls =
-  let injected = injectIntoLast decls rawM
-  let ((coreM, modsM), factsM, diags) =
-    elaborateModulesMangled (resolveGraph (openWalk runtimeM rawCoreM) injected)
-  (TestPair runtimeM rawCoreM coreM injected modsM factsM, diags)
+  (ProgramTrees, List (String, TcDiag))
+helperElaboration program decls =
+  let written = { program | modules = injectIntoLast decls program.modules }
+  let ((core, modules), facts, diags) =
+    elaborateModulesMangled
+      (resolveGraph (openWalk written.runtime written.core) written.modules)
+  (ProgramTrees { written, core, modules, facts }, diags)
 
 -- The program's own elaboration diagnostics: the baseline a helper pass is
 -- measured against.  A diagnostics-only drive, so it restores the evidence
 -- table the trees evaluated after it were elaborated under.
-helperElabDiags : List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, TcDiag)
-helperElabDiags runtimeM rawCoreM rawM =
+helperElabDiags : WrittenProgram -> List (String, TcDiag)
+helperElabDiags program =
   let elab =
     elaborateModules
-      (testDriveInputs [] rawCoreM)
-      (resolveGraph (openWalk runtimeM rawCoreM) rawM)
-  match elab
-    ElabResult { erPerModule = perModule, erResidual = residual, ... } =>
-      residual ++ perModuleErrors perModule []
+      (testDriveInputs [] program.core)
+      (resolveGraph (openWalk program.runtime program.core) program.modules)
+  elab.erResidual ++ perModuleErrors elab.erPerModule []
 
 perModuleErrors : List (String, (List TcDiag, List TcDiag)) ->
   List (String, TcDiag) ->
@@ -4701,20 +4611,18 @@ bridgedPropRows : Engine ->
   List PropRequest ->
   HelperValidation ->
   <IO> List PropResult
-bridgedPropRows engine _ _ _ _ requests (HelperValidation (TestPairErr message) _ _ _) =
-  map (helperProtocolResult (engineName engine) message) requests
-bridgedPropRows engine leaf target tsrc userDecls requests (validation@(HelperValidation (TestPair _ rawCoreM coreM rawM modsM _) _ _ _)) =
+bridgedPropRows engine leaf target tsrc userDecls requests validation =
   let label = engineName engine
-  let modules = planModules rawCoreM coreM rawM modsM
-  match (planPropRequestsTimed
-    (rootPlanModuleId rawM target)
-    modules
-    requests
-    (elaboratedRootProps modsM userDecls))
+  match planProps target userDecls validation.trees requests
     Err err => preparedResults (map (preparedPlanError label err) requests)
     Ok (env, planned) =>
-      let rows = rejectUnbridged env label validation planned
-      runPreparedNativeRows label leaf rows target tsrc modules
+      runPreparedNativeRows
+        label
+        leaf
+        (rejectUnbridged env label validation planned)
+        target
+        tsrc
+        (planModules validation.trees)
 
 -- Marks the rows whose bridge did not elaborate.  When elaborating the bridges
 -- changed a diagnostic outside their own source, no bridge is trusted: every row
@@ -4725,10 +4633,9 @@ rejectUnbridged : PlanEnv ->
   HelperValidation ->
   List PreparedPropRequest ->
   List PreparedPropRequest
-rejectUnbridged env label (HelperValidation _ _ rejected fault) rows =
-  match fault
-    Some message => rejectPreparedProtocolCustom env label message rows
-    None => rejectPreparedHelpers env label rejected rows
+rejectUnbridged env label validation rows = match validation.fault
+  Some message => rejectPreparedProtocolCustom env label message rows
+  None => rejectPreparedHelpers env label validation.rejected rows
 
 runPreparedNativeRows : String ->
   NativePropLeaf ->
@@ -4894,13 +4801,10 @@ propResultForEngine engine (PropResult _ name status kind detail seed cases) =
 -- order. Keep the source declarations beside their elaborated counterparts so
 -- native property planning retains spelling while it keys semantics by the
 -- resolved declarations; do not reconstruct names from mangled runtime tags.
-planModules : List Decl ->
-  List Decl ->
-  List (String, List Decl) ->
-  List (String, List Decl) ->
-  List PlanModule
-planModules rawCore coreM rawModules runtimeModules =
-  PlanModule "core" rawCore coreM :: planModulesGo rawModules runtimeModules
+planModules : ProgramTrees -> List PlanModule
+planModules trees =
+  PlanModule "core" trees.written.core trees.core
+    :: planModulesGo trees.written.modules trees.modules
 
 planModulesGo : List (String, List Decl) ->
   List (String, List Decl) ->
