@@ -1428,6 +1428,9 @@ nonPatternRows = [
   ),
   ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 4)),
   ("set-literal form", "f = B { 1 } => 1\n", (1, 4)),
+  ("negated literal", "f = (-1) => 1\n", (1, 4)),
+  ("interpolated string", "f = \"a\\{b}\" => 1\n", (1, 4)),
+  ("field access", "f = r.name => 1\n", (1, 4)),
 ]
 
 nonPatternRow : (String, String, (Int, Int)) -> (String, Expectation)
