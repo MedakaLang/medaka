@@ -360,7 +360,10 @@ open index: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 inside: Ok"
 # A slot can get its shape after the function is met: a type variable a later
 # argument settles, or the element type a literal's members and a cons's head
-# are joined at.  The function is bound by the arrow the slot ends with.
+# are joined at.  The function is bound by the arrow the slot ends with, and a
+# field written as a pun is such a slot.  A bound is placed on that function
+# alone: a record that begins with it, a section's operand and an annotated
+# parameter keep their own values.
 bounded="Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]"
 confine_case stored_slot . "main reads outside: Ok
 pushed: $bounded
@@ -371,6 +374,12 @@ arrayed: $bounded
 chosen: $bounded
 slotted: $bounded
 placed: $bounded
+punned: $bounded
+all punned: $bounded
+repunned: $bounded
+copied
+sectioned: Ok
+annotated: Ok
 inside: Ok" interp
 confine_case declared_bound . "direct: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 dotdot: Err ENOTCAPABLE: cfg/link/../stolen.txt $outside [\"cfg/link/*\"]

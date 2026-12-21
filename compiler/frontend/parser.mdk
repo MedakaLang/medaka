@@ -1175,13 +1175,15 @@ anyKV (_ :: rest) = anyKV rest
 
 kvToField : KvItem -> FieldAssign
 kvToField (KvField n e) = FieldAssign n e
-kvToField (KvElem e) = kvElemToField (stripLoc e)
+kvToField (KvElem e) = kvElemToField e
 kvToField _ = FieldAssign "_" (ELit LUnit)
 
 -- a bare element in a record-literal brace is a pun `{ x }` → `{ x = x }`.
+-- The value keeps the element's span: it is the expression the field holds.
 kvElemToField : Expr -> FieldAssign
-kvElemToField (EVar n) = FieldAssign n (EVar n)
-kvElemToField _ = FieldAssign "_" (ELit LUnit)
+kvElemToField e = match stripLoc e
+  EVar n => FieldAssign n e
+  _ => FieldAssign "_" (ELit LUnit)
 
 kvPairs : List KvItem -> List (Expr, Expr)
 kvPairs [] = []
@@ -1218,17 +1220,21 @@ recordUpdateBar _ = expectTok TPipe
 -- (a dotted-path update field).
 recordFieldExpr : Parser (List String, Expr)
 recordFieldExpr = defer
+  s <- getPos
   path <- sepBy1 identNameP (expectTok TDot)
+  q <- getPos
+  loc <- spanLoc s q
   t <- peekP
-  recordFieldExprRest path t
+  recordFieldExprRest path loc t
 
-recordFieldExprRest : List String -> Token -> Parser (List String, Expr)
-recordFieldExprRest path TEqual = defer
+-- [loc] spans the path: a pun's value is the name written there.
+recordFieldExprRest : List String -> Loc -> Token -> Parser (List String, Expr)
+recordFieldExprRest path _ TEqual = defer
   advance
   e <- committedExpr "expected a record field value after `=`" parseBracketElem
   deferPure (path, e)
-recordFieldExprRest [x] _ = deferPure ([x], EVar x)
-recordFieldExprRest _ _ =
+recordFieldExprRest [x] loc _ = deferPure ([x], ELoc loc (EVar x))
+recordFieldExprRest _ _ _ =
   failP "expected `=` after the field name in a record update"
 
 -- desugar a dotted-path update field against the update base:

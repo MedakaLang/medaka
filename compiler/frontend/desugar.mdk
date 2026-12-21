@@ -256,7 +256,7 @@ binMethod m a b body = ImplMethod m [genPVar a, genPVar b] body
 -- Applied bottom-up by mapProg.
 rewriteSugar : Expr -> Expr
 rewriteSugar (EGuards arms) = guardsToCore arms
-rewriteSugar (ESection s) = sectionToCore s
+rewriteSugar (ESection s) = sectionToCore None s
 rewriteSugar (EStringInterp parts) = interpToCore parts
 -- `x := e` (reference write) → `$setRef x e`, the unspellable twin of the
 -- `setRef` extern.  Pure surface sugar: no dedicated typecheck/eval arm — the
@@ -288,6 +288,12 @@ rewriteSugar e = e
 -- An indexed assignment must see its original left-hand side before the
 -- index read is lowered. The remaining sugar inspects the rewritten children.
 lowerSugar : Expr -> Expr
+-- A section is lowered with the span it was written at, before the walk
+-- reaches it bare.
+lowerSugar (ELoc l (written@(ESection _))) =
+  match mapChildren lowerSugar written
+    ESection s => ELoc l (sectionToCore (Some l) s)
+    other => ELoc l (rewriteSugar other)
 lowerSugar e = rewriteSugar (mapChildren lowerSugar (rewriteAssignIndex e))
 
 rewriteAssignIndex : Expr -> Expr
@@ -563,7 +569,9 @@ dropFieldBinders (RecPatField k l _ None) =
 
 -- `(v : T)`, located at its written type.
 annotCheck : String -> Ty -> Expr
-annotCheck v t = locatedAt (firstTyLoc t) (EAnnot (EVar v) t)
+annotCheck v t =
+  let site = firstTyLoc t
+  locatedAt site (EAnnot (locatedAt (map startOf site) (EVar v)) t)
 
 -- `let _ = c` for each check, in order, ahead of [body].
 annotChecks : List Expr -> Expr -> Expr
@@ -574,17 +582,31 @@ annotChecks (check :: rest) body =
 annotGuard : List Expr -> Guard
 annotGuard checks = GBool (annotChecks checks (ELit (LBool True)))
 
--- operator sections → lambdas
-sectionToCore : Section -> Expr
-sectionToCore (SecBare op) =
+-- operator sections → lambdas.  An operand the section leaves out is the
+-- lambda's parameter; its use takes the empty span at an end of the section's
+-- [site], a span no written expression has.
+sectionToCore : Option Loc -> Section -> Expr
+sectionToCore site (SecBare op) =
   ELam
     [
       genPVar secA,
       genPVar secB,
     ]
-    (binOp op (EVar secA) (EVar secB))
-sectionToCore (SecRight op e) = ELam [genPVar secS] (binOp op (EVar secS) e)
-sectionToCore (SecLeft e op) = ELam [genPVar secS] (binOp op e (EVar secS))
+    (binOp
+      op
+      (locatedAt (map startOf site) (EVar secA))
+      (locatedAt (map endOf site) (EVar secB)))
+sectionToCore site (SecRight op e) =
+  ELam [genPVar secS] (binOp op (locatedAt (map startOf site) (EVar secS)) e)
+sectionToCore site (SecLeft e op) =
+  ELam [genPVar secS] (binOp op e (locatedAt (map endOf site) (EVar secS)))
+
+-- The empty span where [loc] starts, and where it ends.
+startOf : Loc -> Loc
+startOf (Loc file line col _ _) = Loc file line col line col
+
+endOf : Loc -> Loc
+endOf (Loc file _ _ line col) = Loc file line col line col
 
 -- `"a\{e}b"` → `"a" ++ display e ++ "b"` (left-associated `++`)
 interpToCore : List InterpPart -> Expr
@@ -1413,11 +1435,17 @@ isVarExpr (EDoOrigin _ e) = isVarExpr e
 isVarExpr (EVar _) = True
 isVarExpr _ = False
 
+-- The value keeps the element's span: it is the expression the field holds.
 punField : Expr -> FieldAssign
-punField (ELoc _ e) = punField e
-punField (EDoOrigin _ e) = punField e
-punField (EVar n) = FieldAssign n (EVar n)
-punField _ = FieldAssign "" (EVar "")
+punField e = match punName e
+  Some n => FieldAssign n e
+  None => FieldAssign "" (EVar "")
+
+punName : Expr -> Option String
+punName (ELoc _ e) = punName e
+punName (EDoOrigin _ e) = punName e
+punName (EVar n) = Some n
+punName _ = None
 
 -- `Name { a, b }` of a record another module declares: this pass sees only the
 -- module's own records, so it lowers that brace as a set literal of the bare

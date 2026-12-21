@@ -12,9 +12,9 @@ fileBodyLoc : Expr -> Option Loc
 fileBoundKey : Loc -> String
 fileBoundSite : String -> Loc -> String
 fileValueKey : String -> Expr -> Option String
-fileValueShape : Expr -> String
 finishFileValueScope : ModuleCtx -> Unit -> Unit
-firstSpan : Expr -> Option Loc
+firstSpanAt : Expr -> Option (Loc, Int)
+firstSpanBelow : Expr -> Option (Loc, Int)
 grantCalleeOf : ModuleCtx -> String -> GrantCallee
 grantChainAt : GraphCtx -> ScopeId -> List GrantBinder
 grantNameIn : TcEnv -> String -> Bool
@@ -27,7 +27,6 @@ markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
-operatorDepth : Expr -> Int
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
@@ -45,6 +44,7 @@ recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
+unplacedFileBound : ModuleCtx -> String -> Unit
 unsettledFileRow : EffRow -> EffRow -> Bool
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledPackedFileBound : Bool -> Mono -> Mono -> Bool

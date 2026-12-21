@@ -400,19 +400,26 @@ fileBoundKey (Loc file line col endLine endCol) =
 -- so a placeholder identifies no body.
 export
 fileBodyLoc : Expr -> Option Loc
-fileBodyLoc e = match firstSpan e
-  Some l if not (isNoLoc l) => Some l
+fileBodyLoc e = map fst (firstSpanAt e)
+
+-- The first located node of [e] in source order, and the number of nodes from
+-- [e] down to it.  Expressions that begin at one span all lie on the one path
+-- that leads to that node, so the count tells them apart.
+firstSpanAt : Expr -> Option (Loc, Int)
+firstSpanAt e = match firstSpanBelow e
+  Some (l, depth) if not (isNoLoc l) => Some (l, depth)
   _ => None
 
-firstSpan : Expr -> Option Loc
-firstSpan (ELoc l _) = Some l
-firstSpan e =
+firstSpanBelow : Expr -> Option (Loc, Int)
+firstSpanBelow (ELoc l _) = Some (l, 0)
+firstSpanBelow e =
   let found = Ref None
   let _ =
     mapChildren
       (child =>
         match found.value
-          None => found := firstSpan child
+          None =>
+            found := map ((l, depth) => (l, depth + 1)) (firstSpanBelow child)
           Some _ => ()
         child)
       e
@@ -428,21 +435,9 @@ fileBoundSite mid loc =
 export
 fileValueKey : String -> Expr -> Option String
 fileValueKey mid e =
-  map (loc => "\{fileBoundSite mid loc}:\{fileValueShape e}") (fileBodyLoc e)
-
-fileValueShape : Expr -> String
-fileValueShape (ELoc _ _) = "loc"
-fileValueShape (EApp f _) = "app" ++ intToString (appSpineArgCount f + 1)
-fileValueShape (ELam _ _) = "lambda"
-fileValueShape (EBinOp _ l _ _) = "op" ++ intToString (operatorDepth l + 1)
-fileValueShape _ = "value"
-
--- The operators nested at the start of [e].  An operator carries no span of
--- its own and begins where its left operand does, so `a |> f |> g` and its
--- `a |> f` are told apart by this depth, as an application is by its arity.
-operatorDepth : Expr -> Int
-operatorDepth (EBinOp _ l _ _) = 1 + operatorDepth l
-operatorDepth _ = 0
+  map
+    ((loc, depth) => "\{fileBoundSite mid loc}:\{intToString depth}")
+    (firstSpanAt e)
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
@@ -616,7 +611,19 @@ recordValueBoundAt mctx scope e ty =
           ((ty, grantChainAt mctx.mcGraph scope)
             :: optionOr [] (omLookup key st.gsValueBounds.value))
           st.gsValueBounds.value
-    None => ()
+    None => unplacedFileBound mctx (ppMonosShared [ty])
+
+-- A bound is placed by the source span of what it bounds.  An expression with
+-- no span would run unbound, so it is refused.
+unplacedFileBound : ModuleCtx -> String -> Unit
+unplacedFileBound mctx bound =
+  pushTypeErrorOncePerSite
+    mctx
+    TFileBoundValue
+    mctx.mcLoc
+    ("internal: the expression bounded by "
+      ++ bound
+      ++ " has no source position to place its file bound at; please report this, and name the expression with `let` first")
 
 export
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
@@ -627,7 +634,7 @@ recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordFileBoundAt mctx scope body row =
   let (atoms, tails) = rowFlat row
   if isEmptyL tails && anyList narrowFileAtom atoms then match fileBodyLoc body
-    None => ()
+    None => unplacedFileBound mctx (ppMonosShared [TEff row])
     Some loc =>
       let st = mctx.mcGraph.graphRun.grants
       let mid =

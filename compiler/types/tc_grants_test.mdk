@@ -8,7 +8,15 @@
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
 import test.{expectAll, expectEqual, expectFalse, expectTrue, fail, pass}
-import frontend.ast.{EvId(..), Expr(..), Loc(..), Pat(..), TyConOrigin(..)}
+import frontend.ast.{
+  EvId(..),
+  Expr(..),
+  FieldAssign(..),
+  Lit(..),
+  Loc(..),
+  Pat(..),
+  TyConOrigin(..),
+}
 import map.{get}
 import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import list.{reverse}
@@ -204,24 +212,36 @@ test "a file-bound site names its module's length and id, then the span" = expec
     expectEqual "1:a:m.mdk:3:1:3:10" (fileBoundSite "a" (Loc "m.mdk" 3 1 3 10)),
   ]
 
-test "a value's key names its module, span and shape" =
+test "a value's key names its module, its first span and the depth of that span" =
   let located = ELoc here (EVar "f")
   let call = EApp located (EVar "x")
   let piped = EBinOp "|>" located (EVar "f") (EvId "m" 1)
   expectAll [
     expectEqual None (fileValueKey "m" (EVar "x")),
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:app1") (fileValueKey "m" call),
-    expectEqual (Some "1:n:m.mdk:3:1:3:9:app1") (fileValueKey "n" call),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:0") (fileValueKey "m" located),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1") (fileValueKey "m" call),
+    expectEqual (Some "1:n:m.mdk:3:1:3:9:1") (fileValueKey "n" call),
     expectEqual
-      (Some "1:m:m.mdk:3:1:3:9:app2")
+      (Some "1:m:m.mdk:3:1:3:9:2")
       (fileValueKey "m" (EApp call (EVar "y"))),
     expectEqual
-      (Some "1:m:m.mdk:3:1:3:9:lambda")
+      (Some "1:m:m.mdk:3:1:3:9:1")
       (fileValueKey "m" (ELam [] located)),
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:op1") (fileValueKey "m" piped),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1") (fileValueKey "m" piped),
     expectEqual
-      (Some "1:m:m.mdk:3:1:3:9:op2")
+      (Some "1:m:m.mdk:3:1:3:9:2")
       (fileValueKey "m" (EBinOp "|>" piped (EVar "g") (EvId "m" 2))),
+  ]
+
+test "a record and the field value it begins with have different keys" =
+  let read = EFieldAccess (ELoc here (EVar "r")) "run" (EvId "m" 1)
+  let record = ERecordCreate "B" OriginUnresolved [
+    FieldAssign "run" read,
+    FieldAssign "name" (ELit (LString "copy")),
+  ]
+  expectAll [
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1") (fileValueKey "m" read),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:2") (fileValueKey "m" record),
   ]
 
 -- The keys the module has recorded closed-row bounds under.
