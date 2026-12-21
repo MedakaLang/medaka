@@ -5,11 +5,12 @@
 -- This file is over 3,000 code lines because the driver, its report twin and the
 -- three engines' per-file orchestration share one prepared pair and one abort
 -- rule, so they live together.  The merged-probe glue (`mergingEngine` and
--- the functions it calls) stays here: it reads `ProgramTrees` and the property phase,
--- which `native_probe.mdk` cannot import without a cycle.
+-- the functions it calls) stays here: it reads `ProgramTrees` and the property
+-- phase, which `native_probe.mdk` cannot import without a cycle.
 --
 -- Exports:
---   runTest runtimeP coreP target roots   read the three sources + drive
+--   runTest options report runtimeP coreP target roots
+--                                         read the three sources + drive
 --   rootsOrDefault target roots           default roots to [dirOf target]
 --   dirOf path                            dirname on a POSIX path
 --
