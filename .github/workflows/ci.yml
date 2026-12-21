@@ -163,9 +163,8 @@ jobs:
       # llvm fixture corpora two of them borrow). Derived in `classify`, consumed ONLY
       # by `wasm`.
       wasm_corpora: ${{ steps.classify.outputs.wasm_corpora }}
-      # The `inlang` job's OWN escape list, same shape: `make test` runs
-      # test/diff_compiler_ported.sh over the test/ported/ corpus, which is not in
-      # `./medaka`'s build closure. Consumed ONLY by `inlang`.
+      # The `inlang` job's OWN escape list, same shape: `make test` reads
+      # lint fixtures and guide programs, which are not in `./medaka`'s build closure. Consumed ONLY by `inlang`.
       inlang_corpora: ${{ steps.classify.outputs.inlang_corpora }}
       # #1932. The `compiler-soundness` job's OWN escape list, same shape as the two
       # above. Its five gates read the must-fail fixture corpus and their own gate
@@ -416,16 +415,14 @@ jobs:
                 wasm_corpora=true ;;
             esac
 
-            # ── `inlang`'s own escape list: `make test`'s first line is
-            # test/diff_compiler_ported.sh, which runs the test/ported/ corpus and reads
-            # test/CAPABILITY-EXCEPTIONS.txt. Its remaining lines are `medaka test` over
+            # ── `inlang`'s own escape list: its lines are `medaka test` over
             # compiler/ and stdlib/ files, already covered by compiler_touched, except
             # that compiler/tools/lint_test.mdk also reads test/lint_internal_fixtures/.
             # The guide page and its programs, and the two native tests the Makefile's
             # test: target names for them, are not under compiler_touched, so they are
             # listed here too.
             case "$f" in
-              test/ported/*|test/diff_compiler_ported.sh|test/CAPABILITY-EXCEPTIONS.txt|test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/run_opcount_test.mdk)
+              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/run_opcount_test.mdk)
                 inlang_corpora=true ;;
             esac
 
@@ -2252,66 +2249,8 @@ jobs:
         if: needs.detect.outputs.docs_only != 'true'
         run: sh test/diff_compiler_ci_gen_drift.sh
 
-  # ── The per-gate cost transport (#2178, S-1-S-cost-record) ───────────────────
-  # Its own job rather than a `gates` matrix row: the gate is binary-free,
-  # oracle-free and costs milliseconds (it builds a scratch tree with one fake
-  # gate), and adding a row would have meant regenerating the matrix, which
-  # belongs to a later slice. UNGUARDED — no `docs_only` / `narrow` condition and
-  # no `needs:` — because what it grades is the POISONING GUARD on the cost
-  # baseline, and the run it must never stop policing is precisely a narrowed
-  # `pull_request` one.
-  gate-cost:
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Per-gate cost transport — producer + ingest admission guard
-        run: sh test/diff_compiler_gate_cost.sh
-
-  # ── The shard balancer (#2178, S-3-S-balancer) ───────────────────────────────
-  # Its own job, mirroring `ci-gen-drift` above: it needs ./medaka (it drives
-  # `medaka gate balance`) but nothing else, and it costs seconds.
-  #
-  # ⚠️ A JOB AND NOT A `gates` MATRIX ROW, deliberately. This gate grades the
-  # thing that CHOOSES matrix rows, so a balancer bug that mis-packed the matrix
-  # would move this gate too — a check cannot be a member of the set it
-  # certifies. That is also why its registry entry is `shard = "other-job"`.
-  #
-  # Added in S-3 rather than S-4 only because it has to be: enrolling a gate as
-  # `other-job` with no workflow step naming it is exactly what
-  # `diff_compiler_ci_shard_coverage.sh` refuses ("SILENTLY NEVER RUN"), so the
-  # enrolment and the job are one change. It touches nothing inside the
-  # GENERATED gates-matrix region.
-  gate-balance:
-    needs: [detect, build]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      # Step-guarded on `docs_only` for the same reason as `ci-gen-drift` above
-      # (#2269): `build` uploads no artifact on a prose-only run, and
-      # `docs_only=true` already entails `test/gates.toml` and
-      # `test/gate_cost_baseline.json` are untouched, so the balancer has
-      # nothing to check. Not a required context today, but guarded anyway —
-      # a red advisory check on every doc PR is noise that trains readers to
-      # ignore it.
-      - name: Setup medaka (toolchain + downloaded binary)
-        if: needs.detect.outputs.docs_only != 'true'
-        uses: ./.github/actions/setup-medaka
-        with:
-          binary: artifact
-          package-artifact: consume
-
-      - name: Shard balancer — idempotence, constraints, cost refusals
-        if: needs.detect.outputs.docs_only != 'true'
-        run: sh test/diff_compiler_gate_balance.sh
-
   # ── The budget governor (#2180, S-5) ─────────────────────────────────────────
-  # Its own job, mirroring `gate-balance` immediately above: it needs ./medaka
+  # Its own job, mirroring `ci-gen-drift` above: it needs ./medaka
   # (it drives `medaka gate budget`) and an AUTHORED commit message from the
   # change under test (there is no PR body in a `merge_group` run), nothing
   # else.
@@ -2327,16 +2266,13 @@ jobs:
   # below re-derives the real authored range from the EVENT PAYLOAD's SHAs and
   # exports it; `test/diff_compiler_gate_budget.sh` prefers that over HEAD.
   #
-  # ⚠️ A JOB AND NOT A `gates` MATRIX ROW, for the same reason `gate-balance`
-  # is one: this gate grades the projected pole/floor, so it must not be able
-  # to move the number it grades by entering packing itself — that is also
-  # why its registry entry is `shard = "other-job"`.
+  # The cost transport's admission guard and the shard balancer's own gate run
+  # here too, because each needs less than this job already sets up.
   #
-  # NOT YET in the required-checks ruleset (same state `ci-gen-drift` started
-  # in, and the same state `gate-cost`/`gate-balance` are still in as of this
-  # slice) — adding a required context is a separate, non-atomic `gh api`
-  # ruleset edit; see this slice's report for the exact command and why it
-  # was not run in this PR.
+  # ⚠️ A JOB AND NOT A `gates` MATRIX ROW. These gates grade what chooses the
+  # matrix rows and the projected pole/floor, so none may enter packing itself:
+  # a check cannot be a member of the set it certifies. That is also why their
+  # registry entries are `shard = "other-job"`.
   gate-budget:
     needs: [detect, build]
     if: ${{ !cancelled() }}
@@ -2356,8 +2292,14 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      # Step-guarded on `docs_only`, same as `ci-gen-drift` / `gate-balance`
-      # above (#2269). All THREE steps carry the guard, not just the download:
+      # No condition: this grades the poisoning guard on the cost baseline, which a
+      # narrowed `pull_request` run must not escape. It needs no binary, so it
+      # comes before the setup that a failed build would stop.
+      - name: Per-gate cost transport — producer + ingest admission guard
+        run: sh test/diff_compiler_gate_cost.sh
+
+      # Step-guarded on `docs_only`, same as `ci-gen-drift`
+      # above (#2269). Every step from here on carries the guard, not just the download:
       # the override-channel resolution below exists only to feed the gate step,
       # so running it alone would do targeted fetches to populate an env var
       # nothing then reads.
@@ -2367,6 +2309,10 @@ jobs:
         with:
           binary: artifact
           package-artifact: consume
+
+      - name: Shard balancer — idempotence, constraints, cost refusals
+        if: ${{ !cancelled() && needs.detect.outputs.docs_only != 'true' }}
+        run: sh test/diff_compiler_gate_balance.sh
 
       # Resolves the override channel BEFORE the gate runs. Every payload field
       # is read through `env:` rather than interpolated into the script body —
@@ -2495,7 +2441,7 @@ jobs:
   # too, or a red in it never reaches the issue.
   daily-main:
     name: daily full run of main
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-cost, gate-balance, gate-budget, verified-tree]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, verified-tree]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2542,7 +2488,7 @@ jobs:
   # of what a record vouches for.
   verified-tree:
     name: record a fully verified tree
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-cost, gate-balance, gate-budget]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget]
     if: ${{ !cancelled() && needs.detect.outputs.wide == 'true' && needs.detect.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

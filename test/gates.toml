@@ -3136,7 +3136,7 @@ sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/fixed_width_refusal_fixtures", "test/run_check_agreement_fixtures"]
 toolchain = []
 prepare = []
-link = "production"
+link = "differential"
 
 [[gate]]
 name = "diff_compiler_run_entry_subdir"
@@ -3204,7 +3204,7 @@ sources = ["compiler/backend/*", "compiler/driver/diagnostics.mdk", "compiler/dr
 corpus = ["test/import_order_fixtures", "test/must_fail_fixtures", "test/shadow_fixtures"]
 toolchain = []
 prepare = []
-link = "production"
+link = "differential"
 
 [[gate]]
 name = "diff_compiler_slice_oob"
