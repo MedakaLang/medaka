@@ -1161,18 +1161,18 @@ data ScanCursor = ScanCursor {
 }
 
 scan : Array Char -> Int -> ScanCursor -> List RawTok
-scan src len cursor = go ()
-  where
-    go () =
-      match (scanOne
-        cursor
-        src
-        len
-        !cursor.cursorPos
-        !cursor.cursorDepth
-        !cursor.cursorFrame)
-        end@(REnd _) => [end]
-        token => token :: go ()
+-- Bound: every parameter is invariant, since the state is in `cursor`: a where-local go would take only `()`.
+-- lint-disable-next-line rule-threaded-invariant
+scan src len cursor =
+  match (scanOne
+    cursor
+    src
+    len
+    !cursor.cursorPos
+    !cursor.cursorDepth
+    !cursor.cursorFrame)
+    end@(REnd _) => [end]
+    token => token :: scan src len cursor
 
 emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
 emitOne cursor token next depth frame =
@@ -1497,7 +1497,7 @@ emitOne cursor token next depth frame =
 (DFunDef false "isContinued" (PWild) (EVar "False"))
 (DData Private "ScanCursor" () ((variant "ScanCursor" (ConNamed (field "cursorPos" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "cursorDepth" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "cursorFrame" (TyApp (TyCon "Ref") (TyCon "LexFrame"))) (field "cursorLength" (TyCon "Int"))))) ())
 (DTypeSig false "scan" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "ScanCursor") (TyApp (TyCon "List") (TyCon "RawTok"))))))
-(DFunDef false "scan" ((PVar "src") (PVar "len") (PVar "cursor")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EVar "src")) (EVar "len")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorDepth"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorFrame"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EVar "go") (ELit LUnit)))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "scan" ((PVar "src") (PVar "len") (PVar "cursor")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EVar "src")) (EVar "len")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorDepth"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorFrame"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EApp (EApp (EVar "scan") (EVar "src")) (EVar "len")) (EVar "cursor"))))))
 (DTypeSig false "emitOne" (TyFun (TyCon "ScanCursor") (TyFun (TyCon "RawTok") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok")))))))
 (DFunDef false "emitOne" ((PVar "cursor") (PVar "token") (PVar "next") (PVar "depth") (PVar "frame")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorPos")) (EVar "next"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorDepth")) (EVar "depth"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorFrame")) (EVar "frame"))) (DoExpr (EVar "token"))))
 # MARK
@@ -1817,6 +1817,6 @@ emitOne cursor token next depth frame =
 (DFunDef false "isContinued" (PWild) (EVar "False"))
 (DData Private "ScanCursor" () ((variant "ScanCursor" (ConNamed (field "cursorPos" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "cursorDepth" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "cursorFrame" (TyApp (TyCon "Ref") (TyCon "LexFrame"))) (field "cursorLength" (TyCon "Int"))))) ())
 (DTypeSig false "scan" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "ScanCursor") (TyApp (TyCon "List") (TyCon "RawTok"))))))
-(DFunDef false "scan" ((PVar "src") (PVar "len") (PVar "cursor")) (ELetGroup ((lgb "go" (clause ((PLit LUnit)) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EVar "src")) (EVar "len")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorDepth"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorFrame"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EVar "go") (ELit LUnit)))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "scan" ((PVar "src") (PVar "len") (PVar "cursor")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "scanOne") (EVar "cursor")) (EVar "src")) (EVar "len")) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorPos"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorDepth"))) (EUnOp "!" (EFieldAccess (EVar "cursor") "cursorFrame"))) (arm (PAs "end" (PCon "REnd" PWild)) () (EListLit (EVar "end"))) (arm (PVar "token") () (EBinOp "::" (EVar "token") (EApp (EApp (EApp (EVar "scan") (EVar "src")) (EVar "len")) (EVar "cursor"))))))
 (DTypeSig false "emitOne" (TyFun (TyCon "ScanCursor") (TyFun (TyCon "RawTok") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "LexFrame") (TyCon "RawTok")))))))
 (DFunDef false "emitOne" ((PVar "cursor") (PVar "token") (PVar "next") (PVar "depth") (PVar "frame")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorPos")) (EVar "next"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorDepth")) (EVar "depth"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cursor") "cursorFrame")) (EVar "frame"))) (DoExpr (EVar "token"))))
