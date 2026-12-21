@@ -652,6 +652,15 @@ The file primitives under a second name, for `fs` to call.
 - [`setModifiedTimeRaw`](fs_host.md#setmodifiedtimeraw): `(path : String) -> Float -> <FileWrite path> Result String Unit`
 - [`fsyncRaw`](fs_host.md#fsyncraw): `(path : String) -> <FileWrite path> Result String Unit`
 
+## [`graph`](graph.md)
+
+Directed graphs held in a `Map k (List k)`, each key mapped to the nodes it has an edge to.
+
+- [`reachable`](graph.md#reachable): `Ord k => List k -> Map k (List k) -> Set k`
+- [`stronglyConnected`](graph.md#stronglyconnected): `Ord k => Map k (List k) -> List (List k)`
+- [`topologicalSort`](graph.md#topologicalsort): `Ord k => Map k (List k) -> Result (List k) (List k)`
+- [`transpose`](graph.md#transpose): `Ord k => Map k (List k) -> Map k (List k)`
+
 ## [`grapheme`](grapheme.md)
 
 Unicode extended grapheme clusters.
@@ -1342,6 +1351,22 @@ Random values: integers and floats in a range, choices, shuffles and samples fro
 - [`secureBytes`](random.md#securebytes): `Int -> <Rand> Bytes`
 - [`secureToken`](random.md#securetoken): `Int -> <Rand> String`
 
+## [`random.generator`](random.generator.md)
+
+Random values from a generator that is a value.
+
+- [`Generator`](random.generator.md#generator): `data Generator  -- abstract: the constructors are not exported`
+- [`fromSeed`](random.generator.md#fromseed): `Int -> Generator`
+- [`split`](random.generator.md#split): `Generator -> (Generator, Generator)`
+- [`intBetween`](random.generator.md#intbetween): `Int -> Int -> Generator -> (Int, Generator)`
+- [`float`](random.generator.md#float): `Generator -> (Float, Generator)`
+- [`floatBetween`](random.generator.md#floatbetween): `Float -> Float -> Generator -> (Float, Generator)`
+- [`bool`](random.generator.md#bool): `Generator -> (Bool, Generator)`
+- [`choice`](random.generator.md#choice): `List a -> Generator -> (Option a, Generator)`
+- [`shuffle`](random.generator.md#shuffle): `List a -> Generator -> (List a, Generator)`
+- [`sample`](random.generator.md#sample): `Int -> List a -> Generator -> (List a, Generator)`
+- [`bytes`](random.generator.md#bytes): `Int -> Generator -> (Bytes, Generator)`
+
 ## [`regex`](regex.md)
 
 Regular expressions, matched in linear time.
@@ -1820,6 +1845,8 @@ A calendar date, with no time of day.
 - [`fromEpochDays`](time.date.md#fromepochdays): `Int -> Date`
 - [`toEpochDays`](time.date.md#toepochdays): `Date -> Int`
 - [`addDays`](time.date.md#adddays): `Int -> Date -> Date`
+- [`addMonths`](time.date.md#addmonths): `Int -> Date -> Date`
+- [`addYears`](time.date.md#addyears): `Int -> Date -> Date`
 - [`daysBetween`](time.date.md#daysbetween): `Date -> Date -> Int`
 - [`weekday`](time.date.md#weekday-1): `Date -> Weekday`
 - [`dayOfYear`](time.date.md#dayofyear): `Date -> Int`
@@ -1850,6 +1877,8 @@ A date and time in UTC, to the millisecond.
 - [`toEpochSeconds`](time.date_time.md#toepochseconds): `DateTime -> Int`
 - [`shift`](time.date_time.md#shift): `Duration -> DateTime -> DateTime`
 - [`durationBetween`](time.date_time.md#durationbetween): `DateTime -> DateTime -> Duration`
+- [`addMonths`](time.date_time.md#addmonths): `Int -> DateTime -> DateTime`
+- [`addYears`](time.date_time.md#addyears): `Int -> DateTime -> DateTime`
 - [`weekday`](time.date_time.md#weekday): `DateTime -> Weekday`
 - [`dayOfYear`](time.date_time.md#dayofyear): `DateTime -> Int`
 - [`formatIso`](time.date_time.md#formatiso): `DateTime -> String`
