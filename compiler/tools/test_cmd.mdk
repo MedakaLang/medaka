@@ -54,6 +54,8 @@
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Decl(..), Expr, Loc(..)}
 import tools.target_parse.{
+  TestTarget(..),
+  parsedTarget,
   parseTargetResult,
   targetRaw,
   targetDesugared,
@@ -433,12 +435,12 @@ runTestUnderProfile : List Engine ->
   Int ->
   Option String ->
   <IO> Bool
-runTestUnderProfile engines report runtimeP target roots cases filterOpt =
+runTestUnderProfile engines report runtimeP path roots cases filterOpt =
   match readPreludeSources (dirOf runtimeP)
     Err e =>
       ePutStrLn e
       False
-    Ok prelude => match readSource target
+    Ok prelude => match readSource path
       Err e =>
         ePutStrLn e
         False
@@ -448,17 +450,20 @@ runTestUnderProfile engines report runtimeP target roots cases filterOpt =
       -- the non-panicking `parseTargetResult` first and render the `ParseError`
       -- through `parseErrDiag`/`ppDiagCliSrc`; returning False makes the caller
       -- exit nonzero.
-      Ok tsrc => match parseTargetResult tsrc
+      Ok source => match parseTargetResult source
         Err e =>
-          ePutStrLn (ppDiagCliSrc tsrc target (parseErrDiag target e))
+          ePutStrLn (ppDiagCliSrc source path (parseErrDiag path e))
           False
         Ok _ =>
-          let userDecls = targetDesugared tsrc
-          let exempt =
-            typecheckExempt target userDecls tsrc
-              && not (typecheckFirst engines)
-          exemptNotice exempt target userDecls
-          match pinIndexForTarget target userDecls
+          let target = TestTarget {
+            path = path,
+            source = source,
+            decls = targetDesugared source,
+            roots = roots,
+          }
+          let exempt = typecheckExempt target && not (typecheckFirst engines)
+          exemptNotice exempt target
+          match pinIndexForTarget target
             Err err =>
               ePutStrLn err
               False
@@ -475,11 +480,8 @@ runTestUnderProfile engines report runtimeP target roots cases filterOpt =
                 prelude.pnCoreSrc
                 prelude.pnStdlibDir
                 target
-                tsrc
-                roots
                 cases
                 filterOpt
-                userDecls
                 exempt
                 file
                 index
@@ -511,15 +513,15 @@ testDriveInputs sibling coreDecls =
     withHeldPrelude coreDecls (driveInputsFor !selectedProfile False [])
   { held | diSibling = sibling }
 
-pinIndexForTarget : String -> List Decl -> <IO> Result String (String, PinIndex)
-pinIndexForTarget target userDecls = do
-  context <- loadPinContext target
+pinIndexForTarget : TestTarget -> <IO> Result String (String, PinIndex)
+pinIndexForTarget target = do
+  context <- loadPinContext target.path
   let names =
     validatePinNames
       context.contextPins
       context.contextFile
-      (propNamesOf userDecls)
-      (testNamesOf userDecls)
+      (propNamesOf target.decls)
+      (testNamesOf target.decls)
   _ <- names
   map
     (index => (context.contextFile, index))
@@ -614,11 +616,11 @@ pinIndexForTarget target userDecls = do
 -- `compiler/`/`stdlib/`, or in a real project's own `test/` directory — is
 -- always type-checked, never silently swallowed the way `test/ported/*.mdk`
 -- deliberately still is.
-typecheckExempt : String -> List Decl -> String -> <IO> Bool
-typecheckExempt target userDecls tsrc
-  | isNonEmptyL (targetExamples tsrc) = False
-  | isNewVehiclePath target = False
-  | otherwise = hasProps userDecls || hasTests userDecls
+typecheckExempt : TestTarget -> <IO> Bool
+typecheckExempt target
+  | isNonEmptyL (targetExamples target.source) = False
+  | isNewVehiclePath target.path = False
+  | otherwise = hasProps target.decls || hasTests target.decls
 
 -- The `[P-TEST-SIBLING]` convention (AGENTS.md): a `*_test.mdk` sibling is the
 -- in-tree test vehicle (S-2), and must not inherit the `test`/`prop` exemption
@@ -721,10 +723,9 @@ underMedakaRepoTestDir target =
 -- The exemption's announcement, on the printing arm only.  The silent twin
 -- (`runTestReportPinned`, for MCP and `--json`) has no stderr channel of its own
 -- and makes the same decision without it.
-exemptNotice : Bool -> String -> List Decl -> <IO> Unit
-exemptNotice False _ _ = ()
-exemptNotice True target userDecls =
-  ePutStrLn (typecheckSkipNotice target userDecls)
+exemptNotice : Bool -> TestTarget -> <IO> Unit
+exemptNotice False _ = ()
+exemptNotice True target = ePutStrLn (typecheckSkipNotice target)
 
 -- Does the run typecheck an exempt file whole before any engine runs it?  A
 -- compiled engine cannot run an ill-typed file: its build enforces the
@@ -788,22 +789,23 @@ singleFileGateParts : Bool ->
   String ->
   String ->
   String ->
-  String ->
-  String ->
-  List String ->
-  List Decl ->
+  TestTarget ->
   <IO> (Option TestReportError, Option ProgramTrees)
-singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
-  let trust = targetTrust target stdlibDir
+singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target =
+  let trust = targetTrust target.path stdlibDir
   let guard = internalGuardFor trust.etTrusted trust.etClass
-  match resolveProgramG2 guard runtimeDecls coreDecls (targetDesugared tsrc)
+  match (resolveProgramG2
+    guard
+    runtimeDecls
+    coreDecls
+    (targetDesugared target.source))
     [] => (None, None)
     errs => (
       Some
         (TestDiagnosticError [
           (
-            target,
-            tsrc,
+            target.path,
+            target.source,
             map
               diagOfResError
               (hintResErrors (stdlibExportsReader stdlibDir) errs),
@@ -811,9 +813,9 @@ singleFileGateParts True runtimeDecls coreDecls _ _ stdlibDir target tsrc _ _ =
         ]),
       None,
     )
-singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots userDecls =
-  let rootId = singleRootId roots target
-  let trust = targetTrust target stdlibDir
+singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target =
+  let rootId = singleRootId target.roots target.path
+  let trust = targetTrust target.path stdlibDir
   let front = perfRow "test-gate" "single" (_ =>
     frontEnd
       (stdlibExportsReader stdlibDir)
@@ -821,9 +823,7 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
         singlePairDrive
           runtimeDecls
           coreDecls
-          target
-          roots
-          (frontUserDecls d userDecls)
+          { target | decls = frontUserDecls d target.decls }
           d.fdResolved)
       FrontInput {
         fiInputs = testDriveInputs [] coreDecls,
@@ -836,11 +836,11 @@ singleFileGateParts False runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc
         fiProgram =
           FrontNamedFile
             FrontNaming { fnDriveName = rootId, fnStampedUnder = "" }
-            ("", "", targetRaw tsrc),
+            ("", "", targetRaw target.source),
       })
   let diags = flatMap snd front.foDiags
   if isNonEmptyL (filter diagIsError diags) then
-    (Some (TestDiagnosticError [(target, tsrc, diags)]), None)
+    (Some (TestDiagnosticError [(target.path, target.source, diags)]), None)
   else
     (None, front.foDriven)
 
@@ -851,26 +851,13 @@ singleFileGate : Bool ->
   String ->
   String ->
   String ->
-  String ->
-  String ->
-  List String ->
-  List Decl ->
+  TestTarget ->
   <IO> (Option String, Option ProgramTrees)
-singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots userDecls =
+singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target =
   let (err, held) =
-    singleFileGateParts
-      exempt
-      runtimeDecls
-      coreDecls
-      rsrc
-      csrc
-      stdlibDir
-      target
-      tsrc
-      roots
-      userDecls
+    singleFileGateParts exempt runtimeDecls coreDecls rsrc csrc stdlibDir target
   (
-    map (gateRefusal exempt (typecheckExempt target userDecls tsrc) target) err,
+    map (gateRefusal exempt (typecheckExempt target) target.path) err,
     held,
   )
 
@@ -888,15 +875,11 @@ resolveSingle runtimeDecls livePrelude rootId decls =
 
 -- The prelude a single-file elaboration runs against and the module id it is
 -- elaborated under, which is also pointed at `target`.
-singleRootScope : List Decl ->
-  String ->
-  List String ->
-  List Decl ->
-  <IO> (List Decl, String)
-singleRootScope coreDecls target roots userDecls =
-  let rootId = singleRootId roots target
-  modulePathMap := [(rootId, target)]
-  (livePreludeOf coreDecls userDecls, rootId)
+singleRootScope : List Decl -> TestTarget -> <IO> (List Decl, String)
+singleRootScope coreDecls target =
+  let rootId = singleRootId target.roots target.path
+  modulePathMap := [(rootId, target.path)]
+  (livePreludeOf coreDecls target.decls, rootId)
 
 -- The tree the front end desugared from the located parse of the target: the
 -- drive must read it, because a caller's own `userDecls` may come from an
@@ -912,19 +895,17 @@ frontUserDecls d fallback = match resolvedModules d.fdResolved
 -- profile-gated `main` that `check` refuses can still pass this gate.
 singlePairDrive : List Decl ->
   List Decl ->
-  String ->
-  List String ->
-  List Decl ->
+  TestTarget ->
   ResolvedProgram ->
   <IO> (ProgramTrees, TcReport, DriveOutputs)
-singlePairDrive runtimeDecls coreDecls target roots userDecls resolved =
-  let (livePrelude, rootId) = singleRootScope coreDecls target roots userDecls
-  let rawM = [(rootId, userDecls)]
+singlePairDrive runtimeDecls coreDecls target resolved =
+  let (livePrelude, rootId) = singleRootScope coreDecls target
+  let rawM = [(rootId, target.decls)]
   -- [resolved] reads the whole prelude; the prelude under test resolves against
   -- none, so that one program is resolved again.
   let driven =
-    if programIsCore userDecls then
-      resolveSingle runtimeDecls livePrelude rootId userDecls
+    if programIsCore target.decls then
+      resolveSingle runtimeDecls livePrelude rootId target.decls
     else
       resolved
   let ((core, modules), facts, _, report, outputs) =
@@ -1132,21 +1113,22 @@ injectedResolved walk written synthDecls =
 singleExamplesResolved : List Decl ->
   List Decl ->
   String ->
-  String ->
-  List String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   <IO> (List (Result String (List Decl)), Option ResolvedProgram)
-singleExamplesResolved runtimeDecls coreDecls stdlibDir target roots userDecls examples =
-  let livePrelude = livePreludeOf coreDecls userDecls
-  let synthResults = buildSynthResults userDecls examples
-  let trust = targetTrust target stdlibDir
+singleExamplesResolved runtimeDecls coreDecls stdlibDir target examples =
+  let livePrelude = livePreludeOf coreDecls target.decls
+  let synthResults = buildSynthResults target.decls examples
+  let trust = targetTrust target.path stdlibDir
   let walk = { openWalk runtimeDecls livePrelude |
     rwAllowInternal = trust.etTrusted,
     rwClasses = ownClasses trust.etClass,
   }
   examplesJudged stdlibDir examples synthResults (synthDecls =>
-    resolveFile walk (singleRootId roots target) (userDecls ++ synthDecls))
+    resolveFile
+      walk
+      (singleRootId target.roots target.path)
+      (target.decls ++ synthDecls))
 
 -- [synthResults] with resolve's verdict on the examples folded in, beside the
 -- program [resolve] made when the examples' drive runs that same tree.
@@ -1212,9 +1194,9 @@ resErrorText e = "name error: \{resDiagText e}"
 -- runs, so it says a name error is refused as one.  Only an interpreter-only
 -- run is exempt (`typecheckFirst`), and that run evaluates the file untyped, so
 -- an ensuing panic may be an uncaught type error.
-typecheckSkipNotice : String -> List Decl -> String
-typecheckSkipNotice target userDecls =
-  "note: typechecking was skipped for \{target}: it declares \{skipReasonDecls userDecls} and no doctests, so an unresolved name is still refused as a name error, but `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check \{target}`"
+typecheckSkipNotice : TestTarget -> String
+typecheckSkipNotice target =
+  "note: typechecking was skipped for \{target.path}: it declares \{skipReasonDecls target.decls} and no doctests, so an unresolved name is still refused as a name error, but `medaka test` runs it untyped and a runtime error below may be an uncaught type error; to type-check it, run `medaka check \{target.path}`"
 
 -- Keep native and wasm first in mixed-engine notices.
 compiledBuildName : List Engine -> Option Engine
@@ -1242,13 +1224,15 @@ skipReasonDecls userDecls
 -- (P0-212, `test_cmd.mdk`'s zero-doctest note above) — this only fires when a
 -- filter was GIVEN and matched nothing anywhere.
 export
-filterMatchedNothing : Option String -> String -> List Decl -> Bool
-filterMatchedNothing None _ _ = False
-filterMatchedNothing (Some sub) tsrc userDecls =
+filterMatchedNothing : Option String -> TestTarget -> Bool
+filterMatchedNothing None _ = False
+filterMatchedNothing (Some sub) target =
   not
-    (isNonEmptyL (filterExamplesByName (Some sub) (targetExamples tsrc))
-      || isNonEmptyL (filterPropsByName (Some sub) (filterProps userDecls))
-      || isNonEmptyL (filterTestsByName (Some sub) (nativeRawTests tsrc)))
+    (isNonEmptyL
+        (filterExamplesByName (Some sub) (targetExamples target.source))
+      || isNonEmptyL (filterPropsByName (Some sub) (filterProps target.decls))
+      || isNonEmptyL
+        (filterTestsByName (Some sub) (nativeRawTests target.source)))
 
 -- ── one load, one elaboration per invocation ────────────────────────────────
 -- An import-bearing target loads its graph once, with the LOCATED loader, and
@@ -1304,7 +1288,7 @@ data HelperValidation = HelperValidation {
 -- handed it on.
 data DoctestTrees =
   | DtPair (Result String ProgramTrees)
-  | DtSingle (List Decl) (List Decl) String (List String) (List Decl) (Option ResolvedProgram)
+  | DtSingle (List Decl) (List Decl) TestTarget (Option ResolvedProgram)
 
 -- The gate judges the graph as written. Only a phase that runs can force
 -- its prepared trees. Interpreter doctests elaborate their injected entry then;
@@ -1312,16 +1296,14 @@ data DoctestTrees =
 type Prepared = Unit -> <IO> Result String ProgramTrees
 
 -- One import-bearing target as `prepareMulti` is asked to prepare it: the
--- stdlib directory and the prelude sources, the target and its search roots,
--- the three facts that choose the gate's arm (below), and the examples with
+-- stdlib directory and the prelude sources, the target, the three facts that choose the gate's arm (below), and the examples with
 -- their synth bindings.
 data MultiRequest = MultiRequest {
   mrStdlibDir : String,
   mrShipped : Option PreludeInputs,
   mrRuntimeSrc : String,
   mrCoreSrc : String,
-  mrTarget : String,
-  mrRoots : List String,
+  mrTarget : TestTarget,
   mrExempt : Bool,
   -- `typecheckExempt` of the target, which `mrExempt` narrows by engine
   mrExemptClass : Bool,
@@ -1338,17 +1320,15 @@ data MultiRequest = MultiRequest {
 multiRequestOf : String ->
   String ->
   String ->
-  String ->
-  List String ->
+  TestTarget ->
   Bool ->
   MultiRequest
-multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
+multiRequestOf stdlibDir rsrc csrc target exempt = MultiRequest {
   mrStdlibDir = stdlibDir,
   mrShipped = None,
   mrRuntimeSrc = rsrc,
   mrCoreSrc = csrc,
   mrTarget = target,
-  mrRoots = roots,
   mrExempt = exempt,
   mrExemptClass = exempt,
   mrTreesUnread = False,
@@ -1365,13 +1345,17 @@ multiRequestOf stdlibDir rsrc csrc target roots exempt = MultiRequest {
 -- typechecker's verdict on the file is in and the gate need not elaborate it
 -- again.  A project profile judges more than the probe's build does, so a
 -- target under one is always elaborated.
-heldByGroup : List Engine -> Option String -> String -> String -> <IO> Bool
-heldByGroup [engine] None target tsrc = match probeBackendOf engine
+heldByGroup : List Engine -> Option String -> TestTarget -> <IO> Bool
+heldByGroup [engine] None target = match probeBackendOf engine
   Some backend =>
     isNone !selectedProfile
-      && testsHeldByGroup backend target tsrc (nativeRawTests tsrc)
+      && testsHeldByGroup
+        backend
+        target.path
+        target.source
+        (nativeRawTests target.source)
   None => False
-heldByGroup _ _ _ _ = False
+heldByGroup _ _ _ = False
 
 -- Load + elaborate, once, for an import-bearing target: the gate text (None when
 -- the module type-checks, or is exempt) beside the trees the three phases share.
@@ -1408,23 +1392,22 @@ heldByGroup _ _ _ _ = False
 prepareMultiParts : MultiRequest ->
   <IO> (Option TestReportError, Prepared, List (Result String (List Decl)))
 prepareMultiParts request =
-  let target = request.mrTarget
-  let roots = request.mrRoots
+  let TestTarget { path, roots, ... } = request.mrTarget
   let exempt = request.mrExempt
   let injectDoctests = request.mrInjectDoctests
   let rsrc = request.mrRuntimeSrc
   let csrc = request.mrCoreSrc
   let stdlibDir = request.mrStdlibDir
-  let (loaded, sources) = perfRow "test-load" target (_ =>
+  let (loaded, sources) = perfRow "test-load" path (_ =>
     loadProgramFilesLocatedCachedSourcesNotesE
       (shippedModuleParser (msg => reportTestLine (Some msg)) request.mrShipped)
       (Ref omEmpty)
       (_ => None)
-      target
+      path
       roots)
   match loaded
     Err le => (
-      loadGate stdlibDir target le,
+      loadGate stdlibDir path le,
       preparedPair (Err (loadErrorMessage le)),
       request.mrSynthResults,
     )
@@ -1435,7 +1418,7 @@ prepareMultiParts request =
       -- the exempt gate, the examples, the injected drive) reads this value.
       -- Internal externs are judged as `medaka check` judges them.
       let (trusted, classes) =
-        graphTrust target roots stdlibDir (map dropPathTriple mods)
+        graphTrust path roots stdlibDir (map dropPathTriple mods)
       let walk = guardedFrontWalk False trusted classes sibling rsrc csrc
       let written = resolveGraph walk (desugaredModPairs mods)
       let (resolved, injectedProgram) =
@@ -1475,7 +1458,7 @@ prepareMulti request =
   let (gate, prepared, resolved) = prepareMultiParts request
   (
     map
-      (gateRefusal request.mrExempt request.mrExemptClass request.mrTarget)
+      (gateRefusal request.mrExempt request.mrExemptClass request.mrTarget.path)
       gate,
     prepared,
     resolved,
@@ -1493,12 +1476,11 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
   let stdlibDir = request.mrStdlibDir
   let rsrc = request.mrRuntimeSrc
   let csrc = request.mrCoreSrc
-  let target = request.mrTarget
-  let roots = request.mrRoots
+  let TestTarget { path, roots, ... } = request.mrTarget
   let exempt = request.mrExempt
   let sibling = siblingPairsOf roots mods
   if request.mrInjectDoctests then
-    let chainKey = chainKeyOf target roots
+    let chainKey = chainKeyOf path roots
     let drive = recordingTestDrive request sibling chainKey mods
     let gate =
       if exempt then
@@ -1555,7 +1537,7 @@ elaborateFor request walk sources mods written synthDecls injectedProgram =
           walk.rwClasses
           rsrc
           csrc
-          (chainKeyOf target roots)
+          (chainKeyOf path roots)
           sources
           mods
           written
@@ -1596,8 +1578,8 @@ seedTestTrees request mods resolved = match request.mrShipped
   Some prelude =>
     let (_, owned) =
       stdlibOwnership
-        request.mrTarget
-        request.mrRoots
+        request.mrTarget.path
+        request.mrTarget.roots
         prelude.pnStdlibDir
         (map dropPathTriple mods)
     seedStdlibTreeFiles failWith prelude owned mods (resolvedModules resolved)
@@ -1721,11 +1703,11 @@ forceInjected walk sibling rsrc csrc drive mods synthDecls written injectedProgr
 -- The phases' trees, or `unreadTrees` when no phase under `engines` reads
 -- them.  The gate is decided before this and does not depend on it.
 phaseTrees : List Engine ->
-  List Decl ->
+  TestTarget ->
   Prepared ->
   <IO> Result String ProgramTrees
-phaseTrees engines userDecls prepared =
-  if treesUnread engines userDecls then unreadTrees else prepared ()
+phaseTrees engines target prepared =
+  if treesUnread engines target.decls then unreadTrees else prepared ()
 
 -- Only the prop planner (`planModules`) and the interpreter arms read the
 -- elaborated trees.  The native doctest and `test "…"` arms compile the
@@ -1752,16 +1734,14 @@ unreadTrees =
 -- diagnostics beside it are the `helperElabDiags` of the program.
 prepareSingle : List Decl ->
   List Decl ->
-  String ->
-  List String ->
-  List Decl ->
+  TestTarget ->
   <IO> (ProgramTrees, List (String, TcDiag))
-prepareSingle runtimeDecls coreDecls target roots userDecls =
-  let (livePrelude, rootId) = singleRootScope coreDecls target roots userDecls
+prepareSingle runtimeDecls coreDecls target =
+  let (livePrelude, rootId) = singleRootScope coreDecls target
   let written = WrittenProgram {
     runtime = runtimeDecls,
     core = livePrelude,
-    modules = [(rootId, userDecls)],
+    modules = [(rootId, target.decls)],
   }
   perfRow "test-elab" "single" (_ => helperElaboration written [])
 
@@ -1777,15 +1757,14 @@ perfRow label ops work =
 
 -- [requests] planned against the program's root module, under the `prop-plan`
 -- row.
-planProps : String ->
-  List Decl ->
+planProps : TestTarget ->
   ProgramTrees ->
   List PropRequest ->
   <IO> Result PlanError (PlanEnv, List PreparedPropRequest)
-planProps target userDecls trees requests =
-  let root = rootPlanModuleId trees.written.modules target
+planProps target trees requests =
+  let root = rootPlanModuleId trees.written.modules target.path
   let modules = planModules trees
-  let props = elaboratedRootProps trees.modules userDecls
+  let props = elaboratedRootProps trees.modules target.decls
   perfRow "prop-plan" root (_ =>
     preparePlannedPropRequests root modules requests props)
 
@@ -1796,18 +1775,15 @@ driveAll : List Engine ->
   String ->
   String ->
   String ->
-  String ->
-  String ->
-  List String ->
+  TestTarget ->
   Int ->
   Option String ->
-  List Decl ->
   Bool ->
   String ->
   PinIndex ->
   <IO> Bool
-driveAll engines report runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index
-  | hasUseDecls userDecls =
+driveAll engines report runtimeDecls coreDecls rsrc csrc stdlibDir target cases filterOpt exempt file index
+  | hasUseDecls target.decls =
     driveMulti
       engines
       report
@@ -1815,27 +1791,14 @@ driveAll engines report runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc r
       csrc
       stdlibDir
       target
-      tsrc
-      roots
       cases
       filterOpt
-      userDecls
       exempt
       file
       index
   | otherwise =
     let (gate, held) =
-      singleFileGate
-        exempt
-        runtimeDecls
-        coreDecls
-        rsrc
-        csrc
-        stdlibDir
-        target
-        tsrc
-        roots
-        userDecls
+      singleFileGate exempt runtimeDecls coreDecls rsrc csrc stdlibDir target
     match gate
       Some refusal =>
         ePutStrLn refusal
@@ -1848,11 +1811,8 @@ driveAll engines report runtimeDecls coreDecls rsrc csrc stdlibDir target tsrc r
           coreDecls
           stdlibDir
           target
-          tsrc
-          roots
           cases
           filterOpt
-          userDecls
           held
           file
           index
@@ -1862,47 +1822,41 @@ driveMulti : List Engine ->
   String ->
   String ->
   String ->
-  String ->
-  String ->
-  List String ->
+  TestTarget ->
   Int ->
   Option String ->
-  List Decl ->
   Bool ->
   String ->
   PinIndex ->
   <IO> Bool
-driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt userDecls exempt file index =
-  currentEvalFile := target
-  let allExamples = targetExamples tsrc
+driveMulti engines report rsrc csrc stdlibDir target cases filterOpt exempt file index =
+  currentEvalFile := target.path
+  let allExamples = targetExamples target.source
   let examples = filterExamplesByName filterOpt allExamples
-  let gated = prepareMulti
-    { multiRequestOf stdlibDir rsrc csrc target roots exempt |
-      mrExemptClass = typecheckExempt target userDecls tsrc,
-      mrShipped = Some (shippedInputs stdlibDir rsrc csrc),
-      mrTreesUnread = treesUnread engines userDecls,
-      mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
-      mrExamples = examples,
-      mrSynthResults = buildSynthResults userDecls examples,
-      mrHeld = heldByGroup engines filterOpt target tsrc,
-    }
+  let gated = prepareMulti { multiRequestOf stdlibDir rsrc csrc target exempt |
+    mrExemptClass = typecheckExempt target,
+    mrShipped = Some (shippedInputs stdlibDir rsrc csrc),
+    mrTreesUnread = treesUnread engines target.decls,
+    mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
+    mrExamples = examples,
+    mrSynthResults = buildSynthResults target.decls examples,
+    mrHeld = heldByGroup engines filterOpt target,
+  }
   match gated
     (Some refusal, _, _) =>
       ePutStrLn refusal
       False
     (None, prepared, synthResults) =>
-      if filterMatchedNothing filterOpt tsrc userDecls then
-        filterMatchedNothingNotice target
+      if filterMatchedNothing filterOpt target then
+        filterMatchedNothingNotice target.path
         False
       else
-        let pair = phaseTrees engines userDecls prepared
+        let pair = phaseTrees engines target prepared
         let native =
           multiNativeRuns
             engines
             pair
             target
-            tsrc
-            userDecls
             examples
             synthResults
             True
@@ -1918,8 +1872,6 @@ driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt 
             (DtPair pair)
             native
             target
-            tsrc
-            userDecls
             examples
             synthResults
         let worker =
@@ -1929,8 +1881,6 @@ driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt 
             stdlibDir
             pair
             target
-            tsrc
-            userDecls
             cases
             filterOpt
             file
@@ -1943,8 +1893,6 @@ driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt 
             native
             worker
             target
-            tsrc
-            userDecls
             cases
             filterOpt
             file
@@ -1956,12 +1904,12 @@ driveMulti engines report rsrc csrc stdlibDir target tsrc roots cases filterOpt 
             native
             worker
             target
-            tsrc
-            userDecls
             filterOpt
             file
             index
-        printTotalLine engines target [doctestsTally, propsTally, testsTally]
+        printTotalLine engines target.path [
+          doctestsTally, propsTally, testsTally
+        ]
         seedHintUnless (doctestsOk && propsOk && testsOk)
 
 -- The prelude-only arm.  Its doctest phase evaluates a flat `elaborateOne` tree
@@ -1973,50 +1921,29 @@ driveSingle : List Engine ->
   List Decl ->
   List Decl ->
   String ->
-  String ->
-  String ->
-  List String ->
+  TestTarget ->
   Int ->
   Option String ->
-  List Decl ->
   Option ProgramTrees ->
   String ->
   PinIndex ->
   <IO> Bool
-driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots cases filterOpt userDecls held file index =
-  currentEvalFile := target
-  let examples = filterExamplesByName filterOpt (targetExamples tsrc)
-  if filterMatchedNothing filterOpt tsrc userDecls then
-    filterMatchedNothingNotice target
+driveSingle engines report runtimeDecls coreDecls stdlibDir target cases filterOpt held file index =
+  currentEvalFile := target.path
+  let examples = filterExamplesByName filterOpt (targetExamples target.source)
+  if filterMatchedNothing filterOpt target then
+    filterMatchedNothingNotice target.path
     False
   else
     let (synthResults, examplesProgram) =
-      singleExamplesResolved
-        runtimeDecls
-        coreDecls
-        stdlibDir
-        target
-        roots
-        userDecls
-        examples
-    let laterPhases = hasProps userDecls || hasTests userDecls
-    let trees =
-      _ =>
-        singlePhaseTrees
-          engines
-          runtimeDecls
-          coreDecls
-          target
-          roots
-          userDecls
-          held
+      singleExamplesResolved runtimeDecls coreDecls stdlibDir target examples
+    let laterPhases = hasProps target.decls || hasTests target.decls
+    let trees = _ => singlePhaseTrees engines runtimeDecls coreDecls target held
     let (early, native) =
       singleNativeRuns
         engines
         trees
         target
-        tsrc
-        userDecls
         examples
         synthResults
         laterPhases
@@ -2030,11 +1957,9 @@ driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots ca
       runDoctests
         engines
         report
-        (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram)
+        (DtSingle runtimeDecls coreDecls target examplesProgram)
         native
         target
-        tsrc
-        userDecls
         examples
         synthResults)
     if laterPhases then
@@ -2048,8 +1973,6 @@ driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots ca
           stdlibDir
           pair
           target
-          tsrc
-          userDecls
           cases
           filterOpt
           file
@@ -2062,8 +1985,6 @@ driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots ca
           native
           worker
           target
-          tsrc
-          userDecls
           cases
           filterOpt
           file
@@ -2075,15 +1996,13 @@ driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots ca
           native
           worker
           target
-          tsrc
-          userDecls
           filterOpt
           file
           index
-      printTotalLine engines target [doctestsTally, propsTally, testsTally]
+      printTotalLine engines target.path [doctestsTally, propsTally, testsTally]
       seedHintUnless (doctestsOk && propsOk && testsOk)
     else
-      printTotalLine engines target [doctestsTally]
+      printTotalLine engines target.path [doctestsTally]
       seedHintUnless doctestsOk
 
 -- The prelude-only arm's prop/`test "…"` pair, or `unreadTrees` when no phase
@@ -2092,18 +2011,15 @@ driveSingle engines report runtimeDecls coreDecls stdlibDir target tsrc roots ca
 singlePhaseTrees : List Engine ->
   List Decl ->
   List Decl ->
-  String ->
-  List String ->
-  List Decl ->
+  TestTarget ->
   Option ProgramTrees ->
   <IO> Result String ProgramTrees
-singlePhaseTrees engines runtimeDecls coreDecls target roots userDecls held =
-  if treesUnread engines userDecls then
+singlePhaseTrees engines runtimeDecls coreDecls target held =
+  if treesUnread engines target.decls then
     unreadTrees
   else match held
     Some trees => Ok trees
-    None =>
-      Ok (fst (prepareSingle runtimeDecls coreDecls target roots userDecls))
+    None => Ok (fst (prepareSingle runtimeDecls coreDecls target))
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
 -- the file is not the prelude, and its arms would otherwise build two probes or
@@ -2116,85 +2032,64 @@ singlePhaseTrees engines runtimeDecls coreDecls target roots userDecls held =
 -- interpreter's doctest elaboration, between it and the later reads of the
 -- pair, so those runs keep one probe per arm.
 mergesNativeArms : List Engine ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   Bool ->
   Option String ->
   String ->
   PinIndex ->
   Bool
-mergesNativeArms [engine] target tsrc userDecls examples includeTests filterOpt file index =
+mergesNativeArms [engine] target examples includeTests filterOpt file index =
   isSome (probeBackendOf engine)
-    && not (programIsCore userDecls)
-    && baseOf target /= "core.mdk"
+    && not (programIsCore target.decls)
+    && baseOf target.path /= "core.mdk"
     && not (anyList (e => isNone (exampleExpected e)) examples)
-    && nativeProbeCount
-        engine
-        tsrc
-        userDecls
-        examples
-        includeTests
-        filterOpt
-        file
-        index
+    && nativeProbeCount engine target examples includeTests filterOpt file index
       >= 2
-mergesNativeArms _ _ _ _ _ _ _ _ _ = False
+mergesNativeArms _ _ _ _ _ _ _ = False
 
 -- The probes the compiled arms build one per arm: the doctests, the batch of
 -- ordinary tests, each test pinned as an expected error of [engine], and the
 -- properties.
 nativeProbeCount : Engine ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   Bool ->
   Option String ->
   String ->
   PinIndex ->
   Int
-nativeProbeCount engine tsrc userDecls examples includeTests filterOpt file index =
+nativeProbeCount engine target examples includeTests filterOpt file index =
   let doctests = if isNonEmptyL examples then 1 else 0
   let tests =
-    match (nativeTestArmsOf
-      engine
-      includeTests
-      userDecls
-      tsrc
-      filterOpt
-      file
-      index)
+    match nativeTestArmsOf engine includeTests target filterOpt file index
       Some (_, pinned) => 1 + listLen pinned
       None => 0
-  let props = if hasProps userDecls then 1 else 0
+  let props = if hasProps target.decls then 1 else 0
   doctests + tests + props
 
 nativeTestArmsOf : Engine ->
   Bool ->
-  List Decl ->
-  String ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   Option (List (String, Int, Expr), List (String, Int, Expr))
-nativeTestArmsOf engine includeTests userDecls tsrc filterOpt file index =
-  if includeTests && hasTests userDecls then
+nativeTestArmsOf engine includeTests target filterOpt file index =
+  if includeTests && hasTests target.decls then
     Some
       (nativeTestArms
         engine
         index
         file
-        (filterTestsByName filterOpt (nativeRawTests tsrc)))
+        (filterTestsByName filterOpt (nativeRawTests target.source)))
   else
     None
 
 -- `nativeRunsFor` on the import-bearing arm, whose pair is already prepared.
 multiNativeRuns : List Engine ->
   Result String ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   Bool ->
@@ -2203,23 +2098,12 @@ multiNativeRuns : List Engine ->
   String ->
   PinIndex ->
   <IO> Option NativeArmResults
-multiNativeRuns engines pair target tsrc userDecls examples synthResults includeTests cases filterOpt file index =
+multiNativeRuns engines pair target examples synthResults includeTests cases filterOpt file index =
   nativeRunsFor
-    (mergesNativeArms
-      engines
-      target
-      tsrc
-      userDecls
-      examples
-      includeTests
-      filterOpt
-      file
-      index)
+    (mergesNativeArms engines target examples includeTests filterOpt file index)
     engines
     pair
     target
-    tsrc
-    userDecls
     examples
     synthResults
     includeTests
@@ -2235,9 +2119,7 @@ multiNativeRuns engines pair target tsrc userDecls examples synthResults include
 -- pair, None when each arm runs on a probe of its own; [trees] builds it.
 singleNativeRuns : List Engine ->
   (Unit -> <IO> Result String ProgramTrees) ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   Bool ->
@@ -2247,18 +2129,9 @@ singleNativeRuns : List Engine ->
   String ->
   PinIndex ->
   <IO> (Option (Result String ProgramTrees), Option NativeArmResults)
-singleNativeRuns engines trees target tsrc userDecls examples synthResults laterPhases includeTests cases filterOpt file index =
+singleNativeRuns engines trees target examples synthResults laterPhases includeTests cases filterOpt file index =
   let merges =
-    mergesNativeArms
-      engines
-      target
-      tsrc
-      userDecls
-      examples
-      includeTests
-      filterOpt
-      file
-      index
+    mergesNativeArms engines target examples includeTests filterOpt file index
   let early = if merges && laterPhases then Some (trees ()) else None
   (
     early,
@@ -2267,8 +2140,6 @@ singleNativeRuns engines trees target tsrc userDecls examples synthResults later
       engines
       (optionOr unreadTrees early)
       target
-      tsrc
-      userDecls
       examples
       synthResults
       includeTests
@@ -2285,9 +2156,7 @@ singleNativeRuns engines trees target tsrc userDecls examples synthResults later
 nativeRunsFor : Bool ->
   List Engine ->
   Result String ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   Bool ->
@@ -2296,65 +2165,37 @@ nativeRunsFor : Bool ->
   String ->
   PinIndex ->
   <IO> Option NativeArmResults
-nativeRunsFor True [engine] pair target tsrc userDecls examples synthResults includeTests cases filterOpt file index =
+nativeRunsFor True [engine] pair target examples synthResults includeTests cases filterOpt file index =
   map
     (backend =>
       runMergedNativeArms
         backend
-        target
-        tsrc
-        userDecls
+        target.path
+        target.source
+        target.decls
         (if isNonEmptyL examples then Some (examples, synthResults) else None)
-        (nativeTestArmsOf
-          engine
-          includeTests
-          userDecls
-          tsrc
-          filterOpt
-          file
-          index)
-        (nativePropPhase
-          engine
-          pair
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index))
+        (nativeTestArmsOf engine includeTests target filterOpt file index)
+        (nativePropPhase engine pair target cases filterOpt file index))
     (probeBackendOf engine)
-nativeRunsFor _ _ _ _ _ _ _ _ _ _ _ _ _ = None
+nativeRunsFor _ _ _ _ _ _ _ _ _ _ _ = None
 
 -- The compiled property phase on the leaf the merged probe hands it: the path
 -- `propsReportEngines` takes for a compiled engine.
 nativePropPhase : Engine ->
   Result String ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   String ->
   PinIndex ->
   NativePropLeaf ->
   <IO> List PropResult
-nativePropPhase engine pair target tsrc userDecls cases filterOpt file index leaf
-  | not (hasProps userDecls) = []
+nativePropPhase engine pair target cases filterOpt file index leaf
+  | not (hasProps target.decls) = []
   | otherwise = match pair
     Err _ => []
     Ok trees =>
-      compiledPropRows
-        engine
-        leaf
-        trees
-        target
-        tsrc
-        userDecls
-        cases
-        filterOpt
-        file
-        index
+      compiledPropRows engine leaf trees target cases filterOpt file index
 
 -- The merged probe's property rows when [engines] is the one engine that built
 -- it, else the rows [run] computes.
@@ -2396,15 +2237,13 @@ runDoctests : List Engine ->
   Report ->
   DoctestTrees ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
-runDoctests engines report trees native target tsrc userDecls examples synthResults =
+runDoctests engines report trees native target examples synthResults =
   match report
-    EveryRow => putStrLn ("running doctests in " ++ target)
+    EveryRow => putStrLn ("running doctests in " ++ target.path)
     OmitPlainPasses => ()
   match examples
     [] =>
@@ -2412,17 +2251,7 @@ runDoctests engines report trees native target tsrc userDecls examples synthResu
         EveryRow => putStrLn "  (no doctests found)"
         OmitPlainPasses => ()
       (True, noTally)
-    _ =>
-      runEngines
-        engines
-        report
-        trees
-        native
-        target
-        tsrc
-        userDecls
-        examples
-        synthResults
+    _ => runEngines engines report trees native target examples synthResults
 
 -- Run the doctests under each requested engine in turn, AND-ing pass/fail
 -- across engines. With exactly one engine (the default `[EngNative]`, or
@@ -2433,40 +2262,27 @@ runEngines : List Engine ->
   Report ->
   DoctestTrees ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
-runEngines [e] report trees native target tsrc userDecls examples synthResults =
+runEngines [e] report trees native target examples synthResults =
   reportDoctests
     report
-    target
-    (runChosenOn e trees native target tsrc userDecls examples synthResults)
-runEngines engines report trees native target tsrc userDecls examples synthResults =
-  runEnginesTagged
-    engines
-    report
-    trees
-    native
-    target
-    tsrc
-    userDecls
-    examples
-    synthResults
+    target.path
+    (runChosenOn e trees native target examples synthResults)
+runEngines engines report trees native target examples synthResults =
+  runEnginesTagged engines report trees native target examples synthResults
 
 runEnginesTagged : List Engine ->
   Report ->
   DoctestTrees ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
-runEnginesTagged xs0 report trees native target tsrc userDecls examples synthResults = go xs0
+runEnginesTagged xs0 report trees native target examples synthResults = go xs0
   where
     go [] = (True, noTally)
     go (e :: rest) =
@@ -2475,16 +2291,8 @@ runEnginesTagged xs0 report trees native target tsrc userDecls examples synthRes
       let (ok, tally) =
         reportDoctests
           report
-          target
-          (runChosenOn
-            e
-            trees
-            native
-            target
-            tsrc
-            userDecls
-            examples
-            synthResults)
+          target.path
+          (runChosenOn e trees native target examples synthResults)
       let (restOk, restTally) = go rest
       (ok && restOk, tallyAdd tally restTally)
 
@@ -2500,42 +2308,36 @@ export
 runChosenOn : Engine ->
   DoctestTrees ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> RunResult
-runChosenOn engine trees native target tsrc userDecls examples synthResults =
+runChosenOn engine trees native target examples synthResults =
   match probeBackendOf engine
     None => runChosen trees examples synthResults
     Some backend =>
-      compiledDoctests
-        engine
-        backend
-        native
-        target
-        tsrc
-        userDecls
-        examples
-        synthResults
+      compiledDoctests engine backend native target examples synthResults
 
 -- A compiled engine's doctests: the merged probe's result when that engine
 -- built it, else a doctest probe of its own.
 compiledDoctests : Engine ->
   ProbeBackend ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> RunResult
-compiledDoctests engine backend native target tsrc userDecls examples synthResults =
+compiledDoctests engine backend native target examples synthResults =
   match armResultsFor engine native
     Some (NativeArmResults _ result _ _ _) => result
     None =>
-      runNativeDoctests backend target tsrc userDecls examples synthResults
+      runNativeDoctests
+        backend
+        target.path
+        target.source
+        target.decls
+        examples
+        synthResults
 
 -- The interpreter arm.  `DtPair` is the one elaboration the whole invocation
 -- shares; `DtSingle` elaborates HERE — this is the first point that knows the
@@ -2568,15 +2370,19 @@ runChosen (DtPair (Ok trees)) examples synthResults =
         trees.modules
     renderExamples env injectedExampleDiags.value synthResults examples
   buildDetailsFrom (Ok rendered) synthResults examples
-runChosen (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram) examples synthResults =
-  let allUser = userDecls ++ buildSynthDecls synthResults
-  let isCore = programIsCore userDecls
-  let livePrelude = livePreludeOf coreDecls userDecls
+runChosen (DtSingle runtimeDecls coreDecls target examplesProgram) examples synthResults =
+  let allUser = target.decls ++ buildSynthDecls synthResults
+  let isCore = programIsCore target.decls
+  let livePrelude = livePreludeOf coreDecls target.decls
   let resolved = match examplesProgram
     Some program => program
     None =>
-      resolveSingle runtimeDecls livePrelude (singleRootId roots target) allUser
-  modulePathMap := [("__main__", target)]
+      resolveSingle
+        runtimeDecls
+        livePrelude
+        (singleRootId target.roots target.path)
+        allUser
+  modulePathMap := [("__main__", target.path)]
   let elab = elaborateModules (testDriveInputs [] livePrelude) resolved
   let coreE = elab.erCore
   let modulesE = elab.erModules
@@ -2835,16 +2641,14 @@ runPropsPinned : List Engine ->
   Result String ProgramTrees ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   String ->
   PinIndex ->
   <IO> (Bool, Tally)
-runPropsPinned engines report pair native worker target tsrc userDecls cases filterOpt file index
-  | not (hasProps userDecls) = (True, noTally)
+runPropsPinned engines report pair native worker target cases filterOpt file index
+  | not (hasProps target.decls) = (True, noTally)
   | otherwise = match pair
     Err err =>
       ePutStrLn err
@@ -2860,14 +2664,12 @@ runPropsPinned engines report pair native worker target tsrc userDecls cases fil
               worker
               trees
               target
-              tsrc
-              userDecls
               cases
               filterOpt
               file
               index))
       let ok = printGradedPropRows None (quietPropRows report rows)
-      printPropSummary target rows
+      printPropSummary target.path rows
       (
         ok,
         Tally {
@@ -2991,15 +2793,13 @@ runTestDeclsPinned : List Engine ->
   Report ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   <IO> (Bool, Tally)
-runTestDeclsPinned engines report native worker target tsrc userDecls filterOpt file index
-  | not (hasTests userDecls) = (True, noTally)
+runTestDeclsPinned engines report native worker target filterOpt file index
+  | not (hasTests target.decls) = (True, noTally)
   | otherwise =
     let rows =
       gradeTests
@@ -3011,12 +2811,10 @@ runTestDeclsPinned engines report native worker target tsrc userDecls filterOpt 
             native
             worker
             target
-            tsrc
-            userDecls
             filterOpt
             file
             index))
-    let ok = printGradedTestRows engines report target rows
+    let ok = printGradedTestRows engines report target.path rows
     (
       ok,
       Tally {
@@ -3152,16 +2950,15 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 -- The `test "…"` decls to evaluate: the elaborated root module's, with each
 -- body's source line recovered from the located parse.
 rootTestsOf : Option String ->
-  String ->
+  TestTarget ->
   List (String, List Decl) ->
-  List Decl ->
   List (String, Int, Expr)
-rootTestsOf filterOpt tsrc modsM userDecls =
+rootTestsOf filterOpt target modsM =
   filterTestsByName
     filterOpt
     (attachRawLines
-      (testLineTests tsrc)
-      (collectTests (elaboratedRootProps modsM userDecls)))
+      (testLineTests target.source)
+      (collectTests (elaboratedRootProps modsM target.decls)))
 
 -- ── the native arm ──────────────────────────────────────────────────────────
 -- The probe compiles the file's SOURCE, so it needs the RAW (parsed, not
@@ -3334,9 +3131,7 @@ erroredText target told msg = match toldLine told msg
 runTestReportPinned : List Engine ->
   String ->
   String ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   String ->
   Int ->
   Option String ->
@@ -3344,29 +3139,24 @@ runTestReportPinned : List Engine ->
   String ->
   PinIndex ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls file index =
+runTestReportPinned engines runtimeSrc coreSrc target stdlibDir cases filterOpt includeTestDecls file index =
   -- The prelude halves come from the content-keyed `desugaredPrelude` memo.
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
-  let roots = targetSearchRoots stdlibDir target
-  let exempt =
-    typecheckExempt target userDecls tsrc && not (typecheckFirst engines)
+  let exempt = typecheckExempt target && not (typecheckFirst engines)
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
-  currentEvalFile := target
-  if hasUseDecls userDecls then
+  currentEvalFile := target.path
+  if hasUseDecls target.decls then
     reportMulti
       engines
       runtimeSrc
       coreSrc
       stdlibDir
       target
-      tsrc
-      roots
       cases
       filterOpt
       includeTestDecls
-      userDecls
       exempt
       file
       index
@@ -3377,10 +3167,7 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
     runtimeSrc
     coreSrc
     stdlibDir
-    target
-    tsrc
-    roots
-    userDecls)
+    target)
     (Some errText, _) => (Some errText, [], [], [], False)
     (None, held) =>
       reportSingle
@@ -3389,12 +3176,9 @@ runTestReportPinned engines runtimeSrc coreSrc target tsrc userDecls stdlibDir c
         coreDecls
         stdlibDir
         target
-        tsrc
-        roots
         cases
         filterOpt
         includeTestDecls
-        userDecls
         exempt
         held
         file
@@ -3408,23 +3192,19 @@ export
 runTestGradedReport : List Engine ->
   String ->
   String ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   String ->
   Int ->
   Option String ->
   Bool ->
   <IO> (Option String, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-runTestGradedReport engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
+runTestGradedReport engines runtimeSrc coreSrc target stdlibDir cases filterOpt includeTestDecls =
   let (err, runs, props, tests, skipped) =
     runTestGradedReportParts
       engines
       runtimeSrc
       coreSrc
       target
-      tsrc
-      userDecls
       stdlibDir
       cases
       filterOpt
@@ -3435,16 +3215,14 @@ export
 runTestGradedReportParts : List Engine ->
   String ->
   String ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   String ->
   Int ->
   Option String ->
   Bool ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
-  match prepareTarget engines stdlibDir target
+runTestGradedReportParts engines runtimeSrc coreSrc target stdlibDir cases filterOpt includeTestDecls =
+  match prepareTarget engines stdlibDir target.path
     Err failure => (Some failure, [], [], [], False)
     Ok _ =>
       gradedReportUnderProfile
@@ -3452,8 +3230,6 @@ runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlib
         runtimeSrc
         coreSrc
         target
-        tsrc
-        userDecls
         stdlibDir
         cases
         filterOpt
@@ -3462,24 +3238,22 @@ runTestGradedReportParts engines runtimeSrc coreSrc target tsrc userDecls stdlib
 gradedReportUnderProfile : List Engine ->
   String ->
   String ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   String ->
   Int ->
   Option String ->
   Bool ->
   <IO> (Option TestReportError, List (Engine, RunResult), List GradedProp, List GradedTest, Bool)
-gradedReportUnderProfile engines runtimeSrc coreSrc target tsrc userDecls stdlibDir cases filterOpt includeTestDecls =
+gradedReportUnderProfile engines runtimeSrc coreSrc target stdlibDir cases filterOpt includeTestDecls =
   do
-    match loadPinContext target
+    match loadPinContext target.path
       Err err => (Some (TestSetupError err), [], [], [], False)
       Ok context =>
         match (validatePinNames
           context.contextPins
           context.contextFile
-          (propNamesOf userDecls)
-          (testNamesOf userDecls))
+          (propNamesOf target.decls)
+          (testNamesOf target.decls))
           Err err => (Some (TestSetupError err), [], [], [], False)
           Ok () => match buildPinIndex context.contextPins
             Err err => (Some (TestSetupError err), [], [], [], False)
@@ -3490,8 +3264,6 @@ gradedReportUnderProfile engines runtimeSrc coreSrc target tsrc userDecls stdlib
                   runtimeSrc
                   coreSrc
                   target
-                  tsrc
-                  userDecls
                   stdlibDir
                   cases
                   filterOpt
@@ -3523,38 +3295,33 @@ reportMulti : List Engine ->
   String ->
   String ->
   String ->
-  String ->
-  String ->
-  List String ->
+  TestTarget ->
   Int ->
   Option String ->
   Bool ->
-  List Decl ->
   Bool ->
   String ->
   PinIndex ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt file index =
-  let allExamples = targetExamples tsrc
+reportMulti engines rsrc csrc stdlibDir target cases filterOpt includeTestDecls exempt file index =
+  let allExamples = targetExamples target.source
   let examples = filterExamplesByName filterOpt allExamples
   let prepared = prepareMultiParts
-    { multiRequestOf stdlibDir rsrc csrc target roots exempt |
-      mrTreesUnread = treesUnread engines userDecls,
+    { multiRequestOf stdlibDir rsrc csrc target exempt |
+      mrTreesUnread = treesUnread engines target.decls,
       mrInjectDoctests = hasInterpEngine engines && isNonEmptyL allExamples,
       mrExamples = examples,
-      mrSynthResults = buildSynthResults userDecls examples,
+      mrSynthResults = buildSynthResults target.decls examples,
     }
   match prepared
     (Some errText, _, _) => (Some errText, [], [], [], False)
     (None, prepared, synthResults) =>
-      let pair = phaseTrees engines userDecls prepared
+      let pair = phaseTrees engines target prepared
       let native =
         multiNativeRuns
           engines
           pair
           target
-          tsrc
-          userDecls
           examples
           synthResults
           includeTestDecls
@@ -3564,15 +3331,7 @@ reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includ
           index
       armAbortReport engines
       let doctestRuns =
-        doctestReport
-          engines
-          (DtPair pair)
-          native
-          target
-          tsrc
-          userDecls
-          examples
-          synthResults
+        doctestReport engines (DtPair pair) native target examples synthResults
       let worker =
         evalWorkerFor
           (workerScopeOf includeTestDecls)
@@ -3580,8 +3339,6 @@ reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includ
           stdlibDir
           pair
           target
-          tsrc
-          userDecls
           cases
           filterOpt
           file
@@ -3595,8 +3352,6 @@ reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includ
           native
           worker
           target
-          tsrc
-          userDecls
           cases
           filterOpt
           file
@@ -3607,8 +3362,6 @@ reportMulti engines rsrc csrc stdlibDir target tsrc roots cases filterOpt includ
           native
           worker
           target
-          tsrc
-          userDecls
           filterOpt
           file
           index,
@@ -3622,47 +3375,27 @@ reportSingle : List Engine ->
   List Decl ->
   List Decl ->
   String ->
-  String ->
-  String ->
-  List String ->
+  TestTarget ->
   Int ->
   Option String ->
   Bool ->
-  List Decl ->
   Bool ->
   Option ProgramTrees ->
   String ->
   PinIndex ->
   <IO> (Option TestReportError, List (Engine, RunResult), List PropResult, List (Engine, String, Int, ExResult), Bool)
-reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases filterOpt includeTestDecls userDecls exempt held file index =
-  let examples = filterExamplesByName filterOpt (targetExamples tsrc)
+reportSingle engines runtimeDecls coreDecls stdlibDir target cases filterOpt includeTestDecls exempt held file index =
+  let examples = filterExamplesByName filterOpt (targetExamples target.source)
   let (synthResults, examplesProgram) =
-    singleExamplesResolved
-      runtimeDecls
-      coreDecls
-      stdlibDir
-      target
-      roots
-      userDecls
-      examples
-  let laterPhases = hasProps userDecls || includeTestDecls && hasTests userDecls
-  let trees =
-    _ =>
-      singlePhaseTrees
-        engines
-        runtimeDecls
-        coreDecls
-        target
-        roots
-        userDecls
-        held
+    singleExamplesResolved runtimeDecls coreDecls stdlibDir target examples
+  let laterPhases =
+    hasProps target.decls || includeTestDecls && hasTests target.decls
+  let trees = _ => singlePhaseTrees engines runtimeDecls coreDecls target held
   let (early, native) =
     singleNativeRuns
       engines
       trees
       target
-      tsrc
-      userDecls
       examples
       synthResults
       laterPhases
@@ -3675,11 +3408,9 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
   let doctestRuns = singleDoctestPhase (_ =>
     doctestReport
       engines
-      (DtSingle runtimeDecls coreDecls target roots userDecls examplesProgram)
+      (DtSingle runtimeDecls coreDecls target examplesProgram)
       native
       target
-      tsrc
-      userDecls
       examples
       synthResults)
   if laterPhases then
@@ -3693,8 +3424,6 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
         stdlibDir
         pair
         target
-        tsrc
-        userDecls
         cases
         filterOpt
         file
@@ -3708,8 +3437,6 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
         native
         worker
         target
-        tsrc
-        userDecls
         cases
         filterOpt
         file
@@ -3720,8 +3447,6 @@ reportSingle engines runtimeDecls coreDecls stdlibDir target tsrc roots cases fi
         native
         worker
         target
-        tsrc
-        userDecls
         filterOpt
         file
         index,
@@ -3737,25 +3462,14 @@ reportTestDecls : Bool ->
   List Engine ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
-reportTestDecls False _ _ _ _ _ _ _ _ _ = []
-reportTestDecls True engines native worker target tsrc userDecls filterOpt file index =
-  testDeclsReportPinned
-    engines
-    native
-    worker
-    target
-    tsrc
-    userDecls
-    filterOpt
-    file
-    index
+reportTestDecls False _ _ _ _ _ _ _ = []
+reportTestDecls True engines native worker target filterOpt file index =
+  testDeclsReportPinned engines native worker target filterOpt file index
 
 -- Doctest phase as pure data: extraction + runChosenOn per requested engine,
 -- minus reportDoctests' printing.  A file with zero doctests yields the empty
@@ -3767,24 +3481,14 @@ reportTestDecls True engines native worker target tsrc userDecls filterOpt file 
 doctestReport : List Engine ->
   DoctestTrees ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> List (Engine, RunResult)
-doctestReport engines _trees _native _target _tsrc _userDecls [] _synthResults =
+doctestReport engines _trees _native _ [] _synthResults =
   emptyDoctestRuns engines
-doctestReport engines trees native target tsrc userDecls examples synthResults =
-  doctestReportGo
-    engines
-    trees
-    native
-    target
-    tsrc
-    userDecls
-    examples
-    synthResults
+doctestReport engines trees native target examples synthResults =
+  doctestReportGo engines trees native target examples synthResults
 
 emptyDoctestRuns : List Engine -> List (Engine, RunResult)
 emptyDoctestRuns [] = []
@@ -3794,19 +3498,17 @@ emptyDoctestRuns (e :: rest) =
 doctestReportGo : List Engine ->
   DoctestTrees ->
   Option NativeArmResults ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> List (Engine, RunResult)
-doctestReportGo xs0 trees native target tsrc userDecls examples synthResults = go xs0
+doctestReportGo xs0 trees native target examples synthResults = go xs0
   where
     go [] = []
     go (e :: rest) =
       (
           e,
-          runChosenOn e trees native target tsrc userDecls examples synthResults,
+          runChosenOn e trees native target examples synthResults,
         )
         :: go rest
 
@@ -3822,30 +3524,18 @@ propsReportPinned : List Engine ->
   Result String ProgramTrees ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List PropResult
-propsReportPinned engines pair native worker target tsrc userDecls cases filterOpt file index
-  | not (hasProps userDecls) = []
+propsReportPinned engines pair native worker target cases filterOpt file index
+  | not (hasProps target.decls) = []
   | otherwise = match pair
     Err _ => []
     Ok trees => nativePropRowsOr engines native (_ =>
-      propsReportEngines
-        engines
-        worker
-        trees
-        target
-        tsrc
-        userDecls
-        cases
-        filterOpt
-        file
-        index)
+      propsReportEngines engines worker trees target cases filterOpt file index)
 
 -- One compiled engine's properties, run on [leaf].  Bridges are elaborated only
 -- for a file with a custom `Arbitrary` parameter.  The plan that finds them is
@@ -3854,20 +3544,18 @@ propsReportPinned engines pair native worker target tsrc userDecls cases filterO
 compiledPropRows : Engine ->
   NativePropLeaf ->
   ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List PropResult
-compiledPropRows engine leaf trees target tsrc userDecls cases filterOpt file index =
-  let requestsOn name =
-    propRequestsFor index file name userDecls cases filterOpt
+compiledPropRows engine leaf trees target cases filterOpt file index =
+  let requestsOn name = propRequestsFor index file name target cases filterOpt
   let requests = requestsOn (engineName engine)
-  let structural = _ => leaf target tsrc (planModules trees) requests
-  match planProps target userDecls trees (requestsOn (engineName EngInterp))
+  let structural =
+    _ => leaf target.path target.source (planModules trees) requests
+  match planProps target trees (requestsOn (engineName EngInterp))
     Err _ => structural ()
     Ok (planEnv, planned) =>
       let plans = preparedPlans planned
@@ -3879,7 +3567,7 @@ compiledPropRows engine leaf trees target tsrc userDecls cases filterOpt file in
               (helperElabDiags trees.written)
               trees.written
               plans
-            |> bridgedPropRows engine leaf target tsrc userDecls requests
+            |> bridgedPropRows engine leaf target requests
 
 -- The parent keeps the native engine in-process, but isolates every interpreter
 -- property batch. A language panic cannot cross this process boundary, so native
@@ -3887,15 +3575,13 @@ compiledPropRows engine leaf trees target tsrc userDecls cases filterOpt file in
 propsReportEngines : List Engine ->
   EvalWorkerRows ->
   ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List PropResult
-propsReportEngines engines worker trees target tsrc userDecls cases filterOpt file index = flatMap rowsOf engines
+propsReportEngines engines worker trees target cases filterOpt file index = flatMap rowsOf engines
   where
     rowsOf engine = match probeBackendOf engine
       None => workerPropRows worker
@@ -3905,8 +3591,6 @@ propsReportEngines engines worker trees target tsrc userDecls cases filterOpt fi
           (runNativePlannedPropRequests backend)
           trees
           target
-          tsrc
-          userDecls
           cases
           filterOpt
           file
@@ -3954,26 +3638,24 @@ evalWorkerFor : WorkerScope ->
   List Engine ->
   String ->
   Result String ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   String ->
   PinIndex ->
   <IO> EvalWorkerRows
-evalWorkerFor _ _ _ (Err _) _ _ _ _ _ _ _ = EvalWorkerRows [] []
-evalWorkerFor scope engines stdlibDir (Ok trees) target tsrc userDecls cases filterOpt file index
+evalWorkerFor _ _ _ (Err _) _ _ _ _ _ = EvalWorkerRows [] []
+evalWorkerFor scope engines stdlibDir (Ok trees) target cases filterOpt file index
   | not (hasInterpEngine engines) = EvalWorkerRows [] []
   | otherwise =
-    let props = propRequestsFor index file "eval" userDecls cases filterOpt
+    let props = propRequestsFor index file "eval" target cases filterOpt
     let tests = match scope
-      PropsAndTests => rootTestsOf filterOpt tsrc trees.modules userDecls
+      PropsAndTests => rootTestsOf filterOpt target trees.modules
       PropsOnly => []
     superviseEvalWorker
       (propWorkerCli stdlibDir)
       (dirOf stdlibDir)
-      target
+      target.path
       filterOpt
       (evalWorkerRequests props tests)
 
@@ -4166,72 +3848,45 @@ runEvalWorker target filterOpt requests =
     Err message => evalWorkerDie "could not read the prelude: \{message}"
     Ok prelude => match readSource target
       Err message => evalWorkerDie "could not read worker target: \{message}"
-      Ok tsrc => match parseTargetResult tsrc
+      Ok source => match parseTargetResult source
         Err _ => evalWorkerDie "could not parse worker target"
         Ok _ =>
-          runEvalWorkerSource
-            target
-            nonce
-            filterOpt
-            requests
-            prelude
-            tsrc
-            (targetDesugared tsrc)
+          let parsed = parsedTarget stdlibDir target source
+          runEvalWorkerSource parsed nonce filterOpt requests prelude
 
 evalWorkerDie : String -> <IO> Unit
 evalWorkerDie message = do
   let _ = ePutStrLn "medaka test --eval-worker: \{message}"
   stageExit 1
 
-runEvalWorkerSource : String ->
+runEvalWorkerSource : TestTarget ->
   String ->
   Option String ->
   List EvalWorkerRequest ->
   PreludeInputs ->
-  String ->
-  List Decl ->
   <IO> Unit
-runEvalWorkerSource target nonce filterOpt requests prelude tsrc userDecls =
+runEvalWorkerSource target nonce filterOpt requests prelude =
   let runtimeSrc = prelude.pnRuntimeSrc
   let coreSrc = prelude.pnCoreSrc
   let stdlibDir = prelude.pnStdlibDir
   holdTestPrelude False prelude
   let runtimeDecls = desugaredPrelude runtimeSrc
   let coreDecls = desugaredPrelude coreSrc
-  let roots = targetSearchRoots stdlibDir target
-  let exempt = typecheckExempt target userDecls tsrc
-  currentEvalFile := target
-  if hasUseDecls userDecls then
+  let exempt = typecheckExempt target
+  currentEvalFile := target.path
+  if hasUseDecls target.decls then
     let prepared =
-      prepareMulti
-        (multiRequestOf stdlibDir runtimeSrc coreSrc target roots exempt)
+      prepareMulti (multiRequestOf stdlibDir runtimeSrc coreSrc target exempt)
     match prepared
       (Some refusal, _, _) => evalWorkerDie refusal
       (None, work, _) =>
-        runEvalRequestRows
-          nonce
-          (work ())
-          None
-          target
-          tsrc
-          userDecls
-          filterOpt
-          requests
+        runEvalRequestRows nonce (work ()) None target filterOpt requests
         emitEvalPropEnd nonce
   else
     -- No gate here: the parent refused an ill-typed target before spawning
     -- this worker (`driveAll`).
-    let (trees, diags) =
-      prepareSingle runtimeDecls coreDecls target roots userDecls
-    runEvalRequestRows
-      nonce
-      (Ok trees)
-      (Some diags)
-      target
-      tsrc
-      userDecls
-      filterOpt
-      requests
+    let (trees, diags) = prepareSingle runtimeDecls coreDecls target
+    runEvalRequestRows nonce (Ok trees) (Some diags) target filterOpt requests
     emitEvalPropEnd nonce
 
 emitWorkerRuntimeRows : String -> List PropRequest -> String -> <IO> Unit
@@ -4251,57 +3906,50 @@ emitPlanErrorRows nonce err requests =
 runEvalRequestRows : String ->
   Result String ProgramTrees ->
   Option (List (String, TcDiag)) ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Option String ->
   List EvalWorkerRequest ->
   <IO> Unit
-runEvalRequestRows nonce pair held target tsrc userDecls filterOpt requests =
+runEvalRequestRows nonce pair held target filterOpt requests =
   let props = workerPropRequests requests
-  if isNonEmptyL props then
-    runEvalPropRows nonce pair held target tsrc userDecls props
+  if isNonEmptyL props then runEvalPropRows nonce pair held target props
   if any isTestRequest requests then
-    runEvalTestRows nonce pair target tsrc userDecls filterOpt requests
+    runEvalTestRows nonce pair target filterOpt requests
 
 runEvalPropRows : String ->
   Result String ProgramTrees ->
   Option (List (String, TcDiag)) ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List PropRequest ->
   <IO> Unit
-runEvalPropRows nonce (Err message) _ _ _ _ requests =
+runEvalPropRows nonce (Err message) _ _ requests =
   emitWorkerRuntimeRows
     nonce
     requests
     "interpreter property worker could not prepare properties: \{message}"
-runEvalPropRows nonce (Ok trees) held target tsrc userDecls requests =
-  match planProps target userDecls trees requests
+runEvalPropRows nonce (Ok trees) held target requests =
+  match planProps target trees requests
     Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, rows) =>
       let plans = preparedPlans rows
       match customPlansReachable planEnv plans
-        [] => runEvalPreparedRows nonce planEnv [] rows tsrc trees
+        [] => runEvalPreparedRows nonce planEnv [] rows target trees
         _ =>
           let baseline = match held
             Some diags => diags
             None => helperElabDiags trees.written
           validateHelperPlans planEnv baseline trees.written plans
-            |> runValidatedEvalRequests nonce target tsrc userDecls requests
+            |> runValidatedEvalRequests nonce target requests
 
 -- The rows whose bridge did not elaborate report that; the rest run over the
 -- graph [validation] elaborated.
 runValidatedEvalRequests : String ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List PropRequest ->
   HelperValidation ->
   <IO> Unit
-runValidatedEvalRequests nonce target tsrc userDecls requests validation =
-  match planProps target userDecls validation.trees requests
+runValidatedEvalRequests nonce target requests validation =
+  match planProps target validation.trees requests
     Err err => emitPlanErrorRows nonce err requests
     Ok (planEnv, planned) =>
       let rows = rejectUnbridged planEnv "eval" validation planned
@@ -4310,7 +3958,7 @@ runValidatedEvalRequests nonce target tsrc userDecls requests validation =
         planEnv
         validation.helpers
         rows
-        tsrc
+        target
         validation.trees
 
 -- The marker goes out once the root environment exists and before the first
@@ -4319,10 +3967,10 @@ runEvalPreparedRows : String ->
   PlanEnv ->
   List PropHelper ->
   List PreparedPropRequest ->
-  String ->
+  TestTarget ->
   ProgramTrees ->
   <IO> Unit
-runEvalPreparedRows nonce env helpers rows tsrc trees = withRootEvalEnv
+runEvalPreparedRows nonce env helpers rows target trees = withRootEvalEnv
   trees
   (evalEnv =>
     emitEvalPropPrepared nonce
@@ -4330,7 +3978,7 @@ runEvalPreparedRows nonce env helpers rows tsrc trees = withRootEvalEnv
       env
       helpers
       rows
-      (propLineTests tsrc)
+      (propLineTests target.source)
       evalEnv
       (programDecls trees)
       (emitEvalPropRow nonce))
@@ -4365,24 +4013,22 @@ programDecls trees = trees.core ++ flatMap snd trees.modules
 -- from the seed again, not from where the culprit left it.
 runEvalTestRows : String ->
   Result String ProgramTrees ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Option String ->
   List EvalWorkerRequest ->
   <IO> Unit
-runEvalTestRows nonce (Err message) _ _ _ _ requests =
+runEvalTestRows nonce (Err message) _ _ requests =
   if markerOut requests then () else emitEvalPropPrepared nonce
   emitTestRequestErrors
     nonce
     "interpreter test worker could not prepare tests: \{message}"
     requests
-runEvalTestRows nonce (Ok trees) target tsrc userDecls filterOpt requests = withRootEvalEnv
+runEvalTestRows nonce (Ok trees) target filterOpt requests = withRootEvalEnv
   trees
   (evalEnv =>
     if markerOut requests then () else emitEvalPropPrepared nonce
     seedTestDraws ()
-    let tests = rootTestsOf filterOpt tsrc trees.modules userDecls
+    let tests = rootTestsOf filterOpt target trees.modules
     let refused =
       uncapableExternsEnv
         (trees.written.runtime ++ programDecls trees)
@@ -4391,7 +4037,10 @@ runEvalTestRows nonce (Ok trees) target tsrc userDecls filterOpt requests = with
     match refused
       [] => runRequestedTests nonce evalEnv tests requests
       names =>
-        emitTestRequestErrors nonce (uncapableExternsMsg target names) requests)
+        emitTestRequestErrors
+          nonce
+          (uncapableExternsMsg target.path names)
+          requests)
 
 -- True when a property request ran first, so the `prepared` marker is out.
 markerOut : List EvalWorkerRequest -> Bool
@@ -4605,15 +4254,13 @@ customRejected rejected (CustomPlan _ _ word) = omHasKey word rejected
 -- row whose bridge did not elaborate reports that; the rest run on [leaf].
 bridgedPropRows : Engine ->
   NativePropLeaf ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   List PropRequest ->
   HelperValidation ->
   <IO> List PropResult
-bridgedPropRows engine leaf target tsrc userDecls requests validation =
+bridgedPropRows engine leaf target requests validation =
   let label = engineName engine
-  match planProps target userDecls validation.trees requests
+  match planProps target validation.trees requests
     Err err => preparedResults (map (preparedPlanError label err) requests)
     Ok (env, planned) =>
       runPreparedNativeRows
@@ -4621,7 +4268,6 @@ bridgedPropRows engine leaf target tsrc userDecls requests validation =
         leaf
         (rejectUnbridged env label validation planned)
         target
-        tsrc
         (planModules validation.trees)
 
 -- Marks the rows whose bridge did not elaborate.  When elaborating the bridges
@@ -4640,15 +4286,14 @@ rejectUnbridged env label validation rows = match validation.fault
 runPreparedNativeRows : String ->
   NativePropLeaf ->
   List PreparedPropRequest ->
-  String ->
-  String ->
+  TestTarget ->
   List PlanModule ->
   <IO> List PropResult
-runPreparedNativeRows engine leaf rows target tsrc modules =
+runPreparedNativeRows engine leaf rows target modules =
   mergeNativePreparedRows
     engine
     rows
-    (leaf target tsrc modules (preparedRequests rows))
+    (leaf target.path target.source modules (preparedRequests rows))
 
 preparedRequests : List PreparedPropRequest -> List PropRequest
 preparedRequests [] = []
@@ -4823,18 +4468,18 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 propRequestsFor : PinIndex ->
   String ->
   String ->
-  List Decl ->
+  TestTarget ->
   Int ->
   Option String ->
   List PropRequest
-propRequestsFor index file engine userDecls cases filterOpt =
+propRequestsFor index file engine target cases filterOpt =
   propRequestsForGo
     index
     file
     engine
     (propSeedValue ())
     cases
-    (filterPropsByName filterOpt (filterProps userDecls))
+    (filterPropsByName filterOpt (filterProps target.decls))
 
 propRequestsForGo : PinIndex ->
   String ->
@@ -4869,42 +4514,31 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 testDeclsReportPinned : List Engine ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
-  List Decl ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
-testDeclsReportPinned engines native worker target tsrc userDecls filterOpt file index
-  | not (hasTests userDecls) = []
+testDeclsReportPinned engines native worker target filterOpt file index
+  | not (hasTests target.decls) = []
   | otherwise =
-    testDeclsReportEngines
-      engines
-      native
-      worker
-      target
-      tsrc
-      filterOpt
-      file
-      index
+    testDeclsReportEngines engines native worker target filterOpt file index
 
 testDeclsReportEngines : List Engine ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
-testDeclsReportEngines xs0 native worker target tsrc filterOpt file index = go xs0
+testDeclsReportEngines xs0 native worker target filterOpt file index = go xs0
   where
     go [] = []
     go (e :: rest) =
       map
           (t => tagWithEngine e t)
-          (testDeclsReportOn e native worker target tsrc filterOpt file index)
+          (testDeclsReportOn e native worker target filterOpt file index)
         ++ go rest
 
 tagWithEngine : Engine ->
@@ -4915,40 +4549,39 @@ tagWithEngine e (name, line, result) = (e, name, line, result)
 testDeclsReportOn : Engine ->
   Option NativeArmResults ->
   EvalWorkerRows ->
-  String ->
-  String ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (String, Int, ExResult)
-testDeclsReportOn engine native worker target tsrc filterOpt file index =
+testDeclsReportOn engine native worker target filterOpt file index =
   match probeBackendOf engine
     None => workerTestRows worker
     Some backend =>
-      compiledTestsReport engine backend native target tsrc filterOpt file index
+      compiledTestsReport engine backend native target filterOpt file index
 
 -- A compiled engine's `test "…"` results: the merged probe's when that engine
 -- built it, else the batch probe and one probe per pinned test.
 compiledTestsReport : Engine ->
   ProbeBackend ->
   Option NativeArmResults ->
-  String ->
-  String ->
+  TestTarget ->
   Option String ->
   String ->
   PinIndex ->
   <IO> List (String, Int, ExResult)
-compiledTestsReport engine backend native target tsrc filterOpt file index =
-  let tests = filterTestsByName filterOpt (nativeRawTests tsrc)
+compiledTestsReport engine backend native target filterOpt file index =
+  let tests = filterTestsByName filterOpt (nativeRawTests target.source)
   let engineText = engineName engine
   match armResultsFor engine native
     Some (NativeArmResults _ _ _ ordinary pinned) =>
       nativeTestsWithPinnedErrors engineText index file tests ordinary pinned
     None =>
       let (ordinary, pinned) = nativeTestArms engine index file tests
-      let ordinaryResults = runNativeTests backend target tsrc ordinary
+      let ordinaryResults =
+        runNativeTests backend target.path target.source ordinary
       let pinnedResults =
-        map (t => runNativeTests backend target tsrc [t]) pinned
+        map (t => runNativeTests backend target.path target.source [t]) pinned
       nativeTestsWithPinnedErrors
         engineText
         index

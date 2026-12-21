@@ -127,7 +127,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
-import tools.target_parse.{targetDesugared, parseTargetResult}
+import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
@@ -2478,7 +2478,7 @@ runTestProjectCmd engines report cases filterOpt seedOpt =
 -- three phases.  `--seed` reaches this path through `seedPropRng` in `runTestCmd`,
 -- before this function is called.
 runTestJsonCmd : List Engine -> Int -> Option String -> String -> <IO> Unit
-runTestJsonCmd engines cases filterOpt target =
+runTestJsonCmd engines cases filterOpt path =
   -- An eval-engine panic aborts this process before the report prints; the
   -- panic chokepoint then emits the `run --json` envelope on stderr, so the
   -- seed rides in it.
@@ -2491,11 +2491,11 @@ runTestJsonCmd engines cases filterOpt target =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
-    tsrc <- readSource target
-    _ <- parseTargetOrRefuse target tsrc
-    let userDecls = targetDesugared tsrc
-    if filterMatchedNothing filterOpt tsrc userDecls then
-      Err (filterMatchedNothingText target)
+    source <- readSource path
+    _ <- parseTargetOrRefuse path source
+    let target = parsedTarget stdlibDir path source
+    if filterMatchedNothing filterOpt target then
+      Err (filterMatchedNothingText path)
     else
       let (typeError, runs, props, tests, typecheckSkipped) =
         runTestGradedReport
@@ -2503,8 +2503,6 @@ runTestJsonCmd engines cases filterOpt target =
           prelude.pnRuntimeSrc
           prelude.pnCoreSrc
           target
-          tsrc
-          userDecls
           stdlibDir
           cases
           filterOpt
@@ -2512,7 +2510,7 @@ runTestJsonCmd engines cases filterOpt target =
       let ok = cliGradedTestReportOk typeError runs props tests
       let report =
         cliGradedTestReportJson
-          target
+          path
           typeError
           engines
           runs
@@ -2527,7 +2525,7 @@ runTestJsonCmd engines cases filterOpt target =
 
 -- The located parse refusal the human arm prints (`runTestUnderProfile`), as an
 -- `Err`, so a parse error under `--json` never reaches the panicking
--- `targetDesugared`.
+-- `parsedTarget`.
 parseTargetOrRefuse : String -> String -> Result String Unit
 parseTargetOrRefuse target tsrc = match parseTargetResult tsrc
   Err e => Err (ppDiagCliSrc tsrc target (parseErrDiag target e))
