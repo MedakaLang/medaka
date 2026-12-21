@@ -1,0 +1,46 @@
+-- Issues 1079, 1897, 2004, 3765: an attribute is metadata, so an attributed
+-- declaration is to an importer what the bare one is.  `Px` is a private alias
+-- of the module that declares `R`, named by its public field (#3742): the field
+-- has the declaring module's type, not this module's `Px`.
+import lib.attributed_decls.{
+  Act, Count, R(..), Shape(..), Wrap, add, hello, mk, runAct, unwrap, wrap
+}
+@inline
+import lib.attributed_facade.{Speak(..), speak, twice}
+
+type Px = String
+
+label : Px
+label = "n="
+
+@deprecated "one file"
+interface Named a where
+  named : a -> String
+  named _ = "unnamed"
+
+data Dog = Dog
+
+impl Named Dog
+
+@inline
+impl Speak Dog where
+  speak _ = "woof"
+
+field r = r.v
+
+again : Act <Stdout> Unit
+again = hello
+
+three : Count
+three = 3
+
+main =
+  println (label ++ intToString (field (mk 41) + 1))
+  println (label ++ intToString (R { v = 40 }.v + 2))
+  println (speak Dog)
+  println (twice Square { side = 4 })
+  println (debug (Circle 1))
+  println (Circle 1 == Circle 1)
+  println (named Dog)
+  println (add (unwrap (wrap three)) 4)
+  runAct again

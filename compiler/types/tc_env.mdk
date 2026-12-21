@@ -685,11 +685,6 @@ declEnvRowVisible cur m
 -- mirror is the whole discipline here: the moment the two disagree, an attributed decl
 -- means one thing where it is declared and another to an importer.  These are the
 -- entries against no imported head (`declKindEntriesIn`).
---
--- The cross-module projection goes through `kindPublicDataDecl`, which still has no
--- `DAttrib` arm, so an attributed PUBLIC data decl is still invisible to importers'
--- kind entries.  That is the #1063-family export gap, a different question from
--- #1228/#1586, and it is deliberately NOT touched here.
 export
 declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
 declEnvKindEntries gctx decls = declKindEntriesIn gctx [] decls
@@ -3471,7 +3466,6 @@ ifaceMethodNames ((IfaceMethod n _ _ _) :: rest) = n :: ifaceMethodNames rest
 -- literal's `Num` obligation finds `Num`'s entry), exported type aliases, and
 -- `export impl` (so the impl-obligation check sees core's `impl Num Int`; without it a
 -- legitimately Int-typed literal's obligation finds no impl head and is rejected).
--- `DAttrib` is not unwrapped, so an attributed decl does not publish here.
 -- `registerAllData` and `buildOracle` read only `DData`, so the interface and impl
 -- entries are inert for them.
 export
@@ -3500,7 +3494,7 @@ publicDataDecls decls = filterList publicDataDecl decls
 -- Only `declEnvKindEntries` consumes this; it mints kinds and nothing else, so no
 -- constructor scheme, `RecordInfo` or `fieldOwnersRef` entry follows from it.
 -- Private types are excluded: their names are not in scope for an importer and the
--- kind table is not import-scoped.  `DAttrib` is not unwrapped (#1586).
+-- kind table is not import-scoped.
 export
 kindPublicDataDecl : Decl -> Bool
 kindPublicDataDecl d = declExportsIn nsTypes d

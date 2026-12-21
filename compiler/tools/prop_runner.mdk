@@ -1001,6 +1001,7 @@ replaceVal x sv vals = go vals
 
 isProp : Decl -> Bool
 isProp (DProp _ _ _ _) = True
+isProp (DAttrib _ d) = isProp d
 isProp _ = False
 
 export

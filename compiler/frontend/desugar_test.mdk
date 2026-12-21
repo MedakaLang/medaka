@@ -4,16 +4,16 @@
 -- generates; the module's own written uses of those names still reach them.
 
 import test.{
-  Expectation, expectAll, expectEqual, expectNotEqual, expectSatisfies,
-  expectTrue, fail
+  Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
+  expectSatisfies, expectTrue, fail
 }
 import core as C
 import map.{Map, get}
 import async.{Async, run, liftIO}
 import frontend.desugar.{desugar}
 import frontend.ast.{
-  BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..), PropParam(..),
-  UsePath(..), noBinderId, stripLocE
+  Attr(..), BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..),
+  PropParam(..), UsePath(..), noBinderId, stripLocE
 }
 import frontend.parser.{parseLocatedResult}
 
@@ -221,3 +221,76 @@ prop "q" (c : Int) (d : Int) = c == d
 """)
     Ok decls => propIdsOk decls
     Err _ => fail "the two-property program did not parse"
+
+-- One declaration of each form the parser takes an attribute above, functions
+-- aside.
+attributable : List String
+attributable = [
+  "extern f : Int -> Int",
+  "public export data T = A | B",
+  "public export data R = R { v : Int } deriving (Eq)",
+  "export extern data H",
+  "export newtype W = W Int deriving (Eq)",
+  "export type N = Int",
+  "export import m.{f}",
+  "export effect Audit",
+  "export interface I a where\n  m : a -> Int",
+  "export impl I Int where\n  m x = x",
+  "let rec f x = f x",
+  "prop \"p\" (x : Int) = x == x",
+  "test \"t\" = expectEqual 1 1",
+]
+
+-- What each attribute that `desugar` leaves on [src] says, and of which name.
+attributesLeft : String -> Result String (List (String, String))
+attributesLeft src = match parseLocatedResult src
+  Err _ => Err "does not parse: \{src}"
+  Ok decls => Ok (filterMap leftOver (desugar decls))
+
+leftOver : Decl -> Option (String, String)
+leftOver (DAttrib [AttrNoInline] (DTypeSig _ n _ _)) = Some ("signature", n)
+leftOver (DAttrib [AttrNoInline] (DFunDef _ n _ _ _ _)) = Some ("clause", n)
+leftOver (DAttrib _ _) = Some ("unread attribute", "")
+leftOver _ = None
+
+test "desugar takes every attribute off a declaration that is no function" =
+  expectEach
+    (flatMap
+      (decl =>
+        map
+          (attr => (
+            "\{attr} \{decl}",
+            expectEqual (Ok []) (attributesLeft "\{attr}\n\{decl}\n"),
+          ))
+          ["@deprecated \"x\"", "@inline", "@must_use", "@noinline"])
+      attributable)
+
+test "desugar keeps `@noinline`, and no other attribute, over a function" = expectEach
+  [
+    (
+      "over a signature",
+      expectEqual
+        (Ok [("signature", "f")])
+        (attributesLeft "@noinline\nf : Int -> Int\nf x = x\n"),
+    ),
+    (
+      "over a definition",
+      expectEqual (Ok [("clause", "f")]) (attributesLeft "@noinline\nf x = x\n"),
+    ),
+    (
+      "above another attribute",
+      expectEqual
+        (Ok [("clause", "f")])
+        (attributesLeft "@noinline\n@must_use\nf x = x\n"),
+    ),
+    (
+      "below another attribute",
+      expectEqual
+        (Ok [("clause", "f")])
+        (attributesLeft "@deprecated \"x\"\n@noinline\nf x = x\n"),
+    ),
+    (
+      "another attribute alone",
+      expectEqual (Ok []) (attributesLeft "@inline\nf : Int -> Int\nf x = x\n"),
+    ),
+  ]
