@@ -25,6 +25,7 @@ import tools.lint_rule_when_unless as WhenUnless
 import tools.lint_rule_concat_to_interp as ConcatToInterp
 import tools.lint_rule_internal_promissory_reader as PromissoryReader
 import tools.lint_rule_clone_type as CloneType
+import tools.lint_rule_param_clump as ParamClump
 import tools.lint_rule_hand_rolled_derivable as HandRolledDerivable
 import tools.lint_rule_bind_then_destructure as BindThenDestructure
 import tools.lint_rule_bind_chain_to_do as BindChainToDo
@@ -100,6 +101,7 @@ perFileRules = [
   PromissoryReader.rule,
   OrElseStaircase.rule,
   CloneType.rule,
+  ParamClump.rule,
   ClauseMap.rule,
   DuplicateBodySameFile.rule,
   DirectiveReason.rule,
