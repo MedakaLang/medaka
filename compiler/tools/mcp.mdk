@@ -291,31 +291,42 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
 -- fresh-binary response, and one short field on a stale one — never a verbose
 -- per-response note.
 
--- Splice a compact `staleBinary` field onto an already-built tool result
--- (always a `JObject` — `toolResult` builds one) ONLY when the live compiler source has diverged from what
--- this binary was built from, and a `stalePreludeInterface` field when the
--- server found `stdlib/core.mdki` stale and checks `core.mdk` instead.
--- Fresh/unknown ⇒ `result` is returned UNCHANGED — zero added tokens in the
--- common case.
-attachStaleness : BuildSources -> Json -> <IO> Json
-attachStaleness sources result =
-  let withBinary = match sources
-    UnknownSources | MatchingSources => result
-    StaleSources compilerDir =>
-      jsonObjectAppend
-        "staleBinary"
-        (JString
-          (stringConcat [
-            "this server's binary predates the compiler source at ",
-            compilerDir,
-            " — results may reflect the OLD compiler. Rebuild with 'make medaka' and reconnect (/mcp).",
-          ]))
-        result
-  -- The prelude interface's verdict was read once, at server start.
-  match lastPreludeStaleLine ()
-    None => withBinary
-    Some line =>
-      jsonObjectAppend "stalePreludeInterface" (JString line) withBinary
+-- What the caller has to know when the live compiler source has diverged from
+-- what this binary was built from. Fresh or unknown sources add nothing.
+staleBinaryNotice : BuildSources -> List (String, Json)
+staleBinaryNotice (UnknownSources | MatchingSources) = []
+staleBinaryNotice (StaleSources compilerDir) = [
+  (
+    "staleBinary",
+    JString
+      "this server's binary predates the compiler source at \{compilerDir} — results may reflect the OLD compiler. Rebuild with 'make medaka' and reconnect (/mcp).",
+  ),
+]
+
+-- The same for a stale `stdlib/core.mdki`, for which the server checks
+-- `core.mdk` instead. Its verdict was read once, at server start.
+stalePreludeNotice : Unit -> <IO> List (String, Json)
+stalePreludeNotice _ =
+  option
+    []
+    (line => [("stalePreludeInterface", JString line)])
+    (lastPreludeStaleLine ())
+
+-- The result of [reply] with the notices about this server. A caller that asks
+-- for the worker's identity judges its sources from that and words the advice
+-- itself, so it gets `staleBinary` as a member only.
+noticedResult : ReplyStyle ->
+  Bool ->
+  BuildSources ->
+  List (String, Json) ->
+  ToolReply ->
+  Json
+noticedResult style judgesItself sources prelude reply =
+  let binary = staleBinaryNotice sources
+  let (told, quiet) = if judgesItself then ([], binary) else (binary, [])
+  let result =
+    toolResult style { reply | notices = reply.notices ++ told ++ prelude }
+  fold (acc (key, value) => jsonObjectAppend key value acc) result quiet
 
 -- The result with this worker's identity in its `_meta`, when [params] asks.
 attachIdentity : Json -> String -> String -> BuildSources -> Json -> <IO> Json
@@ -1598,29 +1609,42 @@ runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
   None =>
     toolArgError
       "medaka_lint: missing or invalid argument — require 'paths' (array of strings)"
-  Some paths =>
-    let disable = lintNameListArg "disable" args
-    let only = lintNameListArg "only" args
-    let deny = lintNameListArg "deny" args
-    -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
-    -- not at all when no index reader is active for these paths (see
-    -- `indexForRun`).
-    let indexResult = indexForRun False only disable paths
-    match indexResult
-      Err faults =>
-        failed
-          (DiagnosticFiles
-            (cjAllToJson
-              (map
-                ((StdlibIndexError { path, source, diagnostic }) =>
-                  (path, source, [diagnostic]))
-                faults)))
-      Ok idx =>
-        let quads = lintPathsToDiagQuads idx disable only deny paths
-        let triples = map dropQuadParse quads
-        let cross = projectMcpFindings idx disable only deny quads
-        let merged = mergeProjectIntoTriples cross triples
-        judged (DiagnosticFiles (cjAllToJson merged)) (anyTripleHasErr merged)
+  Some paths => match firstUnreadable paths
+    Some (path, e) => cannotReadFile "medaka_lint" path e
+    None => lintReadable paths args
+
+-- The first of [paths] that is not a readable file. The lint pipeline takes one
+-- for an empty source, which has no findings.
+firstUnreadable : List String -> <FileRead> Option (String, String)
+firstUnreadable [] = None
+firstUnreadable (path :: rest) = match readFile path
+  Err e => Some (path, e)
+  Ok _ => firstUnreadable rest
+
+lintReadable : List String -> Json -> <IO> ToolReply
+lintReadable paths args =
+  let disable = lintNameListArg "disable" args
+  let only = lintNameListArg "only" args
+  let deny = lintNameListArg "deny" args
+  -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
+  -- not at all when no index reader is active for these paths (see
+  -- `indexForRun`).
+  let indexResult = indexForRun False only disable paths
+  match indexResult
+    Err faults =>
+      failed
+        (DiagnosticFiles
+          (cjAllToJson
+            (map
+              ((StdlibIndexError { path, source, diagnostic }) =>
+                (path, source, [diagnostic]))
+              faults)))
+    Ok idx =>
+      let quads = lintPathsToDiagQuads idx disable only deny paths
+      let triples = map dropQuadParse quads
+      let cross = projectMcpFindings idx disable only deny quads
+      let merged = mergeProjectIntoTriples cross triples
+      judged (DiagnosticFiles (cjAllToJson merged)) (anyTripleHasErr merged)
 
 -- ── medaka_test tool ──────────────────────────────────────────────────────────
 
@@ -1999,7 +2023,12 @@ handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson para
         Some reply =>
           let sources = stalenessCheck ()
           let augmented =
-            attachStaleness sources (toolResult !session.style reply)
+            noticedResult
+                !session.style
+                (identityRequested params)
+                sources
+                (stalePreludeNotice ())
+                reply
               |> attachIdentity params serverVersion stdlibDir sources
           let response = responseMsg idJson augmented
           writeMessage response

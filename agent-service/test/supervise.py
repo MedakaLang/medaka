@@ -324,11 +324,18 @@ def result_forms(bench):
         plain = json.loads(direct.stdout.splitlines()[1])['result']
         assert ('structuredContent' in plain) == structured, (revision, plain)
         assert {k: v for k, v in through.items() if k != '_meta'} == plain, (revision, through, plain)
+    client = Client(bench.install('install-late'), root)
+    for revision, structured in ((None, False), ('2025-08-01', True), ('2025-03-26', False)):
+        if revision:
+            client.request('initialize', {'protocolVersion': revision})
+        assert ('structuredContent' in client.check(root, wrong)) == structured, revision
+    client.finish()
     (root / 'compiler/tools/mcp.mdk').open('a').write('\n-- an edit\n')
     client = Client(bench.install('install-stale'), root)
     client.request('initialize', {'protocolVersion': '2025-11-25'})
     stale = client.check(root, wrong)
-    assert 'make medaka' in stale['structuredContent']['remarks'][0] and 'make medaka' in text(stale), stale
+    remarks = stale['structuredContent']['remarks']
+    assert len(remarks) == 1 and 'make medaka' in remarks[0] and remarks[0] in text(stale), stale
     client.finish()
 
 
@@ -657,9 +664,9 @@ def deaf_client(bench):
 
 def signalled(bench):
     """A supervisor told to end by a signal stops every compiler first, even in the middle of a call."""
-    # The last is a client that does not wait long for the first signal to work.
+    # The last two are clients that do not wait long for the first signal to work.
     for case, signals in enumerate(([signal.SIGTERM], [signal.SIGINT], [signal.SIGHUP],
-                                    [signal.SIGINT, signal.SIGTERM])):
+                                    [signal.SIGINT, signal.SIGTERM], [signal.SIGTERM] * 3)):
         root, idle = bench.fake(f'signalled-{case}'), bench.fake(f'signalled-idle-{case}')
         client = Client(bench.install(f'install-{case}'), root)
         client.check(idle, 'x')

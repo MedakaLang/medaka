@@ -129,7 +129,10 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 `medaka_type_at`, `medaka_fmt` without `check`, and argument and unreadable-file errors
 are plain text in every revision. `tools/list` declares no `outputSchema`, because
 `medaka_fmt` answers in both forms. A client may show its model only one of the two
-parts, so the agent service puts its remarks in both: as text, and as `remarks` in the object.
+parts, so what a caller has to know about the answer, such as a stale build, is in
+both: as text blocks after the first, and as `remarks` in the object. MCP recommends
+that the text be the same JSON; here it is a summary, so read the object, not the text,
+in a program.
 
 ## 3. Setup
 
@@ -235,7 +238,7 @@ more than it is, its text says so too, in a line starting `[medaka]`. A change t
 They are read when the connection starts.
 
 Ending the supervisor with SIGTERM, SIGINT or SIGHUP stops its compilers first, as
-closing the connection does. Two limits: a process that a compiler starts in a new
+closing the connection does. Further signals are ignored for three seconds. Two limits: a process that a compiler starts in a new
 process group is not stopped with it, and SIGKILL gives the supervisor no chance to
 stop anything. After a SIGKILL an idle compiler leaves by itself, but one in the
 middle of a call runs until that call ends, and what it started may stay.

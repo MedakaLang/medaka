@@ -282,13 +282,13 @@ textResult text isError = jObject [
 protocols : List String
 protocols = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
 
--- The revision to speak with workers. A client that asked for none, or for one
--- not known here, gets results in the newest form only when it asked for
--- something newer than every known one.
+-- The revision to speak with workers. For one not known here it is the newest,
+-- or the oldest when the client's is from before results had an object in them
+-- or it named none; the compiler decides the form of a result alike.
 workerRevision : Json -> String
 workerRevision params = match andThen (get "protocolVersion" params) asString
   Some asked if elem asked protocols => asked
-  Some asked if asked > "2025-11-25" => "2025-11-25"
+  Some asked if asked >= "2025-06-18" => "2025-11-25"
   _ => "2024-11-05"
 
 handshake : Offer -> Json -> Json

@@ -361,7 +361,7 @@ buildSources _ =
 -- envelope; SILENCING it would hide a stale binary from every MCP/LSP consumer,
 -- a severity INCREASE dressed as a fix ([W-QUIETER]).  So on those paths the
 -- verdict is DEFERRED into `pendingStaleNotice` and rides INSIDE the envelope
--- as a "staleBinary" field — the same shape `attachStaleness` already uses for
+-- as a "staleBinary" field — the same shape `noticedResult` already uses for
 -- MCP results.  Every such arm that leaves WITHOUT an envelope flushes it back
 -- out as prose (`runAbort`, `testDie`, `testExit`), so it is relocated on every
 -- path, dropped on none.

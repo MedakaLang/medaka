@@ -5,7 +5,7 @@
 -- it as the text block. Any other session gets the document rendered into the
 -- text block. A client may show its model only one of the two parts, so each has
 -- to stand on its own.
-import json.{Json(..), asObject, jArray, jObject, parse, render}
+import json.{Json(..), asObject, asString, jArray, jObject, parse, render}
 import tools.mcp_summary.{
   definitionSummary, diagnosticsSummary, outlineSummary, referencesSummary,
   testSummary
@@ -24,7 +24,9 @@ public export data ReplyBody =
   | ReferenceLocations Json
   | FormatVerdict Bool
 
--- [notices] are extra members of the result itself, beside `content`.
+-- [notices] are extra members of the result itself, beside `content`. A client
+-- may show its model none of those, so the structured form says them twice more:
+-- as text blocks of their own and as `remarks` in `structuredContent`.
 public export data ToolReply = ToolReply {
   body : ReplyBody,
   isError : Bool,
@@ -52,11 +54,27 @@ toolResult style reply =
   let (text, structured) = match style
     JsonText => jsonTextParts reply.body
     Structured => structuredParts reply.body
-  let block = jObject [("type", JString "text"), ("text", JString text)]
+  let remarks = match style
+    JsonText => []
+    Structured => filterMap (snd >> asString) reply.notices
   jObject
-    ([("content", jArray [block]), ("isError", JBool reply.isError)]
-      ++ option [] (doc => [("structuredContent", doc)]) structured
+    ([
+        ("content", jArray (map textBlock (text :: remarks))),
+        ("isError", JBool reply.isError),
+      ]
+      ++ option
+        []
+        (doc => [("structuredContent", withRemarks remarks doc)])
+        structured
       ++ reply.notices)
+
+textBlock : String -> Json
+textBlock text = jObject [("type", JString "text"), ("text", JString text)]
+
+withRemarks : List String -> Json -> Json
+withRemarks (remarks@(_ :: _)) (JObject members) =
+  jObject (toList members ++ [("remarks", jArray (map JString remarks))])
+withRemarks _ doc = doc
 
 -- The text block and `structuredContent` of a session without the latter in its
 -- revision. An outline's parse metadata is the one document it is sent there.

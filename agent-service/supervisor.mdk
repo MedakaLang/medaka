@@ -11,7 +11,7 @@ import async.{
 import crypto.sha256_fast as Sha256
 import fs.{readFileBytes, stat}
 import hex as Hex
-import json.{Json(..), jArray, jObject, get, asObject, asString}
+import json.{Json(..), jArray, jObject, get, asArray, asObject, asString}
 import list.{head, lookup}
 import map.{Map}
 import map as M
@@ -26,7 +26,7 @@ import time.instant.{Instant, elapsed, now as clockNow}
 import worker.{
   CallFailure(..), Launch(..), Worker, askingIdentity, call, failureText,
   firstIdentity, identityOf, isUsable, lastIdentity, launch, launchStamp,
-  launchedProgram, processId, stop
+  launchedProgram, processId, spokenRevision, stop
 }
 import workspace.{
   Kind(..), Match(..), Toolchain(..), defaultToolchain, fileStamp, judge,
@@ -103,7 +103,8 @@ newSupervisor config = Supervisor {
 
 {- | Sets the MCP revision workers are opened with, which is the client's: a
    result goes to it in the form that revision has. Until this is called it is
-   the oldest one. -}
+   the oldest one. A worker opened with another revision is replaced before the
+   next call it would answer. -}
 export
 speak : Supervisor -> String -> Unit
 speak sup revision = sup.revision := revision
@@ -371,7 +372,7 @@ readyWorker sup slot r token = defer
   match (!slot.worker, now)
     (Some w, None) if usable => deferPure (Ok (w, None))
     (Some w, Some stamp) if usable =>
-      if stamp == launchStamp w then
+      if stamp == launchStamp w && spokenRevision w == !sup.revision then
         deferPure (Ok (w, None))
       else match !slot.refused
         Some (old, why, at) if old == stamp && elapsed at < retryAfter =>
@@ -678,10 +679,14 @@ withRemarks remarks ("content", JArray items) =
   ("content", jArray (toList items ++ map note remarks))
 -- Some clients show their model this part alone.
 withRemarks (first :: rest) ("structuredContent", JObject fields) =
-  let said = jArray (map JString (first :: rest))
+  let isRemarks = fst >> (== "remarks")
+  let earlier = match andThen (find isRemarks (toList fields)) (snd >> asArray)
+    Some said => toList said
+    None => []
+  let said = jArray (earlier ++ map JString (first :: rest))
   (
     "structuredContent",
-    jObject (toList fields ++ [("remarks", said)]),
+    jObject (filter (isRemarks >> not) (toList fields) ++ [("remarks", said)]),
   )
 withRemarks _ member = member
 

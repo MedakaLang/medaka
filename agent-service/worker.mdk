@@ -96,6 +96,11 @@ export
 launchStamp : Worker -> (Int, Float)
 launchStamp w = w.stamp
 
+{- | The MCP revision the worker answers in. -}
+export
+spokenRevision : Worker -> String
+spokenRevision w = w.launched.revision
+
 {- | The executable the worker was launched from. -}
 export
 launchedProgram : Worker -> String

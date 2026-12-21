@@ -5,6 +5,7 @@ const long long MDK_PROGRAM_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -277,7 +278,17 @@ static void end_requested(int sig) { /* bytes are waiting, and reads end all the
   exit(3);
 }
 static void end_unreleased(int sig) { CHECK(is_ok(mdk_stdio_open(1)) && !raise(sig)); exit(0); }
-static void end_repeated(int sig) { CHECK(is_ok(mdk_stdio_open(1)) && !raise(sig)); raise(sig); _exit(0); }
+static void end_repeated(int sig) {
+  long long t = ok_value(mdk_stdio_open(1));
+  CHECK(!raise(sig) && !raise(sig) && !raise(SIGINT) && !raise(SIGTERM) && reads_end(t));
+  exit(0);
+}
+static void end_insisted(int sig) {
+  CHECK(is_ok(mdk_stdio_open(1)) && !raise(sig == SIGINT ? SIGTERM : SIGINT));
+  struct timespec grace = {3, 100000000};
+  CHECK(!nanosleep(&grace, NULL));
+  raise(sig); _exit(0);
+}
 static void end_after_release(int sig) {
   CHECK(is_ok(mdk_stdio_release(ok_value(mdk_stdio_open(1)))));
   raise(sig); _exit(0);
@@ -327,6 +338,7 @@ static void scenario_ending(void) {
     expect_ending(end_after_release, each[i], 1, "");
     expect_ending(end_not_ours, each[i], 0, "");
   }
+  expect_ending(end_insisted, SIGTERM, 1, "");
 }
 
 static void scenario_validation(void) {

@@ -27,12 +27,12 @@ import test_process.{
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
-  expectTextContainsAll, expectFalse, fail, pass
+  expectTextContainsAll, expectFalse, expectTrue, fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, render, parse, get, asString}
-import string.{split, endsWith, join, contains, repeat}
+import string.{split, endsWith, join, contains, repeat, lines, unlines}
 import list.{drop, unsnoc, zipWith}
 
 corpus : Unit -> <IO> String
@@ -1910,18 +1910,78 @@ test "mcp identity: given only when asked for, and matching only for the binary'
       ("no compiler sources", identityRow input "\{dir}/shipped" "unknown"),
     ])
 
+-- What a caller has to know of an answer is in every part of it a client may
+-- show alone, except for a caller that asked for the identity: that one judges
+-- the sources itself. A file that was not read has no clean verdict.
+noticeRequest : String -> String
+noticeRequest missing = unlines [
+  render (initializeRequest "2025-11-25"),
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true},\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_lint\",\"arguments\":{\"paths\":[\"\{missing}\"]}}}",
+]
+
+noticeCase : String -> <Exec, IO, FileRead, FileWrite, FileLink> Expectation
+noticeCase dir =
+  let root = "\{dir}/edited"
+  let setup = do
+    otherRoot root ["other.mdk"]
+    writeOk "\{dir}/notices.jsonl" (noticeRequest "\{dir}/none.mdk")
+  let ask =
+    input => boundedVerbSeconds 30 "sh" [
+      "-c",
+      identityScript,
+      "sh",
+      root,
+      medakaBin (),
+      input,
+    ]
+  match andThen setup ask
+    Err e => fail "notices: \{e}"
+    Ok (_, out, _) => match filterMap (parse >> toOption) (lines out)
+      [_, told, judging, unread] => expectAll [
+        expectEqual 1 (length (resultList "remarks" told)),
+        expectTextContainsAll ["predates", "make medaka"] (resultText told),
+        expectEqual 0 (length (resultList "remarks" judging)),
+        expectFalse (contains "make medaka" (resultText judging)),
+        expectTrue
+          (isSome (andThen (get "result" judging) (get "staleBinary"))),
+        expectTextContainsAll ["cannot read file"] (resultText unread),
+        expectEqual
+          (Some (JBool True))
+          (andThen (get "result" unread) (get "isError")),
+      ]
+      other => fail "expected four answers, got \{length other}: \{out}"
+
+resultList : String -> Json -> List Json
+resultList key message =
+  let document = andThen (get "result" message) (get "structuredContent")
+  match andThen document (get key)
+    Some (JArray items) => toList items
+    _ => []
+
+resultText : Json -> String
+resultText message = match andThen (get "result" message) (get "content")
+  Some (JArray blocks) =>
+    unlines (filterMap (b => andThen (get "text" b) asString) (toList blocks))
+  _ => ""
+
+test "mcp a stale build is told in both parts, and an unread file is no clean lint" =
+  withScratchDir noticeCase
+
 -- A session's handshake decides the form of its tool results. The fixtures
 -- name no revision, so their goldens are the text-only form, which a session
 -- that named an old revision or never initialized gets too.
 initializeAsking : String -> String
-initializeAsking revision =
-  render
-    (jObject [
-      ("jsonrpc", JString "2.0"),
-      ("id", JInt 1),
-      ("method", JString "initialize"),
-      ("params", jObject [("protocolVersion", JString revision)]),
-    ])
+initializeAsking = initializeRequest >> render
+
+initializeRequest : String -> Json
+initializeRequest revision = jObject [
+  ("jsonrpc", JString "2.0"),
+  ("id", JInt 1),
+  ("method", JString "initialize"),
+  ("params", jObject [("protocolVersion", JString revision)]),
+]
 
 -- A fixture's responses after the one to `initialize`, its first request, when
 -- the stream opens by asking for [revision], or with no handshake.

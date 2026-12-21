@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -22,20 +23,32 @@ static int saved_flags[2];
 static int exit_hook_registered;
 
 /* Termination while the channel is open (the contract is in medaka_stdio.h).
-   The handler runs on whichever thread the kernel picks and does one
-   lock-free atomic operation, which C11 allows in a signal handler. Nothing
+   The handler runs on whichever thread the kernel picks. It uses a lock-free
+   atomic, clock_gettime, signal and raise, all allowed in a handler. Nothing
    wakes the reader: `readUntil` parks for at most 10 ms at a time, so it sees
    the request on its next attempt. */
-#if ATOMIC_INT_LOCK_FREE != 2
-#error "the termination handler needs a lock-free atomic int"
+#if ATOMIC_LLONG_LOCK_FREE != 2
+#error "the termination handler needs a lock-free atomic long long"
 #endif
 static const int ending[] = {SIGHUP, SIGINT, SIGTERM};
 #define ENDING_COUNT ((int)(sizeof ending / sizeof ending[0]))
-static atomic_int asked_to_end; /* the first such signal, or 0 */
+#define ENDING_GRACE_MS 3000
+/* The first such signal, with the monotonic millisecond it came at above its
+   low byte, or 0. One word, so no handler sees the one without the other. */
+static atomic_llong asked_to_end;
 
 static void note_ending(int sig) {
-  int none = 0;
-  atomic_compare_exchange_strong(&asked_to_end, &none, sig);
+  int saved = errno;
+  struct timespec t = {0, 0};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  long long now = (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000, first = 0;
+  if (!atomic_compare_exchange_strong(&asked_to_end, &first, now << 8 | sig) &&
+      now - (first >> 8) >= ENDING_GRACE_MS) {
+    /* Blocked while its handler runs, so it ends the process on return. */
+    signal(sig, SIG_DFL);
+    raise(sig);
+  }
+  errno = saved;
 }
 /* Only a default disposition is taken: an ignored signal stays ignored, and a
    handler the program installed stays in charge. Without the exit hook a
@@ -46,8 +59,7 @@ static void take_signals(void) {
   memset(&ours, 0, sizeof ours);
   ours.sa_handler = note_ending;
   sigemptyset(&ours.sa_mask);
-  /* RESETHAND: the same signal sent again has its default effect. */
-  ours.sa_flags = SA_RESTART | SA_RESETHAND;
+  ours.sa_flags = SA_RESTART;
   for (int i = 0; i < ENDING_COUNT; ++i)
     if (!sigaction(ending[i], NULL, &now) && now.sa_handler == SIG_DFL)
       sigaction(ending[i], &ours, NULL);
@@ -187,7 +199,7 @@ static int restore(void) {
 
 static void restore_at_exit(void) {
   if (live) restore();
-  int sig = atomic_load(&asked_to_end);
+  int sig = (int)(atomic_load(&asked_to_end) & 0xff);
   if (!sig) return;
   /* The program has finished; now the signal has the effect it was sent for,
      so whoever waits for this process sees that it was terminated. libc has

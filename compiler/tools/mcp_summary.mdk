@@ -69,6 +69,7 @@ diagnosticsSummary : Json -> String
 diagnosticsSummary doc =
   let files = items "files" doc
   match filter (file => not (isEmpty (items "diagnostics" file))) files
+    [] if isEmpty files => "Nothing was checked: no file was given."
     [] => "No diagnostics\{cleanScope files}."
     faulty =>
       let found = flatMap (items "diagnostics") faulty
@@ -148,7 +149,7 @@ testSummary doc =
     None =>
       joinWith
         "\n"
-        ("\{file}: \{outcome doc} under \{engine}.\{skipped} `test` declarations were not run. Lines are zero-based."
+        ("\{file}: \{outcome doc} under \{engine}.\{skipped} `test` declarations were not run. Doctest lines are zero-based."
           :: exampleLines (option [] (items "examples") (get "doctests" doc))
             ++ map propertyLine (items "properties" doc))
 
@@ -221,7 +222,7 @@ outlineSummary doc =
   let uri = option "?" (textOr "?" "uri") (get "origin" doc)
   let partial = match textField "completeness" doc
     Some "partial" => [
-      "PARTIAL (\{textOr "?" "stop" doc}): the source does not parse, so declarations may be missing.",
+      "PARTIAL (\{textOr "?" "stop" doc}): the source was not read to its end, so declarations may be missing.",
     ]
     _ => []
   joinWith

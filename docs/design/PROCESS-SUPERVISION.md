@@ -749,7 +749,7 @@ once leaves its workers running. While the channel is open, the first SIGHUP,
 SIGINT or SIGTERM is held back and every later read reports end of input, even with
 bytes waiting, so the program ends the way it does when its client hangs up.
 
-- The handler does one lock-free atomic compare-and-exchange. `readUntil` parks for
+- The handler keeps the first signal and its time in one lock-free atomic word. `readUntil` parks for
   at most 10 ms at a time, so it finds the flag on its next attempt. A self-pipe
   would save less than that and cost two descriptors and a third readiness source.
   The kernel may run the handler on any thread, so an interrupted `poll` is not
@@ -757,17 +757,19 @@ bytes waiting, so the program ends the way it does when its client hangs up.
 - When the program exits, the `atexit` handler raises the held signal under its
   default disposition. A caller sees a process terminated by that signal, whatever
   status the program exited with, an error status included.
-- A repeat of the same signal has its default effect (`SA_RESETHAND`). A different
-  one does not: Claude Code sends SIGINT, then SIGTERM, then SIGKILL.
+- Any further one is ignored for three seconds and has its default effect after that.
+  Claude Code sends SIGINT, then SIGTERM, then SIGKILL, and a wrapper may forward a
+  signal its process group already received. Three seconds is more than the agent
+  service needs to stop its workers, and short enough for a user at a keyboard.
 - Only default dispositions are taken over. An ignored signal stays ignored, and a
   handler the program installed stays in charge. `release` restores the default.
 - The request belongs to the process: a channel opened later reads end of input
   too, and takes nothing over.
 - A child launched through `process` starts with default dispositions and the mask
   its parent had; launch blocks every signal until the child has reset them.
-- Not covered: SIGKILL; a program that does not read its channel, which notices
-  nothing until the same signal comes again; and a second identical signal that
-  arrives before the workers are stopped.
+- Not covered: SIGKILL; and a program that does not read its channel, one that waits in
+  `writeUntil` included, which notices nothing until a signal comes after the three
+  seconds.
 
 Measured with `scripts/mcp_bench/prototypes/stdio_endpoint_launcher.py`:
 
