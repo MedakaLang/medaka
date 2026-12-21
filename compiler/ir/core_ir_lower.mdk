@@ -583,6 +583,9 @@ compileArms site arms =
 armHasGuard : Arm -> Bool
 armHasGuard (Arm pat gs _) = isNonEmptyL gs || patNeedsGuard pat
 
+-- Whether a leaf that selects this pattern must test it again: the matrix saw a
+-- wildcard where the pattern can still miss.
+export
 patNeedsGuard : Pat -> Bool
 patNeedsGuard (PRng _ _ _) = True
 patNeedsGuard (PRec _ _ _ _) = True
