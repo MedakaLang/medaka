@@ -2463,29 +2463,27 @@ runEnginesTagged : List Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> (Bool, Tally)
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-runEnginesTagged [] _ _ _ _ _ _ _ _ = (True, noTally)
-runEnginesTagged (e :: rest) report trees native target tsrc userDecls examples synthResults =
-  putStrLn ""
-  putStrLn "-- \{engineName e} --"
-  let (ok, tally) =
-    reportDoctests
-      report
-      target
-      (runChosenOn e trees native target tsrc userDecls examples synthResults)
-  let (restOk, restTally) =
-    runEnginesTagged
-      rest
-      report
-      trees
-      native
-      target
-      tsrc
-      userDecls
-      examples
-      synthResults
-  (ok && restOk, tallyAdd tally restTally)
+runEnginesTagged xs0 report trees native target tsrc userDecls examples synthResults = go xs0
+  where
+    go [] = (True, noTally)
+    go (e :: rest) =
+      putStrLn ""
+      putStrLn "-- \{engineName e} --"
+      let (ok, tally) =
+        reportDoctests
+          report
+          target
+          (runChosenOn
+            e
+            trees
+            native
+            target
+            tsrc
+            userDecls
+            examples
+            synthResults)
+      let (restOk, restTally) = go rest
+      (ok && restOk, tallyAdd tally restTally)
 
 -- ── engine dispatch (#81 Stage 3) ────────────────────────────────────────────
 -- The SINGLE call site that picks an execution engine. `EngInterp` runs
@@ -2610,13 +2608,12 @@ renderExamplesGo : List (String, Value e) ->
   Int ->
   List Example ->
   <e> List (Result String String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renderExamplesGo _ _ _ _ [] = []
-renderExamplesGo _ _ [] _ (_ :: _) = []
-renderExamplesGo env diags (sr :: srRest) i (ex :: rest) =
-  renderOneExample env diags sr i ex
-    :: renderExamplesGo env diags srRest (i + 1) rest
+renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
+  where
+    go _ _ [] = []
+    go [] _ (_ :: _) = []
+    go (sr :: srRest) i (ex :: rest) =
+      renderOneExample env diags sr i ex :: go srRest (i + 1) rest
 
 -- An example whose synth result is `Err` (it did not parse, or resolve rejected
 -- it) has no binding of its own, so it is never looked up.  Its verdict is that
@@ -3853,20 +3850,15 @@ doctestReportGo : List Engine ->
   List Example ->
   List (Result String (List Decl)) ->
   <IO> List (Engine, RunResult)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-doctestReportGo [] _ _ _ _ _ _ _ = []
-doctestReportGo (e :: rest) trees native target tsrc userDecls examples synthResults =
-  (e, runChosenOn e trees native target tsrc userDecls examples synthResults)
-    :: doctestReportGo
-      rest
-      trees
-      native
-      target
-      tsrc
-      userDecls
-      examples
-      synthResults
+doctestReportGo xs0 trees native target tsrc userDecls examples synthResults = go xs0
+  where
+    go [] = []
+    go (e :: rest) =
+      (
+          e,
+          runChosenOn e trees native target tsrc userDecls examples synthResults,
+        )
+        :: go rest
 
 -- Prop phase as pure data: same single-file/multi-module split as the human
 -- path, with raw engine outcomes graded only after both engines complete.
@@ -4015,46 +4007,30 @@ propsReportEngines : List Engine ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-propsReportEngines [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEngines (engine :: rest) worker runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  let here = match probeBackendOf engine
-    None => workerPropRows worker
-    Some backend =>
-      propsReportEnginesInProcess
-        (runNativePlannedPropRequests backend)
-        [engine]
-        runtimeM
-        rawCoreM
-        coreM
-        rawM
-        modsM
-        factsM
-        target
-        tsrc
-        userDecls
-        cases
-        filterOpt
-        file
-        index
-  here
-    ++ propsReportEngines
-      rest
-      worker
-      runtimeM
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
+propsReportEngines xs0 worker runtimeM rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (engine :: rest) =
+      let here = match probeBackendOf engine
+        None => workerPropRows worker
+        Some backend =>
+          propsReportEnginesInProcess
+            (runNativePlannedPropRequests backend)
+            [engine]
+            runtimeM
+            rawCoreM
+            coreM
+            rawM
+            modsM
+            factsM
+            target
+            tsrc
+            userDecls
+            cases
+            filterOpt
+            file
+            index
+      here ++ go rest
 
 -- The evaluator child runs every selected law and `test` of a file in one
 -- process, so refs and memoized globals stay shared between them. A panic
@@ -4680,54 +4656,32 @@ propsReportEnginesPlain : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-propsReportEnginesPlain _ [] _ _ _ _ _ _ _ _ _ _ _ _ = []
-propsReportEnginesPlain leaf (EngInterp :: rest) rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  withRootEvalEnv factsM coreM modsM (evalEnv =>
-      runAllPlannedPropRequestsResults
-        (rootPlanModuleId rawM target)
-        (planModules rawCoreM coreM rawM modsM)
-        (propRequestsFor index file "eval" userDecls cases filterOpt)
-        (propLineTests tsrc)
-        evalEnv
-        (elaboratedRootProps modsM userDecls))
-    ++ propsReportEnginesPlain
+propsReportEnginesPlain leaf xs0 rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (EngInterp :: rest) =
+      withRootEvalEnv factsM coreM modsM (evalEnv =>
+          runAllPlannedPropRequestsResults
+            (rootPlanModuleId rawM target)
+            (planModules rawCoreM coreM rawM modsM)
+            (propRequestsFor index file "eval" userDecls cases filterOpt)
+            (propLineTests tsrc)
+            evalEnv
+            (elaboratedRootProps modsM userDecls))
+        ++ go rest
+    go (engine :: rest) =
       leaf
-      rest
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
-propsReportEnginesPlain leaf (engine :: rest) rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  leaf
-      target
-      tsrc
-      (planModules rawCoreM coreM rawM modsM)
-      (propRequestsFor index file (engineName engine) userDecls cases filterOpt)
-    ++ propsReportEnginesPlain
-      leaf
-      rest
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
+          target
+          tsrc
+          (planModules rawCoreM coreM rawM modsM)
+          (propRequestsFor
+            index
+            file
+            (engineName engine)
+            userDecls
+            cases
+            filterOpt)
+        ++ go rest
 
 preparedPlans : List PreparedPropRequest -> List GenPlan
 preparedPlans rows = preparedPlansGo rows []
@@ -4771,39 +4725,38 @@ validateHelperPlansGo : PlanEnv ->
   OrdMap Unit ->
   OrdMap String ->
   HelperValidation
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-validateHelperPlansGo planEnv runtimeM rawCoreM rawM plans baseline rejected =
-  let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
-  match helpers
-    [] =>
-      HelperValidation (helperPair runtimeM rawCoreM rawM []) [] rejected None
-    _ =>
-      let (candidate, diags) = helperElaboration runtimeM rawCoreM rawM decls
-      let delta = helperDiagDelta baseline diags
-      let helperFiles = helperFileIndex helpers 0 omEmpty
-      let (bad, unexpected) = helperDiagFailures helperFiles delta omEmpty False
-      if isEmpty (omKeys bad) then
-        if unexpected then
+validateHelperPlansGo planEnv runtimeM rawCoreM rawM plans0 baseline rejected0 = go plans0 rejected0
+  where
+    go plans rejected =
+      let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
+      match helpers
+        [] =>
           HelperValidation
             (helperPair runtimeM rawCoreM rawM [])
             []
             rejected
-            (Some
-              "property helper elaboration produced an unattributed diagnostic")
-        else
-          HelperValidation candidate helpers rejected None
-      else
-        let merged = mergeHelperFailures rejected bad
-        let kept = filterHelperPlans planEnv merged plans
-        validateHelperPlansGo
-          planEnv
-          runtimeM
-          rawCoreM
-          rawM
-          kept
-          baseline
-          merged
+            None
+        _ =>
+          let (candidate, diags) =
+            helperElaboration runtimeM rawCoreM rawM decls
+          let delta = helperDiagDelta baseline diags
+          let helperFiles = helperFileIndex helpers 0 omEmpty
+          let (bad, unexpected) =
+            helperDiagFailures helperFiles delta omEmpty False
+          if isEmpty (omKeys bad) then
+            if unexpected then
+              HelperValidation
+                (helperPair runtimeM rawCoreM rawM [])
+                []
+                rejected
+                (Some
+                  "property helper elaboration produced an unattributed diagnostic")
+            else
+              HelperValidation candidate helpers rejected None
+          else
+            let merged = mergeHelperFailures rejected bad
+            let kept = filterHelperPlans planEnv merged plans
+            go kept merged
 
 helperPair : List Decl ->
   List Decl ->
@@ -5018,51 +4971,39 @@ runProtocolHelperEnginesGo : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-runProtocolHelperEnginesGo _ [] _ _ _ _ _ _ _ _ _ _ _ _ _ = []
-runProtocolHelperEnginesGo leaf (engine :: rest) message rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  let engineText = engineName engine
-  let requests = propRequestsFor index file engineText userDecls cases filterOpt
-  let root = rootPlanModuleId rawM target
-  let modules = planModules rawCoreM coreM rawM modsM
-  let next =
-    runProtocolHelperEnginesGo
-      leaf
-      rest
-      message
-      rawCoreM
-      coreM
-      rawM
-      modsM
-      factsM
-      target
-      tsrc
-      userDecls
-      cases
-      filterOpt
-      file
-      index
-  match (planPropRequestsTimed
-    root
-    modules
-    requests
-    (elaboratedRootProps modsM userDecls))
-    Err err =>
-      preparedResults (map (preparedPlanError engineText err) requests) ++ next
-    Ok (env, prepared) =>
-      let rows = rejectPreparedProtocolCustom env engineText message prepared
-      let here = match probeBackendOf engine
-        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
-          runPreparedPropRequestsResults
-            env
-            []
-            rows
-            (propLineTests tsrc)
-            evalEnv
-            (coreM ++ flatMap snd modsM))
-        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
-      here ++ next
+runProtocolHelperEnginesGo leaf xs0 message rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (engine :: rest) =
+      let engineText = engineName engine
+      let requests =
+        propRequestsFor index file engineText userDecls cases filterOpt
+      let root = rootPlanModuleId rawM target
+      let modules = planModules rawCoreM coreM rawM modsM
+      let next = go rest
+      match (planPropRequestsTimed
+        root
+        modules
+        requests
+        (elaboratedRootProps modsM userDecls))
+        Err err =>
+          preparedResults (map (preparedPlanError engineText err) requests)
+            ++ next
+        Ok (env, prepared) =>
+          let rows =
+            rejectPreparedProtocolCustom env engineText message prepared
+          let here = match probeBackendOf engine
+            None => withRootEvalEnv factsM coreM modsM (evalEnv =>
+              runPreparedPropRequestsResults
+                env
+                []
+                rows
+                (propLineTests tsrc)
+                evalEnv
+                (coreM ++ flatMap snd modsM))
+            Some _ =>
+              runPreparedNativeRows engineText leaf rows target tsrc modules
+          here ++ next
 
 runValidatedPropEnginesGo : NativePropLeaf ->
   List Engine ->
@@ -5081,69 +5022,37 @@ runValidatedPropEnginesGo : NativePropLeaf ->
   String ->
   PinIndex ->
   <IO> List PropResult
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-runValidatedPropEnginesGo _ [] _helpers _rejected _rawCoreM _coreM _rawM _modsM _factsM _target _tsrc _userDecls _cases _filterOpt _file _index =
-  []
-runValidatedPropEnginesGo leaf (engine :: rest) helpers rejected rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index =
-  let engineText = engineName engine
-  let requests = propRequestsFor index file engineText userDecls cases filterOpt
-  let root = rootPlanModuleId rawM target
-  let modules = planModules rawCoreM coreM rawM modsM
-  match (planPropRequestsTimed
-    root
-    modules
-    requests
-    (elaboratedRootProps modsM userDecls))
-    Err err =>
-      preparedResults (map (preparedPlanError engineText err) requests)
-        ++ runValidatedPropEnginesGo
-          leaf
-          rest
-          helpers
-          rejected
-          rawCoreM
-          coreM
-          rawM
-          modsM
-          factsM
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index
-    Ok (env, prepared) =>
-      let rows = rejectPreparedHelpers env engineText rejected prepared
-      let here = match probeBackendOf engine
-        None => withRootEvalEnv factsM coreM modsM (evalEnv =>
-          runPreparedPropRequestsResults
-            env
-            helpers
-            rows
-            (propLineTests tsrc)
-            evalEnv
-            (coreM ++ flatMap snd modsM))
-        Some _ => runPreparedNativeRows engineText leaf rows target tsrc modules
-      here
-        ++ runValidatedPropEnginesGo
-          leaf
-          rest
-          helpers
-          rejected
-          rawCoreM
-          coreM
-          rawM
-          modsM
-          factsM
-          target
-          tsrc
-          userDecls
-          cases
-          filterOpt
-          file
-          index
+runValidatedPropEnginesGo leaf xs0 helpers rejected rawCoreM coreM rawM modsM factsM target tsrc userDecls cases filterOpt file index = go xs0
+  where
+    go [] = []
+    go (engine :: rest) =
+      let engineText = engineName engine
+      let requests =
+        propRequestsFor index file engineText userDecls cases filterOpt
+      let root = rootPlanModuleId rawM target
+      let modules = planModules rawCoreM coreM rawM modsM
+      match (planPropRequestsTimed
+        root
+        modules
+        requests
+        (elaboratedRootProps modsM userDecls))
+        Err err =>
+          preparedResults (map (preparedPlanError engineText err) requests)
+            ++ go rest
+        Ok (env, prepared) =>
+          let rows = rejectPreparedHelpers env engineText rejected prepared
+          let here = match probeBackendOf engine
+            None => withRootEvalEnv factsM coreM modsM (evalEnv =>
+              runPreparedPropRequestsResults
+                env
+                helpers
+                rows
+                (propLineTests tsrc)
+                evalEnv
+                (coreM ++ flatMap snd modsM))
+            Some _ =>
+              runPreparedNativeRows engineText leaf rows target tsrc modules
+          here ++ go rest
 
 runPreparedNativeRows : String ->
   NativePropLeaf ->
@@ -5323,21 +5232,20 @@ protocolPropResults xs0 message userDecls cases filterOpt = go xs0
         ++ go rest
 
 protocolPropsForEngine : String -> String -> List Decl -> Int -> List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-protocolPropsForEngine _ _ [] _ = []
-protocolPropsForEngine engine message ((DProp _ name _ _) :: rest) cases =
-  PropResult
-      engine
-      name
-      PropErroredResult
-      (Some PropProtocolError)
-      message
-      (propSeedValue ())
-      cases
-    :: protocolPropsForEngine engine message rest cases
-protocolPropsForEngine engine message (_ :: rest) cases =
-  protocolPropsForEngine engine message rest cases
+protocolPropsForEngine engine message xs0 cases = go xs0
+  where
+    go [] = []
+    go ((DProp _ name _ _) :: rest) =
+      PropResult
+          engine
+          name
+          PropErroredResult
+          (Some PropProtocolError)
+          message
+          (propSeedValue ())
+          cases
+        :: go rest
+    go (_ :: rest) = go rest
 
 -- The loader and elaborator produce these graphs in the same dependency-first
 -- order. Keep the source declarations beside their elaborated counterparts so
@@ -5388,16 +5296,15 @@ propRequestsForGo : PinIndex ->
   Int ->
   List Decl ->
   List PropRequest
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-propRequestsForGo _ _ _ _ _ [] = []
-propRequestsForGo index file engine seed cases ((DProp _ name _ _) :: rest) =
-  let request = match pinFromIndex index file PropPin name engine
-    Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
-    None => PropRequest name seed cases
-  request :: propRequestsForGo index file engine seed cases rest
-propRequestsForGo index file engine seed cases (_ :: rest) =
-  propRequestsForGo index file engine seed cases rest
+propRequestsForGo index file engine seed cases xs0 = go xs0
+  where
+    go [] = []
+    go ((DProp _ name _ _) :: rest) =
+      let request = match pinFromIndex index file PropPin name engine
+        Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
+        None => PropRequest name seed cases
+      request :: go rest
+    go (_ :: rest) = go rest
 
 pinSeedOr : Int -> TestPin -> Int
 pinSeedOr fallback pin = optionOr fallback pin.pinSeed
@@ -5452,22 +5359,14 @@ testDeclsReportEngines : List Engine ->
   String ->
   PinIndex ->
   <IO> List (Engine, String, Int, ExResult)
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-testDeclsReportEngines [] _ _ _ _ _ _ _ = []
-testDeclsReportEngines (e :: rest) native worker target tsrc filterOpt file index =
-  map
-      (t => tagWithEngine e t)
-      (testDeclsReportOn e native worker target tsrc filterOpt file index)
-    ++ testDeclsReportEngines
-      rest
-      native
-      worker
-      target
-      tsrc
-      filterOpt
-      file
-      index
+testDeclsReportEngines xs0 native worker target tsrc filterOpt file index = go xs0
+  where
+    go [] = []
+    go (e :: rest) =
+      map
+          (t => tagWithEngine e t)
+          (testDeclsReportOn e native worker target tsrc filterOpt file index)
+        ++ go rest
 
 tagWithEngine : Engine ->
   (String, Int, ExResult) ->
@@ -5561,45 +5460,20 @@ nativeTestsWithPinnedErrors : String ->
   List ExResult ->
   List (List ExResult) ->
   List (String, Int, ExResult)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-nativeTestsWithPinnedErrors _ _ _ [] _ _ = []
-nativeTestsWithPinnedErrors engine index file ((name, line, _) :: rest) ordinary pinned =
-  if isExpectedNativeError engine index file name then match pinned
-    [result] :: pinnedRest =>
-      (name, line, result)
-        :: nativeTestsWithPinnedErrors
-          engine
-          index
-          file
-          rest
-          ordinary
-          pinnedRest
-    _ :: pinnedRest =>
-      (name, line, noSelectedResult engine)
-        :: nativeTestsWithPinnedErrors
-          engine
-          index
-          file
-          rest
-          ordinary
-          pinnedRest
-    [] =>
-      (name, line, noSelectedResult engine)
-        :: nativeTestsWithPinnedErrors engine index file rest ordinary []
-  else match ordinary
-    [] =>
-      (name, line, noSelectedResult engine)
-        :: nativeTestsWithPinnedErrors engine index file rest [] pinned
-    result :: ordinaryRest =>
-      (name, line, result)
-        :: nativeTestsWithPinnedErrors
-          engine
-          index
-          file
-          rest
-          ordinaryRest
-          pinned
+nativeTestsWithPinnedErrors engine index file xs0 ordinary0 pinned0 = go xs0 ordinary0 pinned0
+  where
+    go [] _ _ = []
+    go ((name, line, _) :: rest) ordinary pinned =
+      if isExpectedNativeError engine index file name then match pinned
+        [result] :: pinnedRest =>
+          (name, line, result) :: go rest ordinary pinnedRest
+        _ :: pinnedRest =>
+          (name, line, noSelectedResult engine) :: go rest ordinary pinnedRest
+        [] => (name, line, noSelectedResult engine) :: go rest ordinary []
+      else match ordinary
+        [] => (name, line, noSelectedResult engine) :: go rest [] pinned
+        result :: ordinaryRest =>
+          (name, line, result) :: go rest ordinaryRest pinned
 
 noSelectedResult : String -> ExResult
 noSelectedResult engine =
