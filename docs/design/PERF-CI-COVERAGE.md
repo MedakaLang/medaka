@@ -56,7 +56,7 @@ the scan never fired). The audit below is organized by these three axes.
 | **Shapes** | bindings, match, listlit, nesting, xref, comments, manydefs, modules; stage-ir-scaling adds `vchain` (value-global init chain, #1030) |
 | **Graded stages** | parse, exhaust-guards (Ir arm only — waived out of TIME_STAGES/OP_STAGES, #2333), desugar, resolve, mark, typecheck, fmt, lint, lower, emit, wasm-emit, mangle, dce, trmc |
 | **Metrics** | GC allocation (deterministic), per-stage wall-time (min-of-K, heap-pinned), refindex op-count, whole-process `Ir`, per-stage `Ir` |
-| **Wiring** | per-PR QUICK in the required `gates` matrix; nightly DEEP (`PERF_DEEP=1`) restores the N=16000 `xref`/`manydefs` bands. WHICH `gates_N` executor row holds each of perf-scaling / references-scaling / tmc-parity / ir-scaling / stage-ir-scaling is derived from measured cost (#2178) — read it from `test/gates.toml`, never from this table |
+| **Wiring** | perf-scaling (`PERF_DEEP=1`) and stage-ir-scaling (`STAGE_IR_TIER=full`) run nightly only, so on a PR only ir-scaling (whole `medaka check`, single file) and references-scaling grade growth: no PR gate grades lower, emit, wasm-emit or multi-module growth. WHICH `gates_N` executor row holds each of perf-scaling / references-scaling / tmc-parity / ir-scaling / stage-ir-scaling is derived from measured cost (#2178) — read it from `test/gates.toml`, never from this table |
 | **Reports but gates NOTHING** | `test/bench.sh` (unwired, macOS-only, prints RSS but never asserts) |
 
 That is genuinely strong. The holes are specific.

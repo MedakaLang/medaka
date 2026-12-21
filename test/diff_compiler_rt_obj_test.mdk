@@ -1,6 +1,8 @@
 {- | Gate for the MEDAKA_RT_OBJ build fast path: the C runtime linked inline,
    from a prebuilt object, and from the auto object cache must give
    byte-identical binaries, and a corrupt cache entry must self-repair.
+   The byte comparison takes one sample program at -O0; `RT_OBJ_DEEP=1` (the
+   nightly `compiler-breadth` job) takes all five at -O0 and -O2.
    Replaces diff_compiler_rt_obj.sh.
 
    Runs under `medaka test --native`: it spawns `medaka build` and clang,
@@ -10,14 +12,21 @@ import test_process.{
   medakaBin, medakaRoot, underRoot, boundedVerb, withScratchDir
 }
 import test.{Expectation, expectAll, expectEach, expectAtLeast, fail, pass}
+import env as Env
 import fs.{fixtureFiles, makeDirAll}
 import path.{stem}
 import string.{lines}
-import list.{filter}
+import list.{filter, take}
 import regex.{Regex, compileOrPanic, isMatch}
 
+deep : Unit -> <IO> Bool
+deep () = Env.getOr "RT_OBJ_DEEP" "0" == "1"
+
 samples : Unit -> <IO> List String
-samples () = [
+samples () = if deep () then allSamples () else take 1 (allSamples ())
+
+allSamples : Unit -> <IO> List String
+allSamples () = [
   underRoot "test/llvm_fixtures/guard_match_ctor.mdk",
   underRoot "test/llvm_fixtures/guard_refut_clause.mdk",
   underRoot "test/llvm_fixtures/guard_refut_clause_chain.mdk",
@@ -130,7 +139,7 @@ optArm w opt =
       "emit-rt-obj \{opt}"
       (spawn (optEnv opt) ["build", "--emit-rt-obj", rtobj]),
     fileExists rtobj,
-    expectAtLeast 5 (length srcs),
+    expectAtLeast (if deep () then 5 else 1) (length srcs),
     expectEach (map (src => (stem src, sampleRow w opt src)) srcs),
     cacheFilled opt (cachePath w opt),
   ]
@@ -208,11 +217,12 @@ repairArm w =
     victimThen w rdir src,
   ]
 
-test "rt_obj -O0: inline, prebuilt and cached builds are byte-identical" =
-  withScratchDir (w => optArm w "-O0")
-
-test "rt_obj -O2: inline, prebuilt and cached builds are byte-identical" =
-  withScratchDir (w => optArm w "-O2")
+test "rt_obj: inline, prebuilt and cached builds are byte-identical (and at -O2, under RT_OBJ_DEEP=1)" = withScratchDir
+  (w =>
+    expectEach
+      (map
+        (opt => (opt, optArm w opt))
+        (if deep () then ["-O0", "-O2"] else ["-O0"])))
 
 test "rt_obj self-repair: a corrupt cache entry is rejected and recompiled" =
   withScratchDir repairArm

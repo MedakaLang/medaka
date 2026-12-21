@@ -532,6 +532,9 @@ binderIds _ prog =
       prog
   !seen
 
+-- A call whose only argument is a value with no free locals stays: its copy
+-- would take no parameters, and a binding with none is a value computed at
+-- start-up, not a function to call.
 rewriteSite : OrdMap Target ->
   OrdMap Int ->
   Ref Made ->
@@ -543,6 +546,7 @@ rewriteSite table arities made ids scope (e@(CApp head args site)) =
   match targetAt table scope head
     Some tgt if length args
       == tgt.tgArity => match firstValue arities ids scope args tgt.tgStatic
+      Some (_, value) if length args == 1 && isEmpty value.vaFree => e
       Some (p, value) => match workerFor made tgt p value
         Some worker =>
           CApp

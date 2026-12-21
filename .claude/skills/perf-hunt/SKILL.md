@@ -17,7 +17,8 @@ The gate that catches this class is `test/diff_compiler_perf_scaling.sh`: it fee
 inputs at N and 2N and checks the **allocation** growth ratio per doubling (linear
 ≈2.0×, quadratic ≈4.0×). It grades allocation, not wall-clock, because GC bytes are
 deterministic — so the gate is machine-independent and noise-free, which no timing
-gate can be on a shared runner.
+gate can be on a shared runner. CI runs it nightly only (`diff_compiler_ir_scaling` is
+the pull-request gate), so run it yourself before pushing a change to a hot path.
 
 Running it locally while iterating: `PERF_N=<n>` shrinks the base input size (default
 250) for a faster loop, and the gate is QUICK-mode by default — it drops the two

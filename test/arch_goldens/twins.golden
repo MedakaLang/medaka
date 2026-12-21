@@ -8,7 +8,6 @@ emitApp
 emitArrayCreate
 emitBin
 emitBlock
-emitByteBlockExtern
 emitCtorApp
 emitCtorEtaClosure
 emitCtorEtaDefine

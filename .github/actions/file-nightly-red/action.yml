@@ -51,6 +51,8 @@ runs:
   using: 'composite'
   steps:
     - name: File or update the known-red tracking issue
+      # The issue is a statement about `main`; a branch run only goes red.
+      if: github.ref == 'refs/heads/main'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
