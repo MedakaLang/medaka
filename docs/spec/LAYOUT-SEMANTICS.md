@@ -405,7 +405,9 @@ A line-final `=>` — a lambda head — arms the lambda's block body
 (`map (x =>⏎  let y = x * 2⏎  y) xs`), in any argument position; this is the
 one keyword-less way the bare-INDENT block is reachable inside brackets. A `,`
 at the bracket's own level closes such a block exactly as the closer does
-(`(x =>⏎  …,` — the comma belongs to the enclosing bracket, not the block).
+(`(x =>⏎  …,` — the comma belongs to the enclosing bracket, not the block). A `,`
+inside a guard, between the arm's `if` (or a clause's `|`) and its `=>` (or `=`),
+separates two guard qualifiers and closes nothing.
 
 (`let … in` multi-binding groups and bracketed `if/then/else` are **DEFERRED** —
 they stay rejected inside brackets, owing to the own-line-`in` and dangling-else

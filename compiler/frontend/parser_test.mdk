@@ -1696,3 +1696,40 @@ test "a record update that assigns a field twice is a located parse error" =
         ),
         ("constructor-tagged", "f c = C { c | a = 1, a = 2 }\n", "a", (1, 21)),
       ])
+
+test "guard qualifiers after a guard bind parse inside brackets" =
+  expectEach
+    (map
+      ((name, src) => (
+        name,
+        expectEqual
+          (Ok 1)
+          (map length (mapErr parseErrorMessage (parseResult src))),
+      ))
+      [
+        (
+          "lambda in parentheses",
+          """f xs = map (o => match o
+  Some x if (Some k) <- g x, k > 3 => k
+  _ => 0) xs
+""",
+        ),
+        (
+          "tuple element after the arms",
+          """f o = (match o
+  Some x if (Some k) <- g x, k > 3 => if k > 9 then 9 else k
+  _ => 0, 7)
+""",
+        ),
+        (
+          "clause guard under an arm's where",
+          """f xs = map (o => match o
+  Some x => go x
+    where
+      go y
+        | (Some k) <- g y, k > 3 = k
+        | otherwise = 0
+  None => 1) xs
+""",
+        ),
+      ])
