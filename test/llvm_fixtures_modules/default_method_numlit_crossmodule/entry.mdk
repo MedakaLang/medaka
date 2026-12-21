@@ -11,7 +11,7 @@
 -- default_method_numlit_crossmodule/ for the real-prelude twin of this
 -- fixture; this one runs the same shape through the eval/native/wasm
 -- three-engine differential (test/lib_engines_differential.sh) and native-only
--- emit gates (diff_compiler_llvm_modules.sh, selfcompile_emit.sh), which is
+-- emit gate (diff_compiler_llvm_modules), which is
 -- why it stays prelude-free (putStrLn/intToString, not println).
 --
 -- Must print 1. A regression to 999 means the generic-default path has again

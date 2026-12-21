@@ -251,7 +251,7 @@ fi
 #   vm_autoprint_main     — VM arm of the engines parts: checked preparation,
 #                           explicit phase reports, initialization and execution.
 #   ── Phase 2 §2b front-end gates, goldens captured from dev probes ──
-#   lex_main              — diff_compiler_fmt (the lex_files row of test/diff_compiler_fmt_test.mdk) / bootstrap_lex.sh / selfcompile_lex.sh
+#   lex_main              — diff_compiler_fmt (the lex_files row of test/diff_compiler_fmt_test.mdk) / bootstrap_lex.sh
 #                           (diff_compiler_lexer.sh MIGRATED to the # TOKENS section of
 #                           test/diff_compiler_snapshot_frontend_test.mdk, #81 R4; lex_main
 #                           survives because those three still drive it)

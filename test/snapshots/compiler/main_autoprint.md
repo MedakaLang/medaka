@@ -1,5 +1,5 @@
 # META
-source_lines=500
+source_lines=511
 stages=DESUGAR,MARK
 # SOURCE
 import string.{split}
@@ -450,6 +450,17 @@ asyncWrapModules : EntryKey ->
 asyncWrapModules driver bounds modules =
   wrapAsyncEntry driver bounds (map (pinAsyncDriver driver) modules)
 
+-- The entry's `main` held to the file bounds [bounds] of the policy a run was
+-- started under, around whatever a driver wrapped it in: the policy's elements
+-- are real paths, as a declared row's are (EFFECTS-SEMANTICS §2.3).
+export
+heldEntryMain : List (String, List String) ->
+  List (String, List Decl) ->
+  List (String, List Decl)
+heldEntryMain [] modules = modules
+heldEntryMain bounds modules =
+  onEntry (map (wrapMainDecl (_ body => heldRun bounds body))) modules
+
 -- [run] inside each of [bounds], under the `ELoc` it carries.
 heldRun : List (String, List String) -> Expr -> Expr
 heldRun bounds (ELoc l run) = ELoc l (heldRun bounds run)
@@ -606,6 +617,9 @@ asyncPinImport driver =
 (DFunDef false "definesFun" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "definesFun") (EVar "n")) (EVar "rest")))
 (DTypeSig true "asyncWrapModules" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "asyncWrapModules" ((PVar "driver") (PVar "bounds") (PVar "modules")) (EApp (EApp (EApp (EVar "wrapAsyncEntry") (EVar "driver")) (EVar "bounds")) (EApp (EApp (EVar "map") (EApp (EVar "pinAsyncDriver") (EVar "driver"))) (EVar "modules"))))
+(DTypeSig true "heldEntryMain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "heldEntryMain" ((PList) (PVar "modules")) (EVar "modules"))
+(DFunDef false "heldEntryMain" ((PVar "bounds") (PVar "modules")) (EApp (EApp (EVar "onEntry") (EApp (EVar "map") (EApp (EVar "wrapMainDecl") (ELam (PWild (PVar "body")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "body")))))) (EVar "modules")))
 (DTypeSig false "heldRun" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PCon "ELoc" (PVar "l") (PVar "run"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "run"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PVar "run")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "held") (PTuple (PVar "label") (PVar "elems"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EApp (EVar "runBoundName") (EVar "label")))) (EApp (EVar "EListLit") (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "e"))))) (EVar "elems"))))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "held"))))) (EVar "run")) (EVar "bounds")))
@@ -725,6 +739,9 @@ asyncPinImport driver =
 (DFunDef false "definesFun" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "definesFun") (EVar "n")) (EVar "rest")))
 (DTypeSig true "asyncWrapModules" (TyFun (TyCon "EntryKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "asyncWrapModules" ((PVar "driver") (PVar "bounds") (PVar "modules")) (EApp (EApp (EApp (EVar "wrapAsyncEntry") (EVar "driver")) (EVar "bounds")) (EApp (EApp (EMethodRef "map") (EApp (EVar "pinAsyncDriver") (EVar "driver"))) (EVar "modules"))))
+(DTypeSig true "heldEntryMain" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
+(DFunDef false "heldEntryMain" ((PList) (PVar "modules")) (EVar "modules"))
+(DFunDef false "heldEntryMain" ((PVar "bounds") (PVar "modules")) (EApp (EApp (EVar "onEntry") (EApp (EMethodRef "map") (EApp (EVar "wrapMainDecl") (ELam (PWild (PVar "body")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "body")))))) (EVar "modules")))
 (DTypeSig false "heldRun" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PCon "ELoc" (PVar "l") (PVar "run"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EVar "heldRun") (EVar "bounds")) (EVar "run"))))
 (DFunDef false "heldRun" ((PVar "bounds") (PVar "run")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "held") (PTuple (PVar "label") (PVar "elems"))) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EApp (EVar "runBoundName") (EVar "label")))) (EApp (EVar "EListLit") (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EApp (EVar "ELit") (EApp (EVar "LString") (EVar "e"))))) (EVar "elems"))))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "held"))))) (EVar "run")) (EVar "bounds")))

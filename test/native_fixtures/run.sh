@@ -255,7 +255,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' open_main async_main reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' open_main async_main composed_slot reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -502,9 +502,10 @@ Ok ()"
 confine_case grant_bound_joins . "Ok ()
 Ok ()
 Ok ()"
-# A container cannot acquire a new physical file bound by covariance. The
-# diagnostic must reach all three production verbs before any file is opened.
-for fixture in nested_value nested_widen aggregate_widen compose recursive_aggregate nested_scope polymorphic_container; do
+# A container cannot acquire a new physical file bound by covariance, and
+# neither can a function's parameter (parameter_slot). The diagnostic must
+# reach all three production verbs before any file is opened.
+for fixture in nested_value nested_widen aggregate_widen compose recursive_aggregate nested_scope polymorphic_container parameter_slot; do
   detail=""
   for verb in check run build; do
     tree="${TMPDIR:-/tmp}/medaka_confine_reject_$$"
@@ -661,7 +662,41 @@ entry_bound="inside: Ok
 read through the link: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 write through the link: Err ENOTCAPABLE: cfg/link/new.txt $outside [\"cfg/*\"]"
 confine_case open_main . "$entry_bound" interp
+# A composition passes its first function's result to its second with no
+# expression of its own; the function it returns is still bound by the slot.
+slot_refusal="Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]"
+confine_case composed_slot . "inside: Ok
+direct: $slot_refusal
+forward: $slot_refusal
+backward: $slot_refusal
+chained: $slot_refusal
+lambda: $slot_refusal
+piped: $slot_refusal" interp
 confine_case async_main . "$entry_bound" interp
+# A run held to a policy is bounded by the policy's file elements as real
+# paths. policy_bound's row names the link, so it fits the policy as text; run
+# with no policy, its own bound is where the link leads.
+detail=""
+for engine in vm eval; do
+  for held in policy none; do
+    tree="${TMPDIR:-/tmp}/medaka_confine_policy_$$"
+    confine_tree "$tree"
+    printf '[agent.capabilities]\nStdout = true\nFileRead = "cfg/*"\nFileWrite = "cfg/*"\n' > "$tree/policy.toml"
+    if [ "$held" = policy ]; then
+      out="$(cd "$tree" && "$M" run --engine="$engine" --policy policy.toml "$CONFINE/policy_bound.mdk" 2>/dev/null)"
+      want="$entry_bound"
+      [ -z "$(find "$tree/outdir" -type f ! -name a.txt -print)" ] || detail="$detail $engine wrote outside cfg/ under the policy;"
+    else
+      out="$(cd "$tree" && "$M" run --engine="$engine" "$CONFINE/policy_bound.mdk" 2>/dev/null)"
+      want="inside: Ok
+read through the link: Ok
+write through the link: Ok"
+    fi
+    [ "$out" = "$want" ] || detail="$detail $engine $held printed [$out];"
+    rm -rf "$tree"
+  done
+done
+if [ -z "$detail" ]; then ok "confine_policy_bound"; else bad "confine_policy_bound" "$detail"; fi
 # canon_case <fixture> <stdout>: canonicalizePath answers the same on every engine,
 # the tree's physical path standing for @PHYS@ in <stdout>.
 canon_case() {

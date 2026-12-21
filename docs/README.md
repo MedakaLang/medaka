@@ -223,6 +223,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`io.md`](stdlib/io.md) | io | — |
 | [`io_error.md`](stdlib/io_error.md) | io_error | — |
 | [`json.decoder.md`](stdlib/json.decoder.md) | json.decoder | — |
+| [`json.encoder.md`](stdlib/json.encoder.md) | json.encoder | — |
 | [`json.md`](stdlib/json.md) | json | — |
 | [`list.md`](stdlib/list.md) | list | — |
 | [`map.md`](stdlib/map.md) | map | — |

@@ -9,7 +9,7 @@
 # WHY THE GATE ENUMERATES EVERYTHING NOW. It used to enumerate only the globs it already
 # knew about (`test/diff_compiler_*.sh`, later plus wasm/bootstrap). So it certified
 # coverage while a dozen REAL GATES — cross_project_*, diff_native_cli, the effect_*_domain
-# family, selfcompile_emit, manifest_emit — had never run in CI at all. A completeness check
+# family, manifest_emit — had never run in CI at all. A completeness check
 # that picks its own scope will always certify itself complete. The only way out is to make
 # the scope EVERYTHING and force every script to be classified exactly once.
 #

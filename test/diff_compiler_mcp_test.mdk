@@ -1938,7 +1938,7 @@ noticeCase dir =
     ]
   match andThen setup ask
     Err e => fail "notices: \{e}"
-    Ok (_, out, _) => match filterMap (parse >> toOption) (lines out)
+    Ok (0, out, _) => match filterMap (parse >> toOption) (lines out)
       [_, told, judging, unread] => expectAll [
         expectEqual 1 (length (resultList "remarks" told)),
         expectTextContainsAll ["predates", "make medaka"] (resultText told),
@@ -1952,6 +1952,7 @@ noticeCase dir =
           (andThen (get "result" unread) (get "isError")),
       ]
       other => fail "expected four answers, got \{length other}: \{out}"
+    Ok (code, _, err) => fail "exited \{intToString code}: \{err}"
 
 resultList : String -> Json -> List Json
 resultList key message =

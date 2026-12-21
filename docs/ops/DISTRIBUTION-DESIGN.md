@@ -48,7 +48,7 @@ machine." File:line references are from the audited tree.
 2. **Mach-O-only stack-size linker flag, hardcoded + unconditional.**
    `-Wl,-stack_size,0x20000000` at `build_cmd.mdk:262` (and every bootstrap
    script). GNU ld on Linux **rejects** this outright (it uses `-z stacksize=`).
-   Documented as "the arm64 macOS ceiling" (`selfcompile_lex.sh:36`). → **Must be
+   Documented as "the arm64 macOS ceiling" (in the retired `selfcompile_lex.sh`). → **Must be
    platform-conditional**, and see the Linux stack risk in §3.
 
 3. **`medaka build` needs a second compiled binary, `medaka_emitter`**, pointed

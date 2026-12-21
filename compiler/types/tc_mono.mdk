@@ -1120,6 +1120,16 @@ monoHasArrowInSlot t = match normalize t
   TFun a _ b => monoHasArrowInSlot a || monoHasArrowInSlot b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
 
+-- Does [t] have an arrow where no wrapper reaches a function: inside a
+-- type-constructor argument, or in a function's parameter?  The filter for the
+-- flows the file-bound check keeps (`recordFileValueFlow`).
+export
+monoHasPackedArrow : Mono -> Bool
+monoHasPackedArrow t = match normalize t
+  TApp a b => monoHasArrow b || monoHasPackedArrow a
+  TFun a _ b => monoHasArrow a || monoHasPackedArrow b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
+
 monoHasArrow : Mono -> Bool
 monoHasArrow t = match normalize t
   TFun _ _ _ => True

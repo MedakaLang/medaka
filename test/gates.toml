@@ -176,7 +176,7 @@
 # it was explicitly deferred. S-charter-and-inventory (#2181) made the call:
 # DEMOTED to `tiers = ["nightly"]` — the merge-path run was the identical
 # invocation already covered nightly (no `/mode` delta, unlike
-# `diff_compiler_perf_scaling`'s genuine `nightly/PERF_DEEP=1` breadth arm),
+# `diff_interface_onoff`'s genuine `nightly/ONOFF_TIER=full` breadth arm),
 # so the merge-tier copy paid full cost for zero additional coverage. Charter
 # clause N1 (docs/ops/CI-ARCHITECTURE.md §3.6): cost above threshold, the
 # gate's own nightly job comment already called it "lower per-PR value" before
@@ -371,7 +371,7 @@ link = "production"
 [[gate]]
 name = "agent_service/test/check"
 area = "infra"
-shard = "gates_4"
+shard = "gates_7"
 project = "agent-service"
 tiers = ["merge"]
 cost = "medium"
@@ -422,7 +422,7 @@ link = "production"
 [[gate]]
 name = "parsec/test/check"
 area = "engines"
-shard = "gates_4"
+shard = "gates_6"
 project = "parsec"
 tiers = ["merge"]
 cost = "cheap"
@@ -676,7 +676,7 @@ link = "production"
 [[gate]]
 name = "pds/test/constant_time_signing"
 area = "engines"
-shard = "gates_2"
+shard = "gates_6"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -772,7 +772,7 @@ link = "production"
 [[gate]]
 name = "pds/test/field_vectors"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -845,7 +845,7 @@ link = "production"
 [[gate]]
 name = "pds/test/mst_vectors"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -879,7 +879,7 @@ link = "production"
 [[gate]]
 name = "pds/test/pbkdf2"
 area = "engines"
-shard = "gates_7"
+shard = "gates_2"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -925,7 +925,7 @@ link = "production"
 [[gate]]
 name = "pds/test/read_routes_all_engines"
 area = "engines"
-shard = "gates_8"
+shard = "gates_1"
 project = "pds"
 tiers = ["merge"]
 # Repository-free by construction (see the test's module doc): no signing, so
@@ -1070,7 +1070,7 @@ link = "production"
 [[gate]]
 name = "pds/test/signing_parity"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge", "nightly/SIGNING_DEEP=1"]
 cost = "medium"
@@ -1211,7 +1211,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1342,7 +1342,7 @@ link = "production"
 [[gate]]
 name = "sqlite3/test/differential"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite3"
 tiers = ["merge"]
 cost = "medium"
@@ -1478,7 +1478,7 @@ link = "production"
 [[gate]]
 name = "build_construct_coverage"
 area = "backend"
-shard = "gates_7"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -1699,7 +1699,7 @@ link = "production"
 [[gate]]
 name = "cross_project_deps"
 area = "infra"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1735,7 +1735,7 @@ name = "diff_compiler_vm_split"
 area = "backend"
 shard = "gates_1"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/VM_SPLIT_DEEP=1"]
 cost = "heavy"
 kind = "native"
 migration = "done"
@@ -1750,7 +1750,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_vm_parity"
 area = "backend"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -1836,7 +1836,7 @@ link = "differential"
 [[gate]]
 name = "stdlib_import_profiles"
 area = "types"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -1976,7 +1976,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_dict_semantics"
 area = "infra"
-shard = "gates_7"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2025,7 +2025,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_dict_semantics_permute"
 area = "infra"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2093,7 +2093,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_doc_stdlib_reference"
 area = "tools"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2144,7 +2144,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_engines_part1"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2161,7 +2161,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_engines_part2"
 area = "engines"
-shard = "gates_8"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2195,7 +2195,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_eval_json"
 area = "eval"
-shard = "gates_7"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2212,7 +2212,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_error_quality_baseline"
 area = "diagnostics"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2263,7 +2263,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_fixture_corpus_coverage"
 area = "infra"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2365,7 +2365,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_import_order"
 area = "infra"
-shard = "gates_2"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2433,7 +2433,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_ir_scaling"
 area = "infra"
-shard = "gates_5"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2484,7 +2484,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_variant_update"
 area = "infra"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2518,7 +2518,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_cache_soundness"
 area = "tools"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2552,7 +2552,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_rule_fixtures"
 area = "tools"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2569,7 +2569,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_baseline"
 area = "tooling"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2624,7 +2624,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_llvm_ffi"
 area = "backend"
-shard = "gates_5"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2726,7 +2726,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_lsp"
 area = "tools"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2743,7 +2743,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_mcp"
 area = "tools"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2811,9 +2811,9 @@ link = "production"
 [[gate]]
 name = "wasm_edge_corpus"
 area = "wasm"
-shard = "gates_3"
+shard = "other-job"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["nightly"]
 cost = "heavy"
 kind = "native"
 migration = "done"
@@ -2845,9 +2845,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_perf_scaling"
 area = "infra"
-shard = "gates_2"
+shard = "other-job"
 project = "compiler"
-tiers = ["merge", "nightly/PERF_DEEP=1"]
+tiers = ["nightly/PERF_DEEP=1"]
 cost = "heavy"
 kind = "exec"
 migration = "shell:instrumentation"
@@ -2862,7 +2862,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_perf_stage_census"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2921,9 +2921,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prelude_obj"
 area = "infra"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/PRELUDE_OBJ_DEEP=1"]
 cost = "cheap"
 kind = "native"
 migration = "done"
@@ -2938,7 +2938,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prelude_shadow_census"
 area = "infra"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3125,9 +3125,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_rt_obj"
 area = "infra"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/RT_OBJ_DEEP=1"]
 cost = "cheap"
 kind = "native"
 migration = "done"
@@ -3142,7 +3142,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_run_check_agreement"
 area = "infra"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 # Measured 183-292s per run; the cheap class's 300s kill timeout sits inside that spread.
@@ -3211,7 +3211,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_shadow_semantics"
 area = "infra"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3262,7 +3262,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_frontend"
 area = "frontend"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3279,7 +3279,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_wasm_input"
 area = "frontend"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3299,7 +3299,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_wasm_single_traversal"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3350,9 +3350,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_stage_ir_scaling"
 area = "infra"
-shard = "gates_7"
+shard = "other-job"
 project = "compiler"
-tiers = ["merge", "nightly/STAGE_IR_TIER=full"]
+tiers = ["nightly/STAGE_IR_TIER=full"]
 cost = "heavy"
 kind = "exec"
 migration = "shell:instrumentation"
@@ -3367,7 +3367,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_test_native"
 area = "infra"
-shard = "gates_5"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3384,7 +3384,7 @@ link = "production"
 [[gate]]
 name = "effect_containment"
 area = "soundness"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3486,7 +3486,7 @@ link = "production"
 [[gate]]
 name = "diff_native_cli"
 area = "infra"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3554,7 +3554,7 @@ link = "production"
 [[gate]]
 name = "effect_builtin_param_domain"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3775,7 +3775,7 @@ link = "production"
 [[gate]]
 name = "selfcompile_build_fixpoint"
 area = "backend"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3785,23 +3785,6 @@ run = "test/selfcompile_build_fixpoint.sh"
 oracles = []
 sources = []
 corpus = []
-toolchain = ["clang"]
-prepare = []
-link = "production"
-
-[[gate]]
-name = "selfcompile_emit"
-area = "backend"
-shard = "gates_5"
-project = "compiler"
-tiers = ["merge"]
-cost = "heavy"
-kind = "exec"
-migration = "shell:trust-anchor"
-run = "test/selfcompile_emit.sh"
-oracles = ["llvm_bootstrap_lex_main", "llvm_emit_modules_main"]
-sources = []
-corpus = ["test/llvm_fixtures_modules"]
 toolchain = ["clang"]
 prepare = []
 link = "production"
@@ -3819,23 +3802,6 @@ run = "test/selfcompile_fixpoint.sh"
 oracles = []
 sources = ["compiler/backend/*"]
 corpus = []
-toolchain = ["clang"]
-prepare = []
-link = "production"
-
-[[gate]]
-name = "selfcompile_lex"
-area = "backend"
-shard = "gates_5"
-project = "compiler"
-tiers = ["merge"]
-cost = "heavy"
-kind = "exec"
-migration = "shell:trust-anchor"
-run = "test/selfcompile_lex.sh"
-oracles = ["lex_main", "llvm_bootstrap_lex_main"]
-sources = []
-corpus = ["test/diff_fixtures"]
 toolchain = ["clang"]
 prepare = []
 link = "production"
@@ -4073,7 +4039,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_tier_drift"
 area = "infra"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4339,7 +4305,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_cli_reject_floor"
 area = "cli"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4404,7 +4370,7 @@ link = "production"
 [[gate]]
 name = "stdlib_wasm_suite"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4654,7 +4620,7 @@ name = "diff_interface_onoff"
 area = "types"
 shard = "gates_6"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/ONOFF_TIER=full"]
 cost = "medium"
 kind = "exec"
 migration = "shell:instrumentation"
@@ -4720,7 +4686,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_gc_stress"
 area = "backend"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"

@@ -314,9 +314,7 @@
 | `test/must_fail_census.sh` | RATCHET/LEDGER | none | SHELL | n/a | EXTERNAL-TOOL | — | 458 | subject is a shell/python/browser harness or live gh state; wrap gains nothing |
 | `test/pr_helper_test.sh` | OTHER | none | SHELL | n/a | EXTERNAL-TOOL | 10651 | 297 | subject is a shell/python/browser harness or live gh state; wrap gains nothing |
 | `test/selfcompile_build_fixpoint.sh` | TRUST-ANCHOR | native | SHELL | n/a | TRUST-ANCHOR | 57702 | 130 | circular: checks the machinery a native gate would run inside |
-| `test/selfcompile_emit.sh` | TRUST-ANCHOR | multiple | SHELL | n/a | TRUST-ANCHOR | 16855 | 147 | circular: checks the machinery a native gate would run inside |
 | `test/selfcompile_fixpoint.sh` | TRUST-ANCHOR | native | SHELL | n/a | TRUST-ANCHOR | — | 199 | circular: checks the machinery a native gate would run inside |
-| `test/selfcompile_lex.sh` | TRUST-ANCHOR | multiple | SHELL | n/a | TRUST-ANCHOR | 17413 | 179 | circular: checks the machinery a native gate would run inside |
 | `test/typecheck_compiler_source.sh` | TRUST-ANCHOR | native | SHELL | n/a | TRUST-ANCHOR | — | 1346 | circular: checks the machinery a native gate would run inside |
 | `test/wasm/diff_visitor_analyze_latency.sh` | PERF | wasm | SHELL | n/a | EXTERNAL-TOOL | — | 64 | valgrind/cachegrind/wall-clock instrumentation plus statistics; wrap gains nothing |
 | `test/wasm/diff_visitor_cost_bytes.sh` | PERF | none | SHELL | n/a | EXTERNAL-TOOL | — | 77 | valgrind/cachegrind/wall-clock instrumentation plus statistics; wrap gains nothing |

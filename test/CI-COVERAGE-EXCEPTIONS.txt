@@ -69,7 +69,7 @@
 # ROUND 1. Teaching this gate to look past `diff_compiler_*` found SEVENTEEN gates that had
 # never run in CI. Twelve were green and cheap and are now in shards (cross_project_*,
 # diff_native_cli, diff_native_stack, diff_net, the four effect_*_domain gates,
-# manifest_emit, lsp_harness, selfcompile_lex, selfcompile_emit, selfcompile_build_fixpoint).
+# manifest_emit, lsp_harness, selfcompile_build_fixpoint).
 #
 # `build_construct_coverage` (T-3) — was RED and unexamined (138 ok, 1 FAILING, 5 skipped
 # of 144). Triaged: the failure was a stale `let_else` fixture for a REMOVED construct, and
