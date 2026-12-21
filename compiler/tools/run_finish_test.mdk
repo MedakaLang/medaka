@@ -134,7 +134,7 @@ test "a rejected entry cannot become an executable run program" =
       []
       []
       (EntryKey "async" "runMain")
-      None
+      (_ => [])
       ([], [("app", decls)])
       front
   expectEqual

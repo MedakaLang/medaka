@@ -36,7 +36,7 @@ import types.target_profile.{runProfile, selectedProfile}
 import tools.target_check.{
   RunTerms(..), RunAsker(..), runRefusal, ppTargetDiag, foldTargetDiags
 }
-import tools.run_policy.{readPolicy}
+import tools.run_policy.{readPolicy, policyFileBounds}
 import support.path.{hostTextAt}
 import args.{ArgSpec, spec, switch, value, unknownFlagMessage}
 import frontend.ast.{Decl(..), SiblingPair(..)}
@@ -572,13 +572,14 @@ prepareInvocation invocation sourcesMatch argv =
               }
           let front = frontOf drive
           let report = front.foReport
-          let programFrom = checkedRunProgram
-            pathMap
-            rtD
-            inputs.diSibling
-            executionDriver
-            terms.policy
-            (coreD, modsD)
+          let programFrom =
+            checkedRunProgram
+              pathMap
+              rtD
+              inputs.diSibling
+              executionDriver
+              (domains => option [] (policyFileBounds domains) terms.policy)
+              (coreD, modsD)
           let options = RunOptions {
             engine = engine,
             saveProbe = match invocation

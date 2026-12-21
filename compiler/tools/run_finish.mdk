@@ -10,7 +10,7 @@ import eval.eval.{
 import driver.loader.{clearLoadedSourceRecords}
 import types.module_interface.{retainModuleInterfaces}
 import driver.main_autoprint.{executedFromReport, heldEntryMain}
-import tools.run_policy.{RunPolicy, policyFileBounds}
+import types.effect_domain.{Param}
 import types.capability_manifest.{EntryKey}
 import types.program_facts.{factsOfChecked, withSibling}
 import types.publish.{TcReport(..)}
@@ -42,18 +42,18 @@ public export data RunOptions = RunOptions {
 }
 
 -- A full redrive and a served drive both execute the trees and use the facts
--- from their own report.  A run started under [policy] is held to its file
--- bounds.
+-- from their own report.  [held] gives, from the program's effect domains, the
+-- file bounds the run is held to: those of the policy it was started under.
 export
 checkedRunProgram : List (String, String) ->
   List Decl ->
   List SiblingPair ->
   EntryKey ->
-  Option RunPolicy ->
+  (List (String, Param) -> List (String, List String)) ->
   (List Decl, List (String, List Decl)) ->
   FrontOutput a ->
   Result String RunProgram
-checkedRunProgram paths runtime siblings driver policy source front =
+checkedRunProgram paths runtime siblings driver held source front =
   match front.foReport.trChecked
     None =>
       Err "internal error: the typecheck published no checked program to run"
@@ -65,13 +65,7 @@ checkedRunProgram paths runtime siblings driver policy source front =
         runtime = runtime,
         facts = withSibling siblings (factsOfChecked front.foOutputs checked),
         core = core,
-        modules =
-          heldEntryMain
-            (option
-              []
-              (policyFileBounds front.foOutputs.doEffectDomains)
-              policy)
-            modules,
+        modules = heldEntryMain (held front.foOutputs.doEffectDomains) modules,
       }
 
 -- The caller supplies the checked program and its accumulated warnings.
