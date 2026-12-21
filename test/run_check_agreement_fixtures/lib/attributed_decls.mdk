@@ -1,0 +1,59 @@
+-- Every exported declaration form under an attribute, for
+-- `accept_attributed_exports.mdk`.
+
+type Px = Int
+
+@deprecated "use Pair"
+public export data R = R { v : Px }
+
+@must_use
+public export data Shape =
+  | Circle Int
+  | Square { side : Int }
+  deriving (Eq, Debug)
+
+@deprecated
+export data Act (e : Effect) a = Act (Unit -> <e> a)
+
+@must_use
+export newtype Wrap = Wrap Int
+
+@inline
+export type Count = Int
+
+@deprecated "old iface"
+export interface Speak a where
+  speak : a -> String
+  twice : a -> String
+  twice x = speak x ++ speak x
+
+@must_use
+export impl Speak Shape where
+  speak (Circle r) = "circle \{intToString r}"
+  speak (Square { side }) = "square \{intToString side}"
+
+@inline
+@noinline
+export
+add : Int -> Int -> Int
+add x y = x + y
+
+export
+mk : Int -> R
+mk n = R { v = n }
+
+export
+hello : Act <Stdout> Unit
+hello = Act (_ => putStrLn "hello")
+
+export
+runAct : Act <e> a -> <e> a
+runAct (Act f) = f ()
+
+export
+wrap : Count -> Wrap
+wrap n = Wrap n
+
+export
+unwrap : Wrap -> Count
+unwrap (Wrap n) = n
