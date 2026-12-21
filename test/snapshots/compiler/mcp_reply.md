@@ -1,0 +1,186 @@
+# META
+source_lines=104
+stages=DESUGAR,MARK
+# SOURCE
+-- compiler/tools/mcp_reply.mdk — a tool's answer, and the result it becomes.
+--
+-- `structuredContent` entered MCP in revision 2025-06-18. A session that named
+-- that revision or a later one gets the JSON document there, with a summary of
+-- it as the text block. Any other session gets the document rendered into the
+-- text block. A client may show its model only one of the two parts, so each has
+-- to stand on its own.
+import json.{Json(..), asObject, jArray, jObject, parse, render}
+import tools.mcp_summary.{
+  definitionSummary, diagnosticsSummary, outlineSummary, referencesSummary,
+  testSummary
+}
+
+-- What a tool found, before the session decides how it is sent.
+public export data ReplyBody =
+  | PlainText String
+  -- A rendered `{"files": [...]}` diagnostics document.
+  | DiagnosticFiles String
+  | TestReport Json
+  -- The outline's symbols, and what is known of the parse they came from.
+  | Outline (List Json) (List (String, Json))
+  -- An array of locations, or an object saying why there is not one answer.
+  | DefinitionAnswer Json
+  | ReferenceLocations Json
+  | FormatVerdict Bool
+
+-- [notices] are extra members of the result itself, beside `content`.
+public export data ToolReply = ToolReply {
+  body : ReplyBody,
+  isError : Bool,
+  notices : List (String, Json),
+}
+
+public export data ReplyStyle = JsonText | Structured
+
+firstStructuredRevision : String
+firstStructuredRevision = "2025-06-18"
+
+{- | How to answer a session whose handshake asked for revision [asked].
+
+   Revisions are ISO dates, so they compare as text. A client that named none
+   has not said it knows `structuredContent`. -}
+export
+replyStyle : Option String -> ReplyStyle
+replyStyle (Some revision)
+  | revision >= firstStructuredRevision = Structured
+replyStyle _ = JsonText
+
+export
+toolResult : ReplyStyle -> ToolReply -> Json
+toolResult style reply =
+  let (text, structured) = match style
+    JsonText => jsonTextParts reply.body
+    Structured => structuredParts reply.body
+  let block = jObject [("type", JString "text"), ("text", JString text)]
+  jObject
+    ([("content", jArray [block]), ("isError", JBool reply.isError)]
+      ++ option [] (doc => [("structuredContent", doc)]) structured
+      ++ reply.notices)
+
+-- The text block and `structuredContent` of a session without the latter in its
+-- revision. An outline's parse metadata is the one document it is sent there.
+jsonTextParts : ReplyBody -> (String, Option Json)
+jsonTextParts (PlainText text) = (text, None)
+jsonTextParts (DiagnosticFiles text) = (text, None)
+jsonTextParts (TestReport report) = (render report, None)
+jsonTextParts (Outline symbols parse) =
+  (render (jArray symbols), Some (jObject parse))
+jsonTextParts (DefinitionAnswer answer) = (render answer, None)
+jsonTextParts (ReferenceLocations locations) = (render locations, None)
+jsonTextParts (FormatVerdict clean) = (render (verdictDocument clean), None)
+
+structuredParts : ReplyBody -> (String, Option Json)
+structuredParts (PlainText text) = (text, None)
+structuredParts (DiagnosticFiles text) = match parse text
+  Ok doc => summarized diagnosticsSummary doc
+  Err _ => (text, None)
+structuredParts (TestReport report) =
+  summarized testSummary (withoutMember "note" report)
+structuredParts (Outline symbols parse) =
+  summarized outlineSummary (jObject (("symbols", jArray symbols) :: parse))
+structuredParts (DefinitionAnswer (locations@(JArray _))) =
+  summarized definitionSummary (jObject [("locations", locations)])
+structuredParts (DefinitionAnswer answer) = summarized definitionSummary answer
+structuredParts (ReferenceLocations locations) =
+  summarized referencesSummary (jObject [("locations", locations)])
+structuredParts (FormatVerdict clean) =
+  summarized (_ => verdictSummary clean) (verdictDocument clean)
+
+summarized : (Json -> String) -> Json -> (String, Option Json)
+summarized summary doc = (summary doc, Some doc)
+
+withoutMember : String -> Json -> Json
+withoutMember key j = match asObject j
+  None => j
+  Some members => jObject (filter ((name, _) => name /= key) (toList members))
+
+verdictDocument : Bool -> Json
+verdictDocument clean = jObject [("clean", JBool clean)]
+
+verdictSummary : Bool -> String
+verdictSummary True = "Already formatted."
+verdictSummary False =
+  "Not formatted. Call again without `check` for the formatted text."
+# DESUGAR
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "render" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "definitionSummary" false) (mem "diagnosticsSummary" false) (mem "outlineSummary" false) (mem "referencesSummary" false) (mem "testSummary" false))))
+(DData Public "ReplyBody" () ((variant "PlainText" (ConPos (TyCon "String"))) (variant "DiagnosticFiles" (ConPos (TyCon "String"))) (variant "TestReport" (ConPos (TyCon "Json"))) (variant "Outline" (ConPos (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (variant "DefinitionAnswer" (ConPos (TyCon "Json"))) (variant "ReferenceLocations" (ConPos (TyCon "Json"))) (variant "FormatVerdict" (ConPos (TyCon "Bool")))) ())
+(DData Public "ToolReply" () ((variant "ToolReply" (ConNamed (field "body" (TyCon "ReplyBody")) (field "isError" (TyCon "Bool")) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
+(DData Public "ReplyStyle" () ((variant "JsonText" (ConPos)) (variant "Structured" (ConPos))) ())
+(DTypeSig false "firstStructuredRevision" (TyCon "String"))
+(DFunDef false "firstStructuredRevision" () (ELit (LString "2025-06-18")))
+(DTypeSig true "replyStyle" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ReplyStyle")))
+(DFunDef false "replyStyle" ((PCon "Some" (PVar "revision"))) (EIf (EBinOp ">=" (EVar "revision") (EVar "firstStructuredRevision")) (EVar "Structured") (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "replyStyle" (PWild) (EVar "JsonText"))
+(DTypeSig true "toolResult" (TyFun (TyCon "ReplyStyle") (TyFun (TyCon "ToolReply") (TyCon "Json"))))
+(DFunDef false "toolResult" ((PVar "style") (PVar "reply")) (EBlock (DoLet false false (PTuple (PVar "text") (PVar "structured")) (EMatch (EVar "style") (arm (PCon "JsonText") () (EApp (EVar "jsonTextParts") (EFieldAccess (EVar "reply") "body"))) (arm (PCon "Structured") () (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body"))))) (DoLet false false (PVar "block") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "text")))) (ETuple (ELit (LString "text")) (EApp (EVar "JString") (EVar "text")))))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "content")) (EApp (EVar "jArray") (EListLit (EVar "block")))) (ETuple (ELit (LString "isError")) (EApp (EVar "JBool") (EFieldAccess (EVar "reply") "isError")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "doc")) (EListLit (ETuple (ELit (LString "structuredContent")) (EVar "doc"))))) (EVar "structured"))) (EFieldAccess (EVar "reply") "notices"))))))
+(DTypeSig false "jsonTextParts" (TyFun (TyCon "ReplyBody") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Json")))))
+(DFunDef false "jsonTextParts" ((PCon "PlainText" (PVar "text"))) (ETuple (EVar "text") (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "DiagnosticFiles" (PVar "text"))) (ETuple (EVar "text") (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "TestReport" (PVar "report"))) (ETuple (EApp (EVar "render") (EVar "report")) (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "Outline" (PVar "symbols") (PVar "parse"))) (ETuple (EApp (EVar "render") (EApp (EVar "jArray") (EVar "symbols"))) (EApp (EVar "Some") (EApp (EVar "jObject") (EVar "parse")))))
+(DFunDef false "jsonTextParts" ((PCon "DefinitionAnswer" (PVar "answer"))) (ETuple (EApp (EVar "render") (EVar "answer")) (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "ReferenceLocations" (PVar "locations"))) (ETuple (EApp (EVar "render") (EVar "locations")) (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "FormatVerdict" (PVar "clean"))) (ETuple (EApp (EVar "render") (EApp (EVar "verdictDocument") (EVar "clean"))) (EVar "None")))
+(DTypeSig false "structuredParts" (TyFun (TyCon "ReplyBody") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Json")))))
+(DFunDef false "structuredParts" ((PCon "PlainText" (PVar "text"))) (ETuple (EVar "text") (EVar "None")))
+(DFunDef false "structuredParts" ((PCon "DiagnosticFiles" (PVar "text"))) (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "summarized") (EVar "diagnosticsSummary")) (EVar "doc"))) (arm (PCon "Err" PWild) () (ETuple (EVar "text") (EVar "None")))))
+(DFunDef false "structuredParts" ((PCon "TestReport" (PVar "report"))) (EApp (EApp (EVar "summarized") (EVar "testSummary")) (EApp (EApp (EVar "withoutMember") (ELit (LString "note"))) (EVar "report"))))
+(DFunDef false "structuredParts" ((PCon "Outline" (PVar "symbols") (PVar "parse"))) (EApp (EApp (EVar "summarized") (EVar "outlineSummary")) (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "symbols")) (EApp (EVar "jArray") (EVar "symbols"))) (EVar "parse")))))
+(DFunDef false "structuredParts" ((PCon "DefinitionAnswer" (PAs "locations" (PCon "JArray" PWild)))) (EApp (EApp (EVar "summarized") (EVar "definitionSummary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "locations"))))))
+(DFunDef false "structuredParts" ((PCon "DefinitionAnswer" (PVar "answer"))) (EApp (EApp (EVar "summarized") (EVar "definitionSummary")) (EVar "answer")))
+(DFunDef false "structuredParts" ((PCon "ReferenceLocations" (PVar "locations"))) (EApp (EApp (EVar "summarized") (EVar "referencesSummary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "locations"))))))
+(DFunDef false "structuredParts" ((PCon "FormatVerdict" (PVar "clean"))) (EApp (EApp (EVar "summarized") (ELam (PWild) (EApp (EVar "verdictSummary") (EVar "clean")))) (EApp (EVar "verdictDocument") (EVar "clean"))))
+(DTypeSig false "summarized" (TyFun (TyFun (TyCon "Json") (TyCon "String")) (TyFun (TyCon "Json") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Json"))))))
+(DFunDef false "summarized" ((PVar "summary") (PVar "doc")) (ETuple (EApp (EVar "summary") (EVar "doc")) (EApp (EVar "Some") (EVar "doc"))))
+(DTypeSig false "withoutMember" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Json"))))
+(DFunDef false "withoutMember" ((PVar "key") (PVar "j")) (EMatch (EApp (EVar "asObject") (EVar "j")) (arm (PCon "None") () (EVar "j")) (arm (PCon "Some" (PVar "members")) () (EApp (EVar "jObject") (EApp (EApp (EVar "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "/=" (EVar "name") (EVar "key")))) (EApp (EVar "toList") (EVar "members")))))))
+(DTypeSig false "verdictDocument" (TyFun (TyCon "Bool") (TyCon "Json")))
+(DFunDef false "verdictDocument" ((PVar "clean")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "clean")) (EApp (EVar "JBool") (EVar "clean"))))))
+(DTypeSig false "verdictSummary" (TyFun (TyCon "Bool") (TyCon "String")))
+(DFunDef false "verdictSummary" ((PCon "True")) (ELit (LString "Already formatted.")))
+(DFunDef false "verdictSummary" ((PCon "False")) (ELit (LString "Not formatted. Call again without `check` for the formatted text.")))
+# MARK
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asObject" false) (mem "jArray" false) (mem "jObject" false) (mem "parse" false) (mem "render" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "definitionSummary" false) (mem "diagnosticsSummary" false) (mem "outlineSummary" false) (mem "referencesSummary" false) (mem "testSummary" false))))
+(DData Public "ReplyBody" () ((variant "PlainText" (ConPos (TyCon "String"))) (variant "DiagnosticFiles" (ConPos (TyCon "String"))) (variant "TestReport" (ConPos (TyCon "Json"))) (variant "Outline" (ConPos (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))) (variant "DefinitionAnswer" (ConPos (TyCon "Json"))) (variant "ReferenceLocations" (ConPos (TyCon "Json"))) (variant "FormatVerdict" (ConPos (TyCon "Bool")))) ())
+(DData Public "ToolReply" () ((variant "ToolReply" (ConNamed (field "body" (TyCon "ReplyBody")) (field "isError" (TyCon "Bool")) (field "notices" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))) ())
+(DData Public "ReplyStyle" () ((variant "JsonText" (ConPos)) (variant "Structured" (ConPos))) ())
+(DTypeSig false "firstStructuredRevision" (TyCon "String"))
+(DFunDef false "firstStructuredRevision" () (ELit (LString "2025-06-18")))
+(DTypeSig true "replyStyle" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ReplyStyle")))
+(DFunDef false "replyStyle" ((PCon "Some" (PVar "revision"))) (EIf (EBinOp ">=" (EVar "revision") (EVar "firstStructuredRevision")) (EVar "Structured") (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "replyStyle" (PWild) (EVar "JsonText"))
+(DTypeSig true "toolResult" (TyFun (TyCon "ReplyStyle") (TyFun (TyCon "ToolReply") (TyCon "Json"))))
+(DFunDef false "toolResult" ((PVar "style") (PVar "reply")) (EBlock (DoLet false false (PTuple (PVar "text") (PVar "structured")) (EMatch (EVar "style") (arm (PCon "JsonText") () (EApp (EVar "jsonTextParts") (EFieldAccess (EVar "reply") "body"))) (arm (PCon "Structured") () (EApp (EVar "structuredParts") (EFieldAccess (EVar "reply") "body"))))) (DoLet false false (PVar "block") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "text")))) (ETuple (ELit (LString "text")) (EApp (EVar "JString") (EVar "text")))))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "content")) (EApp (EVar "jArray") (EListLit (EVar "block")))) (ETuple (ELit (LString "isError")) (EApp (EVar "JBool") (EFieldAccess (EVar "reply") "isError")))) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "doc")) (EListLit (ETuple (ELit (LString "structuredContent")) (EVar "doc"))))) (EVar "structured"))) (EFieldAccess (EVar "reply") "notices"))))))
+(DTypeSig false "jsonTextParts" (TyFun (TyCon "ReplyBody") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Json")))))
+(DFunDef false "jsonTextParts" ((PCon "PlainText" (PVar "text"))) (ETuple (EVar "text") (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "DiagnosticFiles" (PVar "text"))) (ETuple (EVar "text") (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "TestReport" (PVar "report"))) (ETuple (EApp (EVar "render") (EVar "report")) (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "Outline" (PVar "symbols") (PVar "parse"))) (ETuple (EApp (EVar "render") (EApp (EVar "jArray") (EVar "symbols"))) (EApp (EVar "Some") (EApp (EVar "jObject") (EVar "parse")))))
+(DFunDef false "jsonTextParts" ((PCon "DefinitionAnswer" (PVar "answer"))) (ETuple (EApp (EVar "render") (EVar "answer")) (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "ReferenceLocations" (PVar "locations"))) (ETuple (EApp (EVar "render") (EVar "locations")) (EVar "None")))
+(DFunDef false "jsonTextParts" ((PCon "FormatVerdict" (PVar "clean"))) (ETuple (EApp (EVar "render") (EApp (EVar "verdictDocument") (EVar "clean"))) (EVar "None")))
+(DTypeSig false "structuredParts" (TyFun (TyCon "ReplyBody") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Json")))))
+(DFunDef false "structuredParts" ((PCon "PlainText" (PVar "text"))) (ETuple (EVar "text") (EVar "None")))
+(DFunDef false "structuredParts" ((PCon "DiagnosticFiles" (PVar "text"))) (EMatch (EApp (EVar "parse") (EVar "text")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "summarized") (EVar "diagnosticsSummary")) (EVar "doc"))) (arm (PCon "Err" PWild) () (ETuple (EVar "text") (EVar "None")))))
+(DFunDef false "structuredParts" ((PCon "TestReport" (PVar "report"))) (EApp (EApp (EVar "summarized") (EVar "testSummary")) (EApp (EApp (EVar "withoutMember") (ELit (LString "note"))) (EVar "report"))))
+(DFunDef false "structuredParts" ((PCon "Outline" (PVar "symbols") (PVar "parse"))) (EApp (EApp (EVar "summarized") (EVar "outlineSummary")) (EApp (EVar "jObject") (EBinOp "::" (ETuple (ELit (LString "symbols")) (EApp (EVar "jArray") (EVar "symbols"))) (EVar "parse")))))
+(DFunDef false "structuredParts" ((PCon "DefinitionAnswer" (PAs "locations" (PCon "JArray" PWild)))) (EApp (EApp (EVar "summarized") (EVar "definitionSummary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "locations"))))))
+(DFunDef false "structuredParts" ((PCon "DefinitionAnswer" (PVar "answer"))) (EApp (EApp (EVar "summarized") (EVar "definitionSummary")) (EVar "answer")))
+(DFunDef false "structuredParts" ((PCon "ReferenceLocations" (PVar "locations"))) (EApp (EApp (EVar "summarized") (EVar "referencesSummary")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "locations"))))))
+(DFunDef false "structuredParts" ((PCon "FormatVerdict" (PVar "clean"))) (EApp (EApp (EVar "summarized") (ELam (PWild) (EApp (EVar "verdictSummary") (EVar "clean")))) (EApp (EVar "verdictDocument") (EVar "clean"))))
+(DTypeSig false "summarized" (TyFun (TyFun (TyCon "Json") (TyCon "String")) (TyFun (TyCon "Json") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Json"))))))
+(DFunDef false "summarized" ((PVar "summary") (PVar "doc")) (ETuple (EApp (EVar "summary") (EVar "doc")) (EApp (EVar "Some") (EVar "doc"))))
+(DTypeSig false "withoutMember" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Json"))))
+(DFunDef false "withoutMember" ((PVar "key") (PVar "j")) (EMatch (EApp (EVar "asObject") (EVar "j")) (arm (PCon "None") () (EVar "j")) (arm (PCon "Some" (PVar "members")) () (EApp (EVar "jObject") (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PVar "name") PWild)) (EBinOp "/=" (EVar "name") (EVar "key")))) (EApp (EMethodRef "toList") (EVar "members")))))))
+(DTypeSig false "verdictDocument" (TyFun (TyCon "Bool") (TyCon "Json")))
+(DFunDef false "verdictDocument" ((PVar "clean")) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "clean")) (EApp (EVar "JBool") (EVar "clean"))))))
+(DTypeSig false "verdictSummary" (TyFun (TyCon "Bool") (TyCon "String")))
+(DFunDef false "verdictSummary" ((PCon "True")) (ELit (LString "Already formatted.")))
+(DFunDef false "verdictSummary" ((PCon "False")) (ELit (LString "Not formatted. Call again without `check` for the formatted text.")))

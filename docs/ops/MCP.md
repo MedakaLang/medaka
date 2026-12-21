@@ -105,6 +105,32 @@ EOF — is a clean, actionable result naming the identifiers actually on that
 line (never a bare empty/`null` result indistinguishable from "there's
 nothing here").
 
+### The form of a result
+
+The `protocolVersion` a client asks for in `initialize` decides it (#848):
+
+- **`2025-06-18` or later:** `structuredContent` holds the answer as a JSON object,
+  and the one text block says the same thing in lines: codes, zero-based ranges,
+  messages, fixes. A clean file, a passing doctest and a `kind` are shorter or absent
+  in the text and whole in the object.
+- **An older revision, no `protocolVersion`, or no `initialize`:** the text block holds
+  the JSON document as a string, and there is no `structuredContent` except the parse
+  metadata of `medaka_symbols`.
+
+| Tool | `structuredContent` |
+|------|---------------------|
+| `medaka_check`, `medaka_lint` | `{"files": [{"file", "diagnostics"}]}` |
+| `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `typecheckSkipped`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
+| `medaka_symbols` | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
+| `medaka_definition` | a hit is `{"locations": [{"uri", "range"}]}`; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
+| `medaka_references` | `{"locations": [{"uri", "range"}]}` |
+| `medaka_fmt` with `check` | `{"clean"}` |
+
+`medaka_type_at`, `medaka_fmt` without `check`, and argument and unreadable-file errors
+are plain text in every revision. `tools/list` declares no `outputSchema`, because
+`medaka_fmt` answers in both forms. A client may show its model only one of the two
+parts, so the agent service puts its remarks in both: as text, and as `remarks` in the object.
+
 ## 3. Setup
 
 `.mcp.json` declares the `medaka` server, `.claude/settings.json` approves it in
@@ -235,7 +261,8 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   clang build per call. Pass `engine: "eval"` for the interpreter, whose
   results must be reported as "passes under eval," never an unqualified
   "passes" (#81). Property tests always run under the interpreter. The
-  payload's `engine` and `note` fields say which engine produced a result.
+  payload's `engine` field says which engine produced a result, as does its text
+  (the `note` field, or the summary's first line).
 - ⚠️ **`medaka_symbols`/`medaka_definition` ranges are LINE-granular** —
   `character` is always 0 (#331 tracks true name-column fidelity).
 - ⚠️ **`medaka_definition` is INTRA-FILE ONLY.** A use of a name defined in

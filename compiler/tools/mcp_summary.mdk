@@ -1,0 +1,317 @@
+-- compiler/tools/mcp_summary.mdk — an MCP tool's JSON answer as text.
+--
+-- Each function reads the document a tool returns as structuredContent and
+-- says the same thing in lines a person or a model can act on without it: codes,
+-- ranges, messages and fixes. Nothing is cut off. Two things are shortened, and
+-- are whole in the document: files with no diagnostics are counted, not named,
+-- and doctests that passed are listed by line.
+import json.{Json(..), asArray, asInt, asString, get, render}
+import list.{groupBy, partition}
+import string.{contains, replaceAll}
+import support.util.{joinWith}
+
+-- # Reading a document
+
+textField : String -> Json -> Option String
+textField key j = andThen (get key j) asString
+
+textOr : String -> String -> Json -> String
+textOr absent key j = optionOr absent (textField key j)
+
+intField : String -> Json -> Option Int
+intField key j = andThen (get key j) asInt
+
+countField : String -> Json -> Int
+countField key j = optionOr 0 (intField key j)
+
+items : String -> Json -> List Json
+items key j = option [] toList (andThen (get key j) asArray)
+
+isSet : String -> Json -> Bool
+isSet key j = get key j == Some (JBool True)
+
+-- # Wording
+
+counted : Int -> String -> String
+counted 1 noun = "1 \{noun}"
+counted n noun = "\{n} \{noun}s"
+
+positionsNote : String
+positionsNote = "Lines and columns are zero-based (UTF-16)."
+
+-- A multi-line message stays inside its own entry.
+indented : String -> String
+indented text = replaceAll "\n" "\n  " text
+
+positionText : Json -> String
+positionText p = match (intField "line" p, intField "character" p)
+  (Some line, Some col) => "\{line}:\{col}"
+  _ => "?"
+
+rangeText : Json -> Option String
+rangeText j = do
+  start <- get "start" j
+  end <- get "end" j
+  Some "\{positionText start}-\{positionText end}"
+
+rangeOf : Json -> Option String
+rangeOf j = andThen (get "range" j) rangeText
+
+locationText : Json -> String
+locationText location =
+  "\{textOr "?" "uri" location}:\{optionOr "?" (rangeOf location)}"
+
+-- # Diagnostics
+
+{- | A `{"files": [{"file", "diagnostics"}]}` document. -}
+export
+diagnosticsSummary : Json -> String
+diagnosticsSummary doc =
+  let files = items "files" doc
+  match filter (file => not (isEmpty (items "diagnostics" file))) files
+    [] => "No diagnostics\{cleanScope files}."
+    faulty =>
+      let found = flatMap (items "diagnostics") faulty
+      let clean = length files - length faulty
+      let rest =
+        if clean == 0 then "" else " \{counted clean "other file"} had none."
+      joinWith
+        "\n"
+        ("\{severityCounts found}.\{rest} \{positionsNote}"
+          :: flatMap fileLines faulty)
+
+cleanScope : List Json -> String
+cleanScope [] = ""
+cleanScope [file] = " in \{textOr "?" "file" file}"
+cleanScope files = " in \{length files} files (named in `files`)"
+
+severityCounts : List Json -> String
+severityCounts diagnostics =
+  let errors = count isErrorDiagnostic diagnostics
+  let warnings = length diagnostics - errors
+  match (errors, warnings)
+    (_, 0) => counted errors "error"
+    (0, _) => counted warnings "warning"
+    _ => "\{counted errors "error"}, \{counted warnings "warning"}"
+
+isErrorDiagnostic : Json -> Bool
+isErrorDiagnostic d = intField "severity" d == Some 1
+
+fileLines : Json -> List String
+fileLines file =
+  flatMap (diagnosticLines (textOr "?" "file" file)) (items "diagnostics" file)
+
+diagnosticLines : String -> Json -> List String
+diagnosticLines path d =
+  let place = option "\{path} (no position)" (r => "\{path}:\{r}") (rangeOf d)
+  let severity = if isErrorDiagnostic d then "error" else "warning"
+  let message = textOr "" "message" d
+  let help = match textField "help" d
+    Some text if not (contains text message) => ["  help: \{indented text}"]
+    _ => []
+  "\{place} \{severity} \{textOr "?" "code" d}: \{indented message}"
+    :: help ++ option [] (fix => [fixLine fix]) (get "fix" d)
+
+-- A fix is one `{range, replacement}` or an `edits` list of them that apply
+-- together.
+fixLine : Json -> String
+fixLine fix =
+  let edits = match get "edits" fix
+    None => [fix]
+    Some _ => items "edits" fix
+  let kind = option "" (text => " (\{text})") (textField "applicability" fix)
+  "  fix\{kind}: \{joinWith "; " (map editText edits)}"
+
+editText : Json -> String
+editText edit =
+  let replacement = render (JString (textOr "" "replacement" edit))
+  "replace \{optionOr "?" (rangeOf edit)} with \{replacement}"
+
+-- # Tests
+
+{- | A medaka_test report. -}
+export
+testSummary : Json -> String
+testSummary doc =
+  let file = textOr "?" "file" doc
+  let engine = engineText (textOr "?" "engine" doc)
+  let skipped =
+    if isSet "typecheckSkipped" doc then " It was not typechecked." else ""
+  match textField "typeError" doc
+    Some failure =>
+      joinWith
+        "\n"
+        ("\{file}: FAILED before any test ran."
+          :: (match items "typeDiagnostics" doc
+            [] => [failure]
+            files => positionsNote :: flatMap fileLines files))
+    None =>
+      joinWith
+        "\n"
+        ("\{file}: \{outcome doc} under \{engine}.\{skipped} `test` declarations were not run. Lines are zero-based."
+          :: exampleLines (option [] (items "examples") (get "doctests" doc))
+            ++ map propertyLine (items "properties" doc))
+
+engineText : String -> String
+engineText "eval" = "eval (the interpreter, not the native backend)"
+engineText name = "the \{name} engine"
+
+outcome : Json -> String
+outcome doc = match get "summary" doc
+  None => "no summary"
+  Some summary =>
+    let passed = countField "passed" summary
+    let failed = countField "failed" summary
+    let held = countField "knownRed" summary
+    let verdict =
+      if not (isSet "ok" summary) then
+        "FAILED"
+      else if passed + held == 0 then
+        "nothing to run"
+      else
+        "ok"
+    let known = if held == 0 then "" else ", \{held} known red"
+    "\{verdict}, \{passed} passed, \{failed} failed\{known}"
+
+exampleLines : List Json -> List String
+exampleLines examples =
+  let (passed, others) =
+    partition (e => textField "status" e == Some "pass") examples
+  let passedLine = match passed
+    [] => []
+    _ => [
+      "doctests passed, by line: \{joinWith ", " (map exampleLineNumber passed)}",
+    ]
+  flatMap failedExampleLines others ++ passedLine
+
+exampleLineNumber : Json -> String
+exampleLineNumber e = option "?" display (intField "line" e)
+
+failedExampleLines : Json -> List String
+failedExampleLines e =
+  "doctest at line \{exampleLineNumber e} \{textOr "?" "status" e}: \{indented (textOr "" "input" e)}"
+    :: flatMap
+      (key =>
+        option [] (text => ["  \{key}: \{indented text}"]) (textField key e))
+      ["expected", "actual", "detail"]
+
+propertyLine : Json -> String
+propertyLine p =
+  let status = textOr "?" "status" p
+  let raw = match textField "rawStatus" p
+    Some text if text /= status => ", ran as \{text}"
+    _ => ""
+  let kind = match get "failureKind" p
+    None | Some JNull => ""
+    Some why => ", \{render why}"
+  let issue = option "" (n => ", issue #\{n}") (intField "issue" p)
+  let detail = match textOr "" "detail" p
+    "" => ""
+    text => ": \{indented text}"
+  let pin = option "" (text => "\n  pin: \{indented text}") (textField "pin" p)
+  "property \{render (JString (textOr "?" "name" p))} \{status}\{raw}\{kind}\{issue}\{detail} (seed \{countField "seed" p}, cases \{countField "cases" p})\{pin}"
+
+-- # Symbols and positions
+
+{- | A medaka_symbols outline. -}
+export
+outlineSummary : Json -> String
+outlineSummary doc =
+  let symbols = items "symbols" doc
+  let uri = option "?" (textOr "?" "uri") (get "origin" doc)
+  let partial = match textField "completeness" doc
+    Some "partial" => [
+      "PARTIAL (\{textOr "?" "stop" doc}): the source does not parse, so declarations may be missing.",
+    ]
+    _ => []
+  joinWith
+    "\n"
+    ("\{counted (length symbols) "declaration"} in \{uri}. \{positionsNote}"
+      :: partial
+        ++ map regionLine (items "invalidRegions" doc)
+        ++ flatMap (diagnosticLines uri) (items "diagnostics" doc)
+        ++ flatMap (symbolLines "") symbols)
+
+regionLine : Json -> String
+regionLine region =
+  "not read: \{optionOr "?" (rangeText region)} (\{textOr "?" "reason" region})"
+
+-- A name's own position is given where the declaration does not start with it.
+symbolLines : String -> Json -> List String
+symbolLines indent symbol =
+  let kind = option "?" symbolKind (intField "kind" symbol)
+  let start = startOf "range" symbol
+  let named = match startOf "selectionRange" symbol
+    Some at if Some at /= start => ", name at \{at}"
+    _ => ""
+  "\{indent}\{textOr "?" "name" symbol} (\{kind}) \{optionOr "?" (rangeOf symbol)}\{named}"
+    :: flatMap (symbolLines "\{indent}  ") (items "children" symbol)
+
+startOf : String -> Json -> Option String
+startOf key symbol = do
+  range <- get key symbol
+  map positionText (get "start" range)
+
+-- The LSP symbol kinds `tools.syntax_queries` gives Medaka's declarations.
+symbolKind : Int -> String
+symbolKind 5 = "impl"
+symbolKind 6 = "method"
+symbolKind 8 = "field"
+symbolKind 10 = "data"
+symbolKind 11 = "interface"
+symbolKind 12 = "function"
+symbolKind 13 = "signature"
+symbolKind 22 = "constructor"
+symbolKind 23 = "newtype"
+symbolKind 24 = "effect"
+symbolKind 26 = "type alias"
+symbolKind other = "symbol kind \{other}"
+
+{- | A medaka_definition answer: `locations`, or `matches` with a note or one
+   entry per column. -}
+export
+definitionSummary : Json -> String
+definitionSummary doc = match get "locations" doc
+  Some _ =>
+    "Defined at \{joinWith ", " (map locationText (items "locations" doc))}. \{positionsNote}"
+  None if isSet "ambiguous" doc =>
+    joinWith
+      "\n"
+      ("'\{textOr "?" "symbol" doc}' is on the line more than once. \{positionsNote}"
+        :: map matchLine (items "matches" doc))
+  None =>
+    let hint = match get "identifiersOnLine" doc
+      None => ""
+      Some _ =>
+        " Identifiers on the line: \{identifiersText (items "identifiersOnLine" doc)}."
+    "\{textOr "no definition found" "note" doc}.\{hint}"
+
+matchLine : Json -> String
+matchLine found =
+  let place = match items "result" found
+    [] => "no definition in this file"
+    locations => joinWith ", " (map locationText locations)
+  "col \{countField "col" found}: \{place}"
+
+identifiersText : List Json -> String
+identifiersText [] = "(none)"
+identifiersText ids =
+  joinWith
+    ", "
+    (map (i => "\{textOr "?" "name" i} (col \{countField "col" i})") ids)
+
+{- | A medaka_references answer, one line per run of uses in one file. -}
+export
+referencesSummary : Json -> String
+referencesSummary doc =
+  let locations = items "locations" doc
+  let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
+  joinWith
+    "\n"
+    ("\{counted (length locations) "reference"}. \{positionsNote}"
+      :: map referenceLine runs)
+
+referenceLine : List Json -> String
+referenceLine [] = ""
+referenceLine (uses@(first :: _)) =
+  "\{textOr "?" "uri" first}: \{joinWith ", " (map (use => optionOr "?" (rangeOf use)) uses)}"

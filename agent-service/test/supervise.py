@@ -2,8 +2,8 @@
 
     supervise.py <extracted distribution> <built checkout> [scenario ...]
 
-The distribution's own installer makes each installation. Every scenario has its own supervisor, denied sockets, and its own scratch
-checkouts. Most checkouts hold a scripted compiler that hangs, dies or lies on
+The distribution's own installer makes each installation. Every scenario has
+its own supervisor, denied sockets, and its own scratch checkouts. Most checkouts hold a scripted compiler that hangs, dies or lies on
 request; the ones about semantics and staleness hold the real one. Verdicts on
 processes read /proc, never the supervisor's word.
 """
@@ -46,7 +46,7 @@ for line in sys.stdin:
     if message['method'] == 'initialize':
         with open(os.path.join(HERE, 'starts'), 'a') as log:
             log.write('%%s %%d\n' %% (NAME, os.getpid()))
-        send(dict(reply, result={'protocolVersion': %(protocol)r, '_meta': identity}))
+        send(dict(reply, result={'protocolVersion': %(protocol)r or params['protocolVersion'], '_meta': identity}))
         continue
     source = params['arguments'].get('source', '')
     with open(os.path.join(HERE, 'calls'), 'a') as log:
@@ -215,7 +215,7 @@ class Bench:
         (root / 'stdlib/core.mdk').write_text('')
         return root
 
-    def build(self, root, name, state='matching', protocol='2025-11-25', fail_first=False, slow_start=0):
+    def build(self, root, name, state='matching', protocol=None, fail_first=False, slow_start=0):
         """Puts a scripted compiler in place the way `make medaka` does."""
         new = root / 'medaka.new'
         new.write_text(FAKE % {'python': sys.executable, 'name': name, 'state': state,
@@ -303,6 +303,32 @@ def real_semantics(bench):
     edited.write_text(original)
     assert said_by(client.check(b, 'main = 1')) == 'stale'
     assert said_by(client.check(b, 'main = 1')) == 'matching'
+    client.finish()
+
+
+def result_forms(bench):
+    """A client gets results in the form of the revision it asked for, and remarks in every part."""
+    root = bench.real('forms')
+    wrong = 'main = "x" + 1'
+    for revision, structured in (('2025-11-25', True), ('2025-03-26', False), (None, False)):
+        params = {'protocolVersion': revision} if revision else {}
+        client = Client(bench.install(f'install-{revision}'), root)
+        client.request('initialize', params)
+        through = client.check(root, wrong)
+        client.finish()
+        asked = [{'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': params},
+                 {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+                  'params': {'name': 'medaka_check', 'arguments': {'source': wrong}}}]
+        direct = subprocess.run([str(root / 'medaka'), 'mcp'], input=''.join(json.dumps(m) + '\n' for m in asked),
+                                env=dict(os.environ, MEDAKA_ROOT=str(root)), capture_output=True, text=True, timeout=60)
+        plain = json.loads(direct.stdout.splitlines()[1])['result']
+        assert ('structuredContent' in plain) == structured, (revision, plain)
+        assert {k: v for k, v in through.items() if k != '_meta'} == plain, (revision, through, plain)
+    (root / 'compiler/tools/mcp.mdk').open('a').write('\n-- an edit\n')
+    client = Client(bench.install('install-stale'), root)
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+    stale = client.check(root, wrong)
+    assert 'make medaka' in stale['structuredContent']['remarks'][0] and 'make medaka' in text(stale), stale
     client.finish()
 
 
@@ -653,7 +679,9 @@ def signalled(bench):
             # No answer, no complaint, and an end its client can recognise.
             assert code == -signals[0] and client.process.stderr.read() == '', code
             assert call not in client.answers, client.answers
-            assert not any(alive(pid) for pid in started), 'the supervisor left before its compilers'
+            assert not any(alive(pid) for pid in pids(root) + pids(idle)), 'the supervisor left before its compilers'
+            # Killed with its group, but not the supervisor's own child to wait for.
+            await_dead([child], timeout=2)
         finally:
             client.process.kill()
             for pid in started:
@@ -682,9 +710,8 @@ def closing_down(bench):
     await_dead(pids(root))
 
 
-SCENARIOS = [unbuilt_checkout, real_semantics, edited_manifest, real_crash, routing, stuck_call, escaped_child,
-             cancelled_call,
-             failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
+SCENARIOS = [unbuilt_checkout, real_semantics, result_forms, edited_manifest, real_crash, routing,
+             stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
              deaf_client, damaged_install, signalled, closing_down]
 
 

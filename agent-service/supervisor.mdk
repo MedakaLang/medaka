@@ -78,6 +78,7 @@ data Slot = Slot {
    included, and `line` holds the calls waiting for a place, first come first. -}
 export data Supervisor = Supervisor {
   config : Config,
+  revision : Ref String,
   slots : Ref (Map String Slot),
   uses : Ref Int,
   processes : Ref Int,
@@ -91,6 +92,7 @@ export
 newSupervisor : Config -> Supervisor
 newSupervisor config = Supervisor {
   config = config,
+  revision = Ref "2024-11-05",
   slots = Ref M.empty,
   uses = Ref 0,
   processes = Ref 0,
@@ -98,6 +100,13 @@ newSupervisor config = Supervisor {
   tickets = Ref 0,
   closing = newCancelToken (),
 }
+
+{- | Sets the MCP revision workers are opened with, which is the client's: a
+   result goes to it in the form that revision has. Until this is called it is
+   the oldest one. -}
+export
+speak : Supervisor -> String -> Unit
+speak sup revision = sup.revision := revision
 
 {- | How a call ended: a tool result to hand on, a refusal of the request with
    its JSON-RPC code, or nothing, because the caller cancelled it. -}
@@ -443,6 +452,7 @@ start sup slot token = defer
     environment =
       ("MEDAKA_ROOT", toolchainDir sup slot)
         :: filter (fst >> isHandedOn) sup.config.environment,
+    revision = !sup.revision,
   }
   started <- launch how token
   match started
@@ -666,6 +676,13 @@ changedIn before now =
 withRemarks : List String -> (String, Json) -> (String, Json)
 withRemarks remarks ("content", JArray items) =
   ("content", jArray (toList items ++ map note remarks))
+-- Some clients show their model this part alone.
+withRemarks (first :: rest) ("structuredContent", JObject fields) =
+  let said = jArray (map JString (first :: rest))
+  (
+    "structuredContent",
+    jObject (toList fields ++ [("remarks", said)]),
+  )
 withRemarks _ member = member
 
 remarksOn : Slot ->

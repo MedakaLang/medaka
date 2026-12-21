@@ -25,11 +25,13 @@ import time.duration.{Duration, millis, seconds}
 import workspace.{fileStamp}
 
 {- | Where and how a worker runs: the compiler to run, the directory a
-   relative path in a call is read from, and its whole environment. -}
+   relative path in a call is read from, its whole environment, and the MCP
+   revision to speak with it, which decides the form of its results. -}
 public export data Launch = Launch {
   program : String,
   workDir : String,
   environment : List (String, String),
+  revision : String,
 }
 
 {- | A running worker. -}
@@ -187,7 +189,7 @@ introduce : Worker ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
 introduce w token = defer
   let params = askingIdentity [
-    ("protocolVersion", JString workerProtocol),
+    ("protocolVersion", JString w.launched.revision),
     ("capabilities", jObject []),
     (
       "clientInfo",
@@ -201,21 +203,17 @@ introduce w token = defer
   match answer
     Ok result =>
       let version = andThen (get "protocolVersion" result) asString
-      if version == Some workerProtocol then defer
+      if version == Some w.launched.revision then defer
         liftIO (_ => w.introduced := !w.identity)
         deferPure (Ok w)
       else defer
         stop w
         deferPure
           (Err
-            "\{w.launched.program} does not speak MCP \{workerProtocol}, the version this supervisor uses")
+            "\{w.launched.program} does not speak MCP \{w.launched.revision}, the revision this client uses")
     Err why => defer
       stop w
       deferPure (Err (failureText w.launched.program why))
-
--- The MCP revision spoken with workers, whatever the client speaks.
-workerProtocol : String
-workerProtocol = "2025-11-25"
 
 {- | A failure in a sentence, about the compiler at `program`. -}
 export

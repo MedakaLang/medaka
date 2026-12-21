@@ -33,7 +33,7 @@ import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, render, parse, get, asString}
 import string.{split, endsWith, join, contains, repeat}
-import list.{unsnoc}
+import list.{drop, unsnoc, zipWith}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -1909,3 +1909,117 @@ test "mcp identity: given only when asked for, and matching only for the binary'
       ("edited compiler", identityRow input "\{dir}/edited" "stale"),
       ("no compiler sources", identityRow input "\{dir}/shipped" "unknown"),
     ])
+
+-- A session's handshake decides the form of its tool results. The fixtures
+-- name no revision, so their goldens are the text-only form, which a session
+-- that named an old revision or never initialized gets too.
+initializeAsking : String -> String
+initializeAsking revision =
+  render
+    (jObject [
+      ("jsonrpc", JString "2.0"),
+      ("id", JInt 1),
+      ("method", JString "initialize"),
+      ("params", jObject [("protocolVersion", JString revision)]),
+    ])
+
+-- A fixture's responses after the one to `initialize`, its first request, when
+-- the stream opens by asking for [revision], or with no handshake.
+reopened : String ->
+  Option String ->
+  String ->
+  <Exec, IO, FileRead> Result String (List String)
+reopened dir revision name = do
+  stream <- readFile "\{corpus ()}/\{name}.jsonl"
+  let rest = drop 1 (split "\n" stream)
+  let requests = match revision
+    Some asked => initializeAsking asked :: rest
+    None => rest
+  input <- writeOk "\{dir}/\{name}.jsonl" (join "\n" requests)
+  (code, out, err) <- mcpRun 60 input "" []
+  let responses = dropLastEmpty (split "\n" out)
+  if code /= 0 then
+    Err "medaka mcp exited \{code}: \{err}"
+  else match revision
+    Some _ => Ok (drop 1 responses)
+    None => Ok responses
+
+goldenResponses : String -> <Exec, IO, FileRead> Result String (List String)
+goldenResponses name =
+  map
+    (text => drop 1 (dropLastEmpty (split "\n" text)))
+    (readFile "\{corpus ()}/\{name}.golden")
+
+textOnlyRow : String ->
+  Option String ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+textOnlyRow dir revision name =
+  expectEqual (goldenResponses name) (reopened dir revision name)
+
+test "mcp results: an old revision, or no initialize, gets the text-only form byte for byte" = withScratchDir
+  (dir =>
+    let names = [
+      "check", "lint", "symbols", "symbols_broken", "definition_symbol", "fmt",
+      "test_engine_eval", "check_file_not_found"
+    ]
+    let openings = [
+      ("2025-03-26", Some "2025-03-26"),
+      -- A revision this server does not know, answered with its newest.
+      ("2024-10-07", Some "2024-10-07"),
+      ("no initialize", None),
+    ]
+    expectEach
+      (flatMap
+        ((label, revision) =>
+          map
+            (name => ("\{label}: \{name}", textOnlyRow dir revision name))
+            names)
+        openings))
+
+-- The object `structuredContent` must hold, read off the text-only form of the
+-- same result: the document in its text, an array under a name, and a test
+-- report without its `note`. None where the text is not JSON.
+expectedStructure : Json -> Option Json
+expectedStructure textOnly = do
+  text <- firstTextContent textOnly
+  document <- match parse text
+    Ok value => Some value
+    Err _ => None
+  match (document, get "structuredContent" textOnly)
+    (JArray _, Some (JObject parsed)) =>
+      Some (jObject (("symbols", document) :: toList parsed))
+    (JArray _, _) => Some (jObject [("locations", document)])
+    (JObject members, _) if isSome (get "engine" document) =>
+      Some (jObject (filter ((key, _) => key /= "note") (toList members)))
+    _ => Some document
+
+sameAnswer : String -> String -> Expectation
+sameAnswer textOnly structured = match (
+  andThen (parsedMessage textOnly) (get "result"),
+  andThen (parsedMessage structured) (get "result"),
+)
+  (Some old, Some new) => expectAll [
+    expectEqual (expectedStructure old) (get "structuredContent" new),
+    expectEqual (get "isError" old) (get "isError" new),
+  ]
+  _ => fail "a response with no result: \{textOnly} / \{structured}"
+
+parsedMessage : String -> Option Json
+parsedMessage line = match parse line
+  Ok message => Some message
+  Err _ => None
+
+-- The `structured_results` golden pins the summaries; this pins that the
+-- documents beside them are the ones the text-only form carries.
+test "mcp results: structuredContent holds the text-only form's document" = withScratchDir
+  (dir => match (
+    reopened dir (Some "2025-03-26") "structured_results",
+    reopened dir (Some "2025-11-25") "structured_results",
+  )
+    (Ok old, Ok new) => expectAll [
+      expectEqual (length old) (length new),
+      expectAtLeast 10 (length old),
+      expectAll (zipWith sameAnswer old new),
+    ]
+    other => fail (debug other))

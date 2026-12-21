@@ -5,7 +5,8 @@
 A worker is an ordinary `medaka mcp` process, and the supervisor is its MCP
 client. There is no second protocol: MCP already has requests, errors, version
 negotiation and cancellation, and a worker can be tried by hand. The supervisor
-asks for revision 2025-11-25 and refuses a worker that answers with another.
+asks for the revision its own client asked for, because that decides the form of a
+result, and refuses a worker that answers with another.
 
 One extension is needed, because MCP has no way for a server to say which build
 it is. A request whose `params._meta` has `"medaka-lang.dev/identity": true` gets
