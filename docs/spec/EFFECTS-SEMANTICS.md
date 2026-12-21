@@ -352,6 +352,13 @@ helpers and callbacks; a function value checked against a bounded arrow retains
 that bound when it is applied later. A row with an open tail does not impose a
 closed file bound, since the tail can admit additional authority.
 
+A row bounds a run by the authority it has at each file label, and `IO` is the
+join of the labels the target grants (§7). So `<FileRead "cfg/*", IO>`, declared
+or inferred, has the whole `FileRead` domain and imposes no `FileRead` bound: a
+body that performs `IO` may read any file, and its row and manifest say so.
+Each call is still held to its own grant and to the bounds around it. Under a
+target whose `IO` joins no file label the narrow atom bounds as it does alone.
+
 **A declared bound names the files its elements named when it was entered.**
 The runtime takes the canonical form of each element of a bound once, and
 compares every path against those forms until the bounded body returns. A
@@ -420,7 +427,8 @@ does, so a function that `g` returns is bound by that parameter's arrow.
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
 reports (§7), so every file a run reaches lies within its manifest's file
-elements, including through a callee whose own row has an open tail. Two shapes
+elements, including through a callee whose own row has an open tail; a manifest
+that lists `IO` grants the files `IO` joins as well. Two shapes
 of `main` need saying:
 
 - A top-level value has no caller, so a tail its row is written with

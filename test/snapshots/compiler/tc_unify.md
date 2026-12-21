@@ -1,5 +1,5 @@
 # META
-source_lines=3229
+source_lines=3230
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -220,6 +220,7 @@ ioLabel = builtinLabel "IO"
 -- widens on either side of an escape check.  On the bound side a NARROW inferred
 -- row is subsumed by an `<IO>` bound (narrow ⊑ IO); `IO` stays in the expansion
 -- (atomsNorm keeps it) so an inferred IO matches a bound IO.
+export
 expandIoInBound : GraphCtx -> List Atom -> List Atom
 expandIoInBound gctx b = match findAtom (labelKey ioLabel) b
   None => b
@@ -3265,7 +3266,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig false "ioLabel" (TyCon "EffLabel"))
 (DFunDef false "ioLabel" () (EApp (EVar "builtinLabel") (ELit (LString "IO"))))
-(DTypeSig false "expandIoInBound" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
+(DTypeSig true "expandIoInBound" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "expandIoInBound" ((PVar "gctx") (PVar "b")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "b")) (arm (PCon "None") () (EVar "b")) (arm (PCon "Some" PWild) () (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "b") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin"))))))
 (DTypeSig false "narrowPerformedIo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "narrowPerformedIo" ((PVar "gctx") (PVar "diff") (PVar "bound")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "diff")) (arm (PCon "None") () (EVar "diff")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "labelKey") (EVar "ioLabel"))))) (EVar "diff"))) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "missing") (EApp (EApp (EVar "atomsDiff") (EVar "join")) (EVar "bound"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "missing")) (EApp (EVar "listLen") (EVar "join"))) (EVar "diff") (EIf (EApp (EVar "isEmptyL") (EVar "missing")) (EVar "rest") (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "rest") (EVar "missing"))))))))))
@@ -3860,7 +3861,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig false "ioLabel" (TyCon "EffLabel"))
 (DFunDef false "ioLabel" () (EApp (EVar "builtinLabel") (ELit (LString "IO"))))
-(DTypeSig false "expandIoInBound" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
+(DTypeSig true "expandIoInBound" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "expandIoInBound" ((PVar "gctx") (PVar "b")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "b")) (arm (PCon "None") () (EVar "b")) (arm (PCon "Some" PWild) () (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "b") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin"))))))
 (DTypeSig false "narrowPerformedIo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "narrowPerformedIo" ((PVar "gctx") (PVar "diff") (PVar "bound")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "diff")) (arm (PCon "None") () (EVar "diff")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "labelKey") (EVar "ioLabel"))))) (EVar "diff"))) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "missing") (EApp (EApp (EVar "atomsDiff") (EVar "join")) (EVar "bound"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "missing")) (EApp (EVar "listLen") (EVar "join"))) (EVar "diff") (EIf (EApp (EVar "isEmptyL") (EVar "missing")) (EVar "rest") (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "rest") (EVar "missing"))))))))))

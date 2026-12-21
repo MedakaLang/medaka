@@ -1,5 +1,5 @@
 # META
-source_lines=2134
+source_lines=2123
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -86,6 +86,7 @@ import types.tc_shadow.{
 import types.tc_grants.{
   evOrdinal,
   fileBodyLoc,
+  fileBoundAtoms,
   fileBoundSite,
   fileValueKey,
   grantOccOf,
@@ -141,9 +142,7 @@ import types.effect_authority.{
   authvarId,
 }
 import types.solver_contract.{ClassPredicate(..)}
-import types.effect_rows.{
-  EffRow(..), atomAuth, atomLabel, narrowFileAtom, rowFlat
-}
+import types.effect_rows.{EffRow(..), atomAuth, atomLabel}
 import types.route_key.{
   evDictRoutesIn,
   evidenceLookup,
@@ -176,7 +175,6 @@ import support.util.{
   filterList,
   int64Halves,
   isEmptyL,
-  isNonEmptyL,
   listLen,
   splitOnChar,
 }
@@ -1054,7 +1052,7 @@ fileBoundValue : GraphCtx -> List GrantBinder -> Mono -> Expr -> Expr
 fileBoundValue gctx chain ty0 expr0 = go ty0 expr0
   where
     go ty e =
-      if hasFileBoundValue ty then match normalize ty
+      if hasFileBoundValue gctx ty then match normalize ty
         TFun _ row result =>
           let fn = freshGrantName gctx.graphRun.grants ()
           let arg = freshGrantName gctx.graphRun.grants ()
@@ -1097,22 +1095,13 @@ grantBody gctx pe body =
 
 fileBoundExpr : GraphCtx -> List GrantBinder -> EffRow -> Expr -> Expr
 fileBoundExpr gctx chain row body =
-  let (atoms, tails) = rowFlat row
-  if isNonEmptyL tails then
+  fold
+    (result atom => applyExprs (EVar "$with\{atomLabel atom}Bound") [
+      grantTerm gctx chain (atomAuth atom),
+      ELam [PWild] result,
+    ])
     body
-  else
-    fold
-      (result atom =>
-        let label = atomLabel atom
-        if narrowFileAtom atom then
-          applyExprs (EVar ("$with" ++ label ++ "Bound")) [
-            grantTerm gctx chain (atomAuth atom),
-            ELam [PWild] result,
-          ]
-        else
-          result)
-      body
-      atoms
+    (fileBoundAtoms gctx row)
 
 -- The grant terms of one use, one per authority the callee quantifies.
 grantTerms : GraphCtx -> GrantOcc -> List Expr
@@ -2151,13 +2140,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundAtoms" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unminted" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -2166,7 +2155,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "runtime_ops") ((mem "arithmeticTag" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "cellEntriesFrom" false) (mem "servedEntriesFrom" false) (mem "setServedArity" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false) (mem "range" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "isConstrainedTy" false))))
@@ -2321,11 +2310,11 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "freshGrantName" (TyFun (TyCon "GrantState") (TyFun (TyCon "Unit") (TyCon "String"))))
 (DFunDef false "freshGrantName" ((PVar "st") PWild) (EBlock (DoLet false false (PVar "k") (EFieldAccess (EFieldAccess (EVar "st") "gsFresh") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "gsFresh")) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "$grant_arg_")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))))
 (DTypeSig false "fileBoundValue" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "fileBoundValue" ((PVar "gctx") (PVar "chain") (PVar "ty0") (PVar "expr0")) (ELetGroup ((lgb "go" (clause ((PVar "ty") (PVar "e")) (EIf (EApp (EVar "hasFileBoundValue") (EVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBlock (DoLet false false (PVar "fn") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoLet false false (PVar "arg") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "fn")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EApp (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row")) (EApp (EApp (EVar "go") (EVar "result")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fn"))) (EApp (EVar "EVar") (EVar "arg")))))))))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EApp (EVar "go") (EVar "inner")) (EVar "e"))) (arm PWild () (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "ty0")) (EVar "expr0"))))
+(DFunDef false "fileBoundValue" ((PVar "gctx") (PVar "chain") (PVar "ty0") (PVar "expr0")) (ELetGroup ((lgb "go" (clause ((PVar "ty") (PVar "e")) (EIf (EApp (EApp (EVar "hasFileBoundValue") (EVar "gctx")) (EVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBlock (DoLet false false (PVar "fn") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoLet false false (PVar "arg") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "fn")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EApp (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row")) (EApp (EApp (EVar "go") (EVar "result")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fn"))) (EApp (EVar "EVar") (EVar "arg")))))))))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EApp (EVar "go") (EVar "inner")) (EVar "e"))) (arm PWild () (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "ty0")) (EVar "expr0"))))
 (DTypeSig false "grantBody" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantBody" ((PVar "gctx") (PVar "pe") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "body"))) (DoLet false false (PVar "boundsBySite") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsBounds") "value")) (DoExpr (EIf (EApp (EVar "Map.isEmpty") (EVar "boundsBySite")) (EVar "inner") (EBlock (DoLet false false (PVar "bounds") (EMatch (EApp (EVar "fileBodyLoc") (EVar "body")) (arm (PCon "Some" (PVar "loc")) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "fileBoundSite") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingModule") "value")) (EVar "loc"))) (EVar "boundsBySite")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "result") (PTuple (PVar "row") (PVar "chain"))) (EApp (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row")) (EVar "result")))) (EVar "inner")) (EVar "bounds"))))))))
 (DTypeSig false "fileBoundExpr" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "tails")) (EVar "body") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "result") (PVar "atom")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "atomLabel") (EVar "atom"))) (DoExpr (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EVar "label")) (ELit (LString "Bound"))))) (EListLit (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result")))) (EVar "result")))))) (EVar "body")) (EVar "atoms"))))))
+(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "result") (PVar "atom")) (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "atom")))) (ELit (LString "Bound"))))) (EListLit (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result")))))) (EVar "body")) (EApp (EApp (EVar "fileBoundAtoms") (EVar "gctx")) (EVar "row"))))
 (DTypeSig false "grantTerms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GrantOcc") (TyApp (TyCon "List") (TyCon "Expr")))))
 (DFunDef false "grantTerms" ((PVar "gctx") (PVar "occ")) (EMatch (EFieldAccess (EVar "occ") "goRecIds") (arm (PList) () (EApp (EApp (EVar "map") (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goCells"))) (arm (PVar "ids") () (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "grantIdTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain")) (EVar "i")))) (EVar "ids")))))
 (DTypeSig false "grantTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Authority") (TyCon "Expr")))))
@@ -2531,13 +2520,13 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "setFunPredicateSlots" false))))
 (DUse false (UseGroup ("types" "tc_mark") ((mem "constrainedSigNames" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
-(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false))))
+(DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "fileBodyLoc" false) (mem "fileBoundAtoms" false) (mem "fileBoundSite" false) (mem "fileValueKey" false) (mem "grantOccOf" false) (mem "hasFileBoundValue" false) (mem "methodGrantOf" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "isGrantOnlyEv" false) (mem "mintMethodCellRaw" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("types" "tc_groups") ((mem "sigConstraints" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Lit" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "Route" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EvTable" false) (mem "isI32Head" false) (mem "isI64Head" false) (mem "isU64Head" false) (mem "mapFunClause" false) (mem "mkIdent" false) (mem "noBinderId" false) (mem "noDeclLoc" false) (mem "taggedFixedRange" false) (mem "tyConBuiltin" false) (mem "unminted" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "GrantShape" true) (mem "authGrantShape" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false) (mem "narrowFileAtom" false) (mem "rowFlat" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "atomAuth" false) (mem "atomLabel" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "evDictRoutesIn" false) (mem "evidenceLookup" false) (mem "EvIndex" false) (mem "evIndexOf" false) (mem "evSiteLitIn" false) (mem "evSiteRouteIn" false) (mem "ifaceWordOf" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -2546,7 +2535,7 @@ sigPredicateSlot (iface, _) =
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("types" "runtime_ops") ((mem "arithmeticTag" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "cellEntriesFrom" false) (mem "servedEntriesFrom" false) (mem "setServedArity" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "int64Halves" false) (mem "isEmptyL" false) (mem "listLen" false) (mem "splitOnChar" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "elemIndex" false) (mem "range" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "runtime_grants") ((mem "fileGrantExterns" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "isConstrainedTy" false))))
@@ -2701,11 +2690,11 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "freshGrantName" (TyFun (TyCon "GrantState") (TyFun (TyCon "Unit") (TyCon "String"))))
 (DFunDef false "freshGrantName" ((PVar "st") PWild) (EBlock (DoLet false false (PVar "k") (EFieldAccess (EFieldAccess (EVar "st") "gsFresh") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "gsFresh")) (EBinOp "+" (EVar "k") (ELit (LInt 1))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "$grant_arg_")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "k")))) (ELit (LString ""))))))
 (DTypeSig false "fileBoundValue" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Mono") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "fileBoundValue" ((PVar "gctx") (PVar "chain") (PVar "ty0") (PVar "expr0")) (ELetGroup ((lgb "go" (clause ((PVar "ty") (PVar "e")) (EIf (EApp (EVar "hasFileBoundValue") (EVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBlock (DoLet false false (PVar "fn") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoLet false false (PVar "arg") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "fn")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EApp (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row")) (EApp (EApp (EVar "go") (EVar "result")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fn"))) (EApp (EVar "EVar") (EVar "arg")))))))))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EApp (EVar "go") (EVar "inner")) (EVar "e"))) (arm PWild () (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "ty0")) (EVar "expr0"))))
+(DFunDef false "fileBoundValue" ((PVar "gctx") (PVar "chain") (PVar "ty0") (PVar "expr0")) (ELetGroup ((lgb "go" (clause ((PVar "ty") (PVar "e")) (EIf (EApp (EApp (EVar "hasFileBoundValue") (EVar "gctx")) (EVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TFun" PWild (PVar "row") (PVar "result")) () (EBlock (DoLet false false (PVar "fn") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoLet false false (PVar "arg") (EApp (EApp (EVar "freshGrantName") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "fn")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EApp (EVar "ELam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "arg")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EApp (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row")) (EApp (EApp (EVar "go") (EVar "result")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "fn"))) (EApp (EVar "EVar") (EVar "arg")))))))))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EApp (EVar "go") (EVar "inner")) (EVar "e"))) (arm PWild () (EVar "e"))) (EVar "e"))))) (EApp (EApp (EVar "go") (EVar "ty0")) (EVar "expr0"))))
 (DTypeSig false "grantBody" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantBody" ((PVar "gctx") (PVar "pe") (PVar "body")) (EBlock (DoLet false false (PVar "inner") (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "body"))) (DoLet false false (PVar "boundsBySite") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsBounds") "value")) (DoExpr (EIf (EApp (EVar "Map.isEmpty") (EVar "boundsBySite")) (EVar "inner") (EBlock (DoLet false false (PVar "bounds") (EMatch (EApp (EVar "fileBodyLoc") (EVar "body")) (arm (PCon "Some" (PVar "loc")) () (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EApp (EApp (EVar "fileBoundSite") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingModule") "value")) (EVar "loc"))) (EVar "boundsBySite")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "result") (PTuple (PVar "row") (PVar "chain"))) (EApp (EApp (EApp (EApp (EVar "fileBoundExpr") (EVar "gctx")) (EVar "chain")) (EVar "row")) (EVar "result")))) (EVar "inner")) (EVar "bounds"))))))))
 (DTypeSig false "fileBoundExpr" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "EffRow") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoExpr (EIf (EApp (EVar "isNonEmptyL") (EVar "tails")) (EVar "body") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "result") (PVar "atom")) (EBlock (DoLet false false (PVar "label") (EApp (EVar "atomLabel") (EVar "atom"))) (DoExpr (EIf (EApp (EVar "narrowFileAtom") (EVar "atom")) (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EVar "label")) (ELit (LString "Bound"))))) (EListLit (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result")))) (EVar "result")))))) (EVar "body")) (EVar "atoms"))))))
+(DFunDef false "fileBoundExpr" ((PVar "gctx") (PVar "chain") (PVar "row") (PVar "body")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "result") (PVar "atom")) (EApp (EApp (EVar "applyExprs") (EApp (EVar "EVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$with")) (EApp (EVar "$core.display") (EApp (EVar "atomLabel") (EVar "atom")))) (ELit (LString "Bound"))))) (EListLit (EApp (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EVar "chain")) (EApp (EVar "atomAuth") (EVar "atom"))) (EApp (EApp (EVar "ELam") (EListLit (EVar "PWild"))) (EVar "result")))))) (EVar "body")) (EApp (EApp (EVar "fileBoundAtoms") (EVar "gctx")) (EVar "row"))))
 (DTypeSig false "grantTerms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "GrantOcc") (TyApp (TyCon "List") (TyCon "Expr")))))
 (DFunDef false "grantTerms" ((PVar "gctx") (PVar "occ")) (EMatch (EFieldAccess (EVar "occ") "goRecIds") (arm (PList) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "grantTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain"))) (EFieldAccess (EVar "occ") "goCells"))) (arm (PVar "ids") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EApp (EVar "grantIdTerm") (EVar "gctx")) (EFieldAccess (EVar "occ") "goChain")) (EVar "i")))) (EVar "ids")))))
 (DTypeSig false "grantTerm" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "GrantBinder")) (TyFun (TyCon "Authority") (TyCon "Expr")))))

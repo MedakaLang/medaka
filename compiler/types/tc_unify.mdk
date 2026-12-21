@@ -216,6 +216,7 @@ ioLabel = builtinLabel "IO"
 -- widens on either side of an escape check.  On the bound side a NARROW inferred
 -- row is subsumed by an `<IO>` bound (narrow ⊑ IO); `IO` stays in the expansion
 -- (atomsNorm keeps it) so an inferred IO matches a bound IO.
+export
 expandIoInBound : GraphCtx -> List Atom -> List Atom
 expandIoInBound gctx b = match findAtom (labelKey ioLabel) b
   None => b

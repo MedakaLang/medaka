@@ -22,7 +22,9 @@ import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import list.{reverse}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
-import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), Effvar(..)}
+import types.effect_rows.{
+  Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomBuiltin, renderAtoms
+}
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
 import types.tc_state.{probeGraphCtx}
 import types.tc_test_support.{ifaceOf, intM, placeholderMarkSets, scoped}
@@ -34,6 +36,7 @@ import types.tc_types.{
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
   ModuleCtx(..),
+  TcConfig(..),
 }
 import types.tc_effects.{beginEffectSummaryScope}
 import types.tc_unify.{freshVar, unify}
@@ -43,6 +46,7 @@ import types.tc_grants.{
   clausesOf,
   evOrdinal,
   fileBodyLoc,
+  fileBoundAtoms,
   fileBoundSite,
   fileValueKey,
   finishFileValueScope,
@@ -156,17 +160,44 @@ test "an authority variable marked sourceless is in the graph's sourceless table
 
 -- ── file-bound values ─────────────────────────────────────────────────────
 
-test "a function value is file-bound when a closed row of it, or of its result, is narrowed" = expectAll
-  [
-    expectTrue (hasFileBoundValue (arrowOver (EffRow [narrowRead] None))),
+test "a function value is file-bound when a closed row of it, or of its result, is narrowed" =
+  let bound = hasFileBoundValue (probeGraphCtx ())
+  expectAll [
+    expectTrue (bound (arrowOver (EffRow [narrowRead] None))),
     expectTrue
-      (hasFileBoundValue
+      (bound
         (TFun intM (EffRow [] None) (arrowOver (EffRow [narrowRead] None)))),
-    expectFalse (hasFileBoundValue (arrowOver (EffRow [topRead] None))),
+    expectFalse (bound (arrowOver (EffRow [topRead] None))),
     expectFalse
-      (hasFileBoundValue
-        (arrowOver (EffRow [narrowRead] (Some (Ref (EUnbound 820 0)))))),
-    expectFalse (hasFileBoundValue intM),
+      (bound (arrowOver (EffRow [narrowRead] (Some (Ref (EUnbound 820 0)))))),
+    expectFalse (bound intM),
+  ]
+
+ioAtom : Atom
+ioAtom = atomBuiltin "IO" PUnit
+
+narrowWrite : Atom
+narrowWrite = atomBuiltin "FileWrite" (PPrefix (Some "out/"))
+
+-- [gctx] under a target whose `IO` joins the atoms [join].
+joining : GraphCtx -> List Atom -> GraphCtx
+joining gctx join =
+  gctx.config := { gctx.config.value | tcIoJoin = join }
+  gctx
+
+test "`IO` beside a narrow file atom widens the labels the target's `IO` joins, and no other" =
+  let bounds =
+    join atoms =>
+      renderAtoms
+        (fileBoundAtoms (joining (probeGraphCtx ()) join) (EffRow atoms None))
+  let topWrite = atomBuiltin "FileWrite" (PPrefix (Some ""))
+  let both = [narrowRead, narrowWrite]
+  expectAll [
+    expectEqual (renderAtoms both) (bounds [topRead, topWrite] both),
+    expectEqual "" (bounds [topRead, topWrite] (ioAtom :: both)),
+    expectEqual (renderAtoms [narrowWrite]) (bounds [topRead] (ioAtom :: both)),
+    expectEqual (renderAtoms both) (bounds [] (ioAtom :: both)),
+    expectEqual "" (bounds [topRead, topWrite] [ioAtom]),
   ]
 
 -- The line and column a location starts at.
@@ -261,6 +292,17 @@ test "an open row, an unlocated body and a wide row record no bound" =
     (EffRow [narrowRead] (Some (Ref (EUnbound 830 0))))
   recordFileBound m (EVar "x") (EffRow [narrowRead] None)
   recordFileBound m (ELoc here (EVar "x")) (EffRow [topRead] None)
+  expectEqual [] (boundKeys m)
+
+test "a body whose narrow file row also performs `IO` records no bound, declared or forced" =
+  let m = scoped ()
+  let _ = joining m.mcGraph [topRead]
+  let body = ELoc here (EVar "x")
+  recordFileBound m body (EffRow [narrowRead, ioAtom] None)
+  recordForcedBound
+    m
+    body
+    (EffRow [narrowRead, ioAtom] (Some (Ref (EUnbound 832 0))))
   expectEqual [] (boundKeys m)
 
 test "a top-level value is bound by its row's atoms, an open tail dropped" =

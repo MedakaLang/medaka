@@ -15,7 +15,8 @@ There are three statements, and they are not equally strong.
 2. **File paths.** A `FileRead` or `FileWrite` parameter bounds which files the
    program touches. The compiler checks it on the strings the program writes,
    and the runtime checks each call again against the real path, with `..` and
-   symbolic links resolved. The exceptions are listed under
+   symbolic links resolved. A row that also has `IO` has no such limit, because
+   `IO` includes both labels for every file. The exceptions are listed under
    [Known holes](#known-holes).
 3. **`Net` and `Exec` parameters.** The compiler checks them, on strings. Nothing
    checks them again when the program runs. `<Net "api.example.com/*">` tells you
@@ -274,14 +275,12 @@ also writes the child's output to temporary files.
   The program learns that the directory exists, and nothing of what it holds.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 
-Three more are places where the system refuses a program it should accept, or
+Two more are places where the system refuses a program it should accept, or
 accepts one that it then refuses at run time. None lets a program do more than
 its row says:
 
 - A row variable written in a signature's context is read as the empty row.
   [#5320](https://github.com/MedakaLang/medaka/issues/5320)
-- One literal file read in an unannotated `main` confines every `<IO>` helper to
-  that file. [#5393](https://github.com/MedakaLang/medaka/issues/5393)
 - A `..` in a suffix chosen at run time is not seen by the compiler, and the
   runtime refuses it, as in the example above.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)

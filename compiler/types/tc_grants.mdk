@@ -42,7 +42,7 @@ import types.tc_mono.{
 import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
 import types.tc_env.{lookupBinding}
 import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_unify.{captureScope}
+import types.tc_unify.{captureScope, expandIoInBound}
 import types.tc_solve.{isLocalAbsName}
 import types.expr_loc.{isNoLoc}
 import types.effect_authority.{
@@ -478,7 +478,8 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
     each
       (candidate => match candidate
         FunctionInSlot e ty scope =>
-          if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
+          if hasFileBoundValue mctx.mcGraph ty then
+            recordValueBoundAt mctx scope e ty
         ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
       (reverseL candidates)
 
@@ -513,7 +514,7 @@ unsettledFileRow upper lower =
 
 checkFileValueFlow : ModuleCtx -> (Option Loc, Mono, Mono) -> Unit
 checkFileValueFlow mctx (loc, upper, lower) =
-  if changesPackedFileBound False upper lower then
+  if changesPackedFileBound mctx.mcGraph upper lower then
     pushTypeErrorOncePerSite
       mctx
       TFileBoundValue
@@ -526,47 +527,52 @@ checkFileValueFlow mctx (loc, upper, lower) =
 -- function's parameter, whose argument is supplied later by other code.  A
 -- function's own arrow and its result are wrapped where it flows
 -- (`recordValueFileBound`).
-changesPackedFileBound : Bool -> Mono -> Mono -> Bool
-changesPackedFileBound packed upper lower = match (
-  normalize upper,
-  normalize lower,
-)
-  (TQual u _, l) => changesPackedFileBound packed u l
-  (u, TQual l _) => changesPackedFileBound packed u l
-  (TApp uf ux, TApp lf lx) =>
-    changesPackedFileBound True uf lf || changesPackedFileBound True ux lx
-  (TFun ud ur ux, TFun ld lr lx) =>
-    packed && changesFileRow ur lr
-      || changesPackedFileBound True ld ud
-      || changesPackedFileBound packed ux lx
-  _ => False
+changesPackedFileBound : GraphCtx -> Mono -> Mono -> Bool
+changesPackedFileBound gctx upper0 lower0 = go False upper0 lower0
+  where
+    go packed upper lower = match (normalize upper, normalize lower)
+      (TQual u _, l) => go packed u l
+      (u, TQual l _) => go packed u l
+      (TApp uf ux, TApp lf lx) => go True uf lf || go True ux lx
+      (TFun ud ur ux, TFun ld lr lx) =>
+        packed && changesFileRow gctx ur lr || go True ld ud || go packed ux lx
+      _ => False
 
-changesFileRow : EffRow -> EffRow -> Bool
-changesFileRow upper lower =
-  let (ua, ut) = rowFlat upper
+changesFileRow : GraphCtx -> EffRow -> EffRow -> Bool
+changesFileRow gctx upper lower =
   let (la, lt) = rowFlat lower
-  isEmptyL ut
-    && anyList
-      (u =>
-        narrowFileAtom u
-          && (isNonEmptyL lt
-            || anyList
-              (l =>
-                atomKey l == atomKey u
-                  && not
-                    (authSub (atomAuth l) (atomAuth u)
-                      && authSub (atomAuth u) (atomAuth l)))
-              la))
-      ua
+  anyList
+    (u =>
+      isNonEmptyL lt
+        || anyList
+          (l =>
+            atomKey l == atomKey u
+              && not
+                (authSub (atomAuth l) (atomAuth u)
+                  && authSub (atomAuth u) (atomAuth l)))
+          la)
+    (fileBoundAtoms gctx upper)
+
+-- The file atoms a body whose row is [row] is bounded by when it runs: the
+-- narrow ones of a closed row, read as the escape check reads a declared row
+-- (`expandIoInBound`).  `IO` joins the file labels the target grants, so beside
+-- it `FileRead "cfg/*"` is the whole domain and bounds nothing
+-- (EFFECTS-SEMANTICS §7).
+export
+fileBoundAtoms : GraphCtx -> EffRow -> List Atom
+fileBoundAtoms gctx row = match rowFlat row
+  (atoms, []) if anyList narrowFileAtom atoms =>
+    filterList narrowFileAtom (expandIoInBound gctx atoms)
+  _ => []
 
 export
-hasFileBoundValue : Mono -> Bool
-hasFileBoundValue t = match normalize t
-  TFun _ row result =>
-    let (atoms, tails) = rowFlat row
-    isEmptyL tails && anyList narrowFileAtom atoms || hasFileBoundValue result
-  TQual inner _ => hasFileBoundValue inner
-  _ => False
+hasFileBoundValue : GraphCtx -> Mono -> Bool
+hasFileBoundValue gctx t0 = go t0
+  where
+    go t = match normalize t
+      TFun _ row result => isNonEmptyL (fileBoundAtoms gctx row) || go result
+      TQual inner _ => go inner
+      _ => False
 
 -- The expression [e], of type [actual], flows into a slot of type [ty].  A
 -- function is bound by the arrow its slot ends with, so inside an effect scope
@@ -579,7 +585,7 @@ recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 recordValueFileBound mctx e ty actual =
   match mctx.mcCells.openEffectScopes.value
     [] =>
-      if hasFileBoundValue ty then
+      if hasFileBoundValue mctx.mcGraph ty then
         recordValueBoundAt mctx (captureScope mctx ()) e ty
     _ =>
       if mayBeFunction ty && mayBeFunction actual then
@@ -632,8 +638,7 @@ recordFileBound mctx body row =
 
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordFileBoundAt mctx scope body row =
-  let (atoms, tails) = rowFlat row
-  if isEmptyL tails && anyList narrowFileAtom atoms then match fileBodyLoc body
+  if isNonEmptyL (fileBoundAtoms mctx.mcGraph row) then match fileBodyLoc body
     None => unplacedFileBound mctx (ppMonosShared [TEff row])
     Some loc =>
       let st = mctx.mcGraph.graphRun.grants

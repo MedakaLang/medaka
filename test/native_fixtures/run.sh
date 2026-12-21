@@ -259,7 +259,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' open_main async_main composed_slot reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' open_main async_main composed_slot reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -329,6 +329,12 @@ make existing: EEXIST
 refused: ENOTCAPABLE
 wrote: Ok
 not utf-8: EILSEQ"
+# `IO` beside a narrow file atom is the whole domain, so only the row without it bounds.
+confine_case io_beside_bound . "main: Ok
+declared: Ok
+callback: Ok
+stored: Ok
+narrow: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]" interp
 # The read-side twin of declared_bound, written with externs wasm lowers: nested
 # bounds, a helper, a delayed and a stored callback, mode independence, and a
 # bound re-entered by non-tail recursion.
