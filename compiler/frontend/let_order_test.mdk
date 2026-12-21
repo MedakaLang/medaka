@@ -39,7 +39,7 @@ f x = a
 """
 
 test "a value runs after the later value and the later function it names" =
-  runs ["b", "g", "a"] """
+  runs ["g", "b", "a"] """
 f x = a
   where
     a = g b
