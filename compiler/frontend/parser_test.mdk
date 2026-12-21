@@ -1020,7 +1020,7 @@ test "retained P after Q and unlocated parsing equals cold P" =
 
 test "discarded variant update speculation contributes exactly one comma" =
   expectOkThen
-    (p => expectEqual ([(1, 18)], []) (metadataPair p))
+    (p => expectEqual ([(1, 20)], []) (metadataPair p))
     (parsePublished "main = Box { [1, 2,] }\n")
 
 test "discarded variant update speculation contributes exactly one field unit" =

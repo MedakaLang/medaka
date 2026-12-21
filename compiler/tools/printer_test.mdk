@@ -8,7 +8,7 @@
 import frontend.ast.{Decl(..)}
 import frontend.lex_literal.{readCharacter}
 import frontend.parser.{parse, parseWithPositionsOpt}
-import string.{contains, join}
+import string.{contains, endsWith, join}
 import test.{Expectation, expectEach, expectEqual, expectFalse, expectTrue}
 import tools.fmt.{formatSource}
 import tools.printer.{
@@ -481,4 +481,97 @@ test "a let rec whose right side ends in a match reads back" =
       "the probe binding parses",
       expectTrue (isSome (parseWithPositionsOpt "g x = \{printed}\n")),
     ),
+  ]
+
+-- Last elements that end in a bracket, a name or a literal, located by the
+-- parser as a whole or only inside.
+lastElements : List String
+lastElements = [
+  "x",
+  "f x",
+  "x + 1",
+  "xs[0]",
+  "xs.[0..2]",
+  "!x",
+  "-x",
+  "not x",
+  "r.f",
+  "xs[0].f",
+  "(+ 1)",
+  "if x then 1 else xs[0]",
+  "P { a = 1 }",
+  "{ r | a = 1 }",
+  "[2, 3]",
+  "(2, 3)",
+  "\"s, ]\"",
+  "\"\\{x}\"",
+]
+
+-- The opening and closing brackets of a literal and the text before each of
+-- its two elements.
+literalShapes : List (String, String, (String, String))
+literalShapes = [
+  ("[", "]", ("", "")),
+  ("[|", "|]", ("", "")),
+  ("(", ")", ("", "")),
+  ("P {", "}", ("a = ", "b = ")),
+  ("{ r |", "}", ("a = ", "b = ")),
+  ("P { r |", "}", ("a = ", "b = ")),
+  ("Map {", "}", ("1 => ", "2 => ")),
+  ("Set {", "}", ("", "")),
+]
+
+eachLiteral : ((String, String, (String, String)) -> String -> (String, Expectation)) ->
+  List (String, Expectation)
+eachLiteral check =
+  flatMap (shape => map (check shape) lastElements) literalShapes
+
+test "a trailing comma keeps one element per line, whatever the last element is" =
+  expectEach
+    (eachLiteral
+      ((open_, close_, (first, second)) last => unchanged
+        "\{open_} \{last}, \{close_}"
+        [
+          "v = \{open_}",
+          "  \{first}1,",
+          "  \{second}\{last},",
+          close_,
+        ]))
+
+test "a trailing comma before a comment keeps one element per line" =
+  expectEach
+    (eachLiteral
+      ((open_, close_, (first, second)) last => unchanged
+        "\{open_} \{last}, \{close_}"
+        [
+          "v = \{open_}",
+          "  \{first}1,",
+          "  \{second}\{last},  -- one, ]",
+          "  -- two, }",
+          close_,
+        ]))
+
+test "a literal with no trailing comma of its own is not pinned" = expectEach [
+  (
+    "every literal and last element",
+    expectEach
+      (eachLiteral ((open_, close_, (first, second)) last =>
+        let pad = if endsWith "{" open_ || endsWith " |" open_ then " " else ""
+        let line =
+          "v = \{open_}\{pad}\{first}1, \{second}\{last}\{pad}\{close_}\n"
+        (line, expectEqual line (formatSource line)))),
+  ),
+  (
+    "a comma that closes the type of the last element",
+    expectEqual
+      "v = [1, x : (Int, Int)]\n"
+      (formatSource "v = [1, x : (Int, Int,)]\n"),
+  ),
+]
+
+test "a lambda or an annotated last element keeps its trailing comma" = expectEach
+  [
+    unchanged "a lambda" ["v = [", "  1,", "  y => xs[y],", "]"],
+    unchanged "a name for a type" ["v = [", "  1,", "  xs[0] : Int,", "]"],
+    unchanged "a tuple type" ["v = [", "  1,", "  x : (Int, Int),", "]"],
   ]

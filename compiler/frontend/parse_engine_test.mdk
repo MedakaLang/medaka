@@ -44,7 +44,7 @@ test "sessions publish independent persistent cue lists" =
   let saved = contextCues p
   let q = session ()
   let _ = runPWith q (recordTrailingComma 2) 0
-  expectEqual ([(1, 0)], [(1, 1, 0)]) saved
+  expectEqual ([(1, 3)], [(1, 1, 0)]) saved
 
 test "a published metadata value survives later context mutation" =
   let ctx = session ()
@@ -54,13 +54,13 @@ test "a published metadata value survives later context mutation" =
   let _ = runPWith ctx (recordTrailingComma 2) 0
   let _ = runPWith ctx forgetLatestUnitStart 0
   expectEqual
-    ([(1, 0)], [(1, 1, 0)])
+    ([(1, 3)], [(1, 1, 0)])
     (metadataTrailingCommas published, metadataUnitStarts published)
 
 test "recoverable left failure rewinds before successful right alternative" =
   let ctx = session ()
   let r = runPWith ctx (parseOrElse (writeFail 3 False) writeOk) 0
-  expectEqual (("ok", 0), ([(1, 0)], [(1, 1, 0)])) (status r, contextCues ctx)
+  expectEqual (("ok", 0), ([(1, 3)], [(1, 1, 0)])) (status r, contextCues ctx)
 
 test "both failed alternatives rewind and preserve farthest and tie selection" =
   expectEach
@@ -103,7 +103,7 @@ test "many keeps progress and rewinds its swallowed failed item" =
     expectTok (TIdent "a")
     deferPure p
   let r = runPWith ctx (many item) 0
-  expectEqual (("ok", 1), ([(1, 0)], [])) (status r, contextCues ctx)
+  expectEqual (("ok", 1), ([(1, 3)], [])) (status r, contextCues ctx)
 
 test "many propagates fatal and rewinds its current item" =
   let ctx = session ()
@@ -134,7 +134,7 @@ test "zero progress restores a popped journal root as well as appended cues" =
         recordTrailingComma 2
         deferPure 9))
       0
-  expectEqual (("ok", 0), ([(1, 0)], [(1, 1, 0)])) (status r, contextCues ctx)
+  expectEqual (("ok", 0), ([(1, 3)], [(1, 1, 0)])) (status r, contextCues ctx)
 
 test "a mark restores its owning session and leaves another session alone" =
   let p = session ()
@@ -143,7 +143,7 @@ test "a mark restores its owning session and leaves another session alone" =
   let _ = runPWith p writeOk 0
   let _ = runPWith q (recordTrailingComma 2) 0
   rewind saved
-  expectEqual (([], []), ([(1, 4)], [])) (contextCues p, contextCues q)
+  expectEqual (([], []), ([(1, 5)], [])) (contextCues p, contextCues q)
 
 test "successful lookahead rewinds appended and popped cues" =
   let ctx = session ()
@@ -158,7 +158,7 @@ test "successful lookahead rewinds appended and popped cues" =
         advance)
       0
   rewind saved
-  expectEqual (("ok", 1), ([(1, 0)], [(1, 1, 0)])) (status r, contextCues ctx)
+  expectEqual (("ok", 1), ([(1, 3)], [(1, 1, 0)])) (status r, contextCues ctx)
 
 test "depth is restored for success, recoverable failure and fatal failure" =
   expectEach
@@ -213,7 +213,7 @@ test "parser-owned rollback leaves user callback effects intact" =
     let _ = calls := !calls + 1
     writeFail 1 False
   let _ = runPWith ctx (parseOrElse left writeOk) 0
-  expectEqual (1, ([(1, 0)], [(1, 1, 0)])) (!calls, contextCues ctx)
+  expectEqual (1, ([(1, 3)], [(1, 1, 0)])) (!calls, contextCues ctx)
 
 test "a suspended parser preserves its caller's stdout effect row" =
   let p =
