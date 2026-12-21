@@ -34,12 +34,14 @@ import string as S
 -- label beside it, so the two domains can be crossed.
 prelude : String
 prelude =
-  "effect Store Prefix\n"
-    ++ "effect Var Set\n"
-    ++ "extern load : (path : String) -> <Store path> Int\n"
-    ++ "extern move : (src : String) -> (dst : String) -> <Store src, Store dst> Unit\n"
-    ++ "extern lookup : (name : String) -> <Var name> Int\n"
-    ++ "extern anyStore : Unit -> <Store> Int\n"
+  """
+    effect Store Prefix
+    effect Var Set
+    extern load : (path : String) -> <Store path> Int
+    extern move : (src : String) -> (dst : String) -> <Store src, Store dst> Unit
+    extern lookup : (name : String) -> <Var name> Int
+    extern anyStore : Unit -> <Store> Int
+    """
 
 codes : String -> List String
 codes source =
@@ -80,54 +82,129 @@ diagnosed source = expectNotEqual [] (codes source)
 
 test "a literal must lie within the bound; raw dynamic input is top" = expectAll
   [
-    accepts "ok : Unit -> <Store \"cfg/*\"> Int\nok _ = load \"cfg/app\"\n",
-    diagnosed "bad : Unit -> <Store \"cfg/*\"> Int\nbad _ = load \"/etc/x\"\n",
-    diagnosed "dyn : String -> <Store \"cfg/*\"> Int\ndyn p = load p\n",
+    accepts """
+      ok : Unit -> <Store "cfg/*"> Int
+      ok _ = load "cfg/app"
+      """,
+    diagnosed """
+      bad : Unit -> <Store "cfg/*"> Int
+      bad _ = load "/etc/x"
+      """,
+    diagnosed """
+      dyn : String -> <Store "cfg/*"> Int
+      dyn p = load p
+      """,
   ]
 
 test "a named wrapper is checked against its own argument" = expectAll [
-  accepts "honest : (p : String) -> <Store p> Int\nhonest p = load p\n",
+  accepts """
+    honest : (p : String) -> <Store p> Int
+    honest p = load p
+    """,
   rejects
-    "extend : (p : String) -> <Store p> Int\nextend p = load (p ++ \"/x\")\n",
+    """
+      extend : (p : String) -> <Store p> Int
+      extend p = load (p ++ "/x")
+      """,
   rejects
-    "sneaky : (p : String) -> <Store p> Int\nsneaky p = load \"/etc/x\"\n",
+    """
+      sneaky : (p : String) -> <Store p> Int
+      sneaky p = load "/etc/x"
+      """,
   rejects
-    "rooted : (p : String) -> <Store p> Int\nrooted p = load (\"/\" ++ p)\n",
-  rejects "wide : (p : String) -> <Store p> Int\nwide p = anyStore ()\n",
+    """
+      rooted : (p : String) -> <Store p> Int
+      rooted p = load ("/" ++ p)
+      """,
+  rejects """
+    wide : (p : String) -> <Store p> Int
+    wide p = anyStore ()
+    """,
 ]
 
 test "the implementation binder's spelling does not matter" = expectAll [
-  accepts "honest : (p : String) -> <Store p> Int\nhonest q = load q\n",
-  rejects "sneaky : (p : String) -> <Store p> Int\nsneaky q = load \"/etc/x\"\n",
+  accepts """
+    honest : (p : String) -> <Store p> Int
+    honest q = load q
+    """,
+  rejects """
+    sneaky : (p : String) -> <Store p> Int
+    sneaky q = load "/etc/x"
+    """,
 ]
 
 test "both determining positions of a two-path extern are charged" = expectAll [
   accepts
-    "mv : Unit -> <Store \"tmp/*\"> Unit\nmv _ = move \"tmp/a\" \"tmp/b\"\n",
+    """
+      mv : Unit -> <Store "tmp/*"> Unit
+      mv _ = move "tmp/a" "tmp/b"
+      """,
   diagnosed
-    "mv : Unit -> <Store \"tmp/*\"> Unit\nmv _ = move \"tmp/a\" \"/etc/x\"\n",
+    """
+      mv : Unit -> <Store "tmp/*"> Unit
+      mv _ = move "tmp/a" "/etc/x"
+      """,
   diagnosed
-    "mv : Unit -> <Store \"tmp/*\"> Unit\nmv _ = move \"/etc/x\" \"tmp/a\"\n",
+    """
+      mv : Unit -> <Store "tmp/*"> Unit
+      mv _ = move "/etc/x" "tmp/a"
+      """,
 ]
 
 test "aliases, partial applications and higher-order application keep the relation" = expectAll
   [
     accepts
-      "ld = load\nok : Unit -> <Store \"cfg/*\"> Int\nok _ = ld \"cfg/app\"\n",
+      """
+        ld = load
+        ok : Unit -> <Store "cfg/*"> Int
+        ok _ = ld "cfg/app"
+        """,
     diagnosed
-      "ld = load\nbad : Unit -> <Store \"cfg/*\"> Int\nbad _ = ld \"/etc/x\"\n",
+      """
+        ld = load
+        bad : Unit -> <Store "cfg/*"> Int
+        bad _ = ld "/etc/x"
+        """,
     accepts
-      "part : Unit -> <Store \"tmp/*\"> Unit\npart _ =\n  let from = move \"tmp/a\"\n  from \"tmp/b\"\n",
+      """
+        part : Unit -> <Store "tmp/*"> Unit
+        part _ =
+          let from = move "tmp/a"
+          from "tmp/b"
+        """,
     diagnosed
-      "part : Unit -> <Store \"tmp/*\"> Unit\npart _ =\n  let from = move \"tmp/a\"\n  from \"/etc/x\"\n",
+      """
+        part : Unit -> <Store "tmp/*"> Unit
+        part _ =
+          let from = move "tmp/a"
+          from "/etc/x"
+        """,
     accepts
-      "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\nok : Unit -> <Store \"cfg/*\"> Int\nok _ = apply load \"cfg/app\"\n",
+      """
+        apply : (a -> <e> b) -> a -> <e> b
+        apply f x = f x
+        ok : Unit -> <Store "cfg/*"> Int
+        ok _ = apply load "cfg/app"
+        """,
     diagnosed
-      "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\nbad : Unit -> <Store \"cfg/*\"> Int\nbad _ = apply load \"/etc/x\"\n",
+      """
+        apply : (a -> <e> b) -> a -> <e> b
+        apply f x = f x
+        bad : Unit -> <Store "cfg/*"> Int
+        bad _ = apply load "/etc/x"
+        """,
     accepts
-      "comp = load >> (n => n + 1)\nok : Unit -> <Store \"cfg/*\"> Int\nok _ = comp \"cfg/app\"\n",
+      """
+        comp = load >> (n => n + 1)
+        ok : Unit -> <Store "cfg/*"> Int
+        ok _ = comp "cfg/app"
+        """,
     diagnosed
-      "comp = load >> (n => n + 1)\nbad : Unit -> <Store \"cfg/*\"> Int\nbad _ = comp \"/etc/x\"\n",
+      """
+        comp = load >> (n => n + 1)
+        bad : Unit -> <Store "cfg/*"> Int
+        bad _ = comp "/etc/x"
+        """,
   ]
 
 test "a wrapper publishes its argument's authority, not a fresh universal" = expectAll
@@ -135,7 +212,10 @@ test "a wrapper publishes its argument's authority, not a fresh universal" = exp
     expectEqual
       "(p : String) -> <Store p> Int"
       (schemeOf
-        "honest : (p : String) -> <Store p> Int\nhonest p = load p\n"
+        """
+          honest : (p : String) -> <Store p> Int
+          honest p = load p
+          """
         "honest"),
     expectEqual
       "(path : String) -> <Store path> Int"
@@ -146,71 +226,168 @@ test "a wrapper publishes its argument's authority, not a fresh universal" = exp
 
 test "branches join and a let-bound literal is seen through" = expectAll [
   accepts
-    "ok : Bool -> <Store \"cfg/*\"> Int\nok b = load (if b then \"cfg/a\" else \"cfg/b\")\n",
+    """
+      ok : Bool -> <Store "cfg/*"> Int
+      ok b = load (if b then "cfg/a" else "cfg/b")
+      """,
   diagnosed
-    "bad : Bool -> <Store \"cfg/*\"> Int\nbad b = load (if b then \"cfg/a\" else \"/etc/x\")\n",
+    """
+      bad : Bool -> <Store "cfg/*"> Int
+      bad b = load (if b then "cfg/a" else "/etc/x")
+      """,
   accepts
-    "ok : Unit -> <Store \"cfg/*\"> Int\nok _ =\n  let dest = \"cfg/app\"\n  load dest\n",
+    """
+      ok : Unit -> <Store "cfg/*"> Int
+      ok _ =
+        let dest = "cfg/app"
+        load dest
+      """,
 ]
 
 test "the set domain does not preserve concatenation" = expectAll [
-  accepts "ok : Unit -> <Var {\"HOME\"}> Int\nok _ = lookup \"HOME\"\n",
-  diagnosed "bad : (n : String) -> <Var n> Int\nbad n = lookup (n ++ \"_X\")\n",
-  accepts "ok : (n : String) -> <Var n> Int\nok n = lookup n\n",
+  accepts """
+    ok : Unit -> <Var {"HOME"}> Int
+    ok _ = lookup "HOME"
+    """,
+  diagnosed """
+    bad : (n : String) -> <Var n> Int
+    bad n = lookup (n ++ "_X")
+    """,
+  accepts """
+    ok : (n : String) -> <Var n> Int
+    ok n = lookup n
+    """,
 ]
 
 test "a binder has one domain and a String type" = expectAll [
   expectTrue
     (contains
       "T-AUTHORITY-DOMAIN"
-      (codes "two : (p : String) -> <Store p, Var p> Int\ntwo p = load p\n")),
+      (codes """
+        two : (p : String) -> <Store p, Var p> Int
+        two p = load p
+        """)),
   expectTrue
     (contains
       "T-AUTHORITY-BINDER"
-      (codes "n : (k : Int) -> <Store k> Int\nn k = anyStore ()\n")),
+      (codes """
+        n : (k : Int) -> <Store k> Int
+        n k = anyStore ()
+        """)),
 ]
 
 test "a name is read by its binding: rebinding shadows the outer authority" = expectAll
   [
     rejects
-      "arm : (p : String) -> <Store p> Int\narm p = load (match \"/etc/x\"\n  p => p)\n",
+      """
+        arm : (p : String) -> <Store p> Int
+        arm p = load (match "/etc/x"
+          p => p)
+        """,
     rejects
-      "pat : (p : String) -> <Store p> Int\npat p = load (let (p, _) = (\"/etc/x\", 1) in p)\n",
+      """
+        pat : (p : String) -> <Store p> Int
+        pat p = load (let (p, _) = ("/etc/x", 1) in p)
+        """,
     diagnosed
-      "outer : String -> <Store \"cfg/*\"> Int\nouter input =\n  let q = \"cfg/app\"\n  match Some input\n    Some q => load q\n    None => 0\n",
+      """
+        outer : String -> <Store "cfg/*"> Int
+        outer input =
+          let q = "cfg/app"
+          match Some input
+            Some q => load q
+            None => 0
+        """,
     diagnosed
-      "chain : Unit -> <Store \"cfg/*\"> Int\nchain _ =\n  let x = \"/etc/x\"\n  let q = x\n  let x = \"cfg/app\"\n  load q\n",
+      """
+        chain : Unit -> <Store "cfg/*"> Int
+        chain _ =
+          let x = "/etc/x"
+          let q = x
+          let x = "cfg/app"
+          load q
+        """,
     accepts
-      "rename : (p : String) -> <Store p> Int\nrename p = load (match p\n  q => q)\n",
+      """
+        rename : (p : String) -> <Store p> Int
+        rename p = load (match p
+          q => q)
+        """,
     accepts
-      "chain : Unit -> <Store \"cfg/*\"> Int\nchain _ =\n  let x = \"cfg/app\"\n  let q = x\n  let x = \"/etc/x\"\n  load q\n",
+      """
+        chain : Unit -> <Store "cfg/*"> Int
+        chain _ =
+          let x = "cfg/app"
+          let q = x
+          let x = "/etc/x"
+          load q
+        """,
   ]
 
 test "a method contract's binder is rigid in every body that implements it" = expectAll
   [
     rejects
-      "interface Loader a where\n  get : a -> (p : String) -> <Store p> Int\ndata X = X\ncomp = (f => f) load\nimpl Loader X where\n  get _ p = comp \"/etc/x\"\n",
+      """
+        interface Loader a where
+          get : a -> (p : String) -> <Store p> Int
+        data X = X
+        comp = (f => f) load
+        impl Loader X where
+          get _ p = comp "/etc/x"
+        """,
     accepts
-      "interface Loader a where\n  get : a -> (p : String) -> <Store p> Int\ndata X = X\nimpl Loader X where\n  get _ p = load p\n",
+      """
+        interface Loader a where
+          get : a -> (p : String) -> <Store p> Int
+        data X = X
+        impl Loader X where
+          get _ p = load p
+        """,
     rejects
-      "interface Loader a where\n  get : a -> (p : String) -> <Store p> Int\n  get _ p = load (p ++ \"/x\")\ndata X = X\nimpl Loader X where\n",
+      """
+        interface Loader a where
+          get : a -> (p : String) -> <Store p> Int
+          get _ p = load (p ++ "/x")
+        data X = X
+        impl Loader X where
+        """,
   ]
 
 test "a lambda-form definition and a qualified result follow the signature" = expectAll
   [
-    accepts "lam : (p : String) -> <Store p> Int\nlam = p => load p\n",
-    rejects "lam : (p : String) -> <Store p> Int\nlam = p => load \"/etc/x\"\n",
+    accepts """
+      lam : (p : String) -> <Store p> Int
+      lam = p => load p
+      """,
+    rejects """
+      lam : (p : String) -> <Store p> Int
+      lam = p => load "/etc/x"
+      """,
     accepts
-      "idp : (p : String) -> <Store p> String @p\nidp p = p\nvia : (p : String) -> <Store p> Int\nvia p = load (idp p)\n",
+      """
+        idp : (p : String) -> <Store p> String @p
+        idp p = p
+        via : (p : String) -> <Store p> Int
+        via p = load (idp p)
+        """,
   ]
 
 test "a written prefix element without a star is exact" = expectAll [
   diagnosed
-    "exact : Unit -> <Store \"/etc/host\"> Int\nexact _ = load \"/etc/hostname\"\n",
+    """
+      exact : Unit -> <Store "/etc/host"> Int
+      exact _ = load "/etc/hostname"
+      """,
   accepts
-    "pat : Unit -> <Store \"/etc/host*\"> Int\npat _ = load \"/etc/hostname\"\n",
+    """
+      pat : Unit -> <Store "/etc/host*"> Int
+      pat _ = load "/etc/hostname"
+      """,
   accepts
-    "same : Unit -> <Store \"/etc/host\"> Int\nsame _ = load \"/etc/host\"\n",
+    """
+      same : Unit -> <Store "/etc/host"> Int
+      same _ = load "/etc/host"
+      """,
 ]
 
 test "the authority algebra" =
@@ -309,78 +486,151 @@ handle = "data H (p : Authority Store) = H (String @p)\n"
 
 test "a qualified field is a proof source: construction checks the stored value" = expectAll
   [
-    accepts (handle ++ "mk : Unit -> H \"cfg/*\"\nmk _ = H \"cfg/app\"\n"),
-    rejects (handle ++ "mk : Unit -> H \"cfg/*\"\nmk _ = H \"/etc/x\"\n"),
-    rejects (handle ++ "mk : String -> H \"cfg/*\"\nmk s = H s\n"),
+    accepts (handle ++ """
+      mk : Unit -> H "cfg/*"
+      mk _ = H "cfg/app"
+      """),
+    rejects (handle ++ """
+      mk : Unit -> H "cfg/*"
+      mk _ = H "/etc/x"
+      """),
+    rejects (handle ++ """
+      mk : String -> H "cfg/*"
+      mk s = H s
+      """),
     accepts
-      (handle ++ "open : (path : String) -> H path\nopen path = H path\n"),
+      (handle ++ """
+        open : (path : String) -> H path
+        open path = H path
+        """),
     rejects
       (handle
-        ++ "open : (path : String) -> H path\nopen path = H (path ++ \"/x\")\n"),
+        ++ """
+          open : (path : String) -> H path
+          open path = H (path ++ "/x")
+          """),
     rejects
       (handle
-        ++ "open : (path : String) -> H path\nopen path = H \"/etc/x\"\n"),
+        ++ """
+          open : (path : String) -> H path
+          open path = H "/etc/x"
+          """),
     expectEqual
       "(path : String) -> H path"
       (schemeOf
-        (handle ++ "open : (path : String) -> H path\nopen path = H path\n")
+        (handle ++ """
+          open : (path : String) -> H path
+          open path = H path
+          """)
         "open"),
     expectEqual "String -> H *" (schemeOf (handle ++ "anyH s = H s\n") "anyH"),
   ]
 
 test "matching recovers the declared qualifier and nothing more" = expectAll [
-  accepts (handle ++ "read : H p -> <Store p> Int\nread (H s) = load s\n"),
+  accepts (handle ++ """
+    read : H p -> <Store p> Int
+    read (H s) = load s
+    """),
   rejects
-    (handle ++ "read : H p -> <Store p> Int\nread (H s) = load \"/etc/x\"\n"),
+    (handle ++ """
+      read : H p -> <Store p> Int
+      read (H s) = load "/etc/x"
+      """),
   diagnosed
-    ("data U = U String\n"
-      ++ "readU : U -> <Store \"cfg/*\"> Int\nreadU (U s) = load s\n"),
+    """
+      data U = U String
+      readU : U -> <Store "cfg/*"> Int
+      readU (U s) = load s
+      """,
+  accepts """
+    data U = U String
+    readU : U -> <Store> Int
+    readU (U s) = load s
+    """,
   accepts
-    ("data U = U String\n"
-      ++ "readU : U -> <Store> Int\nreadU (U s) = load s\n"),
-  accepts
-    ("data H2 (p : Authority Store) = A (String @p) | B Int\n"
-      ++ "f : H2 p -> <Store p> Int\nf (A s) = load s\nf (B n) = n\n"),
+    """
+      data H2 (p : Authority Store) = A (String @p) | B Int
+      f : H2 p -> <Store p> Int
+      f (A s) = load s
+      f (B n) = n
+      """,
   rejects
-    ("data H2 (p : Authority Store) = A (String @p) | B Int\n"
-      ++ "f : H2 p -> <Store p> Int\nf (A s) = load s\nf (B n) = load \"cfg/x\"\n"),
+    """
+      data H2 (p : Authority Store) = A (String @p) | B Int
+      f : H2 p -> <Store p> Int
+      f (A s) = load s
+      f (B n) = load "cfg/x"
+      """,
 ]
 
 test "an index in a signature quantifies like a type variable" = expectAll [
   accepts
     (handle
-      ++ "read : H p -> <Store p> Int\nread (H s) = load s\n"
-      ++ "via : H p -> <Store p> Int\nvia h = read h\n"),
+      ++ """
+        read : H p -> <Store p> Int
+        read (H s) = load s
+        via : H p -> <Store p> Int
+        via h = read h
+        """),
   accepts
     (handle
-      ++ "read : H p -> <Store p> Int\nread (H s) = load s\n"
-      ++ "viaTop : H p -> <Store> Int\nviaTop h = read h\n"),
+      ++ """
+        read : H p -> <Store p> Int
+        read (H s) = load s
+        viaTop : H p -> <Store> Int
+        viaTop h = read h
+        """),
   rejects
     (handle
-      ++ "read : H p -> <Store p> Int\nread (H s) = load s\n"
-      ++ "viaBad : H p -> <Store \"cfg/*\"> Int\nviaBad h = read h\n"),
+      ++ """
+        read : H p -> <Store p> Int
+        read (H s) = load s
+        viaBad : H p -> <Store "cfg/*"> Int
+        viaBad h = read h
+        """),
   expectTrue
     (contains
       "T-AUTHORITY-KIND"
-      (codes (handle ++ "bad : List p -> <Store p> Int\nbad _ = 1\n"))),
+      (codes (handle ++ """
+        bad : List p -> <Store p> Int
+        bad _ = 1
+        """))),
   expectTrue
     (contains
       "T-AUTHORITY-KIND"
-      (codes (handle ++ "bad : H p -> List p -> Int\nbad _ _ = 1\n"))),
+      (codes (handle ++ """
+        bad : H p -> List p -> Int
+        bad _ _ = 1
+        """))),
 ]
 
 -- (the `Ref` cell rows live in effect_data_field_{ok,launder}: `:=` needs the
 -- prelude this matrix runs without)
 test "an index is invariant; `*` is the top" = expectAll [
-  accepts (handle ++ "same : H \"cfg/*\" -> H \"cfg/*\"\nsame h = h\n"),
+  accepts (handle ++ """
+    same : H "cfg/*" -> H "cfg/*"
+    same h = h
+    """),
   expectEqual
     ["T-AUTHORITY-INDEX-MISMATCH"]
-    (codes (handle ++ "widen : H \"cfg/app\" -> H \"cfg/*\"\nwiden h = h\n")),
-  accepts (handle ++ "anyH : String -> H *\nanyH s = H s\n"),
-  accepts (handle ++ "fromAny : H * -> <Store> Int\nfromAny (H s) = load s\n"),
+    (codes (handle ++ """
+      widen : H "cfg/app" -> H "cfg/*"
+      widen h = h
+      """)),
+  accepts (handle ++ """
+    anyH : String -> H *
+    anyH s = H s
+    """),
+  accepts (handle ++ """
+    fromAny : H * -> <Store> Int
+    fromAny (H s) = load s
+    """),
   diagnosed
     (handle
-      ++ "fromAny : H * -> <Store \"cfg/*\"> Int\nfromAny (H s) = load s\n"),
+      ++ """
+        fromAny : H * -> <Store "cfg/*"> Int
+        fromAny (H s) = load s
+        """),
 ]
 
 test "a phantom authority index is trusted only at home" = expectAll [
@@ -391,8 +641,11 @@ test "a phantom authority index is trusted only at home" = expectAll [
   accepts "export data P (p : Authority Store) = P Int\n",
   accepts "public export data Q (p : Authority Store) = Q (String @p)\n",
   accepts
-    ("data P (p : Authority Store) = P Int\n"
-      ++ "mk : (path : String) -> P path\nmk _ = P 1\n"),
+    """
+      data P (p : Authority Store) = P Int
+      mk : (path : String) -> P path
+      mk _ = P 1
+      """,
 ]
 
 record : String
@@ -402,64 +655,130 @@ test "record fields: create, read, pattern and update follow the qualifier" = ex
   [
     accepts
       (record
-        ++ "mk : Unit -> R \"cfg/*\"\nmk _ = R { path = \"cfg/a\", n = 1 }\n"),
+        ++ """
+          mk : Unit -> R "cfg/*"
+          mk _ = R { path = "cfg/a", n = 1 }
+          """),
     rejects
       (record
-        ++ "mk : Unit -> R \"cfg/*\"\nmk _ = R { path = \"/etc/x\", n = 1 }\n"),
-    accepts (record ++ "rd : R p -> <Store p> Int\nrd r = load r.path\n"),
+        ++ """
+          mk : Unit -> R "cfg/*"
+          mk _ = R { path = "/etc/x", n = 1 }
+          """),
+    accepts (record ++ """
+      rd : R p -> <Store p> Int
+      rd r = load r.path
+      """),
     accepts
-      (record ++ "rd : R p -> <Store p> Int\nrd (R { path = s }) = load s\n"),
+      (record ++ """
+        rd : R p -> <Store p> Int
+        rd (R { path = s }) = load s
+        """),
     accepts
-      (record ++ "rd : R p -> <Store p> Int\nrd (R { path }) = load path\n"),
+      (record ++ """
+        rd : R p -> <Store p> Int
+        rd (R { path }) = load path
+        """),
     rejects
       (record
-        ++ "rd : R p -> <Store p> Int\nrd (R { path }) = load \"/etc/x\"\n"),
-    accepts (record ++ "upd : R p -> R p\nupd r = { r | n = 2 }\n"),
-    rejects (record ++ "upd : R p -> R p\nupd r = { r | path = \"/etc/x\" }\n"),
+        ++ """
+          rd : R p -> <Store p> Int
+          rd (R { path }) = load "/etc/x"
+          """),
+    accepts (record ++ """
+      upd : R p -> R p
+      upd r = { r | n = 2 }
+      """),
+    rejects (record ++ """
+      upd : R p -> R p
+      upd r = { r | path = "/etc/x" }
+      """),
   ]
 
 existential : String
 existential =
   handle
-    ++ "data Any = Any (p : Authority Store) (H p)\n"
-    ++ "read : H p -> <Store p> Int\nread (H s) = load s\n"
-    ++ "write : H p -> String @p -> Unit\nwrite _ _ = ()\n"
+    ++ """
+      data Any = Any (p : Authority Store) (H p)
+      read : H p -> <Store p> Int
+      read (H s) = load s
+      write : H p -> String @p -> Unit
+      write _ _ = ()
+      """
 
 test "an existential opens a rigid authority scoped to the arm" = expectAll [
   accepts
     (existential
-      ++ "pack : (path : String) -> Any\npack path = Any (H path)\n"),
+      ++ """
+        pack : (path : String) -> Any
+        pack path = Any (H path)
+        """),
   accepts
     (existential
-      ++ "use : Any -> <Store> Int\nuse a = match a\n  Any h => read h\n"),
+      ++ """
+        use : Any -> <Store> Int
+        use a = match a
+          Any h => read h
+        """),
   rejects
     (existential
-      ++ "use : Any -> <Store \"cfg/*\"> Int\nuse a = match a\n  Any h => read h\n"),
+      ++ """
+        use : Any -> <Store "cfg/*"> Int
+        use a = match a
+          Any h => read h
+        """),
   accepts
     (existential
-      ++ "wr : Any -> Unit\nwr a = match a\n  Any h => match h\n    H s => write h s\n"),
+      ++ """
+        wr : Any -> Unit
+        wr a = match a
+          Any h => match h
+            H s => write h s
+        """),
   rejects
     (existential
-      ++ "wr : Any -> Unit\nwr a = match a\n  Any h => write h \"/etc/x\"\n"),
+      ++ """
+        wr : Any -> Unit
+        wr a = match a
+          Any h => write h "/etc/x"
+        """),
   expectTrue
     (contains
       "T-AUTHORITY-ESCAPE"
       (codes
-        (existential ++ "esc : Any -> H *\nesc a = match a\n  Any h => h\n"))),
-  accepts (existential ++ "useC : Any -> <Store> Int\nuseC (Any h) = read h\n"),
+        (existential ++ """
+          esc : Any -> H *
+          esc a = match a
+            Any h => h
+          """))),
+  accepts (existential ++ """
+    useC : Any -> <Store> Int
+    useC (Any h) = read h
+    """),
   expectTrue
     (contains
       "T-AUTHORITY-ESCAPE"
-      (codes (existential ++ "escC : Any -> H *\nescC (Any h) = h\n"))),
+      (codes (existential ++ """
+        escC : Any -> H *
+        escC (Any h) = h
+        """))),
   expectTrue
     (contains
       "T-AUTHORITY-EXISTENTIAL-SCOPE"
       (codes
         (existential
-          ++ "bad : Any -> <Store> Int\nbad a =\n  let Any h = a\n  read h\n"))),
+          ++ """
+            bad : Any -> <Store> Int
+            bad a =
+              let Any h = a
+              read h
+            """))),
   expectEqual
     "Any -> <Store> Int"
-    (schemeOf (existential ++ "use a = match a\n  Any h => read h\n") "use"),
+    (schemeOf (existential ++ """
+      use a = match a
+        Any h => read h
+      """) "use"),
 ]
 
 -- ── The whole-diff review's data-half findings, each beside its control ──
@@ -473,25 +792,46 @@ test "an alias parameter substitutes; an impl head and a forward reference elabo
       "H p -> H p"
       (schemeOf
         (handle
-          ++ "type HA (q : Authority Store) = H q\nback : HA p -> H p\nback h = h\n")
+          ++ """
+            type HA (q : Authority Store) = H q
+            back : HA p -> H p
+            back h = h
+            """)
         "back"),
     accepts
       (handle
-        ++ "type HA (q : Authority Store) = H q\nmk : Unit -> HA \"cfg/*\"\nmk _ = H \"cfg/app\"\n"),
+        ++ """
+          type HA (q : Authority Store) = H q
+          mk : Unit -> HA "cfg/*"
+          mk _ = H "cfg/app"
+          """),
     rejects
       (handle
-        ++ "type HA (q : Authority Store) = H q\nmk : Unit -> HA \"cfg/*\"\nmk _ = H \"/etc/x\"\n"),
+        ++ """
+          type HA (q : Authority Store) = H q
+          mk : Unit -> HA "cfg/*"
+          mk _ = H "/etc/x"
+          """),
     accepts
-      (indexedD ++ "impl Eq (D p) where\n  eq (D _ a) (D _ b) = a == b\n"),
+      (indexedD ++ """
+        impl Eq (D p) where
+          eq (D _ a) (D _ b) = a == b
+        """),
     accepts "data E (p : Authority Store) = E (String @p) Int deriving (Eq)\n",
     expectTrue
       (contains
         "T-AUTHORITY-KIND"
         (codes
           (indexedD
-            ++ "impl Eq (D Int) where\n  eq (D _ a) (D _ b) = a == b\n"))),
+            ++ """
+              impl Eq (D Int) where
+                eq (D _ a) (D _ b) = a == b
+              """))),
     accepts
-      "data A (p : Authority Store) = A Int (B p)\ndata B (p : Authority Store) = B (String @p)\n",
+      """
+        data A (p : Authority Store) = A Int (B p)
+        data B (p : Authority Store) = B (String @p)
+        """,
   ]
 
 sealed : String
@@ -504,13 +844,20 @@ test "a field read cannot open an existential: it recovers the top" = expectAll
     expectEqual
       "Sealed -> H *"
       (schemeOf (sealed ++ "unseal s = H s.path\n") "unseal"),
-    diagnosed (sealed ++ "at : Sealed -> H \"cfg/*\"\nat s = H s.path\n"),
+    diagnosed (sealed ++ """
+      at : Sealed -> H "cfg/*"
+      at s = H s.path
+      """),
     expectEqual
       "Sealed -> Int"
       (schemeOf (sealed ++ "count s = s.n\n") "count"),
     accepts
       (sealed
-        ++ "open : Sealed -> <Store> Int\nopen s = match s\n  Sealed { path } => load path\n"),
+        ++ """
+          open : Sealed -> <Store> Int
+          open s = match s
+            Sealed { path } => load path
+          """),
   ]
 
 raw : String
@@ -520,9 +867,20 @@ test "an unsigned forwarder of a phantom constructor publishes the top" = expect
   [
     expectEqual "Int -> Raw *" (schemeOf (raw ++ "mk = Raw\n") "mk"),
     diagnosed
-      (raw ++ "mk = Raw\nforge : Unit -> Raw \"cfg/*\"\nforge _ = mk 3\n"),
-    accepts (raw ++ "home : Unit -> Raw \"cfg/*\"\nhome _ = Raw 3\n"),
-    accepts (raw ++ "mk = Raw\nany : Unit -> Raw *\nany _ = mk 3\n"),
+      (raw ++ """
+        mk = Raw
+        forge : Unit -> Raw "cfg/*"
+        forge _ = mk 3
+        """),
+    accepts (raw ++ """
+      home : Unit -> Raw "cfg/*"
+      home _ = Raw 3
+      """),
+    accepts (raw ++ """
+      mk = Raw
+      any : Unit -> Raw *
+      any _ = mk 3
+      """),
   ]
 
 -- Two modules: the provider declares the heads and the importer applies
@@ -534,11 +892,14 @@ test "an unsigned forwarder of a phantom constructor publishes the top" = expect
 -- through the ordinary argument route.
 provider : String
 provider =
-  "public export data H (p : Authority Store) = H (String @p)\n"
-    ++ "public export data Tok (p : Authority Store) = Tok (H p) (List (H p))\n"
-    ++ "public export data SealedR = SealedR (p : Authority Store) { h : H p, k : Int }\n"
-    ++ "export data Raw (p : Authority Store) = Raw Int\n"
-    ++ "export\nmkRaw = Raw\n"
+  """
+    public export data H (p : Authority Store) = H (String @p)
+    public export data Tok (p : Authority Store) = Tok (H p) (List (H p))
+    public export data SealedR = SealedR (p : Authority Store) { h : H p, k : Int }
+    export data Raw (p : Authority Store) = Raw Int
+    export
+    mkRaw = Raw
+    """
 
 moduleCodesOf : String -> String -> List String
 moduleCodesOf prov body =
@@ -593,8 +954,10 @@ test "a public constructor carries its parameter, and an importer proves the ind
         ++ "public export data Tup (p : Authority Store) = Tup (Int, H p)\n"),
     accepts
       (handle
-        ++ "public export data Box a = Box a\n"
-        ++ "public export data Boxed (p : Authority Store) = Boxed (Box (H p))\n"),
+        ++ """
+          public export data Box a = Box a
+          public export data Boxed (p : Authority Store) = Boxed (Box (H p))
+          """),
     expectTrue
       (contains
         "T-AUTHORITY-PHANTOM-EXPORT"
@@ -603,55 +966,130 @@ test "a public constructor carries its parameter, and an importer proves the ind
             ++ "public export data Opt (p : Authority Store) = Opt (Option (H p))\n"))),
     -- the importer proves the index through the carrying field
     claimAccepts
-      "tokAt : (path : String) -> Tok path\ntokAt path = Tok (H path) []\n",
+      """
+        tokAt : (path : String) -> Tok path
+        tokAt path = Tok (H path) []
+        """,
     claimAccepts
-      "cfg : Unit -> Tok \"cfg/*\"\ncfg _ = Tok (H \"cfg/app\") []\n",
+      """
+        cfg : Unit -> Tok "cfg/*"
+        cfg _ = Tok (H "cfg/app") []
+        """,
     claimDiagnosed
-      "bad : Unit -> Tok \"cfg/*\"\nbad _ = Tok (H \"/etc/x\") []\n",
-    claimAccepts "re : Tok p -> Tok p\nre (Tok h hs) = Tok h hs\n",
+      """
+        bad : Unit -> Tok "cfg/*"
+        bad _ = Tok (H "/etc/x") []
+        """,
+    claimAccepts """
+      re : Tok p -> Tok p
+      re (Tok h hs) = Tok h hs
+      """,
     claimAccepts
-      "fromT t = Tok (hd t) (hsOf t)\nhd (Tok h _) = h\nhsOf (Tok _ hs) = hs\nuse : Tok \"cfg/*\" -> Tok \"cfg/*\"\nuse t = fromT t\n",
+      """
+        fromT t = Tok (hd t) (hsOf t)
+        hd (Tok h _) = h
+        hsOf (Tok _ hs) = hs
+        use : Tok "cfg/*" -> Tok "cfg/*"
+        use t = fromT t
+        """,
     claimAccepts
-      "ok h =\n  let t = Tok h [h]\n  t\nuse : Unit -> Tok \"cfg/*\"\nuse _ = ok (H \"cfg/a\")\n",
+      """
+        ok h =
+          let t = Tok h [h]
+          t
+        use : Unit -> Tok "cfg/*"
+        use _ = ok (H "cfg/a")
+        """,
     -- an unsigned forwarder of an abstract phantom head publishes the top
-    claimAccepts "any : Unit -> Raw *\nany _ = mkRaw 3\n",
-    claimDiagnosed "forge : Unit -> Raw \"cfg/*\"\nforge _ = mkRaw 3\n",
+    claimAccepts """
+      any : Unit -> Raw *
+      any _ = mkRaw 3
+      """,
+    claimDiagnosed """
+      forge : Unit -> Raw "cfg/*"
+      forge _ = mkRaw 3
+      """,
     -- a record read cannot open an imported existential either
-    claimDiagnosed "unseal : SealedR -> H \"cfg/*\"\nunseal s = s.h\n",
-    claimAccepts "count : SealedR -> Int\ncount s = s.k\n",
+    claimDiagnosed """
+      unseal : SealedR -> H "cfg/*"
+      unseal s = s.h
+      """,
+    claimAccepts """
+      count : SealedR -> Int
+      count s = s.k
+      """,
   ]
 
 test "a signature's index publishes as written; impl heads abstract over an index and dispatch" = expectAll
   [
     expectEqual
       "Unit -> List (H p)"
-      (schemeOf (handle ++ "none : Unit -> List (H p)\nnone _ = []\n") "none"),
+      (schemeOf (handle ++ """
+        none : Unit -> List (H p)
+        none _ = []
+        """) "none"),
     accepts
       (handle
-        ++ "none : Unit -> List (H p)\nnone _ = []\nuse : Unit -> List (H \"cfg/*\")\nuse _ = none ()\n"),
+        ++ """
+          none : Unit -> List (H p)
+          none _ = []
+          use : Unit -> List (H "cfg/*")
+          use _ = none ()
+          """),
     -- a return-position method at an indexed head, and a two-parameter interface
     accepts
       (raw
-        ++ "interface Make a where\n  make : Int -> a\nimpl Make (Raw p) where\n  make n = Raw n\nforge : Unit -> Raw \"cfg/*\"\nforge _ = make 3\n"),
+        ++ """
+          interface Make a where
+            make : Int -> a
+          impl Make (Raw p) where
+            make n = Raw n
+          forge : Unit -> Raw "cfg/*"
+          forge _ = make 3
+          """),
     accepts
       (raw
-        ++ "interface Conv a b where\n  conv : a -> b\nimpl Conv (Raw p) Int where\n  conv _ = 1\nuse : Raw \"cfg/a\" -> Int\nuse b = conv b\n"),
+        ++ """
+          interface Conv a b where
+            conv : a -> b
+          impl Conv (Raw p) Int where
+            conv _ = 1
+          use : Raw "cfg/a" -> Int
+          use b = conv b
+          """),
     -- an impl head takes a name in an `Authority` slot, never a written term
     accepts
       (handle
-        ++ "interface Describe a where\n  describe : a -> String\nimpl Describe (H p) where\n  describe _ = \"h\"\nuse : H \"cfg/*\" -> String\nuse h = describe h\n"),
+        ++ """
+          interface Describe a where
+            describe : a -> String
+          impl Describe (H p) where
+            describe _ = "h"
+          use : H "cfg/*" -> String
+          use h = describe h
+          """),
     expectTrue
       (contains
         "T-AUTHORITY-KIND"
         (codes
           (handle
-            ++ "interface Describe a where\n  describe : a -> String\nimpl Describe (H \"cfg/*\") where\n  describe _ = \"h\"\n"))),
+            ++ """
+              interface Describe a where
+                describe : a -> String
+              impl Describe (H "cfg/*") where
+                describe _ = "h"
+              """))),
     expectTrue
       (contains
         "T-AUTHORITY-KIND"
         (codes
           (handle
-            ++ "interface Describe a where\n  describe : a -> String\nimpl Describe (H *) where\n  describe _ = \"h\"\n"))),
+            ++ """
+              interface Describe a where
+                describe : a -> String
+              impl Describe (H *) where
+                describe _ = "h"
+              """))),
   ]
 
 test "an existential record: a read is the top, an update repacks the binder whole or not at all" = expectAll
@@ -660,32 +1098,50 @@ test "an existential record: a read is the top, an update repacks the binder who
       "RU q -> String"
       (schemeOf
         (handle
-          ++ "data RU (q : Authority Store) = RU (p : Authority Store) { a : String @p, b : String @q }\ngetA r = r.a\n")
+          ++ """
+            data RU (q : Authority Store) = RU (p : Authority Store) { a : String @p, b : String @q }
+            getA r = r.a
+            """)
         "getA"),
     expectEqual
       "RU q -> String @q"
       (schemeOf
         (handle
-          ++ "data RU (q : Authority Store) = RU (p : Authority Store) { a : String @p, b : String @q }\ngetB r = r.b\n")
+          ++ """
+            data RU (q : Authority Store) = RU (p : Authority Store) { a : String @p, b : String @q }
+            getB r = r.b
+            """)
         "getB"),
     expectTrue
       (contains
         "T-AUTHORITY-EXISTENTIAL-SCOPE"
         (codes
           (handle
-            ++ "data Two = Two (p : Authority Store) { a : H p, b : H p }\nf t = { t | a = H \"/etc/x\" }\n"))),
+            ++ """
+              data Two = Two (p : Authority Store) { a : H p, b : H p }
+              f t = { t | a = H "/etc/x" }
+              """))),
     accepts
       (handle
-        ++ "data Two = Two (p : Authority Store) { a : H p, b : H p }\nf t = { t | a = H \"/etc/x\", b = H \"/etc/x\" }\n"),
+        ++ """
+          data Two = Two (p : Authority Store) { a : H p, b : H p }
+          f t = { t | a = H "/etc/x", b = H "/etc/x" }
+          """),
     accepts
       (handle
-        ++ "data Two = Two (p : Authority Store) { a : H p, n : Int }\nf t = { t | n = 2 }\n"),
+        ++ """
+          data Two = Two (p : Authority Store) { a : H p, n : Int }
+          f t = { t | n = 2 }
+          """),
     expectTrue
       (contains
         "T-AUTHORITY-ESCAPE"
         (codes
           (handle
-            ++ "data SealedR = SealedR (p : Authority Store) { h : H p, k : Int }\nunsealP (SealedR { h }) = h\n"))),
+            ++ """
+              data SealedR = SealedR (p : Authority Store) { h : H p, k : Int }
+              unsealP (SealedR { h }) = h
+              """))),
   ]
 
 -- The line a diagnostic is located at, in the source AFTER the six-line
@@ -711,14 +1167,25 @@ test "the review's S2 findings: one domain per binder, the offending site, disti
     expectTrue
       (contains
         "T-AUTHORITY-DOMAIN"
-        (codes (handle ++ "two : H p -> <Var p> Int\ntwo (H s) = load s\n"))),
-    accepts (handle ++ "one : H p -> <Store p> Int\none (H s) = load s\n"),
+        (codes (handle ++ """
+          two : H p -> <Var p> Int
+          two (H s) = load s
+          """))),
+    accepts (handle ++ """
+      one : H p -> <Store p> Int
+      one (H s) = load s
+      """),
     -- two sites perform the label; the report lands on the one outside the
     -- bound (line 4), not the first (line 3)
     expectEqual
       [4]
       (errorLines
-        "twice : Unit -> <Store \"cfg/*\"> Int\ntwice _ =\n  let _ = load \"cfg/a\"\n  load \"/etc/x\"\n"),
+        """
+          twice : Unit -> <Store "cfg/*"> Int
+          twice _ =
+            let _ = load "cfg/a"
+            load "/etc/x"
+          """),
     -- a Product label's axes are distinct
     expectTrue
       (contains
@@ -727,17 +1194,26 @@ test "the review's S2 findings: one domain per binder, the offending site, disti
     accepts "effect Two Product (Host : Prefix, Method : Set)\n",
     -- a bare literal lifts into a Set first axis as a one-element set
     accepts
-      ("effect M Product (Method : Set, Host : Prefix)\n"
-        ++ "extern call : (m : String) -> <M m> Unit\n"
-        ++ "ok : Unit -> <M \"GET\"> Unit\nok _ = call \"GET\"\n"),
+      """
+        effect M Product (Method : Set, Host : Prefix)
+        extern call : (m : String) -> <M m> Unit
+        ok : Unit -> <M "GET"> Unit
+        ok _ = call "GET"
+        """,
     diagnosed
-      ("effect M Product (Method : Set, Host : Prefix)\n"
-        ++ "extern call : (m : String) -> <M m> Unit\n"
-        ++ "bad : Unit -> <M \"GET\"> Unit\nbad _ = call \"POST\"\n"),
+      """
+        effect M Product (Method : Set, Host : Prefix)
+        extern call : (m : String) -> <M m> Unit
+        bad : Unit -> <M "GET"> Unit
+        bad _ = call "POST"
+        """,
     -- a signature's own kind error is located at the signature (line 2)
     expectEqual
       [2]
-      (errorLines (handle ++ "f : List p -> H p -> Int\nf _ _ = 1\n")),
+      (errorLines (handle ++ """
+        f : List p -> H p -> Int
+        f _ _ = 1
+        """)),
   ]
 
 -- The messages a program's diagnostics carry, for a row about wording.
@@ -770,29 +1246,64 @@ test "a qualifier's authority has one domain; a joined qualifier is the join of 
     expectTrue
       (contains
         "T-AUTHORITY-DOMAIN"
-        (codes "idQ : (a : String) -> String @a\nidQ a = a\n")),
-    expectEqual [1] (errorLines "idQ : (a : String) -> String @a\nidQ a = a\n"),
+        (codes """
+          idQ : (a : String) -> String @a
+          idQ a = a
+          """)),
+    expectEqual [1] (errorLines """
+      idQ : (a : String) -> String @a
+      idQ a = a
+      """),
     -- with a label naming it, the qualifier is a bound a caller relies on
     accepts
-      "idR : (a : String) -> <Store a> String @a\nidR a = a\nuse : (a : String) -> <Store a> Int\nuse a = load (idR a)\n",
+      """
+        idR : (a : String) -> <Store a> String @a
+        idR a = a
+        use : (a : String) -> <Store a> Int
+        use a = load (idR a)
+        """,
     -- a joined qualifier admits either name, and its caller must admit both
     accepts
-      "pick : (a : String) -> (b : String) -> Bool -> <Store a, Store b> String @(a | b)\npick a b c = if c then a else b\nboth : (a : String) -> (b : String) -> <Store a, Store b> Int\nboth a b = load (pick a b True)\n",
+      """
+        pick : (a : String) -> (b : String) -> Bool -> <Store a, Store b> String @(a | b)
+        pick a b c = if c then a else b
+        both : (a : String) -> (b : String) -> <Store a, Store b> Int
+        both a b = load (pick a b True)
+        """,
     rejects
-      "pickA : (a : String) -> (b : String) -> Bool -> <Store a, Store b> String @a\npickA a b c = if c then a else b\n",
+      """
+        pickA : (a : String) -> (b : String) -> Bool -> <Store a, Store b> String @a
+        pickA a b c = if c then a else b
+        """,
     rejects
-      "pick : (a : String) -> (b : String) -> Bool -> <Store a, Store b> String @(a | b)\npick a b c = if c then a else b\nonly : (a : String) -> <Store a> Int\nonly a = load (pick a \"/etc/x\" True)\n",
+      """
+        pick : (a : String) -> (b : String) -> Bool -> <Store a, Store b> String @(a | b)
+        pick a b c = if c then a else b
+        only : (a : String) -> <Store a> Int
+        only a = load (pick a "/etc/x" True)
+        """,
     -- a join is within one domain
     expectTrue
       (contains
         "T-AUTHORITY-DOMAIN"
         (codes
-          "mix : (a : String) -> (b : String) -> <Store a, Var b> String @(a | b)\nmix a b = a\n")),
+          """
+            mix : (a : String) -> (b : String) -> <Store a, Var b> String @(a | b)
+            mix a b = a
+            """)),
     -- a field joined over two parameters carries neither alone
     accepts
-      "data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))\nrd : Two p q -> <Store p, Store q> Int\nrd (Two s) = load s\n",
+      """
+        data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))
+        rd : Two p q -> <Store p, Store q> Int
+        rd (Two s) = load s
+        """,
     rejects
-      "data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))\nrd : Two p q -> <Store p> Int\nrd (Two s) = load s\n",
+      """
+        data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))
+        rd : Two p q -> <Store p> Int
+        rd (Two s) = load s
+        """,
     expectTrue
       (contains
         "T-AUTHORITY-PHANTOM-EXPORT"
@@ -804,12 +1315,23 @@ test "an effect declaration and an authority kind are located, and an atomic lab
   [
     -- the axis diagnostics land on the declaration (line 1), not on whatever
     -- span the module's last inferred expression left (line 3)
-    expectEqual [1] (errorLines "effect P Product\nx : Int\nx = 1\n"),
-    accepts "x : Int\nx = 1\neffect P Product (Host : Prefix)\n",
+    expectEqual [1] (errorLines """
+      effect P Product
+      x : Int
+      x = 1
+      """),
+    accepts """
+      x : Int
+      x = 1
+      effect P Product (Host : Prefix)
+      """,
     -- `Authority L` ranges over L's domain, so an atomic L is refused at the label
     expectEqual
       [2]
-      (errorLines "effect Beep\ndata B (p : Authority Beep) = B Int\n"),
+      (errorLines """
+        effect Beep
+        data B (p : Authority Beep) = B Int
+        """),
     expectTrue
       (contains
         "T-AUTHORITY-KIND"
@@ -821,30 +1343,60 @@ test "an index is an equality, reported once as one; an opened authority is name
   [
     expectEqual
       ["T-AUTHORITY-INDEX-MISMATCH"]
-      (codes (handle ++ "f : H \"a/*\" -> H \"b/*\"\nf h = h\n")),
+      (codes (handle ++ """
+        f : H "a/*" -> H "b/*"
+        f h = h
+        """)),
     -- containment is not equality at an index
     expectEqual
       ["T-AUTHORITY-INDEX-MISMATCH"]
-      (codes (handle ++ "g : H \"a/x\" -> H \"a/*\"\ng h = h\n")),
+      (codes (handle ++ """
+        g : H "a/x" -> H "a/*"
+        g h = h
+        """)),
     expectEqual
       ["T-AUTHORITY-INDEX-MISMATCH"]
-      (codes (handle ++ "k : H p -> H \"a/*\"\nk h = h\n")),
-    accepts (handle ++ "e : H \"a/*\" -> H \"a/*\"\ne h = h\n"),
-    accepts (handle ++ "v : H p -> H p\nv h = h\n"),
+      (codes (handle ++ """
+        k : H p -> H "a/*"
+        k h = h
+        """)),
+    accepts (handle ++ """
+      e : H "a/*" -> H "a/*"
+      e h = h
+      """),
+    accepts (handle ++ """
+      v : H p -> H p
+      v h = h
+      """),
     -- an opened existential is the authority of the opened value, not a
     -- caller's choice
     anyMentions
       "this arm or clause opened"
       (messagesOf
         (handle
-          ++ "data AnyH = AnyH (p : Authority Store) (H p)\nsameAs : H p -> String @p -> Int\nsameAs _ _ = 1\nm (AnyH h) = sameAs h \"cfg/x\"\n")),
+          ++ """
+            data AnyH = AnyH (p : Authority Store) (H p)
+            sameAs : H p -> String @p -> Int
+            sameAs _ _ = 1
+            m (AnyH h) = sameAs h "cfg/x"
+            """)),
     accepts
       (handle
-        ++ "data AnyH = AnyH (p : Authority Store) (H p)\nsameAs : H p -> String @p -> Int\nsameAs _ _ = 1\npathOf : H p -> String @p\npathOf (H s) = s\nm (AnyH h) = sameAs h (pathOf h)\n"),
+        ++ """
+          data AnyH = AnyH (p : Authority Store) (H p)
+          sameAs : H p -> String @p -> Int
+          sameAs _ _ = 1
+          pathOf : H p -> String @p
+          pathOf (H s) = s
+          m (AnyH h) = sameAs h (pathOf h)
+          """),
     noneMention
       "this arm or clause opened"
       (messagesOf
-        "sneaky : (p : String) -> <Store p> Int\nsneaky p = load \"/etc/x\"\n"),
+        """
+          sneaky : (p : String) -> <Store p> Int
+          sneaky p = load "/etc/x"
+          """),
   ]
 
 -- #3327: a forward reference to an `(e : Effect)` head kinds the same in
@@ -853,17 +1405,33 @@ test "an index is an equality, reported once as one; an opened authority is name
 test "a forward-referenced Effect-kinded head kinds the same in either order (#3327)" = expectAll
   [
     accepts
-      "data W (e : Effect) = WUntil Int (Timer e)\ndata Timer (e : Effect) = Timer (Unit -> <e> Int)\nmk : Int -> W <Store | e>\nmk t = WUntil t (Timer (u => load \"cfg/x\"))\n",
+      """
+        data W (e : Effect) = WUntil Int (Timer e)
+        data Timer (e : Effect) = Timer (Unit -> <e> Int)
+        mk : Int -> W <Store | e>
+        mk t = WUntil t (Timer (u => load "cfg/x"))
+        """,
     accepts
-      "data Timer (e : Effect) = Timer (Unit -> <e> Int)\ndata W (e : Effect) = WUntil Int (Timer e)\nmk : Int -> W <Store | e>\nmk t = WUntil t (Timer (u => load \"cfg/x\"))\n",
+      """
+        data Timer (e : Effect) = Timer (Unit -> <e> Int)
+        data W (e : Effect) = WUntil Int (Timer e)
+        mk : Int -> W <Store | e>
+        mk t = WUntil t (Timer (u => load "cfg/x"))
+        """,
     expectEqual
       [1]
       (errorLines
-        "data Bad a = Bad (Timer a)\ndata Timer (e : Effect) = Timer (Unit -> <e> Int)\n"),
+        """
+          data Bad a = Bad (Timer a)
+          data Timer (e : Effect) = Timer (Unit -> <e> Int)
+          """),
     expectEqual
       [2]
       (errorLines
-        "data Timer (e : Effect) = Timer (Unit -> <e> Int)\ndata Bad a = Bad (Timer a)\n"),
+        """
+          data Timer (e : Effect) = Timer (Unit -> <e> Int)
+          data Bad a = Bad (Timer a)
+          """),
   ]
 
 -- #3304: a label re-exported through a member list arrives with its
@@ -882,7 +1450,11 @@ reexportCodes facade body =
           "eff",
           desugar
             (parseLocated
-              "export effect Logging\nexport doLog : Int -> <Logging> Int\ndoLog x = x + 1\n"),
+              """
+                export effect Logging
+                export doLog : Int -> <Logging> Int
+                doLog x = x + 1
+                """),
         ),
         ("facade", desugar (parseLocated facade)),
         ("entry", desugar (parseLocated body)),
@@ -894,17 +1466,29 @@ test "an effect label crosses a member-list re-export with its identity (#3304)"
       []
       (reexportCodes
         "export import eff.{Logging, doLog}\n"
-        "import facade.{Logging, doLog}\nact : Int -> <Logging> Int\nact x = doLog x\n"),
+        """
+          import facade.{Logging, doLog}
+          act : Int -> <Logging> Int
+          act x = doLog x
+          """),
     expectEqual
       []
       (reexportCodes
         "export import eff.*\n"
-        "import facade.{Logging, doLog}\nact : Int -> <Logging> Int\nact x = doLog x\n"),
+        """
+          import facade.{Logging, doLog}
+          act : Int -> <Logging> Int
+          act x = doLog x
+          """),
     expectNotEqual
       []
       (reexportCodes
         "export import eff.{doLog}\n"
-        "import facade.{doLog}\nact : Int -> <> Int\nact x = doLog x\n"),
+        """
+          import facade.{doLog}
+          act : Int -> <> Int
+          act x = doLog x
+          """),
   ]
 
 -- The whole-diff review's findings, each beside its control.
@@ -915,13 +1499,27 @@ test "a joined field is built against written indices, a join of one name carrie
     -- with inferred indices a join upper has no principal solution, so the
     -- construction is refused (a completeness gap the handoff lists)
     diagnosed
-      "data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))\nmk = Two \"cfg/x\"\n",
+      """
+        data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))
+        mk = Two "cfg/x"
+        """,
     diagnosed
-      "data AnyJ = AnyJ (p : Authority Store) (q : Authority Store) (String @(p | q))\nmk = AnyJ \"/etc/x\"\n",
+      """
+        data AnyJ = AnyJ (p : Authority Store) (q : Authority Store) (String @(p | q))
+        mk = AnyJ "/etc/x"
+        """,
     accepts
-      "data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))\nmk : Unit -> Two \"cfg/a/*\" \"cfg/b/*\"\nmk _ = Two \"cfg/b/x\"\n",
+      """
+        data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))
+        mk : Unit -> Two "cfg/a/*" "cfg/b/*"
+        mk _ = Two "cfg/b/x"
+        """,
     diagnosed
-      "data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))\nmk : Unit -> Two \"cfg/a/*\" \"cfg/b/*\"\nmk _ = Two \"/etc/x\"\n",
+      """
+        data Two (p : Authority Store) (q : Authority Store) = Two (String @(p | q))
+        mk : Unit -> Two "cfg/a/*" "cfg/b/*"
+        mk _ = Two "/etc/x"
+        """,
     -- `@(p | p)` is `@p`
     accepts
       "public export data One (p : Authority Store) = One (String @(p | p))\n",
@@ -930,9 +1528,15 @@ test "a joined field is built against written indices, a join of one name carrie
       (contains
         "T-AUTHORITY-BINDER"
         (codes
-          "g : (a : String) -> (n : Int) -> <Store a> String @(a | n)\ng a n = a\n")),
+          """
+            g : (a : String) -> (n : Int) -> <Store a> String @(a | n)
+            g a n = a
+            """)),
     accepts
-      "g : (a : String) -> (b : String) -> <Store a, Store b> String @(a | b)\ng a b = a\n",
+      """
+        g : (a : String) -> (b : String) -> <Store a, Store b> String @(a | b)
+        g a b = a
+        """,
   ]
 
 test "an empty bare literal on a Product label is refused, not read as the whole domain" = expectAll
@@ -941,13 +1545,21 @@ test "an empty bare literal on a Product label is refused, not read as the whole
       (contains
         "T-EFFECT-PARAM"
         (codes
-          ("effect Web Product (Host : Prefix, Method : Set)\n"
-            ++ "hit : Int -> <Web Host=\"evil.com/x\"> Int\nhit n = n\n"
-            ++ "f : Unit -> <Web \"\"> Int\nf _ = hit 1\n"))),
+          """
+            effect Web Product (Host : Prefix, Method : Set)
+            hit : Int -> <Web Host="evil.com/x"> Int
+            hit n = n
+            f : Unit -> <Web ""> Int
+            f _ = hit 1
+            """)),
     accepts
-      ("effect Web Product (Host : Prefix, Method : Set)\n"
-        ++ "hit : Int -> <Web Host=\"a.com/x\"> Int\nhit n = n\n"
-        ++ "f : Unit -> <Web \"a.com/*\"> Int\nf _ = hit 1\n"),
+      """
+        effect Web Product (Host : Prefix, Method : Set)
+        hit : Int -> <Web Host="a.com/x"> Int
+        hit n = n
+        f : Unit -> <Web "a.com/*"> Int
+        f _ = hit 1
+        """,
   ]
 
 -- An opened existential cannot leave its arm through the authority solve: a
@@ -957,44 +1569,77 @@ test "an empty bare literal on a Product label is refused, not read as the whole
 escapeByIndex : String
 escapeByIndex =
   handle
-    ++ "data E1 = E1 (p : Authority Store) (String @p)\n"
-    ++ "pack : Unit -> E1\npack _ = E1 \"/etc/x\"\n"
-    ++ "both : H p -> String @p -> <Store p> Int\nboth _ b = load b\n"
-    ++ "peek h e = match e\n  E1 s => both h s\n"
+    ++ """
+      data E1 = E1 (p : Authority Store) (String @p)
+      pack : Unit -> E1
+      pack _ = E1 "/etc/x"
+      both : H p -> String @p -> <Store p> Int
+      both _ b = load b
+      peek h e = match e
+        E1 s => both h s
+      """
 
 -- the route through a row: the arm's instantiation of `run1`'s binder
 -- reaches the clause parameter `f` only in an atom of its row
 escapeByRow : String
 escapeByRow =
-  "data E1 = E1 (p : Authority Store) (String @p)\n"
-    ++ "pack : Unit -> E1\npack _ = E1 \"/etc/x\"\n"
-    ++ "run1 : (x : String) -> (Unit -> <Store x> Int) -> <Store x> Int\n"
-    ++ "run1 x g =\n  let _ = g ()\n  load x\n"
-    ++ "peek f e = match e\n  E1 s => run1 s f\n"
+  """
+    data E1 = E1 (p : Authority Store) (String @p)
+    pack : Unit -> E1
+    pack _ = E1 "/etc/x"
+    run1 : (x : String) -> (Unit -> <Store x> Int) -> <Store x> Int
+    run1 x g =
+      let _ = g ()
+      load x
+    peek f e = match e
+      E1 s => run1 s f
+    """
 
 escapeByJoin : String
 escapeByJoin =
-  "data E (q : Authority Store) = E (p : Authority Store) (String @(p | q))\n"
-    ++ "peek (E s) = load s\n"
+  """
+    data E (q : Authority Store) = E (p : Authority Store) (String @(p | q))
+    peek (E s) = load s
+    """
 
 test "an opened authority does not escape through the solve of an older variable" = expectAll
   [
     diagnosed
       (escapeByIndex
-        ++ "only : Unit -> <Store \"cfg/*\"> Int\nonly _ = peek (H \"cfg/a\") (pack ())\n"),
+        ++ """
+          only : Unit -> <Store "cfg/*"> Int
+          only _ = peek (H "cfg/a") (pack ())
+          """),
     accepts
       (escapeByIndex
-        ++ "anyAt : String -> H *\nanyAt s = H s\nwide : String -> <Store> Int\nwide x = peek (anyAt x) (pack ())\n"),
+        ++ """
+          anyAt : String -> H *
+          anyAt s = H s
+          wide : String -> <Store> Int
+          wide x = peek (anyAt x) (pack ())
+          """),
     diagnosed
       (escapeByJoin
-        ++ "only : E \"cfg/*\" -> <Store \"cfg/*\"> Int\nonly e = peek e\n"),
-    accepts (escapeByJoin ++ "wide : E q -> <Store> Int\nwide e = peek e\n"),
+        ++ """
+          only : E "cfg/*" -> <Store "cfg/*"> Int
+          only e = peek e
+          """),
+    accepts (escapeByJoin ++ """
+      wide : E q -> <Store> Int
+      wide e = peek e
+      """),
     diagnosed
       (escapeByRow
-        ++ "only : Unit -> <Store \"cfg/*\"> Int\nonly _ = peek (_ => load \"cfg/a\") (pack ())\n"),
+        ++ """
+          only : Unit -> <Store "cfg/*"> Int
+          only _ = peek (_ => load "cfg/a") (pack ())
+          """),
     accepts
       (escapeByRow
-        ++ "wide : Unit -> <Store> Int\nwide _ = peek (_ => 1) (pack ())\n"),
+        ++ """
+          wide : Unit -> <Store> Int
+          wide _ = peek (_ => 1) (pack ())
+          """),
   ]
 
 -- #3462 (a): an unsigned binding keeps the obligations between its own
@@ -1003,14 +1648,23 @@ test "an opened authority does not escape through the solve of an older variable
 -- control that satisfies the same relation.
 residualHead : String
 residualHead =
-  "data Dir (d : Authority Store) = Dir (String @d)\n"
-    ++ "mk : (s : String) -> Dir s\nmk s = Dir s\n"
-    ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-    ++ "cfg : Dir \"cfg/*\"\ncfg = mk \"cfg/*\"\n"
-    ++ "app : Dir \"cfg/app\"\napp = mk \"cfg/app\"\n"
-    ++ "etc : Dir \"/etc/x\"\netc = mk \"/etc/x\"\n"
-    ++ "subIn h (Dir p) = sub h p\n"
-    ++ "rdSub h (Dir p) =\n  let _ = sub h p\n  load p\n"
+  """
+    data Dir (d : Authority Store) = Dir (String @d)
+    mk : (s : String) -> Dir s
+    mk s = Dir s
+    sub : Dir d -> (p : String @d) -> Dir d
+    sub h _ = h
+    cfg : Dir "cfg/*"
+    cfg = mk "cfg/*"
+    app : Dir "cfg/app"
+    app = mk "cfg/app"
+    etc : Dir "/etc/x"
+    etc = mk "/etc/x"
+    subIn h (Dir p) = sub h p
+    rdSub h (Dir p) =
+      let _ = sub h p
+      load p
+    """
 
 residual : String -> String
 residual body = residualHead ++ body
@@ -1028,9 +1682,15 @@ test "a residual relates two quantified authorities and is checked at each use" 
     rejects (residual "use _ = subIn app cfg\n"),
     accepts
       (residual
-        "cap : Unit -> <Store \"cfg/app\"> Int\ncap _ = rdSub cfg app\n"),
+        """
+          cap : Unit -> <Store "cfg/app"> Int
+          cap _ = rdSub cfg app
+          """),
     diagnosed
-      (residual "cap : Unit -> <Store \"cfg/*\"> Int\ncap _ = rdSub cfg etc\n"),
+      (residual """
+        cap : Unit -> <Store "cfg/*"> Int
+        cap _ = rdSub cfg etc
+        """),
   ]
 
 test "a residual names the binding whose scheme carried it" =
@@ -1044,46 +1704,94 @@ test "a residual may bound a variable by a join of two others" = expectAll [
     "(d <= (a | b)) => Dir a -> Dir b -> Dir d -> Dir a"
     (schemeOf
       (residual
-        "sub2 : Dir a -> Dir b -> String @(a | b) -> Dir a\nsub2 h _ _ = h\neither h1 h2 (Dir p) = sub2 h1 h2 p\n")
+        """
+          sub2 : Dir a -> Dir b -> String @(a | b) -> Dir a
+          sub2 h _ _ = h
+          either h1 h2 (Dir p) = sub2 h1 h2 p
+          """)
       "either"),
   accepts
     (residual
-      "sub2 : Dir a -> Dir b -> String @(a | b) -> Dir a\nsub2 h _ _ = h\neither h1 h2 (Dir p) = sub2 h1 h2 p\nuse _ = either cfg etc app\n"),
+      """
+        sub2 : Dir a -> Dir b -> String @(a | b) -> Dir a
+        sub2 h _ _ = h
+        either h1 h2 (Dir p) = sub2 h1 h2 p
+        use _ = either cfg etc app
+        """),
   rejects
     (residual
-      "sub2 : Dir a -> Dir b -> String @(a | b) -> Dir a\nsub2 h _ _ = h\neither h1 h2 (Dir p) = sub2 h1 h2 p\nuse _ = either cfg cfg etc\n"),
+      """
+        sub2 : Dir a -> Dir b -> String @(a | b) -> Dir a
+        sub2 h _ _ = h
+        either h1 h2 (Dir p) = sub2 h1 h2 p
+        use _ = either cfg cfg etc
+        """),
 ]
 
 test "a residual may relate a quantified authority to a constant" = expectAll [
   expectEqual
     "(\"cfg/app\" <= d) => Dir d -> Dir d"
     (schemeOf (residual "withApp h = sub h \"cfg/app\"\n") "withApp"),
-  accepts (residual "withApp h = sub h \"cfg/app\"\nuse _ = withApp cfg\n"),
-  rejects (residual "withApp h = sub h \"cfg/app\"\nuse _ = withApp etc\n"),
+  accepts (residual """
+    withApp h = sub h "cfg/app"
+    use _ = withApp cfg
+    """),
+  rejects (residual """
+    withApp h = sub h "cfg/app"
+    use _ = withApp etc
+    """),
   expectEqual
     "(d <= \"cfg/*\") => Dir d -> Dir \"cfg/*\""
     (schemeOf (residual "inCfg (Dir p) = sub cfg p\n") "inCfg"),
-  accepts (residual "inCfg (Dir p) = sub cfg p\nuse _ = inCfg app\n"),
-  rejects (residual "inCfg (Dir p) = sub cfg p\nuse _ = inCfg etc\n"),
+  accepts (residual """
+    inCfg (Dir p) = sub cfg p
+    use _ = inCfg app
+    """),
+  rejects (residual """
+    inCfg (Dir p) = sub cfg p
+    use _ = inCfg etc
+    """),
 ]
 
 test "a local binding keeps its residuals like a top-level one" = expectAll [
   accepts
-    (residual "outer _ =\n  let inner h (Dir p) = sub h p\n  inner cfg app\n"),
+    (residual """
+      outer _ =
+        let inner h (Dir p) = sub h p
+        inner cfg app
+      """),
   rejects
-    (residual "outer _ =\n  let inner h (Dir p) = sub h p\n  inner cfg etc\n"),
-  accepts (residual "outer _ =\n  let inner = subIn\n  inner cfg app\n"),
-  rejects (residual "outer _ =\n  let inner = subIn\n  inner cfg etc\n"),
+    (residual """
+      outer _ =
+        let inner h (Dir p) = sub h p
+        inner cfg etc
+      """),
+  accepts (residual """
+    outer _ =
+      let inner = subIn
+      inner cfg app
+    """),
+  rejects (residual """
+    outer _ =
+      let inner = subIn
+      inner cfg etc
+    """),
 ]
 
 test "a signature cannot yet state a residual, so it stays refused" = expectAll
   [
     rejects
       (residual
-        "subInS : Dir d -> Dir q -> Dir d\nsubInS h (Dir p) = sub h p\n"),
+        """
+          subInS : Dir d -> Dir q -> Dir d
+          subInS h (Dir p) = sub h p
+          """),
     accepts
       (residual
-        "subInS : Dir d -> Dir d -> Dir d\nsubInS h (Dir p) = sub h p\n"),
+        """
+          subInS : Dir d -> Dir d -> Dir d
+          subInS h (Dir p) = sub h p
+          """),
   ]
 
 residualModuleCodes : String -> List String
@@ -1099,10 +1807,16 @@ residualModuleCodes body =
           "dirs",
           desugar
             (parseLocated
-              ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
-                ++ "export\nmk : (s : String) -> Dir s\nmk s = Dir s\n"
-                ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-                ++ "export\nsubIn h (Dir p) = sub h p\n")),
+              """
+                public export data Dir (d : Authority Store) = Dir (String @d)
+                export
+                mk : (s : String) -> Dir s
+                mk s = Dir s
+                sub : Dir d -> (p : String @d) -> Dir d
+                sub h _ = h
+                export
+                subIn h (Dir p) = sub h p
+                """),
         ),
         (
           "entry",
@@ -1116,12 +1830,20 @@ test "a residual crosses a module boundary with its scheme" = expectAll [
   expectEqual
     []
     (residualModuleCodes
-      "cfg : Dir \"cfg/*\"\ncfg = mk \"cfg/*\"\nuse _ = subIn cfg (mk \"cfg/app\")\n"),
+      """
+        cfg : Dir "cfg/*"
+        cfg = mk "cfg/*"
+        use _ = subIn cfg (mk "cfg/app")
+        """),
   expectTrue
     (contains
       "T-AUTHORITY"
       (residualModuleCodes
-        "cfg : Dir \"cfg/*\"\ncfg = mk \"cfg/*\"\nuse _ = subIn cfg (mk \"/etc/x\")\n")),
+        """
+          cfg : Dir "cfg/*"
+          cfg = mk "cfg/*"
+          use _ = subIn cfg (mk "/etc/x")
+          """)),
 ]
 
 -- Review round 1 on #3462.  A local helper that uses a captured handle keeps
@@ -1133,21 +1855,46 @@ test "a residual may name an authority outside the binding's scope" = expectAll
   [
     rejects
       (residual
-        "via h s =\n  let inner (Dir p) = sub h p\n  inner s\nuse _ = via cfg etc\n"),
+        """
+          via h s =
+            let inner (Dir p) = sub h p
+            inner s
+          use _ = via cfg etc
+          """),
     accepts
       (residual
-        "via h s =\n  let inner (Dir p) = sub h p\n  inner s\nuse _ = via cfg app\n"),
+        """
+          via h s =
+            let inner (Dir p) = sub h p
+            inner s
+          use _ = via cfg app
+          """),
     expectEqual
       "(a <= d) => Dir d -> Dir a -> Dir d"
       (schemeOf
-        (residual "via h s =\n  let inner (Dir p) = sub h p\n  inner s\n")
+        (residual """
+          via h s =
+            let inner (Dir p) = sub h p
+            inner s
+          """)
         "via"),
   ]
 
 test "a monomorphic binding owes its residuals where it is used" = expectAll [
-  accepts (residual "outer _ =\n  let p = subIn cfg\n  p app\n"),
-  rejects (residual "outer _ =\n  let p = subIn cfg\n  p etc\n"),
-  accepts (residual "partial = subIn cfg\nuse _ = partial app\n"),
+  accepts (residual """
+    outer _ =
+      let p = subIn cfg
+      p app
+    """),
+  rejects (residual """
+    outer _ =
+      let p = subIn cfg
+      p etc
+    """),
+  accepts (residual """
+    partial = subIn cfg
+    use _ = partial app
+    """),
 ]
 
 -- A variable nothing bounds below takes its least solution, the empty
@@ -1155,11 +1902,23 @@ test "a monomorphic binding owes its residuals where it is used" = expectAll [
 -- the same cell a value outside the bound.
 test "a variable nothing bounds below takes the empty authority" = expectAll [
   accepts (residual "partial = subIn cfg\n"),
-  accepts (residual "outer _ =\n  let p = subIn cfg\n  0\n"),
+  accepts (residual """
+    outer _ =
+      let p = subIn cfg
+      0
+    """),
   accepts
     (residual
-      "each f xs = match xs\n  [] => []\n  x :: r => f x :: each f r\nnone _ = each (subIn cfg) []\n"),
-  rejects (residual "partial = subIn cfg\nuse _ = partial etc\n"),
+      """
+        each f xs = match xs
+          [] => []
+          x :: r => f x :: each f r
+        none _ = each (subIn cfg) []
+        """),
+  rejects (residual """
+    partial = subIn cfg
+    use _ = partial etc
+    """),
   expectEqual
     "Dir {} -> Dir \"cfg/*\""
     (schemeOf (residual "partial = subIn cfg\n") "partial"),
@@ -1167,7 +1926,12 @@ test "a variable nothing bounds below takes the empty authority" = expectAll [
     "a -> <Store {}> List Int"
     (schemeOf
       (residual
-        "each f xs = match xs\n  [] => []\n  x :: r => f x :: each f r\nnone _ = each (rdSub cfg) []\n")
+        """
+          each f xs = match xs
+            [] => []
+            x :: r => f x :: each f r
+          none _ = each (rdSub cfg) []
+          """)
       "none"),
 ]
 
@@ -1180,12 +1944,24 @@ test "a variable nothing bounds below takes the empty authority" = expectAll [
 test "an obligation over a universal never leaves its scope" = expectAll [
   rejects
     (residual
-      "readAt p = load p\nsecond a b = b\ng = second f readAt\nf : Dir d -> <Store d> Int\nf _ = g \"/tmp/x\"\n"),
+      """
+        readAt p = load p
+        second a b = b
+        g = second f readAt
+        f : Dir d -> <Store d> Int
+        f _ = g "/tmp/x"
+        """),
   expectEqual
     ["T-CYCLIC-VALUE"]
     (codes
       (residual
-        "readAt p = load p\nsecond a b = b\ng = second f readAt\nf : Dir d -> <Store> Int\nf _ = g \"/tmp/x\"\n")),
+        """
+          readAt p = load p
+          second a b = b
+          g = second f readAt
+          f : Dir d -> <Store> Int
+          f _ = g "/tmp/x"
+          """)),
 ]
 
 -- A monomorphic cell is outside the group that uses it: two members may each
@@ -1195,7 +1971,12 @@ test "an obligation over a universal never leaves its scope" = expectAll [
 -- rule's (language-design I3).
 test "two members may each owe a residual to one monomorphic cell" =
   let group =
-    "second a b = b\nh0 = second (q1, q2) cfg\nq1 (Dir p) = sub h0 p\nq2 (Dir p) = sub h0 p\n"
+    """
+      second a b = b
+      h0 = second (q1, q2) cfg
+      q1 (Dir p) = sub h0 p
+      q2 (Dir p) = sub h0 p
+      """
   expectAll [
     expectEqual
       "(d <= \"cfg/*\") => Dir d -> Dir \"cfg/*\""
@@ -1215,7 +1996,10 @@ test "a recursive group decides a relation two members' schemes share" = expectA
   [
     rejects
       (residual
-        "q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)\nq2 n (Dir p) = q1 n (Dir p)\n"),
+        """
+          q1 n (Dir p) = if n then sub cfg p else q2 False (Dir p)
+          q2 n (Dir p) = q1 n (Dir p)
+          """),
     expectEqual
       "(d <= \"cfg/*\") => Bool -> Dir d -> Dir \"cfg/*\""
       (schemeOf
@@ -1223,10 +2007,16 @@ test "a recursive group decides a relation two members' schemes share" = expectA
         "q1"),
     accepts
       (residual
-        "q1 n (Dir p) = if n then sub cfg p else q1 False (Dir p)\nuse _ = q1 True app\n"),
+        """
+          q1 n (Dir p) = if n then sub cfg p else q1 False (Dir p)
+          use _ = q1 True app
+          """),
     rejects
       (residual
-        "q1 n (Dir p) = if n then sub cfg p else q1 False (Dir p)\nuse _ = q1 True etc\n"),
+        """
+          q1 n (Dir p) = if n then sub cfg p else q1 False (Dir p)
+          use _ = q1 True etc
+          """),
   ]
 
 -- An exported binding the value restriction keeps monomorphic, whose type
@@ -1247,12 +2037,18 @@ libCodes body =
           "lib",
           desugar
             (parseLocated
-              ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
-                ++ "mk : (s : String) -> Dir s\nmk s = Dir s\n"
-                ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-                ++ "cfg : Dir \"cfg/*\"\ncfg = mk \"cfg/*\"\n"
-                ++ "app : Dir \"cfg/app\"\napp = mk \"cfg/app\"\n"
-                ++ "subIn h (Dir p) = sub h p\n"
+              ("""
+                public export data Dir (d : Authority Store) = Dir (String @d)
+                mk : (s : String) -> Dir s
+                mk s = Dir s
+                sub : Dir d -> (p : String @d) -> Dir d
+                sub h _ = h
+                cfg : Dir "cfg/*"
+                cfg = mk "cfg/*"
+                app : Dir "cfg/app"
+                app = mk "cfg/app"
+                subIn h (Dir p) = sub h p
+                """
                 ++ body)),
         ),
       ]))
@@ -1261,18 +2057,34 @@ test "an exported authority nothing in its module determines is refused" = expec
   [
     expectEqual
       ["T-EXPORT-UNSOLVED-AUTHORITY"]
-      (libCodes "export\npartial = subIn cfg\n"),
+      (libCodes """
+        export
+        partial = subIn cfg
+        """),
     expectEqual [] (libCodes "partial = subIn cfg\n"),
     expectEqual
       ["T-EXPORT-UNSOLVED-AUTHORITY"]
-      (libCodes "export\npartial = subIn cfg\nexport\nwrap x = partial x\n"),
+      (libCodes """
+        export
+        partial = subIn cfg
+        export
+        wrap x = partial x
+        """),
     expectEqual
       []
-      (libCodes "export\npartial = subIn cfg\nuse _ = partial app\n"),
+      (libCodes """
+        export
+        partial = subIn cfg
+        use _ = partial app
+        """),
     expectEqual
       []
       (libCodes
-        "export\npartial : Dir \"cfg/app\" -> Dir \"cfg/*\"\npartial = subIn cfg\n"),
+        """
+          export
+          partial : Dir "cfg/app" -> Dir "cfg/*"
+          partial = subIn cfg
+          """),
   ]
 
 -- A `where` block is checked one dependency component at a time (#3487), so
@@ -1281,7 +2093,14 @@ test "an exported authority nothing in its module determines is refused" = expec
 -- outside the bound.
 test "a where helper a sibling calls keeps its residual" =
   let block =
-    "outer h ds = go ds\n  where\n    rd (Dir p) = sub h p\n    go xs = match xs\n      [] => []\n      d :: rest => rd d :: go rest\n"
+    """
+      outer h ds = go ds
+        where
+          rd (Dir p) = sub h p
+          go xs = match xs
+            [] => []
+            d :: rest => rd d :: go rest
+      """
   expectAll [
     accepts (residual (block ++ "use _ = outer cfg [app]\n")),
     rejects (residual (block ++ "use _ = outer cfg [etc]\n")),
@@ -1309,19 +2128,29 @@ aliasResidualLine =
             "dirs",
             desugar
               (parseLocated
-                ("public export data Dir (d : Authority Store) = Dir (String @d)\n"
-                  ++ "export\nmk : (s : String) -> Dir s\nmk s = Dir s\n"
-                  ++ "sub : Dir d -> (p : String @d) -> Dir d\nsub h _ = h\n"
-                  ++ "export\nsubIn h (Dir p) = sub h p\n")),
+                """
+                  public export data Dir (d : Authority Store) = Dir (String @d)
+                  export
+                  mk : (s : String) -> Dir s
+                  mk s = Dir s
+                  sub : Dir d -> (p : String @d) -> Dir d
+                  sub h _ = h
+                  export
+                  subIn h (Dir p) = sub h p
+                  """),
           ),
           (
             "entry",
             desugar
               (parseLocated
-                ("import dirs as D\n"
-                  ++ "cfg : D.Dir \"cfg/*\"\ncfg = D.mk \"cfg/*\"\n"
-                  ++ "etc : D.Dir \"/etc/x\"\netc = D.mk \"/etc/x\"\n"
-                  ++ "use _ = D.subIn cfg etc\n")),
+                """
+                  import dirs as D
+                  cfg : D.Dir "cfg/*"
+                  cfg = D.mk "cfg/*"
+                  etc : D.Dir "/etc/x"
+                  etc = D.mk "/etc/x"
+                  use _ = D.subIn cfg etc
+                  """),
           ),
         ]))
   match filter (d => S.contains "needs" (tcMsg d)) diags
@@ -1337,17 +2166,37 @@ test "an alias-qualified occurrence is located at its own name" =
 test "a concatenation extends an exact prefix; a literal suffix is appended" = expectAll
   [
     diagnosed
-      "bad : String -> <Store \"cfg/\"> Int\nbad x = load (\"cfg/\" ++ x)\n",
+      """
+        bad : String -> <Store "cfg/"> Int
+        bad x = load ("cfg/" ++ x)
+        """,
     accepts
-      "ok : String -> <Store \"cfg/*\"> Int\nok x = load (\"cfg/\" ++ x)\n",
+      """
+        ok : String -> <Store "cfg/*"> Int
+        ok x = load ("cfg/" ++ x)
+        """,
     diagnosed
-      "bad : String -> <Store \"cfg/\"> Int\nbad x =\n  let p = \"cfg/\" ++ x\n  load p\n",
+      """
+        bad : String -> <Store "cfg/"> Int
+        bad x =
+          let p = "cfg/" ++ x
+          load p
+        """,
     accepts
-      "ok : Unit -> <Store \"cfg/app.toml\"> Int\nok _ = load (\"cfg/\" ++ \"app\" ++ \".toml\")\n",
+      """
+        ok : Unit -> <Store "cfg/app.toml"> Int
+        ok _ = load ("cfg/" ++ "app" ++ ".toml")
+        """,
     diagnosed
-      "bad : Unit -> <Store \"cfg/app.toml\"> Int\nbad _ = load (\"cfg/\" ++ \"app\")\n",
+      """
+        bad : Unit -> <Store "cfg/app.toml"> Int
+        bad _ = load ("cfg/" ++ "app")
+        """,
     accepts
-      "ok : String -> <Store \"cfg/*\"> Int\nok x = load ((\"cfg/\" ++ x) ++ \".toml\")\n",
+      """
+        ok : String -> <Store "cfg/*"> Int
+        ok x = load (("cfg/" ++ x) ++ ".toml")
+        """,
     expectEqual
       "String -> <Store \"cfg/*\"> Int"
       (schemeOf "f x = load (\"cfg/\" ++ x)\n" "f"),
@@ -1356,44 +2205,70 @@ test "a concatenation extends an exact prefix; a literal suffix is appended" = e
 test "a concatenation extends a Product's primary axis; a literal chain is a literal" = expectAll
   [
     diagnosed
-      ("effect Web Product (Host : Prefix, Method : Set)\n"
-        ++ "extern call : (u : String) -> <Web u> Unit\n"
-        ++ "bad : String -> <Web \"a.com/x\"> Unit\nbad s = call (\"a.com/x\" ++ s)\n"),
+      """
+        effect Web Product (Host : Prefix, Method : Set)
+        extern call : (u : String) -> <Web u> Unit
+        bad : String -> <Web "a.com/x"> Unit
+        bad s = call ("a.com/x" ++ s)
+        """,
     accepts
-      ("effect Web Product (Host : Prefix, Method : Set)\n"
-        ++ "extern call : (u : String) -> <Web u> Unit\n"
-        ++ "ok : String -> <Web \"a.com/*\"> Unit\nok s = call (\"a.com/\" ++ s)\n"),
+      """
+        effect Web Product (Host : Prefix, Method : Set)
+        extern call : (u : String) -> <Web u> Unit
+        ok : String -> <Web "a.com/*"> Unit
+        ok s = call ("a.com/" ++ s)
+        """,
     accepts
-      ("effect M Product (Method : Set, Host : Prefix)\n"
-        ++ "extern call : (m : String) -> <M m> Unit\n"
-        ++ "ok : Unit -> <M \"GET\"> Unit\nok _ = call (\"GE\" ++ \"T\")\n"),
+      """
+        effect M Product (Method : Set, Host : Prefix)
+        extern call : (m : String) -> <M m> Unit
+        ok : Unit -> <M "GET"> Unit
+        ok _ = call ("GE" ++ "T")
+        """,
     diagnosed
-      ("effect M Product (Method : Set, Host : Prefix)\n"
-        ++ "extern call : (m : String) -> <M m> Unit\n"
-        ++ "bad : String -> <M \"GET\"> Unit\nbad s = call (\"GE\" ++ s)\n"),
+      """
+        effect M Product (Method : Set, Host : Prefix)
+        extern call : (m : String) -> <M m> Unit
+        bad : String -> <M "GET"> Unit
+        bad s = call ("GE" ++ s)
+        """,
   ]
 
 -- A label whose every axis an argument names, for the tests below.
 httpPrelude : String
 httpPrelude =
-  "effect Http Product (Host : Prefix, Method : Set)\n"
-    ++ "extern request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int\n"
-    ++ "extern whole : (u : String) -> <Http u> Int\n"
+  """
+    effect Http Product (Host : Prefix, Method : Set)
+    extern request : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+    extern whole : (u : String) -> <Http u> Int
+    """
 
 test "every axis takes a binder: each argument is charged on its own axis" = expectAll
   [
     accepts
       (httpPrelude
-        ++ "get : Unit -> <Http Host=\"a.com/*\" Method={\"GET\"}> Int\nget _ = request \"a.com/x\" \"GET\"\n"),
+        ++ """
+          get : Unit -> <Http Host="a.com/*" Method={"GET"}> Int
+          get _ = request "a.com/x" "GET"
+          """),
     diagnosed
       (httpPrelude
-        ++ "get : String -> <Http Host=\"a.com/*\" Method={\"GET\"}> Int\nget m = request \"a.com/x\" m\n"),
+        ++ """
+          get : String -> <Http Host="a.com/*" Method={"GET"}> Int
+          get m = request "a.com/x" m
+          """),
     accepts
       (httpPrelude
-        ++ "fwd : (host : String) -> (method : String) -> <Http Host=host Method=method> Int\nfwd host method = request host method\n"),
+        ++ """
+          fwd : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+          fwd host method = request host method
+          """),
     rejects
       (httpPrelude
-        ++ "swap : (host : String) -> (method : String) -> <Http Host=host Method=method> Int\nswap host method = request method host\n"),
+        ++ """
+          swap : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+          swap host method = request method host
+          """),
     expectEqual
       "(host : String) -> (method : String) -> <Http Host=host Method=method> Int"
       (schemeOf httpPrelude "request"),
@@ -1404,19 +2279,31 @@ test "an axis variable extends to its axis's top; a whole-domain binder is no ax
     -- `host ++ "/x"` may leave what the caller's exact host admits
     rejects
       (httpPrelude
-        ++ "under : (host : String) -> (method : String) -> <Http Host=host Method=method> Int\nunder host method = request (host ++ \"/x\") method\n"),
+        ++ """
+          under : (host : String) -> (method : String) -> <Http Host=host Method=method> Int
+          under host method = request (host ++ "/x") method
+          """),
     -- unless the host ranges over patterns of the primary axis (#3620)
     accepts
       (httpPrelude
-        ++ "under : (host : String @Http*) -> (method : String) -> <Http Host=host Method=method> Int\nunder host method = request (host ++ \"/v1\") method\n"),
+        ++ """
+          under : (host : String @Http*) -> (method : String) -> <Http Host=host Method=method> Int
+          under host method = request (host ++ "/v1") method
+          """),
     accepts
       (httpPrelude
-        ++ "lit : String -> <Http Host=\"a.com/*\" Method={\"GET\"}> Int\nlit s = request (\"a.com/\" ++ s) \"GET\"\n"),
+        ++ """
+          lit : String -> <Http Host="a.com/*" Method={"GET"}> Int
+          lit s = request ("a.com/" ++ s) "GET"
+          """),
     -- `u` is an element of the whole Product domain, so on the Host axis its
     -- value is that axis's top
     rejects
       (httpPrelude
-        ++ "via : (u : String) -> (method : String) -> <Http u> Int\nvia u method = request u method\n"),
+        ++ """
+          via : (u : String) -> (method : String) -> <Http u> Int
+          via u method = request u method
+          """),
     -- one binder at an axis and at a label of another domain
     expectTrue
       (contains
@@ -1435,29 +2322,58 @@ test "an extension of an authority variable is the whole domain" = expectAll
     expectEqual
       ["T-AUTHORITY"]
       (codes
-        "readUnder : (p : String) -> String -> <Store p> Int\nreadUnder p suffix = load (p ++ suffix)\nonlyApp : Unit -> <Store \"cfg/app.toml\"> Int\nonlyApp _ = readUnder \"cfg/app.toml\" \".bak\"\n"),
+        """
+          readUnder : (p : String) -> String -> <Store p> Int
+          readUnder p suffix = load (p ++ suffix)
+          onlyApp : Unit -> <Store "cfg/app.toml"> Int
+          onlyApp _ = readUnder "cfg/app.toml" ".bak"
+          """),
     accepts
-      "readUnder : (p : String) -> String -> <Store p> Int\nreadUnder p _ = load p\nonlyApp : Unit -> <Store \"cfg/app.toml\"> Int\nonlyApp _ = readUnder \"cfg/app.toml\" \".bak\"\n",
+      """
+        readUnder : (p : String) -> String -> <Store p> Int
+        readUnder p _ = load p
+        onlyApp : Unit -> <Store "cfg/app.toml"> Int
+        onlyApp _ = readUnder "cfg/app.toml" ".bak"
+        """,
     -- the pattern-ranging sibling (#3620): the extension stays within `p`, and
     -- the caller is charged the pattern its exact element begins
     accepts
-      "readUnder : (p : String @Store*) -> String -> <Store p> Int\nreadUnder p suffix = load (p ++ suffix)\ncfg : Unit -> <Store \"cfg/*\"> Int\ncfg _ = readUnder \"cfg/\" \"app.toml\"\n",
+      """
+        readUnder : (p : String @Store*) -> String -> <Store p> Int
+        readUnder p suffix = load (p ++ suffix)
+        cfg : Unit -> <Store "cfg/*"> Int
+        cfg _ = readUnder "cfg/" "app.toml"
+        """,
     accepts
       (handleP
-        ++ "readH : H d -> String -> <Store d> Int\nreadH (H p) x = load (p ++ x)\n"),
+        ++ """
+          readH : H d -> String -> <Store d> Int
+          readH (H p) x = load (p ++ x)
+          """),
     expectEqual
       ["T-AUTHORITY"]
       (codes
         (handle
-          ++ "readH : H d -> String -> <Store d> Int\nreadH (H p) x = load (p ++ x)\n")),
+          ++ """
+            readH : H d -> String -> <Store d> Int
+            readH (H p) x = load (p ++ x)
+            """)),
     expectEqual
       ["T-EFFECT-LEAK"]
       (codes
         (handle
-          ++ "readAny : String -> <Store \"/etc\"> Int\nreadAny x = match H \"/etc\"\n  H p => load (p ++ x)\n")),
+          ++ """
+            readAny : String -> <Store "/etc"> Int
+            readAny x = match H "/etc"
+              H p => load (p ++ x)
+            """)),
     accepts
       (handle
-        ++ "readAny : String -> <Store \"/etc\"> Int\nreadAny x = match H \"/etc\"\n  H p => load p\n"),
+        ++ """
+          readAny : String -> <Store "/etc"> Int
+          readAny x = match H "/etc"
+            H p => load p
+          """),
   ]
 
 -- A named argument may write its domain, `(dir : String @Store)`, so a helper
@@ -1466,62 +2382,114 @@ test "an extension of an authority variable is the whole domain" = expectAll
 test "a binder's written domain gives a qualifier a domain and charges nothing" = expectAll
   [
     accepts
-      "same : (dir : String @Store) -> String @dir\nsame dir = dir\nuse : (a : String) -> <Store a> Int\nuse a = load (same a)\n",
+      """
+        same : (dir : String @Store) -> String @dir
+        same dir = dir
+        use : (a : String) -> <Store a> Int
+        use a = load (same a)
+        """,
     -- the helper forwards its caller's authority, so it cannot launder one
     accepts
-      "same : (dir : String @Store) -> String @dir\nsame dir = dir\ncfg : Unit -> <Store \"cfg/*\"> Int\ncfg _ = load (same \"cfg/app\")\n",
+      """
+        same : (dir : String @Store) -> String @dir
+        same dir = dir
+        cfg : Unit -> <Store "cfg/*"> Int
+        cfg _ = load (same "cfg/app")
+        """,
     diagnosed
-      "same : (dir : String @Store) -> String @dir\nsame dir = dir\ncfg : Unit -> <Store \"cfg/*\"> Int\ncfg _ = load (same \"/etc/x\")\n",
+      """
+        same : (dir : String @Store) -> String @dir
+        same dir = dir
+        cfg : Unit -> <Store "cfg/*"> Int
+        cfg _ = load (same "/etc/x")
+        """,
     accepts
-      "pick : (a : String @Store) -> (b : String @Store) -> Bool -> String @(a | b)\npick a b c = if c then a else b\n",
+      """
+        pick : (a : String @Store) -> (b : String @Store) -> Bool -> String @(a | b)
+        pick a b c = if c then a else b
+        """,
     -- an annotated binder may still be an atom's parameter of its domain
     accepts
-      "rd : (dir : String @Store) -> <Store dir> Int\nrd dir = load dir\n",
+      """
+        rd : (dir : String @Store) -> <Store dir> Int
+        rd dir = load dir
+        """,
     expectTrue
       (contains
         "T-AUTHORITY-DOMAIN"
         (codes
-          "rd : (dir : String @Store) -> <Var dir> Int\nrd dir = lookup dir\n")),
+          """
+            rd : (dir : String @Store) -> <Var dir> Int
+            rd dir = lookup dir
+            """)),
     -- an extension of the argument in a result is still the whole domain
     anyMentions
       "reaches the whole domain"
       (messagesOf
-        "withSuffix : (dir : String @Store) -> String @dir\nwithSuffix dir = dir ++ \"/index\"\n"),
+        """
+          withSuffix : (dir : String @Store) -> String @dir
+          withSuffix dir = dir ++ "/index"
+          """),
     -- and the report points at the pattern-ranging spelling, on the
     -- program's own label (#3574)
     anyMentions
       "`(dir : String @Store*)`"
       (messagesOf
-        "withSuffix : (dir : String @Store) -> String @dir\nwithSuffix dir = dir ++ \"/index\"\n"),
+        """
+          withSuffix : (dir : String @Store) -> String @dir
+          withSuffix dir = dir ++ "/index"
+          """),
     -- a pattern-ranging binder keeps its authority through the extension
     accepts
-      "withSuffix : (dir : String @Store*) -> String @dir\nwithSuffix dir = dir ++ \"/index\"\n",
+      """
+        withSuffix : (dir : String @Store*) -> String @dir
+        withSuffix dir = dir ++ "/index"
+        """,
     -- with no domain written, the qualifier's report names the binder form first
     anyMentions
       "write one on the binder, `(a : String @FileRead)`"
-      (messagesOf "idQ : (a : String) -> String @a\nidQ a = a\n"),
+      (messagesOf """
+        idQ : (a : String) -> String @a
+        idQ a = a
+        """),
   ]
 
 test "a Product label's binder domain is its primary axis" = expectAll
   [
     accepts
       (httpPrelude
-        ++ "hostOf : (host : String @Http) -> String @host\nhostOf host = host\nget : (host : String @Http) -> (m : String) -> <Http Host=host Method=m> Int\nget host m = request (hostOf host) m\n"),
+        ++ """
+          hostOf : (host : String @Http) -> String @host
+          hostOf host = host
+          get : (host : String @Http) -> (m : String) -> <Http Host=host Method=m> Int
+          get host m = request (hostOf host) m
+          """),
     -- the whole Product is a different domain from its primary axis
     expectTrue
       (contains
         "T-AUTHORITY-DOMAIN"
         (codes
           (httpPrelude
-            ++ "all : (u : String @Http) -> <Http u> Int\nall u = whole u\n"))),
+            ++ """
+              all : (u : String @Http) -> <Http u> Int
+              all u = whole u
+              """))),
     -- a Set-first Product's primary axis is a Set
     accepts
-      "effect M Product (Method : Set, Host : Prefix)\nm : (x : String @M) -> <Var x> Int\nm x = lookup x\n",
+      """
+        effect M Product (Method : Set, Host : Prefix)
+        m : (x : String @M) -> <Var x> Int
+        m x = lookup x
+        """,
     expectTrue
       (contains
         "T-AUTHORITY-DOMAIN"
         (codes
-          "effect M Product (Method : Set, Host : Prefix)\nm : (x : String @M) -> <Store x> Int\nm x = load x\n")),
+          """
+            effect M Product (Method : Set, Host : Prefix)
+            m : (x : String @M) -> <Store x> Int
+            m x = load x
+            """)),
   ]
 
 test "a binder's written domain needs a String binder and a parameterized label" = expectAll
@@ -1529,16 +2497,27 @@ test "a binder's written domain needs a String binder and a parameterized label"
     expectTrue
       (contains
         "T-AUTHORITY-BINDER"
-        (codes "n : (x : Int @Store) -> Int\nn x = x\n")),
+        (codes """
+          n : (x : Int @Store) -> Int
+          n x = x
+          """)),
     expectTrue
       (contains
         "T-EFFECT-PARAM"
-        (codes "n : (x : String @Stdout) -> String @x\nn x = x\n")),
+        (codes """
+          n : (x : String @Stdout) -> String @x
+          n x = x
+          """)),
   ]
 
 test "the formatter prints a binder's written domain back" =
   let source =
-    "effect Store Prefix\n\nsame : (dir : String @Store) -> String @dir\nsame dir = dir\n"
+    """
+      effect Store Prefix
+
+      same : (dir : String @Store) -> String @dir
+      same dir = dir
+      """
   expectEqual source (formatSource source)
 
 -- An effect-indexed container sequenced the way a `defer` block sequences
@@ -1546,19 +2525,21 @@ test "the formatter prints a binder's written domain back" =
 -- handle carrying a Store authority index.
 jobPrelude : String
 jobPrelude =
-  "data Job (e : Effect) a =\n"
-    ++ "  | Done a\n"
-    ++ "  | Suspend (Unit -> <e> Job e a)\n"
-    ++ "thenJob : Job e a -> (a -> <e> Job e b) -> Job e b\n"
-    ++ "thenJob (Done a) k = Suspend (u => k a)\n"
-    ++ "thenJob (Suspend t) k = Suspend (u => thenJob (t u) k)\n"
-    ++ "data Key (k : Authority Store) = Key (String @k)\n"
-    ++ "step : (p : String) -> Job <Store p | e> Int\n"
-    ++ "step p = Suspend (u => Done (load p))\n"
-    ++ "readKey : Key k -> Job <Store k | e> Int\n"
-    ++ "readKey (Key p) = step p\n"
-    ++ "varStep : (n : String) -> Job <Var n | e> Int\n"
-    ++ "varStep n = Suspend (u => Done (lookup n))\n"
+  """
+    data Job (e : Effect) a =
+      | Done a
+      | Suspend (Unit -> <e> Job e a)
+    thenJob : Job e a -> (a -> <e> Job e b) -> Job e b
+    thenJob (Done a) k = Suspend (u => k a)
+    thenJob (Suspend t) k = Suspend (u => thenJob (t u) k)
+    data Key (k : Authority Store) = Key (String @k)
+    step : (p : String) -> Job <Store p | e> Int
+    step p = Suspend (u => Done (load p))
+    readKey : Key k -> Job <Store k | e> Int
+    readKey (Key p) = step p
+    varStep : (n : String) -> Job <Var n | e> Int
+    varStep n = Suspend (u => Done (lookup n))
+    """
 
 jobCodes : String -> List String
 jobCodes source = codes (jobPrelude ++ source)
@@ -1569,32 +2550,50 @@ test "an index row is a set of atoms: one label at two authorities is two atoms"
     expectEqual
       []
       (jobCodes
-        "pairA : Key k -> Job <Store k, Store \"cfg/*\" | e> Int\npairA key = thenJob (readKey key) (a => step \"cfg/app\")\n"),
+        """
+          pairA : Key k -> Job <Store k, Store "cfg/*" | e> Int
+          pairA key = thenJob (readKey key) (a => step "cfg/app")
+          """),
     -- a set-valued handle index and a step at one member
     expectEqual
       []
       (jobCodes
-        "pairC : Key (\"cfg/*\" | \"data/*\") -> Job <Store \"cfg/*\", Store \"data/*\" | e> Int\npairC key = thenJob (readKey key) (a => step \"cfg/app\")\n"),
+        """
+          pairC : Key ("cfg/*" | "data/*") -> Job <Store "cfg/*", Store "data/*" | e> Int
+          pairC key = thenJob (readKey key) (a => step "cfg/app")
+          """),
     -- the same literal on both steps
     expectEqual
       []
       (jobCodes
-        "pairB : Key \"cfg/*\" -> Job <Store \"cfg/*\" | e> Int\npairB key = thenJob (readKey key) (a => step \"cfg/app\")\n"),
+        """
+          pairB : Key "cfg/*" -> Job <Store "cfg/*" | e> Int
+          pairB key = thenJob (readKey key) (a => step "cfg/app")
+          """),
     -- two subtrees of a Prefix set, one step each
     expectEqual
       []
       (jobCodes
-        "trees : Unit -> Job <Store \"cfg/*\", Store \"data/*\" | e> Int\ntrees _ = thenJob (step \"cfg/app\") (a => step \"data/x\")\n"),
+        """
+          trees : Unit -> Job <Store "cfg/*", Store "data/*" | e> Int
+          trees _ = thenJob (step "cfg/app") (a => step "data/x")
+          """),
   ]
 
 test "a precise step under a bare label is covered by it" = expectAll [
   expectEqual
     []
-    (jobCodes "bare : Key k -> Job <Store | e> Int\nbare key = readKey key\n"),
+    (jobCodes """
+      bare : Key k -> Job <Store | e> Int
+      bare key = readKey key
+      """),
   expectEqual
     []
     (jobCodes
-      "both : Key k -> Job <Store, Store k | e> Int\nboth key = readKey key\n"),
+      """
+        both : Key k -> Job <Store, Store k | e> Int
+        both key = readKey key
+        """),
 ]
 
 test "sequencing does not solve an authority variable to a literal it meets" =
@@ -1611,48 +2610,75 @@ test "an index row still refuses an atom its declaration does not cover" = expec
     expectEqual
       ["T-AUTHORITY-INDEX-MISMATCH"]
       (jobCodes
-        "out : Unit -> Job <Store \"cfg/*\" | e> Int\nout _ = thenJob (step \"cfg/app\") (a => step \"data/x\")\n"),
+        """
+          out : Unit -> Job <Store "cfg/*" | e> Int
+          out _ = thenJob (step "cfg/app") (a => step "data/x")
+          """),
     -- a third subtree beside the two a Prefix set declares
     expectEqual
       ["T-AUTHORITY-INDEX-MISMATCH"]
       (jobCodes
-        "third : Unit -> Job <Store \"cfg/*\", Store \"data/*\" | e> Int\nthird _ = thenJob (step \"cfg/app\") (a => thenJob (step \"data/x\") (b => step \"tmp/x\"))\n"),
+        """
+          third : Unit -> Job <Store "cfg/*", Store "data/*" | e> Int
+          third _ = thenJob (step "cfg/app") (a => thenJob (step "data/x") (b => step "tmp/x"))
+          """),
     -- a handle's authority the row does not declare
     expectEqual
       ["T-AUTHORITY-INDEX-MISMATCH"]
       (jobCodes
-        "hide : Key k -> Job <Store \"cfg/*\" | e> Int\nhide key = thenJob (readKey key) (a => step \"cfg/app\")\n"),
+        """
+          hide : Key k -> Job <Store "cfg/*" | e> Int
+          hide key = thenJob (readKey key) (a => step "cfg/app")
+          """),
     -- a label a closed index does not name
     expectEqual
       ["T-EFFECT-LEAK"]
       (jobCodes
-        "closed : Unit -> Job <Store \"cfg/*\"> Int\nclosed _ = thenJob (step \"cfg/app\") (a => varStep \"x\")\n"),
+        """
+          closed : Unit -> Job <Store "cfg/*"> Int
+          closed _ = thenJob (step "cfg/app") (a => varStep "x")
+          """),
     -- the report is coverage, not equality
     anyMentions
       "is not covered by \"cfg/*\""
       (messagesOf
         (jobPrelude
-          ++ "out : Unit -> Job <Store \"cfg/*\" | e> Int\nout _ = thenJob (step \"cfg/app\") (a => step \"data/x\")\n")),
+          ++ """
+            out : Unit -> Job <Store "cfg/*" | e> Int
+            out _ = thenJob (step "cfg/app") (a => step "data/x")
+            """)),
   ]
 
 test "two written index rows must still be equal" = expectAll [
   expectEqual
     ["T-EFFECT-INDEX-MISMATCH"]
-    (jobCodes "quiet : Job <Stdout> Int -> Job <> Int\nquiet j = j\n"),
+    (jobCodes """
+      quiet : Job <Stdout> Int -> Job <> Int
+      quiet j = j
+      """),
   expectEqual
     ["T-AUTHORITY-INDEX-MISMATCH"]
     (jobCodes
-      "narrow : Job <Store \"cfg/*\"> Int -> Job <Store \"data/*\"> Int\nnarrow j = j\n"),
+      """
+        narrow : Job <Store "cfg/*"> Int -> Job <Store "data/*"> Int
+        narrow j = j
+        """),
   anyMentions
     "is invariant"
     (messagesOf
       (jobPrelude
-        ++ "narrow : Job <Store \"cfg/*\"> Int -> Job <Store \"data/*\"> Int\nnarrow j = j\n")),
+        ++ """
+          narrow : Job <Store "cfg/*"> Int -> Job <Store "data/*"> Int
+          narrow j = j
+          """)),
   expectTrue
     (contains
       "T-EFFECT-INDEX-MISMATCH"
       (jobCodes
-        "launder : Job <Store \"cfg/*\" | e> Int -> Job e Int\nlaunder j = j\n")),
+        """
+          launder : Job <Store "cfg/*" | e> Int -> Job e Int
+          launder j = j
+          """)),
 ]
 
 -- #3620: pattern-ranging authority binders. A binder written `@L*` or a
@@ -1664,17 +2690,28 @@ handleP = "data H (d : Authority Store*) = H (String @d)\n"
 dir : String
 dir =
   handleP
-    ++ "readD : H d -> String -> <Store d> Int\nreadD (H root) x = load (root ++ \"blocks/\" ++ x)\n"
+    ++ """
+      readD : H d -> String -> <Store d> Int
+      readD (H root) x = load (root ++ "blocks/" ++ x)
+      """
 
 test "a pattern-ranging binder admits a right extension" = expectAll
   [
     accepts
       (dir
-        ++ "cfg : H \"cfg/*\"\ncfg = H \"cfg/\"\nuse : String -> <Store \"cfg/*\"> Int\nuse x = readD cfg x\n"),
+        ++ """
+          cfg : H "cfg/*"
+          cfg = H "cfg/"
+          use : String -> <Store "cfg/*"> Int
+          use x = readD cfg x
+          """),
     -- a data index keeps its binder: `sub` returns the directory it was given
     accepts
       (dir
-        ++ "sub : H d -> String -> H d\nsub (H root) n = H (root ++ n ++ \"/\")\n"),
+        ++ """
+          sub : H d -> String -> H d
+          sub (H root) n = H (root ++ n ++ "/")
+          """),
     expectEqual
       "H d -> String -> H d"
       (schemeOf (dir ++ "sub (H root) n = H (root ++ n)\n") "sub"),
@@ -1683,26 +2720,62 @@ test "a pattern-ranging binder admits a right extension" = expectAll
     -- a runtime value is the whole domain, charged as the label bare
     accepts
       (dir
-        ++ "mk : String -> H *\nmk s = H s\nuse : String -> <Store> Int\nuse s = readD (mk s) \"x\"\n"),
+        ++ """
+          mk : String -> H *
+          mk s = H s
+          use : String -> <Store> Int
+          use s = readD (mk s) "x"
+          """),
     -- a join of patterns is a pattern
-    accepts (handleP ++ "j : H (\"a/*\" | \"b/*\")\nj = H \"a/x\"\n"),
+    accepts (handleP ++ """
+      j : H ("a/*" | "b/*")
+      j = H "a/x"
+      """),
     -- an opened pattern existential is charged the label bare
     accepts
       (dir
-        ++ "data AnyH = AnyH (d : Authority Store*) (H d)\nuse : AnyH -> <Store> Int\nuse a = match a\n  AnyH h => readD h \"x\"\n"),
+        ++ """
+          data AnyH = AnyH (d : Authority Store*) (H d)
+          use : AnyH -> <Store> Int
+          use a = match a
+            AnyH h => readD h "x"
+          """),
     -- a pattern forwards into an ordinary binder
     accepts
       (handleP
-        ++ "data O (p : Authority Store) = O (String @p)\ntoO : H d -> O d\ntoO (H r) = O r\n"),
+        ++ """
+          data O (p : Authority Store) = O (String @p)
+          toO : H d -> O d
+          toO (H r) = O r
+          """),
     -- an impl head's bare index inherits the slot's range
     accepts
       (handleP
-        ++ "interface Named a where\n  nameOf : a -> String\nimpl Named (H d) where\n  nameOf (H r) = r\n"),
+        ++ """
+          interface Named a where
+            nameOf : a -> String
+          impl Named (H d) where
+            nameOf (H r) = r
+          """),
     -- the written spellings print back
     expectEqual
-      "effect Store Prefix\n\ndata H (d : Authority Store*) = H (String @d)\n\nsame : (dir : String @Store*) -> String @dir\nsame dir = dir\n"
+      """
+        effect Store Prefix
+
+        data H (d : Authority Store*) = H (String @d)
+
+        same : (dir : String @Store*) -> String @dir
+        same dir = dir
+        """
       (formatSource
-        "effect Store Prefix\n\ndata H (d : Authority Store*) = H (String @d)\n\nsame : (dir : String @Store*) -> String @dir\nsame dir = dir\n"),
+        """
+          effect Store Prefix
+
+          data H (d : Authority Store*) = H (String @d)
+
+          same : (dir : String @Store*) -> String @dir
+          same dir = dir
+          """),
   ]
 
 -- #3629: an interpolated part is read as its operand because it applies the
@@ -1713,12 +2786,15 @@ test "a pattern-ranging binder admits a right extension" = expectAll
 test "an interpolated binder is read through the prelude's display only" =
   let coreDisplay =
     """
-export interface Display a where
-  display : a -> String
-export impl Display String where
-  display s = s
-"""
-  let ownDisplay = "display : String -> String\ndisplay s = \"../\" ++ s\n"
+      export interface Display a where
+        display : a -> String
+      export impl Display String where
+        display s = s
+      """
+  let ownDisplay = """
+    display : String -> String
+    display s = "../" ++ s
+    """
   let under = "under : (d : String @Store*) -> String -> <Store d> Int\n"
   expectAll [
     expectEqual
@@ -1750,35 +2826,58 @@ test "two sites with identical authority-pattern text each report" =
     ["T-AUTHORITY-PATTERN", "T-AUTHORITY-PATTERN"]
     (codes
       (handleP
-        ++ "bad1 : H \"cfg/app\"\nbad1 = H \"cfg/app\"\n"
-        ++ "bad2 : H \"cfg/app\"\nbad2 = H \"cfg/app\"\n"))
+        ++ """
+          bad1 : H "cfg/app"
+          bad1 = H "cfg/app"
+          bad2 : H "cfg/app"
+          bad2 = H "cfg/app"
+          """))
 
 test "a pattern slot refuses what is not a pattern" = expectAll
   [
     -- a written exact element
     expectEqual
       ["T-AUTHORITY-PATTERN"]
-      (codes (handleP ++ "bad : H \"cfg/app\"\nbad = H \"cfg/app\"\n")),
+      (codes (handleP ++ """
+        bad : H "cfg/app"
+        bad = H "cfg/app"
+        """)),
     expectEqual
       ["T-AUTHORITY-PATTERN"]
-      (codes (handleP ++ "bad : H (\"a/*\" | \"b/x\")\nbad = H \"a/x\"\n")),
+      (codes (handleP ++ """
+        bad : H ("a/*" | "b/x")
+        bad = H "a/x"
+        """)),
     expectTrue
       (contains
         "T-AUTHORITY-PATTERN"
         (codes
           (handleP
-            ++ "type Exact = H \"cfg/app\"\nbad : Exact\nbad = H \"cfg/app\"\n"))),
+            ++ """
+              type Exact = H "cfg/app"
+              bad : Exact
+              bad = H "cfg/app"
+              """))),
     -- a written ordinary binder: a named argument, a head parameter, an
     -- existential, whether its domain is written or not
     expectEqual
       ["T-AUTHORITY-PATTERN"]
-      (codes (handleP ++ "mk : (p : String @Store) -> H p\nmk p = H p\n")),
+      (codes (handleP ++ """
+        mk : (p : String @Store) -> H p
+        mk p = H p
+        """)),
     anyMentions
       "`(p : String @Store*)`"
-      (messagesOf (handleP ++ "mk : (p : String @Store) -> H p\nmk p = H p\n")),
+      (messagesOf (handleP ++ """
+        mk : (p : String @Store) -> H p
+        mk p = H p
+        """)),
     expectEqual
       ["T-AUTHORITY-PATTERN"]
-      (codes (handleP ++ "mk : (p : String) -> H p\nmk p = H p\n")),
+      (codes (handleP ++ """
+        mk : (p : String) -> H p
+        mk p = H p
+        """)),
     expectEqual
       ["T-AUTHORITY-PATTERN"]
       (codes (handleP ++ "data W (p : Authority Store) = W (H p)\n")),
@@ -1790,24 +2889,44 @@ test "a pattern slot refuses what is not a pattern" = expectAll
       ["T-AUTHORITY"]
       (codes
         (dir
-          ++ "g : (p : String @Store) -> <Store p> Int\ng p = readD (H p) \"x\"\n")),
+          ++ """
+            g : (p : String @Store) -> <Store p> Int
+            g p = readD (H p) "x"
+            """)),
     -- a left extension is the whole domain
     expectEqual
       ["T-AUTHORITY"]
       (codes
         (handleP
-          ++ "bad : H d -> String -> <Store d> Int\nbad (H root) x = load (x ++ root)\n")),
+          ++ """
+            bad : H d -> String -> <Store d> Int
+            bad (H root) x = load (x ++ root)
+            """)),
     -- a value outside the written pattern, and a runtime value laundered into a bound
     expectEqual
       ["T-AUTHORITY"]
-      (codes (handleP ++ "bad : H \"cfg/*\"\nbad = H \"cfg\"\n")),
+      (codes (handleP ++ """
+        bad : H "cfg/*"
+        bad = H "cfg"
+        """)),
     diagnosed
-      (dir ++ "f : String -> <Store \"cfg/*\"> Int\nf x = readD (H x) \"a\"\n"),
+      (dir ++ """
+        f : String -> <Store "cfg/*"> Int
+        f x = readD (H x) "a"
+        """),
     diagnosed
-      (dir ++ "f : H * -> <Store \"cfg/*\"> Int\nf h = readD h \"a\"\n"),
+      (dir ++ """
+        f : H * -> <Store "cfg/*"> Int
+        f h = readD h "a"
+        """),
     -- a caller's exact element is charged the pattern it begins
     diagnosed
-      "readUnder : (p : String @Store*) -> String -> <Store p> Int\nreadUnder p x = load (p ++ x)\nonlyApp : Unit -> <Store \"cfg/app.toml\"> Int\nonlyApp _ = readUnder \"cfg/app.toml\" \"\"\n",
+      """
+        readUnder : (p : String @Store*) -> String -> <Store p> Int
+        readUnder p x = load (p ++ x)
+        onlyApp : Unit -> <Store "cfg/app.toml"> Int
+        onlyApp _ = readUnder "cfg/app.toml" ""
+        """,
   ]
 
 test "a phantom pattern existential is constructed and matched like an ordinary one" = expectAll
@@ -1815,11 +2934,22 @@ test "a phantom pattern existential is constructed and matched like an ordinary 
     expectEqual
       []
       (codes
-        "data AnyP = AnyP (d : Authority Store*) Int\nanyP : AnyP\nanyP = AnyP 1\nuseP : AnyP -> Int\nuseP a = match a\n  AnyP n => n\n"),
+        """
+          data AnyP = AnyP (d : Authority Store*) Int
+          anyP : AnyP
+          anyP = AnyP 1
+          useP : AnyP -> Int
+          useP a = match a
+            AnyP n => n
+          """),
     expectEqual
       []
       (codes
-        "data AnyI = AnyI (d : Authority Store) Int\nanyI : AnyI\nanyI = AnyI 1\n"),
+        """
+          data AnyI = AnyI (d : Authority Store) Int
+          anyI : AnyI
+          anyI = AnyI 1
+          """),
   ]
 
 test "an alias parameter of a pattern kind fills a pattern slot" = expectAll
@@ -1828,23 +2958,39 @@ test "an alias parameter of a pattern kind fills a pattern slot" = expectAll
       []
       (codes
         (handleP
-          ++ "type D (p : Authority Store*) = H p\ncfgD : D \"cfg/*\"\ncfgD = H \"cfg/\"\n")),
+          ++ """
+            type D (p : Authority Store*) = H p
+            cfgD : D "cfg/*"
+            cfgD = H "cfg/"
+            """)),
     expectEqual
       []
       (codes
         (handleP
-          ++ "type D (p : Authority Store*) = H p\nreadU : D d -> String -> <Store d> Int\nreadU (H root) x = load (root ++ x)\n")),
+          ++ """
+            type D (p : Authority Store*) = H p
+            readU : D d -> String -> <Store d> Int
+            readU (H root) x = load (root ++ x)
+            """)),
     -- the argument is still held to the parameter's range
     expectEqual
       ["T-AUTHORITY-PATTERN"]
       (codes
         (handleP
-          ++ "type D (p : Authority Store*) = H p\nbad : D \"cfg/app\"\nbad = H \"cfg/app\"\n")),
+          ++ """
+            type D (p : Authority Store*) = H p
+            bad : D "cfg/app"
+            bad = H "cfg/app"
+            """)),
     expectEqual
       ["T-AUTHORITY-PATTERN"]
       (codes
         (handleP
-          ++ "type D (p : Authority Store*) = H p\nmk : (q : String @Store) -> D q\nmk q = H q\n")),
+          ++ """
+            type D (p : Authority Store*) = H p
+            mk : (q : String @Store) -> D q
+            mk q = H q
+            """)),
     -- an ordinary-kinded parameter is refused at the declaration
     expectEqual
       ["T-AUTHORITY-PATTERN"]
@@ -1861,13 +3007,19 @@ test "a malformed pattern-slot argument is reported by its most specific rule" =
       ["T-AUTHORITY-PATTERN"]
       (codes
         (handleP
-          ++ "both : (p : String @Store*) -> (q : String) -> Bool -> H (p | q)\nboth p q b = if b then H p else H q\n")),
+          ++ """
+            both : (p : String @Store*) -> (q : String) -> Bool -> H (p | q)
+            both p q b = if b then H p else H q
+            """)),
     -- otherwise the kind error names the slot with its `*`
     anyMentions
       "this slot is `Authority Store*`"
       (messagesOf
         (handleP
-          ++ "both : (p : String @Store*) -> (q : String @Store*) -> Bool -> H (p | q)\nboth p q b = if b then H p else H q\n")),
+          ++ """
+            both : (p : String @Store*) -> (q : String @Store*) -> Bool -> H (p | q)
+            both p q b = if b then H p else H q
+            """)),
   ]
 
 test "the rule-A report offers the `*` only where it would help" = expectAll
@@ -1876,17 +3028,26 @@ test "the rule-A report offers the `*` only where it would help" = expectAll
     noneMention
       "pattern-ranging"
       (messagesOf
-        "sneaky : (dir : String) -> <Store dir> Int\nsneaky dir = load \"secrets/key\"\n"),
+        """
+          sneaky : (dir : String) -> <Store dir> Int
+          sneaky dir = load "secrets/key"
+          """),
     -- an extension in a Set domain, which has no patterns
     noneMention
       "pattern-ranging"
       (messagesOf
-        "signAs : (p : String) -> <Var p> Int\nsignAs p = lookup (p ++ \"-v2\")\n"),
+        """
+          signAs : (p : String) -> <Var p> Int
+          signAs p = lookup (p ++ "-v2")
+          """),
     -- a refused Set-domain `*` leaves an ordinary binder behind
     noneMention
       "append to it on the right"
       (messagesOf
-        "signAs : (p : String @Var*) -> <Var p> Int\nsignAs p = lookup (p ++ \"-v2\")\n"),
+        """
+          signAs : (p : String @Var*) -> <Var p> Int
+          signAs p = lookup (p ++ "-v2")
+          """),
   ]
 
 test "a pattern-ranging binder needs a domain with patterns" = expectAll
@@ -1896,21 +3057,36 @@ test "a pattern-ranging binder needs a domain with patterns" = expectAll
       (codes "data V (d : Authority Var*) = V (String @d)\n"),
     expectEqual
       ["T-AUTHORITY-PATTERN"]
-      (codes "f : (x : String @Var*) -> String @x\nf x = x\n"),
+      (codes """
+        f : (x : String @Var*) -> String @x
+        f x = x
+        """),
     expectEqual
       ["T-AUTHORITY-PATTERN"]
       (codes
-        "effect M Product (Method : Set, Host : Prefix)\ndata V (d : Authority M*) = V (String @d)\n"),
+        """
+          effect M Product (Method : Set, Host : Prefix)
+          data V (d : Authority M*) = V (String @d)
+          """),
     -- a Product whose primary axis is a Prefix has patterns
     accepts
-      "effect W Product (Host : Prefix, Method : Set)\ndata V (d : Authority W*) = V (String @d)\n",
+      """
+        effect W Product (Host : Prefix, Method : Set)
+        data V (d : Authority W*) = V (String @d)
+        """,
   ]
 
 patternProvider : String
 patternProvider =
-  "export data H (d : Authority Store*) = H (String @d)\n"
-    ++ "export\ncfg : H \"cfg/*\"\ncfg = H \"cfg/\"\n"
-    ++ "export\nreadD : H d -> String -> <Store d> Int\nreadD (H root) x = load (root ++ x)\n"
+  """
+    export data H (d : Authority Store*) = H (String @d)
+    export
+    cfg : H "cfg/*"
+    cfg = H "cfg/"
+    export
+    readD : H d -> String -> <Store d> Int
+    readD (H root) x = load (root ++ x)
+    """
 
 patternModuleCodes : String -> List String
 patternModuleCodes body =
@@ -1933,10 +3109,16 @@ test "an abstract pattern-ranging head keeps its range across modules" = expectA
     expectEqual
       []
       (patternModuleCodes
-        "use : String -> <Store \"cfg/*\"> Int\nuse x = readD cfg x\n"),
+        """
+          use : String -> <Store "cfg/*"> Int
+          use x = readD cfg x
+          """),
     expectTrue
       (contains
         "T-AUTHORITY-PATTERN"
         (patternModuleCodes
-          "only : H \"cfg/app\" -> <Store \"cfg/app\"> Int\nonly h = readD h \"\"\n")),
+          """
+            only : H "cfg/app" -> <Store "cfg/app"> Int
+            only h = readD h ""
+            """)),
   ]
