@@ -151,6 +151,16 @@ if [ "${1:-}" = "--write-timing-report" ]; then
   exit 0
 fi
 
+# The multicall oracle is compiler-sized, so an optimised build of it goes through the
+# compiler's own partitioned link (MEDAKA_LINK_ENTRY, test/build_native_medaka.sh)
+# instead of one clang over one module.  An -O0 build has no optimiser time to split,
+# and a caller's own $EMITTER is not the one that script would use.  Eight partitions
+# and not one per module: this link starts with no cache to serve small ones from, and
+# at one per module (~1500) it costs half as much CPU again.
+_partitioned() {
+  [ "$1" = oracle_multicall ] && [ "${ORACLE_OPT:--O0}" != "-O0" ] && [ "$EMITTER" = "$ROOT/medaka_emitter" ]
+}
+
 # ── Parallel worker mode ───────────────────────────────────────────────────────
 # The script re-invokes itself as `sh "$0" --build-one <entry>` under an xargs -P
 # pool (see the main loop). Each build is collision-free: the emitter reads shared
@@ -184,7 +194,12 @@ if [ "${1:-}" = "--build-one" ]; then
     profile_main | profile_modules_main | profile_eval_main) set -- MEDAKA_NO_LTO=1 MEDAKA_RT_OBJ= MEDAKA_PRELUDE_OBJ= ;;
     *) set -- ;;
   esac
-  if ! ( cd "$ROOT" && env "$@" MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER" MEDAKA_CLANG_OPT="${ORACLE_OPT:--O0}" "$MEDAKA" build --allow-internal "$src" -o "$out" ) >"$BINDIR/$e.buildlog" 2>&1; then
+  if _partitioned "$e"; then
+    if ! MEDAKA_LINK_ENTRY="$src" CLI_OPT="$ORACLE_OPT" MEDAKA_CODEGEN_PARTS="${MEDAKA_CODEGEN_PARTS:-8}" sh "$ROOT/test/build_native_medaka.sh" "$out" >"$BINDIR/$e.buildlog" 2>&1; then
+      echo "FAIL: could not native-compile $e:" >&2; tail -8 "$BINDIR/$e.buildlog" >&2; exit 1
+    fi
+    tail -1 "$BINDIR/$e.buildlog"
+  elif ! ( cd "$ROOT" && env "$@" MEDAKA_ROOT="$ROOT" MEDAKA_EMITTER="$EMITTER" MEDAKA_CLANG_OPT="${ORACLE_OPT:--O0}" "$MEDAKA" build --allow-internal "$src" -o "$out" ) >"$BINDIR/$e.buildlog" 2>&1; then
     echo "FAIL: could not native-compile $e:" >&2; tail -8 "$BINDIR/$e.buildlog" >&2; exit 1
   fi
   [ -x "$out" ] || { echo "FAIL: $e build produced no binary" >&2; tail -8 "$BINDIR/$e.buildlog" >&2; exit 1; }
@@ -251,7 +266,7 @@ fi
 #   vm_autoprint_main     — VM arm of the engines parts: checked preparation,
 #                           explicit phase reports, initialization and execution.
 #   ── Phase 2 §2b front-end gates, goldens captured from dev probes ──
-#   lex_main              — diff_compiler_fmt (the lex_files row of test/diff_compiler_fmt_test.mdk) / bootstrap_lex.sh / selfcompile_lex.sh
+#   lex_main              — diff_compiler_fmt (the lex_files row of test/diff_compiler_fmt_test.mdk) / bootstrap_lex.sh
 #                           (diff_compiler_lexer.sh MIGRATED to the # TOKENS section of
 #                           test/diff_compiler_snapshot_frontend_test.mdk, #81 R4; lex_main
 #                           survives because those three still drive it)
@@ -771,7 +786,9 @@ fi
 # MEDAKA_CLANG_OPT for both, so a mismatch cannot arise as long as both are built
 # with the same value here). Two link paths, identically-behaving programs — proven
 # by test/diff_compiler_prelude_obj.sh. Best-effort, exactly as above.
-if [ -n "$worklist" ]; then
+_plain_work=0
+for e in $worklist; do _partitioned "$e" || _plain_work=1; done
+if [ "$_plain_work" = 1 ]; then
   _rtobjdir="$(mktemp -d)"
   trap 'rm -rf "$_rtobjdir"' EXIT
   _rtobj="$_rtobjdir/medaka_rt.o"

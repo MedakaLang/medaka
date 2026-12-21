@@ -1,5 +1,5 @@
 # META
-source_lines=3899
+source_lines=3887
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -88,7 +88,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last, zipWith}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
-import driver.source_stamp.{sourceFingerprint}
+import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -344,14 +344,8 @@ liveSourceFingerprint root =
       if h == "" then None else Some h
     _ => None
 
--- An absent stamp or source tree leaves the identity unknown. Only a positive
--- match lets the VM reuse the source check made at startup.
-data BuildSources =
-  | UnknownSources
-  | MatchingSources
-  | StaleSources String
-  deriving (Eq)
-
+-- Only a positive match lets the VM reuse the source check made at startup. The
+-- MCP server repeats the check per request.
 buildSources : Unit -> <IO> BuildSources
 buildSources _ =
   let baked = buildFingerprint ()
@@ -364,12 +358,6 @@ buildSources _ =
     Some live =>
       if live == baked then MatchingSources else StaleSources compilerDir
 
--- The MCP repeats the source check per request.
-sourceStalenessVerdict : Unit -> <IO> Option String
-sourceStalenessVerdict _ = match buildSources ()
-  StaleSources dir => Some dir
-  _ => None
-
 -- C4 (docs/ops/CLI-CONFORMANCE.md §4): `run --json` and `test --json` are the
 -- invocations whose aborted run writes its envelope to stderr — `run`'s stdout
 -- belongs to the user program, `test --json`'s to its report — and this warning
@@ -377,7 +365,7 @@ sourceStalenessVerdict _ = match buildSources ()
 -- envelope; SILENCING it would hide a stale binary from every MCP/LSP consumer,
 -- a severity INCREASE dressed as a fix ([W-QUIETER]).  So on those paths the
 -- verdict is DEFERRED into `pendingStaleNotice` and rides INSIDE the envelope
--- as a "staleBinary" field — the same shape `attachStaleness` already uses for
+-- as a "staleBinary" field — the same shape `noticedResult` already uses for
 -- MCP results.  Every such arm that leaves WITHOUT an envelope flushes it back
 -- out as prose (`runAbort`, `testDie`, `testExit`), so it is relocated on every
 -- path, dropped on none.
@@ -3896,7 +3884,7 @@ runMcpServerFromEnv _ =
         prelude.pnRuntimeSrc
         prelude.pnCoreSrc
         stdlibDir
-        sourceStalenessVerdict
+        buildSources
         medakaVersion)
   match r
     Err msg => dieMsg msg
@@ -3929,7 +3917,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
-(DUse false (UseGroup ("driver" "source_stamp") ((mem "sourceFingerprint" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
@@ -3977,12 +3965,8 @@ runMcpServerFromEnv _ =
 (DFunDef false "printVersion" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "medakaVersionString") (ELit LUnit))))
 (DTypeSig false "liveSourceFingerprint" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "liveSourceFingerprint" ((PVar "root")) (EBlock (DoLet false false (PVar "script") (EApp (EVar "stringConcat") (EListLit (ELit (LString "command -v perl >/dev/null 2>&1 || exit 7; cd \"")) (EVar "root") (ELit (LString "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;")) (ELit (LString " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort")) (ELit (LString " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null")) (ELit (LString " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }")) (ELit (LString " | cut -d' ' -f1"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "h") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "h") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "h")))))) (arm PWild () (EVar "None"))))))
-(DData Private "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "buildSources" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))))
 (DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EApp (EVar "sourceFingerprint") (EVar "root")) (EVar "liveSourceFingerprint")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
-(DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -4405,7 +4389,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "sourceStalenessVerdict")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
@@ -4434,7 +4418,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
-(DUse false (UseGroup ("driver" "source_stamp") ((mem "sourceFingerprint" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
@@ -4482,12 +4466,8 @@ runMcpServerFromEnv _ =
 (DFunDef false "printVersion" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "medakaVersionString") (ELit LUnit))))
 (DTypeSig false "liveSourceFingerprint" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "liveSourceFingerprint" ((PVar "root")) (EBlock (DoLet false false (PVar "script") (EApp (EVar "stringConcat") (EListLit (ELit (LString "command -v perl >/dev/null 2>&1 || exit 7; cd \"")) (EVar "root") (ELit (LString "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;")) (ELit (LString " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort")) (ELit (LString " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null")) (ELit (LString " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }")) (ELit (LString " | cut -d' ' -f1"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "h") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "h") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "h")))))) (arm PWild () (EVar "None"))))))
-(DData Private "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "buildSources" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))))
 (DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EApp (EVar "sourceFingerprint") (EVar "root")) (EVar "liveSourceFingerprint")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
-(DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -4910,4 +4890,4 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "sourceStalenessVerdict")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))

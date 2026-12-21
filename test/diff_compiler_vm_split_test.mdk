@@ -20,6 +20,10 @@
 -- (class `rejected-by-build`), each with the one diagnostic. Its `run` arms run
 -- `medaka run --engine vm` under `MEDAKA_VM_LINK=require` on the same programs
 -- and compare with the same references.
+--
+-- The program corpora run under `VM_SPLIT_DEEP=1` (the nightly
+-- `compiler-breadth` job). Without it the linkage, record, trap, refusal and
+-- tail-callback checks run, over one package.
 import compiler_cli_test_support.{
   LinkReport(..), countField, isLedgerRow, parseLinkReport, readReport
 }
@@ -47,11 +51,15 @@ import string.{
   toLowerAscii,
   toChars,
 }
+import env as Env
 import int
 import list.{sort, lookup, last, unsnoc}
 import crypto.sha256_fast
 import bytes.{encodeUtf8}
 import hex as Hex
+
+deep : Unit -> <IO> Bool
+deep () = Env.getOr "VM_SPLIT_DEEP" "0" == "1"
 
 fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
 fixtureRoot () = underRoot "test/llvm_fixtures_modules"
@@ -292,19 +300,25 @@ corpusVerdict corpus root outcomeOf report = match (
     report outcomes
     verdictOf summary (corpusProblems linkProblem fixtures ledger outcomes)
 
-test "every llvm_fixtures_modules program splits or is ledgered" =
-  corpusVerdict LlvmModules (fixtureRoot ()) splitOutcome (_ => ())
+test "every llvm_fixtures_modules program splits or is ledgered (under VM_SPLIT_DEEP=1)" =
+  if deep () then
+    corpusVerdict LlvmModules (fixtureRoot ()) splitOutcome (_ => ())
+  else
+    pass
 
-test "every vm_split_fixtures program equals the whole-native build or is ledgered" =
-  corpusVerdict
-    SplitFixtures
-    (splitFixtureRoot ())
-    splitFixtureOutcome
-    (each ((name, outcome) => match outcome
-      Ok run =>
-        println
-          "\{name}: pass linked=\{run.linked} crossable=\{run.crossable} libframes=\{run.libraryFrames} exit=\{run.exitCode}"
-      Err reason => println "\{name}: \{reason}"))
+test "every vm_split_fixtures program equals the whole-native build or is ledgered (under VM_SPLIT_DEEP=1)" =
+  if deep () then
+    corpusVerdict
+      SplitFixtures
+      (splitFixtureRoot ())
+      splitFixtureOutcome
+      (each ((name, outcome) => match outcome
+        Ok run =>
+          println
+            "\{name}: pass linked=\{run.linked} crossable=\{run.crossable} libframes=\{run.libraryFrames} exit=\{run.exitCode}"
+        Err reason => println "\{name}: \{reason}"))
+  else
+    pass
 
 -- # The package arm
 
@@ -1010,7 +1024,8 @@ linkageArm dir built = expectEach [
 
 -- The record `mdk_pkg` of [built]'s package, read by its host
 -- (`test/vm/package_run.c --record`): its interface is byte for byte the
--- `.mdkp` file. The host is the one the corpus run built beside the package.
+-- `.mdkp` file. The host is the one `packageOutput` leaves beside the package, so
+-- one program runs first.
 recordArm : String ->
   BuiltPackage ->
   <Exec, IO, FileRead, FileWrite> Expectation
@@ -1020,6 +1035,11 @@ recordArm dir built =
   expectOkThen
     (_ => pass)
     (do
+      _ <- packageOutput
+        built.interfacePath
+        built.nativePath
+        "\{splitFixtureRoot ()}/split_exit_code/entry.mdk"
+        []
       _ <- if fileExists host then
         Ok ()
       else
@@ -1376,9 +1396,7 @@ shuffledRoot dir name = do
   root <- copiedRoot dir name
   args <- readFile "\{root}/stdlib/args.mdk"
   array <- readFile "\{root}/stdlib/array.mdk"
-  kept <- okOr
-    "args.mdk has no final newline to move"
-    (stripSuffix "\n" args)
+  kept <- okOr "args.mdk has no final newline to move" (stripSuffix "\n" args)
   _ <- writeFile "\{root}/stdlib/args.mdk" kept
   _ <- writeFile "\{root}/stdlib/array.mdk" ("\n" ++ array)
   Ok root
@@ -1457,50 +1475,67 @@ packageArmVerdict dir = match (
   (_, Err reason, _, _) => fail reason
   (_, _, Err reason, _) => fail reason
   (_, _, _, Err reason) => fail reason
-  (Ok ledgerText, Ok splitNames, Ok typedNames, Ok built) => expectEach [
-    (
-      "corpus",
-      packageCorpusVerdict dir built ledgerText (sort splitNames) typedNames,
-    ),
-    ("linkage", linkageArm dir built),
-    ("record", recordArm dir built),
-    ("run traps", runTrapArm dir),
-    ("run corpus", runCorpusArm dir ledgerText (sort splitNames) typedNames),
-    (
-      "run: another stdlib source",
-      runOtherSources changedRoot "other-sources" dir,
-    ),
-    (
-      "run: a byte moved across a stdlib module boundary",
-      runOtherSources shuffledRoot "shuffled-sources" dir,
-    ),
-    (
-      "run: an entry named like a stdlib file",
-      runEntryNamedLikeStdlib dir,
-    ),
-    ("another digest", digestMismatch dir built),
-    ("other stdlib sources", otherSources dir built),
-    (
-      "row of another arity",
-      rowMutation
-        dir
-        built
-        (stringLinesRow 1)
-        (stringLinesRow 5)
-        "string.lines: exported as a function of arity 5, wanted a function of arity 1, referenced by main",
-    ),
-    (
-      "row removed",
-      rowMutation
-        dir
-        built
-        " \{stringLinesRow 1}"
-        ""
-        "string.lines: not exported, referenced by main",
-    ),
+  (Ok ledgerText, Ok splitNames, Ok typedNames, Ok built) => expectAll [
+    if deep () then
+      packageCorpora dir built ledgerText (sort splitNames) typedNames
+    else
+      pass,
+    packageChecks dir built,
   ]
 
-test "every program runs against one package, is ledgered, or is refused as pinned" =
+packageCorpora : String ->
+  BuiltPackage ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+packageCorpora dir built ledgerText splitNames typedNames = expectEach [
+  ("corpus", packageCorpusVerdict dir built ledgerText splitNames typedNames),
+  ("run corpus", runCorpusArm dir ledgerText splitNames typedNames),
+]
+
+packageChecks : String ->
+  BuiltPackage ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+packageChecks dir built = expectEach [
+  ("linkage", linkageArm dir built),
+  ("record", recordArm dir built),
+  ("run traps", runTrapArm dir),
+  (
+    "run: another stdlib source",
+    runOtherSources changedRoot "other-sources" dir,
+  ),
+  (
+    "run: a byte moved across a stdlib module boundary",
+    runOtherSources shuffledRoot "shuffled-sources" dir,
+  ),
+  (
+    "run: an entry named like a stdlib file",
+    runEntryNamedLikeStdlib dir,
+  ),
+  ("another digest", digestMismatch dir built),
+  ("other stdlib sources", otherSources dir built),
+  (
+    "row of another arity",
+    rowMutation
+      dir
+      built
+      (stringLinesRow 1)
+      (stringLinesRow 5)
+      "string.lines: exported as a function of arity 5, wanted a function of arity 1, referenced by main",
+  ),
+  (
+    "row removed",
+    rowMutation
+      dir
+      built
+      " \{stringLinesRow 1}"
+      ""
+      "string.lines: not exported, referenced by main",
+  ),
+]
+
+test "one package links, records and refuses as pinned (and runs every program, under VM_SPLIT_DEEP=1)" =
   withScratchDir packageArmVerdict
 
 test "linked package tail callbacks preserve constant stack and partial applications" = withScratchDir

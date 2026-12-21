@@ -1,0 +1,122 @@
+-- compiler/tools/mcp_reply.mdk — a tool's answer, and the result it becomes.
+--
+-- `structuredContent` entered MCP in revision 2025-06-18. A session that named
+-- that revision or a later one gets the JSON document there, with a summary of
+-- it as the text block. Any other session gets the document rendered into the
+-- text block. A client may show its model only one of the two parts, so each has
+-- to stand on its own.
+import json.{Json(..), asObject, asString, jArray, jObject, parse, render}
+import tools.mcp_summary.{
+  definitionSummary, diagnosticsSummary, outlineSummary, referencesSummary,
+  testSummary
+}
+
+-- What a tool found, before the session decides how it is sent.
+public export data ReplyBody =
+  | PlainText String
+  -- A rendered `{"files": [...]}` diagnostics document.
+  | DiagnosticFiles String
+  | TestReport Json
+  -- The outline's symbols, and what is known of the parse they came from.
+  | Outline (List Json) (List (String, Json))
+  -- An array of locations, or an object saying why there is not one answer.
+  | DefinitionAnswer Json
+  | ReferenceLocations Json
+  | FormatVerdict Bool
+
+-- [notices] are extra members of the result itself, beside `content`. A client
+-- may show its model none of those, so the structured form says them twice more:
+-- as text blocks of their own and as `remarks` in `structuredContent`.
+public export data ToolReply = ToolReply {
+  body : ReplyBody,
+  isError : Bool,
+  notices : List (String, Json),
+}
+
+public export data ReplyStyle = JsonText | Structured
+
+firstStructuredRevision : String
+firstStructuredRevision = "2025-06-18"
+
+{- | How to answer a session whose handshake asked for revision [asked].
+
+   Revisions are ISO dates, so they compare as text. A client that named none
+   has not said it knows `structuredContent`. -}
+export
+replyStyle : Option String -> ReplyStyle
+replyStyle (Some revision)
+  | revision >= firstStructuredRevision = Structured
+replyStyle _ = JsonText
+
+export
+toolResult : ReplyStyle -> ToolReply -> Json
+toolResult style reply =
+  let (text, structured) = match style
+    JsonText => jsonTextParts reply.body
+    Structured => structuredParts reply.body
+  let remarks = match style
+    JsonText => []
+    Structured => filterMap (snd >> asString) reply.notices
+  jObject
+    ([
+        ("content", jArray (map textBlock (text :: remarks))),
+        ("isError", JBool reply.isError),
+      ]
+      ++ option
+        []
+        (doc => [("structuredContent", withRemarks remarks doc)])
+        structured
+      ++ reply.notices)
+
+textBlock : String -> Json
+textBlock text = jObject [("type", JString "text"), ("text", JString text)]
+
+withRemarks : List String -> Json -> Json
+withRemarks (remarks@(_ :: _)) (JObject members) =
+  jObject (toList members ++ [("remarks", jArray (map JString remarks))])
+withRemarks _ doc = doc
+
+-- The text block and `structuredContent` of a session without the latter in its
+-- revision. An outline's parse metadata is the one document it is sent there.
+jsonTextParts : ReplyBody -> (String, Option Json)
+jsonTextParts (PlainText text) = (text, None)
+jsonTextParts (DiagnosticFiles text) = (text, None)
+jsonTextParts (TestReport report) = (render report, None)
+jsonTextParts (Outline symbols parse) =
+  (render (jArray symbols), Some (jObject parse))
+jsonTextParts (DefinitionAnswer answer) = (render answer, None)
+jsonTextParts (ReferenceLocations locations) = (render locations, None)
+jsonTextParts (FormatVerdict clean) = (render (verdictDocument clean), None)
+
+structuredParts : ReplyBody -> (String, Option Json)
+structuredParts (PlainText text) = (text, None)
+structuredParts (DiagnosticFiles text) = match parse text
+  Ok doc => summarized diagnosticsSummary doc
+  Err _ => (text, None)
+structuredParts (TestReport report) =
+  summarized testSummary (withoutMember "note" report)
+structuredParts (Outline symbols parse) =
+  summarized outlineSummary (jObject (("symbols", jArray symbols) :: parse))
+structuredParts (DefinitionAnswer (locations@(JArray _))) =
+  summarized definitionSummary (jObject [("locations", locations)])
+structuredParts (DefinitionAnswer answer) = summarized definitionSummary answer
+structuredParts (ReferenceLocations locations) =
+  summarized referencesSummary (jObject [("locations", locations)])
+structuredParts (FormatVerdict clean) =
+  summarized (_ => verdictSummary clean) (verdictDocument clean)
+
+summarized : (Json -> String) -> Json -> (String, Option Json)
+summarized summary doc = (summary doc, Some doc)
+
+withoutMember : String -> Json -> Json
+withoutMember key j = match asObject j
+  None => j
+  Some members => jObject (filter ((name, _) => name /= key) (toList members))
+
+verdictDocument : Bool -> Json
+verdictDocument clean = jObject [("clean", JBool clean)]
+
+verdictSummary : Bool -> String
+verdictSummary True = "Already formatted."
+verdictSummary False =
+  "Not formatted. Call again without `check` for the formatted text."

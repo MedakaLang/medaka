@@ -1,5 +1,5 @@
 # META
-source_lines=2360
+source_lines=2370
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -1122,6 +1122,16 @@ monoHasArrowInSlot : Mono -> Bool
 monoHasArrowInSlot t = match normalize t
   TApp a b => monoHasArrow b || monoHasArrowInSlot a
   TFun a _ b => monoHasArrowInSlot a || monoHasArrowInSlot b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
+
+-- Does [t] have an arrow where no wrapper reaches a function: inside a
+-- type-constructor argument, or in a function's parameter?  The filter for the
+-- flows the file-bound check keeps (`recordFileValueFlow`).
+export
+monoHasPackedArrow : Mono -> Bool
+monoHasPackedArrow t = match normalize t
+  TApp a b => monoHasArrow b || monoHasPackedArrow a
+  TFun a _ b => monoHasArrow a || monoHasPackedArrow b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
 
 monoHasArrow : Mono -> Bool
@@ -2662,6 +2672,8 @@ implDeclWithReqs _ = []
 (DFunDef false "resultAfterArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "t")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild (PVar "b")) () (EApp (EApp (EVar "resultAfterArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b"))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "monoHasArrowInSlot" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrowInSlot" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasArrowInSlot") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrowInSlot") (EVar "a")) (EApp (EVar "monoHasArrowInSlot") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig true "monoHasPackedArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "monoHasPackedArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasPackedArrow") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasPackedArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig false "monoHasArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig true "monoIsTyvarId" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyCon "Bool"))))
@@ -3282,6 +3294,8 @@ implDeclWithReqs _ = []
 (DFunDef false "resultAfterArrows" ((PVar "n") (PVar "t")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "t")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild (PVar "b")) () (EApp (EApp (EVar "resultAfterArrows") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "b"))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "monoHasArrowInSlot" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrowInSlot" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasArrowInSlot") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrowInSlot") (EVar "a")) (EApp (EVar "monoHasArrowInSlot") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig true "monoHasPackedArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "monoHasPackedArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "b")) (EApp (EVar "monoHasPackedArrow") (EVar "a")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasPackedArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig false "monoHasArrow" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasArrow" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TFun" PWild PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasArrow") (EVar "a")) (EApp (EVar "monoHasArrow") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig true "monoIsTyvarId" (TyFun (TyCon "Mono") (TyFun (TyCon "Int") (TyCon "Bool"))))

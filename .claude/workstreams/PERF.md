@@ -12,7 +12,8 @@ gh issue list --label "ws:perf" --state open
 **The gate:** `test/diff_compiler_perf_scaling.sh` — it grades **ALLOCATION** *and* (since #110) **TIME,
 per stage**. GC bytes are deterministic, so allocation is machine-independent and noise-free, which no
 timing gate can be on a shared runner; it stays the **primary** verdict. Ratio per input doubling: linear
-≈2.0×, n·log n ≈2.1×, **quadratic ≈4.0×**.
+≈2.0×, n·log n ≈2.1×, **quadratic ≈4.0×**. CI runs it, and `stage_ir_scaling`, **nightly only**; on a PR
+`diff_compiler_ir_scaling` grades whole-`check` instruction growth.
 
 ---
 

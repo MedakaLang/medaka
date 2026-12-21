@@ -1,7 +1,8 @@
 # MCP agent service: architecture and execution plan
 
-**Status:** PLANNED — 2026-11-02. Implementation has not started. GitHub is the
-backlog of record; issue and milestone links below are the execution map.
+**Status:** PARTIAL — 2026-12-21. The supervisor and its installer are in
+`agent-service/` and run on Linux ([MCP.md](../ops/MCP.md)); M2 to M4 have not
+started. GitHub is the backlog of record; issue and milestone links below are the execution map.
 
 ## 1. Outcome and evidence
 
@@ -11,8 +12,8 @@ The service must make language work more accurate and cheaper to complete.
 Increasing tool-call counts alone is not success.
 
 Inspected base: `053ea4f71a1db44b19f1dfd2f2f52dc088924713`.
-The current [wrapper](../../scripts/medaka-mcp-wrapper.sh) exits when the local
-binary is absent. The [server](../../compiler/tools/mcp.mdk) retains its compiler
+At that base the [wrapper](../../scripts/medaka-mcp-wrapper.sh) exited when the local
+binary was absent. The [server](../../compiler/tools/mcp.mdk) retains its compiler
 and prelude for the session, processes requests serially, exposes eight tools,
 and limits definition lookup to one file. It already has syntax caching and
 recoverable symbol outlines: these are retained, not reimplemented.
@@ -66,8 +67,10 @@ against itself. Proposed `process_scope.mdk` awaits its own authority proof and
 has no implemented APIs. Its sketches and import limits are specified there; no
 shell supervisor or second event loop is part of this direction.
 
-Broker launch and wait ownership, protected broker deployment and worker-origin
-identity remain SPIKE-FIRST. Indexed
+Worker-origin identity is settled and an installed Medaka supervisor runs on Linux:
+see the [worker boundary](MCP-WORKER-PROTOCOL.md) and the
+[2026-12-21 report](../findings/mcp-m0-packaging/MEDAKA-2026-12-21.md). Broker launch and
+wait ownership and protected broker deployment remain SPIKE-FIRST. Indexed
 Exec grants invocation authority, not containment. A Linux protected cgroup broker
 is a candidate without a positive deployment proof; unsupported authority must
 refuse before target spawn. #4811 owns shared VM/ABI coordination, while #4413 and

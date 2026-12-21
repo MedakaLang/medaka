@@ -394,18 +394,28 @@ against the directory that holds it, so renaming that directory changes what a
 host-made relative link names. A path through such a link is still checked
 against every bound as it was entered.
 
-The arrow a function is checked against is the arrow its slot ends with, not
-the one it has when the function is first met. A constructor field typed
-`Unit -> <e> a` takes its row from the `Effect` index the value is declared at,
-so a function stored in `Box <FileRead "cfg/*">`, or lifted into
-`Async <FileRead "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run,
-whoever runs it. A row still open when its scope closes is one a declaration
-quantifies, and the bound belongs to whoever instantiates it. The slot's shape
-is read as late as its row: a slot that is a type variable when the function
-is met, as the first parameter of `push : a -> List a -> List a` is in
+The arrow a function is checked against is the arrow its slot ends with, not the
+one it has when the function is first met. A constructor field typed `Unit ->
+<e> a` takes its row from the `Effect` index the value is declared at, so a
+function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead
+"cfg/*"> a`, is bounded by `"cfg/*"` when it is later run, whoever runs it. A
+row still open when its scope closes is one a declaration quantifies, and the
+bound belongs to whoever instantiates it. That leaves one function unbound by
+its slot: one the declaration itself stores at the open row. In `half () = Pair
+reader`, with `reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is
+`<FileRead "cfg/link/*" | e>`, and `reader` is stored before any caller chooses
+`e`. A caller that instantiates the row to `<FileRead "cfg/*">` writes
+`"cfg/link/*"` inside the wider element, and has no expression at which to bind
+what `half` already stored. `reader` then runs under its own row and the bounds
+around its run, so it reaches where `cfg/link` leads when those bounds admit it,
+although the index says `"cfg/*"`. It never reaches past `main`'s manifest. The
+slot's shape is read as late as its row: a slot that is a type variable when the
+function is met, as the first parameter of `push : a -> List a -> List a` is in
 `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
 bound by that arrow. The members of a list or array literal, and the head of a
-cons, flow into the element type they are joined at.
+cons, flow into the element type they are joined at. In a composition `g >> h`
+(and `h << g`) the result of `g` flows into the parameter of `h` as an argument
+does, so a function that `g` returns is bound by that parameter's arrow.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -429,6 +439,17 @@ file bound through covariance. For example, changing
 changing its container's type. Annotate the function with the required bound
 before packing it. Equal file authorities, pure functions, and widening an
 already bounded function to a whole-domain row remain allowed.
+
+A function's parameter is such a position too. `apply`, declared
+`(Unit -> <FileRead "cfg/*"> a) -> …`, is rejected with `T-FILE-BOUND-VALUE`
+where it is passed at `(Unit -> <FileRead "cfg/link/*"> a) -> …`, as it is in
+`compose through apply` for `compose : (a -> b) -> (b -> c) -> a -> c`: the
+callback would meet `apply`'s parameter inside `compose`, where no expression of
+the program is there to wrap. Give the callback the bound it is used at where it
+is written: annotate what `through` returns
+(`leaf => (through leaf : Unit -> <FileRead "cfg/*"> a)`), or pass a lambda whose
+parameter is annotated with the type it receives. Either is an expression that
+is bound where it stands.
 
 **Patterns.** Extending a value by an unknown suffix is the closure
 `π = extend` on the domain: `π(⊤) = ⊤`, `π(s*) = s*`, and `π(e) = e*` for an
@@ -1569,6 +1590,16 @@ its invocation summary joined with the summary of that wrapper applied to it:
 `main = 6 * 7` has the manifest `Stdout`. `manifest`, `check-policy --fn main`,
 `run --policy` and a target profile's check all read this one manifest, so what
 a host is told about a program is what running it performs.
+
+**A run held to a policy.** The comparison of a manifest with a policy is one of
+text: the row `<FileRead "cfg/link/*">` lies within the grant `"cfg/*"` whatever
+`cfg/link` is on disk. A bound is a set of real paths (§2.3), and a link the
+host made at `cfg/link` gives the row's bound real paths outside `cfg/`. So
+`run --policy` also places the policy's `FileRead` and `FileWrite` elements
+around the run as bounds, outside every bound the program declares: each file
+the run reaches lies within the real paths the policy's elements name. A label
+the policy grants whole has no such bound. `check-policy` has no run to bound,
+and a binary built after it is held by its own rows alone.
 
 Unresolved symbolic authority at a host boundary is conservatively top in its
 domain, or an explicit unresolved-manifest error. It must never be omitted or

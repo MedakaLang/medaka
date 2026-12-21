@@ -3,10 +3,8 @@
 # SELF-COMPILE C3 — TRUE SELF-HOSTING FIXPOINT.  The native emitter compiles the
 # EMITTER ITSELF and reproduces its own output byte-for-byte.
 #
-# C1 (test/selfcompile_emit.sh) proved a NATIVE-compiled emitter reproduces the
-# INTERPRETED emitter's IR on small fixtures.  C2 (test/selfcompile_lex.sh) had the
-# native emitter compile the REAL self-hosted lexer driver, native-emitted IR
-# byte-identical to the interpreter's.  C3 closes the loop: use the gap-tolerant
+# This contains the two smaller self-compile checks, C1 (the native emitter on small
+# fixtures) and C2 (the native emitter on the lexer driver): use the gap-tolerant
 # emitter driver (compiler/entries/llvm_bootstrap_lex_main.mdk) — whose module graph IS the
 # whole emitter + front-end + prelude, the LARGEST program in the tree — as BOTH the
 # compiler AND the program being compiled.  "The compiler compiles itself and

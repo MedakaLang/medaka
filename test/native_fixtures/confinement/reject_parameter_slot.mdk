@@ -1,0 +1,14 @@
+-- `apply` is passed where its hook parameter would take a different file
+-- bound.  The hook would meet its slot inside `compose`, where no expression
+-- of this program can bind it.
+apply : (Unit -> <FileWrite "cfg/*"> Result String Unit) ->
+  <FileWrite "cfg/*", FileWrite "outdir/*"> Result String Unit
+apply hook = hook ()
+
+through : String -> Unit -> <FileWrite "cfg/link/*"> Result String Unit
+through leaf () = writeFile ("cfg/link/" ++ leaf) "x"
+
+compose : (a -> b) -> (b -> <e> c) -> a -> <e> c
+compose g h x = h (g x)
+
+main = println (compose through apply "parameter-slot.txt")

@@ -36,7 +36,7 @@ to it, in gate-verified steps (DAG in #362).
 | Float-ness reads ×3 | binder and return stamps · `closureRetTy` (an indirect call's Float result, recorded by `recordClosureResult`) · the `RScalar` stamp · `eoMainIsFloat` auto-print hint (#353) |
 | Cell allocators ×6 | `emitCtorAlloc` ∥ `emitClosureAlloc` ∥ `emitClosureAllocPatch` ∥ dict cell ∥ atomic Float box ∥ TRMC cons cell (#356 — `$tuple`/`$ref` were already unified; the rest were not) |
 | Call emission ×16 | `emitApp`/`emitExternApplied`/`emitIndirect`/`emitImplCall*`/`emitOverApp`/`emitApplyAny`/`emitApplyRuntime`/`emitPap*`/`emitDictApp*`/`emitCtorApp`/`emitMethodDispatch*`/`emitTrmcTailCall` |
-| Extern dispatch ladders ×5 | `emitFileExtern`/`emitNumExtern`/`emitNetExtern`/`emitUnicodeExtern`/io+str siblings — the five biggest fns in the file (#358) |
+| Extern lowering | A plain C call is a row in `compiler/backend/native_call_plan.mdk`, lowered by `emitPlannedNative`; only inline lowerings have clauses (`emitStrExtern`, `emitNumExtern`, …) |
 | CExpr walkers ×2 | `freeVars` (trmc_analysis) ∥ `eagerVars` (emit_support) — deliberate siblings, one arm apart |
 
 ## ⚠️ THE TRAPS — read before your first PR here

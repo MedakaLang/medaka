@@ -1152,7 +1152,7 @@ effect boundary (a decided non-goal, 2026-07-01).
 String -> <FileRead "_"> Result String (Int, Bool, Bool, Float)` (size, isDir,
 isFile, mtime — a tuple like `runCommand`). Threaded through `eval.mdk`? No —
 file externs are emitter-only; `medaka_rt.c` C shims + `llvm_preamble.mdk`
-declares + the `LlvmFile` family's `emitFileExtern` arms in `llvm_emit.mdk`.
+declares + rows in `compiler/backend/native_call_plan.mdk`.
 
 **Module API:** `FileStat { size, isDir, isFile, mtime }` record + `stat`;
 `copyFile` (read+write bytes), `makeDirAll` (`mkdir -p` via `path.dirname`
@@ -1186,7 +1186,7 @@ these run on BOTH `medaka run` and `build` (`<Clock>` externs are interpreted).
 **New externs (in `runtime.mdk`):** `monotonicSec : Unit -> <Clock> Float`
 (`clock_gettime(CLOCK_MONOTONIC)`, interval timing) + `sleepMs : Int -> <Clock>
 Unit` (`nanosleep`). Mirror `wallTimeSec`'s `<Clock>` wiring (eval `prim1M` →
-`medaka_rt.c` → `emitPerfExtern`). `<Clock>` is atomic (no capability hole).
+`medaka_rt.c` → `native_call_plan.mdk`). `<Clock>` is atomic (no capability hole).
 
 **Module API:** in `time.duration`, `Duration` (whole seconds and nanoseconds) with
 `nanos`/`micros`/`millis`/`seconds`/`minutes`/`hours`/`days`, `toNanos` to `toDays`,
@@ -1216,7 +1216,7 @@ refusal from the extern catalog's wasm column, not a miscompile).
 fds):** `netResolve` (getaddrinfo), `netTcpConnect`, `netTcpListen`,
 `netListenPort`, `netTcpAccept`, `netSend` (may write < len), `netRecv` (empty =
 EOF), `netShutdown`, `netClose`, `netSetTimeout`. `mdk_net_*` BSD-socket C shims
-(SIGPIPE-guarded); the `LlvmNet` family's `emitNetExtern` in `llvm_emit.mdk`.
+(SIGPIPE-guarded); the emitter-only rows of `compiler/backend/native_call_plan.mdk`.
 `Net` is host-refining (`("Net", PPrefix None)` already seeded → `connect "h" p`
 α-recovers `<Net "h">` for `manifest`/`check-policy`, zero compiler change).
 

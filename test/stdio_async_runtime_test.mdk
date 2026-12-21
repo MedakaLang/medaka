@@ -11,7 +11,7 @@ import list.{reverse}
 import bytes as B
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
-  ExitStatus(..), closeStdin, dispose
+  ExitStatus(..), ProcessSignal(..), closeStdin, dispose, signal
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -312,6 +312,31 @@ test "a write that commits chunk after chunk gives other tasks more turns" = wit
           expectEqual 0 (exitCode status),
           expectDone err,
         ],
+  ])
+
+-- The child is parked in a read, with its input still open, when the signal
+-- arrives.
+terminated : Process p -> <Exec p, Clock> (Bytes, String)
+terminated p =
+  let greeted = run (send p (encodeUtf8 "hello"))
+  let (first, _) = run (collect p ChildStdout 500)
+  if not greeted || signal p Terminate /= Ok () then
+    (first, "SIGNAL-FAILED")
+  else
+    let (rest, _) = run (collect p ChildStdout drainIdleMs)
+    (concat [first, rest], stderrText p)
+
+test "a termination signal ends a parked read, and the program still finishes" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["echo"] terminated
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual "hello" (decodeUtf8Lossy out),
+        expectEqual 1 (countLines "echo-eof" err),
+        expectEqual (Signalled 15 False) status,
+        expectDone err,
+      ],
   ])
 
 edgeNames : List String

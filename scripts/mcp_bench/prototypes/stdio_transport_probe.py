@@ -144,7 +144,7 @@ def main():
                   '    (r, LTCon)\n'
                   '  _ => panic "scratch transport arity"\n')
     original = (root / name).read_text()
-    anchor = 'emitNetExtern e _ name _ = gapE e ("unsupported net extern " ++ name)'
+    anchor = 'emitNetExtern e env name args = emitPlannedNative e env name args'
     patch(name, replace_once(original, anchor, added + anchor))
     name = 'runtime/medaka_rt.c'
     original = (root / name).read_text()

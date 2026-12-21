@@ -44,6 +44,11 @@ name: Nightly
 #                              parity check, not a fuzzer, so red here is a real
 #                              regression.
 #
+#   compiler_breadth           the compiler gates whose merge-tier neighbours already
+#                              check the same path more narrowly: the edge corpus, the
+#                              VM split, the object fast paths and the whole interface
+#                              on/off sweep. PLAIN pass/fail.
+#
 #   macos_smoke                the one job here NOT on ubuntu-latest (#2533): a cold
 #                              bootstrap plus a check/run/build and dist smoke on
 #                              macos-latest, via .github/actions/macos-smoke (shared
@@ -61,6 +66,8 @@ on:
     # 07:17 UTC daily — an arbitrary off-the-hour time, not midnight/top-of-hour,
     # to avoid GitHub Actions' scheduling congestion at round times.
     - cron: '17 7 * * *'
+  # A run dispatched from a branch tests that branch's jobs: nothing that writes to
+  # the issue tracker or pushes a branch runs there, since those describe `main`.
   workflow_dispatch:
 
 concurrency:
@@ -122,14 +129,10 @@ jobs:
       - name: Build the oracles perf_scaling needs
         run: FORCE=1 sh test/build_oracles.sh --for 'diff_compiler_perf_scaling'
 
-      # ⚠️ THIS JOB IS THE OTHER HALF OF A REQUIRED GATE, NOT AN EXTRA.
-      #
-      # ci.yml's `gates` matrix runs this gate in QUICK mode (PERF_DEEP unset), which
-      # keeps every backend row but drops the two bands sized for a single slow-to-clear
-      # stage: xref @ 16000 (`resolve`, the #78 detector) and manydefs @ 16000 (`lint`).
-      # Those bands cost ~476 s at K=5 and made the shard holding them the critical path at
-      # 12 min. They are irreducible — you cannot hold N=16000 at K=5 and be fast — so
-      # they run here instead of not at all.
+      # The only scheduled run of this gate. No pull request or merge-queue run grades
+      # it: what grades superlinearity there is diff_compiler_ir_scaling, which counts
+      # the instructions of a whole `medaka check`. DEEP grades every shape QUICK does,
+      # at QUICK's band or a larger one, plus manydefs, nestedparens and matchlits.
       #
       # UNLIKE fuzz-diff below, this job FAILS the nightly rather than filing: it is a
       # ratchet with a calibrated ledger, and its PROMOTE arm fires when a bug is fixed.
@@ -188,10 +191,7 @@ jobs:
 
   # Charter clause: N1 (docs/ops/CI-ARCHITECTURE.md §3.6 — cost above threshold — irreducible wall-clock cost would pole a merge-tier shard).
   stage-ir-scaling-full:
-    name: "stage_ir_scaling FULL (all eight shapes; the merge tier affords two)"
-    # Known red, tracked in #2794: non-fatal so the run's conclusion reflects new breakage;
-    # the failure is still filed as a known-red issue by the step below.
-    continue-on-error: true
+    name: "stage_ir_scaling FULL (all eight shapes)"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -210,20 +210,10 @@ jobs:
       - name: Build the oracles stage_ir_scaling needs
         run: FORCE=1 sh test/build_oracles.sh --for 'diff_compiler_stage_ir_scaling'
 
-      # ⚠️ THIS JOB IS THE OTHER HALF OF A REQUIRED GATE, NOT AN EXTRA.
+      # The only scheduled run of this gate: it grades all eight shapes, and no pull
+      # request or merge-queue run grades any. Callgrind makes it ~11 min.
       #
-      # ci.yml's `gates` matrix runs this gate at its DEFAULT tier (`merge`), which
-      # grades `match` + `modules` — one shape per profiler, both grading paths. This
-      # job runs STAGE_IR_TIER=full, which grades ALL EIGHT shapes, the merge tier's
-      # two included: a grading configuration asserts its own scope rather than
-      # narrowing to the delta, so the nightly verdict stands alone and does not have
-      # to be read alongside whichever merge run happened to precede it. The six the
-      # merge tier never sees are xref vchain constrained wideiface guardwild
-      # scoperefs. Grading all eight costs ~11 min of
-      # Callgrind and made this gate the indivisible floor of the `gates` matrix
-      # (`medaka gate balance --check` named it as such at pole/floor 1.000).
-      #
-      # Two ledgered ceilings live ONLY in this job's half: #2125's guardwild ceiling
+      # It holds two ledgered ceilings: #2125's guardwild ceiling
       # and #2172's scoperefs attribution. A red here is a real quadratic (or a
       # PROMOTE — a fixed one that needs its KNOWN_SLOW row removed), so like
       # perf-scaling-deep this job FAILS the nightly rather than filing quietly.
@@ -237,7 +227,7 @@ jobs:
         if: failure() || cancelled()
         uses: ./.github/actions/file-nightly-red
         with:
-          job-name: "stage_ir_scaling FULL (all eight shapes; the merge tier affords two)"
+          job-name: "stage_ir_scaling FULL (all eight shapes)"
           gate-label: "stage_ir_scaling FULL"
 
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
@@ -339,7 +329,7 @@ jobs:
       # N), and with a self-contained reproducer (the seed + reproduce command,
       # already written into test/fuzz_failures/*.mdk by fuzz_diff.sh itself).
       - name: File or update the fuzz-failure tracking issue
-        if: steps.fuzz.outputs.findings != '0'
+        if: steps.fuzz.outputs.findings != '0' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -829,8 +819,84 @@ jobs:
           job-name: "process_authority + diff_compiler_mcp_prototypes (MCP prototype replays)"
           gate-label: "MCP prototype replays"
 
+  # Charter clause: N2 (docs/ops/CI-ARCHITECTURE.md §3.6 — breadth beyond queue needs) + N1 (cost above threshold). What still gates a merge for each:
+  #   wasm_edge_corpus (nightly only)  the engines parts hold wasm == native over the same corpus on
+  #       the node profile; target_fixtures, wasm_host_probes and wasm_edge_loader hold
+  #       the edge profile's admission, host table and loader.
+  #   The other four also run at merge, without the variable their step sets here:
+  #   diff_compiler_vm_split  linkage, trap, refusal and tail-callback checks at merge,
+  #       the program corpora here; the engines parts' vmlink arm also runs
+  #       `medaka run --engine vm` over the typed and module corpora.
+  #   diff_compiler_prelude_obj  the value pins and ABI checks of plain builds at
+  #       merge, the inline-against-prebuilt sweep here.
+  #   diff_compiler_rt_obj  the object cache's key and repair at merge, the full
+  #       byte comparison here.
+  #   diff_interface_onoff  every control and fallback row and a sample at merge, the
+  #       whole sweep here.
+  # Every step runs even when an earlier one failed. PLAIN pass/fail.
+  compiler-breadth:
+    name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      MEDAKA_ROOT: ${{ github.workspace }}
+      JOBS: "4"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup medaka (toolchain + wasm arm + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+          wasm: 'true'
+
+      - name: Build the oracles these gates read
+        run: |
+          export MEDAKA_EMITTER="$PWD/medaka_emitter"
+          sh test/wasm/build_wasm_oracle.sh --modules-only
+          FORCE=1 sh test/build_oracles.sh --for 'diff_compiler_vm_split'
+
+      - name: Edge profile over the engines corpus
+        run: ./medaka test --native test/wasm_edge_corpus_test.mdk
+
+      - name: Split and packaged VM programs
+        if: success() || failure()
+        env:
+          VM_SPLIT_DEEP: "1"
+        run: ./medaka test --native test/diff_compiler_vm_split_test.mdk
+
+      - name: Prelude object fast path
+        if: success() || failure()
+        env:
+          PRELUDE_OBJ_DEEP: "1"
+        run: ./medaka test --native test/diff_compiler_prelude_obj_test.mdk
+
+      - name: Runtime object fast path
+        if: success() || failure()
+        env:
+          RT_OBJ_DEEP: "1"
+        run: ./medaka test --native test/diff_compiler_rt_obj_test.mdk
+
+      - name: Interface on/off, the whole sweep
+        if: success() || failure()
+        env:
+          ONOFF_TIER: "full"
+        run: sh test/diff_interface_onoff.sh
+
+      - name: File or update the known-red issue on failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
+          gate-label: "compiler breadth gates"
+
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   must-fail-census:
+    if: github.ref == 'refs/heads/main'
     name: "must_fail_census (tracker vs corpus; findings are FILED, not failed — #569)"
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -949,6 +1015,7 @@ jobs:
   # must_fail_census.sh above.
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   ci-shard-cost-drift:
+    if: github.ref == 'refs/heads/main'
     name: "ci_shard_cost drift (pole shard / 1.5x median; findings are FILED, not failed — #1935)"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1091,6 +1158,7 @@ jobs:
 
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   gate-cost-autoadvance:
+    if: github.ref == 'refs/heads/main'
     name: "gate cost baseline auto-advance (#2180 baseline leg, S-1-baseline-autoadvance)"
     # Known red, tracked in #2439: non-fatal so the run's conclusion reflects new breakage;
     # the failure is still filed as a known-red issue by the step below.

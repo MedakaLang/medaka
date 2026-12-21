@@ -64,10 +64,12 @@ When you write **Medaka** code (e.g. wrappers in `core.mdk`/`list.mdk`), use
    primitive only needs to work under `medaka run`, file `NotProvided` for
    `llvm`/`wasm` with an honest reason instead of implementing it there. If it
    must also work under `medaka build` or the wasm playground, add dispatch
-   for it: for llvm, give the row an `LlvmFamily` in its llvm column and add the
-   clause to that family's emitter in `compiler/backend/llvm_emit.mdk`
-   (`externEmitter` maps families to emitters, so `isAnyExtern` and
-   `emitExternApplied` follow the row); for wasm, give the row a `WasmFamily`
+   for it: for llvm, give the row an `LlvmFamily` in its llvm column. An extern
+   that is one C call then needs a row in `compiler/backend/native_call_plan.mdk`
+   and no emitter code: `nativeCallSpecs` when the VM binds it too,
+   `emitterCallSpecs` when it does not. Only an inline lowering adds a clause to
+   its family's emitter in `compiler/backend/llvm_emit.mdk` (`externEmitter` maps
+   families to emitters). For wasm, give the row a `WasmFamily`
    in its wasm column and add the clause to that family's emitter in
    `compiler/backend/wasm_emit.mdk` (`emitAppRef` selects it by `wasmFamily`),
    and list every runtime group the lowering needs in `wasmUseRows` (a `WasmUse`

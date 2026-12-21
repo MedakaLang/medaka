@@ -4,15 +4,10 @@
 # `medaka check`, measured in Cachegrind INSTRUCTION COUNTS (`Ir`).
 #
 # This gate is the PRIMARY superlinearity signal for the `check` pipeline.
-# ⚠️ It ADDS a deterministic signal; it does NOT demote anything.
-# test/diff_compiler_perf_scaling.sh is untouched by this gate's introduction:
-# its allocation and op-count arms stay, and its WALL-CLOCK arm remains a HARD
-# GATE there — `time_bad=1` still increments `fail` (grep `time_bad`). Ir does
-# cover wall-clock's distinguishing class (a pure O(n^2) scan that allocates
-# nothing) WITHOUT wall-clock's machinery — no min-of-K, no heap pinning, no
-# 200 ms floor, and no box-vs-CI disagreement (#1879 / G10) — so demoting that
-# arm is a plausible FUTURE change, but it is a separate, riskier one and has
-# not been made. Do not read this header as having made it.
+# It is the only one that runs on a pull request: test/diff_compiler_perf_scaling.sh
+# (allocation, op counts, wall clock) and test/diff_compiler_stage_ir_scaling.sh
+# (per-stage Ir, multi-module) run nightly. Growth in the build stages (lower, emit,
+# wasm-emit) and in multi-module compilation is graded only there.
 #
 # ── WHY Ir (issue #2045) ──────────────────────────────────────────────────────
 #

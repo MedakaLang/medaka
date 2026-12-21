@@ -1,0 +1,133 @@
+{- | Which checkout a call is about, and which compiler may answer for it.
+
+   A workspace is the checkout a path belongs to: the nearest directory at or
+   above it that is a git repository or worktree, or failing that the nearest
+   holding `medaka.toml`.
+   Roots are canonical, so a symlink to a checkout is the same workspace.
+
+   A checkout of the Medaka compiler is answered for by the compiler built in
+   it. Any other workspace is answered for by the installed release. -}
+
+import fs.{canonicalizePath, isDir, isFile, stat}
+import json.{Json(..), get, asString}
+import path.{dirname, isAbsolute, join}
+
+{- | What kind of checkout a workspace is. -}
+public export data Kind = CompilerCheckout | Application deriving (Eq, Debug)
+
+{- | Which compiler answers a call. `Own` is the one built in the checkout, and
+   `Installed` the release that came with the supervisor. -}
+public export data Toolchain = Own | Installed deriving (Eq, Debug)
+
+{- | The workspace holding `path`, which must be absolute, and its canonical
+   root. A path that does not exist yet belongs where its nearest existing
+   parent does. -}
+export
+rootOf : String -> <FileRead> Result String String
+rootOf path =
+  if not (isAbsolute path) then
+    Err "`\{path}` is not an absolute path"
+  else match canonicalizePath (nearestDir path)
+    Err _ => Err "`\{path}` cannot be resolved"
+    Ok dir => match ancestorWhere isRepository dir
+      Some root => Ok root
+      None => Ok (optionOr dir (ancestorWhere (hasFile "medaka.toml") dir))
+
+-- The nearest directory at or above [path] that exists.
+nearestDir : String -> <FileRead> String
+nearestDir path =
+  if isDir path == Ok True || dirname path == path then
+    path
+  else
+    nearestDir (dirname path)
+
+-- The nearest directory at or above [dir] that [found] accepts.
+ancestorWhere : (String -> <FileRead> Bool) ->
+  String ->
+  <FileRead> Option String
+ancestorWhere found dir =
+  if found dir then
+    Some dir
+  else if dirname dir == dir then
+    None
+  else
+    ancestorWhere found (dirname dir)
+
+-- A repository's `.git` is a directory with a `HEAD`, and a worktree's is a
+-- file. An empty `.git` directory is neither.
+isRepository : String -> <FileRead> Bool
+isRepository dir = hasFile ".git" dir || hasFile ".git/HEAD" dir
+
+hasFile : String -> String -> <FileRead> Bool
+hasFile name dir = isFile (join dir name) == Ok True
+
+{- | The kind of the checkout at `root`. -}
+export
+kindOf : String -> <FileRead> Kind
+kindOf root =
+  if hasFile "compiler/medaka.toml" root && hasFile "stdlib/core.mdk" root then
+    CompilerCheckout
+  else
+    Application
+
+{- | The compiler that answers for a kind of checkout when the caller names
+   none. -}
+export
+defaultToolchain : Kind -> Toolchain
+defaultToolchain CompilerCheckout = Own
+defaultToolchain Application = Installed
+
+{- | An executable as it was found on disk: its size and modification time.
+   `make medaka` moves a new file into place, so a rebuild changes it. -}
+export
+fileStamp : String -> <FileRead> Option (Int, Float)
+fileStamp path = match stat path
+  Ok s if s.isFile => Some (s.size, s.mtime)
+  _ => None
+
+{- | How far an answer can be trusted to be the workspace's own compiler. -}
+public export data Match =
+  -- | The compiler built from exactly the sources now in the checkout.
+  | Matching
+  -- | The checkout's compiler, from sources that have changed since.
+  | Stale
+  -- | The installed release.
+  | Baseline
+  -- | The worker did not say, so nothing is claimed.
+  | Unproven
+  deriving (Eq, Debug)
+
+{- | Judges an answer from what the worker said of itself (`identity`, taken
+   after it did the work), what it said when it started (`first`), and whether
+   the executable it was launched from is still the one on disk.
+
+   Only the worker's own positive answer, both times, gives `Matching`. A
+   worker reads the prelude once: one that started on edited sources still
+   holds them after they are changed back, whatever it says then. -}
+export
+judge : Toolchain -> Option Json -> Option Json -> Bool -> Match
+judge Installed _ _ _ = Baseline
+judge Own first identity unchanged = match andThen identity sourcesState
+  Some "matching" =>
+    if unchanged && andThen first sourcesState == Some "matching" then
+      Matching
+    else
+      Stale
+  Some "stale" => Stale
+  _ => Unproven
+
+{- | How a worker's identity says its build compares with the sources. -}
+export
+sourcesState : Json -> Option String
+sourcesState identity = do
+  sources <- get "sources" identity
+  state <- get "state" sources
+  asString state
+
+{- | The word a client reads for a verdict. -}
+export
+matchName : Match -> String
+matchName Matching = "matching"
+matchName Stale = "stale"
+matchName Baseline = "installed"
+matchName Unproven = "unproven"

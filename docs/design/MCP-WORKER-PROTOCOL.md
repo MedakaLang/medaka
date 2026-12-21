@@ -1,4 +1,38 @@
-# Private worker boundary, version 1
+# Supervisor and worker boundary
+
+## What the Medaka supervisor speaks
+
+A worker is an ordinary `medaka mcp` process, and the supervisor is its MCP
+client. There is no second protocol: MCP already has requests, errors, version
+negotiation and cancellation, and a worker can be tried by hand. The supervisor
+asks for the revision its own client asked for, because that decides the form of a
+result, and refuses a worker that answers with another.
+
+One extension is needed, because MCP has no way for a server to say which build
+it is. A request whose `params._meta` has `"medaka-lang.dev/identity": true` gets
+a result whose `_meta` has the same key, holding:
+
+| Field | Meaning |
+| --- | --- |
+| `identityVersion` | 1 |
+| `version`, `build`, `commit` | the release, and the stamp and commit linked into the running image; null when not baked in |
+| `stdlib` | the library directory in use |
+| `sources.state` | `matching`, `stale`, or `unknown` when there is nothing to compare |
+| `sources.covers` | the files that state is about |
+| `profile` | the selected target profile, or null |
+
+A client that does not ask sees no difference. `compiler/tools/mcp_identity.mdk`
+owns the answer and `agent-service/workspace.mdk` decides what may
+be concluded from it. The supervisor tells its own client who answered under
+`_meta["medaka-lang.dev/provenance"]`.
+
+The [2026-12-21 report](../findings/mcp-m0-packaging/MEDAKA-2026-12-21.md) has the
+evidence and its limits.
+
+## The Python experiment's protocol, version 1
+
+The rest of this document describes the private protocol of the Python
+experiment. The Medaka supervisor does not use it.
 
 This is a prototype contract, not a production service or an implementation of
 MCP. `scripts/mcp_bench/prototypes/protocol.json` is its vocabulary and
@@ -23,7 +57,7 @@ The supervisor exports these conceptual operations:
   requests use the new worker; the old worker is closed and reaped. If the old
   worker itself has failed, report unavailable rather than claim it is usable.
 
-## Messages and identities
+### Messages and identities
 
 The supervisor starts with `{"type":"initialize","versions":[1]}`. The
 worker replies `initialized` with `version`, a list of capability names,
@@ -66,7 +100,7 @@ be labeled as such; it does not validate edits against a matching compiler.
 Snapshot and profile identity must change when their relevant inputs change;
 the prototype must define and test the concrete representation before caching.
 
-## Initial Linux feasibility spike
+### Initial Linux feasibility spike
 
 The 2026-11-03 spike at base `3887869bb140c000ed184beb7af2f000af4bbd86`
 used `python3 /var/tmp/medaka-scratch/sprints/mcp-m0-20261102/03-packaging/evidence/boundary/probe.py`.
@@ -105,7 +139,7 @@ remaining checks are in the decision report. The earlier baseline budgets and pr
 they are not installed-candidate results. macOS is deferred to #4820 and has
 not passed this experiment.
 
-## Decision status
+### Decision status at the time
 
 The [Linux decision report](../findings/mcp-m0-packaging/REPORT.md) disqualifies
 both measured prototypes under the mandatory lifecycle and correctness criteria.

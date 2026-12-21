@@ -461,7 +461,7 @@ emit plan's host keys, `EmitPlan.hostKeys`, as every other import group's do,
 Lowering (`compiler/backend/wasm_emit.mdk`, the leaf-extern ladder): the two
 reads box the `f64` the way `mdk_float_fmt`'s operand is unboxed today;
 `sleepMs` unboxes its `Int` to `i64` and returns Unit. The LLVM peer is
-`emitPerfExtern` (**read**, `compiler/backend/llvm_emit.mdk`), whose C
+`emitPlannedNative` (`compiler/backend/llvm_emit.mdk`), whose C
 bindings are `mdk_wall_time_sec` (`gettimeofday`), `mdk_monotonic_sec`
 (`clock_gettime(CLOCK_MONOTONIC)`), `mdk_sleep_ms` (`nanosleep`; a
 non-positive count returns at once) in `runtime/medaka_rt.c` (**read**). The

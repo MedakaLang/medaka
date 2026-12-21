@@ -9,7 +9,7 @@
 # WHY THE GATE ENUMERATES EVERYTHING NOW. It used to enumerate only the globs it already
 # knew about (`test/diff_compiler_*.sh`, later plus wasm/bootstrap). So it certified
 # coverage while a dozen REAL GATES — cross_project_*, diff_native_cli, the effect_*_domain
-# family, selfcompile_emit, manifest_emit — had never run in CI at all. A completeness check
+# family, manifest_emit — had never run in CI at all. A completeness check
 # that picks its own scope will always certify itself complete. The only way out is to make
 # the scope EVERYTHING and force every script to be classified exactly once.
 #
@@ -360,7 +360,9 @@ scripts/make_dist              packages a relocatable install tree into a dist t
                                a gate — the assertion that the tarball it produces actually
                                works stands alone as test/dist_install_smoke_test.mdk, which IS a
                                gate (enrolled in test/gates.toml).
-scripts/medaka-mcp-wrapper     stdio launch shim that .mcp.json execs into `medaka mcp` — not a gate.
+scripts/medaka-mcp-wrapper     stdio launch shim .mcp.json runs: execs the installed supervisor, else `medaka mcp` — not a gate.
+agent-service/install          installs the MCP supervisor for one user. A setup action; its checks are
+                               agent-service/test/installation.py, run by agent-service/test/check_test.mdk.
 scripts/pr                     the verified PR-lifecycle helper (#1414): `body`/`watch`/`enqueue`/
                                `complete` over gh — a dev tool, not a gate. Its test
                                (test/pr_helper_test.sh) is in the `tools` shard and exercises it.

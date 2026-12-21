@@ -703,7 +703,8 @@ in-group descendant survives. No group kill happens on supervisor death. The
 subreaper are not used: PDEATHSIG kills the leader only and binds to the creating
 thread (the persistent submission worker), and a subreaper without `waitpid(-1)`
 accumulates zombies. Supervisors must handle their own death; this is documented,
-not engineered.
+not engineered. One that holds the stdio channel is told of a termination signal
+as end of input (see Stdio and backpressure below). Nothing covers SIGKILL.
 
 #### Stdio and backpressure (#4854)
 
@@ -744,6 +745,33 @@ restore when `main` returns or `exit()` runs with the channel still open; abort,
 with fd 0 or fd 1, so the flag restore returns the borrowed descriptors to their
 original state.
 
+Termination: a client may stop its server by signal, and a supervisor that dies at
+once leaves its workers running. While the channel is open, the first SIGHUP,
+SIGINT or SIGTERM is held back and every later read reports end of input, even with
+bytes waiting, so the program ends the way it does when its client hangs up.
+
+- The handler keeps the first signal and its time in one lock-free atomic word. `readUntil` parks for
+  at most 10 ms at a time, so it finds the flag on its next attempt. A self-pipe
+  would save less than that and cost two descriptors and a third readiness source.
+  The kernel may run the handler on any thread, so an interrupted `poll` is not
+  relied on. If the 10 ms tick is ever removed, a wake descriptor is needed.
+- When the program exits, the `atexit` handler raises the held signal under its
+  default disposition. A caller sees a process terminated by that signal, whatever
+  status the program exited with, an error status included.
+- Any further one is ignored for three seconds and has its default effect after that.
+  Claude Code sends SIGINT, then SIGTERM, then SIGKILL, and a wrapper may forward a
+  signal its process group already received. Three seconds is more than the agent
+  service needs to stop its workers, and short enough for a user at a keyboard.
+- Only default dispositions are taken over. An ignored signal stays ignored, and a
+  handler the program installed stays in charge. `release` restores the default.
+- The request belongs to the process: a channel opened later reads end of input
+  too, and takes nothing over.
+- A child launched through `process` starts with default dispositions and the mask
+  its parent had; launch blocks every signal until the child has reset them.
+- Not covered: SIGKILL; and a program that does not read its channel, one that waits in
+  `writeUntil` included, which notices nothing until a signal comes after the three
+  seconds.
+
 Measured with `scripts/mcp_bench/prototypes/stdio_endpoint_launcher.py`:
 
 - Real clients hand blocking sockets (Claude Code, Node) or blocking pipes
@@ -765,8 +793,9 @@ compiled children through real pipes) and by the C-level controls in
 `test/process_runtime_test.mdk` runs.
 
 Not delivered: descendant containment and `process_scope` (#4855); the
-supervisor, JSON framing, worker identity and migrating `compiler/tools/mcp.mdk`
-off its `readLineOpt` loop (#4856); macOS qualification of the unit, which uses
+production supervisor (M1; the prototype is #4856); migrating
+`compiler/tools/mcp.mdk` off its `readLineOpt` loop, which the prototype did not
+need, because a worker answers one call at a time; macOS qualification of the unit, which uses
 only POSIX calls and builds there but is not qualified (#4820); and a child that
 inherits stdout, since `SpawnOptions` offers only Piped or Null.
 

@@ -1,0 +1,57 @@
+{- | Newline-delimited messages out of a byte stream that arrives in chunks.
+
+   Feed each chunk as it is read. Complete lines come out, and the rest is
+   held for the next chunk, up to a limit the caller sets. -}
+
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import u8 as U8
+
+{- | The bytes of a line whose newline has not arrived, newest chunk first,
+   and how many there are. -}
+export data Partial = Partial (List Bytes) Int
+
+{- | No bytes held. -}
+export
+empty : Partial
+empty = Partial [] 0
+
+{- | How many bytes are held.
+
+   > held empty
+   0 -}
+export
+held : Partial -> Int
+held (Partial _ size) = size
+
+{- | The lines `chunk` completes, oldest first and without their newlines,
+   and what is left over. `Err` with the size reached when a line is longer
+   than `limit` bytes. -}
+export
+feed : Int -> Bytes -> Partial -> Result Int (List Bytes, Partial)
+feed limit chunk partial = go 0 partial []
+  where
+    end = B.length chunk
+    go from (Partial chunks size) lines =
+      match B.elemIndexWithin from end newline chunk
+        None =>
+          let rest = B.sliceClamped from end chunk
+          let size2 = size + B.length rest
+          if size2 > limit then
+            Err size2
+          else if B.isEmpty rest then
+            Ok (reverse lines, Partial chunks size)
+          else
+            Ok (reverse lines, Partial (rest :: chunks) size2)
+        Some at =>
+          let size2 = size + at - from
+          if size2 > limit then
+            Err size2
+          else
+            let line =
+              B.concat (reverse (B.sliceClamped from at chunk :: chunks))
+            go (at + 1) empty (line :: lines)
+
+newline : U8
+newline = U8.truncate 10

@@ -122,8 +122,8 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`INTERPRETER-DESIGN.md`](design/INTERPRETER-DESIGN.md) | The interpreter: a bytecode VM over the native runtime | PROPOSED 2026-11-02; direction chosen by Val the same day |
 | [`ITERATION-PROTOCOL-DESIGN.md`](design/ITERATION-PROTOCOL-DESIGN.md) | Iteration: one fold interface and one lazy sequence | — |
 | [`LANGUAGE-SURFACE-AUDIT.md`](design/LANGUAGE-SURFACE-AUDIT.md) | LANGUAGE-SURFACE-AUDIT.md | OPEN |
-| [`MCP-AGENT-SERVICE.md`](design/MCP-AGENT-SERVICE.md) | MCP agent service: architecture and execution plan | PLANNED |
-| [`MCP-WORKER-PROTOCOL.md`](design/MCP-WORKER-PROTOCOL.md) | Private worker boundary, version 1 | — |
+| [`MCP-AGENT-SERVICE.md`](design/MCP-AGENT-SERVICE.md) | MCP agent service: architecture and execution plan | PARTIAL |
+| [`MCP-WORKER-PROTOCOL.md`](design/MCP-WORKER-PROTOCOL.md) | Supervisor and worker boundary | — |
 | [`MESSAGE-AUDIT.md`](design/MESSAGE-AUDIT.md) | MESSAGE-AUDIT.md | PARTIAL |
 | [`MUT-SCOPING-DESIGN.md`](design/MUT-SCOPING-DESIGN.md) | `<Mut>` scoping — effect masking for allocate→fill→freeze | CLOSED |
 | [`NAME-IDENTITY-DESIGN.md`](design/NAME-IDENTITY-DESIGN.md) | Name identity: a name is resolved once | PROPOSED 2026-11-12; steps a and b of §5.2 landed through names-nm15 |
