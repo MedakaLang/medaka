@@ -1,0 +1,41 @@
+-- Partial applications and externs as values, each reached through data or recursion so
+-- that the call through the value is made at run time.  Expected values, read from the
+-- source:
+--   a nested partial application between other fields of a record literal keeps every
+--   field: (a, Some [1, 2], c); three levels deep in a tuple, [[[2], [3, 4]]];
+--   `apply 2 intToString 5` is 5, and so is the extern taken out of a tuple;
+--   `stringSlice 0 2` of hello is he; `stringReverse` twice gives back ab;
+--   `arrayLength` and `charCode` out of a list are 3 and 97.
+data V = V { a : String, b : Option (List String), c : String }
+
+fields : V -> (String, Option (List String), String)
+fields v = (v.a, v.b, v.c)
+
+render : Option (List Int) -> V
+render xs = V { a = "a", b = map (map intToString) xs, c = "c" }
+
+deep : List (List (List Int)) -> (String, List (List (List Int)), String)
+deep xs = ("l", map (map (map (+ 1))) xs, "r")
+
+apply : Int -> (a -> b) -> a -> b
+apply 0 f x = f x
+apply n f x = apply (n - 1) f x
+
+pick : Int -> (a -> b, Int) -> a -> b
+pick 0 (f, _) x = f x
+pick n p x = pick (n - 1) p x
+
+slice : Int -> (Int -> Int -> String -> String) -> String
+slice 0 f = f 0 2 "hello"
+slice n f = slice (n - 1) f
+
+iter : Int -> (a -> a) -> a -> a
+iter 0 _ x = x
+iter n f x = iter (n - 1) f (f x)
+
+main =
+  println (fields (render (Some [1, 2])))
+  println (deep [[[1], [2, 3]]])
+  println (apply 2 intToString 5, pick 2 (intToString, 1) 5)
+  println (slice 1 stringSlice, iter 2 stringReverse "ab")
+  println (map (f => f [|1, 2, 3|]) [arrayLength], map (f => f 'a') [charCode])

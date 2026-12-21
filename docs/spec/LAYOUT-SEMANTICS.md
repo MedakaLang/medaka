@@ -358,7 +358,9 @@ bracket pair.
 (`HoleFrame` brace depth): a `{` inside an interpolation increments the
 interpolation depth, **not** the bracket depth, so the layout-disabling counter
 is never confused by interpolation braces. Layout is likewise disabled inside an
-interpolated expression.
+interpolated expression: a hole is a bracket pair for layout, with the same
+free-form default and the same herald exception (§6.1), and its `}` closes the
+blocks opened inside it.
 
 **Brace-in-comment safety.** Because comments are recognized in Stage A *before*
 any character reaches the bracket-depth counter, a `{` (or `(`/`[`) appearing
@@ -405,7 +407,9 @@ A line-final `=>` — a lambda head — arms the lambda's block body
 (`map (x =>⏎  let y = x * 2⏎  y) xs`), in any argument position; this is the
 one keyword-less way the bare-INDENT block is reachable inside brackets. A `,`
 at the bracket's own level closes such a block exactly as the closer does
-(`(x =>⏎  …,` — the comma belongs to the enclosing bracket, not the block).
+(`(x =>⏎  …,` — the comma belongs to the enclosing bracket, not the block). A `,`
+inside a guard, between the arm's `if` (or a clause's `|`) and its `=>` (or `=`),
+separates two guard qualifiers and closes nothing.
 
 (`let … in` multi-binding groups and bracketed `if/then/else` are **DEFERRED** —
 they stay rejected inside brackets, owing to the own-line-`in` and dangling-else

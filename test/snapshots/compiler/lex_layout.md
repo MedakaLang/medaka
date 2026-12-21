@@ -1,5 +1,5 @@
 # META
-source_lines=517
+source_lines=568
 stages=DESUGAR,MARK
 # SOURCE
 -- Indentation-sensitive layout over raw tokens.
@@ -9,9 +9,11 @@ import frontend.lex_token.{
 }
 
 frameHasLive : List BracketFrame -> Bool
-frameHasLive ((BracketFrame f _) :: _) = f > 0
+frameHasLive ((BracketFrame f _ _) :: _) = f > 0
 frameHasLive [] = False
 
+-- An interpolation hole is a bracket pair for layout: `TInterpOpen` opens it,
+-- `TInterpEnd` closes it, and a `TInterpMid` ends one hole and starts the next.
 bracketOpener : Token -> Bool
 bracketOpener TLParen = True
 bracketOpener TLBracket = True
@@ -19,6 +21,7 @@ bracketOpener TLBracketTight = True
 bracketOpener TLArray = True
 bracketOpener TLBrace = True
 bracketOpener TDotLBrace = True
+bracketOpener (TInterpOpen _) = True
 bracketOpener _ = False
 
 bracketCloser : Token -> Bool
@@ -26,6 +29,7 @@ bracketCloser TRParen = True
 bracketCloser TRBracket = True
 bracketCloser TRArray = True
 bracketCloser TRBrace = True
+bracketCloser (TInterpEnd _) = True
 bracketCloser _ = False
 
 isOpener : Token -> Bool
@@ -39,8 +43,35 @@ isOpener _ = False
 -- `match` header's arms-block flag must survive its scrutinee's own brackets
 -- (`match (a, b)⏎  arms`) but must not leak INTO them, or the first newline
 -- inside a wrapped scrutinee (`match (a,⏎  b)`) would be read as opening the
--- arms block (#932).
-public export data BracketFrame = BracketFrame Int Bool
+-- arms block (#932).  The last field is True between the `if` or `|` that
+-- starts a guard in the innermost live context and the `=>` or `=` that ends
+-- it: a `,` there joins two guard qualifiers and closes no context.
+public export data BracketFrame = BracketFrame Int Bool Bool
+
+-- Whether `t` ends the elements before it at the frame's own level, so that
+-- the layout contexts they opened close first.
+endsElement : Token -> List BracketFrame -> Bool
+endsElement (TInterpMid _) frames = frameHasLive frames
+endsElement t ((BracketFrame f _ inGuard) :: _) =
+  f > 0 && not inGuard && isCommaTok t
+endsElement _ [] = False
+
+-- The frames after `t`, a token that is no bracket, is read after `prev`.  An
+-- `if` starts a guard only after a token that ends a pattern; an `if`
+-- expression never follows one.
+trackGuard : Token -> Token -> List BracketFrame -> List BracketFrame
+trackGuard prev TIf frames
+  | canEndExpr prev = setInGuard True frames
+  | otherwise = frames
+trackGuard _ TPipe frames = setInGuard True frames
+trackGuard _ TFatArrow frames = setInGuard False frames
+trackGuard _ TEqual frames = setInGuard False frames
+trackGuard _ _ frames = frames
+
+setInGuard : Bool -> List BracketFrame -> List BracketFrame
+setInGuard inGuard ((BracketFrame f saved _) :: fs)
+  | f > 0 = BracketFrame f saved inGuard :: fs
+setInGuard _ frames = frames
 
 -- a token that can syntactically END an expression (atom-ender whitelist)
 canEndExpr : Token -> Bool
@@ -121,12 +152,12 @@ canStartAtom _ = False
 
 bumpFrame : List BracketFrame -> List BracketFrame
 bumpFrame [] = []
-bumpFrame ((BracketFrame f s) :: fs) = BracketFrame (f + 1) s :: fs
+bumpFrame ((BracketFrame f s g) :: fs) = BracketFrame (f + 1) s g :: fs
 
 -- Decrement the innermost bracket frame's open-context count (no-op at top level).
 dropFrame : List BracketFrame -> List BracketFrame
 dropFrame [] = []
-dropFrame ((BracketFrame f s) :: fs) = BracketFrame (f - 1) s :: fs
+dropFrame ((BracketFrame f s g) :: fs) = BracketFrame (f - 1) s g :: fs
 
 armsHeraldTok : Bool -> Token -> Bool
 armsHeraldTok _ TDo = True
@@ -147,22 +178,27 @@ layoutWith project [] stack _frames _prev _opener =
   closeAllPairs project stack 0
 layoutWith project ((REnd end) :: _) stack _frames _prev _opener =
   closeAllPairs project stack end
-layoutWith project ((RTok t s e) :: rest) stack frames _prev opener
+layoutWith project ((RTok t s e) :: rest) stack frames prev opener
   | bracketOpener t =
     project t s e
       :: layoutWith
         project
         rest
         stack
-        (BracketFrame 0 (opener || isOpener t) :: frames)
+        (BracketFrame 0 (opener || isOpener t) False :: frames)
         t
         False
   | bracketCloser t = flushClosePairs project t s e rest stack frames opener
-  | isCommaTok t && frameHasLive frames =
-    flushSepPairs project t s e rest stack frames opener
+  | endsElement t frames = flushSepPairs project t s e rest stack frames opener
   | otherwise =
     project t s e
-      :: layoutWith project rest stack frames t (opener || isOpener t)
+      :: layoutWith
+        project
+        rest
+        stack
+        (trackGuard prev t frames)
+        t
+        (opener || isOpener t)
 layoutWith project ((RComment _ _) :: rest) stack frames prev opener =
   layoutWith project rest stack frames prev opener
 layoutWith project ((RNewline col off) :: rest) stack frames prev opener =
@@ -204,8 +240,17 @@ flushSepPairs : (Token -> Int -> Int -> a) ->
   List a
 flushSepPairs project t s e rest stack [] opener =
   project t s e :: layoutWith project rest stack [] t opener
-flushSepPairs project t s e rest stack ((BracketFrame f saved) :: fs) opener =
-  flushSepPairsGo project t s e rest stack f (BracketFrame 0 saved :: fs) opener
+flushSepPairs project t s e rest stack ((BracketFrame f saved _) :: fs) opener =
+  flushSepPairsGo
+    project
+    t
+    s
+    e
+    rest
+    stack
+    f
+    (BracketFrame 0 saved False :: fs)
+    opener
 
 flushSepPairsGo : (Token -> Int -> Int -> a) ->
   Token ->
@@ -240,7 +285,7 @@ flushClosePairs : (Token -> Int -> Int -> a) ->
   List a
 flushClosePairs project t s e rest stack [] opener =
   project t s e :: layoutWith project rest stack [] t (opener || isOpener t)
-flushClosePairs project t s e rest stack ((BracketFrame f saved) :: fs) _ =
+flushClosePairs project t s e rest stack ((BracketFrame f saved _) :: fs) _ =
   flushClosePairsGo project t s e rest stack f fs saved
 
 flushClosePairsGo : (Token -> Int -> Int -> a) ->
@@ -292,7 +337,7 @@ applyNlFramePairs : (Token -> Int -> Int -> a) ->
   List a
 applyNlFramePairs project col off top stack rest [] prev opener =
   applyNlTopPairs project col off top stack rest [] prev opener
-applyNlFramePairs project col off top stack rest ((BracketFrame f saved) :: fs) prev opener
+applyNlFramePairs project col off top stack rest ((BracketFrame f saved inGuard) :: fs) prev opener
   | f > 0 =
     applyNlTopPairs
       project
@@ -301,7 +346,7 @@ applyNlFramePairs project col off top stack rest ((BracketFrame f saved) :: fs) 
       top
       stack
       rest
-      (BracketFrame f saved :: fs)
+      (BracketFrame f saved inGuard :: fs)
       prev
       opener
   | col > top
@@ -312,11 +357,17 @@ applyNlFramePairs project col off top stack rest ((BracketFrame f saved) :: fs) 
         project
         rest
         (col :: stack)
-        (BracketFrame 1 saved :: fs)
+        (BracketFrame 1 saved False :: fs)
         TNewline
         False
   | otherwise =
-    layoutWith project rest stack (BracketFrame f saved :: fs) prev opener
+    layoutWith
+      project
+      rest
+      stack
+      (BracketFrame f saved inGuard :: fs)
+      prev
+      opener
 
 applyNlTopPairs : (Token -> Int -> Int -> a) ->
   Int ->
@@ -522,7 +573,7 @@ applyLayoutRanges raw =
 # DESUGAR
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true) (mem "isCommaTok" false) (mem "isThenTok" false) (mem "isElseTok" false))))
 (DTypeSig false "frameHasLive" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyCon "Bool")))
-(DFunDef false "frameHasLive" ((PCons (PCon "BracketFrame" (PVar "f") PWild) PWild)) (EBinOp ">" (EVar "f") (ELit (LInt 0))))
+(DFunDef false "frameHasLive" ((PCons (PCon "BracketFrame" (PVar "f") PWild PWild) PWild)) (EBinOp ">" (EVar "f") (ELit (LInt 0))))
 (DFunDef false "frameHasLive" ((PList)) (EVar "False"))
 (DTypeSig false "bracketOpener" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "bracketOpener" ((PCon "TLParen")) (EVar "True"))
@@ -531,17 +582,32 @@ applyLayoutRanges raw =
 (DFunDef false "bracketOpener" ((PCon "TLArray")) (EVar "True"))
 (DFunDef false "bracketOpener" ((PCon "TLBrace")) (EVar "True"))
 (DFunDef false "bracketOpener" ((PCon "TDotLBrace")) (EVar "True"))
+(DFunDef false "bracketOpener" ((PCon "TInterpOpen" PWild)) (EVar "True"))
 (DFunDef false "bracketOpener" (PWild) (EVar "False"))
 (DTypeSig false "bracketCloser" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "bracketCloser" ((PCon "TRParen")) (EVar "True"))
 (DFunDef false "bracketCloser" ((PCon "TRBracket")) (EVar "True"))
 (DFunDef false "bracketCloser" ((PCon "TRArray")) (EVar "True"))
 (DFunDef false "bracketCloser" ((PCon "TRBrace")) (EVar "True"))
+(DFunDef false "bracketCloser" ((PCon "TInterpEnd" PWild)) (EVar "True"))
 (DFunDef false "bracketCloser" (PWild) (EVar "False"))
 (DTypeSig false "isOpener" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isOpener" ((PCon "TMatch")) (EVar "True"))
 (DFunDef false "isOpener" (PWild) (EVar "False"))
-(DData Public "BracketFrame" () ((variant "BracketFrame" (ConPos (TyCon "Int") (TyCon "Bool")))) ())
+(DData Public "BracketFrame" () ((variant "BracketFrame" (ConPos (TyCon "Int") (TyCon "Bool") (TyCon "Bool")))) ())
+(DTypeSig false "endsElement" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyCon "Bool"))))
+(DFunDef false "endsElement" ((PCon "TInterpMid" PWild) (PVar "frames")) (EApp (EVar "frameHasLive") (EVar "frames")))
+(DFunDef false "endsElement" ((PVar "t") (PCons (PCon "BracketFrame" (PVar "f") PWild (PVar "inGuard")) PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EApp (EVar "not") (EVar "inGuard"))) (EApp (EVar "isCommaTok") (EVar "t"))))
+(DFunDef false "endsElement" (PWild (PList)) (EVar "False"))
+(DTypeSig false "trackGuard" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame"))))))
+(DFunDef false "trackGuard" ((PVar "prev") (PCon "TIf") (PVar "frames")) (EIf (EApp (EVar "canEndExpr") (EVar "prev")) (EApp (EApp (EVar "setInGuard") (EVar "True")) (EVar "frames")) (EIf (EVar "otherwise") (EVar "frames") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "trackGuard" (PWild (PCon "TPipe") (PVar "frames")) (EApp (EApp (EVar "setInGuard") (EVar "True")) (EVar "frames")))
+(DFunDef false "trackGuard" (PWild (PCon "TFatArrow") (PVar "frames")) (EApp (EApp (EVar "setInGuard") (EVar "False")) (EVar "frames")))
+(DFunDef false "trackGuard" (PWild (PCon "TEqual") (PVar "frames")) (EApp (EApp (EVar "setInGuard") (EVar "False")) (EVar "frames")))
+(DFunDef false "trackGuard" (PWild PWild (PVar "frames")) (EVar "frames"))
+(DTypeSig false "setInGuard" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame")))))
+(DFunDef false "setInGuard" ((PVar "inGuard") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") PWild) (PVar "fs"))) (EIf (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "inGuard")) (EVar "fs")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "setInGuard" (PWild (PVar "frames")) (EVar "frames"))
 (DTypeSig false "canEndExpr" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "canEndExpr" ((PCon "TIdent" PWild)) (EVar "True"))
 (DFunDef false "canEndExpr" ((PCon "TUpper" PWild)) (EVar "True"))
@@ -602,10 +668,10 @@ applyLayoutRanges raw =
 (DFunDef false "canStartAtom" (PWild) (EVar "False"))
 (DTypeSig false "bumpFrame" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame"))))
 (DFunDef false "bumpFrame" ((PList)) (EListLit))
-(DFunDef false "bumpFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "fs")))
+(DFunDef false "bumpFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s") (PVar "g")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "g")) (EVar "fs")))
 (DTypeSig false "dropFrame" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame"))))
 (DFunDef false "dropFrame" ((PList)) (EListLit))
-(DFunDef false "dropFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "fs")))
+(DFunDef false "dropFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s") (PVar "g")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "g")) (EVar "fs")))
 (DTypeSig false "armsHeraldTok" (TyFun (TyCon "Bool") (TyFun (TyCon "Token") (TyCon "Bool"))))
 (DFunDef false "armsHeraldTok" (PWild (PCon "TDo")) (EVar "True"))
 (DFunDef false "armsHeraldTok" (PWild (PCon "TDefer")) (EVar "True"))
@@ -614,7 +680,7 @@ applyLayoutRanges raw =
 (DTypeSig false "layoutWith" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))
 (DFunDef false "layoutWith" ((PVar "project") (PList) (PVar "stack") (PVar "_frames") (PVar "_prev") (PVar "_opener")) (EApp (EApp (EApp (EVar "closeAllPairs") (EVar "project")) (EVar "stack")) (ELit (LInt 0))))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "REnd" (PVar "end")) PWild) (PVar "stack") (PVar "_frames") (PVar "_prev") (PVar "_opener")) (EApp (EApp (EApp (EVar "closeAllPairs") (EVar "project")) (EVar "stack")) (EVar "end")))
-(DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RTok" (PVar "t") (PVar "s") (PVar "e")) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "_prev") (PVar "opener")) (EIf (EApp (EVar "bracketOpener") (EVar "t")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t")))) (EVar "frames"))) (EVar "t")) (EVar "False"))) (EIf (EApp (EVar "bracketCloser") (EVar "t")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EBinOp "&&" (EApp (EVar "isCommaTok") (EVar "t")) (EApp (EVar "frameHasLive") (EVar "frames"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RTok" (PVar "t") (PVar "s") (PVar "e")) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "prev") (PVar "opener")) (EIf (EApp (EVar "bracketOpener") (EVar "t")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t")))) (EVar "False")) (EVar "frames"))) (EVar "t")) (EVar "False"))) (EIf (EApp (EVar "bracketCloser") (EVar "t")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EApp (EApp (EVar "endsElement") (EVar "t")) (EVar "frames")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EApp (EApp (EApp (EVar "trackGuard") (EVar "prev")) (EVar "t")) (EVar "frames"))) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RComment" PWild PWild) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "prev")) (EVar "opener")))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RNewline" (PVar "col") (PVar "off")) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "prev")) (EVar "opener")))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RClauseNl" (PVar "col") (PVar "off")) (PVar "rest")) (PVar "stack") (PVar "frames") PWild (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "TNewline")) (EVar "opener")))
@@ -624,13 +690,13 @@ applyLayoutRanges raw =
 (DFunDef false "clauseOpenPairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "base") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "frames") (PVar "opener")) (EIf (EBinOp ">" (EVar "top") (EVar "base")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "off")) (EVar "off")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TDedent")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "clauseOpenPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "base")) (EVar "rest")) (EVar "tl")) (EApp (EVar "dropFrame") (EVar "frames"))) (EVar "opener")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "rest")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "frames")) (EVar "TNewline")) (EVar "opener")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "flushSepPairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))))
 (DFunDef false "flushSepPairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PList) (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EListLit)) (EVar "t")) (EVar "opener"))))
-(DFunDef false "flushSepPairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved")) (PVar "fs")) (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EVar "saved")) (EVar "fs"))) (EVar "opener")))
+(DFunDef false "flushSepPairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") PWild) (PVar "fs")) (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EVar "saved")) (EVar "False")) (EVar "fs"))) (EVar "opener")))
 (DTypeSig false "flushSepPairsGo" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "flushSepPairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PList) PWild (PVar "frames") (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EListLit)) (EVar "frames")) (EVar "t")) (EVar "opener"))))
 (DFunDef false "flushSepPairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "f") (PVar "frames") (PVar "opener")) (EIf (EBinOp "<=" (EVar "f") (ELit (LInt 0))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "frames")) (EVar "t")) (EVar "opener"))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "s")) (EVar "s")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TDedent")) (EVar "s")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "tl")) (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "frames")) (EVar "opener")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "flushClosePairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))))
 (DFunDef false "flushClosePairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PList) (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EListLit)) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))))
-(DFunDef false "flushClosePairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved")) (PVar "fs")) PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EVar "fs")) (EVar "saved")))
+(DFunDef false "flushClosePairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") PWild) (PVar "fs")) PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EVar "fs")) (EVar "saved")))
 (DTypeSig false "flushClosePairsGo" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "flushClosePairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PList) (PVar "_f") (PVar "fs") (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EListLit)) (EVar "fs")) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))))
 (DFunDef false "flushClosePairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "f") (PVar "fs") (PVar "opener")) (EIf (EBinOp "<=" (EVar "f") (ELit (LInt 0))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "fs")) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "s")) (EVar "s")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TDedent")) (EVar "s")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "tl")) (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "fs")) (EVar "opener")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -639,7 +705,7 @@ applyLayoutRanges raw =
 (DFunDef false "applyNlPairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "frames") (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlFramePairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "rest")) (EVar "frames")) (EVar "prev")) (EVar "opener")))
 (DTypeSig false "applyNlFramePairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "applyNlFramePairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PList) (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlTopPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EVar "stack")) (EVar "rest")) (EListLit)) (EVar "prev")) (EVar "opener")))
-(DFunDef false "applyNlFramePairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved")) (PVar "fs")) (PVar "prev") (PVar "opener")) (EIf (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlTopPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EVar "stack")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "col") (EVar "top")) (EApp (EVar "not") (EApp (EVar "isTrailingContinuationOp") (EVar "prev")))) (EApp (EApp (EVar "armsHeraldTok") (EVar "opener")) (EVar "prev"))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TIndent")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "col") (EVar "stack"))) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (ELit (LInt 1))) (EVar "saved")) (EVar "fs"))) (EVar "TNewline")) (EVar "False"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "applyNlFramePairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") (PVar "inGuard")) (PVar "fs")) (PVar "prev") (PVar "opener")) (EIf (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlTopPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EVar "stack")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "inGuard")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "col") (EVar "top")) (EApp (EVar "not") (EApp (EVar "isTrailingContinuationOp") (EVar "prev")))) (EApp (EApp (EVar "armsHeraldTok") (EVar "opener")) (EVar "prev"))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TIndent")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "col") (EVar "stack"))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (ELit (LInt 1))) (EVar "saved")) (EVar "False")) (EVar "fs"))) (EVar "TNewline")) (EVar "False"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "inGuard")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "applyNlTopPairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "applyNlTopPairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PVar "frames") (PVar "prev") (PVar "opener")) (EIf (EBinOp ">" (EVar "col") (EVar "top")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wouldIndentPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "stack")) (EVar "rest")) (EVar "frames")) (EVar "prev")) (EVar "opener")) (EIf (EBinOp "==" (EVar "col") (EVar "top")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "TNewline")) (EVar "False"))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "popDedentsPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "stack")) (EVar "rest")) (EVar "frames"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "wouldIndentPairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))))
@@ -687,7 +753,7 @@ applyLayoutRanges raw =
 # MARK
 (DUse false (UseGroup ("frontend" "lex_token") ((mem "Token" true) (mem "RawTok" true) (mem "isCommaTok" false) (mem "isThenTok" false) (mem "isElseTok" false))))
 (DTypeSig false "frameHasLive" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyCon "Bool")))
-(DFunDef false "frameHasLive" ((PCons (PCon "BracketFrame" (PVar "f") PWild) PWild)) (EBinOp ">" (EVar "f") (ELit (LInt 0))))
+(DFunDef false "frameHasLive" ((PCons (PCon "BracketFrame" (PVar "f") PWild PWild) PWild)) (EBinOp ">" (EVar "f") (ELit (LInt 0))))
 (DFunDef false "frameHasLive" ((PList)) (EVar "False"))
 (DTypeSig false "bracketOpener" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "bracketOpener" ((PCon "TLParen")) (EVar "True"))
@@ -696,17 +762,32 @@ applyLayoutRanges raw =
 (DFunDef false "bracketOpener" ((PCon "TLArray")) (EVar "True"))
 (DFunDef false "bracketOpener" ((PCon "TLBrace")) (EVar "True"))
 (DFunDef false "bracketOpener" ((PCon "TDotLBrace")) (EVar "True"))
+(DFunDef false "bracketOpener" ((PCon "TInterpOpen" PWild)) (EVar "True"))
 (DFunDef false "bracketOpener" (PWild) (EVar "False"))
 (DTypeSig false "bracketCloser" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "bracketCloser" ((PCon "TRParen")) (EVar "True"))
 (DFunDef false "bracketCloser" ((PCon "TRBracket")) (EVar "True"))
 (DFunDef false "bracketCloser" ((PCon "TRArray")) (EVar "True"))
 (DFunDef false "bracketCloser" ((PCon "TRBrace")) (EVar "True"))
+(DFunDef false "bracketCloser" ((PCon "TInterpEnd" PWild)) (EVar "True"))
 (DFunDef false "bracketCloser" (PWild) (EVar "False"))
 (DTypeSig false "isOpener" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "isOpener" ((PCon "TMatch")) (EVar "True"))
 (DFunDef false "isOpener" (PWild) (EVar "False"))
-(DData Public "BracketFrame" () ((variant "BracketFrame" (ConPos (TyCon "Int") (TyCon "Bool")))) ())
+(DData Public "BracketFrame" () ((variant "BracketFrame" (ConPos (TyCon "Int") (TyCon "Bool") (TyCon "Bool")))) ())
+(DTypeSig false "endsElement" (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyCon "Bool"))))
+(DFunDef false "endsElement" ((PCon "TInterpMid" PWild) (PVar "frames")) (EApp (EVar "frameHasLive") (EVar "frames")))
+(DFunDef false "endsElement" ((PVar "t") (PCons (PCon "BracketFrame" (PVar "f") PWild (PVar "inGuard")) PWild)) (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EApp (EVar "not") (EVar "inGuard"))) (EApp (EVar "isCommaTok") (EVar "t"))))
+(DFunDef false "endsElement" (PWild (PList)) (EVar "False"))
+(DTypeSig false "trackGuard" (TyFun (TyCon "Token") (TyFun (TyCon "Token") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame"))))))
+(DFunDef false "trackGuard" ((PVar "prev") (PCon "TIf") (PVar "frames")) (EIf (EApp (EVar "canEndExpr") (EVar "prev")) (EApp (EApp (EVar "setInGuard") (EVar "True")) (EVar "frames")) (EIf (EVar "otherwise") (EVar "frames") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "trackGuard" (PWild (PCon "TPipe") (PVar "frames")) (EApp (EApp (EVar "setInGuard") (EVar "True")) (EVar "frames")))
+(DFunDef false "trackGuard" (PWild (PCon "TFatArrow") (PVar "frames")) (EApp (EApp (EVar "setInGuard") (EVar "False")) (EVar "frames")))
+(DFunDef false "trackGuard" (PWild (PCon "TEqual") (PVar "frames")) (EApp (EApp (EVar "setInGuard") (EVar "False")) (EVar "frames")))
+(DFunDef false "trackGuard" (PWild PWild (PVar "frames")) (EVar "frames"))
+(DTypeSig false "setInGuard" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame")))))
+(DFunDef false "setInGuard" ((PVar "inGuard") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") PWild) (PVar "fs"))) (EIf (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "inGuard")) (EVar "fs")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "setInGuard" (PWild (PVar "frames")) (EVar "frames"))
 (DTypeSig false "canEndExpr" (TyFun (TyCon "Token") (TyCon "Bool")))
 (DFunDef false "canEndExpr" ((PCon "TIdent" PWild)) (EVar "True"))
 (DFunDef false "canEndExpr" ((PCon "TUpper" PWild)) (EVar "True"))
@@ -767,10 +848,10 @@ applyLayoutRanges raw =
 (DFunDef false "canStartAtom" (PWild) (EVar "False"))
 (DTypeSig false "bumpFrame" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame"))))
 (DFunDef false "bumpFrame" ((PList)) (EListLit))
-(DFunDef false "bumpFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "fs")))
+(DFunDef false "bumpFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s") (PVar "g")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EBinOp "+" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "g")) (EVar "fs")))
 (DTypeSig false "dropFrame" (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyApp (TyCon "List") (TyCon "BracketFrame"))))
 (DFunDef false "dropFrame" ((PList)) (EListLit))
-(DFunDef false "dropFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "fs")))
+(DFunDef false "dropFrame" ((PCons (PCon "BracketFrame" (PVar "f") (PVar "s") (PVar "g")) (PVar "fs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "s")) (EVar "g")) (EVar "fs")))
 (DTypeSig false "armsHeraldTok" (TyFun (TyCon "Bool") (TyFun (TyCon "Token") (TyCon "Bool"))))
 (DFunDef false "armsHeraldTok" (PWild (PCon "TDo")) (EVar "True"))
 (DFunDef false "armsHeraldTok" (PWild (PCon "TDefer")) (EVar "True"))
@@ -779,7 +860,7 @@ applyLayoutRanges raw =
 (DTypeSig false "layoutWith" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))
 (DFunDef false "layoutWith" ((PVar "project") (PList) (PVar "stack") (PVar "_frames") (PVar "_prev") (PVar "_opener")) (EApp (EApp (EApp (EVar "closeAllPairs") (EVar "project")) (EVar "stack")) (ELit (LInt 0))))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "REnd" (PVar "end")) PWild) (PVar "stack") (PVar "_frames") (PVar "_prev") (PVar "_opener")) (EApp (EApp (EApp (EVar "closeAllPairs") (EVar "project")) (EVar "stack")) (EVar "end")))
-(DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RTok" (PVar "t") (PVar "s") (PVar "e")) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "_prev") (PVar "opener")) (EIf (EApp (EVar "bracketOpener") (EVar "t")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t")))) (EVar "frames"))) (EVar "t")) (EVar "False"))) (EIf (EApp (EVar "bracketCloser") (EVar "t")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EBinOp "&&" (EApp (EVar "isCommaTok") (EVar "t")) (EApp (EVar "frameHasLive") (EVar "frames"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RTok" (PVar "t") (PVar "s") (PVar "e")) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "prev") (PVar "opener")) (EIf (EApp (EVar "bracketOpener") (EVar "t")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t")))) (EVar "False")) (EVar "frames"))) (EVar "t")) (EVar "False"))) (EIf (EApp (EVar "bracketCloser") (EVar "t")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EApp (EApp (EVar "endsElement") (EVar "t")) (EVar "frames")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairs") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "opener")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EApp (EApp (EApp (EVar "trackGuard") (EVar "prev")) (EVar "t")) (EVar "frames"))) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RComment" PWild PWild) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "prev")) (EVar "opener")))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RNewline" (PVar "col") (PVar "off")) (PVar "rest")) (PVar "stack") (PVar "frames") (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "prev")) (EVar "opener")))
 (DFunDef false "layoutWith" ((PVar "project") (PCons (PCon "RClauseNl" (PVar "col") (PVar "off")) (PVar "rest")) (PVar "stack") (PVar "frames") PWild (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "TNewline")) (EVar "opener")))
@@ -789,13 +870,13 @@ applyLayoutRanges raw =
 (DFunDef false "clauseOpenPairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "base") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "frames") (PVar "opener")) (EIf (EBinOp ">" (EVar "top") (EVar "base")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "off")) (EVar "off")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TDedent")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "clauseOpenPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "base")) (EVar "rest")) (EVar "tl")) (EApp (EVar "dropFrame") (EVar "frames"))) (EVar "opener")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "rest")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "frames")) (EVar "TNewline")) (EVar "opener")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "flushSepPairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))))
 (DFunDef false "flushSepPairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PList) (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EListLit)) (EVar "t")) (EVar "opener"))))
-(DFunDef false "flushSepPairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved")) (PVar "fs")) (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EVar "saved")) (EVar "fs"))) (EVar "opener")))
+(DFunDef false "flushSepPairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") PWild) (PVar "fs")) (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (ELit (LInt 0))) (EVar "saved")) (EVar "False")) (EVar "fs"))) (EVar "opener")))
 (DTypeSig false "flushSepPairsGo" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "flushSepPairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PList) PWild (PVar "frames") (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EListLit)) (EVar "frames")) (EVar "t")) (EVar "opener"))))
 (DFunDef false "flushSepPairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "f") (PVar "frames") (PVar "opener")) (EIf (EBinOp "<=" (EVar "f") (ELit (LInt 0))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "frames")) (EVar "t")) (EVar "opener"))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "s")) (EVar "s")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TDedent")) (EVar "s")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushSepPairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "tl")) (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "frames")) (EVar "opener")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "flushClosePairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))))
 (DFunDef false "flushClosePairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PList) (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EListLit)) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))))
-(DFunDef false "flushClosePairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved")) (PVar "fs")) PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EVar "fs")) (EVar "saved")))
+(DFunDef false "flushClosePairs" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PVar "stack") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") PWild) (PVar "fs")) PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "stack")) (EVar "f")) (EVar "fs")) (EVar "saved")))
 (DTypeSig false "flushClosePairsGo" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "flushClosePairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PList) (PVar "_f") (PVar "fs") (PVar "opener")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EListLit)) (EVar "fs")) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))))
 (DFunDef false "flushClosePairsGo" ((PVar "project") (PVar "t") (PVar "s") (PVar "e") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "f") (PVar "fs") (PVar "opener")) (EIf (EBinOp "<=" (EVar "f") (ELit (LInt 0))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "t")) (EVar "s")) (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "fs")) (EVar "t")) (EBinOp "||" (EVar "opener") (EApp (EVar "isOpener") (EVar "t"))))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "s")) (EVar "s")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TDedent")) (EVar "s")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "flushClosePairsGo") (EVar "project")) (EVar "t")) (EVar "s")) (EVar "e")) (EVar "rest")) (EVar "tl")) (EBinOp "-" (EVar "f") (ELit (LInt 1)))) (EVar "fs")) (EVar "opener")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -804,7 +885,7 @@ applyLayoutRanges raw =
 (DFunDef false "applyNlPairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "rest") (PCons (PVar "top") (PVar "tl")) (PVar "frames") (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlFramePairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EBinOp "::" (EVar "top") (EVar "tl"))) (EVar "rest")) (EVar "frames")) (EVar "prev")) (EVar "opener")))
 (DTypeSig false "applyNlFramePairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "applyNlFramePairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PList) (PVar "prev") (PVar "opener")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlTopPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EVar "stack")) (EVar "rest")) (EListLit)) (EVar "prev")) (EVar "opener")))
-(DFunDef false "applyNlFramePairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved")) (PVar "fs")) (PVar "prev") (PVar "opener")) (EIf (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlTopPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EVar "stack")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "col") (EVar "top")) (EApp (EVar "not") (EApp (EVar "isTrailingContinuationOp") (EVar "prev")))) (EApp (EApp (EVar "armsHeraldTok") (EVar "opener")) (EVar "prev"))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TIndent")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "col") (EVar "stack"))) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (ELit (LInt 1))) (EVar "saved")) (EVar "fs"))) (EVar "TNewline")) (EVar "False"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "applyNlFramePairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PCons (PCon "BracketFrame" (PVar "f") (PVar "saved") (PVar "inGuard")) (PVar "fs")) (PVar "prev") (PVar "opener")) (EIf (EBinOp ">" (EVar "f") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "applyNlTopPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "top")) (EVar "stack")) (EVar "rest")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "inGuard")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">" (EVar "col") (EVar "top")) (EApp (EVar "not") (EApp (EVar "isTrailingContinuationOp") (EVar "prev")))) (EApp (EApp (EVar "armsHeraldTok") (EVar "opener")) (EVar "prev"))) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TIndent")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EBinOp "::" (EVar "col") (EVar "stack"))) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (ELit (LInt 1))) (EVar "saved")) (EVar "False")) (EVar "fs"))) (EVar "TNewline")) (EVar "False"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EBinOp "::" (EApp (EApp (EApp (EVar "BracketFrame") (EVar "f")) (EVar "saved")) (EVar "inGuard")) (EVar "fs"))) (EVar "prev")) (EVar "opener")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "applyNlTopPairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a"))))))))))))
 (DFunDef false "applyNlTopPairs" ((PVar "project") (PVar "col") (PVar "off") (PVar "top") (PVar "stack") (PVar "rest") (PVar "frames") (PVar "prev") (PVar "opener")) (EIf (EBinOp ">" (EVar "col") (EVar "top")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "wouldIndentPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "stack")) (EVar "rest")) (EVar "frames")) (EVar "prev")) (EVar "opener")) (EIf (EBinOp "==" (EVar "col") (EVar "top")) (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "layoutWith") (EVar "project")) (EVar "rest")) (EVar "stack")) (EVar "frames")) (EVar "TNewline")) (EVar "False"))) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "project") (EVar "TNewline")) (EVar "off")) (EVar "off")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "popDedentsPairs") (EVar "project")) (EVar "col")) (EVar "off")) (EVar "stack")) (EVar "rest")) (EVar "frames"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "wouldIndentPairs" (TyFun (TyFun (TyCon "Token") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "RawTok")) (TyFun (TyApp (TyCon "List") (TyCon "BracketFrame")) (TyFun (TyCon "Token") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyVar "a")))))))))))

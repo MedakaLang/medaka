@@ -1,0 +1,233 @@
+-- compiler/frontend/let_order.mdk — the order a local binding group (`where`) runs in.
+--
+-- A group's bindings may refer to each other in any order (docs/spec/SYNTAX.md, "Where
+-- clauses"), and every engine installs them in the order the tree lists them, so the
+-- list is put in the order language-design I1 gives top-level values: a value after every
+-- value it reaches, ties by source position.  A reference counts wherever it is written,
+-- lambdas included, since a value may call what it names.  Which cycles through a value are
+-- legal is the typechecker's question (`types/tc_init.mdk`); here a cycle keeps its
+-- functions before its values.
+--
+-- The input is a stamped group: a reference to a member is `ERef _ (Local b)` with the
+-- member's `BinderId`, so a shadowed spelling is never mistaken for one.
+
+import frontend.ast.{
+  BinderId(..), Expr(..), FunClause(..), LetBind(..), NameRef(..), letBindName
+}
+import frontend.ast_walk.{childExprs}
+import list.{indexed, partition, reverse, sortOn}
+import map.{Map}
+import map as M
+import support.ordmap.{omEmpty, omFromNames, omFromPairs, omLookup, omSize}
+import support.scc.{tarjanSCCs}
+import support.util.{allList, listLen}
+
+-- One binding with its source position and the positions of the other bindings it
+-- mentions.
+data Member = Member {
+  memberBind : LetBind,
+  position : Int,
+  mentions : List Int,
+}
+
+-- Bindings that reach one another, in the order they are emitted, with the numbers of the
+-- other components they mention.  Of the components ready to run, the lowest [turn] is next.
+data Component = Component {
+  turn : Int,
+  bindings : List Member,
+  waitsFor : List Int,
+}
+
+-- [binds] in the order they run.  A group whose written order is already right is
+-- returned unchanged, and so is one that repeats a name or whose binders carry no minted
+-- ids: its references have no single meaning.
+export
+orderLetGroup : List LetBind -> List LetBind
+orderLetGroup [] = []
+orderLetGroup [b] = [b]
+orderLetGroup binds
+  | allList takesParams binds = binds
+  | otherwise =
+    let positions = fold addPosition M.empty (indexed binds)
+    let names = omFromNames (map letBindName binds) omEmpty
+    if M.size positions < listLen binds || omSize names < listLen binds then
+      binds
+    else
+      let members =
+        map ((i, b) => Member b i (mentionsOf positions i b)) (indexed binds)
+      if runsAsWritten members then
+        binds
+      else
+        map (m => m.memberBind) (dependencyOrder members)
+
+-- ── references ───────────────────────────────────────────────────────────────
+
+-- Each binding's module and source position, by the ordinal of its binder.
+addPosition : Map Int (String, Int) -> (Int, LetBind) -> Map Int (String, Int)
+addPosition acc (i, LetBind _ _ _ (BinderId mid ordinal)) =
+  M.insert ordinal (mid, i) acc
+
+mentionsOf : Map Int (String, Int) -> Int -> LetBind -> List Int
+mentionsOf positions self (LetBind _ clauses _ _) =
+  M.keys
+    (M.delete
+      self
+      (fold
+        (seen (FunClause _ body) => mentionsIn positions seen body)
+        M.empty
+        clauses))
+
+mentionsIn : Map Int (String, Int) -> Map Int Unit -> Expr -> Map Int Unit
+mentionsIn positions seen (ERef _ (Local (BinderId mid ordinal))) =
+  match M.get ordinal positions
+    Some (owner, i) if owner == mid => M.insert i () seen
+    _ => seen
+mentionsIn positions seen e = fold (mentionsIn positions) seen (childExprs e)
+
+-- ── what a binding is ────────────────────────────────────────────────────────
+
+takesParams : LetBind -> Bool
+takesParams (LetBind _ clauses _ _) = allList clauseTakesParams clauses
+
+clauseTakesParams : FunClause -> Bool
+clauseTakesParams (FunClause pats _) = not (isEmpty pats)
+
+-- Installing the binding evaluates nothing: it takes parameters, or it is a lambda.
+isFunction : LetBind -> Bool
+isFunction (LetBind _ clauses _ _) =
+  allList
+    (c => match c
+      FunClause [] body => isLambda body
+      _ => True)
+    clauses
+
+isLambda : Expr -> Bool
+isLambda (ELam _ _) = True
+isLambda (ELoc _ e) = isLambda e
+isLambda (EAnnot e _) = isLambda e
+isLambda _ = False
+
+-- ── the written order ────────────────────────────────────────────────────────
+
+-- Whether every member mentions only what is installed before it.  Consecutive bindings
+-- with parameters are installed together, so one may mention any other of its run; the
+-- native emitter ties the knot over such a run and over nothing wider.
+runsAsWritten : List Member -> Bool
+runsAsWritten members = go (reverse members) (listLen members)
+  where
+    go [] _ = True
+    go (m :: earlier) runEnd =
+      let end = if takesParams m.memberBind then runEnd else m.position
+      allList (< end) m.mentions && go earlier end
+
+-- ── the dependency order ─────────────────────────────────────────────────────
+
+-- The members, each component after the components it mentions.  A component of functions
+-- alone is emitted as soon as it can be, so only the values a value reaches ever delay it,
+-- and independent values keep their source order.
+dependencyOrder : List Member -> List Member
+dependencyOrder members =
+  let components = componentsOf members
+  let numbered = M.fromList (indexed components)
+  let waiting = M.mapWithKey (_ c => listLen c.waitsFor) numbered
+  let ready =
+    fold
+      (acc (i, c) => if isEmpty c.waitsFor then M.insert c.turn i acc else acc)
+      M.empty
+      (indexed components)
+  runReady numbered (dependentsOf components) waiting ready
+
+componentsOf : List Member -> List Component
+componentsOf members =
+  let byKey = omFromPairs (map (m => (memberKey m.position, m)) members) omEmpty
+  let edges = omFromPairs (map memberEdges members) omEmpty
+  let groups =
+    map
+      (keys => filterMap (k => omLookup k byKey) keys)
+      (tarjanSCCs (map (m => memberKey m.position) members) edges)
+  let home =
+    fold
+      (acc (i, ms) => fold (acc2 m => M.insert m.position i acc2) acc ms)
+      M.empty
+      (indexed groups)
+  map ((i, ms) => componentOf (listLen members) home i ms) (indexed groups)
+
+memberKey : Int -> String
+memberKey = intToString
+
+memberEdges : Member -> (String, List String)
+memberEdges m = (memberKey m.position, map memberKey m.mentions)
+
+-- Component [number] of a group of [size] members; [home] numbers each position's
+-- component.  Its functions come before its values.  A component with a value takes its
+-- turn by its first value, one without comes before every such component.
+componentOf : Int -> Map Int Int -> Int -> List Member -> Component
+componentOf size home number members =
+  let (functions, values) =
+    partition (m => isFunction m.memberBind) (sortOn (m => m.position) members)
+  let turn = match (values, functions)
+    (v :: _, _) => v.position
+    ([], f :: _) => f.position - size
+    ([], []) => 0
+  let others =
+    fold
+      (acc m =>
+        fold
+          (acc2 p => match M.get p home
+            Some c if c /= number => M.insert c () acc2
+            _ => acc2)
+          acc
+          m.mentions)
+      M.empty
+      members
+  Component {
+    turn = turn,
+    bindings = functions ++ values,
+    waitsFor = M.keys others,
+  }
+
+-- For each component number, the numbers of the components that wait for it.
+dependentsOf : List Component -> Map Int (List Int)
+dependentsOf components =
+  fold
+    (acc (i, c) =>
+      fold
+        (acc2 d => M.insert d (i :: optionOr [] (M.get d acc2)) acc2)
+        acc
+        c.waitsFor)
+    M.empty
+    (indexed components)
+
+-- Emits the ready component with the lowest turn until none is left.  [waiting0] counts
+-- the components each one waits for.
+runReady : Map Int Component ->
+  Map Int (List Int) ->
+  Map Int Int ->
+  Map Int Int ->
+  List Member
+runReady numbered dependents waiting0 ready0 = go waiting0 ready0 []
+  where
+    go waiting ready out = match M.minView ready
+      None => reverse out
+      Some (_, number, rest) =>
+        let emitted = match M.get number numbered
+          Some c => fold (acc m => m :: acc) out c.bindings
+          None => out
+        let (waiting2, ready2) =
+          fold
+            (release numbered)
+            (waiting, rest)
+            (optionOr [] (M.get number dependents))
+        go waiting2 ready2 emitted
+
+-- One component fewer for component [d] to wait for; it is ready at the last.
+release : Map Int Component ->
+  (Map Int Int, Map Int Int) ->
+  Int ->
+  (Map Int Int, Map Int Int)
+release numbered (waiting, ready) d =
+  let left = optionOr 0 (M.get d waiting) - 1
+  let waiting2 = M.insert d left waiting
+  match M.get d numbered
+    Some c if left == 0 => (waiting2, M.insert c.turn d ready)
+    _ => (waiting2, ready)

@@ -1,5 +1,5 @@
 # META
-source_lines=1876
+source_lines=1877
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -1005,6 +1005,7 @@ replaceVal x sv vals = go vals
 
 isProp : Decl -> Bool
 isProp (DProp _ _ _ _) = True
+isProp (DAttrib _ d) = isProp d
 isProp _ = False
 
 export
@@ -2138,6 +2139,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "replaceVal" ((PVar "x") (PVar "sv") (PVar "vals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EVar "sv")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "vals"))))
 (DTypeSig false "isProp" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isProp" ((PCon "DProp" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isProp" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isProp") (EVar "d")))
 (DFunDef false "isProp" (PWild) (EVar "False"))
 (DTypeSig true "filterProps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "filterProps" ((PVar "decls")) (EApp (EApp (EVar "filterDecls") (EVar "isProp")) (EVar "decls")))
@@ -2596,6 +2598,7 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "replaceVal" ((PVar "x") (PVar "sv") (PVar "vals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "x")) (EBinOp "::" (ETuple (EVar "k") (EVar "sv")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "vals"))))
 (DTypeSig false "isProp" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isProp" ((PCon "DProp" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isProp" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "isProp") (EVar "d")))
 (DFunDef false "isProp" (PWild) (EVar "False"))
 (DTypeSig true "filterProps" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "filterProps" ((PVar "decls")) (EApp (EApp (EVar "filterDecls") (EVar "isProp")) (EVar "decls")))

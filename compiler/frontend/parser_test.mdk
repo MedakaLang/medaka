@@ -1428,6 +1428,9 @@ nonPatternRows = [
   ),
   ("nested constructor argument", "f = (Some (g 1)) => 5\n", (1, 4)),
   ("set-literal form", "f = B { 1 } => 1\n", (1, 4)),
+  ("negated literal", "f = (-1) => 1\n", (1, 4)),
+  ("interpolated string", "f = \"a\\{b}\" => 1\n", (1, 4)),
+  ("field access", "f = r.name => 1\n", (1, 4)),
 ]
 
 nonPatternRow : (String, String, (Int, Int)) -> (String, Expectation)
@@ -1632,3 +1635,101 @@ test "a signature whose colon begins the next line says where the colon goes" =
       parseMsg "double\n  : Int -> Int\ndouble x = x * 2\n",
       parseMsg "main = 1 : 2\n",
     ]
+
+test "the paths of a record update through one field build one nested update" =
+  expectEach
+    (map
+      ((name, dotted, nested) => (
+        name,
+        expectEqual (formatSource nested) (formatSource dotted),
+      ))
+      [
+        (
+          "two fields",
+          "f c = { c | i.a = 1, i.b = 2 }\n",
+          "f c = { c | i = { c.i | a = 1, b = 2 } }\n",
+        ),
+        (
+          "shared prefix at two depths",
+          "f c = { c | i.j.a = 1, i.j.b = 2, i.k = 3, n = 4 }\n",
+          "f c = { c | i = { c.i | j = { c.i.j | a = 1, b = 2 }, k = 3 }, n = 4 }\n",
+        ),
+        (
+          "constructor-tagged update",
+          "f c = C { c | n = 4, i.a = 1, i.b = 2 }\n",
+          "f c = C { c | n = 4, i = { c.i | a = 1, b = 2 } }\n",
+        ),
+      ])
+
+test "a record update that assigns a field twice is a located parse error" =
+  expectEach
+    (map
+      ((name, src, written, at) => (
+        name,
+        expectEqual
+          (Err (
+            "`\{written}` assigns to a field this update already assigns; give each field one value, and write the paths through one field next to each other, as in `{ r | a.b = 1, a.c = 2 }`",
+            at,
+          ))
+          (rejection (parseResult src)),
+      ))
+      [
+        ("one field", "f c = { c | a = 1, a = 2 }\n", "a", (1, 19)),
+        ("one path", "f c = { c | i.a = 1, i.a = 2 }\n", "i.a", (1, 21)),
+        (
+          "a field and a path through it",
+          "f c = { c | i.a = 1, i = d }\n",
+          "i",
+          (1, 21),
+        ),
+        (
+          "a path through an assigned field",
+          "f c = { c | i = d, i.a = 1 }\n",
+          "i.a",
+          (1, 19),
+        ),
+        (
+          "paths apart",
+          "f c = { c | i.a = 1, n = 2, i.b = 3 }\n",
+          "i.b",
+          (1, 28),
+        ),
+        ("constructor-tagged", "f c = C { c | a = 1, a = 2 }\n", "a", (1, 21)),
+      ])
+
+test "guard qualifiers after a guard bind parse inside brackets" =
+  expectEach
+    (map
+      ((name, src) => (
+        name,
+        expectEqual
+          (Ok 1)
+          (map length (mapErr parseErrorMessage (parseResult src))),
+      ))
+      [
+        (
+          "lambda in parentheses",
+          """f xs = map (o => match o
+  Some x if (Some k) <- g x, k > 3 => k
+  _ => 0) xs
+""",
+        ),
+        (
+          "tuple element after the arms",
+          """f o = (match o
+  Some x if (Some k) <- g x, k > 3 => if k > 9 then 9 else k
+  _ => 0, 7)
+""",
+        ),
+        (
+          "clause guard under an arm's where",
+          """f xs = map (o => match o
+  Some x => go x
+    where
+      go y
+        | (Some k) <- g y, k > 3 = k
+        | otherwise = 0
+  None => 1) xs
+""",
+        ),
+      ])

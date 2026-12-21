@@ -23,7 +23,7 @@ import backend.wasm_demand as WD
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
-import ir.core_walk.{guardBinders, patBinders}
+import ir.core_walk.{armChildren, guardBinders, patBinders}
 -- lint-disable-file rule-prefer-assign-op
 -- ⚠️ The `setRef r v` -> `r := v` migration DELIBERATELY SKIPS this file (#1746).
 -- `test/wasm/diff_wasm_typed.sh` pins ~60 of this file's `setRef` call sites as
@@ -305,6 +305,7 @@ import support.util.{
   lookupAssoc,
   listLen,
   maxI,
+  minI,
   setRefName,
   startsWith,
   u64HalvesHex,
@@ -2513,12 +2514,14 @@ userTypesWithCtors : Prog -> List String
 userTypesWithCtors (Prog _ typeNames _ _ _ _ _ _ _) =
   filterList (t => not (isReservedType t)) typeNames
 
--- per-type: a root struct (just the i32 tag) + one struct per PAYLOAD ctor (tag +
--- fields), each declared `(sub $root …)`.  Nullary ctors get no struct.
+-- per-type: a root struct (the i32 tag, then the fields `rootFieldCount` gives it) +
+-- one struct per PAYLOAD ctor (tag + fields), each declared `(sub $root …)`.  Nullary
+-- ctors get no struct.
 emitTypeStructs : Prog -> String -> List String
 emitTypeStructs prog ty =
   let ctors = ctorsOfType prog ty
-  let root = "    (type $" ++ typeRootName ty ++ " (sub (struct (field i32))))"
+  let root =
+    "    (type $\{typeRootName ty} (sub (struct (field i32)\{payloadFieldsW (rootFieldCount prog ctors)})))"
   let payloadStructs = flatMap (emitCtorStruct prog ty) ctors
   [root] ++ payloadStructs
 
@@ -2533,10 +2536,21 @@ emitCtorStruct prog ty ctor =
     -- `(ref eq)` here (no per-field type), so all payload fields are made `mut`; this is
     -- output-neutral (`mut` only PERMITS mutation — nothing writes them yet), following
     -- the `$refbox`/`$arr` precedent.
-    let fields = joinWith "" (replicate arity " (field (mut (ref eq)))")
     [
-      "    (type $\{ctorStructName ctor} (sub $\{typeRootName ty} (struct (field i32)\{fields})))",
+      "    (type $\{ctorStructName ctor} (sub $\{typeRootName ty} (struct (field i32)\{payloadFieldsW arity})))",
     ]
+
+payloadFieldsW : Int -> String
+payloadFieldsW n = joinWith "" (replicate n " (field (mut (ref eq)))")
+
+-- The payload fields the root struct of a type with constructors `ctors` holds: the
+-- positions every constructor fills, so a field all of them declare at one position is
+-- read without knowing which one built the value.  A type with one constructor needs
+-- none, since its reads name that constructor.
+rootFieldCount : Prog -> List String -> Int
+rootFieldCount _ ([] | [_]) = 0
+rootFieldCount prog (c :: rest) =
+  fold (n ctor => minI n (ctorArity prog ctor)) (ctorArity prog c) rest
 
 -- reserved Option/Result/Ordering: declare each type's root + payload structs.
 -- Emitted UNCONDITIONALLY in ref-mode (they are small; unused struct types are
@@ -8648,8 +8662,10 @@ emitGuardArmTail prog env arity d root occs arms i fail =
       let gLabel = labelName WN.WGuardTail d
       let (tests, binds, env2) = patTestBind prog pat root gLabel env
       -- #379: guards now thread the env (a CGBind binds names the body can see), so the
-      -- body is emitted under env3, not env2.
-      let (gcode, env3) = emitGuardChainRef prog env2 0 gLabel guards
+      -- body is emitted under env3, not env2.  Unlike the body, which nothing returns
+      -- from, a failed guard goes on to the fail subtree: the guards are emitted at `d`,
+      -- above every scrutinee and focus stash that subtree reads back.
+      let (gcode, env3) = emitGuardChainRef prog env2 d gLabel guards
       let armCode =
         ["block " ++ gLabel]
           ++ indent
@@ -9585,6 +9601,9 @@ emitRecordRef prog env d name fields =
 -- field access `r.label`: cast to the record's ctor struct and struct.get the field
 -- at index (1 + its declared ordinal), both stamped by `core_ir_lower`.  The label
 -- `value` with no ordinal is the `Ref` read, as in llvm_emit's `emitFieldAccess`.
+-- The stamp names one constructor of the record's type, and the value may have been
+-- built by another: a field every constructor holds is read through the type's root
+-- struct (`fieldReadStruct`).
 emitFieldAccessRef : Prog ->
   Env ->
   Int ->
@@ -9599,10 +9618,11 @@ emitFieldAccessRef prog env d ex label recName ord =
     emitRefExpr prog env d ex
       ++ ["ref.cast (ref $refbox)", "struct.get $refbox 0"]
   else if ord >= 0 then
+    let struct = typeNameW prog (fieldReadStruct prog recName ord)
     emitRefExpr prog env d ex
       ++ [
-        "ref.cast (ref $" ++ typeNameW prog (ctorStructName recName) ++ ")",
-        "struct.get $\{typeNameW prog (ctorStructName recName)} \{intToString (ord + 1)}",
+        "ref.cast (ref $\{struct})",
+        "struct.get $\{struct} \{intToString (ord + 1)}",
       ]
   else
     gapLP
@@ -9610,6 +9630,16 @@ emitFieldAccessRef prog env d ex label recName ord =
       ("ref-mode: CFieldAccess on unknown field '"
         ++ label
         ++ "' (no record ctor in the field-order table)")
+
+-- The struct a read of field `ord` casts to: the root of the constructor's type when
+-- the root holds that field, else the constructor's own struct.
+fieldReadStruct : Prog -> String -> Int -> String
+fieldReadStruct prog ctor ord =
+  let ty = ctorTypeName prog ctor
+  if ord < rootFieldCount prog (ctorsOfType prog ty) then
+    typeRootName ty
+  else
+    ctorStructName ctor
 
 -- functional update `{ base | f = v … }`: copy the base's struct, overriding the
 -- fields at the stamped ordinals.
@@ -9949,8 +9979,7 @@ emitGuardArmRef prog env d decLabel root occs arms i fail =
 -- `collectGuardLocals`.  ONE slot per function suffices: a stash is consumed
 -- (tests ++ binds, into named locals) immediately after it is set, and a nested CGBind
 -- inside the RHS finishes evaluating before the outer `local.set` — live ranges never
--- overlap, so no depth indexing is needed (unlike the `__rf<d>` scratch pool, which
--- `maxIndexAt` sizes by walking arm BODIES only, never their guards).
+-- overlap, so no depth indexing is needed (unlike the `__rf<d>` scratch pool).
 -- emit a clause's guard chain left-to-right, THREADING the env: a `CGBind p <- e` binds
 -- names that later guards AND the body can see -- which the old `flatMap` over a
 -- FIXED env could not express.  A CGBool tests the unboxed i31 Bool; a
@@ -10904,11 +10933,11 @@ maxIndexAt (CDecision scrut arms tree) d =
   let scrutI = maxIndexAt scrut d
   let treeI = maxIndexTree tree (d + 1)
   let armDepth = d + 1 + treeSwitchNesting tree
-  let armsI = foldMaxI (map (a => maxIndexAt (armBody a) armDepth) arms)
+  let armsI = foldMaxI (map (a => maxIndexAtArm a armDepth) arms)
   maxI d (maxI scrutI (maxI treeI armsI))
 maxIndexAt (CMatch scrut arms) d =
   let scrutI = maxIndexAt scrut d
-  let armsI = foldMaxI (map (a => maxIndexAt (armBody a) (d + 1)) arms)
+  let armsI = foldMaxI (map (a => maxIndexAtArm a (d + 1)) arms)
   maxI d (maxI scrutI armsI)
 maxIndexAt (CIf c t f) d =
   maxI (maxIndexAt c d) (maxI (maxIndexAt t d) (maxIndexAt f d))
@@ -10968,6 +10997,10 @@ maxIndexAt (CRangeArray lo hi _) d =
 maxIndexAt (CStatic e) d = maxIndexAt e d
 maxIndexAt _ d = d - 1
 
+-- an arm's guards are emitted inside the tree, no deeper than its body.
+maxIndexAtArm : CArm -> Int -> Int
+maxIndexAtArm arm d = foldMaxI (map (e => maxIndexAt e d) (armChildren arm))
+
 -- the deepest switch nesting in a tree (each CTSwitch increments the emit depth by
 -- 1 for its subtrees; an arm body at a leaf is emitted at decision-depth + this).
 -- A constructor switch emits its default subtree inside the same tower as its
@@ -11005,8 +11038,8 @@ letStashIndex _ e d = maxIndexAt e d + 1
 
 -- the highest scratch index used emitting a decision tree at depth d (a CTSwitch
 -- stashes the focus at index d and recurses subtrees, the default included, at d+1;
--- leaves/guards re-emit arm bodies via emitTreeRef at the same depth, accounted by the
--- arm walk above).
+-- leaves/guards emit guards and arm bodies at the same depth, accounted by the arm
+-- walk above).
 maxIndexTree : CTree -> Int -> Int
 maxIndexTree (CTFail _) d = d - 1
 maxIndexTree (CTLeaf _) d = d - 1

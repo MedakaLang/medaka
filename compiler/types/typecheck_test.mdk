@@ -7,6 +7,7 @@ import support.diag_codes.{codeText}
 import test.{
   Expectation,
   expectAll,
+  expectAtLeast,
   expectEach,
   expectEqual,
   expectFalse,
@@ -1926,38 +1927,38 @@ test "block recursive Core keeps dictionary methods inside the captured closure"
     ("no primitive-dispatch fallback", expectEqual 0 primCount),
   ]
 
-lamThenGroupSource : String
-lamThenGroupSource = joinNl [
-  "lamThenGroup : Num a => a -> a",
-  "lamThenGroup x = let f = _ => let rec g z = x + z in g x in f ()",
+lamThenRecSource : String
+lamThenRecSource = joinNl [
+  "lamThenRec : Num a => a -> a",
+  "lamThenRec x = let f = _ => let rec g z = x + z in g x in f ()",
 ]
 
-lamThenGroupBindFacts : CBind -> LocalCoreFacts
-lamThenGroupBindFacts (CBind "lamThenGroup" [CClause _ (CLet _ _ (CLam _ (CLetGroup [CBind _ [CClause _ gBody] _ _] (CApp _ _ _))) (CApp _ _ _))] _ _) =
+lamThenRecBindFacts : CBind -> LocalCoreFacts
+lamThenRecBindFacts (CBind "lamThenRec" [CClause _ (CLet _ _ (CLam _ (CLet True _ (CLam _ gBody) (CApp _ _ _))) (CApp _ _ _))] _ _) =
   let (LocalCoreFacts _ addRoutes fromIntRoutes primCount) =
     localCoreExprFacts gBody
   LocalCoreFacts True addRoutes fromIntRoutes primCount
-lamThenGroupBindFacts _ = emptyLocalCoreFacts
+lamThenRecBindFacts _ = emptyLocalCoreFacts
 
-lamThenGroupCoreFacts : LocalCoreFacts
-lamThenGroupCoreFacts =
+lamThenRecCoreFacts : LocalCoreFacts
+lamThenRecCoreFacts =
   let core = desugar (parse arithmeticPreludeSource)
-  let program = desugar (parseLocated lamThenGroupSource)
+  let program = desugar (parseLocated lamThenRecSource)
   let (elaborated, elabFacts) =
     elaborateOneFacts
       defaultDriveInputs
       (resolveFile (openWalk [] core) "lam_then_group_core" program)
   let (CProgram binds _ _ _ _ _) = lowerProgramWithFacts elabFacts elaborated
   fold
-    (facts bind => mergeLocalCoreFacts facts (lamThenGroupBindFacts bind))
+    (facts bind => mergeLocalCoreFacts facts (lamThenRecBindFacts bind))
     emptyLocalCoreFacts
     binds
 
-test "nested lambda-group Core keeps dictionary dispatch in the group member" =
+test "a recursive let inside a lambda keeps dictionary dispatch in its own function" =
   let (LocalCoreFacts shape addRoutes fromIntRoutes primCount) =
-    lamThenGroupCoreFacts
+    lamThenRecCoreFacts
   expectEach [
-    ("the bind matches the nested lambda-group shape", expectTrue shape),
+    ("the bind matches the recursive-let-in-lambda shape", expectTrue shape),
     ("exactly one add route", expectEqual 1 (listLen addRoutes)),
     (
       "no route is the empty string",
@@ -2356,25 +2357,18 @@ test "served prefixes keep bounded scopes across failing entries" =
     ),
   ]
 
-mixedAttrFirstSource : String
-mixedAttrFirstSource = joinNl [
-  "@inline",
-  "interface Num a where",
-  "  fromInt : Int -> a",
-  "interface Num a b where",
-  "  fromInt : String -> a",
-  "main = 1",
-]
+-- Two declarations of `Num`, the unary one under [attrs].
+unaryNum : List String
+unaryNum = ["interface Num a where", "  fromInt : Int -> a"]
 
-mixedDirectFirstSource : String
-mixedDirectFirstSource = joinNl [
-  "interface Num a b where",
-  "  fromInt : String -> a",
-  "@inline",
-  "interface Num a where",
-  "  fromInt : Int -> a",
-  "main = 1",
-]
+binaryNum : List String
+binaryNum = ["interface Num a b where", "  fromInt : String -> a"]
+
+unaryNumFirst : List String -> String
+unaryNumFirst attrs = joinNl (attrs ++ unaryNum ++ binaryNum ++ ["main = 1"])
+
+binaryNumFirst : List String -> String
+binaryNumFirst attrs = joinNl (binaryNum ++ attrs ++ unaryNum ++ ["main = 1"])
 
 flatMessages : String -> List String
 flatMessages source =
@@ -2384,13 +2378,19 @@ flatMessages source =
       (resolveFile (openWalk [] []) "__user__" (desugar (parse source)))
   map tcMsg errors
 
-test "attributed-direct Num declarations reject mismatches without cross-pairing rows" =
-  expectEqual
-    (
-      ["type mismatch: String vs Int"],
-      ["type mismatch: String vs Int"],
-    )
-    (flatMessages mixedAttrFirstSource, flatMessages mixedDirectFirstSource)
+test "an attributed Num declaration beside a direct one is rejected as the bare pair is" =
+  expectEach
+    (map
+      ((label, source) =>
+        let bare = flatMessages (source [])
+        (
+          label,
+          expectAll [
+            expectAtLeast 1 (length bare),
+            expectEqual bare (flatMessages (source ["@inline"])),
+          ],
+        ))
+      [("attributed first", unaryNumFirst), ("direct first", binaryNumFirst)])
 
 test "an else-less if names its missing branch and a written else does not" =
   expectEqual

@@ -1,5 +1,5 @@
 # META
-source_lines=1855
+source_lines=1861
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1160,6 +1160,12 @@ letRecNonFunctionMsg name =
     ++ name
     ++ "` is bound by `let rec` but its right-hand side is not a function"
 
+-- [path] runs from the local value through the bindings of its group back to it.
+export
+localCyclicValueMsg : String -> List String -> String
+localCyclicValueMsg name path =
+  "`\{name}` evaluates itself while it is bound, through `\{joinWith " -> " path}`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `\{name}` does not call"
+
 export
 ambiguousShadowHelp : String
 ambiguousShadowHelp =
@@ -2198,6 +2204,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "partialExistentialUpdateMsg" ((PVar "rname") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "updating `")) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` replaces a field under an existential authority binder, but the binder's fields "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "names")))) (ELit (LString " must change together; replace them all, or rebuild the record"))))
 (DTypeSig true "letRecNonFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "letRecNonFunctionMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "name")) (ELit (LString "` is bound by `let rec` but its right-hand side is not a function"))))
+(DTypeSig true "localCyclicValueMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "localCyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is bound, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` does not call"))))
 (DTypeSig true "ambiguousShadowHelp" (TyCon "String"))
 (DFunDef false "ambiguousShadowHelp" () (ELit (LString "bring only one of those interfaces into scope by importing the other module without naming its interface, or rename one of the methods")))
 (DTypeSig true "shadowIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
@@ -2759,6 +2767,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "partialExistentialUpdateMsg" ((PVar "rname") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "updating `")) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` replaces a field under an existential authority binder, but the binder's fields "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "names")))) (ELit (LString " must change together; replace them all, or rebuild the record"))))
 (DTypeSig true "letRecNonFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "letRecNonFunctionMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "name")) (ELit (LString "` is bound by `let rec` but its right-hand side is not a function"))))
+(DTypeSig true "localCyclicValueMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "localCyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is bound, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` does not call"))))
 (DTypeSig true "ambiguousShadowHelp" (TyCon "String"))
 (DFunDef false "ambiguousShadowHelp" () (ELit (LString "bring only one of those interfaces into scope by importing the other module without naming its interface, or rename one of the methods")))
 (DTypeSig true "shadowIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))

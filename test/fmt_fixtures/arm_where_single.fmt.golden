@@ -1,0 +1,20 @@
+-- An arm's one-binding `where` stays a `where`: a value, then a function of
+-- several clauses.  `let rec f … in` prints as the `let f … in` it equals.
+value : Int -> Int
+value n = match n
+  0 => 1
+  _ => a + 1 where
+    a = n * 2
+
+clauses : Int -> Int
+clauses n = match n
+  0 => 1
+  _ => g n where
+    g 1 = 10
+    g m = m
+
+inline : Int -> Int
+inline n = let go k = if k == 0 then n else go (k - 1) in go 3
+
+lambda : Int -> Int
+lambda n = let go k = if k == 0 then n else go (k - 1) in go 3

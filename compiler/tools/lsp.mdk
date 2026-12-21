@@ -1839,6 +1839,7 @@ bufferHasImports src = match parseResult src
 anyImport : List Decl -> Bool
 anyImport [] = False
 anyImport ((DUse _ path _) :: rest) = not (isCoreImport path) || anyImport rest
+anyImport ((DAttrib _ d) :: rest) = anyImport (d :: rest)
 anyImport (_ :: rest) = anyImport rest
 
 -- core is the implicit prelude — an `import core.{…}` is not a sibling dep.

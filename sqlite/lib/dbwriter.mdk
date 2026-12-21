@@ -1005,27 +1005,40 @@ cellClassRank (CText _) = 2
 cellClassRank (CTextRaw _) = 2
 cellClassRank (CBlob _) = 3
 
--- | Compare two cells in SQLite's record order.  Different storage classes
---   compare by rank; within numbers by numeric value (INTEGER/REAL mixed via
---   Float); within text/blob by lexicographic byte comparison (BINARY collation).
+-- | Compare two cells in SQLite's record order: storage class first, then
+--   numbers by numeric value and text and blobs by their bytes (BINARY
+--   collation).
+--
+--   This is the library's only order.  Index emission, the index seek, and
+--   every clause of a query that compares, sorts, groups or deduplicates use
+--   it, so a seek and a scan cannot disagree.  Affinity is not applied here: a
+--   comparison operator converts its operands first (`lib.schemadef`'s
+--   `comparisonCell`), and the other users compare values as stored.
+--
+-- > compareCellsSqlite (CInt 9) (CText "1")
+-- Lt
+-- > compareCellsSqlite (CText "z") (CBlob [|0|])
+-- Lt
 export
 compareCellsSqlite : Cell -> Cell -> Ordering
-compareCellsSqlite a b =
-  let ra = cellClassRank a
-  let rb = cellClassRank b
-  if ra /= rb then compare ra rb else compareSameClass a b
-
-compareSameClass : Cell -> Cell -> Ordering
-compareSameClass CNull CNull = Eq
-compareSameClass (CInt x) (CInt y) = compare x y
-compareSameClass (CFloat x) (CFloat y) = compare x y
+compareCellsSqlite (CInt x) (CInt y) = compare x y
+compareCellsSqlite (CFloat x) (CFloat y) = compare x y
 -- An integer against a REAL is SQLite's exact comparison; through a `Float` two
 -- different values past 2^53 would tie, and the index would be out of order.
-compareSameClass (CInt x) (CFloat y) = W.compareFloat (W.widen x) y
-compareSameClass (CFloat x) (CInt y) = W.compareRealInt x (W.widen y)
-compareSameClass (CInt64 x) (CFloat y) = W.compareFloat x y
-compareSameClass (CFloat x) (CInt64 y) = W.compareRealInt x y
-compareSameClass (CBlob x) (CBlob y) = compareBytesLex x y
+compareCellsSqlite (CInt x) (CFloat y) = W.compareFloat (W.widen x) y
+compareCellsSqlite (CFloat x) (CInt y) = W.compareRealInt x (W.widen y)
+compareCellsSqlite (CInt64 x) (CFloat y) = W.compareFloat x y
+compareCellsSqlite (CFloat x) (CInt64 y) = W.compareRealInt x y
+-- `Ord String` is the order of the UTF-8 bytes.
+compareCellsSqlite (CText x) (CText y) = compare x y
+compareCellsSqlite (CBlob x) (CBlob y) = compareBytesLex x y
+compareCellsSqlite a b = match compare (cellClassRank a) (cellClassRank b)
+  Eq => compareSameClass a b
+  o => o
+
+-- The same-class pairs `compareCellsSqlite` has no arm for: an integer outside
+-- `Int`, text that is not UTF-8, and two NULLs.
+compareSameClass : Cell -> Cell -> Ordering
 compareSameClass a b = match (cellTextBytes a, cellTextBytes b)
   (Some x, Some y) => compareBytesLex x y
   _ => match (cellI64 a, cellI64 b)

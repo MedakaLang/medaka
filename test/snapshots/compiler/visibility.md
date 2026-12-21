@@ -1,5 +1,5 @@
 # META
-source_lines=1687
+source_lines=1688
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -15,7 +15,8 @@ stages=DESUGAR,MARK
 -- The typechecker and both interpreters (`evalModulesWith`, `cevalModules`) read
 -- the same facets through `directIn` (decl lists), `declExportsIn`/
 -- `declExportsCtors` (one decl) and `exportedValueNames`.  The one-decl
--- predicates do not unwrap `DAttrib`; the list readers do.
+-- predicates do not unwrap `DAttrib`; the list readers do.  A desugared tree
+-- wraps no declaration that exports a type, constructor or interface.
 
 import frontend.ast.{
   SiblingPair(..),

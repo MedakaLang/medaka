@@ -175,6 +175,7 @@ import ir.core_ir_lower.{
   canonPat,
   definedArityOf,
   ifaceWordOfKey,
+  patNeedsGuard,
   programArities,
 }
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
@@ -8134,7 +8135,10 @@ emitClauseChain e env arity xs0 roots slot endL rty outer site = go xs0
       -- next clause.  (That Ref is gone as of issue #354; the label is now threaded.)
       let c2 = ftClause (if nextL == "" then siteFtLabel e site else nextL) c
       let arms = [clauseArm arity c2]
-      let tree = compileTree (NoArm site) [False] (implRows [c2] 0)
+      -- A range is a wildcard in the matrix, so the leaf of a clause that holds one
+      -- must be a guard leaf: it tests the pattern, and a miss resumes at nextL.
+      let retest = anyList patNeedsGuard (fst c2)
+      let tree = compileTree (NoArm site) [retest] (implRows [c2] 0)
       -- This tree is SINGLE-ROW (one clause), so its CTFail means "this clause's pattern
       -- missed" → resume at nextL.  Handed to emitTree as an argument (issue #354); it is
       -- the only emitTree entry point with a live fallthrough — the other three (a

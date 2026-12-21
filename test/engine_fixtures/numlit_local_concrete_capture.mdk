@@ -2,6 +2,10 @@
 -- let-group must remain in the enclosing lambda's capture set.
 
 outer : Int -> Int
-outer x = let f = _ => let rec g z = x + z in g 1 in f ()
+outer x =
+  let f = _ => match ()
+    _ => g 1 where
+      g z = x + z
+  f ()
 
 main = println (outer 41 == 42)

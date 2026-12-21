@@ -18,8 +18,8 @@ import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
 import frontend.ast.{
-  Decl(..), EvEntry(..), EvVal(..), Loc(..), Ns(..), Route(..), Ty(..),
-  TyConOrigin(..), tyConBuiltin, variantName
+  Decl(..), EvEntry(..), EvVal(..), Ident, Loc(..), NameRef(..), Ns(..),
+  Route(..), Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin, variantName
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
 import types.tc_state.{
@@ -40,7 +40,7 @@ import types.tc_types.{siteFor, MethodSchemeRow(..)}
 import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
 import types.tc_decls.{ifaceMethodSchemeRows}
 import types.tc_elab.{drivenEvidence}
-import support.ordmap.{omEmpty}
+import support.ordmap.{omEmpty, omFromNames}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{TcDiag(..), tcCode}
 import types.tc_decls.{
@@ -50,9 +50,12 @@ import types.tc_scope.{aliasConstraintEntries}
 import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
-import types.tc_test_support.{codesOf, declsOf, fresh, routeTag, sizeable}
+import types.tc_test_support.{
+  codesOf, declsOf, fresh, placeholderMarkSets, routeTag, sizeable
+}
 import types.tc_types.{
-  DeclEnvs(..), DrainFinding(..), GraphCtx(..), ModuleBindings, ModuleCtx
+  DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleBindings,
+  ModuleCtx
 }
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
@@ -376,6 +379,60 @@ import core.{clamp as c}
   expectEqual
     [("clamp", ("core", "clamp")), ("c", ("core", "clamp"))]
     (importDefinersOf (hubClampGraph importer) "main" importer)
+
+-- [g] with mark sets whose prelude has the constrained functions `clamp` and `sum`, and
+-- in which module `main` binds each name of [scope] to its module there.
+withPreludeDictNames : List (String, Ident) -> GraphCtx -> GraphCtx
+withPreludeDictNames scope g =
+  let bindings = mid => if mid == "main" then scope else []
+  let marks = { placeholderMarkSets |
+    msPreludeDictNames = omFromNames ["clamp", "sum"] omEmpty,
+    msReference = mid n => map Global (lookupAssoc n (bindings mid)),
+  }
+  g.markSetsRef := Some marks
+  g
+
+valueOf : String -> String -> (String, Ident)
+valueOf mid n = (n, valueIdent mid n)
+
+valueIdent : String -> String -> Ident
+valueIdent mid n = match mkIdent NsValue (OriginModule mid) n
+  Some i => i
+  None => panic "valueIdent: \{mid}.\{n} mints no identity"
+
+test "each constrained prelude function the scope binds has the prelude as its definer" =
+  let importer = declsOf "main" "import hub as H\n"
+  let rows mid scope =
+    importDefinersOf
+      (withPreludeDictNames scope (hubClampGraph importer))
+      mid
+      importer
+  let sumRow = ("sum", ("core", "sum"))
+  expectEach [
+    (
+      "both names are the prelude's",
+      expectEqual
+        [("clamp", ("core", "clamp")), sumRow]
+        (rows "main" [valueOf "core" "clamp", valueOf "core" "sum"]),
+    ),
+    (
+      "another module's value takes the name",
+      expectEqual
+        [sumRow]
+        (rows "main" [valueOf "main" "clamp", valueOf "core" "sum"]),
+    ),
+    (
+      "a prelude function renamed on import is not the prelude's own",
+      expectEqual
+        [sumRow]
+        (rows "main" [("clamp", valueIdent "core" "min"), valueOf "core" "sum"]),
+    ),
+    (
+      "a name the scope leaves unbound has no row",
+      expectEqual [] (rows "main" []),
+    ),
+    ("the prelude has no rows of its own", expectEqual [] (rows "" [])),
+  ]
 
 -- The prelude's qual rows carry the `""` module id, its definer rows `core`.
 test "a module alias of a hub reaches the re-exported prelude function's qual row" =
