@@ -1,5 +1,5 @@
 # META
-source_lines=318
+source_lines=449
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_summary.mdk — an MCP tool's JSON answer as text.
@@ -9,7 +9,7 @@ stages=DESUGAR,MARK
 -- ranges, messages and fixes. Nothing is cut off. Two things are shortened, and
 -- are whole in the document: files with no diagnostics are counted, not named,
 -- and doctests that passed are listed by line.
-import json.{Json(..), asArray, asInt, asString, get, render}
+import json.{Json(..), asArray, asInt, asString, get, jObject, render}
 import list.{groupBy, partition}
 import string.{contains, replaceAll}
 import support.util.{joinWith}
@@ -276,27 +276,169 @@ symbolKind other = "symbol kind \{other}"
    entry per column. -}
 export
 definitionSummary : Json -> String
-definitionSummary doc = match get "locations" doc
-  Some _ =>
-    "Defined at \{joinWith ", " (map locationText (items "locations" doc))}. \{positionsNote}"
-  None if isSet "ambiguous" doc =>
-    joinWith
-      "\n"
-      ("'\{textOr "?" "symbol" doc}' is on the line more than once. \{positionsNote}"
-        :: map matchLine (items "matches" doc))
-  None =>
-    let hint = match get "identifiersOnLine" doc
-      None => ""
-      Some _ =>
-        " Identifiers on the line: \{identifiersText (items "identifiersOnLine" doc)}."
-    "\{textOr "no definition found" "note" doc}.\{hint}"
+definitionSummary doc =
+  joinWith "\n" (answerLines definitionLines doc ++ [positionsNote])
 
-matchLine : Json -> String
-matchLine found =
-  let place = match items "result" found
-    [] => "no definition in this file"
-    locations => joinWith ", " (map locationText locations)
-  "col \{countField "col" found}: \{place}"
+{- | A medaka_references answer, one line per run of uses in one file. -}
+export
+referencesSummary : Json -> String
+referencesSummary doc =
+  joinWith "\n" (answerLines referencesLines doc ++ [positionsNote])
+
+{- | A medaka_implementations answer, one line per instance. -}
+export
+implementationsSummary : Json -> String
+implementationsSummary doc =
+  joinWith "\n" (answerLines implementationsLines doc ++ [positionsNote])
+
+-- An answer about a position. [found] says what was found; the other cases, which
+-- every navigation tool has, are several identifiers of the name asked for, several
+-- candidates for one identifier, and nothing.
+answerLines : (Json -> List String) -> Json -> List String
+answerLines found doc
+  | not (isSet "ambiguous" doc) =
+    (if isSome (get "matches" doc) then missLines doc else found doc)
+      ++ incompleteLines doc
+  | isSome (get "symbol" doc) =
+    "'\{textOr "?" "symbol" doc}' is on the line more than once."
+      :: flatMap (columnLines found) (items "matches" doc)
+  | otherwise =
+    "AMBIGUOUS: \{textOr "" "note" doc}."
+      :: flatMap (symbolRowLines False) (items "matches" doc)
+        ++ incompleteLines doc
+
+columnLines : (Json -> List String) -> Json -> List String
+columnLines found entry =
+  let result = match get "result" entry
+    Some (locations@(JArray _)) => jObject [("locations", locations)]
+    Some answer => answer
+    None => jObject []
+  match answerLines found result
+    [] => []
+    first :: rest =>
+      "col \{countField "col" entry}: \{first}" :: map (l => "  \{l}") rest
+
+missLines : Json -> List String
+missLines doc =
+  let hint = match get "identifiersOnLine" doc
+    None => ""
+    Some _ =>
+      " Identifiers on the line: \{identifiersText (items "identifiersOnLine" doc)}."
+  ["\{textOr "nothing found" "note" doc}.\{hint}"]
+
+definitionLines : Json -> List String
+definitionLines doc =
+  ["Defined at \{joinWith ", " (map locationText (items "locations" doc))}."]
+
+referencesLines : Json -> List String
+referencesLines doc =
+  let locations = items "locations" doc
+  let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
+  "\{counted (length locations) "reference"}." :: map referenceLine runs
+
+implementationsLines : Json -> List String
+implementationsLines doc = match textField "note" doc
+  Some note => ["No implementations: \{note}."]
+  None =>
+    let subject = "\{textOr "?" "kind" doc} `\{textOr "?" "name" doc}`"
+    "\{counted (countField "total" doc) "implementation"} for \{subject}."
+      :: map implementationLine (items "implementations" doc)
+
+implementationLine : Json -> String
+implementationLine row =
+  let clause = option "" (r => ", the method at \{r}") (methodRange row)
+  let inherited =
+    if isSet "usesDefault" row then
+      ", which uses the interface's default"
+    else
+      ""
+  let library = if isSet "library" row then " (library)" else ""
+  "\{locationText row} \{textOr "?" "header" row}\{library}\{clause}\{inherited}"
+
+methodRange : Json -> Option String
+methodRange row = andThen (get "method" row) rangeText
+
+-- What an answer may lack, one line for each reason.
+incompleteLines : Json -> List String
+incompleteLines doc = match get "incomplete" doc
+  None => []
+  Some why =>
+    map
+      (reason => "INCOMPLETE: \{reason}")
+      (limitReason why
+        ++ unparsedReason why
+        ++ (if isSet "fileLimitReached" why then
+          ["the project has more files than one call reads"]
+        else
+          [])
+        ++ otherProjectsReason why
+        ++ map unplacedReason (items "unplacedUses" why)
+        ++ possibleReason why)
+
+limitReason : Json -> List String
+limitReason why = match intField "limitReached" why
+  None => []
+  Some shown => ["these are the first \{shown}; pass a larger `limit` for more"]
+
+unparsedReason : Json -> List String
+unparsedReason why = match items "unparsedFiles" why
+  [] => []
+  files =>
+    let total = countField "unparsedCount" why
+    let more =
+      if total > length files then " and \{total - length files} more" else ""
+    [
+      "nothing is known of what is in files that do not parse: \{joinWith ", " (filterMap asString files)}\{more}",
+    ]
+
+otherProjectsReason : Json -> List String
+otherProjectsReason why = match items "otherProjects" why
+  [] => []
+  dirs => [
+    "these directories are projects of their own and were not searched; pass one as `file`: \{joinWith ", " (filterMap asString dirs)}",
+  ]
+
+unplacedReason : Json -> String
+unplacedReason row =
+  "\{counted (countField "count" row) "more use"} somewhere in \{textOr "?" "uri" row} lines \{countField "firstLine" row}-\{countField "lastLine" row}"
+
+possibleReason : Json -> List String
+possibleReason why = match intField "possibleFieldUses" why
+  None => []
+  Some n => [
+    "\{counted n "access"} to a field of this name may read this one or another: \{textOr "" "note" why}",
+  ]
+
+{- | A medaka_symbols search: each symbol with its place, handle, signature, doc
+   comment and body. -}
+export
+searchSummary : Json -> String
+searchSummary doc =
+  let rows = items "symbols" doc
+  let next =
+    option
+      []
+      (cursor => ["More: repeat the call with `cursor` \{cursor}."])
+      (textField "nextCursor" doc)
+  joinWith
+    "\n"
+    ("\{counted (countField "total" doc) "symbol"} found, \{length rows} here. \{positionsNote}"
+      :: flatMap (symbolRowLines True) rows ++ next ++ incompleteLines doc)
+
+-- A symbol on a line of its own, with what the row says of it below when [whole].
+symbolRowLines : Bool -> Json -> List String
+symbolRowLines whole row =
+  let owner = option "" (o => " of \{o}") (textField "owner" row)
+  let place = match textField "uri" row
+    None => ""
+    Some _ => " in \{textOr "?" "module" row} at \{locationText row}"
+  let secret =
+    if get "public" row == Some (JBool False) then ", private" else ""
+  let handle = option "" (h => ", handle \{h}") (textField "handle" row)
+  let below key =
+    option [] (text => ["  \{key}: \{indented text}"]) (textField key row)
+  "\{textOr "?" "name" row} (\{textOr "?" "kind" row}\{owner}\{secret})\{place}\{handle}"
+    :: (if whole then flatMap below ["signature", "doc", "body"] else [])
 
 identifiersText : List Json -> String
 identifiersText [] = "(none)"
@@ -305,24 +447,13 @@ identifiersText ids =
     ", "
     (map (i => "\{textOr "?" "name" i} (col \{countField "col" i})") ids)
 
-{- | A medaka_references answer, one line per run of uses in one file. -}
-export
-referencesSummary : Json -> String
-referencesSummary doc =
-  let locations = items "locations" doc
-  let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
-  joinWith
-    "\n"
-    ("\{counted (length locations) "reference"}. \{positionsNote}"
-      :: map referenceLine runs)
-
 referenceLine : List Json -> String
 referenceLine [] = ""
 referenceLine (uses@(first :: _)) =
   "\{textOr "?" "uri" first}: \{joinWith ", " (map (use => optionOr "?" (rangeOf use)) uses)}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asInt" false) (mem "asString" false) (mem "get" false) (mem "render" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asInt" false) (mem "asString" false) (mem "get" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("list") ((mem "groupBy" false) (mem "partition" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "replaceAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
@@ -408,20 +539,52 @@ referenceLine (uses@(first :: _)) =
 (DFunDef false "symbolKind" ((PLit (LInt 26))) (ELit (LString "type alias")))
 (DFunDef false "symbolKind" ((PVar "other")) (EBinOp "++" (EBinOp "++" (ELit (LString "symbol kind ")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString ""))))
 (DTypeSig true "definitionSummary" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "definitionSummary" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "locations"))) (EVar "doc")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Defined at ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "locationText")) (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc")))))) (ELit (LString ". "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString "")))) (arm (PCon "None") ((GBool (EApp (EApp (EVar "isSet") (ELit (LString "ambiguous"))) (EVar "doc")))) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "symbol"))) (EVar "doc")))) (ELit (LString "' is on the line more than once. "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "matchLine")) (EApp (EApp (EVar "items") (ELit (LString "matches"))) (EVar "doc")))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "hint") (EMatch (EApp (EApp (EVar "get") (ELit (LString "identifiersOnLine"))) (EVar "doc")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString " Identifiers on the line: ")) (EApp (EVar "$core.display") (EApp (EVar "identifiersText") (EApp (EApp (EVar "items") (ELit (LString "identifiersOnLine"))) (EVar "doc"))))) (ELit (LString ".")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "no definition found"))) (ELit (LString "note"))) (EVar "doc")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString ""))))))))
-(DTypeSig false "matchLine" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "matchLine" ((PVar "found")) (EBlock (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "items") (ELit (LString "result"))) (EVar "found")) (arm (PList) () (ELit (LString "no definition in this file"))) (arm (PVar "locations") () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "locationText")) (EVar "locations")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "col ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "col"))) (EVar "found")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))))))
+(DFunDef false "definitionSummary" ((PVar "doc")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EApp (EApp (EVar "answerLines") (EVar "definitionLines")) (EVar "doc")) (EListLit (EVar "positionsNote")))))
+(DTypeSig true "referencesSummary" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "referencesSummary" ((PVar "doc")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EApp (EApp (EVar "answerLines") (EVar "referencesLines")) (EVar "doc")) (EListLit (EVar "positionsNote")))))
+(DTypeSig true "implementationsSummary" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "implementationsSummary" ((PVar "doc")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EApp (EApp (EVar "answerLines") (EVar "implementationsLines")) (EVar "doc")) (EListLit (EVar "positionsNote")))))
+(DTypeSig false "answerLines" (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "answerLines" ((PVar "found") (PVar "doc")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isSet") (ELit (LString "ambiguous"))) (EVar "doc"))) (EBinOp "++" (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "get") (ELit (LString "matches"))) (EVar "doc"))) (EApp (EVar "missLines") (EVar "doc")) (EApp (EVar "found") (EVar "doc"))) (EApp (EVar "incompleteLines") (EVar "doc"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "get") (ELit (LString "symbol"))) (EVar "doc"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "symbol"))) (EVar "doc")))) (ELit (LString "' is on the line more than once."))) (EApp (EApp (EVar "flatMap") (EApp (EVar "columnLines") (EVar "found"))) (EApp (EApp (EVar "items") (ELit (LString "matches"))) (EVar "doc")))) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "AMBIGUOUS: ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString ""))) (ELit (LString "note"))) (EVar "doc")))) (ELit (LString "."))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "symbolRowLines") (EVar "False"))) (EApp (EApp (EVar "items") (ELit (LString "matches"))) (EVar "doc"))) (EApp (EVar "incompleteLines") (EVar "doc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "columnLines" (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "columnLines" ((PVar "found") (PVar "entry")) (EBlock (DoLet false false (PVar "result") (EMatch (EApp (EApp (EVar "get") (ELit (LString "result"))) (EVar "entry")) (arm (PCon "Some" (PAs "locations" (PCon "JArray" PWild))) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "locations"))))) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EApp (EVar "jObject") (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "answerLines") (EVar "found")) (EVar "result")) (arm (PList) () (EListLit)) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "col ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "col"))) (EVar "entry")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))))) (EVar "rest"))))))))
+(DTypeSig false "missLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "missLines" ((PVar "doc")) (EBlock (DoLet false false (PVar "hint") (EMatch (EApp (EApp (EVar "get") (ELit (LString "identifiersOnLine"))) (EVar "doc")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString " Identifiers on the line: ")) (EApp (EVar "$core.display") (EApp (EVar "identifiersText") (EApp (EApp (EVar "items") (ELit (LString "identifiersOnLine"))) (EVar "doc"))))) (ELit (LString ".")))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "nothing found"))) (ELit (LString "note"))) (EVar "doc")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))))
+(DTypeSig false "definitionLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "definitionLines" ((PVar "doc")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Defined at ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "locationText")) (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc")))))) (ELit (LString ".")))))
+(DTypeSig false "referencesLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "referencesLines" ((PVar "doc")) (EBlock (DoLet false false (PVar "locations") (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc"))) (DoLet false false (PVar "runs") (EApp (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "a")) (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "b"))))) (EVar "locations"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EVar "length") (EVar "locations"))) (ELit (LString "reference"))))) (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "referenceLine")) (EVar "runs"))))))
+(DTypeSig false "implementationsLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "implementationsLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "textField") (ELit (LString "note"))) (EVar "doc")) (arm (PCon "Some" (PVar "note")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "No implementations: ")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "."))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "subject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "kind"))) (EVar "doc")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "name"))) (EVar "doc")))) (ELit (LString "`")))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "total"))) (EVar "doc"))) (ELit (LString "implementation"))))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "implementationLine")) (EApp (EApp (EVar "items") (ELit (LString "implementations"))) (EVar "doc")))))))))
+(DTypeSig false "implementationLine" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "implementationLine" ((PVar "row")) (EBlock (DoLet false false (PVar "clause") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (ELit (LString ", the method at ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ""))))) (EApp (EVar "methodRange") (EVar "row")))) (DoLet false false (PVar "inherited") (EIf (EApp (EApp (EVar "isSet") (ELit (LString "usesDefault"))) (EVar "row")) (ELit (LString ", which uses the interface's default")) (ELit (LString "")))) (DoLet false false (PVar "library") (EIf (EApp (EApp (EVar "isSet") (ELit (LString "library"))) (EVar "row")) (ELit (LString " (library)")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "locationText") (EVar "row")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "header"))) (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "library"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "clause"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "inherited"))) (ELit (LString ""))))))
+(DTypeSig false "methodRange" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "methodRange" ((PVar "row")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "method"))) (EVar "row"))) (EVar "rangeText")))
+(DTypeSig false "incompleteLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "incompleteLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "incomplete"))) (EVar "doc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EVar "map") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "INCOMPLETE: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "limitReason") (EVar "why")) (EApp (EVar "unparsedReason") (EVar "why"))) (EIf (EApp (EApp (EVar "isSet") (ELit (LString "fileLimitReached"))) (EVar "why")) (EListLit (ELit (LString "the project has more files than one call reads"))) (EListLit))) (EApp (EVar "otherProjectsReason") (EVar "why"))) (EApp (EApp (EVar "map") (EVar "unplacedReason")) (EApp (EApp (EVar "items") (ELit (LString "unplacedUses"))) (EVar "why")))) (EApp (EVar "possibleReason") (EVar "why")))))))
+(DTypeSig false "limitReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "limitReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "intField") (ELit (LString "limitReached"))) (EVar "why")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "shown")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these are the first ")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "; pass a larger `limit` for more")))))))
+(DTypeSig false "unparsedReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "unparsedReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "unparsedFiles"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "total") (EApp (EApp (EVar "countField") (ELit (LString "unparsedCount"))) (EVar "why"))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "total") (EApp (EVar "length") (EVar "files"))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EBinOp "-" (EVar "total") (EApp (EVar "length") (EVar "files"))))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "nothing is known of what is in files that do not parse: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "filterMap") (EVar "asString")) (EVar "files"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "")))))))))
+(DTypeSig false "otherProjectsReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "otherProjectsReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "otherProjects"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "dirs") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these directories are projects of their own and were not searched; pass one as `file`: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "filterMap") (EVar "asString")) (EVar "dirs"))))) (ELit (LString "")))))))
+(DTypeSig false "unplacedReason" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "unplacedReason" ((PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "count"))) (EVar "row"))) (ELit (LString "more use"))))) (ELit (LString " somewhere in "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "uri"))) (EVar "row")))) (ELit (LString " lines "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "firstLine"))) (EVar "row")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "lastLine"))) (EVar "row")))) (ELit (LString ""))))
+(DTypeSig false "possibleReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "possibleReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "intField") (ELit (LString "possibleFieldUses"))) (EVar "why")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "n")) (ELit (LString "access"))))) (ELit (LString " to a field of this name may read this one or another: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString ""))) (ELit (LString "note"))) (EVar "why")))) (ELit (LString "")))))))
+(DTypeSig true "searchSummary" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "searchSummary" ((PVar "doc")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "items") (ELit (LString "symbols"))) (EVar "doc"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "cursor")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "More: repeat the call with `cursor` ")) (EApp (EVar "$core.display") (EVar "cursor"))) (ELit (LString ".")))))) (EApp (EApp (EVar "textField") (ELit (LString "nextCursor"))) (EVar "doc")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "total"))) (EVar "doc"))) (ELit (LString "symbol"))))) (ELit (LString " found, "))) (EApp (EVar "$core.display") (EApp (EVar "length") (EVar "rows")))) (ELit (LString " here. "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "symbolRowLines") (EVar "True"))) (EVar "rows")) (EVar "next")) (EApp (EVar "incompleteLines") (EVar "doc"))))))))
+(DTypeSig false "symbolRowLines" (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "symbolRowLines" ((PVar "whole") (PVar "row")) (EBlock (DoLet false false (PVar "owner") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "o")) (EBinOp "++" (EBinOp "++" (ELit (LString " of ")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))))) (EApp (EApp (EVar "textField") (ELit (LString "owner"))) (EVar "row")))) (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "row")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "module"))) (EVar "row")))) (ELit (LString " at "))) (EApp (EVar "$core.display") (EApp (EVar "locationText") (EVar "row")))) (ELit (LString "")))))) (DoLet false false (PVar "secret") (EIf (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "public"))) (EVar "row")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "False")))) (ELit (LString ", private")) (ELit (LString "")))) (DoLet false false (PVar "handle") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (ELit (LString ", handle ")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))) (EApp (EApp (EVar "textField") (ELit (LString "handle"))) (EVar "row")))) (DoLet false true (PVar "below") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "text")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "indented") (EVar "text")))) (ELit (LString "")))))) (EApp (EApp (EVar "textField") (EVar "key")) (EVar "row"))))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "name"))) (EVar "row")))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "kind"))) (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "secret"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "handle"))) (ELit (LString ""))) (EIf (EVar "whole") (EApp (EApp (EVar "flatMap") (EVar "below")) (EListLit (ELit (LString "signature")) (ELit (LString "doc")) (ELit (LString "body")))) (EListLit))))))
 (DTypeSig false "identifiersText" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "String")))
 (DFunDef false "identifiersText" ((PList)) (ELit (LString "(none)")))
 (DFunDef false "identifiersText" ((PVar "ids")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "name"))) (EVar "i")))) (ELit (LString " (col "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "col"))) (EVar "i")))) (ELit (LString ")"))))) (EVar "ids"))))
-(DTypeSig true "referencesSummary" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "referencesSummary" ((PVar "doc")) (EBlock (DoLet false false (PVar "locations") (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc"))) (DoLet false false (PVar "runs") (EApp (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "a")) (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "b"))))) (EVar "locations"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EVar "length") (EVar "locations"))) (ELit (LString "reference"))))) (ELit (LString ". "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "referenceLine")) (EVar "runs")))))))
 (DTypeSig false "referenceLine" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "String")))
 (DFunDef false "referenceLine" ((PList)) (ELit (LString "")))
 (DFunDef false "referenceLine" ((PAs "uses" (PCons (PVar "first") PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "uri"))) (EVar "first")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (ELam ((PVar "use")) (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EVar "rangeOf") (EVar "use"))))) (EVar "uses"))))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asInt" false) (mem "asString" false) (mem "get" false) (mem "render" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asArray" false) (mem "asInt" false) (mem "asString" false) (mem "get" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("list") ((mem "groupBy" false) (mem "partition" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "replaceAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false))))
@@ -507,14 +670,46 @@ referenceLine (uses@(first :: _)) =
 (DFunDef false "symbolKind" ((PLit (LInt 26))) (ELit (LString "type alias")))
 (DFunDef false "symbolKind" ((PVar "other")) (EBinOp "++" (EBinOp "++" (ELit (LString "symbol kind ")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString ""))))
 (DTypeSig true "definitionSummary" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "definitionSummary" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "locations"))) (EVar "doc")) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Defined at ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "locationText")) (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc")))))) (ELit (LString ". "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString "")))) (arm (PCon "None") ((GBool (EApp (EApp (EVar "isSet") (ELit (LString "ambiguous"))) (EVar "doc")))) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "symbol"))) (EVar "doc")))) (ELit (LString "' is on the line more than once. "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "matchLine")) (EApp (EApp (EVar "items") (ELit (LString "matches"))) (EVar "doc")))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "hint") (EMatch (EApp (EApp (EVar "get") (ELit (LString "identifiersOnLine"))) (EVar "doc")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString " Identifiers on the line: ")) (EApp (EVar "$core.display") (EApp (EVar "identifiersText") (EApp (EApp (EVar "items") (ELit (LString "identifiersOnLine"))) (EVar "doc"))))) (ELit (LString ".")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "no definition found"))) (ELit (LString "note"))) (EVar "doc")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString ""))))))))
-(DTypeSig false "matchLine" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "matchLine" ((PVar "found")) (EBlock (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "items") (ELit (LString "result"))) (EVar "found")) (arm (PList) () (ELit (LString "no definition in this file"))) (arm (PVar "locations") () (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "locationText")) (EVar "locations")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "col ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "col"))) (EVar "found")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))))))
+(DFunDef false "definitionSummary" ((PVar "doc")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EApp (EApp (EVar "answerLines") (EVar "definitionLines")) (EVar "doc")) (EListLit (EVar "positionsNote")))))
+(DTypeSig true "referencesSummary" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "referencesSummary" ((PVar "doc")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EApp (EApp (EVar "answerLines") (EVar "referencesLines")) (EVar "doc")) (EListLit (EVar "positionsNote")))))
+(DTypeSig true "implementationsSummary" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "implementationsSummary" ((PVar "doc")) (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "++" (EApp (EApp (EVar "answerLines") (EVar "implementationsLines")) (EVar "doc")) (EListLit (EVar "positionsNote")))))
+(DTypeSig false "answerLines" (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "answerLines" ((PVar "found") (PVar "doc")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isSet") (ELit (LString "ambiguous"))) (EVar "doc"))) (EBinOp "++" (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "get") (ELit (LString "matches"))) (EVar "doc"))) (EApp (EVar "missLines") (EVar "doc")) (EApp (EVar "found") (EVar "doc"))) (EApp (EVar "incompleteLines") (EVar "doc"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "get") (ELit (LString "symbol"))) (EVar "doc"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "symbol"))) (EVar "doc")))) (ELit (LString "' is on the line more than once."))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "columnLines") (EVar "found"))) (EApp (EApp (EVar "items") (ELit (LString "matches"))) (EVar "doc")))) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "AMBIGUOUS: ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString ""))) (ELit (LString "note"))) (EVar "doc")))) (ELit (LString "."))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "symbolRowLines") (EVar "False"))) (EApp (EApp (EVar "items") (ELit (LString "matches"))) (EVar "doc"))) (EApp (EVar "incompleteLines") (EVar "doc")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DTypeSig false "columnLines" (TyFun (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "columnLines" ((PVar "found") (PVar "entry")) (EBlock (DoLet false false (PVar "result") (EMatch (EApp (EApp (EVar "get") (ELit (LString "result"))) (EVar "entry")) (arm (PCon "Some" (PAs "locations" (PCon "JArray" PWild))) () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "locations"))))) (arm (PCon "Some" (PVar "answer")) () (EVar "answer")) (arm (PCon "None") () (EApp (EVar "jObject") (EListLit))))) (DoExpr (EMatch (EApp (EApp (EVar "answerLines") (EVar "found")) (EVar "result")) (arm (PList) () (EListLit)) (arm (PCons (PVar "first") (PVar "rest")) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "col ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "col"))) (EVar "entry")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "first"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))))) (EVar "rest"))))))))
+(DTypeSig false "missLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "missLines" ((PVar "doc")) (EBlock (DoLet false false (PVar "hint") (EMatch (EApp (EApp (EVar "get") (ELit (LString "identifiersOnLine"))) (EVar "doc")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString " Identifiers on the line: ")) (EApp (EVar "$core.display") (EApp (EVar "identifiersText") (EApp (EApp (EVar "items") (ELit (LString "identifiersOnLine"))) (EVar "doc"))))) (ELit (LString ".")))))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "nothing found"))) (ELit (LString "note"))) (EVar "doc")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EVar "hint"))) (ELit (LString "")))))))
+(DTypeSig false "definitionLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "definitionLines" ((PVar "doc")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "Defined at ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "locationText")) (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc")))))) (ELit (LString ".")))))
+(DTypeSig false "referencesLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "referencesLines" ((PVar "doc")) (EBlock (DoLet false false (PVar "locations") (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc"))) (DoLet false false (PVar "runs") (EApp (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "a")) (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "b"))))) (EVar "locations"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EMethodRef "length") (EVar "locations"))) (ELit (LString "reference"))))) (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "referenceLine")) (EVar "runs"))))))
+(DTypeSig false "implementationsLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "implementationsLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "textField") (ELit (LString "note"))) (EVar "doc")) (arm (PCon "Some" (PVar "note")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "No implementations: ")) (EApp (EVar "$core.display") (EVar "note"))) (ELit (LString "."))))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "subject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "kind"))) (EVar "doc")))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "name"))) (EVar "doc")))) (ELit (LString "`")))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "total"))) (EVar "doc"))) (ELit (LString "implementation"))))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "implementationLine")) (EApp (EApp (EVar "items") (ELit (LString "implementations"))) (EVar "doc")))))))))
+(DTypeSig false "implementationLine" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "implementationLine" ((PVar "row")) (EBlock (DoLet false false (PVar "clause") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "r")) (EBinOp "++" (EBinOp "++" (ELit (LString ", the method at ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString ""))))) (EApp (EVar "methodRange") (EVar "row")))) (DoLet false false (PVar "inherited") (EIf (EApp (EApp (EVar "isSet") (ELit (LString "usesDefault"))) (EVar "row")) (ELit (LString ", which uses the interface's default")) (ELit (LString "")))) (DoLet false false (PVar "library") (EIf (EApp (EApp (EVar "isSet") (ELit (LString "library"))) (EVar "row")) (ELit (LString " (library)")) (ELit (LString "")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "locationText") (EVar "row")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "header"))) (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "library"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "clause"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "inherited"))) (ELit (LString ""))))))
+(DTypeSig false "methodRange" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "methodRange" ((PVar "row")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "method"))) (EVar "row"))) (EVar "rangeText")))
+(DTypeSig false "incompleteLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "incompleteLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "incomplete"))) (EVar "doc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "INCOMPLETE: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "limitReason") (EVar "why")) (EApp (EVar "unparsedReason") (EVar "why"))) (EIf (EApp (EApp (EVar "isSet") (ELit (LString "fileLimitReached"))) (EVar "why")) (EListLit (ELit (LString "the project has more files than one call reads"))) (EListLit))) (EApp (EVar "otherProjectsReason") (EVar "why"))) (EApp (EApp (EMethodRef "map") (EVar "unplacedReason")) (EApp (EApp (EVar "items") (ELit (LString "unplacedUses"))) (EVar "why")))) (EApp (EVar "possibleReason") (EVar "why")))))))
+(DTypeSig false "limitReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "limitReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "intField") (ELit (LString "limitReached"))) (EVar "why")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "shown")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these are the first ")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "; pass a larger `limit` for more")))))))
+(DTypeSig false "unparsedReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "unparsedReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "unparsedFiles"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "total") (EApp (EApp (EVar "countField") (ELit (LString "unparsedCount"))) (EVar "why"))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "total") (EApp (EMethodRef "length") (EVar "files"))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EBinOp "-" (EVar "total") (EApp (EMethodRef "length") (EVar "files"))))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "nothing is known of what is in files that do not parse: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "filterMap") (EVar "asString")) (EVar "files"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "")))))))))
+(DTypeSig false "otherProjectsReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "otherProjectsReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "otherProjects"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "dirs") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these directories are projects of their own and were not searched; pass one as `file`: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "filterMap") (EVar "asString")) (EVar "dirs"))))) (ELit (LString "")))))))
+(DTypeSig false "unplacedReason" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "unplacedReason" ((PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "count"))) (EVar "row"))) (ELit (LString "more use"))))) (ELit (LString " somewhere in "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "uri"))) (EVar "row")))) (ELit (LString " lines "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "firstLine"))) (EVar "row")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "lastLine"))) (EVar "row")))) (ELit (LString ""))))
+(DTypeSig false "possibleReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "possibleReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "intField") (ELit (LString "possibleFieldUses"))) (EVar "why")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EVar "n")) (ELit (LString "access"))))) (ELit (LString " to a field of this name may read this one or another: "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString ""))) (ELit (LString "note"))) (EVar "why")))) (ELit (LString "")))))))
+(DTypeSig true "searchSummary" (TyFun (TyCon "Json") (TyCon "String")))
+(DFunDef false "searchSummary" ((PVar "doc")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "items") (ELit (LString "symbols"))) (EVar "doc"))) (DoLet false false (PVar "next") (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "cursor")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "More: repeat the call with `cursor` ")) (EApp (EVar "$core.display") (EVar "cursor"))) (ELit (LString ".")))))) (EApp (EApp (EVar "textField") (ELit (LString "nextCursor"))) (EVar "doc")))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "total"))) (EVar "doc"))) (ELit (LString "symbol"))))) (ELit (LString " found, "))) (EApp (EVar "$core.display") (EApp (EMethodRef "length") (EVar "rows")))) (ELit (LString " here. "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "symbolRowLines") (EVar "True"))) (EVar "rows")) (EVar "next")) (EApp (EVar "incompleteLines") (EVar "doc"))))))))
+(DTypeSig false "symbolRowLines" (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "symbolRowLines" ((PVar "whole") (PVar "row")) (EBlock (DoLet false false (PVar "owner") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "o")) (EBinOp "++" (EBinOp "++" (ELit (LString " of ")) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))))) (EApp (EApp (EVar "textField") (ELit (LString "owner"))) (EVar "row")))) (DoLet false false (PVar "place") (EMatch (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "row")) (arm (PCon "None") () (ELit (LString ""))) (arm (PCon "Some" PWild) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " in ")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "module"))) (EVar "row")))) (ELit (LString " at "))) (EApp (EVar "$core.display") (EApp (EVar "locationText") (EVar "row")))) (ELit (LString "")))))) (DoLet false false (PVar "secret") (EIf (EBinOp "==" (EApp (EApp (EVar "get") (ELit (LString "public"))) (EVar "row")) (EApp (EVar "Some") (EApp (EVar "JBool") (EVar "False")))) (ELit (LString ", private")) (ELit (LString "")))) (DoLet false false (PVar "handle") (EApp (EApp (EApp (EVar "option") (ELit (LString ""))) (ELam ((PVar "h")) (EBinOp "++" (EBinOp "++" (ELit (LString ", handle ")) (EApp (EVar "$core.display") (EVar "h"))) (ELit (LString ""))))) (EApp (EApp (EVar "textField") (ELit (LString "handle"))) (EVar "row")))) (DoLet false true (PVar "below") (ELam ((PVar "key")) (EApp (EApp (EApp (EVar "option") (EListLit)) (ELam ((PVar "text")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "indented") (EVar "text")))) (ELit (LString "")))))) (EApp (EApp (EVar "textField") (EVar "key")) (EVar "row"))))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "name"))) (EVar "row")))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "kind"))) (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "owner"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "secret"))) (ELit (LString ")"))) (EApp (EVar "$core.display") (EVar "place"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "handle"))) (ELit (LString ""))) (EIf (EVar "whole") (EApp (EApp (EDictApp "flatMap") (EVar "below")) (EListLit (ELit (LString "signature")) (ELit (LString "doc")) (ELit (LString "body")))) (EListLit))))))
 (DTypeSig false "identifiersText" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "String")))
 (DFunDef false "identifiersText" ((PList)) (ELit (LString "(none)")))
 (DFunDef false "identifiersText" ((PVar "ids")) (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "name"))) (EVar "i")))) (ELit (LString " (col "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "col"))) (EVar "i")))) (ELit (LString ")"))))) (EVar "ids"))))
-(DTypeSig true "referencesSummary" (TyFun (TyCon "Json") (TyCon "String")))
-(DFunDef false "referencesSummary" ((PVar "doc")) (EBlock (DoLet false false (PVar "locations") (EApp (EApp (EVar "items") (ELit (LString "locations"))) (EVar "doc"))) (DoLet false false (PVar "runs") (EApp (EApp (EVar "groupBy") (ELam ((PVar "a") (PVar "b")) (EBinOp "==" (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "a")) (EApp (EApp (EVar "textField") (ELit (LString "uri"))) (EVar "b"))))) (EVar "locations"))) (DoExpr (EApp (EApp (EVar "joinWith") (ELit (LString "\n"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EMethodRef "length") (EVar "locations"))) (ELit (LString "reference"))))) (ELit (LString ". "))) (EApp (EVar "$core.display") (EVar "positionsNote"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "referenceLine")) (EVar "runs")))))))
 (DTypeSig false "referenceLine" (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyCon "String")))
 (DFunDef false "referenceLine" ((PList)) (ELit (LString "")))
 (DFunDef false "referenceLine" ((PAs "uses" (PCons (PVar "first") PWild))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "uri"))) (EVar "first")))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "use")) (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EVar "rangeOf") (EVar "use"))))) (EVar "uses"))))) (ELit (LString ""))))

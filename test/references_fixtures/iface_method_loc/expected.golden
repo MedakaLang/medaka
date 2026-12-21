@@ -1,4 +1,4 @@
-main|ctor|Box  DEF main.mdk:34:19  USES 3  main.mdk:42:14 main.mdk:42:29 main.mdk:42:41
+main|ctor|Box  DEF main.mdk:35:4  USES 3  main.mdk:42:14 main.mdk:42:29 main.mdk:42:41
 main|local|x|1  DEF main.mdk:31:11  USES 1  main.mdk:31:21
 main|method|describe  DEF main.mdk:30:2 main.mdk:31:2  USES 1  main.mdk:42:20
 main|method|shout  DEF main.mdk:32:2 main.mdk:39:2  USES 1  main.mdk:42:35

@@ -1,0 +1,8 @@
+-- An effect label is declared by `effect KV` and used by the `<KV>` of a type: a query
+-- on either token returns both.
+effect KV
+
+peek : Int -> <KV> Int
+peek n = n
+
+main = println 1

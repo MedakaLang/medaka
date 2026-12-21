@@ -1,0 +1,370 @@
+-- compiler/tools/packed_index.mdk — a `RefIndex` as a few flat arrays, to be kept
+-- between calls.
+--
+-- An index of a large project is millions of small cells, and what outlives the build
+-- among them holds on to the memory of everything built beside them.  Here a binder
+-- key and a file are numbers, a site is three integers, and the texts of the keys are
+-- joined in chunks.  The queries answer as `tools/refindex.mdk`'s of the same names do,
+-- except that a `Loc` leaves its file empty: the path beside it says it.
+
+import array.{get as arrayAt}
+import frontend.ast.{Loc(..)}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import hash_map as H
+import list.{reverse, unique}
+import string.{join, split}
+import tools.refindex.{LooseUse(..), RefIndex(..)}
+
+-- [pxTexts] are the binder keys and the names of loose uses, each a number.  [pxSites]
+-- holds the definitions, uses and import members of key `k` from row `pxSiteStart[k]`;
+-- [pxTokens] the located occurrences of file `f` from row `pxTokenStart[f]`.
+export data PackedIndex = PackedIndex {
+  pxTexts : Texts,
+  pxPaths : Array String,
+  pxFiles : HashMap String Int,
+  pxSites : Array Int,
+  pxSiteStart : Array Int,
+  pxTokens : Array Int,
+  pxTokenStart : Array Int,
+  pxLoose : Array Int,
+}
+
+-- # Texts
+
+-- Numbered texts: [txChunks] joins them by newlines, `chunkSize` in each, [txHashes]
+-- is the hash of each, and [txSlots] an open-addressed table of the numbers.
+data Texts = Texts {
+  txChunks : Array String,
+  txHashes : Array Int,
+  txSlots : Array Int,
+}
+
+chunkSize : Int
+chunkSize = 256
+
+packTexts : List String -> Texts
+packTexts texts =
+  let hashes = arrayFromList (map hashString texts)
+  let slots = arrayMake (slotsFor (arrayLength hashes)) (-1)
+  eachIndex (arrayLength hashes) (i =>
+    let slot = freeSlot slots (arrayGetUnsafe i hashes)
+    arraySetUnsafe slot i slots)
+  Texts {
+    txChunks = arrayFromList (map (join "\n") (chunksOf texts)),
+    txHashes = hashes,
+    txSlots = slots,
+  }
+
+-- A power of two, at least half of it free.
+slotsFor : Int -> Int
+slotsFor n = grow 16
+  where
+    grow size = if size >= 2 * n then size else grow (2 * size)
+
+firstSlot : Array Int -> Int -> Int
+firstSlot slots h = bitAnd h (arrayLength slots - 1)
+
+nextSlot : Array Int -> Int -> Int
+nextSlot slots slot = bitAnd (slot + 1) (arrayLength slots - 1)
+
+freeSlot : Array Int -> Int -> Int
+freeSlot slots h = go (firstSlot slots h)
+  where
+    go slot =
+      if arrayGetUnsafe slot slots < 0 then slot else go (nextSlot slots slot)
+
+chunksOf : List String -> List (List String)
+chunksOf texts = go [] 0 texts
+  where
+    go [] _ [] = []
+    go held _ [] = [reverse held]
+    go held n (t :: ts) =
+      if n == chunkSize then
+        reverse held :: go [t] 1 ts
+      else
+        go (t :: held) (n + 1) ts
+
+textAt : Texts -> Int -> String
+textAt texts i =
+  let chunk = arrayGetUnsafe (i / chunkSize) texts.txChunks
+  optionOr "" (arrayAt (i % chunkSize) (arrayFromList (split "\n" chunk)))
+
+numberOf : Texts -> String -> Option Int
+numberOf texts wanted =
+  let h = hashString wanted
+  let go slot = match arrayGetUnsafe slot texts.txSlots
+    i if i < 0 => None
+    i if arrayGetUnsafe i texts.txHashes == h && textAt texts i == wanted =>
+      Some i
+    _ => go (nextSlot texts.txSlots slot)
+  go (firstSlot texts.txSlots h)
+
+-- # Packing
+
+eachIndex : Int -> (Int -> Unit) -> Unit
+eachIndex n f = go 0
+  where
+    go i =
+      if i < n then
+        f i
+        go (i + 1)
+
+-- What a site is to its key.
+siteDef : Int
+siteDef = 0
+
+siteUse : Int
+siteUse = 1
+
+siteImport : Int
+siteImport = 2
+
+siteWidth : Int
+siteWidth = 3
+
+tokenWidth : Int
+tokenWidth = 3
+
+looseWidth : Int
+looseWidth = 8
+
+-- A line and a column as one number.  A column is biased, because a span the parser
+-- synthesised can start before its line.
+place : Int -> Int -> Int
+place line col = line * columnSpan + col + columnSpan / 2
+
+columnSpan : Int
+columnSpan = 16777216
+
+placeLine : Int -> Int
+placeLine p = p / columnSpan
+
+placeCol : Int -> Int
+placeCol p = p % columnSpan - columnSpan / 2
+
+startOf : Loc -> Int
+startOf (Loc _ line col _ _) = place line col
+
+endOf : Loc -> Int
+endOf (Loc _ _ _ line col) = place line col
+
+locOf : Int -> Int -> Loc
+locOf start end =
+  Loc "" (placeLine start) (placeCol start) (placeLine end) (placeCol end)
+
+-- The rows of [groups], one group after another, and where each group starts.
+packRows : Int -> List (List (List Int)) -> (Array Int, Array Int)
+packRows width groups =
+  let total = fold (n g => n + length g) 0 groups
+  let rows = arrayMake (total * width) 0
+  let starts = arrayMake (length groups + 1) 0
+  let at = Ref 0
+  let group = Ref 0
+  each
+    (g =>
+      each
+        (row =>
+          each
+            (x =>
+              arraySetUnsafe !at x rows
+              at := !at + 1)
+            row)
+        g
+      group := !group + 1
+      arraySetUnsafe !group (!at / width) starts)
+    groups
+  (rows, starts)
+
+-- The rows [table] files under [key], oldest first.
+filed : HashMap String (Ref (List a)) -> String -> List a
+filed table key = match hmGet key table
+  Some rows => reverse !rows
+  None => []
+
+export
+pack : RefIndex -> PackedIndex
+pack index =
+  let numbers = hmNew ()
+  let order = Ref []
+  let number text = match hmGet text numbers
+    Some n => n
+    None =>
+      let n = H.size numbers
+      hmSet text n numbers
+      order := text :: !order
+      n
+  let files = hmNew ()
+  let paths = Ref []
+  let file path = match hmGet path files
+    Some n => n
+    None =>
+      let n = H.size files
+      hmSet path n files
+      paths := path :: !paths
+      n
+  each (key => ignore (number key)) (H.keys index.defs)
+  each (key => ignore (number key)) (H.keys index.refs)
+  each (key => ignore (number key)) (H.keys index.imports)
+  let siteKeys = reverse !order
+  each (path => ignore (file path)) (H.keys index.occ)
+  let tokenPaths = reverse !paths
+  let siteRow kind (path, loc) = [file path * 4 + kind, startOf loc, endOf loc]
+  let (sites, siteStart) =
+    packRows
+      siteWidth
+      (map
+        (key =>
+          map (siteRow siteDef) (filed index.defs key)
+            ++ map (siteRow siteUse) (filed index.refs key)
+            ++ map (siteRow siteImport) (filed index.imports key))
+        siteKeys)
+  let tokenRow (loc, key) = [startOf loc, endOf loc, number key]
+  let (tokens, tokenStart) =
+    packRows
+      tokenWidth
+      (map (path => map tokenRow (filed index.occ path)) tokenPaths)
+  let looseRow u =
+    let (start, end) = match u.luAt
+      Some loc => (startOf loc, endOf loc)
+      None => (-1, -1)
+    [
+      number u.luKey,
+      number u.luName,
+      file u.luUri,
+      u.luFirst,
+      u.luLast,
+      start,
+      end,
+      if u.luBinder then 1 else 0,
+    ]
+  let (loose, _) =
+    packRows
+      looseWidth
+      (map
+        (path => map looseRow (filed index.looseIn path))
+        (H.keys index.looseIn))
+  PackedIndex {
+    pxTexts = packTexts (reverse !order),
+    pxPaths = arrayFromList (reverse !paths),
+    pxFiles = files,
+    pxSites = sites,
+    pxSiteStart = siteStart,
+    pxTokens = tokens,
+    pxTokenStart = tokenStart,
+    pxLoose = loose,
+  }
+
+ignore : a -> Unit
+ignore _ = ()
+
+-- # Queries
+
+-- The rows from [first] up to [end] that [read] accepts, in order.
+collect : Int -> Int -> (Int -> Option a) -> List a
+collect first end read = go (end - 1) []
+  where
+    go i acc =
+      if i < first then
+        acc
+      else match read i
+        Some x => go (i - 1) (x :: acc)
+        None => go (i - 1) acc
+
+-- The rows of group [n], for a group that has any.
+bounds : Array Int -> Int -> (Int, Int)
+bounds starts n =
+  if n + 1 < arrayLength starts then
+    (arrayGetUnsafe n starts, arrayGetUnsafe (n + 1) starts)
+  else
+    (0, 0)
+
+sitesOf : Int -> PackedIndex -> String -> List (String, Loc)
+sitesOf kind px key = match numberOf px.pxTexts key
+  None => []
+  Some k =>
+    let (first, end) = bounds px.pxSiteStart k
+    collect first end (row =>
+      let at = row * siteWidth
+      let tag = arrayGetUnsafe at px.pxSites
+      if tag % 4 == kind then
+        Some (
+          arrayGetUnsafe (tag / 4) px.pxPaths,
+          locOf
+            (arrayGetUnsafe (at + 1) px.pxSites)
+            (arrayGetUnsafe (at + 2) px.pxSites),
+        )
+      else
+        None)
+
+export
+defsOf : PackedIndex -> String -> List (String, Loc)
+defsOf = sitesOf siteDef
+
+export
+usesOf : PackedIndex -> String -> List (String, Loc)
+usesOf = sitesOf siteUse
+
+export
+importSitesOf : PackedIndex -> String -> List (String, Loc)
+importSitesOf = sitesOf siteImport
+
+tokenRows : PackedIndex -> String -> (Int -> Int -> Int -> Option a) -> List a
+tokenRows px path read = match hmGet path px.pxFiles
+  None => []
+  Some f =>
+    let (first, end) = bounds px.pxTokenStart f
+    collect first end (row =>
+      let at = row * tokenWidth
+      read
+        (arrayGetUnsafe at px.pxTokens)
+        (arrayGetUnsafe (at + 1) px.pxTokens)
+        (arrayGetUnsafe (at + 2) px.pxTokens))
+
+export
+bindersAtToken : PackedIndex -> String -> Loc -> List String
+bindersAtToken px path loc =
+  let start = startOf loc
+  let end = endOf loc
+  tokenRows px path (s e key =>
+      if s == start && e == end then Some key else None)
+    |> unique
+    |> map (textAt px.pxTexts)
+
+-- The (line, column) starts of the located occurrences on lines [first] to [last].
+export
+occurrenceStarts : PackedIndex -> String -> Int -> Int -> List (Int, Int)
+occurrenceStarts px path first last = tokenRows px path (s _ _ =>
+  let line = placeLine s
+  if first <= line && line <= last then Some (line, placeCol s) else None)
+
+looseWhere : PackedIndex -> (Int -> Int -> Int -> Bool) -> List LooseUse
+looseWhere px wanted = collect 0 (arrayLength px.pxLoose / looseWidth) (row =>
+  let field i = arrayGetUnsafe (row * looseWidth + i) px.pxLoose
+  if wanted (field 0) (field 1) (field 2) then
+    Some LooseUse {
+      luKey = textAt px.pxTexts (field 0),
+      luName = textAt px.pxTexts (field 1),
+      luUri = arrayGetUnsafe (field 2) px.pxPaths,
+      luFirst = field 3,
+      luLast = field 4,
+      luAt = if field 5 < 0 then None else Some (locOf (field 5) (field 6)),
+      luBinder = field 7 == 1,
+    }
+  else
+    None)
+
+-- The uses of the name [name] in [path] that have no position.
+export
+looseUsesNamed : PackedIndex -> String -> String -> List LooseUse
+looseUsesNamed px path name = match (
+  hmGet path px.pxFiles,
+  numberOf px.pxTexts name,
+)
+  (Some f, Some n) => looseWhere px (_ named file => named == n && file == f)
+  _ => []
+
+export
+looseUsesOf : PackedIndex -> String -> List LooseUse
+looseUsesOf px key = match numberOf px.pxTexts key
+  Some k => looseWhere px (keyed _ _ => keyed == k)
+  None => []

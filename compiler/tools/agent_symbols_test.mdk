@@ -1,0 +1,979 @@
+-- Sibling test module for `compiler/tools/agent_symbols.mdk` ([P-TEST-SIBLING]).
+--
+-- Every expected answer below is read off the language's rules (docs/spec/SYNTAX.md
+-- § Modules, docs/spec/SHADOW-SEMANTICS.md L1-L5), not captured from a run.
+--
+-- A place is written as `file: a line of it`, with `^` before the first character of
+-- the name.  A file here holds no two equal lines, so a place names one token.
+
+import fs.{makeDirAll, writeFile as writeText, withTempDir}
+import json.{Json(..), asString, get as member, jArray, jObject, render}
+import list.{findIndex, get}
+import string.{indexOf, join, lines as textLines, replaceOnce, splitOnce, trim}
+import support.path.{baseName, canonicalOrSelf}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
+  expectTextContainsAll, fail
+}
+import frontend.ast.{Loc(..)}
+import tools.agent_symbols.{
+  Answer(..),
+  Coverage(..),
+  Detail(..),
+  Filter(..),
+  HandleError(..),
+  Implementation(..),
+  References(..),
+  Scope(..),
+  Site(..),
+  Snapshot,
+  Symbol(..),
+  SymbolKind(..),
+  Target(..),
+  coverageOf,
+  declarationText,
+  definitionSite,
+  detailsOf,
+  handleOf,
+  identifierTokens,
+  implementations,
+  newSession,
+  openSnapshot,
+  pathInSnapshot,
+  references,
+  resolveHandle,
+  search,
+  snapshotId,
+  sourceText,
+  targetAt,
+  tokenAt,
+}
+
+import tools.mcp_navigation.{
+  definitionReply, implementationsReply, referencesReply, searchReply
+}
+import tools.mcp_reply.{
+  ReplyBody(..), ReplyStyle(..), ToolReply(..), toolResult
+}
+
+-- ── the project ──────────────────────────────────────────────────────────────
+
+alphaSource : String
+alphaSource =
+  """
+-- value and onlyAlpha in a comment are no symbols
+export value : Int
+value = 11
+
+export label : String
+label = "value"
+
+-- | A flat figure.
+public export data Shape = Dot | Disk { radius : Int } | Box Int Int
+  deriving (Eq)
+
+export onlyAlpha : Int -> Int
+onlyAlpha 0 = 0
+onlyAlpha n = onlyAlpha (n - 1)
+
+export interface Area a where
+  area : a -> Int
+  title : a -> String
+  title _ = "none"
+
+impl Area Shape where
+  area Dot = 0
+  area (Disk { radius }) = radius
+  area (Box w h) = w * h
+"""
+
+betaSource : String
+betaSource =
+  """
+export value : Int
+value = 22
+
+public export data Circle = Circle { radius : Int }
+"""
+
+middleSource : String
+middleSource = "export import alpha.{onlyAlpha}\n"
+
+wildSource : String
+wildSource =
+  """
+export wildValue : Int
+wildValue = 1
+
+export helper : Int
+helper = 2
+
+export interface Weigh a where
+  weighWild : a -> Int
+"""
+
+mainSource : String
+mainSource =
+  """
+import alpha as A
+import beta as B
+import alpha.{Shape(..), Area, area, onlyAlpha as only}
+import middle
+import wild.*
+
+sum : Int
+sum = A.value + B.value
+
+shadowed : Int -> Int
+shadowed only = only + 1
+
+letShadow : Int -> Int
+letShadow n =
+  let sum = n + 1
+  sum * 2
+
+viaAlias : Int
+viaAlias = only 3
+
+viaModule : Int
+viaModule = Middle.onlyAlpha 4
+
+viaWild : Int
+viaWild = wildValue + helper
+
+helper : Int
+helper = 5
+
+size : Shape -> Int
+size Dot = 0
+size (Disk { radius }) = radius
+size (Box w h) = w * h
+
+sizes : List Shape -> List Int
+sizes shapes = map size shapes
+
+text : String
+text = "é𝄞 sum \\{intToString sum}"
+
+describe : Area a => a -> Int
+describe thing = area thing
+
+ring : B.Circle -> Int
+ring c = c.radius
+
+round : B.Circle
+round = B.Circle { radius = 3 }
+
+nested : Int -> Int
+nested n = go n
+  where
+    go 0 = 0
+    go m = (sum => sum + m) 1
+
+unknown : Int
+unknown = notDeclared
+
+let rec spin n = spin n
+
+spun : Int -> Int
+spun = spin
+
+interface Weigh a where
+  weigh : a -> Int
+
+data Rock = Rock
+
+impl Weigh Rock where
+  weigh _ = 1
+"""
+
+ringSource : String
+ringSource =
+  """
+import beta.*
+
+export onlyBeta : Circle -> Int
+onlyBeta c = c.radius
+"""
+
+leftSource : String
+leftSource = "export both : Int\nboth = 1\n"
+
+rightSource : String
+rightSource = "export both : Int\nboth = 2\n"
+
+clashSource : String
+clashSource =
+  """
+import left.*
+import right.*
+
+export pick : Int
+pick = both
+"""
+
+brokenSource : String
+brokenSource = "export oops = (1 +\n"
+
+projectFiles : List (String, String)
+projectFiles = [
+  ("alpha.mdk", alphaSource),
+  ("beta.mdk", betaSource),
+  ("middle.mdk", middleSource),
+  ("wild.mdk", wildSource),
+  ("main.mdk", mainSource),
+  ("ring.mdk", ringSource),
+  ("left.mdk", leftSource),
+  ("right.mdk", rightSource),
+  ("clash.mdk", clashSource),
+  ("broken.mdk", brokenSource),
+]
+
+inProject : List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+inProject files body =
+  let result = withTempDir "medaka-agent-symbols-" (dir =>
+    let written = map ((name, text) => writeText "\{dir}/\{name}" text) files
+    if all isOk written then
+      body dir
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+library : Unit -> <IO> String
+library () = canonicalOrSelf "stdlib"
+
+-- ── places ───────────────────────────────────────────────────────────────────
+
+-- The file, zero-based line, and column in characters a place names.
+placeOf : Snapshot -> String -> String -> <IO> Option (String, Int, Int)
+placeOf snap dir place = do
+  (file, marked) <- splitOnce ": " place
+  path <- pathInSnapshot snap "\{dir}/\{file}"
+  text <- sourceText snap path
+  col <- indexOf "^" marked
+  let written = okOr marked (replaceOnce "^" "" marked)
+  line <- findIndex (== written) (textLines text)
+  Some (path, line, col)
+
+okOr : a -> Result e a -> a
+okOr fallback r = resultOr fallback r
+
+shown : Snapshot -> Site -> String
+shown snap (Site path (Loc _ line col _ _)) =
+  let text = optionOr "" (do
+    src <- sourceText snap path
+    get (line - 1) (textLines src))
+  "\{baseName path}: \{stringSlice 0 col text}^\{stringSlice col (stringLength text) text}"
+
+-- The UTF-16 column of a character column: one more per character past U+FFFF.
+utf16Column : String -> Int -> Int
+utf16Column text col =
+  col + count astral (toList (stringToChars (stringSlice 0 col text)))
+
+astral : Char -> Bool
+astral c = charCode c > 0xffff
+
+askAt : Snapshot -> String -> String -> <IO> Answer
+askAt snap dir place = match placeOf snap dir place
+  None => Unbound "no such place in the test: \{place}"
+  Some (path, line, col) =>
+    let text = optionOr "" (sourceText snap path)
+    let tokens = identifierTokens text
+    let lineText = optionOr "" (get line (textLines text))
+    match tokenAt text tokens line (utf16Column lineText col)
+      None => NoName
+      Some tok => targetAt snap path tokens tok
+
+definitionShown : Snapshot -> String -> String -> <IO> String
+definitionShown snap dir place = match askAt snap dir place
+  NoName => "no symbol"
+  Unbound name => "unbound \{name}"
+  Names target => targetShown snap target
+  OneOf _ targets => "one of \{join " | " (map (targetShown snap) targets)}"
+
+targetShown : Snapshot -> Target -> String
+targetShown snap target =
+  option' "no site" (shown snap) (definitionSite snap target)
+
+option' : b -> (a -> b) -> Option a -> b
+option' fallback f x = optionOr fallback (map f x)
+
+-- Every case whose answer is not the expected one: (what, expected, answered).
+mismatches : (Eq a, Debug a) => List (String, a, a) -> Expectation
+mismatches cases = expectEqual [] (filter ((_, want, got) => want /= got) cases)
+
+-- ── definition ───────────────────────────────────────────────────────────────
+
+-- (what the case is about, the place asked about, the one definition)
+definitionCases : List (String, String, String)
+definitionCases = [
+  (
+    "alias import, A",
+    "main.mdk: sum = A.^value + B.value",
+    "alpha.mdk: export ^value : Int",
+  ),
+  (
+    "alias import, B: the same name in another module",
+    "main.mdk: sum = A.value + B.^value",
+    "beta.mdk: export ^value : Int",
+  ),
+  (
+    "a parameter shadows an import",
+    "main.mdk: shadowed only = ^only + 1",
+    "main.mdk: shadowed ^only = only + 1",
+  ),
+  (
+    "a let shadows a top-level value",
+    "main.mdk:   ^sum * 2",
+    "main.mdk:   let ^sum = n + 1",
+  ),
+  (
+    "a lambda parameter shadows a top-level value",
+    "main.mdk:     go m = (sum => ^sum + m) 1",
+    "main.mdk:     go m = (^sum => sum + m) 1",
+  ),
+  (
+    "a renamed import",
+    "main.mdk: viaAlias = ^only 3",
+    "alpha.mdk: export ^onlyAlpha : Int -> Int",
+  ),
+  (
+    "a re-export through a derived qualifier",
+    "main.mdk: viaModule = Middle.^onlyAlpha 4",
+    "alpha.mdk: export ^onlyAlpha : Int -> Int",
+  ),
+  (
+    "a wildcard import",
+    "main.mdk: viaWild = ^wildValue + helper",
+    "wild.mdk: export ^wildValue : Int",
+  ),
+  (
+    "an own binding over a wildcard's",
+    "main.mdk: viaWild = wildValue + ^helper",
+    "main.mdk: ^helper : Int",
+  ),
+  (
+    "an import member",
+    "main.mdk: import alpha.{Shape(..), Area, area, ^onlyAlpha as only}",
+    "alpha.mdk: export ^onlyAlpha : Int -> Int",
+  ),
+  (
+    "a later clause's head",
+    "alpha.mdk: ^onlyAlpha n = onlyAlpha (n - 1)",
+    "alpha.mdk: export ^onlyAlpha : Int -> Int",
+  ),
+  (
+    "a clause group in a where block, without a signature",
+    "main.mdk: nested n = ^go n",
+    "main.mdk:     ^go 0 = 0",
+  ),
+  (
+    "a constructor in a pattern",
+    "main.mdk: size ^Dot = 0",
+    "alpha.mdk: public export data Shape = ^Dot | Disk { radius : Int } | Box Int Int",
+  ),
+  (
+    "a constructor pattern with arguments",
+    "main.mdk: size (^Box w h) = w * h",
+    "alpha.mdk: public export data Shape = Dot | Disk { radius : Int } | ^Box Int Int",
+  ),
+  (
+    "a type whose name a constructor shares",
+    "main.mdk: ring : B.^Circle -> Int",
+    "beta.mdk: public export data ^Circle = Circle { radius : Int }",
+  ),
+  (
+    "a constructor whose name a type shares",
+    "main.mdk: round = B.^Circle { radius = 3 }",
+    "beta.mdk: public export data Circle = ^Circle { radius : Int }",
+  ),
+  (
+    "a method use is defined by the interface",
+    "main.mdk: describe thing = ^area thing",
+    "alpha.mdk:   ^area : a -> Int",
+  ),
+  (
+    "a method clause of an impl is defined by the interface",
+    "alpha.mdk:   ^area Dot = 0",
+    "alpha.mdk:   ^area : a -> Int",
+  ),
+  (
+    "an interface in a constraint",
+    "main.mdk: describe : ^Area a => a -> Int",
+    "alpha.mdk: export interface ^Area a where",
+  ),
+  (
+    "an interface in an impl head",
+    "alpha.mdk: impl ^Area Shape where",
+    "alpha.mdk: export interface ^Area a where",
+  ),
+  (
+    "a prelude method",
+    "main.mdk: sizes shapes = ^map size shapes",
+    "core.mdk:   ^map : (a -> <e> b) -> f a -> <e> f b",
+  ),
+  (
+    "a library name used in a string's hole, past a two-unit character",
+    "main.mdk: text = \"é𝄞 sum \\{^intToString sum}\"",
+    "runtime.mdk: extern ^intToString : Int -> String",
+  ),
+  (
+    "a project name in the same hole",
+    "main.mdk: text = \"é𝄞 sum \\{intToString ^sum}\"",
+    "main.mdk: ^sum : Int",
+  ),
+  (
+    "a word of a string",
+    "main.mdk: text = \"é𝄞 ^sum \\{intToString sum}\"",
+    "no symbol",
+  ),
+  (
+    "a string that spells a value",
+    "alpha.mdk: label = \"^value\"",
+    "no symbol",
+  ),
+  (
+    "a comment that spells a value",
+    "alpha.mdk: -- ^value and onlyAlpha in a comment are no symbols",
+    "no symbol",
+  ),
+  (
+    "a field, in a file that reaches one field of the name",
+    "ring.mdk: onlyBeta c = c.^radius",
+    "beta.mdk: public export data Circle = Circle { ^radius : Int }",
+  ),
+  (
+    "a field, in a file that reaches two: its record's type decides, so both",
+    "main.mdk: ring c = c.^radius",
+    "one of alpha.mdk: public export data Shape = Dot | Disk { ^radius : Int } | Box Int Int | beta.mdk: public export data Circle = Circle { ^radius : Int }",
+  ),
+  (
+    "a field where it is declared",
+    "beta.mdk: public export data Circle = Circle { ^radius : Int }",
+    "beta.mdk: public export data Circle = Circle { ^radius : Int }",
+  ),
+  (
+    "a record's constructor where it is declared",
+    "beta.mdk: public export data Circle = ^Circle { radius : Int }",
+    "beta.mdk: public export data Circle = ^Circle { radius : Int }",
+  ),
+  (
+    "a type where it is declared, beside its constructor",
+    "beta.mdk: public export data ^Circle = Circle { radius : Int }",
+    "beta.mdk: public export data ^Circle = Circle { radius : Int }",
+  ),
+  (
+    "a punned field pattern binds a local",
+    "main.mdk: size (Disk { radius }) = ^radius",
+    "main.mdk: size (Disk { ^radius }) = radius",
+  ),
+  (
+    "a name two wildcard imports bind",
+    "clash.mdk: pick = ^both",
+    "one of right.mdk: export ^both : Int | left.mdk: export ^both : Int",
+  ),
+  (
+    "an own interface over a wildcard's, in an impl head",
+    "main.mdk: impl ^Weigh Rock where",
+    "main.mdk: interface ^Weigh a where",
+  ),
+  (
+    "a use of a top-level let rec",
+    "main.mdk: spun = ^spin",
+    "main.mdk: let rec ^spin n = spin n",
+  ),
+  (
+    "a name with no declaration",
+    "main.mdk: unknown = ^notDeclared",
+    "unbound notDeclared",
+  ),
+]
+
+-- ── references ───────────────────────────────────────────────────────────────
+
+-- (what, the place asked about, the uses, the import members)
+referenceCases : List (String, String, List String, List String)
+referenceCases = [
+  (
+    "one of two values of one name",
+    "alpha.mdk: export ^value : Int",
+    ["main.mdk: sum = A.^value + B.value"],
+    [],
+  ),
+  (
+    "a top-level value under a let, a lambda and a string of its name",
+    "main.mdk: ^sum : Int",
+    ["main.mdk: text = \"é𝄞 sum \\{intToString ^sum}\""],
+    [],
+  ),
+  (
+    "a function reached by its own, a renamed and a re-exported name",
+    "alpha.mdk: export ^onlyAlpha : Int -> Int",
+    [
+      "alpha.mdk: onlyAlpha n = ^onlyAlpha (n - 1)",
+      "main.mdk: viaAlias = ^only 3",
+      "main.mdk: viaModule = Middle.^onlyAlpha 4",
+    ],
+    [
+      "main.mdk: import alpha.{Shape(..), Area, area, ^onlyAlpha as only}",
+      "middle.mdk: export import alpha.{^onlyAlpha}",
+    ],
+  ),
+  (
+    "a constructor used in patterns",
+    "alpha.mdk: public export data Shape = ^Dot | Disk { radius : Int } | Box Int Int",
+    ["alpha.mdk:   area ^Dot = 0", "main.mdk: size ^Dot = 0"],
+    [],
+  ),
+  (
+    "an interface",
+    "alpha.mdk: export interface ^Area a where",
+    [
+      "alpha.mdk: impl ^Area Shape where",
+      "main.mdk: describe : ^Area a => a -> Int"
+    ],
+    ["main.mdk: import alpha.{Shape(..), ^Area, area, onlyAlpha as only}"],
+  ),
+  (
+    "a type",
+    "alpha.mdk: public export data ^Shape = Dot | Disk { radius : Int } | Box Int Int",
+    [
+      "alpha.mdk: impl Area ^Shape where",
+      "main.mdk: size : ^Shape -> Int",
+      "main.mdk: sizes : List ^Shape -> List Int",
+    ],
+    ["main.mdk: import alpha.{^Shape(..), Area, area, onlyAlpha as only}"],
+  ),
+  (
+    "a top-level let rec, its own recursion included",
+    "main.mdk: spun = ^spin",
+    ["main.mdk: let rec spin n = ^spin n", "main.mdk: spun = ^spin"],
+    [],
+  ),
+  (
+    "an imported value an own one hides",
+    "wild.mdk: export ^helper : Int",
+    [],
+    [],
+  ),
+  (
+    "a library function",
+    "main.mdk: text = \"é𝄞 sum \\{^intToString sum}\"",
+    ["main.mdk: text = \"é𝄞 sum \\{^intToString sum}\""],
+    [],
+  ),
+]
+
+referencesShown : Snapshot -> References -> (List String, List String)
+referencesShown snap r =
+  (map (shown snap) r.rfSites, map (shown snap) r.rfImports)
+
+symbolAt : Snapshot -> String -> String -> <IO> Option Symbol
+symbolAt snap dir place = match askAt snap dir place
+  Names (OfSymbol s) => Some s
+  _ => None
+
+implementationsShown : Snapshot -> String -> String -> <IO> List String
+implementationsShown snap dir place = match symbolAt snap dir place
+  None => ["no symbol"]
+  Some s =>
+    map
+      (i =>
+        let method = option' "" (m => " / \{shown snap m}") i.imMethod
+        "\{i.imHeader}\{method}")
+      (filter (i => not i.imLibrary) (optionOr [] (implementations snap s)))
+
+found : Snapshot -> String -> Option SymbolKind -> List String
+found snap text kind =
+  map
+    (s => "\{s.syModule}.\{s.syName}")
+    (search snap Filter { fiText = text, fiKind = kind, fiScope = InProject })
+
+test "a name's definition, references, implementations and search follow its binder" = inProject
+  projectFiles
+  (dir =>
+    let snap = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+    let at place = symbolAt snap dir place
+    [
+        (
+          "definitions",
+          mismatches
+            (map
+              ((what, place, want) =>
+                (what, want, definitionShown snap dir place))
+              definitionCases),
+        ),
+        (
+          "references",
+          mismatches
+            (map
+              ((what, place, uses, imports) => (
+                what,
+                Some (uses, imports),
+                map
+                  (s =>
+                    referencesShown snap (references snap False (OfSymbol s)))
+                  (at place),
+              ))
+              referenceCases),
+        ),
+      ]
+      ++ [
+        (
+          "references with the declaration: signature, clauses and uses in order",
+          expectEqual
+            (Some [
+              "alpha.mdk: export ^onlyAlpha : Int -> Int",
+              "alpha.mdk: ^onlyAlpha 0 = 0",
+              "alpha.mdk: ^onlyAlpha n = onlyAlpha (n - 1)",
+              "alpha.mdk: onlyAlpha n = ^onlyAlpha (n - 1)",
+              "main.mdk: viaAlias = ^only 3",
+              "main.mdk: viaModule = Middle.^onlyAlpha 4",
+            ])
+            (map
+              (s =>
+                map (shown snap) (references snap True (OfSymbol s)).rfSites)
+              (at "main.mdk: viaAlias = ^only 3")),
+        ),
+        (
+          "the clauses of an own interface's impl, under a wildcard's interface",
+          expectEqual
+            (Some ["main.mdk:   ^weigh : a -> Int", "main.mdk:   ^weigh _ = 1"])
+            (map
+              (s =>
+                map (shown snap) (references snap True (OfSymbol s)).rfSites)
+              (at "main.mdk:   ^weigh : a -> Int")),
+        ),
+        (
+          "references of a field: certain where one field is reached, counted where two are",
+          expectEqual
+            (Some (["ring.mdk: onlyBeta c = c.^radius"], 3))
+            (map
+              (s =>
+                let r = references snap False (OfSymbol s)
+                (map (shown snap) r.rfSites, r.rfPossible))
+              (at "ring.mdk: onlyBeta c = c.^radius")),
+        ),
+        (
+          "implementations of an interface",
+          expectEqual
+            ["impl Area Shape"]
+            (implementationsShown
+              snap
+              dir
+              "main.mdk: describe : ^Area a => a -> Int"),
+        ),
+        (
+          "implementations of a method",
+          expectEqual
+            ["impl Area Shape / alpha.mdk:   ^area Dot = 0"]
+            (implementationsShown
+              snap
+              dir
+              "main.mdk: describe thing = ^area thing"),
+        ),
+        (
+          "implementations of a method the instance leaves to its default",
+          expectEqual
+            ["impl Area Shape"]
+            (implementationsShown snap dir "alpha.mdk:   ^title : a -> String"),
+        ),
+        (
+          "implementations for a type, the derived one included",
+          expectEqual
+            ["Shape deriving Eq", "impl Area Shape"]
+            (implementationsShown snap dir "main.mdk: size : ^Shape -> Int"),
+        ),
+        (
+          "search: exact names before longer ones, both modules' values",
+          expectEqual
+            ["alpha.value", "beta.value", "wild.wildValue"]
+            (found snap "value" None),
+        ),
+        (
+          "search: one module's",
+          expectEqual ["beta.value"] (found snap "beta.value" None),
+        ),
+        (
+          "search: the type and the constructor of one name are two symbols",
+          expectEqual
+            [1, 1]
+            (map
+              (kind => length (found snap "Circle" (Some kind)))
+              [KindType, KindConstructor]),
+        ),
+        (
+          "search: a multi-clause function is one symbol",
+          expectEqual ["alpha.onlyAlpha"] (found snap "onlyAlpha" None),
+        ),
+        (
+          "a symbol's signature and doc",
+          expectEqual
+            [("size : Shape -> Int", "")]
+            (map
+              (d => (d.dtSignature, d.dtDoc))
+              (detailsOf snap (toList (at "main.mdk: ^size : Shape -> Int")))),
+        ),
+        (
+          "a type's doc",
+          expectEqual
+            ["A flat figure."]
+            (map
+              (d => trim d.dtDoc)
+              (detailsOf snap (toList (at "main.mdk: size : ^Shape -> Int")))),
+        ),
+        (
+          "a function's body is its signature and every clause",
+          expectEqual
+            (Some
+              "export onlyAlpha : Int -> Int\nonlyAlpha 0 = 0\nonlyAlpha n = onlyAlpha (n - 1)")
+            (map (declarationText snap) (at "main.mdk: viaAlias = ^only 3")),
+        ),
+        (
+          "a file that does not parse is named",
+          expectEqual
+            (["broken.mdk"], True)
+            (
+              map baseName (coverageOf snap).cvUnparsed,
+              (coverageOf snap).cvWhole,
+            ),
+        ),
+      ])
+
+-- ── handles ──────────────────────────────────────────────────────────────────
+
+handleOutcome : Result HandleError (Snapshot, Symbol) -> String
+handleOutcome (Ok (_, s)) = "\{s.syModule}.\{s.syName}"
+handleOutcome (Err (StaleHandle name)) = "stale \{name}"
+handleOutcome (Err MalformedHandle) = "malformed"
+
+test "a handle names one symbol of one snapshot" =
+  inProject
+    [
+      ("runtime.mdk", ""),
+      ("core.mdk", ""),
+      ("a.mdk", "export one : Int\none = 1\n"),
+      ("b.mdk", "export one : Int\none = 2\n"),
+    ]
+    (dir =>
+      let session = newSession ()
+      let open () = openSnapshot session dir "\{dir}/a.mdk"
+      let ones snap = search snap Filter {
+        fiText = "one",
+        fiKind = None,
+        fiScope = InProject,
+      }
+      let first = open ()
+      let handles = map (handleOf first) (ones first)
+      let same = open ()
+      let resolved =
+        map (h => handleOutcome (resolveHandle session dir h)) handles
+      let foreign =
+        map (h => handleOutcome (resolveHandle (newSession ()) dir h)) handles
+      let edited = writeText "\{dir}/b.mdk" "export one : Int\none = 3\n"
+      let stale = map (h => handleOutcome (resolveHandle session dir h)) handles
+      let later = open ()
+      let restored = writeText "\{dir}/b.mdk" "export one : Int\none = 2\n"
+      let again = open ()
+      [
+        (
+          "the edits were written",
+          expectEqual (Ok (), Ok ()) (edited, restored),
+        ),
+        ("each of two names", expectEqual ["a.one", "b.one"] resolved),
+        (
+          "the same sources are the same snapshot",
+          expectEqual (snapshotId first) (snapshotId same),
+        ),
+        ("another session's", expectEqual ["stale one", "stale one"] foreign),
+        (
+          "after an edit elsewhere",
+          expectEqual ["stale one", "stale one"] stale,
+        ),
+        (
+          "an edit makes another snapshot",
+          expectNotEqual (snapshotId first) (snapshotId later),
+        ),
+        (
+          "restored sources are the first snapshot",
+          expectEqual (snapshotId first) (snapshotId again),
+        ),
+        (
+          "text that is no handle",
+          expectEqual
+            ["malformed", "malformed"]
+            (map
+              (h => handleOutcome (resolveHandle session dir h))
+              ["one", "\{snapshotId again}:9999:one"]),
+        ),
+      ])
+
+-- ── replies ──────────────────────────────────────────────────────────────────
+
+-- The text and the object of a reply in a session that takes both.  A client may
+-- show its model either one alone.
+forms : (Json -> ReplyBody) -> Result String Json -> (String, String)
+forms _ (Err why) = ("error: \{why}", "")
+forms body (Ok json) =
+  let result = toolResult Structured ToolReply {
+    body = body json,
+    isError = False,
+    notices = [],
+  }
+  let text = match member "content" result
+    Some (JArray blocks) =>
+      join
+        "\n"
+        (filterMap (b => andThen (member "text" b) asString) (toList blocks))
+    _ => ""
+  (text, optionOr "" (map render (member "structuredContent" result)))
+
+inBoth : List String ->
+  List String ->
+  List String ->
+  (String, String) ->
+  Expectation
+inBoth shared words members (text, object) = expectAll [
+  expectTextContainsAll (shared ++ words) text,
+  expectTextContainsAll (shared ++ members) object,
+]
+
+test "the text and the object of a navigation reply each stand alone" = inProject
+  (("sub.mdk", "sub = 1\n") :: projectFiles)
+  (dir =>
+    let session = newSession ()
+    let nested = "\{dir}/nested"
+    let made = makeDirAll nested
+    let manifest =
+      writeText "\{nested}/medaka.toml" "[project]\nname = \"nested\"\n"
+    let inner = writeText "\{nested}/inner.mdk" "value = 3\n"
+    let place file line name = jObject [
+      ("file", JString "\{dir}/\{file}"),
+      ("line", JInt line),
+      ("symbol", JString name),
+    ]
+    let ask body reply args = forms body (reply session (library ()) args)
+    let searched fields =
+      ask SearchAnswer searchReply (jObject (("file", JString dir) :: fields))
+    [
+      (
+        "setup",
+        expectEqual [True, True] [isOk made, isOk manifest && isOk inner],
+      ),
+      (
+        "one definition",
+        inBoth
+          ["alpha.mdk"]
+          ["Defined at", ":1:7-1:12"]
+          ["\"locations\""]
+          (ask
+            DefinitionAnswer
+            definitionReply
+            (jObject [
+              ("file", JString "\{dir}/main.mdk"),
+              ("line", JInt 7),
+              ("col", JInt 8),
+            ])),
+      ),
+      (
+        "a name two imports bind",
+        inBoth
+          ["left.mdk", "right.mdk"]
+          ["AMBIGUOUS", "more than one import", "handle "]
+          ["\"ambiguous\":true", "\"handle\""]
+          (ask DefinitionAnswer definitionReply (place "clash.mdk" 4 "both")),
+      ),
+      (
+        "references cut short, in a project with a file that does not parse",
+        inBoth
+          ["broken.mdk"]
+          ["1 reference.", "INCOMPLETE: these are the first 1"]
+          ["\"limitReached\":1", "\"locations\""]
+          (ask
+            ReferencesAnswer
+            referencesReply
+            (jObject [
+              ("file", JString "\{dir}/alpha.mdk"),
+              ("line", JInt 12),
+              ("symbol", JString "onlyAlpha"),
+              ("limit", JInt 1),
+            ])),
+      ),
+      (
+        "a field another field may be",
+        inBoth
+          []
+          ["INCOMPLETE", "may read this one or another"]
+          ["\"possibleFieldUses\""]
+          (ask ReferencesAnswer referencesReply (place "beta.mdk" 3 "radius")),
+      ),
+      (
+        "implementations",
+        inBoth
+          ["impl Area Shape", "alpha.mdk"]
+          ["1 implementation for interface `Area`"]
+          ["\"total\":1"]
+          (ask
+            ImplementationsAnswer
+            implementationsReply
+            (jObject [
+              ("file", JString "\{dir}/alpha.mdk"),
+              ("line", JInt 15),
+              ("symbol", JString "Area"),
+            ])),
+      ),
+      (
+        "a search with more to come, beside a project of its own",
+        inBoth
+          ["alpha.mdk", "export value : Int", "nested"]
+          ["3 symbols found, 1 here", "handle ", "`cursor`", "INCOMPLETE"]
+          ["\"nextCursor\"", "\"otherProjects\"", "\"handle\""]
+          (searched [("query", JString "value"), ("limit", JInt 1)]),
+      ),
+      (
+        "uses that have no place",
+        inBoth
+          ["a.mdk"]
+          ["INCOMPLETE: 2 more uses somewhere in a.mdk lines 3-7"]
+          ["\"unplacedUses\""]
+          (forms
+            ReferencesAnswer
+            (Ok
+              (jObject [
+                ("locations", jArray []),
+                (
+                  "incomplete",
+                  jObject [
+                    (
+                      "unplacedUses",
+                      jArray [
+                        jObject [
+                          ("uri", JString "a.mdk"),
+                          ("firstLine", JInt 3),
+                          ("lastLine", JInt 7),
+                          ("count", JInt 2),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ]))),
+      ),
+      (
+        "a handle of other sources",
+        expectTextContainsAll
+          [
+            "error: medaka_definition", "'x' belongs to other sources",
+            "medaka_symbols"
+          ]
+          (fst
+            (ask
+              DefinitionAnswer
+              definitionReply
+              (jObject [("handle", JString "0123456789abcdef:3:x")]))),
+      ),
+    ])

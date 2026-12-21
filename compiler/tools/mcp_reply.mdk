@@ -7,8 +7,8 @@
 -- to stand on its own.
 import json.{Json(..), asObject, asString, jArray, jObject, parse, render}
 import tools.mcp_summary.{
-  definitionSummary, diagnosticsSummary, outlineSummary, referencesSummary,
-  testSummary
+  definitionSummary, diagnosticsSummary, implementationsSummary, outlineSummary,
+  referencesSummary, searchSummary, testSummary
 }
 
 -- What a tool found, before the session decides how it is sent.
@@ -19,9 +19,12 @@ public export data ReplyBody =
   | TestReport Json
   -- The outline's symbols, and what is known of the parse they came from.
   | Outline (List Json) (List (String, Json))
-  -- An array of locations, or an object saying why there is not one answer.
+  -- A navigation tool's answer: an array of locations, or an object saying why
+  -- there is not one or what it may lack.
   | DefinitionAnswer Json
-  | ReferenceLocations Json
+  | ReferencesAnswer Json
+  | ImplementationsAnswer Json
+  | SearchAnswer Json
   | FormatVerdict Bool
 
 -- [notices] are extra members of the result itself, beside `content`. A client
@@ -85,7 +88,9 @@ jsonTextParts (TestReport report) = (render report, None)
 jsonTextParts (Outline symbols parse) =
   (render (jArray symbols), Some (jObject parse))
 jsonTextParts (DefinitionAnswer answer) = (render answer, None)
-jsonTextParts (ReferenceLocations locations) = (render locations, None)
+jsonTextParts (ReferencesAnswer answer) = (render answer, None)
+jsonTextParts (ImplementationsAnswer answer) = (render answer, None)
+jsonTextParts (SearchAnswer answer) = (render answer, None)
 jsonTextParts (FormatVerdict clean) = (render (verdictDocument clean), None)
 
 structuredParts : ReplyBody -> (String, Option Json)
@@ -97,13 +102,20 @@ structuredParts (TestReport report) =
   summarized testSummary (withoutMember "note" report)
 structuredParts (Outline symbols parse) =
   summarized outlineSummary (jObject (("symbols", jArray symbols) :: parse))
-structuredParts (DefinitionAnswer (locations@(JArray _))) =
-  summarized definitionSummary (jObject [("locations", locations)])
-structuredParts (DefinitionAnswer answer) = summarized definitionSummary answer
-structuredParts (ReferenceLocations locations) =
-  summarized referencesSummary (jObject [("locations", locations)])
+structuredParts (DefinitionAnswer answer) =
+  summarized definitionSummary (locationsObject answer)
+structuredParts (ReferencesAnswer answer) =
+  summarized referencesSummary (locationsObject answer)
+structuredParts (ImplementationsAnswer answer) =
+  summarized implementationsSummary answer
+structuredParts (SearchAnswer answer) = summarized searchSummary answer
 structuredParts (FormatVerdict clean) =
   summarized (_ => verdictSummary clean) (verdictDocument clean)
+
+-- `structuredContent` has to be an object.
+locationsObject : Json -> Json
+locationsObject (locations@(JArray _)) = jObject [("locations", locations)]
+locationsObject answer = answer
 
 summarized : (Json -> String) -> Json -> (String, Option Json)
 summarized summary doc = (summary doc, Some doc)

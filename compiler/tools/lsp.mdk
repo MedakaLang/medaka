@@ -192,10 +192,6 @@ export data Kept =
   | KeptOne String HoverEnv
   | KeptGraph String GraphId PartialAnalysis
 
--- Exported alongside `Docs`, `docsPut` and `mcpDocumentKey` so medaka_references
--- (mcp.mdk) can build a single-buffer table and reuse `referencesResult`
--- verbatim — the SAME code path the LSP handler runs, per #254's "one code
--- path" design.
 export
 emptyDocs : Docs
 emptyDocs = docsWithFiles None
@@ -2730,19 +2726,8 @@ projectDefinitionPrepared runtimeSrc coreSrc stdlibDir uri src params docs =
                 (sortBy compareUseLoc (defsOf idx key)))
         (result, updated)
 
--- Exported for medaka_definition (#255) — intra-file only: the lookup
--- scans decls in the SAME `src` it's given and never resolves an import, so a
--- cross-file name simply falls through to `None` → `JNull`, never a wrong
--- same-file match.  `uri` is echoed VERBATIM into the response's `range`'s
--- sibling `uri` field — the MCP handler passes the caller's own `file` string
--- through unmodified (no `uriOfPath` wrapping) so a relative request path stays
--- relative in the result (path-stable for a golden).
-export
-definitionResult : String -> String -> Json -> Json
-definitionResult uri src params =
-  definitionResultParsed uri src params (parseWithPositionsOpt src)
-
-export
+-- The definition of the cursor's name in this source alone; a name another file defines
+-- has none.
 definitionResultParsed : String ->
   String ->
   Json ->
@@ -2754,56 +2739,8 @@ definitionResultParsed uri src params parsed = match cursorIdentifier src params
     Some range => jArray [jObject [("uri", JString uri), ("range", range)]]
   None => JNull
 
--- Resolve a set of columns using one index and one parse.
-export
-definitionResultsWithIndex : SourceIndex ->
-  String ->
-  String ->
-  Int ->
-  List Int ->
-  List Json
-definitionResultsWithIndex index uri src line cols =
-  definitionResultsParsed index uri src line cols (parseWithPositionsOpt src)
-
-export
-definitionResultsParsed : SourceIndex ->
-  String ->
-  String ->
-  Int ->
-  List Int ->
-  Option (List Decl, Positions) ->
-  List Json
-definitionResultsParsed index uri src line cols parsed =
-  let chars = stringToChars src
-  map
-    (col =>
-      definitionIndexed uri (arrayLength chars) index chars parsed line col)
-    cols
-
-definitionIndexed : String ->
-  Int ->
-  SourceIndex ->
-  Array Char ->
-  Option (List Decl, Positions) ->
-  Int ->
-  Int ->
-  Json
-definitionIndexed uri sourceLength index chars parsed line col =
-  match sourceCursorIndexed index (jObject [("position", jPosition line col)])
-    None => JNull
-    Some (ln, cp) => match identifierAtIndexed index chars ln cp
-      None => JNull
-      Some name => match parsed
-        None => JNull
-        Some (decls, positions) =>
-          match defZip index sourceLength decls (positionsDecls positions) name
-            None => JNull
-            Some range =>
-              jArray [jObject [("uri", JString uri), ("range", range)]]
-
--- textDocument/references → Location[] (cross-file, #254 Stage 1). Shares the
--- MVP substrate with the medaka_references MCP tool (mcp.mdk calls this
--- SAME function): build (or load-and-build) the whole-project reference index
+-- textDocument/references → Location[] (cross-file, #254 Stage 1): build (or
+-- load-and-build) the whole-project reference index
 -- rooted at this buffer's project, resolve the click to a `BinderKey` via
 -- `binderAt`, then emit every recorded use — plus the def site when
 -- `includeDeclaration` (default true, F6) — as `{uri, range}` pairs across
@@ -2837,7 +2774,7 @@ handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
   writeMessage (responseMsg idJson result)
   updated
 
--- Exported for medaka_references (#254) — TRUE WHOLE-PROJECT scope, not
+-- TRUE WHOLE-PROJECT scope, not
 -- one entry's import closure (#254 Stage 1.1: the entry-rooted
 -- `buildRefIndex` only walks the clicked file's OWN imports downward, so a
 -- query on a leaf module's DEFINITION missed every use in a file that
@@ -2858,20 +2795,6 @@ handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
 -- intra-project only — `buildRefIndexProject` enumerates under the project
 -- root alone, never the separate stdlib root, so it never descends into
 -- stdlib/prelude bodies.
-export
-referencesResult : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Json ->
-  Docs ->
-  <IO> Json
-referencesResult runtimeSrc coreSrc stdlibDir uri src params docs =
-  let (result, _) =
-    referencesResultPrepared runtimeSrc coreSrc stdlibDir uri src params docs
-  result
-
 referencesResultPrepared : String ->
   String ->
   String ->

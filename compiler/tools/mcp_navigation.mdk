@@ -1,0 +1,710 @@
+-- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
+-- schemas, the decoding of their arguments, and the JSON of their answers.  What a
+-- name means is `tools/agent_symbols.mdk`'s.
+--
+-- Each `*Reply` answers `Ok` with the result's JSON, or `Err` with a message about the
+-- call itself (a missing argument, an unreadable file, a handle of other sources).
+--
+-- An answer that covers everything it was asked about is a bare array where the tool
+-- always gave one.  An answer that may lack something is an object that says what
+-- (`incomplete`), so an array is never a partial result.
+
+import frontend.ast.{Loc(..)}
+import json.{Json(..), asInt, get, jArray, jObject}
+import list.{drop, span, take}
+import string.{join, split}
+import support.path.{hostTextAt}
+import support.source_index.{
+  SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
+}
+import tools.agent_symbols.{
+  Answer(..),
+  Coverage(..),
+  Detail(..),
+  Filter(..),
+  HandleError(..),
+  Implementation(..),
+  References(..),
+  Scope(..),
+  Session,
+  Site(..),
+  Snapshot,
+  Symbol(..),
+  SymbolKind(..),
+  Target(..),
+  Tok(..),
+  coverageOf,
+  declarationText,
+  definitionSite,
+  detailsOf,
+  handleOf,
+  identifierTokens,
+  implementations,
+  kindName,
+  openSnapshot,
+  pathInSnapshot,
+  references,
+  resolveHandle,
+  search,
+  siteOrder,
+  snapshotId,
+  sourceText,
+  targetAt,
+  tokenAt,
+  tokensOnLine,
+}
+import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_positions.{jRangeOfLoc}
+
+-- ── schemas ──────────────────────────────────────────────────────────────────
+
+property : String -> String -> String -> (String, Json)
+property name kind description = (
+  name,
+  jObject [("type", JString kind), ("description", JString description)],
+)
+
+objectSchema : List (String, Json) -> List String -> Json
+objectSchema properties required =
+  jObject
+    ([("type", JString "object"), ("properties", jObject properties)]
+      ++ (if isEmpty required then
+        []
+      else
+        [("required", jArray (map JString required))]))
+
+placeProperties : List (String, Json)
+placeProperties = [
+  property "file" "string" "Path to the .mdk file to query.",
+  property
+    "line"
+    "integer"
+    "0-based line of the position (LSP-style, first line is 0).",
+  property
+    "col"
+    "integer"
+    "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one.",
+  property
+    "symbol"
+    "string"
+    "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one.",
+  property
+    "handle"
+    "string"
+    "A symbol's `handle` from medaka_symbols, instead of file/line/col.",
+]
+
+limitProperty : String -> (String, Json)
+limitProperty fallback =
+  property "limit" "integer" "Most rows to return (default \{fallback})."
+
+export
+definitionSchema : Json
+definitionSchema = objectSchema placeProperties []
+
+export
+referencesSchema : Json
+referencesSchema =
+  objectSchema
+    (placeProperties
+      ++ [
+        property
+          "includeDeclaration"
+          "boolean"
+          "Include the symbol's own declaration site in the result. Default true.",
+        limitProperty "1000",
+      ])
+    []
+
+export
+implementationsSchema : Json
+implementationsSchema =
+  objectSchema (placeProperties ++ [limitProperty "200"]) []
+
+export
+symbolsSchema : Json
+symbolsSchema =
+  objectSchema
+    [
+      property
+        "file"
+        "string"
+        "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here.",
+      property
+        "query"
+        "string"
+        "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything.",
+      property
+        "scope"
+        "string"
+        "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\".",
+      property
+        "kind"
+        "string"
+        "With 'query': value, type, interface, constructor, field, method or effect.",
+      property
+        "body"
+        "boolean"
+        "With 'query': include each declaration's source text. Default false.",
+      limitProperty "50, at most 500",
+      property
+        "cursor"
+        "string"
+        "The `nextCursor` of the previous page, with the same other arguments.",
+    ]
+    []
+
+-- ── arguments ────────────────────────────────────────────────────────────────
+
+intField : String -> Json -> Option Int
+intField key args = do
+  v <- get key args
+  asInt v
+
+boolField : String -> Bool -> Json -> Bool
+boolField key fallback args = match get key args
+  Some (JBool b) => b
+  _ => fallback
+
+-- An empty string reads as an argument not given.
+textField : String -> Json -> Option String
+textField key args = match fieldStr key args
+  Some "" => None
+  other => other
+
+limitOf : Int -> Int -> Json -> Int
+limitOf fallback most args =
+  max 1 (min most (optionOr fallback (intField "limit" args)))
+
+-- What a call is about: a declared symbol, or the identifiers a line and column or a
+-- name pick out of a file.
+data Subject = BySymbol Snapshot Symbol | ByPlace Place
+
+data Place = Place {
+  plSnap : Snapshot,
+  -- the file as the caller and as the snapshot spell it
+  plFile : String,
+  plPath : String,
+  plText : String,
+  plTokens : List Tok,
+  plLine : Int,
+  plAt : At,
+}
+
+-- Two ways to say where on a line, neither a failure of the other.
+-- lint-disable-next-line rule-clone-type
+data At = AtColumn Int | AtName String
+
+subjectOf : String -> Session -> String -> Json -> <IO> Result String Subject
+subjectOf tool session stdlibDir args = match textField "handle" args
+  Some handle => match resolveHandle session stdlibDir handle
+    Ok (snap, symbol) => Ok (BySymbol snap symbol)
+    Err e => Err "\{tool}: \{handleRefusal handle e}"
+  None => map ByPlace (placeOf tool session stdlibDir args)
+
+handleRefusal : String -> HandleError -> String
+handleRefusal handle MalformedHandle =
+  "'\{handle}' is not a symbol handle; medaka_symbols {\"query\": \"<name>\"} gives handles"
+handleRefusal _ (StaleHandle name) =
+  "the handle for '\{name}' belongs to other sources: a file changed since, or another server gave it. Search again with medaka_symbols {\"query\": \"\{name}\"}"
+
+placeOf : String -> Session -> String -> Json -> <IO> Result String Place
+placeOf tool session stdlibDir args = match (
+  fieldStr "file" args,
+  intField "line" args,
+)
+  (Some file, Some line) => do
+    at <- atOf tool args
+    _ <- mapErr
+      (e => "\{tool}: cannot read file '\{file}': \{hostTextAt file e}")
+      (readFile file)
+    let snap = openSnapshot session stdlibDir file
+    match pathInSnapshot snap file
+      None =>
+        Err "\{tool}: '\{file}' is not a .mdk file of the project it is in"
+      Some path =>
+        let text = optionOr "" (sourceText snap path)
+        Ok Place {
+          plSnap = snap,
+          plFile = file,
+          plPath = path,
+          plText = text,
+          plTokens = identifierTokens text,
+          plLine = line,
+          plAt = at,
+        }
+  _ =>
+    Err
+      "\{tool}: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)"
+
+atOf : String -> Json -> Result String At
+atOf tool args = match (intField "col" args, textField "symbol" args)
+  (Some _, Some _) =>
+    Err
+      "\{tool}: provide exactly one of 'col' (integer) or 'symbol' (string), not both"
+  (None, None) =>
+    Err
+      "\{tool}: missing argument — provide 'col' (integer) or 'symbol' (string)"
+  (Some col, None) => Ok (AtColumn col)
+  (None, Some name) => Ok (AtName name)
+
+-- ── places in JSON ───────────────────────────────────────────────────────────
+
+rangeOf : Snapshot -> Site -> Json
+rangeOf snap (Site path loc) =
+  jRangeOfLoc (indexSource (optionOr "" (sourceText snap path))) loc
+
+location : Snapshot -> (String -> String) -> Site -> Json
+location snap uri (site@(Site path _)) =
+  jObject [("uri", JString (uri path)), ("range", rangeOf snap site)]
+
+documentUri : String -> String
+documentUri path = uriOfPath (mcpDocumentKey path)
+
+-- The sites of one file share an index of its text.
+locations : Snapshot -> List Site -> List Json
+locations _ [] = []
+locations snap ((Site path loc) :: rest) =
+  let index = indexSource (optionOr "" (sourceText snap path))
+  let (here, later) = span ((Site p _) => p == path) rest
+  map
+      ((Site _ l) => jObject [
+        ("uri", JString (documentUri path)),
+        ("range", jRangeOfLoc index l),
+      ])
+      (Site path loc :: here)
+    ++ locations snap later
+
+columnOf : SourceIndex -> Tok -> Int
+columnOf index tok =
+  let (Loc _ line col _ _) = tok.tkLoc
+  optionOr 0 (do
+    offset <- sourcePositionToOffset index line col
+    (_, unit) <- offsetToUtf16Position index offset
+    Some unit)
+
+-- The identifiers of a zero-based line of [text] with their UTF-16 columns.
+export
+identifiersOnLine : String -> Int -> List (String, Int)
+identifiersOnLine text line =
+  columnsOf text (tokensOnLine (identifierTokens text) line)
+
+columnsOf : String -> List Tok -> List (String, Int)
+columnsOf text tokens =
+  let index = indexSource text
+  map (t => (t.tkText, columnOf index t)) tokens
+
+lineExists : String -> Int -> Bool
+lineExists text line =
+  isSome (sourcePositionToOffset (indexSource text) (line + 1) 0)
+
+-- The fields of an answer that found nothing, naming what is on the line instead.
+missFields : Place -> String -> List (String, Json)
+missFields place note =
+  let base = [("matches", jArray []), ("note", JString note)]
+  if lineExists place.plText place.plLine then
+    base
+      ++ [
+        (
+          "identifiersOnLine",
+          jArray
+            (map
+              ((name, col) =>
+                jObject [("name", JString name), ("col", JInt col)])
+              (columnsOf
+                place.plText
+                (tokensOnLine place.plTokens place.plLine))),
+        ),
+      ]
+  else
+    base
+
+incompleteFields : List (String, Json) -> List (String, Json)
+incompleteFields [] = []
+incompleteFields fields = [("incomplete", jObject fields)]
+
+-- What the snapshot of the project does not hold.
+unparsedFields : Snapshot -> List (String, Json)
+unparsedFields snap =
+  let coverage = coverageOf snap
+  let files = coverage.cvUnparsed
+  (if isEmpty files then
+      []
+    else
+      [
+        ("unparsedFiles", jArray (map JString (take 20 files))),
+        ("unparsedCount", JInt (length files)),
+      ])
+    ++ (if coverage.cvWhole then [] else [("fileLimitReached", JBool True)])
+
+-- What a search of the project did not enter.
+otherProjectFields : Snapshot -> Scope -> List (String, Json)
+otherProjectFields snap scope = match (coverageOf snap).cvOthers
+  _ if scope == InLibrary => []
+  [] => []
+  dirs => [("otherProjects", jArray (map JString dirs))]
+
+-- ── medaka_definition ────────────────────────────────────────────────────────
+
+export
+definitionReply : Session -> String -> Json -> <IO> Result String Json
+definitionReply session stdlibDir args = do
+  subject <- subjectOf "medaka_definition" session stdlibDir args
+  Ok (match subject
+    BySymbol snap symbol => definitionOf snap identity (OfSymbol symbol)
+    ByPlace place => match place.plAt
+      AtColumn col => definitionAt place col
+      AtName name => overColumns place name (definitionAt place))
+
+-- One answer per identifier of the name [name] on the line.
+overColumns : Place -> String -> (Int -> Json) -> Json
+overColumns place name answer =
+  let line = place.plLine
+  let columns =
+    columnsOf
+      place.plText
+      (filter (t => t.tkText == name) (tokensOnLine place.plTokens line))
+  match columns
+    [] =>
+      if lineExists place.plText line then
+        jObject
+          (missFields
+            place
+            "no identifier named '\{name}' on line \{intToString line} of '\{place.plFile}'")
+      else
+        jObject
+          (missFields
+            place
+            "line \{intToString line} does not exist in '\{place.plFile}'")
+    [(_, col)] => answer col
+    many => jObject [
+      ("ambiguous", JBool True),
+      ("symbol", JString name),
+      (
+        "matches",
+        jArray
+          (map
+            ((_, col) => jObject [("col", JInt col), ("result", answer col)])
+            many),
+      ),
+    ]
+
+answerAt : Place -> Int -> Answer
+answerAt place col = match tokenAt place.plText place.plTokens place.plLine col
+  None => NoName
+  Some tok => targetAt place.plSnap place.plPath place.plTokens tok
+
+-- The file the caller asked about keeps the spelling the caller gave it.
+asAsked : Place -> String -> String
+asAsked place path = if path == place.plPath then place.plFile else path
+
+definitionAt : Place -> Int -> Json
+definitionAt place col = match answerAt place col
+  Names target => definitionOf place.plSnap (asAsked place) target
+  other => missOrMany place col other
+
+definitionOf : Snapshot -> (String -> String) -> Target -> Json
+definitionOf snap uri target = match definitionSite snap target
+  Some site => jArray [location snap uri site]
+  None => jObject [
+    ("matches", jArray []),
+    (
+      "note",
+      JString
+        "a local binding of its own declaration, whose place this index does not have",
+    ),
+  ]
+
+missOrMany : Place -> Int -> Answer -> Json
+missOrMany place col answer =
+  let at = "line \{intToString place.plLine} col \{intToString col}"
+  match answer
+    OneOf why targets =>
+      let snap = place.plSnap
+      jObject
+        ([
+            ("ambiguous", JBool True),
+            ("note", JString why),
+            ("matches", jArray (map (targetRow snap (asAsked place)) targets)),
+          ]
+          ++ incompleteFields (unparsedFields snap))
+    Unbound name =>
+      jObject
+        (missFields
+            place
+            "`\{name}` at \{at} has no declaration in the project, its dependencies or the standard library"
+          ++ incompleteFields (unparsedFields place.plSnap))
+    _ =>
+      let note =
+        if any (== place.plPath) (coverageOf place.plSnap).cvUnparsed then
+          "'\{place.plFile}' does not parse, so what its names mean is not known; medaka_check says why"
+        else
+          "no symbol at \{at}"
+      jObject (missFields place note)
+
+targetRow : Snapshot -> (String -> String) -> Target -> Json
+targetRow snap uri (OfSymbol s) =
+  jObject (symbolFields snap uri s (definitionSite snap (OfSymbol s)))
+targetRow _ _ (OfLocal _ name) =
+  jObject [("name", JString name), ("kind", JString "local")]
+
+-- ── medaka_references ────────────────────────────────────────────────────────
+
+export
+referencesReply : Session -> String -> Json -> <IO> Result String Json
+referencesReply session stdlibDir args = do
+  subject <- subjectOf "medaka_references" session stdlibDir args
+  let answer snap target =
+    referencesOf
+      snap
+      (boolField "includeDeclaration" True args)
+      (limitOf 1000 100000 args)
+      target
+  Ok (match subject
+    BySymbol snap symbol => answer snap (OfSymbol symbol)
+    ByPlace place =>
+      let at col = match answerAt place col
+        Names target => answer place.plSnap target
+        other => missOrMany place col other
+      match place.plAt
+        AtColumn col => at col
+        AtName name => overColumns place name at)
+
+referencesOf : Snapshot -> Bool -> Int -> Target -> Json
+referencesOf snap withDefinition limit target =
+  let found = references snap withDefinition target
+  let sites = mergeSites found.rfSites found.rfImports
+  let total = length sites
+  let rows = jArray (locations snap (take limit sites))
+  let missing =
+    (if total > limit then
+        [("limitReached", JInt limit), ("total", JInt total)]
+      else
+        [])
+      ++ (if isEmpty found.rfUnplaced then
+        []
+      else
+        [
+          (
+            "unplacedUses",
+            jArray (map unplacedRow (take limit found.rfUnplaced)),
+          ),
+        ])
+      ++ (if found.rfPossible == 0 then
+        []
+      else
+        [
+          ("possibleFieldUses", JInt found.rfPossible),
+          (
+            "note",
+            JString
+              "possibleFieldUses counts accesses to a field of this name in files that reach more than one; the record's type decides, which medaka_type_at gives",
+          ),
+        ])
+      ++ (match target
+        OfSymbol _ => unparsedFields snap
+        -- a local is used in its own declaration only
+        OfLocal _ _ => [])
+  if isEmpty missing then
+    rows
+  else
+    jObject [("locations", rows), ("incomplete", jObject missing)]
+
+-- A use the index knows of but cannot point at, by the lines of its declaration.
+unplacedRow : (Site, Int) -> Json
+unplacedRow (Site path (Loc _ first _ last _), count) = jObject [
+  ("uri", JString (documentUri path)),
+  ("firstLine", JInt (first - 1)),
+  ("lastLine", JInt (last - 1)),
+  ("count", JInt count),
+]
+
+mergeSites : List Site -> List Site -> List Site
+mergeSites [] ys = ys
+mergeSites xs [] = xs
+mergeSites (x :: xs) (y :: ys) =
+  if siteOrder x <= siteOrder y then
+    x :: mergeSites xs (y :: ys)
+  else
+    y :: mergeSites (x :: xs) ys
+
+-- ── medaka_implementations ───────────────────────────────────────────────────
+
+export
+implementationsReply : Session -> String -> Json -> <IO> Result String Json
+implementationsReply session stdlibDir args = do
+  subject <- subjectOf "medaka_implementations" session stdlibDir args
+  let limit = limitOf 200 100000 args
+  Ok (match subject
+    BySymbol snap symbol => implementationsOf snap limit symbol
+    ByPlace place =>
+      let at col = match answerAt place col
+        Names (OfSymbol s) => implementationsOf place.plSnap limit s
+        Names (OfLocal _ name) =>
+          jObject (missFields place "`\{name}` is a local binding")
+        other => missOrMany place col other
+      match place.plAt
+        AtColumn col => at col
+        AtName name => overColumns place name at)
+
+implementationsOf : Snapshot -> Int -> Symbol -> Json
+implementationsOf snap limit symbol = match implementations snap symbol
+  None => jObject [
+    ("implementations", jArray []),
+    (
+      "note",
+      JString
+        "`\{symbol.syName}` is a \{kindName symbol.syKind}; an interface, one of its methods, or a type has implementations",
+    ),
+  ]
+  Some rows =>
+    let missing =
+      (if length rows > limit then [("limitReached", JInt limit)] else [])
+        ++ unparsedFields snap
+    jObject
+      ([
+          ("name", JString symbol.syName),
+          ("kind", JString (kindName symbol.syKind)),
+          ("total", JInt (length rows)),
+          (
+            "implementations",
+            jArray
+              (map
+                (implementationRow snap (symbol.syKind == KindMethod))
+                (take limit rows)),
+          ),
+        ]
+        ++ incompleteFields missing)
+
+implementationRow : Snapshot -> Bool -> Implementation -> Json
+implementationRow snap ofMethod i =
+  let method = match i.imMethod
+    Some site => [("method", rangeOf snap site)]
+    None => if ofMethod then [("usesDefault", JBool True)] else []
+  let (Site path _) = i.imSite
+  jObject
+    ([
+        ("header", JString i.imHeader),
+        ("interface", JString i.imInterface),
+        ("uri", JString path),
+        ("range", rangeOf snap i.imSite),
+      ]
+      ++ method
+      ++ flag "derived" i.imDerived
+      ++ flag "library" i.imLibrary)
+
+flag : String -> Bool -> List (String, Json)
+flag name on = if on then [(name, JBool True)] else []
+
+-- ── medaka_symbols, searching ────────────────────────────────────────────────
+
+-- Whether a medaka_symbols call searches the project; without a query it outlines
+-- one file.
+export
+asksForSearch : Json -> Bool
+asksForSearch args = isSome (fieldStr "query" args)
+
+export
+searchReply : Session -> String -> Json -> <IO> Result String Json
+searchReply session stdlibDir args = do
+  scope <- scopeOf (fieldStr "scope" args)
+  kind <- kindOf (textField "kind" args)
+  let snap =
+    openSnapshot session stdlibDir (optionOr "." (textField "file" args))
+  start <- startOf snap (textField "cursor" args)
+  let found = search snap Filter {
+    fiText = optionOr "" (fieldStr "query" args),
+    fiKind = kind,
+    fiScope = scope,
+  }
+  let total = length found
+  let end = start + limitOf 50 500 args
+  let page = detailsOf snap (take (end - start) (drop start found))
+  let withBody = boolField "body" False args
+  Ok
+    (jObject
+      ([
+          ("snapshot", JString (snapshotId snap)),
+          ("total", JInt total),
+          ("symbols", jArray (map (searchRow snap withBody) page)),
+        ]
+        ++ (if end < total then
+          [("nextCursor", JString "\{snapshotId snap}:\{intToString end}")]
+        else
+          [])
+        ++ incompleteFields
+          (unparsedFields snap ++ otherProjectFields snap scope)))
+
+scopeOf : Option String -> Result String Scope
+scopeOf None = Ok InProject
+scopeOf (Some "project") = Ok InProject
+scopeOf (Some "library") = Ok InLibrary
+scopeOf (Some "all") = Ok Everywhere
+scopeOf (Some other) =
+  Err
+    "medaka_symbols: 'scope' is \"project\", \"library\" or \"all\", not '\{other}'"
+
+symbolKinds : List SymbolKind
+symbolKinds = [
+  KindValue,
+  KindType,
+  KindInterface,
+  KindConstructor,
+  KindField,
+  KindMethod,
+  KindEffect,
+]
+
+kindOf : Option String -> Result String (Option SymbolKind)
+kindOf None = Ok None
+kindOf (Some name) = match find (k => kindName k == name) symbolKinds
+  Some k => Ok (Some k)
+  None =>
+    Err
+      "medaka_symbols: 'kind' is one of \{join ", " (map kindName symbolKinds)}, not '\{name}'"
+
+startOf : Snapshot -> Option String -> Result String Int
+startOf _ None = Ok 0
+startOf snap (Some cursor) = match split ":" cursor
+  [id, place] if id == snapshotId snap => match stringToInt place
+    Some n if n >= 0 => Ok n
+    _ => Err staleCursor
+  _ => Err staleCursor
+
+staleCursor : String
+staleCursor =
+  "medaka_symbols: this cursor belongs to other sources; repeat the search without 'cursor'"
+
+searchRow : Snapshot -> Bool -> Detail -> Json
+searchRow snap withBody d =
+  let s = d.dtSymbol
+  jObject
+    (symbolFields snap identity s (Some d.dtSite)
+      ++ [("signature", JString d.dtSignature)]
+      ++ (if d.dtDoc == "" then [] else [("doc", JString d.dtDoc)])
+      ++ (if withBody then
+        [("body", JString (declarationText snap s))]
+      else
+        []))
+
+symbolFields : Snapshot ->
+  (String -> String) ->
+  Symbol ->
+  Option Site ->
+  List (String, Json)
+symbolFields snap uri s site =
+  let (at@(Site path _)) = optionOr s.sySite site
+  [
+      ("handle", JString (handleOf snap s)),
+      ("name", JString s.syName),
+      ("kind", JString (kindName s.syKind)),
+      ("module", JString s.syModule),
+    ]
+    ++ (match s.syOwner
+      Some owner => [("owner", JString owner)]
+      None => [])
+    ++ [
+      ("public", JBool s.syPublic),
+      ("uri", JString (uri path)),
+      ("range", rangeOf snap at),
+    ]

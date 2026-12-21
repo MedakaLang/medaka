@@ -103,18 +103,13 @@ count = 6
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
-rule = "rule-comment-emoji"
-count = 12
-
-[[entry]]
-file = "compiler/driver/loader.mdk"
 rule = "rule-comment-shout"
-count = 8
+count = 1
 
 [[entry]]
 file = "compiler/driver/loader.mdk"
 rule = "rule-stdlib-reimpl"
-count = 3
+count = 2
 
 [[entry]]
 file = "compiler/driver/main_autoprint.mdk"
@@ -443,13 +438,8 @@ count = 1
 
 [[entry]]
 file = "compiler/tools/refindex.mdk"
-rule = "rule-comment-emoji"
-count = 3
-
-[[entry]]
-file = "compiler/tools/refindex.mdk"
 rule = "rule-comment-shout"
-count = 5
+count = 3
 
 [[entry]]
 file = "compiler/tools/refindex.mdk"

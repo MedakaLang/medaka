@@ -1,5 +1,5 @@
 # META
-source_lines=3586
+source_lines=3609
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -2095,6 +2095,29 @@ rewrittenPath (EdgeTo { written, id }) path =
   if key == written then path else rewriteUsePath key path
 rewrittenPath (EdgeMissing _ _ _) path = path
 
+-- [prog] with each import naming the key [keyOf] answers for the module it reads, by
+-- the rules `importEdges` and `rewriteDecls` apply in a load: `import a.b` reads the
+-- module `a.b` when there is one.  An import [keyOf] has no answer for is left as
+-- written.  A tool that indexes files outside a load keys their imports with this.
+export
+rekeyImports : (String -> <IO> Option String) -> List Decl -> <IO> List Decl
+rekeyImports keyOf prog = map rekeyed prog
+  where
+    rekeyed (DUse exported path loc) =
+      let m = useModId path
+      if m == "core" then
+        DUse exported path loc
+      else
+        DUse exported (rekeyedPath (importSpelling m path) path) loc
+    rekeyed d = d
+    rekeyedPath (ReadsModule m) path = rewrittenTo (keyOf m) m path
+    rekeyedPath (ModuleElseName whole m) path = match keyOf whole
+      Some key => UseName [key]
+      None => rewrittenTo (keyOf m) m path
+    rewrittenTo None _ path = path
+    rewrittenTo (Some key) m path =
+      if key == m then path else rewriteUsePath key path
+
 -- ── DFS topological sort (dependency-first; leaves before roots) ──
 --
 -- threads (visited, acc): visited = modules fully processed (Done); the stack
@@ -4043,6 +4066,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "rewrittenPath" ((PRec "EdgeTo" ((rf "nested" (PCon "True")) (rf "id" None)) false) PWild) (EApp (EVar "UseName") (EListLit (EApp (EVar "moduleKey") (EVar "id")))))
 (DFunDef false "rewrittenPath" ((PRec "EdgeTo" ((rf "written" None) (rf "id" None)) false) (PVar "path")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (EVar "written")) (EVar "path") (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))))))
 (DFunDef false "rewrittenPath" ((PCon "EdgeMissing" PWild PWild PWild) (PVar "path")) (EVar "path"))
+(DTypeSig true "rekeyImports" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "rekeyImports" ((PVar "keyOf") (PVar "prog")) (ELetGroup ((lgb "rekeyed" (clause ((PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rekeyedPath") (EApp (EApp (EVar "importSpelling") (EVar "m")) (EVar "path"))) (EVar "path"))) (EVar "loc")))))) (clause ((PVar "d")) (EVar "d"))) (lgb "rekeyedPath" (clause ((PCon "ReadsModule" (PVar "m")) (PVar "path")) (EApp (EApp (EApp (EVar "rewrittenTo") (EApp (EVar "keyOf") (EVar "m"))) (EVar "m")) (EVar "path"))) (clause ((PCon "ModuleElseName" (PVar "whole") (PVar "m")) (PVar "path")) (EMatch (EApp (EVar "keyOf") (EVar "whole")) (arm (PCon "Some" (PVar "key")) () (EApp (EVar "UseName") (EListLit (EVar "key")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "rewrittenTo") (EApp (EVar "keyOf") (EVar "m"))) (EVar "m")) (EVar "path")))))) (lgb "rewrittenTo" (clause ((PCon "None") PWild (PVar "path")) (EVar "path")) (clause ((PCon "Some" (PVar "key")) (PVar "m") (PVar "path")) (EIf (EBinOp "==" (EVar "key") (EVar "m")) (EVar "path") (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path")))))) (EApp (EApp (EVar "map") (EVar "rekeyed")) (EVar "prog"))))
 (DTypeSig false "cycleChain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "cycleChain" ((PVar "modId") (PVar "stack")) (EBinOp "++" (EApp (EVar "reverseL") (EApp (EApp (EVar "takeTo") (EVar "modId")) (EVar "stack"))) (EListLit (EVar "modId"))))
 (DTypeSig false "selfImportClause" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))
@@ -4733,6 +4758,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "rewrittenPath" ((PRec "EdgeTo" ((rf "nested" (PCon "True")) (rf "id" None)) false) PWild) (EApp (EVar "UseName") (EListLit (EApp (EVar "moduleKey") (EVar "id")))))
 (DFunDef false "rewrittenPath" ((PRec "EdgeTo" ((rf "written" None) (rf "id" None)) false) (PVar "path")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "moduleKey") (EVar "id"))) (DoExpr (EIf (EBinOp "==" (EVar "key") (EVar "written")) (EVar "path") (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path"))))))
 (DFunDef false "rewrittenPath" ((PCon "EdgeMissing" PWild PWild PWild) (PVar "path")) (EVar "path"))
+(DTypeSig true "rekeyImports" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Decl"))))))
+(DFunDef false "rekeyImports" ((PVar "keyOf") (PVar "prog")) (ELetGroup ((lgb "rekeyed" (clause ((PCon "DUse" (PVar "exported") (PVar "path") (PVar "loc"))) (EBlock (DoLet false false (PVar "m") (EApp (EVar "useModId") (EVar "path"))) (DoExpr (EIf (EBinOp "==" (EVar "m") (ELit (LString "core"))) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EVar "path")) (EVar "loc")) (EApp (EApp (EApp (EVar "DUse") (EVar "exported")) (EApp (EApp (EVar "rekeyedPath") (EApp (EApp (EVar "importSpelling") (EVar "m")) (EVar "path"))) (EVar "path"))) (EVar "loc")))))) (clause ((PVar "d")) (EVar "d"))) (lgb "rekeyedPath" (clause ((PCon "ReadsModule" (PVar "m")) (PVar "path")) (EApp (EApp (EApp (EVar "rewrittenTo") (EApp (EVar "keyOf") (EVar "m"))) (EVar "m")) (EVar "path"))) (clause ((PCon "ModuleElseName" (PVar "whole") (PVar "m")) (PVar "path")) (EMatch (EApp (EVar "keyOf") (EVar "whole")) (arm (PCon "Some" (PVar "key")) () (EApp (EVar "UseName") (EListLit (EVar "key")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "rewrittenTo") (EApp (EVar "keyOf") (EVar "m"))) (EVar "m")) (EVar "path")))))) (lgb "rewrittenTo" (clause ((PCon "None") PWild (PVar "path")) (EVar "path")) (clause ((PCon "Some" (PVar "key")) (PVar "m") (PVar "path")) (EIf (EBinOp "==" (EVar "key") (EVar "m")) (EVar "path") (EApp (EApp (EVar "rewriteUsePath") (EVar "key")) (EVar "path")))))) (EApp (EApp (EMethodRef "map") (EVar "rekeyed")) (EVar "prog"))))
 (DTypeSig false "cycleChain" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "cycleChain" ((PVar "modId") (PVar "stack")) (EBinOp "++" (EApp (EVar "reverseL") (EApp (EApp (EVar "takeTo") (EVar "modId")) (EVar "stack"))) (EListLit (EVar "modId"))))
 (DTypeSig false "selfImportClause" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))))

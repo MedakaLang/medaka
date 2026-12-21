@@ -53,7 +53,7 @@ Key support files: `compiler/driver/loader.mdk` (dep walk, `medaka.toml` walk-up
 `compiler/ir/core_ir_lower.mdk`, `compiler/backend/wasm_emit.mdk`,
 `compiler/types/repr.mdk` (type representation and renderers),
 `compiler/tools/{fmt,lint,lsp,doctest,test_cmd}.mdk`. CLI conventions:
-`docs/ops/CLI-CONFORMANCE.md`. `compiler/tools/mcp.mdk` = `medaka mcp`, 8 tools — **prefer it
+`docs/ops/CLI-CONFORMANCE.md`. `compiler/tools/mcp.mdk` = `medaka mcp`, 9 tools — **prefer it
 over grep/Bash** (`docs/ops/MCP.md`).
 
 **Stdlib:** `core.mdk` is the **only auto-prelude**; `runtime.mdk` is the extern catalog.

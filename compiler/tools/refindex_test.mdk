@@ -33,6 +33,7 @@ importedFoo src =
     impMe = "main",
     impEnv = env,
     impAlias = hmNew (),
+    impClash = hmNew (),
     impTrack = False,
   }
   processImports sc (parse src)
@@ -72,6 +73,7 @@ importedCtorN src =
     impMe = "main",
     impEnv = env,
     impAlias = hmNew (),
+    impClash = hmNew (),
     impTrack = False,
   }
   processImports sc (parse src)

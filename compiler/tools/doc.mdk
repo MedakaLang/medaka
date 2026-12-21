@@ -359,6 +359,13 @@ findDocForLine : List CommentRow -> Int -> String
 findDocForLine tbl startLine =
   markedDoc (collectDocLines tbl (startLine - 1) [])
 
+-- The doc comment above each of [lines] (1-based) in [src], without its marker, or "".
+export
+docsAbove : String -> List Int -> List String
+docsAbove src lines =
+  let rows = buildCommentTbl (collectComments src)
+  map (line => stripPipePrefix (findDocForLine rows line)) lines
+
 -- Collect backwards; accumulator ends up in ascending line order.
 collectDocLines : List CommentRow -> Int -> List CommentRow -> List CommentRow
 collectDocLines tbl line acc = match lookupLineLast tbl line

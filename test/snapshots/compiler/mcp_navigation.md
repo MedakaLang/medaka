@@ -1,0 +1,978 @@
+# META
+source_lines=710
+stages=DESUGAR,MARK
+# SOURCE
+-- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
+-- schemas, the decoding of their arguments, and the JSON of their answers.  What a
+-- name means is `tools/agent_symbols.mdk`'s.
+--
+-- Each `*Reply` answers `Ok` with the result's JSON, or `Err` with a message about the
+-- call itself (a missing argument, an unreadable file, a handle of other sources).
+--
+-- An answer that covers everything it was asked about is a bare array where the tool
+-- always gave one.  An answer that may lack something is an object that says what
+-- (`incomplete`), so an array is never a partial result.
+
+import frontend.ast.{Loc(..)}
+import json.{Json(..), asInt, get, jArray, jObject}
+import list.{drop, span, take}
+import string.{join, split}
+import support.path.{hostTextAt}
+import support.source_index.{
+  SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
+}
+import tools.agent_symbols.{
+  Answer(..),
+  Coverage(..),
+  Detail(..),
+  Filter(..),
+  HandleError(..),
+  Implementation(..),
+  References(..),
+  Scope(..),
+  Session,
+  Site(..),
+  Snapshot,
+  Symbol(..),
+  SymbolKind(..),
+  Target(..),
+  Tok(..),
+  coverageOf,
+  declarationText,
+  definitionSite,
+  detailsOf,
+  handleOf,
+  identifierTokens,
+  implementations,
+  kindName,
+  openSnapshot,
+  pathInSnapshot,
+  references,
+  resolveHandle,
+  search,
+  siteOrder,
+  snapshotId,
+  sourceText,
+  targetAt,
+  tokenAt,
+  tokensOnLine,
+}
+import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_positions.{jRangeOfLoc}
+
+-- ── schemas ──────────────────────────────────────────────────────────────────
+
+property : String -> String -> String -> (String, Json)
+property name kind description = (
+  name,
+  jObject [("type", JString kind), ("description", JString description)],
+)
+
+objectSchema : List (String, Json) -> List String -> Json
+objectSchema properties required =
+  jObject
+    ([("type", JString "object"), ("properties", jObject properties)]
+      ++ (if isEmpty required then
+        []
+      else
+        [("required", jArray (map JString required))]))
+
+placeProperties : List (String, Json)
+placeProperties = [
+  property "file" "string" "Path to the .mdk file to query.",
+  property
+    "line"
+    "integer"
+    "0-based line of the position (LSP-style, first line is 0).",
+  property
+    "col"
+    "integer"
+    "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one.",
+  property
+    "symbol"
+    "string"
+    "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one.",
+  property
+    "handle"
+    "string"
+    "A symbol's `handle` from medaka_symbols, instead of file/line/col.",
+]
+
+limitProperty : String -> (String, Json)
+limitProperty fallback =
+  property "limit" "integer" "Most rows to return (default \{fallback})."
+
+export
+definitionSchema : Json
+definitionSchema = objectSchema placeProperties []
+
+export
+referencesSchema : Json
+referencesSchema =
+  objectSchema
+    (placeProperties
+      ++ [
+        property
+          "includeDeclaration"
+          "boolean"
+          "Include the symbol's own declaration site in the result. Default true.",
+        limitProperty "1000",
+      ])
+    []
+
+export
+implementationsSchema : Json
+implementationsSchema =
+  objectSchema (placeProperties ++ [limitProperty "200"]) []
+
+export
+symbolsSchema : Json
+symbolsSchema =
+  objectSchema
+    [
+      property
+        "file"
+        "string"
+        "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here.",
+      property
+        "query"
+        "string"
+        "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything.",
+      property
+        "scope"
+        "string"
+        "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\".",
+      property
+        "kind"
+        "string"
+        "With 'query': value, type, interface, constructor, field, method or effect.",
+      property
+        "body"
+        "boolean"
+        "With 'query': include each declaration's source text. Default false.",
+      limitProperty "50, at most 500",
+      property
+        "cursor"
+        "string"
+        "The `nextCursor` of the previous page, with the same other arguments.",
+    ]
+    []
+
+-- ── arguments ────────────────────────────────────────────────────────────────
+
+intField : String -> Json -> Option Int
+intField key args = do
+  v <- get key args
+  asInt v
+
+boolField : String -> Bool -> Json -> Bool
+boolField key fallback args = match get key args
+  Some (JBool b) => b
+  _ => fallback
+
+-- An empty string reads as an argument not given.
+textField : String -> Json -> Option String
+textField key args = match fieldStr key args
+  Some "" => None
+  other => other
+
+limitOf : Int -> Int -> Json -> Int
+limitOf fallback most args =
+  max 1 (min most (optionOr fallback (intField "limit" args)))
+
+-- What a call is about: a declared symbol, or the identifiers a line and column or a
+-- name pick out of a file.
+data Subject = BySymbol Snapshot Symbol | ByPlace Place
+
+data Place = Place {
+  plSnap : Snapshot,
+  -- the file as the caller and as the snapshot spell it
+  plFile : String,
+  plPath : String,
+  plText : String,
+  plTokens : List Tok,
+  plLine : Int,
+  plAt : At,
+}
+
+-- Two ways to say where on a line, neither a failure of the other.
+-- lint-disable-next-line rule-clone-type
+data At = AtColumn Int | AtName String
+
+subjectOf : String -> Session -> String -> Json -> <IO> Result String Subject
+subjectOf tool session stdlibDir args = match textField "handle" args
+  Some handle => match resolveHandle session stdlibDir handle
+    Ok (snap, symbol) => Ok (BySymbol snap symbol)
+    Err e => Err "\{tool}: \{handleRefusal handle e}"
+  None => map ByPlace (placeOf tool session stdlibDir args)
+
+handleRefusal : String -> HandleError -> String
+handleRefusal handle MalformedHandle =
+  "'\{handle}' is not a symbol handle; medaka_symbols {\"query\": \"<name>\"} gives handles"
+handleRefusal _ (StaleHandle name) =
+  "the handle for '\{name}' belongs to other sources: a file changed since, or another server gave it. Search again with medaka_symbols {\"query\": \"\{name}\"}"
+
+placeOf : String -> Session -> String -> Json -> <IO> Result String Place
+placeOf tool session stdlibDir args = match (
+  fieldStr "file" args,
+  intField "line" args,
+)
+  (Some file, Some line) => do
+    at <- atOf tool args
+    _ <- mapErr
+      (e => "\{tool}: cannot read file '\{file}': \{hostTextAt file e}")
+      (readFile file)
+    let snap = openSnapshot session stdlibDir file
+    match pathInSnapshot snap file
+      None =>
+        Err "\{tool}: '\{file}' is not a .mdk file of the project it is in"
+      Some path =>
+        let text = optionOr "" (sourceText snap path)
+        Ok Place {
+          plSnap = snap,
+          plFile = file,
+          plPath = path,
+          plText = text,
+          plTokens = identifierTokens text,
+          plLine = line,
+          plAt = at,
+        }
+  _ =>
+    Err
+      "\{tool}: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)"
+
+atOf : String -> Json -> Result String At
+atOf tool args = match (intField "col" args, textField "symbol" args)
+  (Some _, Some _) =>
+    Err
+      "\{tool}: provide exactly one of 'col' (integer) or 'symbol' (string), not both"
+  (None, None) =>
+    Err
+      "\{tool}: missing argument — provide 'col' (integer) or 'symbol' (string)"
+  (Some col, None) => Ok (AtColumn col)
+  (None, Some name) => Ok (AtName name)
+
+-- ── places in JSON ───────────────────────────────────────────────────────────
+
+rangeOf : Snapshot -> Site -> Json
+rangeOf snap (Site path loc) =
+  jRangeOfLoc (indexSource (optionOr "" (sourceText snap path))) loc
+
+location : Snapshot -> (String -> String) -> Site -> Json
+location snap uri (site@(Site path _)) =
+  jObject [("uri", JString (uri path)), ("range", rangeOf snap site)]
+
+documentUri : String -> String
+documentUri path = uriOfPath (mcpDocumentKey path)
+
+-- The sites of one file share an index of its text.
+locations : Snapshot -> List Site -> List Json
+locations _ [] = []
+locations snap ((Site path loc) :: rest) =
+  let index = indexSource (optionOr "" (sourceText snap path))
+  let (here, later) = span ((Site p _) => p == path) rest
+  map
+      ((Site _ l) => jObject [
+        ("uri", JString (documentUri path)),
+        ("range", jRangeOfLoc index l),
+      ])
+      (Site path loc :: here)
+    ++ locations snap later
+
+columnOf : SourceIndex -> Tok -> Int
+columnOf index tok =
+  let (Loc _ line col _ _) = tok.tkLoc
+  optionOr 0 (do
+    offset <- sourcePositionToOffset index line col
+    (_, unit) <- offsetToUtf16Position index offset
+    Some unit)
+
+-- The identifiers of a zero-based line of [text] with their UTF-16 columns.
+export
+identifiersOnLine : String -> Int -> List (String, Int)
+identifiersOnLine text line =
+  columnsOf text (tokensOnLine (identifierTokens text) line)
+
+columnsOf : String -> List Tok -> List (String, Int)
+columnsOf text tokens =
+  let index = indexSource text
+  map (t => (t.tkText, columnOf index t)) tokens
+
+lineExists : String -> Int -> Bool
+lineExists text line =
+  isSome (sourcePositionToOffset (indexSource text) (line + 1) 0)
+
+-- The fields of an answer that found nothing, naming what is on the line instead.
+missFields : Place -> String -> List (String, Json)
+missFields place note =
+  let base = [("matches", jArray []), ("note", JString note)]
+  if lineExists place.plText place.plLine then
+    base
+      ++ [
+        (
+          "identifiersOnLine",
+          jArray
+            (map
+              ((name, col) =>
+                jObject [("name", JString name), ("col", JInt col)])
+              (columnsOf
+                place.plText
+                (tokensOnLine place.plTokens place.plLine))),
+        ),
+      ]
+  else
+    base
+
+incompleteFields : List (String, Json) -> List (String, Json)
+incompleteFields [] = []
+incompleteFields fields = [("incomplete", jObject fields)]
+
+-- What the snapshot of the project does not hold.
+unparsedFields : Snapshot -> List (String, Json)
+unparsedFields snap =
+  let coverage = coverageOf snap
+  let files = coverage.cvUnparsed
+  (if isEmpty files then
+      []
+    else
+      [
+        ("unparsedFiles", jArray (map JString (take 20 files))),
+        ("unparsedCount", JInt (length files)),
+      ])
+    ++ (if coverage.cvWhole then [] else [("fileLimitReached", JBool True)])
+
+-- What a search of the project did not enter.
+otherProjectFields : Snapshot -> Scope -> List (String, Json)
+otherProjectFields snap scope = match (coverageOf snap).cvOthers
+  _ if scope == InLibrary => []
+  [] => []
+  dirs => [("otherProjects", jArray (map JString dirs))]
+
+-- ── medaka_definition ────────────────────────────────────────────────────────
+
+export
+definitionReply : Session -> String -> Json -> <IO> Result String Json
+definitionReply session stdlibDir args = do
+  subject <- subjectOf "medaka_definition" session stdlibDir args
+  Ok (match subject
+    BySymbol snap symbol => definitionOf snap identity (OfSymbol symbol)
+    ByPlace place => match place.plAt
+      AtColumn col => definitionAt place col
+      AtName name => overColumns place name (definitionAt place))
+
+-- One answer per identifier of the name [name] on the line.
+overColumns : Place -> String -> (Int -> Json) -> Json
+overColumns place name answer =
+  let line = place.plLine
+  let columns =
+    columnsOf
+      place.plText
+      (filter (t => t.tkText == name) (tokensOnLine place.plTokens line))
+  match columns
+    [] =>
+      if lineExists place.plText line then
+        jObject
+          (missFields
+            place
+            "no identifier named '\{name}' on line \{intToString line} of '\{place.plFile}'")
+      else
+        jObject
+          (missFields
+            place
+            "line \{intToString line} does not exist in '\{place.plFile}'")
+    [(_, col)] => answer col
+    many => jObject [
+      ("ambiguous", JBool True),
+      ("symbol", JString name),
+      (
+        "matches",
+        jArray
+          (map
+            ((_, col) => jObject [("col", JInt col), ("result", answer col)])
+            many),
+      ),
+    ]
+
+answerAt : Place -> Int -> Answer
+answerAt place col = match tokenAt place.plText place.plTokens place.plLine col
+  None => NoName
+  Some tok => targetAt place.plSnap place.plPath place.plTokens tok
+
+-- The file the caller asked about keeps the spelling the caller gave it.
+asAsked : Place -> String -> String
+asAsked place path = if path == place.plPath then place.plFile else path
+
+definitionAt : Place -> Int -> Json
+definitionAt place col = match answerAt place col
+  Names target => definitionOf place.plSnap (asAsked place) target
+  other => missOrMany place col other
+
+definitionOf : Snapshot -> (String -> String) -> Target -> Json
+definitionOf snap uri target = match definitionSite snap target
+  Some site => jArray [location snap uri site]
+  None => jObject [
+    ("matches", jArray []),
+    (
+      "note",
+      JString
+        "a local binding of its own declaration, whose place this index does not have",
+    ),
+  ]
+
+missOrMany : Place -> Int -> Answer -> Json
+missOrMany place col answer =
+  let at = "line \{intToString place.plLine} col \{intToString col}"
+  match answer
+    OneOf why targets =>
+      let snap = place.plSnap
+      jObject
+        ([
+            ("ambiguous", JBool True),
+            ("note", JString why),
+            ("matches", jArray (map (targetRow snap (asAsked place)) targets)),
+          ]
+          ++ incompleteFields (unparsedFields snap))
+    Unbound name =>
+      jObject
+        (missFields
+            place
+            "`\{name}` at \{at} has no declaration in the project, its dependencies or the standard library"
+          ++ incompleteFields (unparsedFields place.plSnap))
+    _ =>
+      let note =
+        if any (== place.plPath) (coverageOf place.plSnap).cvUnparsed then
+          "'\{place.plFile}' does not parse, so what its names mean is not known; medaka_check says why"
+        else
+          "no symbol at \{at}"
+      jObject (missFields place note)
+
+targetRow : Snapshot -> (String -> String) -> Target -> Json
+targetRow snap uri (OfSymbol s) =
+  jObject (symbolFields snap uri s (definitionSite snap (OfSymbol s)))
+targetRow _ _ (OfLocal _ name) =
+  jObject [("name", JString name), ("kind", JString "local")]
+
+-- ── medaka_references ────────────────────────────────────────────────────────
+
+export
+referencesReply : Session -> String -> Json -> <IO> Result String Json
+referencesReply session stdlibDir args = do
+  subject <- subjectOf "medaka_references" session stdlibDir args
+  let answer snap target =
+    referencesOf
+      snap
+      (boolField "includeDeclaration" True args)
+      (limitOf 1000 100000 args)
+      target
+  Ok (match subject
+    BySymbol snap symbol => answer snap (OfSymbol symbol)
+    ByPlace place =>
+      let at col = match answerAt place col
+        Names target => answer place.plSnap target
+        other => missOrMany place col other
+      match place.plAt
+        AtColumn col => at col
+        AtName name => overColumns place name at)
+
+referencesOf : Snapshot -> Bool -> Int -> Target -> Json
+referencesOf snap withDefinition limit target =
+  let found = references snap withDefinition target
+  let sites = mergeSites found.rfSites found.rfImports
+  let total = length sites
+  let rows = jArray (locations snap (take limit sites))
+  let missing =
+    (if total > limit then
+        [("limitReached", JInt limit), ("total", JInt total)]
+      else
+        [])
+      ++ (if isEmpty found.rfUnplaced then
+        []
+      else
+        [
+          (
+            "unplacedUses",
+            jArray (map unplacedRow (take limit found.rfUnplaced)),
+          ),
+        ])
+      ++ (if found.rfPossible == 0 then
+        []
+      else
+        [
+          ("possibleFieldUses", JInt found.rfPossible),
+          (
+            "note",
+            JString
+              "possibleFieldUses counts accesses to a field of this name in files that reach more than one; the record's type decides, which medaka_type_at gives",
+          ),
+        ])
+      ++ (match target
+        OfSymbol _ => unparsedFields snap
+        -- a local is used in its own declaration only
+        OfLocal _ _ => [])
+  if isEmpty missing then
+    rows
+  else
+    jObject [("locations", rows), ("incomplete", jObject missing)]
+
+-- A use the index knows of but cannot point at, by the lines of its declaration.
+unplacedRow : (Site, Int) -> Json
+unplacedRow (Site path (Loc _ first _ last _), count) = jObject [
+  ("uri", JString (documentUri path)),
+  ("firstLine", JInt (first - 1)),
+  ("lastLine", JInt (last - 1)),
+  ("count", JInt count),
+]
+
+mergeSites : List Site -> List Site -> List Site
+mergeSites [] ys = ys
+mergeSites xs [] = xs
+mergeSites (x :: xs) (y :: ys) =
+  if siteOrder x <= siteOrder y then
+    x :: mergeSites xs (y :: ys)
+  else
+    y :: mergeSites (x :: xs) ys
+
+-- ── medaka_implementations ───────────────────────────────────────────────────
+
+export
+implementationsReply : Session -> String -> Json -> <IO> Result String Json
+implementationsReply session stdlibDir args = do
+  subject <- subjectOf "medaka_implementations" session stdlibDir args
+  let limit = limitOf 200 100000 args
+  Ok (match subject
+    BySymbol snap symbol => implementationsOf snap limit symbol
+    ByPlace place =>
+      let at col = match answerAt place col
+        Names (OfSymbol s) => implementationsOf place.plSnap limit s
+        Names (OfLocal _ name) =>
+          jObject (missFields place "`\{name}` is a local binding")
+        other => missOrMany place col other
+      match place.plAt
+        AtColumn col => at col
+        AtName name => overColumns place name at)
+
+implementationsOf : Snapshot -> Int -> Symbol -> Json
+implementationsOf snap limit symbol = match implementations snap symbol
+  None => jObject [
+    ("implementations", jArray []),
+    (
+      "note",
+      JString
+        "`\{symbol.syName}` is a \{kindName symbol.syKind}; an interface, one of its methods, or a type has implementations",
+    ),
+  ]
+  Some rows =>
+    let missing =
+      (if length rows > limit then [("limitReached", JInt limit)] else [])
+        ++ unparsedFields snap
+    jObject
+      ([
+          ("name", JString symbol.syName),
+          ("kind", JString (kindName symbol.syKind)),
+          ("total", JInt (length rows)),
+          (
+            "implementations",
+            jArray
+              (map
+                (implementationRow snap (symbol.syKind == KindMethod))
+                (take limit rows)),
+          ),
+        ]
+        ++ incompleteFields missing)
+
+implementationRow : Snapshot -> Bool -> Implementation -> Json
+implementationRow snap ofMethod i =
+  let method = match i.imMethod
+    Some site => [("method", rangeOf snap site)]
+    None => if ofMethod then [("usesDefault", JBool True)] else []
+  let (Site path _) = i.imSite
+  jObject
+    ([
+        ("header", JString i.imHeader),
+        ("interface", JString i.imInterface),
+        ("uri", JString path),
+        ("range", rangeOf snap i.imSite),
+      ]
+      ++ method
+      ++ flag "derived" i.imDerived
+      ++ flag "library" i.imLibrary)
+
+flag : String -> Bool -> List (String, Json)
+flag name on = if on then [(name, JBool True)] else []
+
+-- ── medaka_symbols, searching ────────────────────────────────────────────────
+
+-- Whether a medaka_symbols call searches the project; without a query it outlines
+-- one file.
+export
+asksForSearch : Json -> Bool
+asksForSearch args = isSome (fieldStr "query" args)
+
+export
+searchReply : Session -> String -> Json -> <IO> Result String Json
+searchReply session stdlibDir args = do
+  scope <- scopeOf (fieldStr "scope" args)
+  kind <- kindOf (textField "kind" args)
+  let snap =
+    openSnapshot session stdlibDir (optionOr "." (textField "file" args))
+  start <- startOf snap (textField "cursor" args)
+  let found = search snap Filter {
+    fiText = optionOr "" (fieldStr "query" args),
+    fiKind = kind,
+    fiScope = scope,
+  }
+  let total = length found
+  let end = start + limitOf 50 500 args
+  let page = detailsOf snap (take (end - start) (drop start found))
+  let withBody = boolField "body" False args
+  Ok
+    (jObject
+      ([
+          ("snapshot", JString (snapshotId snap)),
+          ("total", JInt total),
+          ("symbols", jArray (map (searchRow snap withBody) page)),
+        ]
+        ++ (if end < total then
+          [("nextCursor", JString "\{snapshotId snap}:\{intToString end}")]
+        else
+          [])
+        ++ incompleteFields
+          (unparsedFields snap ++ otherProjectFields snap scope)))
+
+scopeOf : Option String -> Result String Scope
+scopeOf None = Ok InProject
+scopeOf (Some "project") = Ok InProject
+scopeOf (Some "library") = Ok InLibrary
+scopeOf (Some "all") = Ok Everywhere
+scopeOf (Some other) =
+  Err
+    "medaka_symbols: 'scope' is \"project\", \"library\" or \"all\", not '\{other}'"
+
+symbolKinds : List SymbolKind
+symbolKinds = [
+  KindValue,
+  KindType,
+  KindInterface,
+  KindConstructor,
+  KindField,
+  KindMethod,
+  KindEffect,
+]
+
+kindOf : Option String -> Result String (Option SymbolKind)
+kindOf None = Ok None
+kindOf (Some name) = match find (k => kindName k == name) symbolKinds
+  Some k => Ok (Some k)
+  None =>
+    Err
+      "medaka_symbols: 'kind' is one of \{join ", " (map kindName symbolKinds)}, not '\{name}'"
+
+startOf : Snapshot -> Option String -> Result String Int
+startOf _ None = Ok 0
+startOf snap (Some cursor) = match split ":" cursor
+  [id, place] if id == snapshotId snap => match stringToInt place
+    Some n if n >= 0 => Ok n
+    _ => Err staleCursor
+  _ => Err staleCursor
+
+staleCursor : String
+staleCursor =
+  "medaka_symbols: this cursor belongs to other sources; repeat the search without 'cursor'"
+
+searchRow : Snapshot -> Bool -> Detail -> Json
+searchRow snap withBody d =
+  let s = d.dtSymbol
+  jObject
+    (symbolFields snap identity s (Some d.dtSite)
+      ++ [("signature", JString d.dtSignature)]
+      ++ (if d.dtDoc == "" then [] else [("doc", JString d.dtDoc)])
+      ++ (if withBody then
+        [("body", JString (declarationText snap s))]
+      else
+        []))
+
+symbolFields : Snapshot ->
+  (String -> String) ->
+  Symbol ->
+  Option Site ->
+  List (String, Json)
+symbolFields snap uri s site =
+  let (at@(Site path _)) = optionOr s.sySite site
+  [
+      ("handle", JString (handleOf snap s)),
+      ("name", JString s.syName),
+      ("kind", JString (kindName s.syKind)),
+      ("module", JString s.syModule),
+    ]
+    ++ (match s.syOwner
+      Some owner => [("owner", JString owner)]
+      None => [])
+    ++ [
+      ("public", JBool s.syPublic),
+      ("uri", JString (uri path)),
+      ("range", rangeOf snap at),
+    ]
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "span" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "identifierTokens" false) (mem "implementations" false) (mem "kindName" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "sourceText" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false))))
+(DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
+(DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
+(DTypeSig false "property" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "property" ((PVar "name") (PVar "kind") (PVar "description")) (ETuple (EVar "name") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "description")))))))
+(DTypeSig false "objectSchema" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "objectSchema" ((PVar "properties") (PVar "required")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EVar "properties")))) (EIf (EApp (EVar "isEmpty") (EVar "required")) (EListLit) (EListLit (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "required")))))))))
+(DTypeSig false "placeProperties" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))
+(DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Path to the .mdk file to query."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based line of the position (LSP-style, first line is 0)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A symbol's `handle` from medaka_symbols, instead of file/line/col.")))))
+(DTypeSig false "limitProperty" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))
+(DFunDef false "limitProperty" ((PVar "fallback")) (EApp (EApp (EApp (EVar "property") (ELit (LString "limit"))) (ELit (LString "integer"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Most rows to return (default ")) (EApp (EVar "$core.display") (EVar "fallback"))) (ELit (LString ").")))))
+(DTypeSig true "definitionSchema" (TyCon "Json"))
+(DFunDef false "definitionSchema" () (EApp (EApp (EVar "objectSchema") (EVar "placeProperties")) (EListLit)))
+(DTypeSig true "referencesSchema" (TyCon "Json"))
+(DFunDef false "referencesSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "includeDeclaration"))) (ELit (LString "boolean"))) (ELit (LString "Include the symbol's own declaration site in the result. Default true."))) (EApp (EVar "limitProperty") (ELit (LString "1000")))))) (EListLit)))
+(DTypeSig true "implementationsSchema" (TyCon "Json"))
+(DFunDef false "implementationsSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EVar "limitProperty") (ELit (LString "200")))))) (EListLit)))
+(DTypeSig true "symbolsSchema" (TyCon "Json"))
+(DFunDef false "symbolsSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\"."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With 'query': value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With 'query': include each declaration's source text. Default false."))) (EApp (EVar "limitProperty") (ELit (LString "50, at most 500"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "The `nextCursor` of the previous page, with the same other arguments."))))) (EListLit)))
+(DTypeSig false "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (ELam ((PVar "v")) (EApp (EVar "asInt") (EVar "v")))))
+(DTypeSig false "boolField" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
+(DFunDef false "boolField" ((PVar "key") (PVar "fallback") (PVar "args")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PVar "b"))) () (EVar "b")) (arm PWild () (EVar "fallback"))))
+(DTypeSig false "textField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "textField" ((PVar "key") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (EVar "key")) (EVar "args")) (arm (PCon "Some" (PLit (LString ""))) () (EVar "None")) (arm (PVar "other") () (EVar "other"))))
+(DTypeSig false "limitOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyCon "Int")))))
+(DFunDef false "limitOf" ((PVar "fallback") (PVar "most") (PVar "args")) (EApp (EApp (EVar "max") (ELit (LInt 1))) (EApp (EApp (EVar "min") (EVar "most")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "intField") (ELit (LString "limit"))) (EVar "args"))))))
+(DData Private "Subject" () ((variant "BySymbol" (ConPos (TyCon "Snapshot") (TyCon "Symbol"))) (variant "ByPlace" (ConPos (TyCon "Place")))) ())
+(DData Private "Place" () ((variant "Place" (ConNamed (field "plSnap" (TyCon "Snapshot")) (field "plFile" (TyCon "String")) (field "plPath" (TyCon "String")) (field "plText" (TyCon "String")) (field "plTokens" (TyApp (TyCon "List") (TyCon "Tok"))) (field "plLine" (TyCon "Int")) (field "plAt" (TyCon "At"))))) ())
+(DData Private "At" () ((variant "AtColumn" (ConPos (TyCon "Int"))) (variant "AtName" (ConPos (TyCon "String")))) ())
+(DTypeSig false "subjectOf" (TyFun (TyCon "String") (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Subject"))))))))
+(DFunDef false "subjectOf" ((PVar "tool") (PVar "session") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EVar "textField") (ELit (LString "handle"))) (EVar "args")) (arm (PCon "Some" (PVar "handle")) () (EMatch (EApp (EApp (EApp (EVar "resolveHandle") (EVar "session")) (EVar "stdlibDir")) (EVar "handle")) (arm (PCon "Ok" (PTuple (PVar "snap") (PVar "symbol"))) () (EApp (EVar "Ok") (EApp (EApp (EVar "BySymbol") (EVar "snap")) (EVar "symbol")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "handleRefusal") (EVar "handle")) (EVar "e")))) (ELit (LString ""))))))) (arm (PCon "None") () (EApp (EApp (EVar "map") (EVar "ByPlace")) (EApp (EApp (EApp (EApp (EVar "placeOf") (EVar "tool")) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))))))
+(DTypeSig false "handleRefusal" (TyFun (TyCon "String") (TyFun (TyCon "HandleError") (TyCon "String"))))
+(DFunDef false "handleRefusal" ((PVar "handle") (PCon "MalformedHandle")) (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "handle"))) (ELit (LString "' is not a symbol handle; medaka_symbols {\"query\": \"<name>\"} gives handles"))))
+(DFunDef false "handleRefusal" (PWild (PCon "StaleHandle" (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the handle for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' belongs to other sources: a file changed since, or another server gave it. Search again with medaka_symbols {\"query\": \""))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\"}"))))
+(DTypeSig false "placeOf" (TyFun (TyCon "String") (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Place"))))))))
+(DFunDef false "placeOf" ((PVar "tool") (PVar "session") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "file")) (PCon "Some" (PVar "line"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atOf") (EVar "tool")) (EVar "args"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": cannot read file '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam (PWild) (ELet false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "file")) (EMatch (EApp (EApp (EVar "pathInSnapshot") (EVar "snap")) (EVar "file")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "' is not a .mdk file of the project it is in"))))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path")))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "Place" ((fa "plSnap" (EVar "snap")) (fa "plFile" (EVar "file")) (fa "plPath" (EVar "path")) (fa "plText" (EVar "text")) (fa "plTokens" (EApp (EVar "identifierTokens") (EVar "text"))) (fa "plLine" (EVar "line")) (fa "plAt" (EVar "at"))))))))))))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)")))))))
+(DTypeSig false "atOf" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "At")))))
+(DFunDef false "atOf" ((PVar "tool") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "textField") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": provide exactly one of 'col' (integer) or 'symbol' (string), not both"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": missing argument — provide 'col' (integer) or 'symbol' (string)"))))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "None")) () (EApp (EVar "Ok") (EApp (EVar "AtColumn") (EVar "col")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "name"))) () (EApp (EVar "Ok") (EApp (EVar "AtName") (EVar "name"))))))
+(DTypeSig false "rangeOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyCon "Json"))))
+(DFunDef false "rangeOf" ((PVar "snap") (PCon "Site" (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "jRangeOfLoc") (EApp (EVar "indexSource") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path"))))) (EVar "loc")))
+(DTypeSig false "location" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Site") (TyCon "Json")))))
+(DFunDef false "location" ((PVar "snap") (PVar "uri") (PAs "site" (PCon "Site" (PVar "path") PWild))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uri") (EVar "path")))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EVar "site"))))))
+(DTypeSig false "documentUri" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "documentUri" ((PVar "path")) (EApp (EVar "uriOfPath") (EApp (EVar "mcpDocumentKey") (EVar "path"))))
+(DTypeSig false "locations" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "locations" (PWild (PList)) (EListLit))
+(DFunDef false "locations" ((PVar "snap") (PCons (PCon "Site" (PVar "path") (PVar "loc")) (PVar "rest"))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path"))))) (DoLet false false (PTuple (PVar "here") (PVar "later")) (EApp (EApp (EVar "span") (ELam ((PCon "Site" (PVar "p") PWild)) (EBinOp "==" (EVar "p") (EVar "path")))) (EVar "rest"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PCon "Site" PWild (PVar "l"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "documentUri") (EVar "path")))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EVar "index")) (EVar "l"))))))) (EBinOp "::" (EApp (EApp (EVar "Site") (EVar "path")) (EVar "loc")) (EVar "here"))) (EApp (EApp (EVar "locations") (EVar "snap")) (EVar "later"))))))
+(DTypeSig false "columnOf" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Tok") (TyCon "Int"))))
+(DFunDef false "columnOf" ((PVar "index") (PVar "tok")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild) (EFieldAccess (EVar "tok") "tkLoc")) (DoExpr (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EVar "index")) (EVar "line")) (EVar "col"))) (ELam ((PVar "offset")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToUtf16Position") (EVar "index")) (EVar "offset"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "unit")) () (EApp (EVar "Some") (EVar "unit"))))))))))))
+(DTypeSig true "identifiersOnLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "identifiersOnLine" ((PVar "text") (PVar "line")) (EApp (EApp (EVar "columnsOf") (EVar "text")) (EApp (EApp (EVar "tokensOnLine") (EApp (EVar "identifierTokens") (EVar "text"))) (EVar "line"))))
+(DTypeSig false "columnsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "columnsOf" ((PVar "text") (PVar "tokens")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "text"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "t")) (ETuple (EFieldAccess (EVar "t") "tkText") (EApp (EApp (EVar "columnOf") (EVar "index")) (EVar "t"))))) (EVar "tokens")))))
+(DTypeSig false "lineExists" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "lineExists" ((PVar "text") (PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EApp (EVar "indexSource") (EVar "text"))) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LInt 0)))))
+(DTypeSig false "missFields" (TyFun (TyCon "Place") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "missFields" ((PVar "place") (PVar "note")) (EBlock (DoLet false false (PVar "base") (EListLit (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EListLit))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EVar "note"))))) (DoExpr (EIf (EApp (EApp (EVar "lineExists") (EFieldAccess (EVar "place") "plText")) (EFieldAccess (EVar "place") "plLine")) (EBinOp "++" (EVar "base") (EListLit (ETuple (ELit (LString "identifiersOnLine")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "name") (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))))))) (EApp (EApp (EVar "columnsOf") (EFieldAccess (EVar "place") "plText")) (EApp (EApp (EVar "tokensOnLine") (EFieldAccess (EVar "place") "plTokens")) (EFieldAccess (EVar "place") "plLine")))))))) (EVar "base")))))
+(DTypeSig false "incompleteFields" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
+(DFunDef false "incompleteFields" ((PList)) (EListLit))
+(DFunDef false "incompleteFields" ((PVar "fields")) (EListLit (ETuple (ELit (LString "incomplete")) (EApp (EVar "jObject") (EVar "fields")))))
+(DTypeSig false "unparsedFields" (TyFun (TyCon "Snapshot") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
+(DFunDef false "unparsedFields" ((PVar "snap")) (EBlock (DoLet false false (PVar "coverage") (EApp (EVar "coverageOf") (EVar "snap"))) (DoLet false false (PVar "files") (EFieldAccess (EVar "coverage") "cvUnparsed")) (DoExpr (EBinOp "++" (EIf (EApp (EVar "isEmpty") (EVar "files")) (EListLit) (EListLit (ETuple (ELit (LString "unparsedFiles")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EApp (EApp (EVar "take") (ELit (LInt 20))) (EVar "files"))))) (ETuple (ELit (LString "unparsedCount")) (EApp (EVar "JInt") (EApp (EVar "length") (EVar "files")))))) (EIf (EFieldAccess (EVar "coverage") "cvWhole") (EListLit) (EListLit (ETuple (ELit (LString "fileLimitReached")) (EApp (EVar "JBool") (EVar "True")))))))))
+(DTypeSig false "otherProjectFields" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Scope") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "otherProjectFields" ((PVar "snap") (PVar "scope")) (EMatch (EFieldAccess (EApp (EVar "coverageOf") (EVar "snap")) "cvOthers") (arm PWild ((GBool (EBinOp "==" (EVar "scope") (EVar "InLibrary")))) (EListLit)) (arm (PList) () (EListLit)) (arm (PVar "dirs") () (EListLit (ETuple (ELit (LString "otherProjects")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "JString")) (EVar "dirs"))))))))
+(DTypeSig true "definitionReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "definitionReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "subjectOf") (ELit (LString "medaka_definition"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (ELam ((PVar "subject")) (EApp (EVar "Ok") (EMatch (EVar "subject") (arm (PCon "BySymbol" (PVar "snap") (PVar "symbol")) () (EApp (EApp (EApp (EVar "definitionOf") (EVar "snap")) (EVar "identity")) (EApp (EVar "OfSymbol") (EVar "symbol")))) (arm (PCon "ByPlace" (PVar "place")) () (EMatch (EFieldAccess (EVar "place") "plAt") (arm (PCon "AtColumn" (PVar "col")) () (EApp (EApp (EVar "definitionAt") (EVar "place")) (EVar "col"))) (arm (PCon "AtName" (PVar "name")) () (EApp (EApp (EApp (EVar "overColumns") (EVar "place")) (EVar "name")) (EApp (EVar "definitionAt") (EVar "place")))))))))))
+(DTypeSig false "overColumns" (TyFun (TyCon "Place") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Int") (TyCon "Json")) (TyCon "Json")))))
+(DFunDef false "overColumns" ((PVar "place") (PVar "name") (PVar "answer")) (EBlock (DoLet false false (PVar "line") (EFieldAccess (EVar "place") "plLine")) (DoLet false false (PVar "columns") (EApp (EApp (EVar "columnsOf") (EFieldAccess (EVar "place") "plText")) (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EVar "name")))) (EApp (EApp (EVar "tokensOnLine") (EFieldAccess (EVar "place") "plTokens")) (EVar "line"))))) (DoExpr (EMatch (EVar "columns") (arm (PList) () (EIf (EApp (EApp (EVar "lineExists") (EFieldAccess (EVar "place") "plText")) (EVar "line")) (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no identifier named '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' on line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " of '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "place") "plFile"))) (ELit (LString "'"))))) (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " does not exist in '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "place") "plFile"))) (ELit (LString "'"))))))) (arm (PList (PTuple PWild (PVar "col"))) () (EApp (EVar "answer") (EVar "col"))) (arm (PVar "many") () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "ambiguous")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "symbol")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))) (ETuple (ELit (LString "result")) (EApp (EVar "answer") (EVar "col"))))))) (EVar "many")))))))))))
+(DTypeSig false "answerAt" (TyFun (TyCon "Place") (TyFun (TyCon "Int") (TyCon "Answer"))))
+(DFunDef false "answerAt" ((PVar "place") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EVar "tokenAt") (EFieldAccess (EVar "place") "plText")) (EFieldAccess (EVar "place") "plTokens")) (EFieldAccess (EVar "place") "plLine")) (EVar "col")) (arm (PCon "None") () (EVar "NoName")) (arm (PCon "Some" (PVar "tok")) () (EApp (EApp (EApp (EApp (EVar "targetAt") (EFieldAccess (EVar "place") "plSnap")) (EFieldAccess (EVar "place") "plPath")) (EFieldAccess (EVar "place") "plTokens")) (EVar "tok")))))
+(DTypeSig false "asAsked" (TyFun (TyCon "Place") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "asAsked" ((PVar "place") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EFieldAccess (EVar "place") "plPath")) (EFieldAccess (EVar "place") "plFile") (EVar "path")))
+(DTypeSig false "definitionAt" (TyFun (TyCon "Place") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DFunDef false "definitionAt" ((PVar "place") (PVar "col")) (EMatch (EApp (EApp (EVar "answerAt") (EVar "place")) (EVar "col")) (arm (PCon "Names" (PVar "target")) () (EApp (EApp (EApp (EVar "definitionOf") (EFieldAccess (EVar "place") "plSnap")) (EApp (EVar "asAsked") (EVar "place"))) (EVar "target"))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "missOrMany") (EVar "place")) (EVar "col")) (EVar "other")))))
+(DTypeSig false "definitionOf" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Target") (TyCon "Json")))))
+(DFunDef false "definitionOf" ((PVar "snap") (PVar "uri") (PVar "target")) (EMatch (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EVar "target")) (arm (PCon "Some" (PVar "site")) () (EApp (EVar "jArray") (EListLit (EApp (EApp (EApp (EVar "location") (EVar "snap")) (EVar "uri")) (EVar "site"))))) (arm (PCon "None") () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EListLit))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (ELit (LString "a local binding of its own declaration, whose place this index does not have")))))))))
+(DTypeSig false "missOrMany" (TyFun (TyCon "Place") (TyFun (TyCon "Int") (TyFun (TyCon "Answer") (TyCon "Json")))))
+(DFunDef false "missOrMany" ((PVar "place") (PVar "col") (PVar "answer")) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "place") "plLine")))) (ELit (LString " col "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString "")))) (DoExpr (EMatch (EVar "answer") (arm (PCon "OneOf" (PVar "why") (PVar "targets")) () (EBlock (DoLet false false (PVar "snap") (EFieldAccess (EVar "place") "plSnap")) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "ambiguous")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EVar "why"))) (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EApp (EVar "targetRow") (EVar "snap")) (EApp (EVar "asAsked") (EVar "place")))) (EVar "targets"))))) (EApp (EVar "incompleteFields") (EApp (EVar "unparsedFields") (EVar "snap")))))))) (arm (PCon "Unbound" (PVar "name")) () (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` at "))) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString " has no declaration in the project, its dependencies or the standard library")))) (EApp (EVar "incompleteFields") (EApp (EVar "unparsedFields") (EFieldAccess (EVar "place") "plSnap")))))) (arm PWild () (EBlock (DoLet false false (PVar "note") (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "place") "plPath")))) (EFieldAccess (EApp (EVar "coverageOf") (EFieldAccess (EVar "place") "plSnap")) "cvUnparsed")) (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EFieldAccess (EVar "place") "plFile"))) (ELit (LString "' does not parse, so what its names mean is not known; medaka_check says why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "no symbol at ")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EVar "note"))))))))))
+(DTypeSig false "targetRow" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Target") (TyCon "Json")))))
+(DFunDef false "targetRow" ((PVar "snap") (PVar "uri") (PCon "OfSymbol" (PVar "s"))) (EApp (EVar "jObject") (EApp (EApp (EApp (EApp (EVar "symbolFields") (EVar "snap")) (EVar "uri")) (EVar "s")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))))
+(DFunDef false "targetRow" (PWild PWild (PCon "OfLocal" PWild (PVar "name"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (ELit (LString "local")))))))
+(DTypeSig true "referencesReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "referencesReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "subjectOf") (ELit (LString "medaka_references"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (ELam ((PVar "subject")) (ELet false (PVar "answer") (ELam ((PVar "snap")) (ELam ((PVar "target")) (EApp (EApp (EApp (EApp (EVar "referencesOf") (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "includeDeclaration"))) (EVar "True")) (EVar "args"))) (EApp (EApp (EApp (EVar "limitOf") (ELit (LInt 1000))) (ELit (LInt 100000))) (EVar "args"))) (EVar "target")))) (EApp (EVar "Ok") (EMatch (EVar "subject") (arm (PCon "BySymbol" (PVar "snap") (PVar "symbol")) () (EApp (EApp (EVar "answer") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "symbol")))) (arm (PCon "ByPlace" (PVar "place")) () (EBlock (DoLet false true (PVar "at") (ELam ((PVar "col")) (EMatch (EApp (EApp (EVar "answerAt") (EVar "place")) (EVar "col")) (arm (PCon "Names" (PVar "target")) () (EApp (EApp (EVar "answer") (EFieldAccess (EVar "place") "plSnap")) (EVar "target"))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "missOrMany") (EVar "place")) (EVar "col")) (EVar "other")))))) (DoExpr (EMatch (EFieldAccess (EVar "place") "plAt") (arm (PCon "AtColumn" (PVar "col")) () (EApp (EVar "at") (EVar "col"))) (arm (PCon "AtName" (PVar "name")) () (EApp (EApp (EApp (EVar "overColumns") (EVar "place")) (EVar "name")) (EVar "at")))))))))))))
+(DTypeSig false "referencesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Target") (TyCon "Json"))))))
+(DFunDef false "referencesOf" ((PVar "snap") (PVar "withDefinition") (PVar "limit") (PVar "target")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "references") (EVar "snap")) (EVar "withDefinition")) (EVar "target"))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "mergeSites") (EFieldAccess (EVar "found") "rfSites")) (EFieldAccess (EVar "found") "rfImports"))) (DoLet false false (PVar "total") (EApp (EVar "length") (EVar "sites"))) (DoLet false false (PVar "rows") (EApp (EVar "jArray") (EApp (EApp (EVar "locations") (EVar "snap")) (EApp (EApp (EVar "take") (EVar "limit")) (EVar "sites"))))) (DoLet false false (PVar "missing") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp ">" (EVar "total") (EVar "limit")) (EListLit (ETuple (ELit (LString "limitReached")) (EApp (EVar "JInt") (EVar "limit"))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EVar "total")))) (EListLit)) (EIf (EApp (EVar "isEmpty") (EFieldAccess (EVar "found") "rfUnplaced")) (EListLit) (EListLit (ETuple (ELit (LString "unplacedUses")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EVar "unplacedRow")) (EApp (EApp (EVar "take") (EVar "limit")) (EFieldAccess (EVar "found") "rfUnplaced")))))))) (EIf (EBinOp "==" (EFieldAccess (EVar "found") "rfPossible") (ELit (LInt 0))) (EListLit) (EListLit (ETuple (ELit (LString "possibleFieldUses")) (EApp (EVar "JInt") (EFieldAccess (EVar "found") "rfPossible"))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (ELit (LString "possibleFieldUses counts accesses to a field of this name in files that reach more than one; the record's type decides, which medaka_type_at gives"))))))) (EMatch (EVar "target") (arm (PCon "OfSymbol" PWild) () (EApp (EVar "unparsedFields") (EVar "snap"))) (arm (PCon "OfLocal" PWild PWild) () (EListLit))))) (DoExpr (EIf (EApp (EVar "isEmpty") (EVar "missing")) (EVar "rows") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "rows")) (ETuple (ELit (LString "incomplete")) (EApp (EVar "jObject") (EVar "missing")))))))))
+(DTypeSig false "unplacedRow" (TyFun (TyTuple (TyCon "Site") (TyCon "Int")) (TyCon "Json")))
+(DFunDef false "unplacedRow" ((PTuple (PCon "Site" (PVar "path") (PCon "Loc" PWild (PVar "first") PWild (PVar "last") PWild)) (PVar "count"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "documentUri") (EVar "path")))) (ETuple (ELit (LString "firstLine")) (EApp (EVar "JInt") (EBinOp "-" (EVar "first") (ELit (LInt 1))))) (ETuple (ELit (LString "lastLine")) (EApp (EVar "JInt") (EBinOp "-" (EVar "last") (ELit (LInt 1))))) (ETuple (ELit (LString "count")) (EApp (EVar "JInt") (EVar "count"))))))
+(DTypeSig false "mergeSites" (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "mergeSites" ((PList) (PVar "ys")) (EVar "ys"))
+(DFunDef false "mergeSites" ((PVar "xs") (PList)) (EVar "xs"))
+(DFunDef false "mergeSites" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EApp (EVar "siteOrder") (EVar "x")) (EApp (EVar "siteOrder") (EVar "y"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeSites") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeSites") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys")))))
+(DTypeSig true "implementationsReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "implementationsReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "subjectOf") (ELit (LString "medaka_implementations"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (ELam ((PVar "subject")) (ELet false (PVar "limit") (EApp (EApp (EApp (EVar "limitOf") (ELit (LInt 200))) (ELit (LInt 100000))) (EVar "args")) (EApp (EVar "Ok") (EMatch (EVar "subject") (arm (PCon "BySymbol" (PVar "snap") (PVar "symbol")) () (EApp (EApp (EApp (EVar "implementationsOf") (EVar "snap")) (EVar "limit")) (EVar "symbol"))) (arm (PCon "ByPlace" (PVar "place")) () (EBlock (DoLet false true (PVar "at") (ELam ((PVar "col")) (EMatch (EApp (EApp (EVar "answerAt") (EVar "place")) (EVar "col")) (arm (PCon "Names" (PCon "OfSymbol" (PVar "s"))) () (EApp (EApp (EApp (EVar "implementationsOf") (EFieldAccess (EVar "place") "plSnap")) (EVar "limit")) (EVar "s"))) (arm (PCon "Names" (PCon "OfLocal" PWild (PVar "name"))) () (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a local binding")))))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "missOrMany") (EVar "place")) (EVar "col")) (EVar "other")))))) (DoExpr (EMatch (EFieldAccess (EVar "place") "plAt") (arm (PCon "AtColumn" (PVar "col")) () (EApp (EVar "at") (EVar "col"))) (arm (PCon "AtName" (PVar "name")) () (EApp (EApp (EApp (EVar "overColumns") (EVar "place")) (EVar "name")) (EVar "at")))))))))))))
+(DTypeSig false "implementationsOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyCon "Symbol") (TyCon "Json")))))
+(DFunDef false "implementationsOf" ((PVar "snap") (PVar "limit") (PVar "symbol")) (EMatch (EApp (EApp (EVar "implementations") (EVar "snap")) (EVar "symbol")) (arm (PCon "None") () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "implementations")) (EApp (EVar "jArray") (EListLit))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "symbol") "syName"))) (ELit (LString "` is a "))) (EApp (EVar "$core.display") (EApp (EVar "kindName") (EFieldAccess (EVar "symbol") "syKind")))) (ELit (LString "; an interface, one of its methods, or a type has implementations")))))))) (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "missing") (EBinOp "++" (EIf (EBinOp ">" (EApp (EVar "length") (EVar "rows")) (EVar "limit")) (EListLit (ETuple (ELit (LString "limitReached")) (EApp (EVar "JInt") (EVar "limit")))) (EListLit)) (EApp (EVar "unparsedFields") (EVar "snap")))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "symbol") "syName"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EVar "kindName") (EFieldAccess (EVar "symbol") "syKind")))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EApp (EVar "length") (EVar "rows")))) (ETuple (ELit (LString "implementations")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EApp (EVar "implementationRow") (EVar "snap")) (EBinOp "==" (EFieldAccess (EVar "symbol") "syKind") (EVar "KindMethod")))) (EApp (EApp (EVar "take") (EVar "limit")) (EVar "rows")))))) (EApp (EVar "incompleteFields") (EVar "missing")))))))))
+(DTypeSig false "implementationRow" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Implementation") (TyCon "Json")))))
+(DFunDef false "implementationRow" ((PVar "snap") (PVar "ofMethod") (PVar "i")) (EBlock (DoLet false false (PVar "method") (EMatch (EFieldAccess (EVar "i") "imMethod") (arm (PCon "Some" (PVar "site")) () (EListLit (ETuple (ELit (LString "method")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EVar "site"))))) (arm (PCon "None") () (EIf (EVar "ofMethod") (EListLit (ETuple (ELit (LString "usesDefault")) (EApp (EVar "JBool") (EVar "True")))) (EListLit))))) (DoLet false false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "i") "imSite")) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "header")) (EApp (EVar "JString") (EFieldAccess (EVar "i") "imHeader"))) (ETuple (ELit (LString "interface")) (EApp (EVar "JString") (EFieldAccess (EVar "i") "imInterface"))) (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EFieldAccess (EVar "i") "imSite")))) (EVar "method")) (EApp (EApp (EVar "flag") (ELit (LString "derived"))) (EFieldAccess (EVar "i") "imDerived"))) (EApp (EApp (EVar "flag") (ELit (LString "library"))) (EFieldAccess (EVar "i") "imLibrary")))))))
+(DTypeSig false "flag" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "flag" ((PVar "name") (PVar "on")) (EIf (EVar "on") (EListLit (ETuple (EVar "name") (EApp (EVar "JBool") (EVar "True")))) (EListLit)))
+(DTypeSig true "asksForSearch" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "asksForSearch" ((PVar "args")) (EApp (EVar "isSome") (EApp (EApp (EVar "fieldStr") (ELit (LString "query"))) (EVar "args"))))
+(DTypeSig true "searchReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "searchReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scopeOf") (EApp (EApp (EVar "fieldStr") (ELit (LString "scope"))) (EVar "args")))) (ELam ((PVar "scope")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "kindOf") (EApp (EApp (EVar "textField") (ELit (LString "kind"))) (EVar "args")))) (ELam ((PVar "kind")) (ELet false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EApp (EVar "textField") (ELit (LString "file"))) (EVar "args")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "startOf") (EVar "snap")) (EApp (EApp (EVar "textField") (ELit (LString "cursor"))) (EVar "args")))) (ELam ((PVar "start")) (ELet false (PVar "found") (EApp (EApp (EVar "search") (EVar "snap")) (ERecordCreate "Filter" ((fa "fiText" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "fieldStr") (ELit (LString "query"))) (EVar "args")))) (fa "fiKind" (EVar "kind")) (fa "fiScope" (EVar "scope"))))) (ELet false (PVar "total") (EApp (EVar "length") (EVar "found")) (ELet false (PVar "end") (EBinOp "+" (EVar "start") (EApp (EApp (EApp (EVar "limitOf") (ELit (LInt 50))) (ELit (LInt 500))) (EVar "args"))) (ELet false (PVar "page") (EApp (EApp (EVar "detailsOf") (EVar "snap")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "end") (EVar "start"))) (EApp (EApp (EVar "drop") (EVar "start")) (EVar "found")))) (ELet false (PVar "withBody") (EApp (EApp (EApp (EVar "boolField") (ELit (LString "body"))) (EVar "False")) (EVar "args")) (EApp (EVar "Ok") (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "snapshot")) (EApp (EVar "JString") (EApp (EVar "snapshotId") (EVar "snap")))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EVar "total"))) (ETuple (ELit (LString "symbols")) (EApp (EVar "jArray") (EApp (EApp (EVar "map") (EApp (EApp (EVar "searchRow") (EVar "snap")) (EVar "withBody"))) (EVar "page"))))) (EIf (EBinOp "<" (EVar "end") (EVar "total")) (EListLit (ETuple (ELit (LString "nextCursor")) (EApp (EVar "JString") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "snapshotId") (EVar "snap")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "end")))) (ELit (LString "")))))) (EListLit))) (EApp (EVar "incompleteFields") (EBinOp "++" (EApp (EVar "unparsedFields") (EVar "snap")) (EApp (EApp (EVar "otherProjectFields") (EVar "snap")) (EVar "scope"))))))))))))))))))))
+(DTypeSig false "scopeOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Scope"))))
+(DFunDef false "scopeOf" ((PCon "None")) (EApp (EVar "Ok") (EVar "InProject")))
+(DFunDef false "scopeOf" ((PCon "Some" (PLit (LString "project")))) (EApp (EVar "Ok") (EVar "InProject")))
+(DFunDef false "scopeOf" ((PCon "Some" (PLit (LString "library")))) (EApp (EVar "Ok") (EVar "InLibrary")))
+(DFunDef false "scopeOf" ((PCon "Some" (PLit (LString "all")))) (EApp (EVar "Ok") (EVar "Everywhere")))
+(DFunDef false "scopeOf" ((PCon "Some" (PVar "other"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_symbols: 'scope' is \"project\", \"library\" or \"all\", not '")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "'")))))
+(DTypeSig false "symbolKinds" (TyApp (TyCon "List") (TyCon "SymbolKind")))
+(DFunDef false "symbolKinds" () (EListLit (EVar "KindValue") (EVar "KindType") (EVar "KindInterface") (EVar "KindConstructor") (EVar "KindField") (EVar "KindMethod") (EVar "KindEffect")))
+(DTypeSig false "kindOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "SymbolKind")))))
+(DFunDef false "kindOf" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "kindOf" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "k")) (EBinOp "==" (EApp (EVar "kindName") (EVar "k")) (EVar "name")))) (EVar "symbolKinds")) (arm (PCon "Some" (PVar "k")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "k")))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_symbols: 'kind' is one of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "kindName")) (EVar "symbolKinds"))))) (ELit (LString ", not '"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))
+(DTypeSig false "startOf" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "startOf" (PWild (PCon "None")) (EApp (EVar "Ok") (ELit (LInt 0))))
+(DFunDef false "startOf" ((PVar "snap") (PCon "Some" (PVar "cursor"))) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "cursor")) (arm (PList (PVar "id") (PVar "place")) ((GBool (EBinOp "==" (EVar "id") (EApp (EVar "snapshotId") (EVar "snap"))))) (EMatch (EApp (EVar "stringToInt") (EVar "place")) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">=" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Ok") (EVar "n"))) (arm PWild () (EApp (EVar "Err") (EVar "staleCursor"))))) (arm PWild () (EApp (EVar "Err") (EVar "staleCursor")))))
+(DTypeSig false "staleCursor" (TyCon "String"))
+(DFunDef false "staleCursor" () (ELit (LString "medaka_symbols: this cursor belongs to other sources; repeat the search without 'cursor'")))
+(DTypeSig false "searchRow" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Detail") (TyCon "Json")))))
+(DFunDef false "searchRow" ((PVar "snap") (PVar "withBody") (PVar "d")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "d") "dtSymbol")) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "symbolFields") (EVar "snap")) (EVar "identity")) (EVar "s")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "dtSite"))) (EListLit (ETuple (ELit (LString "signature")) (EApp (EVar "JString") (EFieldAccess (EVar "d") "dtSignature"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dtDoc") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "doc")) (EApp (EVar "JString") (EFieldAccess (EVar "d") "dtDoc")))))) (EIf (EVar "withBody") (EListLit (ETuple (ELit (LString "body")) (EApp (EVar "JString") (EApp (EApp (EVar "declarationText") (EVar "snap")) (EVar "s"))))) (EListLit)))))))
+(DTypeSig false "symbolFields" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Symbol") (TyFun (TyApp (TyCon "Option") (TyCon "Site")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))))
+(DFunDef false "symbolFields" ((PVar "snap") (PVar "uri") (PVar "s") (PVar "site")) (EBlock (DoLet false false (PAs "at" (PCon "Site" (PVar "path") PWild)) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EVar "site"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "handle")) (EApp (EVar "JString") (EApp (EApp (EVar "handleOf") (EVar "snap")) (EVar "s")))) (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "s") "syName"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EVar "kindName") (EFieldAccess (EVar "s") "syKind")))) (ETuple (ELit (LString "module")) (EApp (EVar "JString") (EFieldAccess (EVar "s") "syModule")))) (EMatch (EFieldAccess (EVar "s") "syOwner") (arm (PCon "Some" (PVar "owner")) () (EListLit (ETuple (ELit (LString "owner")) (EApp (EVar "JString") (EVar "owner"))))) (arm (PCon "None") () (EListLit)))) (EListLit (ETuple (ELit (LString "public")) (EApp (EVar "JBool") (EFieldAccess (EVar "s") "syPublic"))) (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uri") (EVar "path")))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EVar "at"))))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "span" false) (mem "take" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
+(DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false))))
+(DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "identifierTokens" false) (mem "implementations" false) (mem "kindName" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "sourceText" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false))))
+(DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
+(DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
+(DTypeSig false "property" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "property" ((PVar "name") (PVar "kind") (PVar "description")) (ETuple (EVar "name") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (EVar "kind"))) (ETuple (ELit (LString "description")) (EApp (EVar "JString") (EVar "description")))))))
+(DTypeSig false "objectSchema" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Json"))))
+(DFunDef false "objectSchema" ((PVar "properties") (PVar "required")) (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "type")) (EApp (EVar "JString") (ELit (LString "object")))) (ETuple (ELit (LString "properties")) (EApp (EVar "jObject") (EVar "properties")))) (EIf (EApp (EMethodRef "isEmpty") (EVar "required")) (EListLit) (EListLit (ETuple (ELit (LString "required")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "required")))))))))
+(DTypeSig false "placeProperties" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))
+(DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Path to the .mdk file to query."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based line of the position (LSP-style, first line is 0)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A symbol's `handle` from medaka_symbols, instead of file/line/col.")))))
+(DTypeSig false "limitProperty" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))
+(DFunDef false "limitProperty" ((PVar "fallback")) (EApp (EApp (EApp (EVar "property") (ELit (LString "limit"))) (ELit (LString "integer"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Most rows to return (default ")) (EApp (EVar "$core.display") (EVar "fallback"))) (ELit (LString ").")))))
+(DTypeSig true "definitionSchema" (TyCon "Json"))
+(DFunDef false "definitionSchema" () (EApp (EApp (EVar "objectSchema") (EVar "placeProperties")) (EListLit)))
+(DTypeSig true "referencesSchema" (TyCon "Json"))
+(DFunDef false "referencesSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "includeDeclaration"))) (ELit (LString "boolean"))) (ELit (LString "Include the symbol's own declaration site in the result. Default true."))) (EApp (EVar "limitProperty") (ELit (LString "1000")))))) (EListLit)))
+(DTypeSig true "implementationsSchema" (TyCon "Json"))
+(DFunDef false "implementationsSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EVar "limitProperty") (ELit (LString "200")))))) (EListLit)))
+(DTypeSig true "symbolsSchema" (TyCon "Json"))
+(DFunDef false "symbolsSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\"."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With 'query': value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With 'query': include each declaration's source text. Default false."))) (EApp (EVar "limitProperty") (ELit (LString "50, at most 500"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "The `nextCursor` of the previous page, with the same other arguments."))))) (EListLit)))
+(DTypeSig false "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (ELam ((PVar "v")) (EApp (EVar "asInt") (EVar "v")))))
+(DTypeSig false "boolField" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
+(DFunDef false "boolField" ((PVar "key") (PVar "fallback") (PVar "args")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PVar "b"))) () (EVar "b")) (arm PWild () (EVar "fallback"))))
+(DTypeSig false "textField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "textField" ((PVar "key") (PVar "args")) (EMatch (EApp (EApp (EVar "fieldStr") (EVar "key")) (EVar "args")) (arm (PCon "Some" (PLit (LString ""))) () (EVar "None")) (arm (PVar "other") () (EVar "other"))))
+(DTypeSig false "limitOf" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Json") (TyCon "Int")))))
+(DFunDef false "limitOf" ((PVar "fallback") (PVar "most") (PVar "args")) (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EApp (EApp (EMethodRef "min") (EVar "most")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EApp (EVar "intField") (ELit (LString "limit"))) (EVar "args"))))))
+(DData Private "Subject" () ((variant "BySymbol" (ConPos (TyCon "Snapshot") (TyCon "Symbol"))) (variant "ByPlace" (ConPos (TyCon "Place")))) ())
+(DData Private "Place" () ((variant "Place" (ConNamed (field "plSnap" (TyCon "Snapshot")) (field "plFile" (TyCon "String")) (field "plPath" (TyCon "String")) (field "plText" (TyCon "String")) (field "plTokens" (TyApp (TyCon "List") (TyCon "Tok"))) (field "plLine" (TyCon "Int")) (field "plAt" (TyCon "At"))))) ())
+(DData Private "At" () ((variant "AtColumn" (ConPos (TyCon "Int"))) (variant "AtName" (ConPos (TyCon "String")))) ())
+(DTypeSig false "subjectOf" (TyFun (TyCon "String") (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Subject"))))))))
+(DFunDef false "subjectOf" ((PVar "tool") (PVar "session") (PVar "stdlibDir") (PVar "args")) (EMatch (EApp (EApp (EVar "textField") (ELit (LString "handle"))) (EVar "args")) (arm (PCon "Some" (PVar "handle")) () (EMatch (EApp (EApp (EApp (EVar "resolveHandle") (EVar "session")) (EVar "stdlibDir")) (EVar "handle")) (arm (PCon "Ok" (PTuple (PVar "snap") (PVar "symbol"))) () (EApp (EVar "Ok") (EApp (EApp (EVar "BySymbol") (EVar "snap")) (EVar "symbol")))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "handleRefusal") (EVar "handle")) (EVar "e")))) (ELit (LString ""))))))) (arm (PCon "None") () (EApp (EApp (EMethodRef "map") (EVar "ByPlace")) (EApp (EApp (EApp (EApp (EVar "placeOf") (EVar "tool")) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))))))
+(DTypeSig false "handleRefusal" (TyFun (TyCon "String") (TyFun (TyCon "HandleError") (TyCon "String"))))
+(DFunDef false "handleRefusal" ((PVar "handle") (PCon "MalformedHandle")) (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EVar "handle"))) (ELit (LString "' is not a symbol handle; medaka_symbols {\"query\": \"<name>\"} gives handles"))))
+(DFunDef false "handleRefusal" (PWild (PCon "StaleHandle" (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the handle for '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' belongs to other sources: a file changed since, or another server gave it. Search again with medaka_symbols {\"query\": \""))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\"}"))))
+(DTypeSig false "placeOf" (TyFun (TyCon "String") (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Place"))))))))
+(DFunDef false "placeOf" ((PVar "tool") (PVar "session") (PVar "stdlibDir") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "fieldStr") (ELit (LString "file"))) (EVar "args")) (EApp (EApp (EVar "intField") (ELit (LString "line"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "file")) (PCon "Some" (PVar "line"))) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atOf") (EVar "tool")) (EVar "args"))) (ELam ((PVar "at")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": cannot read file '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "': "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "file")) (EVar "e")))) (ELit (LString ""))))) (EApp (EVar "readFile") (EVar "file")))) (ELam (PWild) (ELet false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EVar "file")) (EMatch (EApp (EApp (EVar "pathInSnapshot") (EVar "snap")) (EVar "file")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "' is not a .mdk file of the project it is in"))))) (arm (PCon "Some" (PVar "path")) () (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path")))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "Place" ((fa "plSnap" (EVar "snap")) (fa "plFile" (EVar "file")) (fa "plPath" (EVar "path")) (fa "plText" (EVar "text")) (fa "plTokens" (EApp (EVar "identifierTokens") (EVar "text"))) (fa "plLine" (EVar "line")) (fa "plAt" (EVar "at"))))))))))))))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string); or a 'handle' (string)")))))))
+(DTypeSig false "atOf" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "At")))))
+(DFunDef false "atOf" ((PVar "tool") (PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "textField") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" PWild)) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": provide exactly one of 'col' (integer) or 'symbol' (string), not both"))))) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "tool"))) (ELit (LString ": missing argument — provide 'col' (integer) or 'symbol' (string)"))))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "None")) () (EApp (EVar "Ok") (EApp (EVar "AtColumn") (EVar "col")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "name"))) () (EApp (EVar "Ok") (EApp (EVar "AtName") (EVar "name"))))))
+(DTypeSig false "rangeOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyCon "Json"))))
+(DFunDef false "rangeOf" ((PVar "snap") (PCon "Site" (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "jRangeOfLoc") (EApp (EVar "indexSource") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path"))))) (EVar "loc")))
+(DTypeSig false "location" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Site") (TyCon "Json")))))
+(DFunDef false "location" ((PVar "snap") (PVar "uri") (PAs "site" (PCon "Site" (PVar "path") PWild))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uri") (EVar "path")))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EVar "site"))))))
+(DTypeSig false "documentUri" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "documentUri" ((PVar "path")) (EApp (EVar "uriOfPath") (EApp (EVar "mcpDocumentKey") (EVar "path"))))
+(DTypeSig false "locations" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Json")))))
+(DFunDef false "locations" (PWild (PList)) (EListLit))
+(DFunDef false "locations" ((PVar "snap") (PCons (PCon "Site" (PVar "path") (PVar "loc")) (PVar "rest"))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "sourceText") (EVar "snap")) (EVar "path"))))) (DoLet false false (PTuple (PVar "here") (PVar "later")) (EApp (EApp (EVar "span") (ELam ((PCon "Site" (PVar "p") PWild)) (EBinOp "==" (EVar "p") (EVar "path")))) (EVar "rest"))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PCon "Site" PWild (PVar "l"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "documentUri") (EVar "path")))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "jRangeOfLoc") (EMethodRef "index")) (EVar "l"))))))) (EBinOp "::" (EApp (EApp (EVar "Site") (EVar "path")) (EVar "loc")) (EVar "here"))) (EApp (EApp (EVar "locations") (EVar "snap")) (EVar "later"))))))
+(DTypeSig false "columnOf" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Tok") (TyCon "Int"))))
+(DFunDef false "columnOf" ((PVar "index") (PVar "tok")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "line") (PVar "col") PWild PWild) (EFieldAccess (EVar "tok") "tkLoc")) (DoExpr (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EMethodRef "index")) (EVar "line")) (EVar "col"))) (ELam ((PVar "offset")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToUtf16Position") (EMethodRef "index")) (EVar "offset"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "unit")) () (EApp (EVar "Some") (EVar "unit"))))))))))))
+(DTypeSig true "identifiersOnLine" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "identifiersOnLine" ((PVar "text") (PVar "line")) (EApp (EApp (EVar "columnsOf") (EVar "text")) (EApp (EApp (EVar "tokensOnLine") (EApp (EVar "identifierTokens") (EVar "text"))) (EVar "line"))))
+(DTypeSig false "columnsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
+(DFunDef false "columnsOf" ((PVar "text") (PVar "tokens")) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "text"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (ETuple (EFieldAccess (EVar "t") "tkText") (EApp (EApp (EVar "columnOf") (EMethodRef "index")) (EVar "t"))))) (EVar "tokens")))))
+(DTypeSig false "lineExists" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "lineExists" ((PVar "text") (PVar "line")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EApp (EVar "indexSource") (EVar "text"))) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (ELit (LInt 0)))))
+(DTypeSig false "missFields" (TyFun (TyCon "Place") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "missFields" ((PVar "place") (PVar "note")) (EBlock (DoLet false false (PVar "base") (EListLit (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EListLit))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EVar "note"))))) (DoExpr (EIf (EApp (EApp (EVar "lineExists") (EFieldAccess (EVar "place") "plText")) (EFieldAccess (EVar "place") "plLine")) (EBinOp "++" (EVar "base") (EListLit (ETuple (ELit (LString "identifiersOnLine")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "name") (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))))))) (EApp (EApp (EVar "columnsOf") (EFieldAccess (EVar "place") "plText")) (EApp (EApp (EVar "tokensOnLine") (EFieldAccess (EVar "place") "plTokens")) (EFieldAccess (EVar "place") "plLine")))))))) (EVar "base")))))
+(DTypeSig false "incompleteFields" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
+(DFunDef false "incompleteFields" ((PList)) (EListLit))
+(DFunDef false "incompleteFields" ((PVar "fields")) (EListLit (ETuple (ELit (LString "incomplete")) (EApp (EVar "jObject") (EVar "fields")))))
+(DTypeSig false "unparsedFields" (TyFun (TyCon "Snapshot") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
+(DFunDef false "unparsedFields" ((PVar "snap")) (EBlock (DoLet false false (PVar "coverage") (EApp (EVar "coverageOf") (EVar "snap"))) (DoLet false false (PVar "files") (EFieldAccess (EVar "coverage") "cvUnparsed")) (DoExpr (EBinOp "++" (EIf (EApp (EMethodRef "isEmpty") (EVar "files")) (EListLit) (EListLit (ETuple (ELit (LString "unparsedFiles")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EApp (EApp (EVar "take") (ELit (LInt 20))) (EVar "files"))))) (ETuple (ELit (LString "unparsedCount")) (EApp (EVar "JInt") (EApp (EMethodRef "length") (EVar "files")))))) (EIf (EFieldAccess (EVar "coverage") "cvWhole") (EListLit) (EListLit (ETuple (ELit (LString "fileLimitReached")) (EApp (EVar "JBool") (EVar "True")))))))))
+(DTypeSig false "otherProjectFields" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Scope") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "otherProjectFields" ((PVar "snap") (PVar "scope")) (EMatch (EFieldAccess (EApp (EVar "coverageOf") (EVar "snap")) "cvOthers") (arm PWild ((GBool (EBinOp "==" (EVar "scope") (EVar "InLibrary")))) (EListLit)) (arm (PList) () (EListLit)) (arm (PVar "dirs") () (EListLit (ETuple (ELit (LString "otherProjects")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "JString")) (EVar "dirs"))))))))
+(DTypeSig true "definitionReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "definitionReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "subjectOf") (ELit (LString "medaka_definition"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (ELam ((PVar "subject")) (EApp (EVar "Ok") (EMatch (EVar "subject") (arm (PCon "BySymbol" (PVar "snap") (PVar "symbol")) () (EApp (EApp (EApp (EVar "definitionOf") (EVar "snap")) (EVar "identity")) (EApp (EVar "OfSymbol") (EVar "symbol")))) (arm (PCon "ByPlace" (PVar "place")) () (EMatch (EFieldAccess (EVar "place") "plAt") (arm (PCon "AtColumn" (PVar "col")) () (EApp (EApp (EVar "definitionAt") (EVar "place")) (EVar "col"))) (arm (PCon "AtName" (PVar "name")) () (EApp (EApp (EApp (EVar "overColumns") (EVar "place")) (EVar "name")) (EApp (EVar "definitionAt") (EVar "place")))))))))))
+(DTypeSig false "overColumns" (TyFun (TyCon "Place") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Int") (TyCon "Json")) (TyCon "Json")))))
+(DFunDef false "overColumns" ((PVar "place") (PVar "name") (PVar "answer")) (EBlock (DoLet false false (PVar "line") (EFieldAccess (EVar "place") "plLine")) (DoLet false false (PVar "columns") (EApp (EApp (EVar "columnsOf") (EFieldAccess (EVar "place") "plText")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EVar "name")))) (EApp (EApp (EVar "tokensOnLine") (EFieldAccess (EVar "place") "plTokens")) (EVar "line"))))) (DoExpr (EMatch (EVar "columns") (arm (PList) () (EIf (EApp (EApp (EVar "lineExists") (EFieldAccess (EVar "place") "plText")) (EVar "line")) (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no identifier named '")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' on line "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " of '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "place") "plFile"))) (ELit (LString "'"))))) (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " does not exist in '"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "place") "plFile"))) (ELit (LString "'"))))))) (arm (PList (PTuple PWild (PVar "col"))) () (EApp (EVar "answer") (EVar "col"))) (arm (PVar "many") () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "ambiguous")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "symbol")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "col"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "col")) (EApp (EVar "JInt") (EVar "col"))) (ETuple (ELit (LString "result")) (EApp (EVar "answer") (EVar "col"))))))) (EVar "many")))))))))))
+(DTypeSig false "answerAt" (TyFun (TyCon "Place") (TyFun (TyCon "Int") (TyCon "Answer"))))
+(DFunDef false "answerAt" ((PVar "place") (PVar "col")) (EMatch (EApp (EApp (EApp (EApp (EVar "tokenAt") (EFieldAccess (EVar "place") "plText")) (EFieldAccess (EVar "place") "plTokens")) (EFieldAccess (EVar "place") "plLine")) (EVar "col")) (arm (PCon "None") () (EVar "NoName")) (arm (PCon "Some" (PVar "tok")) () (EApp (EApp (EApp (EApp (EVar "targetAt") (EFieldAccess (EVar "place") "plSnap")) (EFieldAccess (EVar "place") "plPath")) (EFieldAccess (EVar "place") "plTokens")) (EVar "tok")))))
+(DTypeSig false "asAsked" (TyFun (TyCon "Place") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "asAsked" ((PVar "place") (PVar "path")) (EIf (EBinOp "==" (EVar "path") (EFieldAccess (EVar "place") "plPath")) (EFieldAccess (EVar "place") "plFile") (EVar "path")))
+(DTypeSig false "definitionAt" (TyFun (TyCon "Place") (TyFun (TyCon "Int") (TyCon "Json"))))
+(DFunDef false "definitionAt" ((PVar "place") (PVar "col")) (EMatch (EApp (EApp (EVar "answerAt") (EVar "place")) (EVar "col")) (arm (PCon "Names" (PVar "target")) () (EApp (EApp (EApp (EVar "definitionOf") (EFieldAccess (EVar "place") "plSnap")) (EApp (EVar "asAsked") (EVar "place"))) (EVar "target"))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "missOrMany") (EVar "place")) (EVar "col")) (EVar "other")))))
+(DTypeSig false "definitionOf" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Target") (TyCon "Json")))))
+(DFunDef false "definitionOf" ((PVar "snap") (PVar "uri") (PVar "target")) (EMatch (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EVar "target")) (arm (PCon "Some" (PVar "site")) () (EApp (EVar "jArray") (EListLit (EApp (EApp (EApp (EVar "location") (EVar "snap")) (EVar "uri")) (EVar "site"))))) (arm (PCon "None") () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EListLit))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (ELit (LString "a local binding of its own declaration, whose place this index does not have")))))))))
+(DTypeSig false "missOrMany" (TyFun (TyCon "Place") (TyFun (TyCon "Int") (TyFun (TyCon "Answer") (TyCon "Json")))))
+(DFunDef false "missOrMany" ((PVar "place") (PVar "col") (PVar "answer")) (EBlock (DoLet false false (PVar "at") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "line ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "place") "plLine")))) (ELit (LString " col "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "col")))) (ELit (LString "")))) (DoExpr (EMatch (EVar "answer") (arm (PCon "OneOf" (PVar "why") (PVar "targets")) () (EBlock (DoLet false false (PVar "snap") (EFieldAccess (EVar "place") "plSnap")) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "ambiguous")) (EApp (EVar "JBool") (EVar "True"))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EVar "why"))) (ETuple (ELit (LString "matches")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "targetRow") (EVar "snap")) (EApp (EVar "asAsked") (EVar "place")))) (EVar "targets"))))) (EApp (EVar "incompleteFields") (EApp (EVar "unparsedFields") (EVar "snap")))))))) (arm (PCon "Unbound" (PVar "name")) () (EApp (EVar "jObject") (EBinOp "++" (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` at "))) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString " has no declaration in the project, its dependencies or the standard library")))) (EApp (EVar "incompleteFields") (EApp (EVar "unparsedFields") (EFieldAccess (EVar "place") "plSnap")))))) (arm PWild () (EBlock (DoLet false false (PVar "note") (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "place") "plPath")))) (EFieldAccess (EApp (EVar "coverageOf") (EFieldAccess (EVar "place") "plSnap")) "cvUnparsed")) (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EApp (EVar "$core.display") (EFieldAccess (EVar "place") "plFile"))) (ELit (LString "' does not parse, so what its names mean is not known; medaka_check says why"))) (EBinOp "++" (EBinOp "++" (ELit (LString "no symbol at ")) (EApp (EVar "$core.display") (EVar "at"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EVar "note"))))))))))
+(DTypeSig false "targetRow" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Target") (TyCon "Json")))))
+(DFunDef false "targetRow" ((PVar "snap") (PVar "uri") (PCon "OfSymbol" (PVar "s"))) (EApp (EVar "jObject") (EApp (EApp (EApp (EApp (EVar "symbolFields") (EVar "snap")) (EVar "uri")) (EVar "s")) (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))))
+(DFunDef false "targetRow" (PWild PWild (PCon "OfLocal" PWild (PVar "name"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EVar "name"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (ELit (LString "local")))))))
+(DTypeSig true "referencesReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "referencesReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "subjectOf") (ELit (LString "medaka_references"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (ELam ((PVar "subject")) (ELet false (PVar "answer") (ELam ((PVar "snap")) (ELam ((PVar "target")) (EApp (EApp (EApp (EApp (EVar "referencesOf") (EVar "snap")) (EApp (EApp (EApp (EVar "boolField") (ELit (LString "includeDeclaration"))) (EVar "True")) (EVar "args"))) (EApp (EApp (EApp (EVar "limitOf") (ELit (LInt 1000))) (ELit (LInt 100000))) (EVar "args"))) (EVar "target")))) (EApp (EVar "Ok") (EMatch (EVar "subject") (arm (PCon "BySymbol" (PVar "snap") (PVar "symbol")) () (EApp (EApp (EVar "answer") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "symbol")))) (arm (PCon "ByPlace" (PVar "place")) () (EBlock (DoLet false true (PVar "at") (ELam ((PVar "col")) (EMatch (EApp (EApp (EVar "answerAt") (EVar "place")) (EVar "col")) (arm (PCon "Names" (PVar "target")) () (EApp (EApp (EVar "answer") (EFieldAccess (EVar "place") "plSnap")) (EVar "target"))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "missOrMany") (EVar "place")) (EVar "col")) (EVar "other")))))) (DoExpr (EMatch (EFieldAccess (EVar "place") "plAt") (arm (PCon "AtColumn" (PVar "col")) () (EApp (EVar "at") (EVar "col"))) (arm (PCon "AtName" (PVar "name")) () (EApp (EApp (EApp (EVar "overColumns") (EVar "place")) (EVar "name")) (EVar "at")))))))))))))
+(DTypeSig false "referencesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Target") (TyCon "Json"))))))
+(DFunDef false "referencesOf" ((PVar "snap") (PVar "withDefinition") (PVar "limit") (PVar "target")) (EBlock (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "references") (EVar "snap")) (EVar "withDefinition")) (EVar "target"))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "mergeSites") (EFieldAccess (EVar "found") "rfSites")) (EFieldAccess (EVar "found") "rfImports"))) (DoLet false false (PVar "total") (EApp (EMethodRef "length") (EVar "sites"))) (DoLet false false (PVar "rows") (EApp (EVar "jArray") (EApp (EApp (EVar "locations") (EVar "snap")) (EApp (EApp (EVar "take") (EVar "limit")) (EVar "sites"))))) (DoLet false false (PVar "missing") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EIf (EBinOp ">" (EVar "total") (EVar "limit")) (EListLit (ETuple (ELit (LString "limitReached")) (EApp (EVar "JInt") (EVar "limit"))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EVar "total")))) (EListLit)) (EIf (EApp (EMethodRef "isEmpty") (EFieldAccess (EVar "found") "rfUnplaced")) (EListLit) (EListLit (ETuple (ELit (LString "unplacedUses")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EVar "unplacedRow")) (EApp (EApp (EVar "take") (EVar "limit")) (EFieldAccess (EVar "found") "rfUnplaced")))))))) (EIf (EBinOp "==" (EFieldAccess (EVar "found") "rfPossible") (ELit (LInt 0))) (EListLit) (EListLit (ETuple (ELit (LString "possibleFieldUses")) (EApp (EVar "JInt") (EFieldAccess (EVar "found") "rfPossible"))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (ELit (LString "possibleFieldUses counts accesses to a field of this name in files that reach more than one; the record's type decides, which medaka_type_at gives"))))))) (EMatch (EVar "target") (arm (PCon "OfSymbol" PWild) () (EApp (EVar "unparsedFields") (EVar "snap"))) (arm (PCon "OfLocal" PWild PWild) () (EListLit))))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EVar "missing")) (EVar "rows") (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "locations")) (EVar "rows")) (ETuple (ELit (LString "incomplete")) (EApp (EVar "jObject") (EVar "missing")))))))))
+(DTypeSig false "unplacedRow" (TyFun (TyTuple (TyCon "Site") (TyCon "Int")) (TyCon "Json")))
+(DFunDef false "unplacedRow" ((PTuple (PCon "Site" (PVar "path") (PCon "Loc" PWild (PVar "first") PWild (PVar "last") PWild)) (PVar "count"))) (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "documentUri") (EVar "path")))) (ETuple (ELit (LString "firstLine")) (EApp (EVar "JInt") (EBinOp "-" (EVar "first") (ELit (LInt 1))))) (ETuple (ELit (LString "lastLine")) (EApp (EVar "JInt") (EBinOp "-" (EVar "last") (ELit (LInt 1))))) (ETuple (ELit (LString "count")) (EApp (EVar "JInt") (EDictApp "count"))))))
+(DTypeSig false "mergeSites" (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "mergeSites" ((PList) (PVar "ys")) (EVar "ys"))
+(DFunDef false "mergeSites" ((PVar "xs") (PList)) (EVar "xs"))
+(DFunDef false "mergeSites" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EApp (EVar "siteOrder") (EVar "x")) (EApp (EVar "siteOrder") (EVar "y"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeSites") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeSites") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys")))))
+(DTypeSig true "implementationsReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "implementationsReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "subjectOf") (ELit (LString "medaka_implementations"))) (EVar "session")) (EVar "stdlibDir")) (EVar "args"))) (ELam ((PVar "subject")) (ELet false (PVar "limit") (EApp (EApp (EApp (EVar "limitOf") (ELit (LInt 200))) (ELit (LInt 100000))) (EVar "args")) (EApp (EVar "Ok") (EMatch (EVar "subject") (arm (PCon "BySymbol" (PVar "snap") (PVar "symbol")) () (EApp (EApp (EApp (EVar "implementationsOf") (EVar "snap")) (EVar "limit")) (EVar "symbol"))) (arm (PCon "ByPlace" (PVar "place")) () (EBlock (DoLet false true (PVar "at") (ELam ((PVar "col")) (EMatch (EApp (EApp (EVar "answerAt") (EVar "place")) (EVar "col")) (arm (PCon "Names" (PCon "OfSymbol" (PVar "s"))) () (EApp (EApp (EApp (EVar "implementationsOf") (EFieldAccess (EVar "place") "plSnap")) (EVar "limit")) (EVar "s"))) (arm (PCon "Names" (PCon "OfLocal" PWild (PVar "name"))) () (EApp (EVar "jObject") (EApp (EApp (EVar "missFields") (EVar "place")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a local binding")))))) (arm (PVar "other") () (EApp (EApp (EApp (EVar "missOrMany") (EVar "place")) (EVar "col")) (EVar "other")))))) (DoExpr (EMatch (EFieldAccess (EVar "place") "plAt") (arm (PCon "AtColumn" (PVar "col")) () (EApp (EVar "at") (EVar "col"))) (arm (PCon "AtName" (PVar "name")) () (EApp (EApp (EApp (EVar "overColumns") (EVar "place")) (EVar "name")) (EVar "at")))))))))))))
+(DTypeSig false "implementationsOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Int") (TyFun (TyCon "Symbol") (TyCon "Json")))))
+(DFunDef false "implementationsOf" ((PVar "snap") (PVar "limit") (PVar "symbol")) (EMatch (EApp (EApp (EVar "implementations") (EVar "snap")) (EVar "symbol")) (arm (PCon "None") () (EApp (EVar "jObject") (EListLit (ETuple (ELit (LString "implementations")) (EApp (EVar "jArray") (EListLit))) (ETuple (ELit (LString "note")) (EApp (EVar "JString") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "symbol") "syName"))) (ELit (LString "` is a "))) (EApp (EVar "$core.display") (EApp (EVar "kindName") (EFieldAccess (EVar "symbol") "syKind")))) (ELit (LString "; an interface, one of its methods, or a type has implementations")))))))) (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "missing") (EBinOp "++" (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "rows")) (EVar "limit")) (EListLit (ETuple (ELit (LString "limitReached")) (EApp (EVar "JInt") (EVar "limit")))) (EListLit)) (EApp (EVar "unparsedFields") (EVar "snap")))) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EListLit (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "symbol") "syName"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EVar "kindName") (EFieldAccess (EVar "symbol") "syKind")))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EApp (EMethodRef "length") (EVar "rows")))) (ETuple (ELit (LString "implementations")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "implementationRow") (EVar "snap")) (EBinOp "==" (EFieldAccess (EVar "symbol") "syKind") (EVar "KindMethod")))) (EApp (EApp (EVar "take") (EVar "limit")) (EVar "rows")))))) (EApp (EVar "incompleteFields") (EVar "missing")))))))))
+(DTypeSig false "implementationRow" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Implementation") (TyCon "Json")))))
+(DFunDef false "implementationRow" ((PVar "snap") (PVar "ofMethod") (PVar "i")) (EBlock (DoLet false false (PVar "method") (EMatch (EFieldAccess (EVar "i") "imMethod") (arm (PCon "Some" (PVar "site")) () (EListLit (ETuple (ELit (LString "method")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EVar "site"))))) (arm (PCon "None") () (EIf (EVar "ofMethod") (EListLit (ETuple (ELit (LString "usesDefault")) (EApp (EVar "JBool") (EVar "True")))) (EListLit))))) (DoLet false false (PCon "Site" (PVar "path") PWild) (EFieldAccess (EVar "i") "imSite")) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "header")) (EApp (EVar "JString") (EFieldAccess (EVar "i") "imHeader"))) (ETuple (ELit (LString "interface")) (EApp (EVar "JString") (EFieldAccess (EVar "i") "imInterface"))) (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EVar "path"))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EFieldAccess (EVar "i") "imSite")))) (EVar "method")) (EApp (EApp (EVar "flag") (ELit (LString "derived"))) (EFieldAccess (EVar "i") "imDerived"))) (EApp (EApp (EVar "flag") (ELit (LString "library"))) (EFieldAccess (EVar "i") "imLibrary")))))))
+(DTypeSig false "flag" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))
+(DFunDef false "flag" ((PVar "name") (PVar "on")) (EIf (EVar "on") (EListLit (ETuple (EVar "name") (EApp (EVar "JBool") (EVar "True")))) (EListLit)))
+(DTypeSig true "asksForSearch" (TyFun (TyCon "Json") (TyCon "Bool")))
+(DFunDef false "asksForSearch" ((PVar "args")) (EApp (EVar "isSome") (EApp (EApp (EVar "fieldStr") (ELit (LString "query"))) (EVar "args"))))
+(DTypeSig true "searchReply" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Json")))))))
+(DFunDef false "searchReply" ((PVar "session") (PVar "stdlibDir") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scopeOf") (EApp (EApp (EVar "fieldStr") (ELit (LString "scope"))) (EVar "args")))) (ELam ((PVar "scope")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "kindOf") (EApp (EApp (EVar "textField") (ELit (LString "kind"))) (EVar "args")))) (ELam ((PVar "kind")) (ELet false (PVar "snap") (EApp (EApp (EApp (EVar "openSnapshot") (EVar "session")) (EVar "stdlibDir")) (EApp (EApp (EVar "optionOr") (ELit (LString "."))) (EApp (EApp (EVar "textField") (ELit (LString "file"))) (EVar "args")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "startOf") (EVar "snap")) (EApp (EApp (EVar "textField") (ELit (LString "cursor"))) (EVar "args")))) (ELam ((PVar "start")) (ELet false (PVar "found") (EApp (EApp (EVar "search") (EVar "snap")) (ERecordCreate "Filter" ((fa "fiText" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "fieldStr") (ELit (LString "query"))) (EVar "args")))) (fa "fiKind" (EVar "kind")) (fa "fiScope" (EVar "scope"))))) (ELet false (PVar "total") (EApp (EMethodRef "length") (EVar "found")) (ELet false (PVar "end") (EBinOp "+" (EVar "start") (EApp (EApp (EApp (EVar "limitOf") (ELit (LInt 50))) (ELit (LInt 500))) (EVar "args"))) (ELet false (PVar "page") (EApp (EApp (EVar "detailsOf") (EVar "snap")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "end") (EVar "start"))) (EApp (EApp (EVar "drop") (EVar "start")) (EVar "found")))) (ELet false (PVar "withBody") (EApp (EApp (EApp (EVar "boolField") (ELit (LString "body"))) (EVar "False")) (EVar "args")) (EApp (EVar "Ok") (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "snapshot")) (EApp (EVar "JString") (EApp (EVar "snapshotId") (EVar "snap")))) (ETuple (ELit (LString "total")) (EApp (EVar "JInt") (EVar "total"))) (ETuple (ELit (LString "symbols")) (EApp (EVar "jArray") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "searchRow") (EVar "snap")) (EVar "withBody"))) (EVar "page"))))) (EIf (EBinOp "<" (EVar "end") (EVar "total")) (EListLit (ETuple (ELit (LString "nextCursor")) (EApp (EVar "JString") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "snapshotId") (EVar "snap")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "end")))) (ELit (LString "")))))) (EListLit))) (EApp (EVar "incompleteFields") (EBinOp "++" (EApp (EVar "unparsedFields") (EVar "snap")) (EApp (EApp (EVar "otherProjectFields") (EVar "snap")) (EVar "scope"))))))))))))))))))))
+(DTypeSig false "scopeOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Scope"))))
+(DFunDef false "scopeOf" ((PCon "None")) (EApp (EVar "Ok") (EVar "InProject")))
+(DFunDef false "scopeOf" ((PCon "Some" (PLit (LString "project")))) (EApp (EVar "Ok") (EVar "InProject")))
+(DFunDef false "scopeOf" ((PCon "Some" (PLit (LString "library")))) (EApp (EVar "Ok") (EVar "InLibrary")))
+(DFunDef false "scopeOf" ((PCon "Some" (PLit (LString "all")))) (EApp (EVar "Ok") (EVar "Everywhere")))
+(DFunDef false "scopeOf" ((PCon "Some" (PVar "other"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_symbols: 'scope' is \"project\", \"library\" or \"all\", not '")) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "'")))))
+(DTypeSig false "symbolKinds" (TyApp (TyCon "List") (TyCon "SymbolKind")))
+(DFunDef false "symbolKinds" () (EListLit (EVar "KindValue") (EVar "KindType") (EVar "KindInterface") (EVar "KindConstructor") (EVar "KindField") (EVar "KindMethod") (EVar "KindEffect")))
+(DTypeSig false "kindOf" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "SymbolKind")))))
+(DFunDef false "kindOf" ((PCon "None")) (EApp (EVar "Ok") (EVar "None")))
+(DFunDef false "kindOf" ((PCon "Some" (PVar "name"))) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "k")) (EBinOp "==" (EApp (EVar "kindName") (EVar "k")) (EVar "name")))) (EVar "symbolKinds")) (arm (PCon "Some" (PVar "k")) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "k")))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka_symbols: 'kind' is one of ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "kindName")) (EVar "symbolKinds"))))) (ELit (LString ", not '"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "'")))))))
+(DTypeSig false "startOf" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "startOf" (PWild (PCon "None")) (EApp (EVar "Ok") (ELit (LInt 0))))
+(DFunDef false "startOf" ((PVar "snap") (PCon "Some" (PVar "cursor"))) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "cursor")) (arm (PList (PVar "id") (PVar "place")) ((GBool (EBinOp "==" (EVar "id") (EApp (EVar "snapshotId") (EVar "snap"))))) (EMatch (EApp (EVar "stringToInt") (EVar "place")) (arm (PCon "Some" (PVar "n")) ((GBool (EBinOp ">=" (EVar "n") (ELit (LInt 0))))) (EApp (EVar "Ok") (EVar "n"))) (arm PWild () (EApp (EVar "Err") (EVar "staleCursor"))))) (arm PWild () (EApp (EVar "Err") (EVar "staleCursor")))))
+(DTypeSig false "staleCursor" (TyCon "String"))
+(DFunDef false "staleCursor" () (ELit (LString "medaka_symbols: this cursor belongs to other sources; repeat the search without 'cursor'")))
+(DTypeSig false "searchRow" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Detail") (TyCon "Json")))))
+(DFunDef false "searchRow" ((PVar "snap") (PVar "withBody") (PVar "d")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "d") "dtSymbol")) (DoExpr (EApp (EVar "jObject") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "symbolFields") (EVar "snap")) (EVar "identity")) (EVar "s")) (EApp (EVar "Some") (EFieldAccess (EVar "d") "dtSite"))) (EListLit (ETuple (ELit (LString "signature")) (EApp (EVar "JString") (EFieldAccess (EVar "d") "dtSignature"))))) (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dtDoc") (ELit (LString ""))) (EListLit) (EListLit (ETuple (ELit (LString "doc")) (EApp (EVar "JString") (EFieldAccess (EVar "d") "dtDoc")))))) (EIf (EVar "withBody") (EListLit (ETuple (ELit (LString "body")) (EApp (EVar "JString") (EApp (EApp (EVar "declarationText") (EVar "snap")) (EVar "s"))))) (EListLit)))))))
+(DTypeSig false "symbolFields" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Symbol") (TyFun (TyApp (TyCon "Option") (TyCon "Site")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))))))
+(DFunDef false "symbolFields" ((PVar "snap") (PVar "uri") (PVar "s") (PVar "site")) (EBlock (DoLet false false (PAs "at" (PCon "Site" (PVar "path") PWild)) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EVar "site"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (ETuple (ELit (LString "handle")) (EApp (EVar "JString") (EApp (EApp (EVar "handleOf") (EVar "snap")) (EVar "s")))) (ETuple (ELit (LString "name")) (EApp (EVar "JString") (EFieldAccess (EVar "s") "syName"))) (ETuple (ELit (LString "kind")) (EApp (EVar "JString") (EApp (EVar "kindName") (EFieldAccess (EVar "s") "syKind")))) (ETuple (ELit (LString "module")) (EApp (EVar "JString") (EFieldAccess (EVar "s") "syModule")))) (EMatch (EFieldAccess (EVar "s") "syOwner") (arm (PCon "Some" (PVar "owner")) () (EListLit (ETuple (ELit (LString "owner")) (EApp (EVar "JString") (EVar "owner"))))) (arm (PCon "None") () (EListLit)))) (EListLit (ETuple (ELit (LString "public")) (EApp (EVar "JBool") (EFieldAccess (EVar "s") "syPublic"))) (ETuple (ELit (LString "uri")) (EApp (EVar "JString") (EApp (EVar "uri") (EVar "path")))) (ETuple (ELit (LString "range")) (EApp (EApp (EVar "rangeOf") (EVar "snap")) (EVar "at"))))))))

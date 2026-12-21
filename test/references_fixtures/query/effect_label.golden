@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"medaka","version":"0.1.0-preview"}}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"[{\"uri\":\"file://test/references_fixtures/query/effect_label.mdk\",\"range\":{\"start\":{\"line\":2,\"character\":7},\"end\":{\"line\":2,\"character\":9}}},{\"uri\":\"file://test/references_fixtures/query/effect_label.mdk\",\"range\":{\"start\":{\"line\":4,\"character\":15},\"end\":{\"line\":4,\"character\":17}}}]"}],"isError":false}}
