@@ -209,6 +209,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`float.md`](stdlib/float.md) | float | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
 | [`fs_host.md`](stdlib/fs_host.md) | fs_host | — |
+| [`graph.md`](stdlib/graph.md) | graph | — |
 | [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
 | [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |
 | [`hash_map.md`](stdlib/hash_map.md) | hash_map | — |
@@ -236,6 +237,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
+| [`random.generator.md`](stdlib/random.generator.md) | random.generator | — |
 | [`random.md`](stdlib/random.md) | random | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |

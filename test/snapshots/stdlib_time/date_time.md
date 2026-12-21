@@ -1,5 +1,5 @@
 # META
-source_lines=699
+source_lines=728
 stages=DESUGAR,MARK
 # SOURCE
 {- | A date and time in UTC, to the millisecond.
@@ -14,7 +14,9 @@ stages=DESUGAR,MARK
    and `parseIso` to and from ISO 8601 text, and `parseRfc3339` reads the
    RFC 3339 timestamps other tools write (an offset, any fraction). `shift`
    and `durationBetween` do exact arithmetic with a `Duration` of
-   `time.duration`, and `weekday` and `dayOfYear` read the calendar. `now`
+   `time.duration`, `addMonths` and `addYears` move the date by calendar
+   months and years and keep the time of day, and `weekday` and
+   `dayOfYear` read the calendar. `now`
    reads the host clock.
 
    Every `DateTime` is UTC. Where a local clock matters, a function takes an
@@ -263,6 +265,33 @@ shift d dt = fromEpochMillis (toEpochMillis dt + toMillis d)
 export
 durationBetween : DateTime -> DateTime -> Duration
 durationBetween start end = millis (toEpochMillis end - toEpochMillis start)
+
+{- | The date and time a number of months later, or earlier when the number
+   is negative.
+
+   The time of day stays the same, and the date moves as `addMonths` of
+   `time.date` moves it: the day of the month stays the same when the new
+   month has it, and is otherwise the new month's last day.
+   Panics when the result is outside the years -999999 to 999999.
+
+   > map (dt => formatIso (addMonths 1 dt)) (parseIso "2024-01-31T07:08:09Z")
+   Some "2024-02-29T07:08:09Z" -}
+export
+addMonths : Int -> DateTime -> DateTime
+addMonths n dt = combine (Date.addMonths n dt.date) dt.timeOfDay
+
+{- | The date and time a number of years later, or earlier when the number
+   is negative.
+
+   The time of day stays the same, and February 29th becomes February 28th
+   in a year that is not a leap year. `addYears n` is `addMonths (12 * n)`.
+   Panics when the result is outside the years -999999 to 999999.
+
+   > map (dt => formatIso (addYears 1 dt)) (parseIso "2024-02-29T07:08:09Z")
+   Some "2025-02-28T07:08:09Z" -}
+export
+addYears : Int -> DateTime -> DateTime
+addYears n dt = combine (Date.addYears n dt.date) dt.timeOfDay
 
 {- | The day of the week of the date, by the proleptic Gregorian calendar.
 
@@ -760,6 +789,10 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "shift" ((PVar "d") (PVar "dt")) (EApp (EVar "fromEpochMillis") (EBinOp "+" (EApp (EVar "toEpochMillis") (EVar "dt")) (EApp (EVar "toMillis") (EVar "d")))))
 (DTypeSig true "durationBetween" (TyFun (TyCon "DateTime") (TyFun (TyCon "DateTime") (TyCon "Duration"))))
 (DFunDef false "durationBetween" ((PVar "start") (PVar "end")) (EApp (EVar "millis") (EBinOp "-" (EApp (EVar "toEpochMillis") (EVar "end")) (EApp (EVar "toEpochMillis") (EVar "start")))))
+(DTypeSig true "addMonths" (TyFun (TyCon "Int") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
+(DFunDef false "addMonths" ((PVar "n") (PVar "dt")) (EApp (EApp (EVar "combine") (EApp (EApp (EVar "Date.addMonths") (EVar "n")) (EFieldAccess (EVar "dt") "date"))) (EFieldAccess (EVar "dt") "timeOfDay")))
+(DTypeSig true "addYears" (TyFun (TyCon "Int") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
+(DFunDef false "addYears" ((PVar "n") (PVar "dt")) (EApp (EApp (EVar "combine") (EApp (EApp (EVar "Date.addYears") (EVar "n")) (EFieldAccess (EVar "dt") "date"))) (EFieldAccess (EVar "dt") "timeOfDay")))
 (DTypeSig true "weekday" (TyFun (TyCon "DateTime") (TyCon "Weekday")))
 (DFunDef false "weekday" ((PVar "dt")) (EApp (EVar "Date.weekday") (EFieldAccess (EVar "dt") "date")))
 (DTypeSig true "dayOfYear" (TyFun (TyCon "DateTime") (TyCon "Int")))
@@ -888,6 +921,10 @@ now u = fromEpochSeconds (floatToInt (wallTimeSec u))
 (DFunDef false "shift" ((PVar "d") (PVar "dt")) (EApp (EVar "fromEpochMillis") (EBinOp "+" (EApp (EVar "toEpochMillis") (EVar "dt")) (EApp (EVar "toMillis") (EVar "d")))))
 (DTypeSig true "durationBetween" (TyFun (TyCon "DateTime") (TyFun (TyCon "DateTime") (TyCon "Duration"))))
 (DFunDef false "durationBetween" ((PVar "start") (PVar "end")) (EApp (EVar "millis") (EBinOp "-" (EApp (EVar "toEpochMillis") (EVar "end")) (EApp (EVar "toEpochMillis") (EVar "start")))))
+(DTypeSig true "addMonths" (TyFun (TyCon "Int") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
+(DFunDef false "addMonths" ((PVar "n") (PVar "dt")) (EApp (EApp (EVar "combine") (EApp (EApp (EVar "Date.addMonths") (EVar "n")) (EFieldAccess (EVar "dt") "date"))) (EFieldAccess (EVar "dt") "timeOfDay")))
+(DTypeSig true "addYears" (TyFun (TyCon "Int") (TyFun (TyCon "DateTime") (TyCon "DateTime"))))
+(DFunDef false "addYears" ((PVar "n") (PVar "dt")) (EApp (EApp (EVar "combine") (EApp (EApp (EVar "Date.addYears") (EVar "n")) (EFieldAccess (EVar "dt") "date"))) (EFieldAccess (EVar "dt") "timeOfDay")))
 (DTypeSig true "weekday" (TyFun (TyCon "DateTime") (TyCon "Weekday")))
 (DFunDef false "weekday" ((PVar "dt")) (EApp (EVar "Date.weekday") (EFieldAccess (EVar "dt") "date")))
 (DTypeSig true "dayOfYear" (TyFun (TyCon "DateTime") (TyCon "Int")))
