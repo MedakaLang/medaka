@@ -1,17 +1,16 @@
 # MCP.md — `medaka mcp`, the LSP-for-agents
 
-The planned replacement is described in the
-[MCP agent-service architecture](../design/MCP-AGENT-SERVICE.md), tracked by
-[#4768](https://github.com/MedakaLang/medaka/issues/4768). It adds independent
-installation and per-workspace compiler workers. The instructions below describe
-the current implementation; the planned recovery and routing behavior has not shipped.
+There are two ways to run it. `medaka mcp` is a server for the one checkout whose
+compiler it is. The **agent service** (`agent-service/`, installed once per user)
+sits in front of it: it keeps one connection open and asks the right compiler for
+each call. Sections 1, 2 and 5 hold for both. The design is in
+[MCP-AGENT-SERVICE.md](../design/MCP-AGENT-SERVICE.md).
 
 **Status:** IMPLEMENTED — 58d050a7, 2026-07-16 (7 tools); `medaka_references`
 added #870/#912. All 8 tools shipped and merged (#246/#247/#249/#250/#251/
 #252/#255/#870/#912), protocol-version negotiation in place, verified READY
 against the real MCP SDK. This doc covers wiring it into the Medaka repo for
-coding agents (`.mcp.json` + `.claude/settings.json` +
-`scripts/medaka-mcp-wrapper.sh`) and how to use it.
+coding agents and how to use it.
 
 ---
 
@@ -106,81 +105,124 @@ EOF — is a clean, actionable result naming the identifiers actually on that
 line (never a bare empty/`null` result indistinguishable from "there's
 nothing here").
 
-## 3. How to enable it
+## 3. Setup
 
-Two files are already committed at the repo root and pre-wire the server for
-every agent working in this tree:
+`.mcp.json` declares the `medaka` server, `.claude/settings.json` approves it in
+advance, and both are committed. A freshly cloned checkout still needs Claude Code's
+one-time workspace trust. The server's command is `scripts/medaka-mcp-wrapper.sh`,
+which starts the installed agent service when there is one and otherwise
+`./medaka mcp`. Codex and opencode are configured with the same wrapper.
 
-- **`.mcp.json`** (repo root) — declares the `medaka` server, launched via
-  `scripts/medaka-mcp-wrapper.sh`. Auto-loads at session start; no per-agent
-  setup.
-- **`.claude/settings.json`** — carries `"enabledMcpjsonServers": ["medaka"]`,
-  pre-approving that one server so there's no interactive prompt.
+### Installing the agent service
 
-**One-time step on a fresh clone:** Claude Code only honors that
-pre-approval in a *trusted* folder — the very first `claude` session in a
-freshly cloned checkout still needs the one-time workspace-trust acceptance
-before the server auto-starts. After that, it is automatic for every session
-in that checkout, and subagents inherit the parent session's MCP tools by
-default (no extra wiring needed for agent-spawned agents).
+It runs on Linux. On macOS the installer packs and tries it, reports that it
+cannot start a compiler there (#4820), and changes nothing.
 
-**Prerequisite:** `make medaka` — the wrapper `exec`s the built `./medaka`
-binary at the resolved repo root (`scripts/medaka-mcp-wrapper.sh` reads
-`CLAUDE_PROJECT_DIR`, set by Claude Code in the spawned server's environment,
-falling back to its own script location so it's robust to whatever cwd the
-server is launched from).
+```sh
+make medaka && sh agent-service/install.sh     # from a checkout
+sh agent-service/install.sh                    # from an extracted release
+```
 
-If that binary is missing (a fresh worktree, or a checkout you haven't built
-yet), the server can't start and the wrapper exits with a specific stderr line
-— `medaka mcp: no built binary at <root>/medaka — run 'make medaka' …` — rather
-than an opaque "Failed to connect". The fix is always the same: `make medaka` in
-that checkout, then reconnect the server (`/mcp`) so the running session picks
-up the now-live tools. The wrapper deliberately does **not** auto-build (a
-multi-minute build would time out the MCP handshake) or fall back to another
-checkout's binary (the tools *are* the compiler's behavior, so a worktree must
-answer with its own binary).
+Then reconnect (`/mcp`). The installer uses no network and needs no Python, and
+from a release no C compiler either. It puts everything in
+`${XDG_DATA_HOME:-$HOME/.local/share}/medaka-agent-service`; `--prefix DIR` or
+`MEDAKA_MCP_PREFIX` names another place, and the wrapper reads the same variable.
 
-## 4. Subagents inherit the parent's tools
+| Path under the prefix | What it is |
+| --- | --- |
+| `versions/<time>-<n>/` | one installation: `supervisor`, `toolchain/` (a Medaka release), `docs/`, `manifest.json`, `tools.json` |
+| `current` | a link to the newest |
 
-A subagent spawned in a fresh **isolated worktree** does NOT start its own
-server — it inherits the parent (orchestrator) session's `medaka` MCP tools and
-routes calls through the parent's already-running server. (Verified 2026-07-16:
-a daughter with no local `medaka` binary successfully *called* `medaka_check`
-and got a real diagnostic.) So an orchestrator guarantees working MCP for its
-**whole fleet** by holding two things on ITS OWN checkout: (1) a current built
-`medaka`, and (2) a connected server (one `/mcp` reconnect if it started before
-the binary existed). No per-daughter build or reconnect.
+For a project outside this repository, give the MCP client the command
+`<prefix>/current/supervisor`; the installer prints it. The project is
+`CLAUDE_PROJECT_DIR`, or the directory the client starts the server in.
 
-Two traps this creates:
+**Update:** run the installer again. The new version is tried before `current`
+moves, so a failed install leaves the old one in use. Open connections keep the
+files they started with until they reconnect. Each version is about 60 MB;
+`sh agent-service/install.sh --prune` removes all but the current one. Close other
+connections first, because a pruned version can start no more compilers.
 
-- ⚠️ **`claude mcp list` LIES inside a subagent.** Its health probe connects
-  fresh from the binary-less worktree and reports `✘ Failed to connect` *even
-  while real tool calls succeed*. Gate daughter-MCP readiness on an actual tool
-  call, never on `claude mcp list`.
-- ⚠️ **Inherited tools run the PARENT's binary — the parent's compiler
-  semantics, frozen at server-launch.** A daughter editing `compiler/*.mdk` or
-  `stdlib/core.mdk` and calling inherited `medaka_check`/`medaka_type_at` gets
-  the orchestrator's typechecker, not its own edits — a silent wrong answer.
-  Such a daughter must verify with its OWN freshly-built `./medaka`; inherited
-  tools are for non-compiler work and querying unchanged-semantics code. (The
-  same trap hits the parent after it rebuilds mid-session — `/mcp` reconnect to
-  refresh the server onto the new binary.)
+An update is not needed after `make medaka`. It is needed to change the release
+that answers for ordinary projects, or the supervisor itself.
 
-  **A per-worktree server (the real fix) is a harness feature outside this
-  repo's control** — not something a Medaka PR can deliver (#846). The
-  repo-controllable minimum shipped instead: every `tools/call` result carries
-  a compact `staleBinary` field **when, and only when,** the live compiler
-  source at this server's `MEDAKA_ROOT` has diverged from what the running
-  binary was actually built from — the same fingerprint check
-  `checkSourceStaleness` uses for the CLI's own startup warning
-  (`compiler/driver/medaka_cli.mdk`'s `buildSources`), recomputed on
-  every call so a mid-session rebuild-without-reconnect (the trap right above)
-  is caught on the NEXT tool call, not just at server launch. A fresh binary
-  gets nothing extra — the field costs zero tokens in the common case. **This
-  does not by itself detect a daughter's OWN worktree drifting from the
-  orchestrator's** (the root being fingerprinted is still the orchestrator's
-  `MEDAKA_ROOT`, per the trap above) — `/mcp` reconnect after `make medaka`
-  remains the correct fix for that case.
+### Recovery
+
+| What you see | What to do |
+| --- | --- |
+| `no compiler is built in …` | `make medaka` there and call again, without reconnecting |
+| the answer is from sources that have changed since | the same |
+| `is not the compiler that was installed` | the installation is damaged: run the installer again and reconnect |
+| a call ended because the compiler exited or did not answer in time | call again; the next call starts a new compiler, and no call is ever repeated for you |
+| the server does not start | run `scripts/medaka-mcp-wrapper.sh < /dev/null` and read what it says |
+| you want the checkout's own `medaka mcp` instead | start the client with `MEDAKA_MCP_PREFIX=/nonexistent` |
+
+`medaka_status` says which compiler answers for a checkout and which are running.
+It never starts one or waits for one.
+
+### Without the agent service
+
+The wrapper runs the checkout's own `./medaka mcp` and says on standard error how to
+install. If `./medaka` is missing it says `no built binary at …` and exits: run
+`make medaka` and reconnect. It does not build, which would outlast the handshake, or
+borrow another checkout's binary, which would answer for the wrong compiler. After a
+rebuild, reconnect; until then results carry `staleBinary`, described below.
+
+## 4. Which compiler answers
+
+### With the agent service
+
+Two tools need no compiler: `medaka_status` and `medaka_docs` (the syntax reference
+and the standard library's pages). The tools of section 2 take two more arguments:
+
+- `workspace`: the absolute path of the checkout the call is about. Without it, the
+  file named decides, and without a file it is the project the client was started in.
+  One call is about one checkout.
+- `toolchain`: `"own"` for the compiler built in that checkout, `"installed"` for the
+  installed release. The default is `own` in a checkout of the compiler and
+  `installed` everywhere else.
+
+A subagent in its own worktree inherits the parent's connection, and that is enough:
+it passes `workspace` or absolute paths and is answered by the compiler built in its
+own worktree. A rebuild there is picked up by the next call.
+
+Every result says who answered in `_meta["medaka-lang.dev/provenance"].answeredBy`:
+
+| `answeredBy` | The answer is from |
+| --- | --- |
+| `matching` | the checkout's compiler, built from the `compiler/` and `stdlib/` sources now there |
+| `stale` | the checkout's compiler, but those sources have changed since; run `make medaka` |
+| `installed` | the installed release, which knows nothing of the checkout's compiler changes |
+| `unproven` | a compiler, or an emitter behind it, that did not say what it was built from |
+
+Only `matching` checks a change to the compiler. When the answer could be taken for
+more than it is, its text says so too, in a line starting `[medaka]`. A change to
+`runtime/*.c` alone is not noticed.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `MEDAKA_MCP_PREFIX` | see section 3 | where the installation is, for the wrapper and the installer |
+| `MEDAKA_MCP_CALL_SECONDS` | 300 | the longest one call may take |
+| `MEDAKA_MCP_IDLE_SECONDS` | 900 | how long an unused compiler is kept, up to twice this |
+| `MEDAKA_MCP_WORKERS` | 4 | how many compilers run at once |
+
+They are read when the connection starts. Two limits: a process that a compiler
+starts in a new process group is not stopped with it, and a supervisor ended by a
+signal in the middle of a call leaves that compiler running.
+
+### Without it
+
+The server is one compiler, the one that was on disk when the connection started. A
+subagent inherits the parent's server, so a subagent that edits `compiler/` or
+`stdlib/core.mdk` is answered by the parent's compiler and must check with its own
+`./medaka`. The parent has the same problem after a rebuild, until it reconnects.
+
+A result carries `staleBinary` when the compiler sources under the server's
+`MEDAKA_ROOT` differ from those the binary was built from. That says nothing about a
+subagent's own worktree.
+
+`claude mcp list` is no test of a subagent's tools: it starts a new server from the
+subagent's worktree and can report a failure while calls succeed. Make a call.
 
 ## 5. Honesty caveats — read before trusting a result
 
@@ -196,7 +238,7 @@ Two traps this creates:
   another file returns a miss note (empty `matches` plus the identifiers on
   that line, #849) rather than a wrong location.
 
-## 5. The dogfooding ask
+## 6. The dogfooding ask
 
 These tools exist for agents to USE during Medaka work — and to
 STRESS-TEST. If any tool crashes, returns a wrong or misleading answer, leaks
@@ -213,5 +255,5 @@ Events contain generated sequence IDs, tool names, outcome, monotonic duration
 and response size, but no arguments or response bodies. A cancel notification
 records a request, not confirmation that work stopped. An unmatched start
 indicates the process did not record a terminal event. Log write failures do not
-change protocol responses. `MEDAKA_MCP_LOG` independently enables legacy TSV
+change protocol responses. These settings are the compiler's; the agent service passes them on. `MEDAKA_MCP_LOG` independently enables legacy TSV
 logging, including raw arguments; the wrapper leaves it off by default.
