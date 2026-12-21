@@ -43,6 +43,7 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_backend.{
   ProbeBackend,
   buildProbe,
+  probeBackendOf,
   probeLinksLibraries,
   probeNamed,
   runProbeWith,
@@ -66,7 +67,7 @@ import tools.probe_transcript.{
   withTarget,
 }
 import tools.doctest.{
-  DoctestBatch(..), ExResult, RunResult(..), buildDetailsFrom
+  DoctestBatch(..), Engine, ExResult, RunResult(..), buildDetailsFrom
 }
 import tools.native_doctest.{
   doctestProbePrefixes,
@@ -100,6 +101,14 @@ import tools.prop_runner.{PropResult, PropRequest}
 -- an expected error, in the order those tests were given.
 public export data NativeArmResults =
   NativeArmResults ProbeBackend RunResult (List PropResult) (List ExResult) (List (List ExResult))
+
+-- The merged probe's results when [engine] built it.  A probe one backend
+-- built never stands for another engine's run.
+export
+armResultsFor : Engine -> Option NativeArmResults -> Option NativeArmResults
+armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
+  | probeBackendOf engine == Some backend = Some arms
+armResultsFor _ _ = None
 
 -- The native property runner a caller's property phase reaches with its final
 -- requests: the target and its source, the plan modules, the requests.  The

@@ -186,7 +186,6 @@ tools.lint_rule_option_eliminators EVar "isNone" spellable	1
 tools.lint_rule_option_eliminators EVar "isSome" spellable	1
 tools.lint_rule_when_unless EVar "unless" spellable	1
 tools.lint_rule_when_unless EVar "when" spellable	1
-tools.mcp primaryEngineName "unknown" spellable	1
 tools.mcp reasonName "invalidDeclaration" spellable	1
 tools.mcp reasonName "mismatchedDelimiter" spellable	1
 tools.mcp reasonName "recoveryBudget" spellable	1
@@ -240,12 +239,12 @@ tools.repl_session resultName "$replValue" unspellable	1
 tools.repl_vm expressionPrefix "main = " unspellable	1
 tools.snapshot tmpPrefix "/medaka_build_" unspellable	1
 tools.target_check withheldName "any host label for `IO` to join" unspellable	1
-tools.test_cmd cliPrimaryEngineName "unknown" spellable	1
-tools.test_cmd propRowPrefix "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}" unspellable	1
+tools.test_json cliPrimaryEngineName "unknown" spellable	1
 tools.test_pins pinKindName "property" spellable	1
 tools.test_pins pinKindName "test" spellable	1
 tools.test_pins rowPrefix "\{pinOrigin}: [[pin]] #\{intToString i}" unspellable	1
 tools.test_pins_io ledgerName "medaka-test-pins.toml" unspellable	1
+tools.test_report propRowPrefix "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}" unspellable	1
 types.repr ppEffectPrefix "" unspellable	1
 types.runtime_types runtimeTypeName "RTBool" unspellable	1
 types.runtime_types runtimeTypeName "RTChar" unspellable	1

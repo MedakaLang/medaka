@@ -130,14 +130,11 @@ import tools.lint.{
 }
 import driver.loader.{targetSearchRoots}
 import tools.target_parse.{TestTarget(..)}
-import tools.test_cmd.{
-  runTestGradedReport,
-  gradedRows,
-  GradedReport(..),
-  PhaseScope(..),
-  TestOptions(..),
-  TestReportError(..),
-}
+import tools.test_cmd.{runTestGradedReport}
+import tools.test_gate.{TestReportError(..)}
+import tools.test_json.{cliDoctestRunEngineNames, cliPrimaryEngineName}
+import tools.test_options.{PhaseScope(..), TestOptions(..)}
+import tools.test_report.{gradedRows, GradedReport(..)}
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -1658,7 +1655,7 @@ lintReadable paths args =
 -- ── medaka_test tool ──────────────────────────────────────────────────────────
 
 -- The engine `medaka_test` runs when the caller names none: native, the same
--- default `medaka test` has (`parseTestEngines`, tools/test_cmd.mdk), so an
+-- default `medaka test` has (`parseTestEngines`, tools/test_options.mdk), so an
 -- agent and a human running the same file get the same verdict.  The optional
 -- `engine` argument ("native" | "eval") opts into the interpreter.  The tool
 -- description and the payload's `engine`/`note` fields are DERIVED from the
@@ -1737,7 +1734,7 @@ medakaTestSchema = jObject [
 ]
 
 exampleJson : (Example, ExResult) -> Json
--- The CLI's `cliExampleJson` (test_cmd.mdk) renders the same fields through
+-- The CLI's `cliExampleJson` (test_json.mdk) renders the same fields through
 -- the shared `exResultJsonFields`; it keeps the unadjusted `line` and adds an
 -- `engine` per row, which this one-engine call omits.
 exampleJson (ex, res) =
@@ -1746,7 +1743,7 @@ exampleJson (ex, res) =
       ++ exResultJsonFields res)
 
 doctestsJson : RunResult -> Json
--- test_cmd.mdk's `cliDoctestsJson` builds the same four counts from the merged
+-- test_json.mdk's `cliDoctestsJson` builds the same four counts from the merged
 -- per-engine runs; sharing them would add an export to tools/doctest.mdk for
 -- two four-line bodies.
 doctestsJson run = jObject [
@@ -1758,7 +1755,7 @@ doctestsJson run = jObject [
 ]
 
 propJson : GradedProp -> Json
--- Same fields as test_cmd.mdk's private `cliGradedPropJson`; each module owns
+-- Same fields as test_json.mdk's private `cliGradedPropJson`; each module owns
 -- its own `--json` envelope, and exporting the CLI's row builder for one
 -- ten-line function is not worth the widened surface.
 -- lint-disable-next-line rule-duplicate-body
@@ -1822,20 +1819,6 @@ allDoctestRunsOk [] = True
 allDoctestRunsOk ((_, run) :: rest) =
   runFailed run == 0 && runErrors run == 0 && allDoctestRunsOk rest
 
--- The engine name(s) that actually produced `runs` — DERIVED, never a literal
--- "eval": a hardcoded string would lie as soon as the engine is not the
--- interpreter.
-doctestRunEngineNames : List (Engine, RunResult) -> List Engine
-doctestRunEngineNames [] = []
-doctestRunEngineNames ((e, _) :: rest) = e :: doctestRunEngineNames rest
-
--- `runs` is always a singleton (one `engine` per call), so the
--- top-level "engine" field is that one engine's name — derived from the list
--- that actually ran, never a bare literal.
-primaryEngineName : List Engine -> String
-primaryEngineName [] = "unknown"
-primaryEngineName (e :: _) = engineName e
-
 -- Setup, parse, and typecheck failures expose `typeError`; on rejection,
 -- `doctests`/`properties`/`summary` are then the untouched empty defaults
 -- (mirrors the CLI's `runTest`, which never reaches `driveAll` on a gate
@@ -1861,7 +1844,7 @@ testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
 -- F7 (#1680/#1443): a distinct boolean field, present only when True — the
 -- human `medaka test` arm announces this on stderr (`typecheckSkipNotice`,
--- tools.test_cmd.mdk); this is the machine-readable equivalent for a caller
+-- tools/test_gate.mdk); this is the machine-readable equivalent for a caller
 -- of medaka_test, which has no stderr channel of its own to read that
 -- announcement from.  Kept SEPARATE from the existing `note` field above
 -- (the interpreter-engine caveat) rather than folded into it — `note` is a
@@ -1889,7 +1872,7 @@ testDeclsSkippedField = [("testDeclsSkipped", JBool True)]
 -- caveat INTO the payload (not just the tool description) so a consumer that
 -- never read the description is still told what these results cover — and,
 -- like the description, both are DERIVED from the engines that actually ran
--- (`doctestRunEngineNames`), or for a file refused before any engine touched it
+-- (`cliDoctestRunEngineNames`), or for a file refused before any engine touched it
 -- from the engines that would have run (`requested`).
 testReportJson : String ->
   List Engine ->
@@ -1899,11 +1882,11 @@ testReportJson path requested outcome =
   let GradedReport { doctests, props, typecheckSkipped, ... } =
     gradedRows outcome
   let engines =
-    if isOk outcome then doctestRunEngineNames doctests else requested
+    if isOk outcome then cliDoctestRunEngineNames doctests else requested
   jObject
     ([
         ("file", JString path),
-        ("engine", JString (primaryEngineName engines)),
+        ("engine", JString (cliPrimaryEngineName engines)),
         ("note", JString (mcpTestCaveat engines)),
       ]
       ++ typeErrorField outcome

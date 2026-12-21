@@ -1,0 +1,120 @@
+-- Unit tests for `tools/test_report.mdk`: the rows `--quiet` keeps, and the total
+-- line's counts.
+
+import tools.doctest.{Example(..), ExResult(..), exampleLine}
+import tools.test_report.{
+  totalLineText, Tally(..), quietDoctestRows, quietTestRows, quietPropRows
+}
+import tools.test_options.{Report(..)}
+import tools.prop_runner.{
+  PropFailureKind(..), PropResult(..), PropStatus(..), propResultName
+}
+import tools.test_pins.{
+  PinIndex, PinKind(..), TargetPins(..), TestExpectedFailure(..), TestPin(..),
+  buildPinIndex
+}
+import tools.test_pins_report.{
+  GradedProp, GradedTest, gradeProps, gradeTests, gradedPropRaw, gradedTestRaw
+}
+import support.ordmap.{omEmpty}
+import test.{expectAll, expectEqual}
+
+quietPins : TargetPins
+quietPins = TargetPins { file = "q.mdk", index = quietPinIndex }
+
+quietPinIndex : PinIndex
+quietPinIndex =
+  resultOr
+    omEmpty
+    (buildPinIndex [
+      Pin {
+        pinFile = "q.mdk",
+        pinKind = TestPin,
+        pinName = "held",
+        pinEngine = "eval",
+        pinIssue = 73,
+        pinSeed = None,
+        pinCases = None,
+        pinDetail = Some "boom",
+        pinExpected = Some (ExpectAssertion "boom"),
+      },
+    ])
+
+testRowNames : List GradedTest -> List String
+testRowNames rows =
+  map
+    (row => match gradedTestRaw row
+      (_, name, _, _) => name)
+    rows
+
+propRowNames : List GradedProp -> List String
+propRowNames rows = map (row => propResultName (gradedPropRaw row)) rows
+
+test "a quiet test phase keeps every row that is not a plain pass" =
+  let rows = gradeTests quietPins [
+    ("eval", "fine", 3, Pass "a" "a"),
+    ("eval", "fails", 5, Fail "m" "e" "a"),
+    ("eval", "errs", 7, Errored "m"),
+    ("eval", "held", 9, Fail "boom" "e" "a"),
+  ]
+  expectAll [
+    expectEqual
+      ["fine", "fails", "errs", "held"]
+      (testRowNames (quietTestRows EveryRow rows)),
+    expectEqual
+      ["fails", "errs", "held"]
+      (testRowNames (quietTestRows OmitPlainPasses rows)),
+  ]
+
+test "a quiet property phase keeps every row that is not a plain pass" =
+  let rows = gradeProps quietPins [
+    PropResult "eval" "ok" PropPassedResult None "100 tests" 1 100,
+    PropResult "eval" "bad" PropFailedResult (Some PropLawFalse) "false" 1 100,
+    PropResult "eval" "err" PropErroredResult (Some PropRuntimeError) "x" 1 100,
+  ]
+  expectAll [
+    expectEqual
+      ["ok", "bad", "err"]
+      (propRowNames (quietPropRows EveryRow rows)),
+    expectEqual
+      ["bad", "err"]
+      (propRowNames (quietPropRows OmitPlainPasses rows)),
+  ]
+
+test "a quiet doctest phase keeps every example that is not a pass" =
+  let rows = [
+    (Example "f 1" None 3, Pass "1" "1"),
+    (Example "f 2" None 5, Fail "m" "1" "2"),
+    (Example "f 3" None 7, Errored "x"),
+  ]
+  expectAll [
+    expectEqual
+      [3, 5, 7]
+      (map (row => exampleLine (fst row)) (quietDoctestRows EveryRow rows)),
+    expectEqual
+      [5, 7]
+      (map
+        (row => exampleLine (fst row))
+        (quietDoctestRows OmitPlainPasses rows)),
+  ]
+
+test "the total line counts errors apart from failures, as each section's line does" =
+  let tally p f e = Tally {
+    tallyPassed = p,
+    tallyFailed = f,
+    tallyErrors = e,
+    tallyKnownRed = 0,
+  }
+  expectEqual
+    [
+      "f: total 0/14 passed (2 failed, 12 errors)",
+      "f: total 1/3 passed (2 errors)",
+      "f: total 2/3 passed (1 failed)",
+      "f: total 3/3 passed",
+    ]
+    [
+      totalLineText "f" (tally 0 14 12),
+      totalLineText "f" (tally 1 2 2),
+      totalLineText "f" (tally 2 1 0),
+      totalLineText "f" (tally 3 0 0),
+    ]

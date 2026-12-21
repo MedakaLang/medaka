@@ -250,7 +250,7 @@ measured, per-corpus decisions, not defaults.
 - **A module with `test "…"` decls and no doctests is NOT typechecked by
   `medaka test`** (#1229) — it prints a loud `note: typechecking was skipped`
   first. A sibling under a project's `test/` dir does get typechecked
-  (`underProjectTestDir`, `compiler/tools/test_cmd.mdk`), so this bites
+  (`underProjectTestDir`, `compiler/tools/test_gate.mdk`), so this bites
   throwaway probes and files outside that layout. Read the note; if you see
   it, run `medaka check` too before believing a green run.
 

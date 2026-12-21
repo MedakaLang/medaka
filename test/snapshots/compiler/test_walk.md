@@ -1,0 +1,442 @@
+# META
+source_lines=318
+stages=DESUGAR,MARK
+# SOURCE
+-- compiler/tools/test_walk.mdk — a `medaka test` run over a directory: one child
+-- process per file, the command line and environment each child gets, and how
+-- the parent reads a child's result back.
+
+import tools.doctest.{engineName}
+import tools.test_groups.{closeGroupWalk, groupWalkEnv, openGroupWalk}
+import tools.probe_transcript.{policyFlagArgs, seedAssignments}
+import support.util.{
+  envOr, testFileSuffix, filterList, endsWith, contains, joinWith, splitNl,
+  startsWith, anyList
+}
+import string.{replaceAll, split, words}
+import list.{zipWith}
+import test_process.{testJobs}
+import support.timer.{perfEnabled}
+import tools.test_gate.{nameGateHead, typecheckGateHead}
+import tools.test_options.{Report(..), TestOptions}
+import tools.test_report.{
+  countsSep, plainKind, propRowArrow, propRowLead, propertyKind, summaryCounts,
+  summaryLead, totalKind
+}
+import tools.test_seed.{dropSeedLine}
+import tools.test_selection.{filterMatchedNothingText, substringMatch}
+import tools.test_trees.{perfRow}
+import int as Int
+
+-- #2589 item 2: roster-completeness for `*_test.mdk` discovery. The recursive
+-- walk (`expandLintTarget`/`collectMdkFiles` in
+-- `compiler/support/cli_targets.mdk`, called from `medaka_cli.mdk`'s
+-- `runTestManyTargets`) already finds every
+-- `_test.mdk` sibling on disk by extension alone — it cannot structurally
+-- miss one (§4's "already walks `_test.mdk` siblings like any other .mdk").
+-- What it CAN miss is a file that is git-TRACKED but absent from the walked
+-- `files` set for some other reason (a stray symlink, a target typo, a path
+-- the walk's dot-entry skip swallowed). Ported from
+-- `pds/test/inlang_test_oracle_test.mdk`'s pattern — enumerate, require each
+-- accounted for, fail named on a gap — WITHOUT that gate's hand-maintained
+-- roster: the "expected" side here is `git ls-files` itself, so a new
+-- `foo_test.mdk` needs no roster edit to be covered (#2589 item 2's
+-- acceptance shape). Not a new gate script: this runs INSIDE `medaka test
+-- <dir>` itself, so no new CI enrollment is needed either.
+--
+-- Both sides MUST be in the same path form, or every entry looks "missing"
+-- on a false positive. `git ls-files` alone prints paths relative to the
+-- process's CWD (not the repo root) unless told otherwise, while `files`
+-- carries whatever form the CALLER's target argument was in — [T-WORKTREE-
+-- PATHS] tells every agent to pass ABSOLUTE paths in a worktree, since cwd
+-- resets between calls there, and `medaka test <absolute dir>` reported a
+-- FALSE roster failure on an all-green run before this fix (every file
+-- "git-tracked but not discovered" despite each one having just run).
+-- `--full-name` makes `git ls-files` always print repo-root-relative paths
+-- regardless of cwd (a pathspec can still be absolute; only the OUTPUT form
+-- changes), and `stripRootPrefix` puts `files` into that same root-relative
+-- form before comparing.
+export
+checkTestMdkRoster : String -> List String -> List String -> <IO> Bool
+checkTestMdkRoster root targets files =
+  match runCommand "git" (["ls-files", "--full-name", "--"] ++ targets)
+    Err _ => True
+    Ok (0, out, _) =>
+      let tracked =
+        filterList (endsWith testFileSuffix) (filterList (/= "") (splitNl out))
+      let relFiles = map (stripRootPrefix root) files
+      let missing = filterList (t => not (contains t relFiles)) tracked
+      match missing
+        [] => True
+        _ =>
+          ePutStrLn
+            "medaka test: git-tracked but not discovered: \{joinWith ", " missing}"
+          False
+    Ok (_, _, _) => True
+
+-- Drops a `root ++ "/"` prefix if `p` carries one, otherwise `p` unchanged
+-- (already root-relative, e.g. when the caller's target was relative).
+stripRootPrefix : String -> String -> String
+stripRootPrefix root p =
+  let prefix = root ++ "/"
+  if startsWith prefix p then
+    stringSlice (stringLength prefix) (stringLength p) p
+  else
+    p
+
+-- Reconstructs the argv for a per-file CHILD `medaka test` invocation
+-- (containment, below) from the already-resolved engine list/case
+-- count/filter/seed/report — the knobs `runTestCmd` read from its OWN argv,
+-- round-tripped rather than re-parsed by the child.
+testChildArgs : TestOptions -> Report -> Option Int -> String -> List String
+testChildArgs options report seedOpt f =
+  [
+      "test",
+      f,
+      "--engines",
+      joinWith "," (map engineName options.engines),
+      "--cases",
+      intToString options.cases,
+    ]
+    ++ (match report
+      EveryRow => []
+      OmitPlainPasses => ["--quiet"])
+    ++ (match options.filter
+      Some s => ["--filter", s]
+      None => [])
+    ++ (match seedOpt
+      Some s => ["--seed", intToString s]
+      None => [])
+    ++ policyFlagArgs ()
+
+-- Fold over an expanded file list, aggregating whether ANY file failed
+-- (tests failed, the file itself couldn't be read/parsed, or the child
+-- process died). Each file runs `runTest` in its OWN child process — a
+-- panic in file 3 of 20 would abort the whole in-process loop, so files
+-- 4-20 print nothing (#2589 item 1). Spawning per file means a
+-- dead file is contained to its own child result: its stdout up to
+-- the crash still prints, it is named as died in the aggregate, and the walk
+-- continues. The child is the RUNNING binary (`executablePath ()`), never
+-- what `MEDAKA` names: the gate runner exports it for other purposes, and a
+-- foreign value would decide every file's verdict.
+export
+testFilesGo : TestOptions ->
+  Report ->
+  String ->
+  Option Int ->
+  List String ->
+  <IO> WalkOutcome
+testFilesGo options report stdlibDir seedOpt files =
+  let medaka = executablePath ()
+  let childArgvs = map (testChildArgs options report seedOpt) files
+  let jobs = testJobs ()
+  let groups = perfRow "test-group" "build" (_ =>
+    openGroupWalk medaka options.engines options.filter stdlibDir jobs files)
+  let prefix =
+    childJobsPrefix (min jobs (length files)) jobs
+      ++ childGcMarkersPrefix (envOr "GC_MARKERS" "") jobs
+      ++ groupWalkEnv groups
+  let argvs =
+    zipWith
+      (f argv =>
+        seedAssignments () ++ prefix ++ childAckPrefix f ++ [medaka] ++ argv)
+      files
+      childArgvs
+  let walk =
+    if jobs <= 1 then
+      testFilesSerial "env" files argvs nothingWalked
+    else
+      testFilesReport files (runCommandBatch "env" jobs argvs) nothingWalked
+  closeGroupWalk groups
+  -- With `--filter`, a directory run fails when no file matched anything: a
+  -- file whose tests all miss the filter is not a failure, but a filter that
+  -- misses every file is as much an error as it is for a single file.
+  { walk |
+    walkFailed =
+      walk.walkFailed || isSome options.filter && not walk.walkNotMissed,
+  }
+
+-- The `env` assignment that splits the core budget (an explicit
+-- MEDAKA_TEST_JOBS, else every core) between the `outer` children that run at
+-- once, so what each child fans out to itself does not multiply it.
+childJobsPrefix : Int -> Int -> List String
+childJobsPrefix outer budget =
+  ["MEDAKA_TEST_JOBS=\{intToString (max 1 (budget / max 1 outer))}"]
+
+-- Concurrent children already keep every core busy, so Boehm's per-core marker
+-- threads add CPU without shortening wall. The caller's own GC_MARKERS (any
+-- non-empty value) wins; a serial run (budget 1) is left on the runtime default.
+childGcMarkersPrefix : String -> Int -> List String
+childGcMarkersPrefix caller budget =
+  if caller /= "" || budget <= 1 then [] else ["GC_MARKERS=1"]
+
+-- A walked child that ran its file to the end and passed says so in one line,
+-- which the parent removes from what it shows. A quiet child prints nothing
+-- else for a file with no failing row, so its silence alone does not tell a
+-- finished run from a process that ended early. The variable names the file,
+-- so a `medaka test` that a test of that file starts on another file prints
+-- no line.
+export
+walkAckEnv : String
+walkAckEnv = "MEDAKA_TEST_WALK_ACK"
+
+export
+walkAckLine : String -> String
+walkAckLine file = "medaka test: \{file}: ran to the end"
+
+childAckPrefix : String -> List String
+childAckPrefix file = ["\{walkAckEnv}=\{file}"]
+
+dropAckLine : String -> String -> String
+dropAckLine file out = replaceAll (walkAckLine file ++ "\n") "" out
+
+-- What a directory walk has found so far: some file failed, some child printed
+-- a seed line, and some child was not a filter miss. A child that did not start
+-- or that died is not a miss, so only a child that ran and matched nothing
+-- leaves the last field False.
+public export data WalkOutcome = WalkOutcome {
+  walkFailed : Bool,
+  walkSeed : Bool,
+  walkNotMissed : Bool,
+}
+
+nothingWalked : WalkOutcome
+nothingWalked =
+  WalkOutcome { walkFailed = False, walkSeed = False, walkNotMissed = False }
+
+walkJoin : WalkOutcome -> WalkOutcome -> WalkOutcome
+walkJoin (WalkOutcome f s n) (WalkOutcome f2 s2 n2) =
+  WalkOutcome (f || f2) (s || s2) (n || n2)
+
+-- One child at a time, each file's result printed as it completes, so a hang
+-- or kill part-way keeps the earlier files' output. A batch prints nothing
+-- until every file finishes.
+testFilesSerial : String ->
+  List String ->
+  List (List String) ->
+  WalkOutcome ->
+  <IO> WalkOutcome
+testFilesSerial medaka (f :: rest) (argv :: argvs) acc =
+  let one = testFilesReport [f] [runCommand medaka argv] nothingWalked
+  testFilesSerial medaka rest argvs (walkJoin acc one)
+testFilesSerial _ _ _ acc = acc
+
+-- Prints each file's captured child result in input order, so a concurrent
+-- batch reads exactly like the serial walk it replaces. A child that matched
+-- nothing under `--filter` is neither a failure nor a dead runner; its own
+-- notice line still prints.
+testFilesReport : List String ->
+  List (Result String (Int, String, String)) ->
+  WalkOutcome ->
+  <IO> WalkOutcome
+testFilesReport (f :: rest) (r :: results) acc =
+  let one = match r
+    Err e =>
+      ePutStrLn "medaka test: \{f}: failed to start test runner: \{e}"
+      WalkOutcome True False True
+    Ok (code, out, err) =>
+      let (shown, seenLine) = dropSeedLine (dropAckLine f out)
+      putStr shown
+      -- `putStr` writes to buffered <Stdout>; `ePutStr`/`ePutStrLn` below write
+      -- straight through to unbuffered <Stderr>. Under a merged capture
+      -- (`2>&1`), the stderr write can hit disk before this file's still-
+      -- buffered stdout content flushes, splicing this file's DEAD notice
+      -- into the MIDDLE of an earlier or later file's own output. Flushing
+      -- here pins the ordering: this file's captured stdout is fully on disk
+      -- before any stderr write for it (or the next file) can occur.
+      flushStdout ()
+      if code == 0 && not (childDied f code out) then
+        if perfEnabled () then each ePutStrLn (perfRowsOf err)
+        WalkOutcome False seenLine True
+      else
+        let (shownErr, seenNote) = dropSeedLine err
+        ePutStr shownErr
+        let missed = childMatchedNothing f code out err
+        if not missed
+          && childDied f code out
+          && not (childGateFailed f err) then
+          ePutStrLn
+            "medaka test: \{f}: test runner died (child exited \{intToString code})"
+        WalkOutcome (not missed) (seenLine || seenNote) (not missed)
+  testFilesReport rest results (walkJoin acc one)
+testFilesReport _ _ acc = acc
+
+-- The `MEDAKA_PERF` rows on a child's stderr.  A passing child's stderr is
+-- otherwise not shown, and the rows are what the caller asked to see.
+perfRowsOf : String -> List String
+perfRowsOf err = filter (startsWith "[perf]") (splitNl err)
+
+-- A child matched nothing iff it printed the one notice for its file, closed no
+-- report and exited 1. The notice is the child's only signal, and a file of
+-- `test "…"` decls without doctests skips the whole-file typecheck, so an
+-- unselected ill-typed or panicking test is a miss too; a parse error prints
+-- no notice and keeps its death line, and a failed typecheck gate prints none
+-- and is a failed file (`childGateFailed`).
+childMatchedNothing : String -> Int -> String -> String -> Bool
+childMatchedNothing file code out err =
+  code == 1
+    && not (anyList (reportClosingLine file) (splitNl out))
+    && anyList (== filterMatchedNothingText file) (splitNl err)
+
+-- A child whose typecheck gate refused its file printed the gate's own
+-- refusal line; the located error above it is that file's failure, so it is
+-- not also a dead runner.
+childGateFailed : String -> String -> Bool
+childGateFailed file err =
+  anyList
+    (l => l == typecheckGateHead file || l == nameGateHead file)
+    (splitNl err)
+
+-- A child that exits 0 printed the line that says it ran its file to the end
+-- (`walkAckLine`); without it the process ended before the run did. A child
+-- that exits 1 after closing its report only found failing tests; any other
+-- status, or no closing line on its stdout, means it did not finish. A closing
+-- line is any section's summary, so a child that exits 1 after one section's
+-- summary is read as finished and gets no notice. An interpreter panic in a
+-- property or `test` body cannot do that: the isolated worker turns it into an
+-- errored row and the section still closes.
+childDied : String -> Int -> String -> Bool
+childDied file code out
+  | code == 0 = not (anyList (== walkAckLine file) (splitNl out))
+  | otherwise =
+    code /= 1 || not (anyList (reportClosingLine file) (splitNl out))
+
+-- A summary line for `file`, or a property result row.
+reportClosingLine : String -> String -> Bool
+reportClosingLine file line =
+  anyList
+      (kind => summaryLineFor (summaryLead file kind) line)
+      [plainKind, totalKind, propertyKind]
+    || startsWith propRowLead line && substringMatch propRowArrow line
+
+summaryLineFor : String -> String -> Bool
+summaryLineFor lead line
+  | not (startsWith lead line) = False
+  | otherwise =
+    let rest = stringSlice (stringLength lead) (stringLength line) line
+    match words rest
+      [] => False
+      count :: _ => match map Int.parse (split countsSep count)
+        [Some passed, Some total] =>
+          startsWith (summaryCounts passed total) rest
+        _ => False
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("tools" "doctest") ((mem "engineName" false))))
+(DUse false (UseGroup ("tools" "test_groups") ((mem "closeGroupWalk" false) (mem "groupWalkEnv" false) (mem "openGroupWalk" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "policyFlagArgs" false) (mem "seedAssignments" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false))))
+(DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "split" false) (mem "words" false))))
+(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
+(DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "nameGateHead" false) (mem "typecheckGateHead" false))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "summaryLead" false) (mem "totalKind" false))))
+(DUse false (UseGroup ("tools" "test_seed") ((mem "dropSeedLine" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothingText" false) (mem "substringMatch" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "perfRow" false))))
+(DUse false (UseAlias ("int") "Int"))
+(DTypeSig true "checkTestMdkRoster" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "checkTestMdkRoster" ((PVar "root") (PVar "targets") (PVar "files")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EBinOp "++" (EListLit (ELit (LString "ls-files")) (ELit (LString "--full-name")) (ELit (LString "--"))) (EVar "targets"))) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "tracked") (EApp (EApp (EVar "filterList") (EApp (EVar "endsWith") (EVar "testFileSuffix"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "out"))))) (DoLet false false (PVar "relFiles") (EApp (EApp (EVar "map") (EApp (EVar "stripRootPrefix") (EVar "root"))) (EVar "files"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "t")) (EVar "relFiles"))))) (EVar "tracked"))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: git-tracked but not discovered: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EVar "True"))))
+(DTypeSig false "stripRootPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "stripRootPrefix" ((PVar "root") (PVar "p")) (EBlock (DoLet false false (PVar "prefix") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")) (EVar "p")))))
+(DTypeSig false "testChildArgs" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "testChildArgs" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "test")) (EVar "f") (ELit (LString "--engines")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "engineName")) (EFieldAccess (EVar "options") "engines"))) (ELit (LString "--cases")) (EApp (EVar "intToString") (EFieldAccess (EVar "options") "cases"))) (EMatch (EVar "report") (arm (PCon "EveryRow") () (EListLit)) (arm (PCon "OmitPlainPasses") () (EListLit (ELit (LString "--quiet")))))) (EMatch (EFieldAccess (EVar "options") "filter") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--filter")) (EVar "s"))) (arm (PCon "None") () (EListLit)))) (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--seed")) (EApp (EVar "intToString") (EVar "s")))) (arm (PCon "None") () (EListLit)))) (EApp (EVar "policyFlagArgs") (ELit LUnit))))
+(DTypeSig true "testFilesGo" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "WalkOutcome"))))))))
+(DFunDef false "testFilesGo" ((PVar "options") (PVar "report") (PVar "stdlibDir") (PVar "seedOpt") (PVar "files")) (EBlock (DoLet false false (PVar "medaka") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "childArgvs") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "testChildArgs") (EVar "options")) (EVar "report")) (EVar "seedOpt"))) (EVar "files"))) (DoLet false false (PVar "jobs") (EApp (EVar "testJobs") (ELit LUnit))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-group"))) (ELit (LString "build"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "openGroupWalk") (EVar "medaka")) (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "options") "filter")) (EVar "stdlibDir")) (EVar "jobs")) (EVar "files"))))) (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "childJobsPrefix") (EApp (EApp (EVar "min") (EVar "jobs")) (EApp (EVar "length") (EVar "files")))) (EVar "jobs")) (EApp (EApp (EVar "childGcMarkersPrefix") (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString "")))) (EVar "jobs"))) (EApp (EVar "groupWalkEnv") (EVar "groups")))) (DoLet false false (PVar "argvs") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "f") (PVar "argv")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "prefix")) (EApp (EVar "childAckPrefix") (EVar "f"))) (EListLit (EVar "medaka"))) (EVar "argv")))) (EVar "files")) (EVar "childArgvs"))) (DoLet false false (PVar "walk") (EIf (EBinOp "<=" (EVar "jobs") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (ELit (LString "env"))) (EVar "files")) (EVar "argvs")) (EVar "nothingWalked")) (EApp (EApp (EApp (EVar "testFilesReport") (EVar "files")) (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EVar "jobs")) (EVar "argvs"))) (EVar "nothingWalked")))) (DoExpr (EApp (EVar "closeGroupWalk") (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "walk") ((fa "walkFailed" (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "not") (EFieldAccess (EVar "walk") "walkNotMissed"))))))))))
+(DTypeSig false "childJobsPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "childJobsPrefix" ((PVar "outer") (PVar "budget")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_TEST_JOBS=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EBinOp "/" (EVar "budget") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EVar "outer"))))))) (ELit (LString "")))))
+(DTypeSig false "childGcMarkersPrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "childGcMarkersPrefix" ((PVar "caller") (PVar "budget")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "caller") (ELit (LString ""))) (EBinOp "<=" (EVar "budget") (ELit (LInt 1)))) (EListLit) (EListLit (ELit (LString "GC_MARKERS=1")))))
+(DTypeSig true "walkAckEnv" (TyCon "String"))
+(DFunDef false "walkAckEnv" () (ELit (LString "MEDAKA_TEST_WALK_ACK")))
+(DTypeSig true "walkAckLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "walkAckLine" ((PVar "file")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": ran to the end"))))
+(DTypeSig false "childAckPrefix" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "childAckPrefix" ((PVar "file")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "walkAckEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))
+(DTypeSig false "dropAckLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "dropAckLine" ((PVar "file") (PVar "out")) (EApp (EApp (EApp (EVar "replaceAll") (EBinOp "++" (EApp (EVar "walkAckLine") (EVar "file")) (ELit (LString "\n")))) (ELit (LString ""))) (EVar "out")))
+(DData Public "WalkOutcome" () ((variant "WalkOutcome" (ConNamed (field "walkFailed" (TyCon "Bool")) (field "walkSeed" (TyCon "Bool")) (field "walkNotMissed" (TyCon "Bool"))))) ())
+(DTypeSig false "nothingWalked" (TyCon "WalkOutcome"))
+(DFunDef false "nothingWalked" () (ERecordCreate "WalkOutcome" ((fa "walkFailed" (EVar "False")) (fa "walkSeed" (EVar "False")) (fa "walkNotMissed" (EVar "False")))))
+(DTypeSig false "walkJoin" (TyFun (TyCon "WalkOutcome") (TyFun (TyCon "WalkOutcome") (TyCon "WalkOutcome"))))
+(DFunDef false "walkJoin" ((PCon "WalkOutcome" (PVar "f") (PVar "s") (PVar "n")) (PCon "WalkOutcome" (PVar "f2") (PVar "s2") (PVar "n2"))) (EApp (EApp (EApp (EVar "WalkOutcome") (EBinOp "||" (EVar "f") (EVar "f2"))) (EBinOp "||" (EVar "s") (EVar "s2"))) (EBinOp "||" (EVar "n") (EVar "n2"))))
+(DTypeSig false "testFilesSerial" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "WalkOutcome") (TyEffect ("IO") None (TyCon "WalkOutcome")))))))
+(DFunDef false "testFilesSerial" ((PVar "medaka") (PCons (PVar "f") (PVar "rest")) (PCons (PVar "argv") (PVar "argvs")) (PVar "acc")) (EBlock (DoLet false false (PVar "one") (EApp (EApp (EApp (EVar "testFilesReport") (EListLit (EVar "f"))) (EListLit (EApp (EApp (EVar "runCommand") (EVar "medaka")) (EVar "argv")))) (EVar "nothingWalked"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (EVar "medaka")) (EVar "rest")) (EVar "argvs")) (EApp (EApp (EVar "walkJoin") (EVar "acc")) (EVar "one"))))))
+(DFunDef false "testFilesSerial" (PWild PWild PWild (PVar "acc")) (EVar "acc"))
+(DTypeSig false "testFilesReport" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))) (TyFun (TyCon "WalkOutcome") (TyEffect ("IO") None (TyCon "WalkOutcome"))))))
+(DFunDef false "testFilesReport" ((PCons (PVar "f") (PVar "rest")) (PCons (PVar "r") (PVar "results")) (PVar "acc")) (EBlock (DoLet false false (PVar "one") (EMatch (EVar "r") (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString ": failed to start test runner: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EVar "WalkOutcome") (EVar "True")) (EVar "False")) (EVar "True"))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EBlock (DoLet false false (PTuple (PVar "shown") (PVar "seenLine")) (EApp (EVar "dropSeedLine") (EApp (EApp (EVar "dropAckLine") (EVar "f")) (EVar "out")))) (DoExpr (EApp (EVar "putStr") (EVar "shown"))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "childDied") (EVar "f")) (EVar "code")) (EVar "out")))) (EBlock (DoExpr (EIf (EApp (EVar "perfEnabled") (ELit LUnit)) (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EApp (EVar "perfRowsOf") (EVar "err"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "WalkOutcome") (EVar "False")) (EVar "seenLine")) (EVar "True")))) (EBlock (DoLet false false (PTuple (PVar "shownErr") (PVar "seenNote")) (EApp (EVar "dropSeedLine") (EVar "err"))) (DoExpr (EApp (EVar "ePutStr") (EVar "shownErr"))) (DoLet false false (PVar "missed") (EApp (EApp (EApp (EApp (EVar "childMatchedNothing") (EVar "f")) (EVar "code")) (EVar "out")) (EVar "err"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "missed")) (EApp (EApp (EApp (EVar "childDied") (EVar "f")) (EVar "code")) (EVar "out"))) (EApp (EVar "not") (EApp (EApp (EVar "childGateFailed") (EVar "f")) (EVar "err")))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString ": test runner died (child exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "WalkOutcome") (EApp (EVar "not") (EVar "missed"))) (EBinOp "||" (EVar "seenLine") (EVar "seenNote"))) (EApp (EVar "not") (EVar "missed"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "testFilesReport") (EVar "rest")) (EVar "results")) (EApp (EApp (EVar "walkJoin") (EVar "acc")) (EVar "one"))))))
+(DFunDef false "testFilesReport" (PWild PWild (PVar "acc")) (EVar "acc"))
+(DTypeSig false "perfRowsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "perfRowsOf" ((PVar "err")) (EApp (EApp (EVar "filter") (EApp (EVar "startsWith") (ELit (LString "[perf]")))) (EApp (EVar "splitNl") (EVar "err"))))
+(DTypeSig false "childMatchedNothing" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "childMatchedNothing" ((PVar "file") (PVar "code") (PVar "out") (PVar "err")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "code") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "reportClosingLine") (EVar "file"))) (EApp (EVar "splitNl") (EVar "out"))))) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "filterMatchedNothingText") (EVar "file"))))) (EApp (EVar "splitNl") (EVar "err")))))
+(DTypeSig false "childGateFailed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "childGateFailed" ((PVar "file") (PVar "err")) (EApp (EApp (EVar "anyList") (ELam ((PVar "l")) (EBinOp "||" (EBinOp "==" (EVar "l") (EApp (EVar "typecheckGateHead") (EVar "file"))) (EBinOp "==" (EVar "l") (EApp (EVar "nameGateHead") (EVar "file")))))) (EApp (EVar "splitNl") (EVar "err"))))
+(DTypeSig false "childDied" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "childDied" ((PVar "file") (PVar "code") (PVar "out")) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "walkAckLine") (EVar "file"))))) (EApp (EVar "splitNl") (EVar "out")))) (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "/=" (EVar "code") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "reportClosingLine") (EVar "file"))) (EApp (EVar "splitNl") (EVar "out"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "reportClosingLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "reportClosingLine" ((PVar "file") (PVar "line")) (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "kind")) (EApp (EApp (EVar "summaryLineFor") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "kind"))) (EVar "line")))) (EListLit (EVar "plainKind") (EVar "totalKind") (EVar "propertyKind"))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "propRowLead")) (EVar "line")) (EApp (EApp (EVar "substringMatch") (EVar "propRowArrow")) (EVar "line")))))
+(DTypeSig false "summaryLineFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "summaryLineFor" ((PVar "lead") (PVar "line")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "lead")) (EVar "line"))) (EVar "False") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "lead"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (DoExpr (EMatch (EApp (EVar "words") (EVar "rest")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "count") PWild) () (EMatch (EApp (EApp (EVar "map") (EVar "Int.parse")) (EApp (EApp (EVar "split") (EVar "countsSep")) (EVar "count"))) (arm (PList (PCon "Some" (PVar "passed")) (PCon "Some" (PVar "total"))) () (EApp (EApp (EVar "startsWith") (EApp (EApp (EVar "summaryCounts") (EVar "passed")) (EVar "total"))) (EVar "rest"))) (arm PWild () (EVar "False"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("tools" "doctest") ((mem "engineName" false))))
+(DUse false (UseGroup ("tools" "test_groups") ((mem "closeGroupWalk" false) (mem "groupWalkEnv" false) (mem "openGroupWalk" false))))
+(DUse false (UseGroup ("tools" "probe_transcript") ((mem "policyFlagArgs" false) (mem "seedAssignments" false))))
+(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "testFileSuffix" false) (mem "filterList" false) (mem "endsWith" false) (mem "contains" false) (mem "joinWith" false) (mem "splitNl" false) (mem "startsWith" false) (mem "anyList" false))))
+(DUse false (UseGroup ("string") ((mem "replaceAll" false) (mem "split" false) (mem "words" false))))
+(DUse false (UseGroup ("list") ((mem "zipWith" false))))
+(DUse false (UseGroup ("test_process") ((mem "testJobs" false))))
+(DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false))))
+(DUse false (UseGroup ("tools" "test_gate") ((mem "nameGateHead" false) (mem "typecheckGateHead" false))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "Report" true) (mem "TestOptions" false))))
+(DUse false (UseGroup ("tools" "test_report") ((mem "countsSep" false) (mem "plainKind" false) (mem "propRowArrow" false) (mem "propRowLead" false) (mem "propertyKind" false) (mem "summaryCounts" false) (mem "summaryLead" false) (mem "totalKind" false))))
+(DUse false (UseGroup ("tools" "test_seed") ((mem "dropSeedLine" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothingText" false) (mem "substringMatch" false))))
+(DUse false (UseGroup ("tools" "test_trees") ((mem "perfRow" false))))
+(DUse false (UseAlias ("int") "Int"))
+(DTypeSig true "checkTestMdkRoster" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool"))))))
+(DFunDef false "checkTestMdkRoster" ((PVar "root") (PVar "targets") (PVar "files")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "git"))) (EBinOp "++" (EListLit (ELit (LString "ls-files")) (ELit (LString "--full-name")) (ELit (LString "--"))) (EVar "targets"))) (arm (PCon "Err" PWild) () (EVar "True")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "tracked") (EApp (EApp (EVar "filterList") (EApp (EVar "endsWith") (EVar "testFileSuffix"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitNl") (EVar "out"))))) (DoLet false false (PVar "relFiles") (EApp (EApp (EMethodRef "map") (EApp (EVar "stripRootPrefix") (EVar "root"))) (EVar "files"))) (DoLet false false (PVar "missing") (EApp (EApp (EVar "filterList") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "t")) (EVar "relFiles"))))) (EVar "tracked"))) (DoExpr (EMatch (EVar "missing") (arm (PList) () (EVar "True")) (arm PWild () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: git-tracked but not discovered: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "missing")))) (ELit (LString ""))))) (DoExpr (EVar "False")))))))) (arm (PCon "Ok" (PTuple PWild PWild PWild)) () (EVar "True"))))
+(DTypeSig false "stripRootPrefix" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "stripRootPrefix" ((PVar "root") (PVar "p")) (EBlock (DoLet false false (PVar "prefix") (EBinOp "++" (EVar "root") (ELit (LString "/")))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "p")) (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "p"))) (EVar "p")) (EVar "p")))))
+(DTypeSig false "testChildArgs" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "testChildArgs" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "test")) (EVar "f") (ELit (LString "--engines")) (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "engineName")) (EFieldAccess (EVar "options") "engines"))) (ELit (LString "--cases")) (EApp (EVar "intToString") (EFieldAccess (EVar "options") "cases"))) (EMatch (EVar "report") (arm (PCon "EveryRow") () (EListLit)) (arm (PCon "OmitPlainPasses") () (EListLit (ELit (LString "--quiet")))))) (EMatch (EFieldAccess (EVar "options") "filter") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--filter")) (EVar "s"))) (arm (PCon "None") () (EListLit)))) (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EListLit (ELit (LString "--seed")) (EApp (EVar "intToString") (EVar "s")))) (arm (PCon "None") () (EListLit)))) (EApp (EVar "policyFlagArgs") (ELit LUnit))))
+(DTypeSig true "testFilesGo" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "WalkOutcome"))))))))
+(DFunDef false "testFilesGo" ((PVar "options") (PVar "report") (PVar "stdlibDir") (PVar "seedOpt") (PVar "files")) (EBlock (DoLet false false (PVar "medaka") (EApp (EVar "executablePath") (ELit LUnit))) (DoLet false false (PVar "childArgvs") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "testChildArgs") (EVar "options")) (EVar "report")) (EVar "seedOpt"))) (EVar "files"))) (DoLet false false (PVar "jobs") (EApp (EVar "testJobs") (ELit LUnit))) (DoLet false false (PVar "groups") (EApp (EApp (EApp (EVar "perfRow") (ELit (LString "test-group"))) (ELit (LString "build"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "openGroupWalk") (EVar "medaka")) (EFieldAccess (EVar "options") "engines")) (EFieldAccess (EVar "options") "filter")) (EVar "stdlibDir")) (EVar "jobs")) (EVar "files"))))) (DoLet false false (PVar "prefix") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "childJobsPrefix") (EApp (EApp (EMethodRef "min") (EVar "jobs")) (EApp (EMethodRef "length") (EVar "files")))) (EVar "jobs")) (EApp (EApp (EVar "childGcMarkersPrefix") (EApp (EApp (EVar "envOr") (ELit (LString "GC_MARKERS"))) (ELit (LString "")))) (EVar "jobs"))) (EApp (EVar "groupWalkEnv") (EVar "groups")))) (DoLet false false (PVar "argvs") (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "f") (PVar "argv")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "prefix")) (EApp (EVar "childAckPrefix") (EVar "f"))) (EListLit (EVar "medaka"))) (EVar "argv")))) (EVar "files")) (EVar "childArgvs"))) (DoLet false false (PVar "walk") (EIf (EBinOp "<=" (EVar "jobs") (ELit (LInt 1))) (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (ELit (LString "env"))) (EVar "files")) (EVar "argvs")) (EVar "nothingWalked")) (EApp (EApp (EApp (EVar "testFilesReport") (EVar "files")) (EApp (EApp (EApp (EVar "runCommandBatch") (ELit (LString "env"))) (EVar "jobs")) (EVar "argvs"))) (EVar "nothingWalked")))) (DoExpr (EApp (EVar "closeGroupWalk") (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "walk") ((fa "walkFailed" (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EBinOp "&&" (EApp (EVar "isSome") (EFieldAccess (EVar "options") "filter")) (EApp (EVar "not") (EFieldAccess (EVar "walk") "walkNotMissed"))))))))))
+(DTypeSig false "childJobsPrefix" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "childJobsPrefix" ((PVar "outer") (PVar "budget")) (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_TEST_JOBS=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EBinOp "/" (EVar "budget") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EVar "outer"))))))) (ELit (LString "")))))
+(DTypeSig false "childGcMarkersPrefix" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "childGcMarkersPrefix" ((PVar "caller") (PVar "budget")) (EIf (EBinOp "||" (EBinOp "/=" (EVar "caller") (ELit (LString ""))) (EBinOp "<=" (EVar "budget") (ELit (LInt 1)))) (EListLit) (EListLit (ELit (LString "GC_MARKERS=1")))))
+(DTypeSig true "walkAckEnv" (TyCon "String"))
+(DFunDef false "walkAckEnv" () (ELit (LString "MEDAKA_TEST_WALK_ACK")))
+(DTypeSig true "walkAckLine" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "walkAckLine" ((PVar "file")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": ran to the end"))))
+(DTypeSig false "childAckPrefix" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "childAckPrefix" ((PVar "file")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "walkAckEnv"))) (ELit (LString "="))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "")))))
+(DTypeSig false "dropAckLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "dropAckLine" ((PVar "file") (PVar "out")) (EApp (EApp (EApp (EVar "replaceAll") (EBinOp "++" (EApp (EVar "walkAckLine") (EVar "file")) (ELit (LString "\n")))) (ELit (LString ""))) (EVar "out")))
+(DData Public "WalkOutcome" () ((variant "WalkOutcome" (ConNamed (field "walkFailed" (TyCon "Bool")) (field "walkSeed" (TyCon "Bool")) (field "walkNotMissed" (TyCon "Bool"))))) ())
+(DTypeSig false "nothingWalked" (TyCon "WalkOutcome"))
+(DFunDef false "nothingWalked" () (ERecordCreate "WalkOutcome" ((fa "walkFailed" (EVar "False")) (fa "walkSeed" (EVar "False")) (fa "walkNotMissed" (EVar "False")))))
+(DTypeSig false "walkJoin" (TyFun (TyCon "WalkOutcome") (TyFun (TyCon "WalkOutcome") (TyCon "WalkOutcome"))))
+(DFunDef false "walkJoin" ((PCon "WalkOutcome" (PVar "f") (PVar "s") (PVar "n")) (PCon "WalkOutcome" (PVar "f2") (PVar "s2") (PVar "n2"))) (EApp (EApp (EApp (EVar "WalkOutcome") (EBinOp "||" (EVar "f") (EVar "f2"))) (EBinOp "||" (EVar "s") (EVar "s2"))) (EBinOp "||" (EVar "n") (EVar "n2"))))
+(DTypeSig false "testFilesSerial" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "WalkOutcome") (TyEffect ("IO") None (TyCon "WalkOutcome")))))))
+(DFunDef false "testFilesSerial" ((PVar "medaka") (PCons (PVar "f") (PVar "rest")) (PCons (PVar "argv") (PVar "argvs")) (PVar "acc")) (EBlock (DoLet false false (PVar "one") (EApp (EApp (EApp (EVar "testFilesReport") (EListLit (EVar "f"))) (EListLit (EApp (EApp (EVar "runCommand") (EVar "medaka")) (EVar "argv")))) (EVar "nothingWalked"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "testFilesSerial") (EVar "medaka")) (EVar "rest")) (EVar "argvs")) (EApp (EApp (EVar "walkJoin") (EVar "acc")) (EVar "one"))))))
+(DFunDef false "testFilesSerial" (PWild PWild PWild (PVar "acc")) (EVar "acc"))
+(DTypeSig false "testFilesReport" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))) (TyFun (TyCon "WalkOutcome") (TyEffect ("IO") None (TyCon "WalkOutcome"))))))
+(DFunDef false "testFilesReport" ((PCons (PVar "f") (PVar "rest")) (PCons (PVar "r") (PVar "results")) (PVar "acc")) (EBlock (DoLet false false (PVar "one") (EMatch (EVar "r") (arm (PCon "Err" (PVar "e")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString ": failed to start test runner: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EVar "WalkOutcome") (EVar "True")) (EVar "False")) (EVar "True"))))) (arm (PCon "Ok" (PTuple (PVar "code") (PVar "out") (PVar "err"))) () (EBlock (DoLet false false (PTuple (PVar "shown") (PVar "seenLine")) (EApp (EVar "dropSeedLine") (EApp (EApp (EVar "dropAckLine") (EVar "f")) (EVar "out")))) (DoExpr (EApp (EVar "putStr") (EVar "shown"))) (DoExpr (EApp (EVar "flushStdout") (ELit LUnit))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EApp (EVar "childDied") (EVar "f")) (EVar "code")) (EVar "out")))) (EBlock (DoExpr (EIf (EApp (EVar "perfEnabled") (ELit LUnit)) (EApp (EApp (EDictApp "each") (EVar "ePutStrLn")) (EApp (EVar "perfRowsOf") (EVar "err"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "WalkOutcome") (EVar "False")) (EVar "seenLine")) (EVar "True")))) (EBlock (DoLet false false (PTuple (PVar "shownErr") (PVar "seenNote")) (EApp (EVar "dropSeedLine") (EVar "err"))) (DoExpr (EApp (EVar "ePutStr") (EVar "shownErr"))) (DoLet false false (PVar "missed") (EApp (EApp (EApp (EApp (EVar "childMatchedNothing") (EVar "f")) (EVar "code")) (EVar "out")) (EVar "err"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "missed")) (EApp (EApp (EApp (EVar "childDied") (EVar "f")) (EVar "code")) (EVar "out"))) (EApp (EVar "not") (EApp (EApp (EVar "childGateFailed") (EVar "f")) (EVar "err")))) (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString ": test runner died (child exited "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "code")))) (ELit (LString ")")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "WalkOutcome") (EApp (EVar "not") (EVar "missed"))) (EBinOp "||" (EVar "seenLine") (EVar "seenNote"))) (EApp (EVar "not") (EVar "missed"))))))))))) (DoExpr (EApp (EApp (EApp (EVar "testFilesReport") (EVar "rest")) (EVar "results")) (EApp (EApp (EVar "walkJoin") (EVar "acc")) (EVar "one"))))))
+(DFunDef false "testFilesReport" (PWild PWild (PVar "acc")) (EVar "acc"))
+(DTypeSig false "perfRowsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "perfRowsOf" ((PVar "err")) (EApp (EApp (EMethodRef "filter") (EApp (EVar "startsWith") (ELit (LString "[perf]")))) (EApp (EVar "splitNl") (EVar "err"))))
+(DTypeSig false "childMatchedNothing" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))))
+(DFunDef false "childMatchedNothing" ((PVar "file") (PVar "code") (PVar "out") (PVar "err")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "code") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "reportClosingLine") (EVar "file"))) (EApp (EVar "splitNl") (EVar "out"))))) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "filterMatchedNothingText") (EVar "file"))))) (EApp (EVar "splitNl") (EVar "err")))))
+(DTypeSig false "childGateFailed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "childGateFailed" ((PVar "file") (PVar "err")) (EApp (EApp (EVar "anyList") (ELam ((PVar "l")) (EBinOp "||" (EBinOp "==" (EVar "l") (EApp (EVar "typecheckGateHead") (EVar "file"))) (EBinOp "==" (EVar "l") (EApp (EVar "nameGateHead") (EVar "file")))))) (EApp (EVar "splitNl") (EVar "err"))))
+(DTypeSig false "childDied" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "Bool")))))
+(DFunDef false "childDied" ((PVar "file") (PVar "code") (PVar "out")) (EIf (EBinOp "==" (EVar "code") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "walkAckLine") (EVar "file"))))) (EApp (EVar "splitNl") (EVar "out")))) (EIf (EVar "otherwise") (EBinOp "||" (EBinOp "/=" (EVar "code") (ELit (LInt 1))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EApp (EVar "reportClosingLine") (EVar "file"))) (EApp (EVar "splitNl") (EVar "out"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "reportClosingLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "reportClosingLine" ((PVar "file") (PVar "line")) (EBinOp "||" (EApp (EApp (EVar "anyList") (ELam ((PVar "kind")) (EApp (EApp (EVar "summaryLineFor") (EApp (EApp (EVar "summaryLead") (EVar "file")) (EVar "kind"))) (EVar "line")))) (EListLit (EVar "plainKind") (EVar "totalKind") (EVar "propertyKind"))) (EBinOp "&&" (EApp (EApp (EVar "startsWith") (EVar "propRowLead")) (EVar "line")) (EApp (EApp (EVar "substringMatch") (EVar "propRowArrow")) (EVar "line")))))
+(DTypeSig false "summaryLineFor" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "summaryLineFor" ((PVar "lead") (PVar "line")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "lead")) (EVar "line"))) (EVar "False") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "lead"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (DoExpr (EMatch (EApp (EVar "words") (EVar "rest")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "count") PWild) () (EMatch (EApp (EApp (EMethodRef "map") (EVar "Int.parse")) (EApp (EApp (EVar "split") (EVar "countsSep")) (EDictApp "count"))) (arm (PList (PCon "Some" (PVar "passed")) (PCon "Some" (PVar "total"))) () (EApp (EApp (EVar "startsWith") (EApp (EApp (EVar "summaryCounts") (EVar "passed")) (EVar "total"))) (EVar "rest"))) (arm PWild () (EVar "False"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

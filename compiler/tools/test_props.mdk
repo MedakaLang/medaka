@@ -1,0 +1,506 @@
+-- compiler/tools/test_props.mdk — the property phase: planning a file's
+-- properties, elaborating the bridges custom `Arbitrary` parameters need, and
+-- running the compiled engines' rows.
+--
+-- The interpreter's rows come from the worker child (`tools/test_worker.mdk`),
+-- which plans with the functions here.
+
+import frontend.ast.{Decl, Loc(..)}
+import tools.target_parse.{TestTarget, targetDesugared}
+import types.typecheck.{TcDiag(..)}
+import tools.doctest.{Engine(..), engineName}
+import tools.native_props.{propLines, runNativePlannedPropRequests}
+import tools.native_probe.{NativeArmResults(..), NativePropLeaf, armResultsFor}
+import tools.probe_backend.{probeBackendOf}
+import tools.prop_plan.{
+  PlanModule(..), CustomPlan(..), GenPlan, PlanEnv, PlanError(..),
+  PlanErrorReason(..), customPlansReachable, planErrorText
+}
+import tools.prop_runner.{
+  hasProps, preparePlannedPropRequests, PreparedPropRequest(..), PropHelper(..),
+  PropResult(..), PropStatus(..), PropFailureKind(..), PropRequest(..)
+}
+import tools.prop_helpers.{PropHelpers(..), propHelpersForPlans}
+import tools.eval_props.{EvalWorkerRows(..)}
+import tools.test_pins.{TargetPins}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
+import support.util.{filterList, reverseL, anyList}
+import types.tc_diag_text.{tcDiagGoalKey}
+import tools.test_options.{TestOptions}
+import tools.test_selection.{propRequestsFor}
+import tools.test_trees.{
+  EngineRows, ProgramTrees, WrittenProgram, elaboratedRootProps,
+  helperElabDiags, helperElaboration, perfRow
+}
+
+-- What came of elaborating the bridges custom `Arbitrary` parameters need, a
+-- second graph elaboration beside the program's own: the graph with the accepted
+-- [helpers] in its last module, the message for each route word whose bridge
+-- the typechecker rejected, and a [fault] when a bridge changed a diagnostic
+-- outside its own source, which leaves no helper in use.
+public export data HelperValidation = HelperValidation {
+  trees : ProgramTrees,
+  helpers : List PropHelper,
+  rejected : OrdMap String,
+  fault : Option String,
+}
+
+-- [requests] planned against the program's root module, under the `prop-plan`
+-- row.
+export
+planProps : TestTarget ->
+  ProgramTrees ->
+  List PropRequest ->
+  <IO> Result PlanError (PlanEnv, List PreparedPropRequest)
+planProps target trees requests =
+  let root = rootPlanModuleId trees.written.modules target.path
+  let modules = planModules trees
+  let props = elaboratedRootProps trees.modules target.decls
+  perfRow "prop-plan" root (_ =>
+    preparePlannedPropRequests root modules requests props)
+
+-- Each `prop "…"` declaration's source line, from the located raw parse: the
+-- elaborated body loses its ELoc, as `testLineTests` (tools/test_decls.mdk) notes
+-- for tests.  Matched by name, not by position, so two properties of one name are
+-- not told apart.
+export
+propLineTests : String -> List (String, Int)
+propLineTests tsrc = propLines (targetDesugared tsrc)
+
+-- Prop phase as pure data: same single-file/multi-module split as the human
+-- path, with raw engine outcomes graded only after both engines complete.
+-- The raw runner stays ledger-agnostic. A command report builds this index once
+-- for its selected file, derives per-engine requests (including a pin's replay
+-- seed/case count), then grades the raw rows separately.
+export
+propsReportPinned : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Result String ProgramTrees ->
+  EngineRows ->
+  <IO> List PropResult
+propsReportPinned options target pins trees rows
+  | not (hasProps target.decls) = []
+  | otherwise = match trees
+    Err _ => []
+    Ok program => nativePropRowsOr options.engines rows.merged (_ =>
+      propsReportEngines options target pins program rows.worker)
+
+-- The merged probe's property rows when [engines] is the one engine that built
+-- it, else the rows [run] computes.
+nativePropRowsOr : List Engine ->
+  Option NativeArmResults ->
+  (Unit -> <IO> List PropResult) ->
+  <IO> List PropResult
+nativePropRowsOr [engine] native run = match armResultsFor engine native
+  Some (NativeArmResults _ _ rows _ _) => rows
+  None => run ()
+nativePropRowsOr _ _ run = run ()
+
+-- The parent keeps the native engine in-process, but isolates every interpreter
+-- property batch. A language panic cannot cross this process boundary, so native
+-- results still arrive after a panicking generator, shrinker, or property body.
+propsReportEngines : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  ProgramTrees ->
+  EvalWorkerRows ->
+  <IO> List PropResult
+propsReportEngines options target pins trees worker = flatMap rowsOf options.engines
+  where
+    rowsOf engine = match probeBackendOf engine
+      None => workerPropRows worker
+      Some backend =>
+        let leaf = runNativePlannedPropRequests backend
+        compiledPropRows options target pins engine leaf trees
+
+-- One compiled engine's properties, run on [leaf].  Bridges are elaborated only
+-- for a file with a custom `Arbitrary` parameter.  The plan that finds them is
+-- made from the interpreter's requests: a pin can give each engine its own seed
+-- and case count, so these are not the requests the engine runs.
+compiledPropRows : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Engine ->
+  NativePropLeaf ->
+  ProgramTrees ->
+  <IO> List PropResult
+compiledPropRows options target pins engine leaf trees =
+  let requests = propRequestsFor options target pins engine
+  let structural =
+    _ => leaf target.path target.source (planModules trees) requests
+  match planProps target trees (propRequestsFor options target pins EngInterp)
+    Err _ => structural ()
+    Ok (planEnv, planned) =>
+      let plans = preparedPlans planned
+      match customPlansReachable planEnv plans
+        [] => structural ()
+        _ =>
+          validateHelperPlans
+              planEnv
+              (helperElabDiags trees.written)
+              trees.written
+              plans
+            |> bridgedPropRows engine leaf target requests
+
+-- The compiled property phase on the leaf the merged probe hands it: the path
+-- `propsReportEngines` takes for a compiled engine.
+export
+nativePropPhase : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Engine ->
+  Result String ProgramTrees ->
+  NativePropLeaf ->
+  <IO> List PropResult
+nativePropPhase options target pins engine trees leaf
+  | not (hasProps target.decls) = []
+  | otherwise = match trees
+    Err _ => []
+    Ok program => compiledPropRows options target pins engine leaf program
+
+-- What the interpreter worker answered for one file is an `EvalWorkerRows`. The
+-- run asks once, at the first phase it reaches, and every phase reads it.
+workerPropRows : EvalWorkerRows -> List PropResult
+workerPropRows (EvalWorkerRows props _) = props
+
+export
+preparedPlans : List PreparedPropRequest -> List GenPlan
+preparedPlans rows = preparedPlansGo rows []
+
+preparedPlansGo : List PreparedPropRequest -> List GenPlan -> List GenPlan
+preparedPlansGo [] acc = reverseL acc
+preparedPlansGo ((PreparedRun _ _ plans) :: rest) acc =
+  preparedPlansGo rest (prependPlans plans acc)
+preparedPlansGo (_ :: rest) acc = preparedPlansGo rest acc
+
+prependPlans : List GenPlan -> List GenPlan -> List GenPlan
+prependPlans [] acc = acc
+prependPlans (plan :: rest) acc = prependPlans rest (plan :: acc)
+
+-- Elaborates [written] with the bridges [plans] need, dropping the plans of
+-- each bridge the typechecker rejects until the rest elaborate.  Baseline
+-- diagnostics are keyed by their complete typecheck goal.  A helper pass is
+-- allowed to add only diagnostics located in a synthetic helper body.
+-- [baseline] is the program's own elaboration diagnostics, as
+-- `helperElabDiags` computes them.
+export
+validateHelperPlans : PlanEnv ->
+  List (String, TcDiag) ->
+  WrittenProgram ->
+  List GenPlan ->
+  HelperValidation
+validateHelperPlans planEnv baseline written plans0 = go plans0 omEmpty
+  where
+    known = helperDiagIndex baseline
+    withoutHelpers rejected fault = HelperValidation {
+      trees = fst (helperElaboration written []),
+      helpers = [],
+      rejected = rejected,
+      fault = fault,
+    }
+    go plans rejected =
+      let (PropHelpers helpers decls) = propHelpersForPlans planEnv plans
+      match helpers
+        [] => withoutHelpers rejected None
+        _ =>
+          let (trees, diags) = helperElaboration written decls
+          let delta = helperDiagDelta known diags
+          let helperFiles = helperFileIndex helpers 0 omEmpty
+          let (bad, unexpected) =
+            helperDiagFailures helperFiles delta omEmpty False
+          if isEmpty (omKeys bad) then
+            if unexpected then
+              withoutHelpers
+                rejected
+                (Some
+                  "property helper elaboration produced an unattributed diagnostic")
+            else
+              HelperValidation {
+                trees = trees,
+                helpers = helpers,
+                rejected = rejected,
+                fault = None,
+              }
+          else
+            let merged = mergeHelperFailures rejected bad
+            go (filterHelperPlans planEnv merged plans) merged
+
+helperDiagIndex : List (String, TcDiag) -> OrdMap Unit
+helperDiagIndex [] = omEmpty
+helperDiagIndex (diag :: rest) =
+  omInsert (tcDiagGoalKey diag) () (helperDiagIndex rest)
+
+helperDiagDelta : OrdMap Unit -> List (String, TcDiag) -> List (String, TcDiag)
+helperDiagDelta _ [] = []
+helperDiagDelta baseline (diag :: rest)
+  | omHasKey (tcDiagGoalKey diag) baseline = helperDiagDelta baseline rest
+  | otherwise = diag :: helperDiagDelta baseline rest
+
+helperFileIndex : List PropHelper -> Int -> OrdMap String -> OrdMap String
+helperFileIndex [] _ acc = acc
+helperFileIndex ((PropHelper word _ _) :: rest) i acc =
+  helperFileIndex
+    rest
+    (i + 1)
+    (omInsert "<property-helper:\{intToString i}>" word acc)
+
+helperDiagFailures : OrdMap String ->
+  List (String, TcDiag) ->
+  OrdMap String ->
+  Bool ->
+  (OrdMap String, Bool)
+helperDiagFailures _ [] bad unexpected = (bad, unexpected)
+helperDiagFailures files ((_, TcDiag _ _ loc message _ _) :: rest) bad unexpected =
+  match loc
+    Some (Loc file _ _ _ _) => match omLookup file files
+      Some word =>
+        helperDiagFailures files rest (omInsert word message bad) unexpected
+      None => helperDiagFailures files rest bad True
+    None => helperDiagFailures files rest bad True
+
+mergeHelperFailures : OrdMap String -> OrdMap String -> OrdMap String
+mergeHelperFailures prior next = mergeHelperFailureKeys (omKeys next) prior next
+
+mergeHelperFailureKeys : List String ->
+  OrdMap String ->
+  OrdMap String ->
+  OrdMap String
+mergeHelperFailureKeys [] acc _ = acc
+mergeHelperFailureKeys (word :: rest) acc next = match omLookup word next
+  None => mergeHelperFailureKeys rest acc next
+  Some message => mergeHelperFailureKeys rest (omInsert word message acc) next
+
+filterHelperPlans : PlanEnv -> OrdMap String -> List GenPlan -> List GenPlan
+filterHelperPlans env rejected =
+  filterList (planHasNoRejectedCarrier env rejected)
+
+planHasNoRejectedCarrier : PlanEnv -> OrdMap String -> GenPlan -> Bool
+planHasNoRejectedCarrier env rejected plan =
+  not (anyList (customRejected rejected) (customPlansReachable env [plan]))
+
+plansHaveNoRejectedCarrier : PlanEnv -> OrdMap String -> List GenPlan -> Bool
+plansHaveNoRejectedCarrier env rejected plans =
+  not (anyList (customRejected rejected) (customPlansReachable env plans))
+
+customRejected : OrdMap String -> CustomPlan -> Bool
+customRejected rejected (CustomPlan _ _ word) = omHasKey word rejected
+
+-- One compiled engine's properties over the graph [validation] elaborated.  A
+-- row whose bridge did not elaborate reports that; the rest run on [leaf].
+bridgedPropRows : Engine ->
+  NativePropLeaf ->
+  TestTarget ->
+  List PropRequest ->
+  HelperValidation ->
+  <IO> List PropResult
+bridgedPropRows engine leaf target requests validation =
+  let label = engineName engine
+  match planProps target validation.trees requests
+    Err err => preparedResults (map (preparedPlanError label err) requests)
+    Ok (env, planned) =>
+      runPreparedNativeRows
+        label
+        leaf
+        (rejectUnbridged env label validation planned)
+        target
+        (planModules validation.trees)
+
+-- Marks the rows whose bridge did not elaborate.  When elaborating the bridges
+-- changed a diagnostic outside their own source, no bridge is trusted: every row
+-- that needs one is a protocol error, and the structural rows run against the
+-- original graph.
+export
+rejectUnbridged : PlanEnv ->
+  String ->
+  HelperValidation ->
+  List PreparedPropRequest ->
+  List PreparedPropRequest
+rejectUnbridged env label validation rows = match validation.fault
+  Some message => rejectPreparedProtocolCustom env label message rows
+  None => rejectPreparedHelpers env label validation.rejected rows
+
+runPreparedNativeRows : String ->
+  NativePropLeaf ->
+  List PreparedPropRequest ->
+  TestTarget ->
+  List PlanModule ->
+  <IO> List PropResult
+runPreparedNativeRows engine leaf rows target modules =
+  mergeNativePreparedRows
+    engine
+    rows
+    (leaf target.path target.source modules (preparedRequests rows))
+
+preparedRequests : List PreparedPropRequest -> List PropRequest
+preparedRequests [] = []
+preparedRequests ((PreparedRun request _ _) :: rest) =
+  request :: preparedRequests rest
+preparedRequests (_ :: rest) = preparedRequests rest
+
+export
+preparedResults : List PreparedPropRequest -> List PropResult
+preparedResults [] = []
+preparedResults ((PreparedResult result) :: rest) =
+  result :: preparedResults rest
+preparedResults (_ :: rest) = preparedResults rest
+
+mergeNativePreparedRows : String ->
+  List PreparedPropRequest ->
+  List PropResult ->
+  List PropResult
+mergeNativePreparedRows _ [] [] = []
+mergeNativePreparedRows engine [] (_ :: _) =
+  [unexpectedNativeProtocolResult engine]
+mergeNativePreparedRows engine ((PreparedResult result) :: rest) native =
+  propResultForEngine engine result
+    :: mergeNativePreparedRows engine rest native
+mergeNativePreparedRows engine ((PreparedRun request _ _) :: rest) [] =
+  nativeProtocolResult engine request :: mergeNativePreparedRows engine rest []
+mergeNativePreparedRows engine ((PreparedRun _ _ _) :: rest) (native :: nativeRest) =
+  native :: mergeNativePreparedRows engine rest nativeRest
+
+export
+preparedPlanError : String -> PlanError -> PropRequest -> PreparedPropRequest
+preparedPlanError engine err (PropRequest name seed cases) =
+  PreparedResult
+    (PropResult
+      engine
+      name
+      PropErroredResult
+      (Some PropCapabilityError)
+      (planErrorText err)
+      seed
+      cases)
+
+rejectPreparedHelpers : PlanEnv ->
+  String ->
+  OrdMap String ->
+  List PreparedPropRequest ->
+  List PreparedPropRequest
+rejectPreparedHelpers env engine rejected requests = go requests
+  where
+    go [] = []
+    go ((row@(PreparedResult _)) :: rest) = row :: go rest
+    go ((row@(PreparedRun request _ plans)) :: rest) =
+      let next = go rest
+      if plansHaveNoRejectedCarrier env rejected plans then
+        row :: next
+      else
+        PreparedResult
+            (helperCapabilityResult env engine request rejected plans)
+          :: next
+
+rejectPreparedProtocolCustom : PlanEnv ->
+  String ->
+  String ->
+  List PreparedPropRequest ->
+  List PreparedPropRequest
+rejectPreparedProtocolCustom env engine message requests = go requests
+  where
+    go [] = []
+    go ((row@(PreparedResult _)) :: rest) = row :: go rest
+    go ((row@(PreparedRun request _ plans)) :: rest) =
+      let next = go rest
+      match customPlansReachable env plans
+        [] => row :: next
+        _ =>
+          PreparedResult (helperProtocolResult engine message request) :: next
+
+export
+helperProtocolResult : String -> String -> PropRequest -> PropResult
+helperProtocolResult engine message (PropRequest name seed cases) =
+  PropResult
+    engine
+    name
+    PropErroredResult
+    (Some PropProtocolError)
+    message
+    seed
+    cases
+
+helperCapabilityResult : PlanEnv ->
+  String ->
+  PropRequest ->
+  OrdMap String ->
+  List GenPlan ->
+  PropResult
+helperCapabilityResult env engine (PropRequest name seed cases) rejected plans =
+  match firstRejectedCarrier rejected (customPlansReachable env plans)
+    Some (CustomPlan _ carrier word) =>
+      let detail =
+        optionOr "typed helper could not be elaborated" (omLookup word rejected)
+      let err =
+        PlanError name "$property-helper" carrier PEUnusableArbitrary detail
+      PropResult
+        engine
+        name
+        PropErroredResult
+        (Some PropCapabilityError)
+        (planErrorText err)
+        seed
+        cases
+    None =>
+      PropResult
+        engine
+        name
+        PropErroredResult
+        (Some PropProtocolError)
+        "property helper rejection lost its carrier"
+        seed
+        cases
+
+firstRejectedCarrier : OrdMap String -> List CustomPlan -> Option CustomPlan
+firstRejectedCarrier _ [] = None
+firstRejectedCarrier rejected ((custom@(CustomPlan _ _ word)) :: rest)
+  | omHasKey word rejected = Some custom
+  | otherwise = firstRejectedCarrier rejected rest
+
+nativeProtocolResult : String -> PropRequest -> PropResult
+nativeProtocolResult engine (PropRequest name seed cases) =
+  PropResult
+    engine
+    name
+    PropErroredResult
+    (Some PropProtocolError)
+    "\{engine} property runner returned no selected result"
+    seed
+    cases
+
+unexpectedNativeProtocolResult : String -> PropResult
+unexpectedNativeProtocolResult engine =
+  PropResult
+    engine
+    "<\{engine} property runner>"
+    PropErroredResult
+    (Some PropProtocolError)
+    "\{engine} property runner returned an unexpected selected result"
+    0
+    0
+
+propResultForEngine : String -> PropResult -> PropResult
+propResultForEngine engine (PropResult _ name status kind detail seed cases) =
+  PropResult engine name status kind detail seed cases
+
+-- The loader and elaborator produce these graphs in the same dependency-first
+-- order. Keep the source declarations beside their elaborated counterparts so
+-- native property planning retains spelling while it keys semantics by the
+-- resolved declarations; do not reconstruct names from mangled runtime tags.
+planModules : ProgramTrees -> List PlanModule
+planModules trees =
+  PlanModule "core" trees.written.core trees.core
+    :: planModulesGo trees.written.modules trees.modules
+
+planModulesGo : List (String, List Decl) ->
+  List (String, List Decl) ->
+  List PlanModule
+planModulesGo [] [] = []
+planModulesGo ((_rawId, rawDecls) :: rawRest) ((runtimeId, runtimeDecls) :: runtimeRest) =
+  PlanModule runtimeId rawDecls runtimeDecls
+    :: planModulesGo rawRest runtimeRest
+planModulesGo _ _ = []
+
+rootPlanModuleId : List (String, List Decl) -> String -> String
+rootPlanModuleId [] fallback = fallback
+rootPlanModuleId [(moduleId, _)] _ = moduleId
+rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback

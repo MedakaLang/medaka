@@ -1,0 +1,231 @@
+-- compiler/tools/test_json.mdk — the `medaka test --json` envelope: the graded
+-- rows of one file rendered as JSON.
+
+import tools.doctest.{
+  Example, ExResult(..), RunResult(..), Engine, engineName, runDetails,
+  runPassed, runFailed, runErrors, exampleInput, exampleLine, exResultJsonFields
+}
+import tools.prop_runner.{
+  propResultName, propResultDetail, propResultEngine, propResultSeed,
+  propResultCases, propResultFailureKind
+}
+import tools.eval_props.{propFailureKindJson}
+import tools.probe_transcript.{testSeedRef}
+import tools.test_pins_report.{
+  GradedProp, GradedTest, gradedPropPassed, gradedTestPassed, gradedPropRaw,
+  gradedTestRaw, knownRedCountProps, knownRedCountTests, gradedPropStatus,
+  gradedPropRawStatus, gradedPropIssue, gradedPropPinDetail, gradedTestStatus,
+  gradedTestRawStatus, gradedTestIssue, gradedTestPinDetail
+}
+import json.{Json(..), jObject, jArray}
+import tools.test_gate.{TestReportError, renderTestReportError}
+import tools.test_report.{
+  GradedReport(..), cliCountFailedGradedProps, cliCountFailedGradedTests,
+  cliCountPassedGradedProps, cliCountPassedGradedTests, gradedRows
+}
+
+cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
+cliAllDoctestRunsOk [] = True
+cliAllDoctestRunsOk ((_, run) :: rest) =
+  runFailed run == 0 && runErrors run == 0 && cliAllDoctestRunsOk rest
+
+-- Every engine's doctest run as one: the counts add, the examples follow in
+-- engine order.  The `doctests` block and the `summary` count a row once per
+-- engine that ran it.
+cliMergedDoctestRun : List (Engine, RunResult) -> RunResult
+cliMergedDoctestRun runs = fold addRun (RunResult 0 0 0 0 []) runs
+  where
+    addRun (RunResult t p f e d) (_, RunResult t2 p2 f2 e2 d2) =
+      RunResult (t + t2) (p + p2) (f + f2) (e + e2) (d ++ d2)
+
+-- The same rows as mcp.mdk's `exampleJson` plus the row's `engine`, which the
+-- MCP envelope leaves out because an `mcp` call runs one engine.
+cliExampleJson : Engine -> (Example, ExResult) -> Json
+cliExampleJson engine (ex, res) =
+  jObject
+    ([
+        ("line", JInt (exampleLine ex)),
+        ("input", JString (exampleInput ex)),
+        ("engine", JString (engineName engine)),
+      ]
+      ++ exResultJsonFields res)
+
+cliDoctestsJson : List (Engine, RunResult) -> Json
+-- mcp.mdk's `doctestsJson` builds the same four counts from its one run;
+-- sharing them would add an export to tools/doctest.mdk for two four-line
+-- bodies.
+cliDoctestsJson runs =
+  let run = cliMergedDoctestRun runs
+  jObject [
+    ("total", JInt (runPassed run + runFailed run + runErrors run)),
+    ("passed", JInt (runPassed run)),
+    ("failed", JInt (runFailed run)),
+    ("errors", JInt (runErrors run)),
+    ("examples", jArray (flatMap cliEngineExamplesJson runs)),
+  ]
+
+cliEngineExamplesJson : (Engine, RunResult) -> List Json
+cliEngineExamplesJson (engine, run) =
+  map (cliExampleJson engine) (runDetails run)
+
+cliTypeErrorField : Result TestReportError a -> List (String, Json)
+cliTypeErrorField (Err err) =
+  [("typeError", JString (renderTestReportError err))]
+cliTypeErrorField (Ok _) = []
+
+-- F7 (#1680/#1443): present only when True — see `mcp.mdk`'s
+-- `typecheckSkippedField` (the CLI JSON envelope's own twin of the human
+-- arm's stderr `typecheckSkipNotice`).
+cliTypecheckSkippedField : Bool -> List (String, Json)
+cliTypecheckSkippedField False = []
+cliTypecheckSkippedField True = [("typecheckSkipped", JBool True)]
+
+-- The engines whose doctest runs a report holds, in run order.
+export
+cliDoctestRunEngineNames : List (Engine, RunResult) -> List Engine
+cliDoctestRunEngineNames [] = []
+cliDoctestRunEngineNames ((e, _) :: rest) = e :: cliDoctestRunEngineNames rest
+
+-- The engine an envelope's top-level `engine` field names: the first requested.
+export
+cliPrimaryEngineName : List Engine -> String
+cliPrimaryEngineName [] = "unknown"
+cliPrimaryEngineName (e :: _) = engineName e
+
+-- Ledger-aware JSON keeps raw operands/detail and only changes the reported
+-- status for a held pin. Drained and changed pins remain failures with their
+-- raw outcome visible; `issue` and `pin` explain why the command is red.
+export
+cliGradedTestReportOk : Result TestReportError GradedReport -> Bool
+cliGradedTestReportOk (Err _) = False
+cliGradedTestReportOk (Ok graded) =
+  cliAllDoctestRunsOk graded.doctests
+    && allGradedPropsPass graded.props
+    && allGradedTestsPass graded.tests
+
+allGradedPropsPass : List GradedProp -> Bool
+allGradedPropsPass [] = True
+allGradedPropsPass (row :: rest) =
+  gradedPropPassed row && allGradedPropsPass rest
+
+allGradedTestsPass : List GradedTest -> Bool
+allGradedTestsPass [] = True
+allGradedTestsPass (row :: rest) =
+  gradedTestPassed row && allGradedTestsPass rest
+
+cliGradedPropJson : GradedProp -> Json
+cliGradedPropJson row =
+  let raw = gradedPropRaw row
+  jObject
+    ([
+        ("engine", JString (propResultEngine raw)),
+        ("name", JString (propResultName raw)),
+        ("status", JString (gradedPropStatus row)),
+        ("rawStatus", JString (gradedPropRawStatus row)),
+        ("detail", JString (propResultDetail raw)),
+        ("failureKind", propFailureKindJson (propResultFailureKind raw)),
+        ("seed", JInt (propResultSeed raw)),
+        ("cases", JInt (propResultCases raw)),
+      ]
+      ++ cliIssueField (gradedPropIssue row)
+      ++ cliPinField (gradedPropPinDetail row))
+
+cliGradedTestJson : GradedTest -> Json
+cliGradedTestJson row =
+  let (engine, name, line, raw) = gradedTestRaw row
+  jObject
+    ([
+        ("name", JString name),
+        ("line", JInt line),
+        ("engine", JString engine),
+        ("status", JString (gradedTestStatus row)),
+        ("rawStatus", JString (gradedTestRawStatus row)),
+      ]
+      ++ cliRawTestOperands raw
+      ++ cliIssueField (gradedTestIssue row)
+      ++ cliPinField (gradedTestPinDetail row))
+
+cliRawTestOperands : ExResult -> List (String, Json)
+cliRawTestOperands (Pass expected actual) = [
+  ("expected", JString expected),
+  ("actual", JString actual),
+]
+cliRawTestOperands (Fail detail expected actual) =
+  [("expected", JString expected), ("actual", JString actual)]
+    ++ (if detail == "" then [] else [("detail", JString detail)])
+cliRawTestOperands (Errored detail) = [("detail", JString detail)]
+
+cliIssueField : Option Int -> List (String, Json)
+cliIssueField None = []
+cliIssueField (Some issue) = [("issue", JInt issue)]
+
+cliPinField : Option String -> List (String, Json)
+cliPinField None = []
+cliPinField (Some detail) = [("pin", JString detail)]
+
+-- The full envelope: doctests + properties (same shape medaka_test's
+-- `testReportJson` uses) PLUS a `tests` array for `test "…"` decls, and a
+-- `summary` folding all three phases together — the field `testReportJson`
+-- cannot provide, because it never runs the `test "…"` phase.
+--
+-- A row is counted once per engine that ran it: the `doctests` block and the
+-- `summary` add every engine's examples, and each example, property and test
+-- row names its own `engine`, so the same row under two engines can be told
+-- apart.  The top-level `engine` is the first-requested engine, the field
+-- medaka_test's envelope carries.
+export
+cliGradedTestReportJson : String ->
+  List Engine ->
+  Result TestReportError GradedReport ->
+  Json
+cliGradedTestReportJson path engines outcome =
+  let GradedReport { doctests, props, tests, typecheckSkipped } =
+    gradedRows outcome
+  let runEngines =
+    if isOk outcome then cliDoctestRunEngineNames doctests else engines
+  let known = knownRedCountProps props + knownRedCountTests tests
+  let merged = cliMergedDoctestRun doctests
+  jObject
+    ([
+        ("file", JString path),
+        ("engine", JString (cliPrimaryEngineName runEngines)),
+      ]
+      ++ cliTypeErrorField outcome
+      ++ cliTypecheckSkippedField typecheckSkipped
+      ++ [
+        ("doctests", cliDoctestsJson doctests),
+        ("properties", jArray (map cliGradedPropJson props)),
+        ("tests", jArray (map cliGradedTestJson tests)),
+        (
+          "summary",
+          jObject [
+            (
+              "passed",
+              JInt
+                (runPassed merged
+                  + cliCountPassedGradedProps props
+                  + cliCountPassedGradedTests tests),
+            ),
+            (
+              "failed",
+              JInt
+                (runFailed merged
+                  + runErrors merged
+                  + cliCountFailedGradedProps props
+                  + cliCountFailedGradedTests tests),
+            ),
+            ("knownRed", JInt known),
+            ("ok", JBool (cliGradedTestReportOk outcome)),
+          ],
+        ),
+      ])
+
+-- Adds the run seed as a top-level `seed` member when the run failed, the
+-- JSON twin of the failing run's seed line; a green run and a refusal (a type
+-- error, where nothing ran) keep their envelope unchanged.
+export
+cliSeedOnFailure : Result TestReportError GradedReport -> Json -> <IO> Json
+cliSeedOnFailure outcome report = match (outcome, report, !testSeedRef)
+  (Ok _, JObject pairs, Some n) if not (cliGradedTestReportOk outcome) =>
+    jObject (toList pairs ++ [("seed", JInt n)])
+  _ => report

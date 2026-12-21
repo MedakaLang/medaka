@@ -1,0 +1,153 @@
+-- compiler/tools/test_selection.mdk — which doctests, properties and
+-- `test "…"` declarations of a target one run selects: the `--filter` match, the
+-- phases asked for, and each property's seed and case count under the target's
+-- known-red pins.
+
+import frontend.ast.{Decl(..), Expr}
+import tools.target_parse.{TestTarget, targetRaw, targetExamples}
+import tools.doctest.{Example, Engine, engineName, exampleInput}
+import tools.prop_runner.{
+  hasProps, PropRequest(..), filterProps, filterPropsByName, propSeedValue
+}
+import tools.test_pins.{
+  TargetPins(..), PinKind(..), TestPin, buildPinIndex, targetPin,
+  validatePinNames
+}
+import tools.test_pins_io.{loadPinContext}
+import tools.test_runner.{collectTests, hasTests}
+import support.util.{isNonEmptyL, filterList}
+import tools.test_options.{PhaseScope(..), TestOptions}
+
+-- `medaka test --filter <substring>`: does `needle` occur anywhere in
+-- `haystack`? Same tiny definition as `prop_runner.mdk`'s copy, kept local to
+-- each module rather than added to support/util.mdk.
+export
+substringMatch : String -> String -> Bool
+substringMatch needle haystack = isSome (stringIndexOf needle haystack)
+
+-- `--filter <sub>` that matches nothing in any of the three phases (doctests,
+-- props, `test "…"`) would otherwise report `0/0 passed` and exit 0, so a filter
+-- typo would look like a clean run.  A module that declares no doctest, prop or
+-- test at all stays a vacuous pass (`typecheckExempt`, tools/test_gate.mdk): this
+-- answers True only when a filter was given and matched nothing anywhere.
+export
+filterMatchedNothing : Option String -> TestTarget -> Bool
+filterMatchedNothing None _ = False
+filterMatchedNothing (Some sub) target =
+  not
+    (isNonEmptyL
+        (filterExamplesByName (Some sub) (targetExamples target.source))
+      || isNonEmptyL (filterPropsByName (Some sub) (filterProps target.decls))
+      || isNonEmptyL
+        (filterTestsByName (Some sub) (nativeRawTests target.source)))
+
+export
+filterMatchedNothingText : String -> String
+filterMatchedNothingText target =
+  "medaka test: \{target}: --filter matched no doctests, props, or `test \"…\"` decls"
+
+export
+filterMatchedNothingNotice : String -> <IO> Unit
+filterMatchedNothingNotice target = ePutStrLn (filterMatchedNothingText target)
+
+-- `medaka test --filter <substring>` (#2295) keeps only examples whose input
+-- expression contains the substring — doctests have no separate "name", the
+-- input line IS the identity a reader would filter by.
+export
+filterExamplesByName : Option String -> List Example -> List Example
+filterExamplesByName None examples = examples
+filterExamplesByName (Some sub) examples =
+  filterList (ex => substringMatch sub (exampleInput ex)) examples
+
+-- The probe compiles the file's SOURCE, so it needs the RAW (parsed, not
+-- desugared, not elaborated) bodies: those are what `printer.declToString` can
+-- render back as ordinary bindings for the probe program.  The interpreter arm
+-- needs the opposite — the elaborated bodies, whose `expectEqual` call sites
+-- already carry their dictionary argument.  Both lists come from the same
+-- source through the same `--filter`, so index `i` names the same test in each.
+export
+nativeRawTests : String -> List (String, Int, Expr)
+nativeRawTests tsrc = collectTests (targetRaw tsrc)
+
+-- `medaka test --filter <substring>` (#2295): keep only `test "…"` decls whose
+-- name contains the substring.
+export
+filterTestsByName : Option String ->
+  List (String, Int, Expr) ->
+  List (String, Int, Expr)
+filterTestsByName None tests = tests
+filterTestsByName (Some sub) tests =
+  filterList ((name, _, _) => substringMatch sub name) tests
+
+-- Whether this run evaluates the target's `test "…"` decls.
+export
+runsTests : TestOptions -> TestTarget -> Bool
+runsTests options target =
+  options.phases == PropsAndTests && hasTests target.decls
+
+-- Whether anything runs after the doctests.
+export
+runsLaterPhases : TestOptions -> TestTarget -> Bool
+runsLaterPhases options target =
+  hasProps target.decls || runsTests options target
+
+-- The known-red ledger as it applies to [target].  Its rows' names are checked
+-- against the target's declarations before any `--filter` applies, so a stale or
+-- ambiguous pin cannot disappear behind one.
+export
+loadTargetPins : TestTarget -> <IO> Result String TargetPins
+loadTargetPins target = do
+  context <- loadPinContext target.path
+  _ <- validatePinNames
+    context.contextPins
+    context.contextFile
+    (propNamesOf target.decls)
+    (testNamesOf target.decls)
+  index <- buildPinIndex context.contextPins
+  Ok TargetPins { file = context.contextFile, index = index }
+
+propNamesOf : List Decl -> List String
+propNamesOf [] = []
+propNamesOf ((DProp _ name _ _) :: rest) = name :: propNamesOf rest
+propNamesOf (_ :: rest) = propNamesOf rest
+
+testNamesOf : List Decl -> List String
+testNamesOf [] = []
+testNamesOf ((DTest _ name _) :: rest) = name :: testNamesOf rest
+testNamesOf (_ :: rest) = testNamesOf rest
+
+export
+propRequestsFor : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Engine ->
+  List PropRequest
+propRequestsFor options target pins engine =
+  propRequestsForGo
+    pins
+    (engineName engine)
+    (propSeedValue ())
+    options.cases
+    (filterPropsByName options.filter (filterProps target.decls))
+
+propRequestsForGo : TargetPins ->
+  String ->
+  Int ->
+  Int ->
+  List Decl ->
+  List PropRequest
+propRequestsForGo pins engine seed cases xs0 = go xs0
+  where
+    go [] = []
+    go ((DProp _ name _ _) :: rest) =
+      let request = match targetPin pins PropPin name engine
+        Some pin => PropRequest name (pinSeedOr seed pin) (pinCasesOr cases pin)
+        None => PropRequest name seed cases
+      request :: go rest
+    go (_ :: rest) = go rest
+
+pinSeedOr : Int -> TestPin -> Int
+pinSeedOr fallback pin = optionOr fallback pin.pinSeed
+
+pinCasesOr : Int -> TestPin -> Int
+pinCasesOr fallback pin = optionOr fallback pin.pinCases
