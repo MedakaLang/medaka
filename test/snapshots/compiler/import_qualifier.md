@@ -1,5 +1,5 @@
 # META
-source_lines=362
+source_lines=364
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/import_qualifier.mdk — the qualifier an import binds.
@@ -22,6 +22,7 @@ import frontend.ast.{
   Arm(..),
   Constraint(..),
   Decl(..),
+  bareDecl,
   DeriveRef(..),
   DoStmt(..),
   EffAtomTy(..),
@@ -99,14 +100,14 @@ qualifierImport : List String -> Loc -> Decl
 qualifierImport ns site =
   DUse False (UseAlias ns (moduleQualifier (joinDot ns))) site
 
--- The qualifiers the top-level imports of [prog] derive.  An attributed import
--- is inert in the loader and in resolve, so it derives none.
+-- The qualifiers the top-level imports of [prog] derive.
 export
 derivedQualifiers : List Decl -> List String
 derivedQualifiers [] = []
 derivedQualifiers ((DUse _ path _) :: rest) = match derivedQualifier path
   Some q => q :: derivedQualifiers rest
   None => derivedQualifiers rest
+derivedQualifiers ((DAttrib _ d) :: rest) = derivedQualifiers (d :: rest)
 derivedQualifiers (_ :: rest) = derivedQualifiers rest
 
 -- [prog] with `import m as Q` after each import whose derived qualifier `Q`
@@ -154,6 +155,7 @@ writtenAliases : List Decl -> OrdMap Unit
 writtenAliases prog = fold noteAlias omEmpty prog
   where
     noteAlias seen (DUse _ (UseAlias ns a) _) = omInsert (aliasKey ns a) () seen
+    noteAlias seen (DAttrib _ d) = noteAlias seen d
     noteAlias seen _ = seen
 
 aliasKey : List String -> String -> String
@@ -161,14 +163,14 @@ aliasKey ns a = "\{joinDot ns} as \{a}"
 
 withAliases : OrdMap Unit -> OrdMap Unit -> List Decl -> List Decl
 withAliases _ _ [] = []
-withAliases used seen ((d@(DUse _ path loc)) :: rest) =
-  match usedAliasOf used seen path
+withAliases used seen (d :: rest) = match bareDecl d
+  DUse _ path loc => match usedAliasOf used seen path
     Some (ns, q) =>
       d
         :: DUse False (UseAlias ns q) (aliasSite loc)
         :: withAliases used (omInsert (aliasKey ns q) () seen) rest
     None => d :: withAliases used seen rest
-withAliases used seen (d :: rest) = d :: withAliases used seen rest
+  _ => d :: withAliases used seen rest
 
 -- Where a derived alias sits: the start of its import, with no width.
 -- `isAliasMethodImport` (frontend/visibility.mdk) tells a written import from
@@ -366,7 +368,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
   fold (tyHeads cands) (noteName cands acc constraintHead) constraintArgs
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false))))
@@ -391,6 +393,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "derivedQualifiers" ((PList)) (EListLit))
 (DFunDef false "derivedQualifiers" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "derivedQualifiers") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "derivedQualifiers") (EVar "rest")))))
+(DFunDef false "derivedQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "derivedQualifiers" ((PCons PWild (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EVar "rest")))
 (DTypeSig true "bindUsedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "bindUsedQualifiers" ((PVar "prog")) (EApp (EApp (EVar "bindQualifiersUsedBy") (EVar "prog")) (EVar "prog")))
@@ -406,13 +409,12 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "bindQualifiersUsedBy" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "bindQualifiersUsedBy" ((PVar "users") (PVar "prog")) (EBlock (DoLet false false (PVar "used") (EApp (EApp (EVar "qualifiersWrittenBy") (EVar "users")) (EVar "prog"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "used")) (ELit (LInt 0))) (EVar "prog") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EApp (EVar "writtenAliases") (EVar "prog"))) (EVar "prog"))))))
 (DTypeSig false "writtenAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
-(DFunDef false "writtenAliases" ((PVar "prog")) (ELetGroup ((lgb "noteAlias" (clause ((PVar "seen") (PCon "DUse" PWild (PCon "UseAlias" (PVar "ns") (PVar "a")) PWild)) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "a"))) (ELit LUnit)) (EVar "seen"))) (clause ((PVar "seen") PWild) (EVar "seen")))) (EApp (EApp (EApp (EVar "fold") (EVar "noteAlias")) (EVar "omEmpty")) (EVar "prog"))))
+(DFunDef false "writtenAliases" ((PVar "prog")) (ELetGroup ((lgb "noteAlias" (clause ((PVar "seen") (PCon "DUse" PWild (PCon "UseAlias" (PVar "ns") (PVar "a")) PWild)) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "a"))) (ELit LUnit)) (EVar "seen"))) (clause ((PVar "seen") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "noteAlias") (EVar "seen")) (EVar "d"))) (clause ((PVar "seen") PWild) (EVar "seen")))) (EApp (EApp (EApp (EVar "fold") (EVar "noteAlias")) (EVar "omEmpty")) (EVar "prog"))))
 (DTypeSig false "aliasKey" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "aliasKey" ((PVar "ns") (PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "joinDot") (EVar "ns")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))))
 (DTypeSig false "withAliases" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "withAliases" (PWild PWild (PList)) (EListLit))
-(DFunDef false "withAliases" ((PVar "used") (PVar "seen") (PCons (PAs "d" (PCon "DUse" PWild (PVar "path") (PVar "loc"))) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "usedAliasOf") (EVar "used")) (EVar "seen")) (EVar "path")) (arm (PCon "Some" (PTuple (PVar "ns") (PVar "q"))) () (EBinOp "::" (EVar "d") (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EVar "q"))) (EApp (EVar "aliasSite") (EVar "loc"))) (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "q"))) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))))) (arm (PCon "None") () (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest"))))))
-(DFunDef false "withAliases" ((PVar "used") (PVar "seen") (PCons (PVar "d") (PVar "rest"))) (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest"))))
+(DFunDef false "withAliases" ((PVar "used") (PVar "seen") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild (PVar "path") (PVar "loc")) () (EMatch (EApp (EApp (EApp (EVar "usedAliasOf") (EVar "used")) (EVar "seen")) (EVar "path")) (arm (PCon "Some" (PTuple (PVar "ns") (PVar "q"))) () (EBinOp "::" (EVar "d") (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EVar "q"))) (EApp (EVar "aliasSite") (EVar "loc"))) (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "q"))) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))))) (arm (PCon "None") () (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest")))))) (arm PWild () (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest"))))))
 (DTypeSig false "aliasSite" (TyFun (TyCon "Loc") (TyCon "Loc")))
 (DFunDef false "aliasSite" ((PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (EVar "col")) (EVar "line")) (EVar "col")))
 (DTypeSig false "usedAliasOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))
@@ -504,7 +506,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DFunDef false "constraintHeads" ((PVar "cands") (PVar "acc") (PRec "Constraint" ((rf "constraintHead" None) (rf "constraintArgs" None)) true)) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "tyHeads") (EVar "cands"))) (EApp (EApp (EApp (EVar "noteName") (EVar "cands")) (EVar "acc")) (EVar "constraintHead"))) (EVar "constraintArgs")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "bareDecl" false) (mem "DeriveRef" true) (mem "DoStmt" true) (mem "EffAtomTy" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "Field" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" true) (mem "Super" true) (mem "Ty" true) (mem "UsePath" true) (mem "ConPayload" true) (mem "Variant" true) (mem "stripLocE" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "childExprs" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinDot" false) (mem "splitOnChar" false))))
@@ -529,6 +531,7 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig true "derivedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "derivedQualifiers" ((PList)) (EListLit))
 (DFunDef false "derivedQualifiers" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "derivedQualifier") (EVar "path")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "derivedQualifiers") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "derivedQualifiers") (EVar "rest")))))
+(DFunDef false "derivedQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "derivedQualifiers" ((PCons PWild (PVar "rest"))) (EApp (EVar "derivedQualifiers") (EVar "rest")))
 (DTypeSig true "bindUsedQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "bindUsedQualifiers" ((PVar "prog")) (EApp (EApp (EVar "bindQualifiersUsedBy") (EVar "prog")) (EVar "prog")))
@@ -544,13 +547,12 @@ constraintHeads cands acc (Constraint { constraintHead, constraintArgs, ... }) =
 (DTypeSig false "bindQualifiersUsedBy" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "bindQualifiersUsedBy" ((PVar "users") (PVar "prog")) (EBlock (DoLet false false (PVar "used") (EApp (EApp (EVar "qualifiersWrittenBy") (EVar "users")) (EVar "prog"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "omSize") (EVar "used")) (ELit (LInt 0))) (EVar "prog") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EApp (EVar "writtenAliases") (EVar "prog"))) (EVar "prog"))))))
 (DTypeSig false "writtenAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
-(DFunDef false "writtenAliases" ((PVar "prog")) (ELetGroup ((lgb "noteAlias" (clause ((PVar "seen") (PCon "DUse" PWild (PCon "UseAlias" (PVar "ns") (PVar "a")) PWild)) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "a"))) (ELit LUnit)) (EVar "seen"))) (clause ((PVar "seen") PWild) (EVar "seen")))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "noteAlias")) (EVar "omEmpty")) (EVar "prog"))))
+(DFunDef false "writtenAliases" ((PVar "prog")) (ELetGroup ((lgb "noteAlias" (clause ((PVar "seen") (PCon "DUse" PWild (PCon "UseAlias" (PVar "ns") (PVar "a")) PWild)) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "a"))) (ELit LUnit)) (EVar "seen"))) (clause ((PVar "seen") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "noteAlias") (EVar "seen")) (EVar "d"))) (clause ((PVar "seen") PWild) (EVar "seen")))) (EApp (EApp (EApp (EMethodRef "fold") (EVar "noteAlias")) (EVar "omEmpty")) (EVar "prog"))))
 (DTypeSig false "aliasKey" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "aliasKey" ((PVar "ns") (PVar "a")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "joinDot") (EVar "ns")))) (ELit (LString " as "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))))
 (DTypeSig false "withAliases" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "withAliases" (PWild PWild (PList)) (EListLit))
-(DFunDef false "withAliases" ((PVar "used") (PVar "seen") (PCons (PAs "d" (PCon "DUse" PWild (PVar "path") (PVar "loc"))) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "usedAliasOf") (EVar "used")) (EVar "seen")) (EVar "path")) (arm (PCon "Some" (PTuple (PVar "ns") (PVar "q"))) () (EBinOp "::" (EVar "d") (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EVar "q"))) (EApp (EVar "aliasSite") (EVar "loc"))) (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "q"))) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))))) (arm (PCon "None") () (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest"))))))
-(DFunDef false "withAliases" ((PVar "used") (PVar "seen") (PCons (PVar "d") (PVar "rest"))) (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest"))))
+(DFunDef false "withAliases" ((PVar "used") (PVar "seen") (PCons (PVar "d") (PVar "rest"))) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild (PVar "path") (PVar "loc")) () (EMatch (EApp (EApp (EApp (EVar "usedAliasOf") (EVar "used")) (EVar "seen")) (EVar "path")) (arm (PCon "Some" (PTuple (PVar "ns") (PVar "q"))) () (EBinOp "::" (EVar "d") (EBinOp "::" (EApp (EApp (EApp (EVar "DUse") (EVar "False")) (EApp (EApp (EVar "UseAlias") (EVar "ns")) (EVar "q"))) (EApp (EVar "aliasSite") (EVar "loc"))) (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EApp (EApp (EApp (EVar "omInsert") (EApp (EApp (EVar "aliasKey") (EVar "ns")) (EVar "q"))) (ELit LUnit)) (EVar "seen"))) (EVar "rest"))))) (arm (PCon "None") () (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest")))))) (arm PWild () (EBinOp "::" (EVar "d") (EApp (EApp (EApp (EVar "withAliases") (EVar "used")) (EVar "seen")) (EVar "rest"))))))
 (DTypeSig false "aliasSite" (TyFun (TyCon "Loc") (TyCon "Loc")))
 (DFunDef false "aliasSite" ((PCon "Loc" (PVar "file") (PVar "line") (PVar "col") PWild PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "file")) (EVar "line")) (EVar "col")) (EVar "line")) (EVar "col")))
 (DTypeSig false "usedAliasOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))))

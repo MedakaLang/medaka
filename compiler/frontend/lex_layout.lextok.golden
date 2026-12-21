@@ -34,6 +34,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 UNDERSCORE
+UNDERSCORE
 RPAREN
 CONS
 UNDERSCORE
@@ -86,6 +87,14 @@ EQUAL
 UPPER "True"
 NEWLINE
 IDENT "bracketOpener"
+LPAREN
+UPPER "TInterpOpen"
+UNDERSCORE
+RPAREN
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "bracketOpener"
 UNDERSCORE
 EQUAL
 UPPER "False"
@@ -113,6 +122,14 @@ UPPER "True"
 NEWLINE
 IDENT "bracketCloser"
 UPPER "TRBrace"
+EQUAL
+UPPER "True"
+NEWLINE
+IDENT "bracketCloser"
+LPAREN
+UPPER "TInterpEnd"
+UNDERSCORE
+RPAREN
 EQUAL
 UPPER "True"
 NEWLINE
@@ -145,6 +162,168 @@ EQUAL
 UPPER "BracketFrame"
 UPPER "Int"
 UPPER "Bool"
+UPPER "Bool"
+NEWLINE
+IDENT "endsElement"
+COLON
+UPPER "Token"
+ARROW
+UPPER "List"
+UPPER "BracketFrame"
+ARROW
+UPPER "Bool"
+NEWLINE
+IDENT "endsElement"
+LPAREN
+UPPER "TInterpMid"
+UNDERSCORE
+RPAREN
+IDENT "frames"
+EQUAL
+IDENT "frameHasLive"
+IDENT "frames"
+NEWLINE
+IDENT "endsElement"
+IDENT "t"
+LPAREN
+LPAREN
+UPPER "BracketFrame"
+IDENT "f"
+UNDERSCORE
+IDENT "inGuard"
+RPAREN
+CONS
+UNDERSCORE
+RPAREN
+EQUAL
+INDENT
+IDENT "f"
+GT
+INT 0
+AND
+IDENT "not"
+IDENT "inGuard"
+AND
+IDENT "isCommaTok"
+IDENT "t"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "endsElement"
+UNDERSCORE
+LBRACKET
+RBRACKET
+EQUAL
+UPPER "False"
+NEWLINE
+IDENT "trackGuard"
+COLON
+UPPER "Token"
+ARROW
+UPPER "Token"
+ARROW
+UPPER "List"
+UPPER "BracketFrame"
+ARROW
+UPPER "List"
+UPPER "BracketFrame"
+NEWLINE
+IDENT "trackGuard"
+IDENT "prev"
+UPPER "TIf"
+IDENT "frames"
+INDENT
+PIPE
+IDENT "canEndExpr"
+IDENT "prev"
+EQUAL
+IDENT "setInGuard"
+UPPER "True"
+IDENT "frames"
+NEWLINE
+PIPE
+IDENT "otherwise"
+EQUAL
+IDENT "frames"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "trackGuard"
+UNDERSCORE
+UPPER "TPipe"
+IDENT "frames"
+EQUAL
+IDENT "setInGuard"
+UPPER "True"
+IDENT "frames"
+NEWLINE
+IDENT "trackGuard"
+UNDERSCORE
+UPPER "TFatArrow"
+IDENT "frames"
+EQUAL
+IDENT "setInGuard"
+UPPER "False"
+IDENT "frames"
+NEWLINE
+IDENT "trackGuard"
+UNDERSCORE
+UPPER "TEqual"
+IDENT "frames"
+EQUAL
+IDENT "setInGuard"
+UPPER "False"
+IDENT "frames"
+NEWLINE
+IDENT "trackGuard"
+UNDERSCORE
+UNDERSCORE
+IDENT "frames"
+EQUAL
+IDENT "frames"
+NEWLINE
+IDENT "setInGuard"
+COLON
+UPPER "Bool"
+ARROW
+UPPER "List"
+UPPER "BracketFrame"
+ARROW
+UPPER "List"
+UPPER "BracketFrame"
+NEWLINE
+IDENT "setInGuard"
+IDENT "inGuard"
+LPAREN
+LPAREN
+UPPER "BracketFrame"
+IDENT "f"
+IDENT "saved"
+UNDERSCORE
+RPAREN
+CONS
+IDENT "fs"
+RPAREN
+INDENT
+PIPE
+IDENT "f"
+GT
+INT 0
+EQUAL
+UPPER "BracketFrame"
+IDENT "f"
+IDENT "saved"
+IDENT "inGuard"
+CONS
+IDENT "fs"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "setInGuard"
+UNDERSCORE
+IDENT "frames"
+EQUAL
+IDENT "frames"
 NEWLINE
 IDENT "canEndExpr"
 COLON
@@ -529,6 +708,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "s"
+IDENT "g"
 RPAREN
 CONS
 IDENT "fs"
@@ -541,6 +721,7 @@ PLUS
 INT 1
 RPAREN
 IDENT "s"
+IDENT "g"
 CONS
 IDENT "fs"
 NEWLINE
@@ -565,6 +746,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "s"
+IDENT "g"
 RPAREN
 CONS
 IDENT "fs"
@@ -577,6 +759,7 @@ MINUS
 INT 1
 RPAREN
 IDENT "s"
+IDENT "g"
 CONS
 IDENT "fs"
 NEWLINE
@@ -702,7 +885,7 @@ IDENT "rest"
 RPAREN
 IDENT "stack"
 IDENT "frames"
-IDENT "_prev"
+IDENT "prev"
 IDENT "opener"
 INDENT
 PIPE
@@ -728,6 +911,7 @@ OR
 IDENT "isOpener"
 IDENT "t"
 RPAREN
+UPPER "False"
 CONS
 IDENT "frames"
 RPAREN
@@ -751,13 +935,10 @@ IDENT "frames"
 IDENT "opener"
 NEWLINE
 PIPE
-IDENT "isCommaTok"
+IDENT "endsElement"
 IDENT "t"
-AND
-IDENT "frameHasLive"
 IDENT "frames"
 EQUAL
-INDENT
 IDENT "flushSepPairs"
 IDENT "project"
 IDENT "t"
@@ -767,8 +948,6 @@ IDENT "rest"
 IDENT "stack"
 IDENT "frames"
 IDENT "opener"
-NEWLINE
-DEDENT
 NEWLINE
 PIPE
 IDENT "otherwise"
@@ -783,7 +962,12 @@ IDENT "layoutWith"
 IDENT "project"
 IDENT "rest"
 IDENT "stack"
+LPAREN
+IDENT "trackGuard"
+IDENT "prev"
+IDENT "t"
 IDENT "frames"
+RPAREN
 IDENT "t"
 LPAREN
 IDENT "opener"
@@ -1127,6 +1311,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "saved"
+UNDERSCORE
 RPAREN
 CONS
 IDENT "fs"
@@ -1146,6 +1331,7 @@ LPAREN
 UPPER "BracketFrame"
 INT 0
 IDENT "saved"
+UPPER "False"
 CONS
 IDENT "fs"
 RPAREN
@@ -1387,6 +1573,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "saved"
+UNDERSCORE
 RPAREN
 CONS
 IDENT "fs"
@@ -1750,6 +1937,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "saved"
+IDENT "inGuard"
 RPAREN
 CONS
 IDENT "fs"
@@ -1774,6 +1962,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "saved"
+IDENT "inGuard"
 CONS
 IDENT "fs"
 RPAREN
@@ -1815,6 +2004,7 @@ LPAREN
 UPPER "BracketFrame"
 INT 1
 IDENT "saved"
+UPPER "False"
 CONS
 IDENT "fs"
 RPAREN
@@ -1835,6 +2025,7 @@ LPAREN
 UPPER "BracketFrame"
 IDENT "f"
 IDENT "saved"
+IDENT "inGuard"
 CONS
 IDENT "fs"
 RPAREN

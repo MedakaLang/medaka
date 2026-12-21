@@ -1,5 +1,5 @@
 # META
-source_lines=1772
+source_lines=1792
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -21,6 +21,8 @@ import frontend.ast.{
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
+  bareDecl,
+  declAttrs,
   stripLocE,
   noBinderId,
   mapFunClause,
@@ -64,7 +66,7 @@ import frontend.ast.{
   Field(..),
   ConPayload(..),
   Variant(..),
-  Attr,
+  Attr(..),
   Decl(..),
   DeriveRef(..),
   deriveRefName,
@@ -791,14 +793,7 @@ expandDecl (d@(DData { dataName = name, dataParams = params, dataParamKinds = ki
 expandDecl (d@(DNewtype { newtypeName = name, newtypeParams = params, newtypeParamKinds = kinds, newtypeCtor = con, newtypeFieldTy = fty, newtypeDerives = derives })) =
   DNewtype { d | newtypeDerives = [] }
     :: deriveImpls (deriveForNewtype name params kinds con fty) derives
-expandDecl (DAttrib attrs d) = attribHead attrs (expandDecl d)
 expandDecl d = [d]
-
--- DAttrib wraps a single decl; expanding the inner decl may yield generated
--- impls — keep the attribute on the head, leave the impls bare.
-attribHead : List Attr -> List Decl -> List Decl
-attribHead _ [] = []
-attribHead attrs (first :: rest) = DAttrib attrs first :: rest
 
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
 deriveImpls _ [] = []
@@ -1309,8 +1304,7 @@ mergeIfaceDefaults prog = map mergeIfaceDecl prog
 mergeIfaceDecl : Decl -> Decl
 mergeIfaceDecl (d@(DInterface { methods, ... })) =
   DInterface { d | methods = mergeIfaceMethods methods }
-mergeIfaceDecl (DAttrib attrs d) = DAttrib attrs (mergeIfaceDecl d)
-mergeIfaceDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
+mergeIfaceDecl (d@(DAttrib _ _ | DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 -- `OrdMap` iterates key-sorted, not insertion order, so "first-seen position"
@@ -1545,7 +1539,7 @@ qualifiedAt (ELoc (Loc file sl sc el ec) _) member e =
 qualifiedAt _ _ e = e
 
 -- ── The pass pipeline ─────────────────────────────────────────────────────
--- Pass order: qualifyAliasRefs → mergeIfaceDefaults → expandDecl →
+-- Pass order: unwrapAttributes → qualifyAliasRefs → mergeIfaceDefaults → expandDecl →
 -- record puns → container literals → do blocks → indexed assignment →
 -- rewriteSugar → scopePreludeRefs → stampBinderIds → renameSentinelExtern. The
 -- stamp step mints every binder's id, with `""` as the module half; `desugarIn`
@@ -1559,13 +1553,39 @@ desugarIn : String -> List Decl -> List Decl
 desugarIn mid prog =
   stageBump "desugar"
   let expanded =
-    qualifyAliasRefs prog |> mergeIfaceDefaults |> concatMapDecl expandDecl
+    map unwrapAttributes prog
+      |> qualifyAliasRefs
+      |> mergeIfaceDefaults
+      |> concatMapDecl expandDecl
   let literals = lowerLiteralsAndDo (collectRecordNames expanded)
   map (mapDeclBodies literals) expanded
     |> map (mapDeclBodies lowerSugar)
     |> scopePreludeRefs (programIsCore prog)
     |> stampBinderIds mid
     |> map renameSentinelExtern
+
+-- ── Pass: unwrap attributes ───────────────────────────────────────────────
+-- Runs first, so every later pass reads an attributed declaration as the bare
+-- one.  `@noinline` over a function's signature or definition is the one
+-- attribute a later stage acts on (`noInlineFnNames`, `ir/core_ir_lower.mdk`),
+-- so it is the one wrapper kept, as a single layer.
+unwrapAttributes : Decl -> Decl
+unwrapAttributes (d@(DAttrib _ _)) =
+  let bare = bareDecl d
+  if any isNoInline (declAttrs d) && isFunctionDecl bare then
+    DAttrib [AttrNoInline] bare
+  else
+    bare
+unwrapAttributes d = d
+
+isNoInline : Attr -> Bool
+isNoInline AttrNoInline = True
+isNoInline _ = False
+
+isFunctionDecl : Decl -> Bool
+isFunctionDecl (DTypeSig _ _ _ _) = True
+isFunctionDecl (DFunDef _ _ _ _ _ _) = True
+isFunctionDecl _ = False
 
 -- The runtime extern declaration of a generated sentinel takes the sentinel's
 -- unspellable name, so the declaration and the generated reference agree.
@@ -1778,7 +1798,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapDeclBodies" false))))
@@ -2076,11 +2096,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "expandDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives"))))
-(DFunDef false "expandDecl" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "attribHead") (EVar "attrs")) (EApp (EVar "expandDecl") (EVar "d"))))
 (DFunDef false "expandDecl" ((PVar "d")) (EListLit (EVar "d")))
-(DTypeSig false "attribHead" (TyFun (TyApp (TyCon "List") (TyCon "Attr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "attribHead" (PWild (PList)) (EListLit))
-(DFunDef false "attribHead" ((PVar "attrs") (PCons (PVar "first") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EVar "first")) (EVar "rest")))
 (DTypeSig false "deriveImpls" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "deriveImpls" (PWild (PList)) (EListLit))
 (DFunDef false "deriveImpls" ((PVar "f") (PCons (PVar "d") (PVar "ds"))) (EMatch (EApp (EVar "f") (EApp (EVar "deriveRefName") (EVar "d"))) (arm (PCon "Some" (PVar "gen")) () (EBinOp "::" (EVar "gen") (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))) (arm (PCon "None") () (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))))
@@ -2228,8 +2244,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergeIfaceDefaults" ((PVar "prog")) (EApp (EApp (EVar "map") (EVar "mergeIfaceDecl")) (EVar "prog")))
 (DTypeSig false "mergeIfaceDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EVar "mergeIfaceMethods") (EVar "methods"))))))
-(DFunDef false "mergeIfaceDecl" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "mergeIfaceDecl") (EVar "d"))))
-(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
+(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "mergeIfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PTuple (PVar "byName") (PVar "orderRev")) (EApp (EApp (EVar "foldlMethods") (ETuple (EVar "omEmpty") (EListLit))) (EVar "methods"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "methodAt") (EVar "byName"))) (EApp (EVar "reverseL") (EVar "orderRev"))))))
 (DTypeSig false "methodAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyFun (TyCon "String") (TyCon "IfaceMethod"))))
@@ -2317,7 +2332,17 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "desugar" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugar" ((PVar "prog")) (EApp (EApp (EVar "desugarIn") (ELit (LString ""))) (EVar "prog")))
 (DTypeSig true "desugarIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "qualifyAliasRefs") (EVar "prog")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EVar "map") (EVar "renameSentinelExtern"))))))
+(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "map") (EVar "unwrapAttributes")) (EVar "prog")) (EVar "qualifyAliasRefs")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EVar "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EVar "map") (EVar "renameSentinelExtern"))))))
+(DTypeSig false "unwrapAttributes" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "unwrapAttributes" ((PAs "d" (PCon "DAttrib" PWild PWild))) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "bareDecl") (EVar "d"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "any") (EVar "isNoInline")) (EApp (EVar "declAttrs") (EVar "d"))) (EApp (EVar "isFunctionDecl") (EVar "bare"))) (EApp (EApp (EVar "DAttrib") (EListLit (EVar "AttrNoInline"))) (EVar "bare")) (EVar "bare")))))
+(DFunDef false "unwrapAttributes" ((PVar "d")) (EVar "d"))
+(DTypeSig false "isNoInline" (TyFun (TyCon "Attr") (TyCon "Bool")))
+(DFunDef false "isNoInline" ((PCon "AttrNoInline")) (EVar "True"))
+(DFunDef false "isNoInline" (PWild) (EVar "False"))
+(DTypeSig false "isFunctionDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isFunctionDecl" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isFunctionDecl" ((PCon "DFunDef" PWild PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isFunctionDecl" (PWild) (EVar "False"))
 (DTypeSig false "renameSentinelExtern" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "renameSentinelExtern" ((PCon "DExtern" (PVar "d"))) (EApp (EVar "DExtern") (ERecordUpdate (EVar "d") ((fa "edName" (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "d") "edName")))))))
 (DFunDef false "renameSentinelExtern" ((PVar "d")) (EVar "d"))
@@ -2424,7 +2449,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" false) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "mapFunClause" false) (mem "mapFieldAssign" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapDeclBodies" false))))
@@ -2722,11 +2747,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "expandDecl" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "name")) (rf "dataParams" (PVar "params")) (rf "dataParamKinds" (PVar "kinds")) (rf "dataCtors" (PVar "variants")) (rf "dataDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DData" (EVar "d") ((fa "dataDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EVar "deriveForData") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))) (EVar "derives"))))
 (DFunDef false "expandDecl" ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "name")) (rf "newtypeParams" (PVar "params")) (rf "newtypeParamKinds" (PVar "kinds")) (rf "newtypeCtor" (PVar "con")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeDerives" (PVar "derives"))) false))) (EBinOp "::" (EVariantUpdate "DNewtype" (EVar "d") ((fa "newtypeDerives" (EListLit)))) (EApp (EApp (EVar "deriveImpls") (EApp (EApp (EApp (EApp (EApp (EVar "deriveForNewtype") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "con")) (EVar "fty"))) (EVar "derives"))))
-(DFunDef false "expandDecl" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "attribHead") (EVar "attrs")) (EApp (EVar "expandDecl") (EVar "d"))))
 (DFunDef false "expandDecl" ((PVar "d")) (EListLit (EVar "d")))
-(DTypeSig false "attribHead" (TyFun (TyApp (TyCon "List") (TyCon "Attr")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "attribHead" (PWild (PList)) (EListLit))
-(DFunDef false "attribHead" ((PVar "attrs") (PCons (PVar "first") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EVar "first")) (EVar "rest")))
 (DTypeSig false "deriveImpls" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "deriveImpls" (PWild (PList)) (EListLit))
 (DFunDef false "deriveImpls" ((PVar "f") (PCons (PVar "d") (PVar "ds"))) (EMatch (EApp (EVar "f") (EApp (EVar "deriveRefName") (EVar "d"))) (arm (PCon "Some" (PVar "gen")) () (EBinOp "::" (EVar "gen") (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))) (arm (PCon "None") () (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))))
@@ -2874,8 +2895,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "mergeIfaceDefaults" ((PVar "prog")) (EApp (EApp (EMethodRef "map") (EVar "mergeIfaceDecl")) (EVar "prog")))
 (DTypeSig false "mergeIfaceDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "mergeIfaceDecl" ((PAs "d" (PRec "DInterface" ((rf "methods" None)) true))) (EVariantUpdate "DInterface" (EVar "d") ((fa "methods" (EApp (EVar "mergeIfaceMethods") (EVar "methods"))))))
-(DFunDef false "mergeIfaceDecl" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EVar "mergeIfaceDecl") (EVar "d"))))
-(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
+(DFunDef false "mergeIfaceDecl" ((PAs "d" (POr (PCon "DAttrib" PWild PWild) (PCon "DTypeSig" PWild PWild PWild PWild) (PCon "DExtern" PWild) (PCon "DFunDef" PWild PWild PWild PWild PWild PWild) (PRec "DData" () false) (PCon "DUse" PWild PWild PWild) (PCon "DEffect" PWild PWild PWild PWild PWild PWild) (PCon "DProp" PWild PWild PWild PWild) (PCon "DTest" PWild PWild PWild) (PRec "DImpl" () false) (PRec "DTypeAlias" () false) (PRec "DNewtype" () false) (PCon "DLetGroup" PWild PWild)))) (EVar "d"))
 (DTypeSig false "mergeIfaceMethods" (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "IfaceMethod"))))
 (DFunDef false "mergeIfaceMethods" ((PVar "methods")) (EBlock (DoLet false false (PTuple (PVar "byName") (PVar "orderRev")) (EApp (EApp (EVar "foldlMethods") (ETuple (EVar "omEmpty") (EListLit))) (EVar "methods"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "methodAt") (EVar "byName"))) (EApp (EVar "reverseL") (EVar "orderRev"))))))
 (DTypeSig false "methodAt" (TyFun (TyApp (TyCon "OrdMap") (TyCon "IfaceMethod")) (TyFun (TyCon "String") (TyCon "IfaceMethod"))))
@@ -2963,7 +2983,17 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "desugar" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "desugar" ((PVar "prog")) (EApp (EApp (EVar "desugarIn") (ELit (LString ""))) (EVar "prog")))
 (DTypeSig true "desugarIn" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EApp (EVar "qualifyAliasRefs") (EVar "prog")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EMethodRef "map") (EVar "renameSentinelExtern"))))))
+(DFunDef false "desugarIn" ((PVar "mid") (PVar "prog")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "desugar")))) (DoLet false false (PVar "expanded") (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EMethodRef "map") (EVar "unwrapAttributes")) (EVar "prog")) (EVar "qualifyAliasRefs")) (EVar "mergeIfaceDefaults")) (EApp (EVar "concatMapDecl") (EVar "expandDecl")))) (DoLet false false (PVar "literals") (EApp (EVar "lowerLiteralsAndDo") (EApp (EVar "collectRecordNames") (EVar "expanded")))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "literals"))) (EVar "expanded")) (EApp (EMethodRef "map") (EApp (EVar "mapDeclBodies") (EVar "lowerSugar")))) (EApp (EVar "scopePreludeRefs") (EApp (EVar "programIsCore") (EVar "prog")))) (EApp (EVar "stampBinderIds") (EVar "mid"))) (EApp (EMethodRef "map") (EVar "renameSentinelExtern"))))))
+(DTypeSig false "unwrapAttributes" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "unwrapAttributes" ((PAs "d" (PCon "DAttrib" PWild PWild))) (EBlock (DoLet false false (PVar "bare") (EApp (EVar "bareDecl") (EVar "d"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EDictApp "any") (EVar "isNoInline")) (EApp (EVar "declAttrs") (EVar "d"))) (EApp (EVar "isFunctionDecl") (EVar "bare"))) (EApp (EApp (EVar "DAttrib") (EListLit (EVar "AttrNoInline"))) (EVar "bare")) (EVar "bare")))))
+(DFunDef false "unwrapAttributes" ((PVar "d")) (EVar "d"))
+(DTypeSig false "isNoInline" (TyFun (TyCon "Attr") (TyCon "Bool")))
+(DFunDef false "isNoInline" ((PCon "AttrNoInline")) (EVar "True"))
+(DFunDef false "isNoInline" (PWild) (EVar "False"))
+(DTypeSig false "isFunctionDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
+(DFunDef false "isFunctionDecl" ((PCon "DTypeSig" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isFunctionDecl" ((PCon "DFunDef" PWild PWild PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isFunctionDecl" (PWild) (EVar "False"))
 (DTypeSig false "renameSentinelExtern" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "renameSentinelExtern" ((PCon "DExtern" (PVar "d"))) (EApp (EVar "DExtern") (ERecordUpdate (EVar "d") ((fa "edName" (EApp (EVar "sentinelExternName") (EFieldAccess (EVar "d") "edName")))))))
 (DFunDef false "renameSentinelExtern" ((PVar "d")) (EVar "d"))

@@ -40,6 +40,7 @@ isPreludeDefer : InitWalk -> Map String Unit -> String -> Bool
 kahn : InitGraph -> Map Int (List InitNode) -> Map Int (List Int) -> Map Int Int -> Map Int Int -> List String -> List String
 knownIface : String -> Option String
 lambdaCtx : WalkCtx -> WalkCtx
+localCycles : List LetBind -> List InitViolation
 localDefaults : List Decl -> Map String (List LocalDefault) -> Map String (List LocalDefault)
 localMethodNames : List Decl -> Map String Unit -> Map String Unit
 madeAt : EvId -> InitMention -> Bool

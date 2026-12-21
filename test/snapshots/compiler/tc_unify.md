@@ -1,5 +1,5 @@
 # META
-source_lines=3229
+source_lines=3248
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -2250,12 +2250,32 @@ export
 qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
 qualConstraintDecl mctx name = do
   (src, origin) <- qualConstraintKey mctx name
-  map
-    (slots => qualDeclOf mctx.mcGraph src origin slots)
-    (lookupQualPayload
-      src
-      origin
-      mctx.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+  slots <- qualPredicateSlots mctx.mcGraph src origin
+  Some (qualDeclOf mctx.mcGraph src origin slots)
+
+-- The predicate slots recorded for the function [origin] of module [src], a key
+-- `qualConstraintKey` formed.  `None` means that function is unconstrained, and its
+-- callers then pass no dictionary.  A prelude function whose signature has a context
+-- must therefore have a row: its absence is a missing record, never an answer.
+export
+qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
+qualPredicateSlots gctx src origin =
+  match (lookupQualPayload
+    src
+    origin
+    gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+    Some slots => Some slots
+    None =>
+      if src == "" && isPreludeDictName gctx origin then
+        panic
+          "internal error: the prelude function '\{origin}' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary"
+      else
+        None
+
+isPreludeDictName : GraphCtx -> String -> Bool
+isPreludeDictName gctx n = match gctx.markSetsRef.value
+  Some ms => omHasKey n ms.msPreludeDictNames
+  None => False
 
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
 qualDeclOf gctx src origin stored =
@@ -2279,7 +2299,7 @@ qualDeclOf gctx src origin stored =
   }
 
 -- the (import-source module, ORIGINAL exported name) key a cross-module callee's qual
--- entries live under; `None` ⇒ local fn / wildcard import / re-export / check path.
+-- entries live under; `None` ⇒ a name `importDefinersOf` gives no row.
 --
 -- #739 fix follow-up: an aliased import's surface name is resolved to its ORIGINAL
 -- exported name before keying the qual tables (they are attributed under the defining
@@ -2493,10 +2513,9 @@ instantiateLegacyVarTracked mctx x id s =
 --       baz) can never be misattributed.  It also gates on the cheap currentImportDefinersRef
 --       membership, so only a genuine import pays a scan — not every unconstrained/local var.
 --   (2) coreSchemeObligationsRef — core's OWN captured schemeObligationsRef (snapshotted right
---       after the core pass, before the first module's `freshModuleCtx`).  A name the
---       implicit prelude binds has no `DUse`, so it never enters currentImportDefinersRef
---       and qualConstraintFor cannot see it; this is the source-EXACT store for exactly that
---       set (`println`/`print`), an O(log n) OrdMap lookup with ZERO wrong-module surface.
+--       after the core pass, before the first module's `freshModuleCtx`).  It answers a
+--       prelude name (1) has no row for: `importDefinersOf` gives a row to each constrained
+--       prelude function the module's scope binds, and to none where a graph has no mark sets.
 --   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
 --       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
 --       between them cover only DECLARED contexts (funConstraintsRef, whose inferred
@@ -3646,7 +3665,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "unifyAll" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
 (DFunDef false "unifyAll" ((PVar "dyn") (PVar "t") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EVar "x"))) (DoExpr (EApp (EVar "go") (EVar "xs"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "qualConstraintDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CDeclared")))))
-(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EVar "map") (ELam ((PVar "slots")) (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots")))) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value"))))))))
+(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "qualPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin"))) (ELam ((PVar "slots")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots"))))))))))
+(DTypeSig true "qualPredicateSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
+(DFunDef false "qualPredicateSlots" ((PVar "gctx") (PVar "src") (PVar "origin")) (EMatch (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EApp (EApp (EVar "isPreludeDictName") (EVar "gctx")) (EVar "origin"))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the prelude function '")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString "' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary")))) (EVar "None")))))
+(DTypeSig false "isPreludeDictName" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isPreludeDictName" ((PVar "gctx") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ms") "msPreludeDictNames"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "qualDeclOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "CDeclared"))))))
 (DFunDef false "qualDeclOf" ((PVar "gctx") (PVar "src") (PVar "origin") (PVar "stored")) (EBlock (DoLet false false (PVar "slots") (EApp (EVar "predicateSlotCSlots") (EVar "stored"))) (DoExpr (ERecordCreate "CDeclared" ((fa "cdSlots" (EVar "slots")) (fa "cdPrefix" (EApp (EApp (EVar "clampPrefix") (EVar "slots")) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunConstraintDeclaredQualRef") "value")))) (fa "cdArgs" (EApp (EVar "predicateSlotArgs") (EVar "stored"))))))))
 (DTypeSig true "qualConstraintKey" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -4241,7 +4264,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "unifyAll" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
 (DFunDef false "unifyAll" ((PVar "dyn") (PVar "t") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EVar "x"))) (DoExpr (EApp (EVar "go") (EVar "xs"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "qualConstraintDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CDeclared")))))
-(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "slots")) (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots")))) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value"))))))))
+(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "qualPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin"))) (ELam ((PVar "slots")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots"))))))))))
+(DTypeSig true "qualPredicateSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
+(DFunDef false "qualPredicateSlots" ((PVar "gctx") (PVar "src") (PVar "origin")) (EMatch (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EApp (EApp (EVar "isPreludeDictName") (EVar "gctx")) (EVar "origin"))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the prelude function '")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString "' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary")))) (EVar "None")))))
+(DTypeSig false "isPreludeDictName" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isPreludeDictName" ((PVar "gctx") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ms") "msPreludeDictNames"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "qualDeclOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "CDeclared"))))))
 (DFunDef false "qualDeclOf" ((PVar "gctx") (PVar "src") (PVar "origin") (PVar "stored")) (EBlock (DoLet false false (PVar "slots") (EApp (EVar "predicateSlotCSlots") (EVar "stored"))) (DoExpr (ERecordCreate "CDeclared" ((fa "cdSlots" (EVar "slots")) (fa "cdPrefix" (EApp (EApp (EVar "clampPrefix") (EVar "slots")) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunConstraintDeclaredQualRef") "value")))) (fa "cdArgs" (EApp (EVar "predicateSlotArgs") (EVar "stored"))))))))
 (DTypeSig true "qualConstraintKey" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
