@@ -1,0 +1,382 @@
+-- Tests for the loggers and line formats in `stdlib/log.mdk`.
+
+import json.{Json(..), jArray, jObject, parse}
+import log.{
+  Level(..),
+  Logger,
+  Record(..),
+  atLevel,
+  emit,
+  enabled,
+  fromHandler,
+  info,
+  jsonLine,
+  parseLevel,
+  rfc3339Millis,
+  silent,
+  stderr,
+  textLine,
+  timed,
+  warn,
+  withFields,
+}
+import log as Log
+import list.{reverse, sort}
+import string.{contains}
+import time.{nowEpochSeconds}
+import time.date_time.{DateTime, parseRfc3339, toEpochSeconds}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual, expectFalse,
+  expectTrue, fail
+}
+
+-- # Helpers
+
+levels : List Level
+levels = [Debug, Info, Warn, Error]
+
+-- A logger that keeps each record it is handed, newest first.
+capture : Ref (List Record) -> Logger e
+capture seen = fromHandler (r => seen := r :: !seen)
+
+-- Writes one record at each level through the logger, lowest first.
+eachLevel : Logger e -> <e> Unit
+eachLevel lg =
+  Log.debug lg "d" []
+  info lg "i" []
+  warn lg "w" []
+  Log.error lg "e" []
+
+-- The levels of the records written when each level is written once through
+-- `adjust` applied to a capturing logger.
+writtenLevels : (Logger <> -> Logger <>) -> List Level
+writtenLevels adjust =
+  let seen = Ref []
+  eachLevel (adjust (capture seen))
+  map (r => r.level) (reverse !seen)
+
+-- The records written by one call of `info` with the call's fields `fs`.
+recordsOf : (Logger <> -> Logger <>) -> List (String, Json) -> List Record
+recordsOf adjust fs =
+  let seen = Ref []
+  info (adjust (capture seen)) "m" fs
+  reverse !seen
+
+-- A library function that logs through whatever logger it is given.
+work : Logger e -> Int -> <e> Int
+work lg n =
+  info lg "working" [("n", JInt n)]
+  n * 2
+
+-- Pure: the silent logger fits a logger of no effect.
+quietWork : Int -> Int
+quietWork n = work silent n
+
+record : Level -> String -> List (String, Json) -> Record
+record lvl msg fs = Record { level = lvl, message = msg, fields = fs }
+
+-- # Levels
+
+test "levels order from Debug to Error and display in capitals" = expectAll [
+  expectTrue (Debug < Info && Info < Warn && Warn < Error),
+  expectEqual levels (sort [Error, Warn, Debug, Info]),
+  expectEqual ["DEBUG", "INFO", "WARN", "ERROR"] (map display levels),
+]
+
+test "parseLevel reads the four names and warning in any case" = expectAll [
+  expectEqual
+    (map Some [Debug, Debug, Info, Info, Warn, Warn, Warn, Error, Error])
+    (map parseLevel [
+      "debug", "DeBuG", "info", "INFO", "warn", "Warning", "WARNING", "error",
+      "Error"
+    ]),
+]
+
+test "parseLevel refuses every other text" =
+  expectAll
+    (map
+      (s => expectEqual None (parseLevel s))
+      [
+        "", "verbose", "trace", "fatal", "inf", " info", "info ", "warnings",
+        "err"
+      ])
+
+-- # Filtering
+
+test "a logger writes Info and above unless told otherwise" =
+  expectEqual [Info, Warn, Error] (writtenLevels (lg => lg))
+
+test "atLevel sets the lowest level written" = expectAll [
+  expectEqual levels (writtenLevels (atLevel Debug)),
+  expectEqual [Info, Warn, Error] (writtenLevels (atLevel Info)),
+  expectEqual [Warn, Error] (writtenLevels (atLevel Warn)),
+  expectEqual [Error] (writtenLevels (atLevel Error)),
+  expectEqual [Error] (writtenLevels (lg => atLevel Error (atLevel Debug lg))),
+]
+
+test "enabled agrees with the minimum level at every pair of levels" =
+  expectAll
+    (flatMap
+      (minimum =>
+        map
+          (lvl =>
+            expectEqual
+              (lvl >= minimum)
+              (enabled lvl (atLevel minimum (capture (Ref [])))))
+          levels)
+      levels)
+
+test "stderr writes Info and above" = expectAll [
+  expectFalse (enabled Debug stderr),
+  expectTrue (enabled Info stderr),
+  expectTrue (enabled Error stderr),
+]
+
+-- The levels of the records one `emit` at `lvl` writes through a logger
+-- that writes every level.
+emittedAt : Level -> List Level
+emittedAt lvl =
+  let seen = Ref []
+  emit lvl (atLevel Debug (capture seen)) "m" []
+  map (r => r.level) !seen
+
+test "emit writes a record at the level it is given" =
+  expectEqual levels (flatMap emittedAt levels)
+
+test "emit drops a record below the minimum level" =
+  let seen = Ref []
+  emit Info (atLevel Warn (capture seen)) "m" []
+  expectEqual [] !seen
+
+-- # silent
+
+test "silent is enabled at no level, however it is adjusted" = expectAll [
+  expectEqual
+    [False, False, False, False]
+    (map (lvl => enabled lvl silent) levels),
+  expectFalse (enabled Error (atLevel Debug silent)),
+  expectFalse (enabled Error (withFields [("a", JInt 1)] silent)),
+  expectFalse (enabled Error (timed silent)),
+]
+
+test "a function that logs runs in pure code with silent" =
+  expectEqual 42 (quietWork 21)
+
+-- # Fields
+
+test "a record carries the level, message and fields of the call" =
+  expectEqual
+    [record Info "m" [("a", JInt 1)]]
+    (recordsOf (lg => lg) [("a", JInt 1)])
+
+test "withFields puts the logger's fields before the call's" =
+  expectEqual
+    [("svc", JString "pds"), ("status", JInt 200)]
+    (flatMap
+      (r => r.fields)
+      (recordsOf (withFields [("svc", JString "pds")]) [("status", JInt 200)]))
+
+test "a second withFields adds its fields after the first's" =
+  expectEqual
+    [("a", JInt 1), ("b", JInt 2), ("c", JInt 3), ("d", JInt 4)]
+    (flatMap
+      (r => r.fields)
+      (recordsOf
+        (lg =>
+          lg
+            |> withFields [("a", JInt 1)]
+            |> withFields [("b", JInt 2), ("c", JInt 3)])
+        [("d", JInt 4)]))
+
+test "repeated and reserved keys are kept as given" =
+  expectEqual
+    [("level", JInt 1), ("msg", JInt 2), ("level", JInt 3)]
+    (flatMap
+      (r => r.fields)
+      (recordsOf (withFields [("level", JInt 1), ("msg", JInt 2)]) [
+        ("level", JInt 3),
+      ]))
+
+-- # timed
+
+test "rfc3339Millis always writes three digits of fraction" = expectAll [
+  expectEqual "1970-01-01T00:00:00.000Z" (rfc3339Millis 0),
+  expectEqual "1970-01-01T00:00:01.500Z" (rfc3339Millis 1500),
+  expectEqual "2024-03-05T07:08:09.050Z" (rfc3339Millis 1709622489050),
+]
+
+test "timed adds one time field first and leaves the rest alone" =
+  let seen = Ref []
+  let before = nowEpochSeconds ()
+  info (timed (withFields [("svc", JString "pds")] (capture seen))) "m" [
+    ("n", JInt 1),
+  ]
+  let after = nowEpochSeconds ()
+  expectOneTimed before after !seen
+
+expectOneTimed : Int -> Int -> List Record -> Expectation
+expectOneTimed before after [r] = expectTimed before after r r.fields
+expectOneTimed _ _ rs = fail "expected one record, got \{debug rs}"
+
+-- The record's fields are a time between `before` and `after`, then the
+-- logger's and the call's fields.
+expectTimed : Int -> Int -> Record -> List (String, Json) -> Expectation
+expectTimed before after r (("time", JString t) :: rest) = expectAll [
+  expectEqual (Info, "m") (r.level, r.message),
+  expectEqual [("svc", JString "pds"), ("n", JInt 1)] rest,
+  expectEqual 24 (stringLength t),
+  expectStampBetween before after (parseRfc3339 t),
+  expectEqual "time=\{t} level=INFO msg=m svc=pds n=1" (textLine r),
+  expectEqual
+    "{\"time\":\"\{t}\",\"level\":\"INFO\",\"msg\":\"m\",\"svc\":\"pds\",\"n\":1}"
+    (jsonLine r),
+]
+expectTimed _ _ r _ = fail "no leading time field in \{debug r}"
+
+-- The stamp parsed as RFC 3339 and falls within the seconds of the call.
+expectStampBetween : Int -> Int -> Option DateTime -> Expectation
+expectStampBetween before after (Some dt) = expectAll [
+  expectAtLeast before (toEpochSeconds dt),
+  expectAtMost after (toEpochSeconds dt),
+]
+expectStampBetween _ _ None = fail "the time field is not RFC 3339 text"
+
+-- # textLine
+
+test "textLine writes level, msg, then each field in order" = expectAll [
+  expectEqual
+    "level=INFO msg=\"request done\" svc=pds status=200"
+    (textLine
+      (record Info "request done" [
+        ("svc", JString "pds"),
+        ("status", JInt 200),
+      ])),
+  expectEqual "level=DEBUG msg=hi" (textLine (record Debug "hi" [])),
+  expectEqual
+    "level=ERROR msg=m level=x msg=y level=z"
+    (textLine
+      (record Error "m" [
+        ("level", JString "x"),
+        ("msg", JString "y"),
+        ("level", JString "z"),
+      ])),
+]
+
+-- The text of one field's value in a text line.
+fieldText : Json -> String
+fieldText value = textLine (record Info "m" [("k", value)])
+
+test "textLine quotes a value only when it is empty or would break the pair" = expectAll
+  [
+    expectEqual "level=INFO msg=m k=plain" (fieldText (JString "plain")),
+    expectEqual "level=INFO msg=m k=a/b:c,d" (fieldText (JString "a/b:c,d")),
+    expectEqual "level=INFO msg=m k=\"\"" (fieldText (JString "")),
+    expectEqual "level=INFO msg=m k=\"a b\"" (fieldText (JString "a b")),
+    expectEqual "level=INFO msg=m k=\"a=b\"" (fieldText (JString "a=b")),
+    expectEqual
+      "level=INFO msg=m k=\"say \\\"hi\\\"\""
+      (fieldText (JString "say \"hi\"")),
+    expectEqual "level=INFO msg=m k=\"a\\tb\"" (fieldText (JString "a\tb")),
+    expectEqual
+      "level=INFO msg=m k=\"a\\u0001b\""
+      (fieldText (JString "a\u{1}b")),
+    expectEqual
+      "level=INFO msg=m k=back\\slash"
+      (fieldText (JString "back\\slash")),
+  ]
+
+test "textLine writes other values as their JSON text, quoted when needed" = expectAll
+  [
+    expectEqual "level=INFO msg=m k=200" (fieldText (JInt 200)),
+    expectEqual "level=INFO msg=m k=1.5" (fieldText (JFloat 1.5)),
+    expectEqual "level=INFO msg=m k=true" (fieldText (JBool True)),
+    expectEqual "level=INFO msg=m k=null" (fieldText JNull),
+    expectEqual
+      "level=INFO msg=m k=[1,2]"
+      (fieldText (jArray [JInt 1, JInt 2])),
+    expectEqual
+      "level=INFO msg=m k=\"{\\\"a\\\":1}\""
+      (fieldText (jObject [("a", JInt 1)])),
+  ]
+
+test "textLine quotes a key by the same rule" =
+  expectEqual
+    "level=INFO msg=m \"a key\"=1 \"\"=2"
+    (textLine (record Info "m" [("a key", JInt 1), ("", JInt 2)]))
+
+test "textLine escapes a newline in the message, a key and a value" =
+  expectEqual
+    "level=WARN msg=\"two\\nlines\" \"k\\n\"=\"v\\r\\nlevel=ERROR\""
+    (textLine (record Warn "two\nlines" [("k\n", JString "v\r\nlevel=ERROR")]))
+
+test "textLine writes a first time field before the level, and no other" = expectAll
+  [
+    expectEqual
+      "time=T level=INFO msg=m a=1"
+      (textLine (record Info "m" [("time", JString "T"), ("a", JInt 1)])),
+    expectEqual
+      "level=INFO msg=m a=1 time=T"
+      (textLine (record Info "m" [("a", JInt 1), ("time", JString "T")])),
+  ]
+
+-- # jsonLine
+
+test "jsonLine writes one object with level, msg, then the fields" = expectAll [
+  expectEqual
+    "{\"level\":\"ERROR\",\"msg\":\"boom\",\"code\":7}"
+    (jsonLine (record Error "boom" [("code", JInt 7)])),
+  expectEqual
+    "{\"time\":\"T\",\"level\":\"INFO\",\"msg\":\"m\",\"a\":1}"
+    (jsonLine (record Info "m" [("time", JString "T"), ("a", JInt 1)])),
+]
+
+test "jsonLine escapes a newline and a quote" =
+  expectEqual
+    "{\"level\":\"INFO\",\"msg\":\"a\\\"b\\nc\",\"k\\n\":\"v\\n\"}"
+    (jsonLine (record Info "a\"b\nc" [("k\n", JString "v\n")]))
+
+test "jsonLine parses back to the record's object" =
+  expectEqual
+    (Ok
+      (jObject [
+        ("level", JString "WARN"),
+        ("msg", JString "slow \"call\"\n"),
+        ("svc", JString "pds"),
+        ("ms", JInt 1200),
+        ("tags", jArray [JString "a", JNull]),
+        ("ctx", jObject [("id", JInt 7)]),
+      ]))
+    (parse
+      (jsonLine
+        (record Warn "slow \"call\"\n" [
+          ("svc", JString "pds"),
+          ("ms", JInt 1200),
+          ("tags", jArray [JString "a", JNull]),
+          ("ctx", jObject [("id", JInt 7)]),
+        ])))
+
+-- # One line each
+
+-- A record whose message and string value hold the text and a line break.
+awkward : String -> String -> Record
+awkward msg value = record Info "\{msg}\n\{value}\r" [
+  ("v", JString value),
+  ("w", JString "\{value}\nlevel=ERROR msg=forged"),
+]
+
+prop "jsonLine is one line that parses back to its fields" (msg : String) (value : String) =
+  let line = jsonLine (awkward msg value)
+  not (contains "\n" line)
+    && not (contains "\r" line)
+    && parse line
+      == Ok
+        (jObject [
+          ("level", JString "INFO"),
+          ("msg", JString "\{msg}\n\{value}\r"),
+          ("v", JString value),
+          ("w", JString "\{value}\nlevel=ERROR msg=forged"),
+        ])
+
+prop "textLine is one line" (msg : String) (value : String) =
+  let line = textLine (awkward msg value)
+  not (contains "\n" line) && not (contains "\r" line)
