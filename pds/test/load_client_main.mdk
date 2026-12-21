@@ -816,7 +816,7 @@ sampleLoop : Int ->
   Int ->
   List Sample ->
   <Clock, IO, Net> List Sample
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 sampleLoop port controlPort loaded control loadedPending controlPending plan i remaining intervalMs acc =
   if remaining < 1 then

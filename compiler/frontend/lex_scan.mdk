@@ -260,7 +260,7 @@ skipBlockComment : Array Char -> Int -> Int -> Int -> Int
 -- Returns the position just past the matching `-}`, or the sentinel `-1` when
 -- the comment is never closed (so the caller can emit a located lexer error
 -- rather than silently swallowing the rest of the file).
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 skipBlockComment src len p d
   | d <= 0 = p

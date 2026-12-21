@@ -842,7 +842,7 @@ walkEntryChildren : List DecodedEntry ->
   Int ->
   Int ->
   Result String (Set String)
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 walkEntryChildren [] _ _ _ _ visited _ _ = Ok visited
 walkEntryChildren (entry :: rest) expected upper blocks active visited traversal limit =

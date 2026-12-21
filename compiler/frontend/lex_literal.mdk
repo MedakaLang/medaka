@@ -404,7 +404,7 @@ literalGo : Array Char ->
   Bool ->
   List String ->
   Result LexError LiteralRead
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 7 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 literalGo src len p flavor part leading acc
   | p >= len = lexFailure p p UnterminatedString

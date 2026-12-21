@@ -509,7 +509,7 @@ cursorSkipText cur =
     cursorSlice cur (byteBlockGetUnsafe p cur.scBytes) p e
 
 skipNodeAt : ByteBlock -> Int -> Int -> Int -> Bool -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 skipNodeAt b n p depth inQ
   | p >= n = n

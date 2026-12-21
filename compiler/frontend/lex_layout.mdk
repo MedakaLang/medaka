@@ -166,7 +166,7 @@ clauseOpenPairs : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 clauseOpenPairs project col off _base rest [] frames opener =
   applyNlPairs project col off rest [] frames TNewline opener
@@ -202,7 +202,7 @@ flushSepPairsGo : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 flushSepPairsGo project t s e rest [] _ frames opener =
   project t s e :: layoutWith project rest [] frames t opener
@@ -238,7 +238,7 @@ flushClosePairsGo : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 flushClosePairsGo project t s e rest [] _f fs opener =
   project t s e :: layoutWith project rest [] fs t (opener || isOpener t)

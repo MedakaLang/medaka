@@ -1,5 +1,5 @@
 # META
-source_lines=847
+source_lines=846
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_test_decls.mdk — the NATIVE execution engine for
@@ -767,12 +767,11 @@ renderFrom : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renderFrom _ _ _ _ _ [] = []
-renderFrom backend streams abort culprit i (_ :: rest) =
-  renderOne backend streams abort culprit i
-    :: renderFrom backend streams abort culprit (i + 1) rest
+renderFrom backend streams abort culprit i0 xs0 = go i0 xs0
+  where
+    go _ [] = []
+    go i (_ :: rest) =
+      renderOne backend streams abort culprit i :: go (i + 1) rest
 
 -- How the probe ended: the runtime's abort line (empty when it wrote none) and
 -- the note that quotes it.
@@ -972,8 +971,7 @@ fromFields backend note _ _ _ _ =
 (DFunDef false "endedIn" (PWild PWild (PList)) (EVar "None"))
 (DFunDef false "endedIn" ((PVar "chunks") (PVar "i") (PCons PWild (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))))) (EApp (EVar "Some") (EVar "i")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "endedIn") (EVar "chunks")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "renderFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "ExResult")))))))))
-(DFunDef false "renderFrom" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderFrom" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "culprit") (PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "renderFrom") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderFrom" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "culprit") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
 (DData Private "Abort" () ((variant "Abort" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DTypeSig false "renderOne" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "ExResult")))))))
 (DFunDef false "renderOne" ((PVar "backend") (PCon "Streams" (PVar "chunks") (PVar "errChunks")) (PCon "Abort" (PVar "abort") (PVar "note")) (PVar "culprit") (PVar "i")) (EBlock (DoLet false false (PVar "errLines") (EApp (EApp (EVar "printedIn") (EVar "errChunks")) (EVar "i"))) (DoLet false false (PVar "own") (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act")))) (EApp (EApp (EVar "withoutLast") (EVar "abort")) (EVar "errLines")) (EVar "errLines"))) (DoExpr (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "joinNl") (EApp (EApp (EVar "printedIn") (EVar "chunks")) (EVar "i")))) (EApp (EVar "joinNl") (EVar "own"))) (EApp (EApp (EApp (EApp (EApp (EVar "verdictOf") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "culprit")) (EVar "i"))))))
@@ -1114,8 +1112,7 @@ fromFields backend note _ _ _ _ =
 (DFunDef false "endedIn" (PWild PWild (PList)) (EVar "None"))
 (DFunDef false "endedIn" ((PVar "chunks") (PVar "i") (PCons PWild (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "startedTest") (EVar "chunks")) (EVar "i")) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act"))))) (EApp (EVar "Some") (EVar "i")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "endedIn") (EVar "chunks")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "renderFrom" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyCon "ExResult")))))))))
-(DFunDef false "renderFrom" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderFrom" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "culprit") (PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "renderFrom") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderFrom" ((PVar "backend") (PVar "streams") (PVar "abort") (PVar "culprit") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons PWild (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "renderOne") (EVar "backend")) (EVar "streams")) (EVar "abort")) (EVar "culprit")) (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
 (DData Private "Abort" () ((variant "Abort" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DTypeSig false "renderOne" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Streams") (TyFun (TyCon "Abort") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "ExResult")))))))
 (DFunDef false "renderOne" ((PVar "backend") (PCon "Streams" (PVar "chunks") (PVar "errChunks")) (PCon "Abort" (PVar "abort") (PVar "note")) (PVar "culprit") (PVar "i")) (EBlock (DoLet false false (PVar "errLines") (EApp (EApp (EVar "printedIn") (EVar "errChunks")) (EVar "i"))) (DoLet false false (PVar "own") (EIf (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "completeField") (EVar "chunks")) (EVar "i")) (ELit (LString "act")))) (EApp (EApp (EVar "withoutLast") (EVar "abort")) (EVar "errLines")) (EVar "errLines"))) (DoExpr (EApp (EApp (EApp (EVar "withPrinted") (EApp (EVar "joinNl") (EApp (EApp (EVar "printedIn") (EVar "chunks")) (EVar "i")))) (EApp (EVar "joinNl") (EVar "own"))) (EApp (EApp (EApp (EApp (EApp (EVar "verdictOf") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "culprit")) (EVar "i"))))))

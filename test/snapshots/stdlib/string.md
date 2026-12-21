@@ -281,7 +281,7 @@ findWindow = 64
 -- The positions of the occurrences at or after `lo`, with the length of
 -- the needle `m` and of the haystack `n`.
 indicesFrom : String -> Int -> Int -> Int -> String -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 indicesFrom needle m n lo haystack = match findFrom needle n lo haystack
   None => []
@@ -305,7 +305,7 @@ findFrom needle n lo haystack =
 -- window is the first hit in the string, and a hit at distance d is found
 -- after copying O(d) characters rather than the whole suffix.
 findWindowed : String -> Int -> Int -> String -> Int -> Option Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 findWindowed needle n lo haystack w =
   let hi = min (lo + w) n
@@ -455,7 +455,7 @@ firstNonSpaceStr blank s i0 n = go i0
 -- already a non-blank index (or the string length), so the scan never passes
 -- a non-blank at lo.
 lastNonSpaceStr : (Char -> Bool) -> String -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 lastNonSpaceStr blank s i lo
   | i < lo = lo - 1
@@ -465,7 +465,7 @@ lastNonSpaceStr blank s i lo
   | otherwise = i
 
 firstNonSpace : Array Char -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 firstNonSpace a i n
   | i >= n = n
@@ -473,7 +473,7 @@ firstNonSpace a i n
   | otherwise = i
 
 firstSpace : Array Char -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 firstSpace a i n
   | i >= n = n
@@ -823,7 +823,7 @@ split sep s =
 -- `stringSlice lo hi` walks the UTF-8 bytes from 0 to reach `lo`, so slicing
 -- by character position is quadratic in the number of pieces.
 splitFrom : String -> Int -> String -> Int -> Int -> List String
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 splitFrom s n sep sepLen start =
   let i = stringFindBytesFrom sep s start
@@ -863,7 +863,7 @@ lines s = match stringIndexOf "\n" s
 -- next line starts, so the call depth under `medaka run` is the line count,
 -- not the byte count.
 linesFrom : String -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 linesFrom s n start =
   let e = newlineFrom s n start
@@ -993,7 +993,7 @@ indent prefix s =
   stringConcat (indentFrom prefix a (arrayLength a) 0)
 
 indentFrom : String -> Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 indentFrom prefix a n start
   | start >= n = []
@@ -1005,7 +1005,7 @@ indentFrom prefix a n start
 
 -- Whether every character of `[i, e)` is whitespace, so the line is blank.
 allSpace : Array Char -> Int -> Int -> Bool
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 allSpace a i e
   | i >= e = True
@@ -1014,7 +1014,7 @@ allSpace a i e
 -- The index just past the line ending of the line that starts at `i`, or `n`
 -- when the last line has none.
 afterLineEnd : Array Char -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 afterLineEnd a n i
   | i >= n = n
@@ -1288,7 +1288,7 @@ chars s = charsFrom s (stringByteLength s) 0
 
 -- The characters from byte `off`.
 charsFrom : String -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: this file is byte-pinned (test/pinned_paths.txt): convert by hand, with the pds/test/constant_time_*.sh gates.
 -- lint-disable-next-line rule-threaded-invariant
 charsFrom s n off
   | off >= n = []

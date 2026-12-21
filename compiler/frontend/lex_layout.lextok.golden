@@ -650,23 +650,33 @@ DEDENT
 NEWLINE
 IDENT "layoutWith"
 IDENT "project"
+IDENT "xs0"
+IDENT "stack"
+IDENT "frames0"
+IDENT "prev0"
+IDENT "opener0"
+EQUAL
+IDENT "go"
+IDENT "xs0"
+IDENT "frames0"
+IDENT "prev0"
+IDENT "opener0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 LBRACKET
 RBRACKET
-IDENT "stack"
 IDENT "_frames"
 IDENT "_prev"
 IDENT "_opener"
 EQUAL
-INDENT
 IDENT "closeAllPairs"
 IDENT "project"
 IDENT "stack"
 INT 0
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 LPAREN
 LPAREN
 UPPER "REnd"
@@ -675,21 +685,16 @@ RPAREN
 CONS
 UNDERSCORE
 RPAREN
-IDENT "stack"
 IDENT "_frames"
 IDENT "_prev"
 IDENT "_opener"
 EQUAL
-INDENT
 IDENT "closeAllPairs"
 IDENT "project"
 IDENT "stack"
 IDENT "end"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 LPAREN
 LPAREN
 UPPER "RTok"
@@ -700,7 +705,6 @@ RPAREN
 CONS
 IDENT "rest"
 RPAREN
-IDENT "stack"
 IDENT "frames"
 IDENT "_prev"
 IDENT "opener"
@@ -715,10 +719,8 @@ IDENT "t"
 IDENT "s"
 IDENT "e"
 CONS
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 IDENT "rest"
-IDENT "stack"
 LPAREN
 UPPER "BracketFrame"
 INT 0
@@ -773,16 +775,13 @@ NEWLINE
 PIPE
 IDENT "otherwise"
 EQUAL
-INDENT
 IDENT "project"
 IDENT "t"
 IDENT "s"
 IDENT "e"
 CONS
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 IDENT "rest"
-IDENT "stack"
 IDENT "frames"
 IDENT "t"
 LPAREN
@@ -794,10 +793,7 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 LPAREN
 LPAREN
 UPPER "RComment"
@@ -807,24 +803,17 @@ RPAREN
 CONS
 IDENT "rest"
 RPAREN
-IDENT "stack"
 IDENT "frames"
 IDENT "prev"
 IDENT "opener"
 EQUAL
-INDENT
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 IDENT "rest"
-IDENT "stack"
 IDENT "frames"
 IDENT "prev"
 IDENT "opener"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 LPAREN
 LPAREN
 UPPER "RNewline"
@@ -834,7 +823,6 @@ RPAREN
 CONS
 IDENT "rest"
 RPAREN
-IDENT "stack"
 IDENT "frames"
 IDENT "prev"
 IDENT "opener"
@@ -852,8 +840,7 @@ IDENT "opener"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 LPAREN
 LPAREN
 UPPER "RClauseNl"
@@ -863,7 +850,6 @@ RPAREN
 CONS
 IDENT "rest"
 RPAREN
-IDENT "stack"
 IDENT "frames"
 UNDERSCORE
 IDENT "opener"
@@ -881,8 +867,7 @@ IDENT "opener"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "layoutWith"
-IDENT "project"
+IDENT "go"
 LPAREN
 LPAREN
 UPPER "RClauseOpen"
@@ -893,7 +878,6 @@ RPAREN
 CONS
 IDENT "rest"
 RPAREN
-IDENT "stack"
 IDENT "frames"
 UNDERSCORE
 IDENT "opener"
@@ -908,6 +892,10 @@ IDENT "rest"
 IDENT "stack"
 IDENT "frames"
 IDENT "opener"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -2293,14 +2281,23 @@ DEDENT
 NEWLINE
 IDENT "popDedentsPairs"
 IDENT "project"
-IDENT "_col"
-IDENT "_off"
+IDENT "col"
+IDENT "off"
+IDENT "xs0"
+IDENT "rest"
+IDENT "frames0"
+EQUAL
+IDENT "go"
+IDENT "xs0"
+IDENT "frames0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 LBRACKET
 RBRACKET
-IDENT "rest"
 IDENT "frames"
 EQUAL
-INDENT
 IDENT "layoutWith"
 IDENT "project"
 IDENT "rest"
@@ -2310,18 +2307,12 @@ IDENT "frames"
 UPPER "TNewline"
 UPPER "False"
 NEWLINE
-DEDENT
-NEWLINE
-IDENT "popDedentsPairs"
-IDENT "project"
-IDENT "col"
-IDENT "off"
+IDENT "go"
 LPAREN
 IDENT "top"
 CONS
 IDENT "tl"
 RPAREN
-IDENT "rest"
 IDENT "frames"
 INDENT
 PIPE
@@ -2340,12 +2331,8 @@ UPPER "TNewline"
 IDENT "off"
 IDENT "off"
 CONS
-IDENT "popDedentsPairs"
-IDENT "project"
-IDENT "col"
-IDENT "off"
+IDENT "go"
 IDENT "tl"
-IDENT "rest"
 LPAREN
 IDENT "dropFrame"
 IDENT "frames"
@@ -2370,6 +2357,10 @@ UPPER "False"
 NEWLINE
 DEDENT
 NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
 IDENT "closeAllPairs"
 COLON
 LPAREN
@@ -2430,9 +2421,17 @@ IDENT "a"
 NEWLINE
 IDENT "closeDedentsPairs"
 IDENT "project"
+IDENT "xs0"
+IDENT "off"
+EQUAL
+IDENT "go"
+IDENT "xs0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 LBRACKET
 RBRACKET
-IDENT "off"
 EQUAL
 LBRACKET
 IDENT "project"
@@ -2441,12 +2440,10 @@ IDENT "off"
 IDENT "off"
 RBRACKET
 NEWLINE
-IDENT "closeDedentsPairs"
-IDENT "project"
+IDENT "go"
 LBRACKET
 UNDERSCORE
 RBRACKET
-IDENT "off"
 EQUAL
 LBRACKET
 IDENT "project"
@@ -2455,16 +2452,13 @@ IDENT "off"
 IDENT "off"
 RBRACKET
 NEWLINE
-IDENT "closeDedentsPairs"
-IDENT "project"
+IDENT "go"
 LPAREN
 UNDERSCORE
 CONS
 IDENT "tl"
 RPAREN
-IDENT "off"
 EQUAL
-INDENT
 IDENT "project"
 UPPER "TDedent"
 IDENT "off"
@@ -2475,10 +2469,10 @@ UPPER "TNewline"
 IDENT "off"
 IDENT "off"
 CONS
-IDENT "closeDedentsPairs"
-IDENT "project"
+IDENT "go"
 IDENT "tl"
-IDENT "off"
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

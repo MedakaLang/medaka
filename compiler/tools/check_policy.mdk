@@ -99,7 +99,7 @@ splitComma s =
 -- nesting; a top-level comma (depth 0) splits.  Backward-compat: existing
 -- brace-free policies have depth 0 throughout ⇒ identical to the old split.
 splitCommaGo : Array Char -> Int -> Int -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 splitCommaGo cs n start i depth
   | i >= n = [sliceStr cs start n]

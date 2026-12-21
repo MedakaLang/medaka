@@ -373,7 +373,7 @@ runSections : ProbeBackend ->
   List Arm ->
   List Section ->
   <IO> List ArmOut
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 10 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 runSections backend splice target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
   let out =

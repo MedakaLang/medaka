@@ -165,7 +165,7 @@ bucketHas key ((k, _) :: rest)
   | otherwise = bucketHas key rest
 
 bucketReplace : Eq k => k -> v -> List (k, v) -> List (k, v)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would compare through the dictionary.
 -- lint-disable-next-line rule-threaded-invariant
 bucketReplace _ _ [] = []
 bucketReplace key val ((k, v) :: rest)
@@ -227,7 +227,7 @@ reinsertAll : (Eq k, Hashable k) =>
   Ref (Array (List (k, v))) ->
   Ref Int ->
   Unit
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go gets no per-instance copy from the specialize pass, so it would hash and compare through the dictionary.
 -- lint-disable-next-line rule-threaded-invariant
 reinsertAll oldArr i n buckets count
   | i >= n = ()
