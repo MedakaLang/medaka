@@ -104,7 +104,8 @@ gives in full:
   does not move the bound: the bound still names the directory that was there.
 - Making a symbolic link, or moving one, is a permission of its own,
   `FileLink`. A program whose manifest has no `FileLink` makes no link and
-  moves none, so the only links it meets are ones the host made.
+  moves none, so the only links it meets are ones the host made, or ones an
+  earlier program made that you gave `FileLink`.
 - A dangling link is refused, wherever it points, because it has no real path to
   compare. A name that simply does not exist inside the bound is `ENOENT`.
 - The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
@@ -172,7 +173,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   real binary and run with no policy, so a test performs whatever its row
   says, a started program included. The `medaka_test` tool of `medaka mcp` runs
   them the same way. `medaka test --engines vm --policy <file>` holds a run to
-  a policy.
+  a policy. The verb writes its report, marks each test and draws the cases
+  of a property itself, so under a policy a test may still perform `Stdout`,
+  `Stderr` and `Rand` when the file grants none of them.
 - **An opened existential, and an instance head's index.** Neither has a caller
   to supply an authority, so at run time each grants its whole domain. The
   declaration that reaches one is still held to its declared row by the
@@ -217,6 +220,14 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   row, and its row's bound is where `notes/link` leads. `medaka run --policy`
   refuses the same reads, because there the policy's paths bound the run.
   Before you build, read the manifest for paths that go through a link.
+- **A link an earlier run left behind.** A write bound over a directory also
+  covers the directory's own entry, so a program with `FileLink` and
+  `FileWrite "work/*"` can make `work` itself a link, or any name a later row
+  spells out. Within that run nothing moves: its bounds were fixed first. The
+  next run whose row or policy names `work/*` is bounded by where the link
+  then leads. Give `FileLink` together with a write bound only to a program
+  you would trust with what later runs reach through the same names, or check
+  those names before each run.
 - **A link the host re-points while the program runs.** A bound that was
   already entered keeps naming the old target, so a path through the new one
   is refused until the function is entered again.
