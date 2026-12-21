@@ -885,11 +885,12 @@ fi
 #   full   every unit; run nightly (.github/workflows/nightly.yml, job
 #          `stage-ir-scaling-full`, which sets STAGE_IR_TIER=full).
 #
-# Grading all eight units costs ~11 min of Callgrind. `match` is the cheapest single-module shape and `modules` is the
-# only multi-module driver, so the default pair still exercises BOTH profilers and
-# both grading paths (grade_shape and grade_modules). The six shape-specific
-# ledgered ceilings — #2125's in the `guardwild` band, #2172's attribution in
-# `gen_scoperefs` — are asserted by the `full` tier only. Derive the unit set, do not trust this comment:
+# Grading all eight units costs ~11 min of Callgrind. `match` is the cheapest
+# single-module shape and `modules` is the only multi-module driver, so the default
+# pair still exercises BOTH profilers and both grading paths (grade_shape and
+# grade_modules). The six shape-specific ledgered ceilings (#2125's in the
+# `guardwild` band, #2172's attribution in `gen_scoperefs`) are asserted by the
+# `full` tier only. Derive the unit set, do not trust this comment:
 #
 #   grep -n '^grade_shape \|^grade_modules$' test/diff_compiler_stage_ir_scaling.sh
 STAGE_IR_ALL_UNITS="match xref vchain constrained wideiface guardwild scoperefs modules"

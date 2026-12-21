@@ -820,17 +820,19 @@ jobs:
           gate-label: "MCP prototype replays"
 
   # Charter clause: N2 (docs/ops/CI-ARCHITECTURE.md §3.6 — breadth beyond queue needs) + N1 (cost above threshold). What still gates a merge for each:
-  #   wasm_edge_corpus  the engines parts hold wasm == native over the same corpus on
+  #   wasm_edge_corpus (nightly only)  the engines parts hold wasm == native over the same corpus on
   #       the node profile; target_fixtures, wasm_host_probes and wasm_edge_loader hold
   #       the edge profile's admission, host table and loader.
-  #   diff_compiler_vm_split  the engines parts' vmlink arm runs the shipping
-  #       `medaka run --engine vm` against the linked package over the same typed and
-  #       module corpora; bc_vm_test and vm_parity hold the bytecode VM.
-  #   diff_compiler_prelude_obj, diff_compiler_rt_obj  the MEDAKA_PRELUDE_OBJ and
-  #       MEDAKA_RT_OBJ link fast paths, which the engines parts and most native gates
-  #       build through.
-  #   diff_interface_onoff  the merge tier runs every control and fallback row over a
-  #       sample of the corpora; this is the whole sweep.
+  #   The other four also run at merge, without the variable their step sets here:
+  #   diff_compiler_vm_split  linkage, trap, refusal and tail-callback checks at merge,
+  #       the program corpora here; the engines parts' vmlink arm also runs
+  #       `medaka run --engine vm` over the typed and module corpora.
+  #   diff_compiler_prelude_obj  the value pins and ABI checks of plain builds at
+  #       merge, the inline-against-prebuilt sweep here.
+  #   diff_compiler_rt_obj  the object cache's key and repair at merge, the full
+  #       byte comparison here.
+  #   diff_interface_onoff  every control and fallback row and a sample at merge, the
+  #       whole sweep here.
   # Every step runs even when an earlier one failed. PLAIN pass/fail.
   compiler-breadth:
     name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
@@ -842,6 +844,7 @@ jobs:
       actions: read
     env:
       MEDAKA_ROOT: ${{ github.workspace }}
+      JOBS: "4"
     steps:
       - uses: actions/checkout@v4
 
@@ -862,14 +865,20 @@ jobs:
 
       - name: Split and packaged VM programs
         if: success() || failure()
+        env:
+          VM_SPLIT_DEEP: "1"
         run: ./medaka test --native test/diff_compiler_vm_split_test.mdk
 
       - name: Prelude object fast path
         if: success() || failure()
+        env:
+          PRELUDE_OBJ_DEEP: "1"
         run: ./medaka test --native test/diff_compiler_prelude_obj_test.mdk
 
       - name: Runtime object fast path
         if: success() || failure()
+        env:
+          RT_OBJ_DEEP: "1"
         run: ./medaka test --native test/diff_compiler_rt_obj_test.mdk
 
       - name: Interface on/off, the whole sweep
