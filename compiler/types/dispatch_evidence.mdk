@@ -62,13 +62,22 @@ public export data Owner =
   | InTest String
   deriving (Eq, Debug)
 
+-- A predicate in scope that the code inside [givenOwner] may assume.  [givenDeclared]: a
+-- signature, an impl's `requires` clause or an interface states it; otherwise it was
+-- inferred for a binding with no signature.
+public export data GivenFacts = GivenFacts {
+  givenOwner : Owner,
+  givenPredicate : Goal,
+  givenDeclared : Bool,
+} deriving (Eq, Debug)
+
 public export data Evidence =
   -- an instance, the evidence of its `requires` clause, and the evidence of its
   -- interface's direct superinterfaces, each in declaration order
   | FromInstance ImplFacts (List Premise) (List Premise)
-  -- a dictionary parameter in scope, by its generated name, then the position of a
-  -- superinterface at each step from its predicate to the goal
-  | FromGiven String (List Int)
+  -- a dictionary its owner's caller supplies, then the superinterface taken at each step
+  -- from the given's predicate to the goal
+  | FromGiven GivenFacts (List InterfaceId)
   -- an operation of the target on this type head: no impl is called
   | BuiltIn String
   | NoEvidence NoEvidenceReason

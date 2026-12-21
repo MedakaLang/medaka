@@ -9,13 +9,16 @@
 -- through the sink its caller built.
 
 import frontend.ast.{EvId(..), Loc, Require(..), Route(..), TyConOrigin(..)}
-import list.{drop, indexed, reverse, zip}
+import list.{drop, findMap, get, indexed, reverse, zip}
 import string.{join}
-import support.ordmap.{omEmpty, omInsert, omLookup, OrdMap}
+import support.ordmap.{
+  omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
+}
 import support.util.{contains, isNonEmptyL}
 import types.dispatch_evidence.{
-  DispatchSite(..), Evidence(..), Goal(..), ImplFacts(..), InterfaceId(..),
-  MethodBody(..), NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
+  DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
+  InterfaceId(..), MethodBody(..), NoEvidenceReason(..), Owner(..), Premise(..),
+  SiteUse(..)
 }
 import types.evidence.{ScopeId}
 import types.repr.{IfaceRef(..), Mono, ppGo, ppTyAtom}
@@ -37,20 +40,35 @@ import types.tc_solve_entail.{
   selectedRowReqMatch
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
-import types.tc_state.{currentScopeStore}
+import types.tc_state.{currentScopeStore, renderEvidenceBinder}
 import types.tc_types.{
   DispatchRecorder, EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GraphCtx(..), ImplRow(..), InstRef(..), MethodReturnRequest(..),
-  MethodReturnResolution(..), ModuleCtx(..), Obligation(..), PendingDictApp(..),
+  GivenEntry(..), GivenProvenance(..), GraphCtx(..), GraphRun(..), ImplRow(..),
+  InstRef(..), MethodReturnRequest(..), MethodReturnResolution(..),
+  ModuleCells(..), ModuleCtx(..), Obligation(..), PendingDictApp(..),
   PendingMethodDict(..), PredicateSlot(..), PredicateSlotArgs(..),
   RecDictApp(..), SiteKind(..)
 }
 
--- What a module's records are built from: its record, and its visible impls by route word.
-data Recorder = Recorder { rcModule : ModuleCtx, rcRows : OrdMap ImplRow }
+-- What a module's records are built from: its record, its visible impls by route word, its
+-- givens by the dictionary parameter that holds them, and its bindings whose constraints
+-- were inferred.
+data Recorder = Recorder {
+  rcModule : ModuleCtx,
+  rcRows : OrdMap ImplRow,
+  rcGivens : OrdMap (List GivenEntry),
+  rcInferred : OrdMap Unit,
+}
 
 -- The type-variable names of one site's record, shared by every goal it renders.
 data VarNames = VarNames (Ref (List (Int, String))) (Ref Int)
+
+-- One site being read: the module's recorder, the site's scope and its variable names.
+data Reader = Reader {
+  rdRecorder : Recorder,
+  rdScope : ScopeId,
+  rdNames : VarNames,
+}
 
 -- A predicate as the solver holds it, before its arguments are rendered.
 data PosedGoal = PosedGoal IfaceRef (List Mono)
@@ -72,7 +90,12 @@ data SolvedUse = SolvedUse {
 export
 dispatchRecorder : Ref (List DispatchSite) -> DispatchRecorder
 dispatchRecorder sites mctx goals =
-  let rc = Recorder { rcModule = mctx, rcRows = rowsByWord mctx }
+  let rc = Recorder {
+    rcModule = mctx,
+    rcRows = rowsByWord mctx,
+    rcGivens = givensByName mctx,
+    rcInferred = omFromNames mctx.mcCells.promotedRef.value omEmpty,
+  }
   sites := sites.value ++ flatMap (sitesOf rc) (reverse goals)
 
 -- Two impls sharing a word are a conflict the program is rejected for; the first stands.
@@ -83,6 +106,24 @@ rowsByWord mctx =
     omEmpty
     (reverse (ieRowsAll mctx.mcCells.bodyImplEnvRef.value))
 
+-- The givens a predicate of the source states or inference abstracted over; a given's
+-- superinterfaces are read through it, never listed beside it.  A name is the parameter's
+-- in the elaborated code, so two impls' methods of one name share it: the scope of a use
+-- tells them apart (`givenAt`).
+givensByName : ModuleCtx -> OrdMap (List GivenEntry)
+givensByName mctx =
+  let gctx = mctx.mcGraph
+  let entries =
+    optionOr
+      []
+      (omLookup mctx.mcCells.currentModuleRef.value gctx.graphRun.gGiven.value)
+  fold
+    (acc entry =>
+      let name = renderEvidenceBinder gctx entry.geBinder
+      omInsert name (entry :: optionOr [] (omLookup name acc)) acc)
+    omEmpty
+    (filter (entry => entry.geProvenance == DirectGiven) entries)
+
 sitesOf : Recorder -> Obligation -> List DispatchSite
 sitesOf rc o = map (siteOf rc o) (solvedUses rc.rcModule o)
 
@@ -90,6 +131,7 @@ siteOf : Recorder -> Obligation -> SolvedUse -> DispatchSite
 siteOf rc o use =
   let (EvId mid node) = o.oNode
   let names = VarNames (Ref []) (Ref 0)
+  let rd = Reader { rdRecorder = rc, rdScope = o.oScope, rdNames = names }
   let goal = map (renderGoal names) use.suGoal
   DispatchSite {
     dsModule = mid,
@@ -98,7 +140,7 @@ siteOf rc o use =
     dsOwner = ownerAt rc.rcModule.mcGraph o.oScope,
     dsUse = use.suUse,
     dsGoal = goal,
-    dsEvidence = evidenceAt rc names use,
+    dsEvidence = evidenceAt rd use,
     dsBody = andThen use.suMethod (bodyIn rc use.suRoute),
   }
 
@@ -302,46 +344,98 @@ recursiveCallGoal mctx mono slot =
   namedGoal slot.psIface (optionOr [] (recPredicateArgs mctx.mcGraph mono slot))
 
 slotGoal : PredicateSlot -> Option PosedGoal
-slotGoal slot = match slot.psArgs
-  PSArgsKnown args => namedGoal slot.psIface args
-  PSArgsUnknown => namedGoal slot.psIface []
+slotGoal slot = match givenGoal slot
+  PosedGoal iface args => namedGoal iface args
 
 -- ── routes as evidence ────────────────────────────────────────────────────────
 
-evidenceAt : Recorder -> VarNames -> SolvedUse -> Evidence
-evidenceAt rc names use = match (use.suRoute, use.suBuiltin)
+evidenceAt : Reader -> SolvedUse -> Evidence
+evidenceAt rd use = match (use.suRoute, use.suBuiltin)
   (RNone, Some head) => BuiltIn head
   (route, _) => match use.suGoal
-    Some (PosedGoal _ args) => routeEvidence rc names args route
-    None => routeEvidence rc names [] route
+    Some (PosedGoal _ args) => routeEvidence rd args route
+    None => routeEvidence rd [] route
 
 -- The evidence [route] holds for a goal of arguments [args].
-routeEvidence : Recorder -> VarNames -> List Mono -> Route -> Evidence
-routeEvidence _ _ _ RNone = NoEvidence NoRoute
-routeEvidence _ _ _ (RScalar head) = BuiltIn head
-routeEvidence _ _ _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
-  givenEvidence route
-routeEvidence rc names args (RKey word reqs sups) =
-  match omLookup word rc.rcRows
+routeEvidence : Reader -> List Mono -> Route -> Evidence
+routeEvidence _ _ RNone = NoEvidence NoRoute
+routeEvidence _ _ (RScalar head) = BuiltIn head
+routeEvidence rd _ (route@(RDict _ | RDictFwd _ | RProj _ _)) =
+  givenEvidence rd route
+routeEvidence rd args (RKey word reqs sups) =
+  let mctx = rd.rdRecorder.rcModule
+  match omLookup word rd.rdRecorder.rcRows
     None => NoEvidence Unexplained
     Some (row@(ImplRow _ _ iface _ _ _ _)) =>
       FromInstance
         (implFacts row)
-        (premises rc names (requiredGoals rc.rcModule args row) reqs)
-        (premises rc names (superGoals rc.rcModule iface args) sups)
+        (premises rd (requiredGoals mctx args row) reqs)
+        (premises rd (superGoals mctx iface args) sups)
 
-givenEvidence : Route -> Evidence
-givenEvidence route = match givenPath route
-  Some (name, path) => FromGiven name path
-  None => NoEvidence Unexplained
+givenEvidence : Reader -> Route -> Evidence
+givenEvidence rd route =
+  let found = do
+    (name, path) <- givenPath route
+    entry <- givenAt rd name
+    let predicate = givenGoal entry.geSlot
+    supers <- superPath rd.rdRecorder.rcModule predicate path
+    Some (FromGiven (givenFacts rd entry predicate) supers)
+  optionOr (NoEvidence Unexplained) found
 
--- The dictionary parameter a route reads, and the superinterface taken at each step.
+-- The dictionary parameter a route reads, and the position of the superinterface taken at
+-- each step.
 givenPath : Route -> Option (String, List Int)
 givenPath (RDict name | RDictFwd name) = Some (name, [])
 givenPath (RProj base path) = do
   (name, inner) <- givenPath base
   Some (name, inner ++ path)
 givenPath (RKey _ _ _ | RScalar _ | RNone) = None
+
+-- The given the parameter [name] holds at the site: the one of the innermost scope that
+-- encloses it.
+givenAt : Reader -> String -> Option GivenEntry
+givenAt rd name = do
+  entries <- omLookup name rd.rdRecorder.rcGivens
+  let store = currentScopeStore rd.rdRecorder.rcModule.mcGraph ()
+  findMap
+    (scope =>
+      find
+        (entry =>
+          Scopes.visibleOnChain [scope] (Scopes.binderScope entry.geBinder))
+        entries)
+    (Scopes.visibleChain store rd.rdScope)
+
+givenGoal : PredicateSlot -> PosedGoal
+givenGoal slot = match slot.psArgs
+  PSArgsKnown args => PosedGoal slot.psIface args
+  PSArgsUnknown => PosedGoal slot.psIface []
+
+-- The interfaces [path] takes from [goal], each a direct superinterface of the last.
+superPath : ModuleCtx -> PosedGoal -> List Int -> Option (List InterfaceId)
+superPath _ _ [] = Some []
+superPath mctx (PosedGoal iface args) (step :: path) = do
+  next <- get step (superGoals mctx iface args)
+  rest <- superPath mctx next path
+  let (PosedGoal superIface _) = next
+  Some (interfaceId superIface :: rest)
+
+givenFacts : Reader -> GivenEntry -> PosedGoal -> GivenFacts
+givenFacts rd entry predicate =
+  let rc = rd.rdRecorder
+  let owner = ownerAt rc.rcModule.mcGraph (Scopes.binderScope entry.geBinder)
+  GivenFacts {
+    givenOwner = owner,
+    givenPredicate = renderGoal rd.rdNames predicate,
+    givenDeclared = declaredBy rc owner,
+  }
+
+-- Whether the source states the constraints of [owner]: a local binding has no signature
+-- to state one in.
+declaredBy : Recorder -> Owner -> Bool
+declaredBy rc (InBinding name) = not (omHasKey name rc.rcInferred)
+declaredBy _ (InLocal _) = False
+declaredBy _ (InImplMethod _ _ | InDefaultBody _ _ | InModule | InProp _ | InTest _) =
+  True
 
 superGoals : ModuleCtx -> IfaceRef -> List Mono -> List PosedGoal
 superGoals mctx iface args =
@@ -351,14 +445,15 @@ superGoals mctx iface args =
 
 -- Each goal beside its route, both in declaration order; a goal past the last route is
 -- one the dictionary leaves out.
-premises : Recorder -> VarNames -> List PosedGoal -> List Route -> List Premise
-premises rc names goals0 routes0 = go goals0 routes0
+premises : Reader -> List PosedGoal -> List Route -> List Premise
+premises rd goals0 routes0 = go goals0 routes0
   where
     go [] _ = []
     go (goal :: goals) [] =
-      Premise (renderGoal names goal) (NoEvidence NotCarried) :: go goals []
+      Premise (renderGoal rd.rdNames goal) (NoEvidence NotCarried)
+        :: go goals []
     go ((goal@(PosedGoal _ args)) :: goals) (route :: routes) =
-      Premise (renderGoal names goal) (routeEvidence rc names args route)
+      Premise (renderGoal rd.rdNames goal) (routeEvidence rd args route)
         :: go goals routes
 
 -- The `requires` of [row] at a goal of arguments [args].
