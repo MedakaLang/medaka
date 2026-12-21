@@ -36,13 +36,13 @@ the call's, and hands the record to its `Handler`, a plain function.
 The text format, from `textLine`, is a key and value pair for the level,
 the message and each field:
 
-```text
+```
 level=INFO msg="request done" svc=pds status=200
 ```
 
 The JSON format, from `jsonLine`, is one JSON object per line:
 
-```text
+```
 {"level":"INFO","msg":"request done","svc":"pds","status":200}
 ```
 
@@ -298,7 +298,7 @@ one that repeats, is neither renamed nor dropped.
 A record at `Info` with the message "request done" and the fields svc,
 the string pds, and status, the number 200, is written as:
 
-```text
+```
 level=INFO msg="request done" svc=pds status=200
 ```
 
@@ -320,7 +320,7 @@ repeats, gives the object two members with that key.
 A record at `Error` with the message boom and the field code, the number
 7, is written as:
 
-```text
+```
 {"level":"ERROR","msg":"boom","code":7}
 ```
 
