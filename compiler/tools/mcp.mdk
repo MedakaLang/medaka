@@ -57,6 +57,7 @@ import string.{stripCR, byteLength}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
+import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, definitionSchema, identifiersOnLine,
   implementationsReply, implementationsSchema, referencesReply,
@@ -405,6 +406,11 @@ mcpTools = [
     "FIRST CHOICE for \"what type is this\" instead of re-deriving it by hand — infer the type/scheme at a position (stateless hover). Give `file` plus `line` and either `col` (0-based UTF-16 code units) or `symbol` (a name to locate on that line — no column counting); returns `<name> : <type>`. A miss names the identifiers actually on that line instead of a bare empty result."
     medakaTypeAtSchema
     runTypeAtTool,
+  McpTool
+    "medaka_explain_dispatch"
+    explainDescription
+    explainSchema
+    runExplainDispatchTool,
   McpTool
     "medaka_symbols"
     "FIRST CHOICE for a file's outline, and for finding a declaration by name, instead of grepping for `data`/`impl`/`fn` headers. Give `file` alone for its top-level declarations with source ranges; parse-only, so it works even on a file with type errors. One entry per multi-clause function, not one-per-clause. Incomplete source returns recoverable declarations; structuredContent reports completeness, invalid regions and diagnostics. Give `query` to search the whole project (or `scope`: library) for a name: each row has a signature, a doc comment, a location and a `handle` that medaka_definition, medaka_references and medaka_implementations take."
@@ -915,6 +921,14 @@ typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
 typeAtColLine : Int -> Option String -> String
 typeAtColLine col (Some ty) = stringConcat ["  col ", intToString col, ": ", ty]
 typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
+
+-- ── medaka_explain_dispatch tool ──────────────────────────────────────────────
+
+runExplainDispatchTool : String -> String -> String -> Json -> <IO> ToolReply
+runExplainDispatchTool runtimeSrc coreSrc stdlibDir args =
+  match explainReply runtimeSrc coreSrc stdlibDir args
+    Ok (text, doc) => succeeded (Worded text doc)
+    Err message => toolArgError message
 
 -- ── medaka_symbols tool ───────────────────────────────────────────────────────
 

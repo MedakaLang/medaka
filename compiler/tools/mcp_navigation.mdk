@@ -55,23 +55,9 @@ import tools.agent_symbols.{
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
+import tools.mcp_schema.{objectSchema, property}
 
 -- ── schemas ──────────────────────────────────────────────────────────────────
-
-property : String -> String -> String -> (String, Json)
-property name kind description = (
-  name,
-  jObject [("type", JString kind), ("description", JString description)],
-)
-
-objectSchema : List (String, Json) -> List String -> Json
-objectSchema properties required =
-  jObject
-    ([("type", JString "object"), ("properties", jObject properties)]
-      ++ (if isEmpty required then
-        []
-      else
-        [("required", jArray (map JString required))]))
 
 placeProperties : List (String, Json)
 placeProperties = [

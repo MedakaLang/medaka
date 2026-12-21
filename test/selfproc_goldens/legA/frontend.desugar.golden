@@ -47,6 +47,7 @@ deriveHashData : String -> List Variant -> Decl
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
 deriveOrdData : String -> List Variant -> Decl
 deriveShowData : String -> String -> String -> List Variant -> Decl
+derivedAt : Option Loc -> Decl -> Decl
 derivedImpl : String -> String -> List ImplMethod -> Decl
 desugar : List Decl -> List Decl
 desugarIn : String -> List Decl -> List Decl

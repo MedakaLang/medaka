@@ -171,12 +171,12 @@ ifaceParamKindsOf : String -> List IfaceMethod -> List Kind
 ifaceSlotKinds : Int -> Int -> List (List Ty, List String) -> List Kind
 ifaceTabKey : TyConOrigin -> String -> TabKey
 implAccFinish : ImplAcc -> ImplEnv
-implDeclFact : Decl -> List (IfaceRef, List Ty, List Require, List String, Option Loc)
-implDeclFacts : List Decl -> List (IfaceRef, List Ty, List Require, List String, Option Loc)
+implDeclFact : Decl -> List (IfaceRef, List Ty, List Require, List String, ImplSource)
+implDeclFacts : List Decl -> List (IfaceRef, List Ty, List Require, List String, ImplSource)
 implKeyTc : String -> List Ty -> String
 implMethodNameTc : ImplMethod -> String
 implRowHasReqs : List Require -> Bool
-implRowsOf : String -> Int -> Int -> List (IfaceRef, List Ty, List Require, List String, Option Loc) -> List ImplRow
+implRowsOf : String -> Int -> Int -> List (IfaceRef, List Ty, List Require, List String, ImplSource) -> List ImplRow
 importLocFor : Map String (Map String Unit) -> List Decl -> String -> Option Loc
 importLocOf : String -> Decl -> Option Loc
 importLocReaching : Map String (Map String Unit) -> String -> Decl -> Option Loc

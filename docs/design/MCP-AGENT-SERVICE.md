@@ -14,7 +14,7 @@ Increasing tool-call counts alone is not success.
 Inspected base: `053ea4f71a1db44b19f1dfd2f2f52dc088924713`.
 At that base the [wrapper](../../scripts/medaka-mcp-wrapper.sh) exited when the local
 binary was absent. The [server](../../compiler/tools/mcp.mdk) retains its compiler
-and prelude for the session, processes requests serially, exposes eight tools,
+and prelude for the session, processes requests serially, exposes nine tools,
 and limits definition lookup to one file. It already has syntax caching and
 recoverable symbol outlines: these are retained, not reimplemented.
 

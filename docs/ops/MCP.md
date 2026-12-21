@@ -7,7 +7,7 @@ each call. Sections 1, 2 and 5 hold for both. The design is in
 [MCP-AGENT-SERVICE.md](../design/MCP-AGENT-SERVICE.md).
 
 **Status:** IMPLEMENTED — 58d050a7, 2026-07-16 (7 tools); `medaka_references`
-added #870/#912. The first 8 tools shipped and merged (#246/#247/#249/#250/#251/
+added #870/#912; `medaka_implementations` added for #850, `medaka_explain_dispatch` for #4774. The first 8 tools shipped and merged (#246/#247/#249/#250/#251/
 #252/#255/#870/#912), protocol-version negotiation in place, verified READY
 against the real MCP SDK. This doc covers wiring it into the Medaka repo for
 coding agents and how to use it.
@@ -92,6 +92,7 @@ a tool error. The server continues handling subsequent requests.
 | `medaka_definition` | `file`, `line`, `col` \| `symbol`; or `handle` | Find the declaration a name resolves to, in any file of the project, its dependencies or the standard library |
 | `medaka_references` | `file`, `line`, `col` \| `symbol`; or `handle`; `includeDeclaration?`, `limit?` | Find every use of a name, project-wide, import members included — resolves by binder identity, not spelling |
 | `medaka_implementations` | `file`, `line`, `col` \| `symbol`; or `handle`; `limit?` | List the instances of an interface, of a type, or of one interface method, derived ones included |
+| `medaka_explain_dispatch` | `file`, `line`, `col` \| `symbol` | Say which `impl` an interface method, operator or literal uses at a position, and why, from the typechecker's record |
 | `medaka_fmt` | `file` \| `source`, `check?` | Format source with the canonical formatter; never writes to disk |
 | `medaka_lint` | `paths`, `deny?`, `only?`, `disable?` | Run the style linter over one or more files |
 | `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests (and property tests, if any) |
@@ -152,6 +153,27 @@ compiler process that gave it: after a rebuild, an idle stop or a crash it is re
 A tool or an argument that a checkout's own compiler does not declare is refused with
 what to do, and that compiler is not asked.
 
+**`medaka_explain_dispatch`** checks the file from source, as `medaka_check` does, and
+reports what that check recorded; it decides nothing itself. `answer` says which kind of
+answer it is:
+
+| `answer` | Meaning |
+|----------|---------|
+| `dispatches` | every dispatch whose source range holds the position, the innermost first. A call with several constraints has one row for each. `unplaced` lists uses of the same name that the compiler records without a position, such as a recursive call |
+| `no_dispatch` | the program checks and dispatches nothing there; `dispatchesOnLine` lists what the line has |
+| `not_known`, `not_observed` | the check cannot place some operator there, or recorded nothing for the file |
+| `withheld` | the program has errors and nothing was recorded there |
+| `no_such_position` | the line has no such column or token |
+
+A row's `status` is `impl` (with the impl's `requires` and what answered each), `given` (the
+caller supplies the impl), `builtin`, `not_decided` (with `unmet`: the goal, the reason and
+the candidate impls), or `withheld`. In a program with errors only `not_decided` rows say
+more than `withheld`, since an error can change what the compiler chose anywhere; `errorCount`
+and `withheldBecause` say so. A `superinterfaces` entry can be `not_carried`: the call does
+not read it, which says nothing about whether it holds. An impl's `range` is the interface
+name in its header, or in the `deriving` clause when `derived` is true; an impl of the prelude has a `uri` and no `range`,
+because the prelude is parsed without positions.
+
 ### The form of a result
 
 The `protocolVersion` a client asks for in `initialize` decides it (#848):
@@ -173,6 +195,7 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | `medaka_definition` | a hit is `{"locations": [{"uri", "range"}]}`; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row]}` |
 | `medaka_references` | `{"locations": [{"uri", "range"}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
 | `medaka_implementations` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
+| `medaka_explain_dispatch` | `{"answer", …}` as above; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
 | `medaka_fmt` with `check` | `{"clean"}` |
 
 The agent service's `medaka_search` and `medaka_docs` follow the same rule (section 4).

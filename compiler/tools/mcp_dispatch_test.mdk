@@ -1,0 +1,454 @@
+-- mcp_dispatch_test: what medaka_explain_dispatch says of programs on disk, checked with
+-- the real prelude.  The answers are DICT sections 3, 4 and 6's, not a recording.  A
+-- dispatch reads `<use>: <goal> <- <evidence>`; a place is a line, found by its text, and a
+-- token on it.
+import json.{Json(..), asInt, asString, get}
+import list.{findIndex, head}
+import path as Path
+import string.{contains, endsWith, join, lines}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll,
+  expectTrue, fail
+}
+import test_process.{medakaRoot, withScratchDir}
+import tools.mcp_dispatch.{explainReply}
+import tools.mcp_summary.{items}
+
+shapes : String
+shapes =
+  """
+  public export data Box a = Box a deriving (Eq)
+  public export data Pair a b = Pair a b
+  export interface Tag a where
+    tag : a -> Int
+    twice : a -> Int
+    twice x = tag x + tag x
+  export impl Tag Int where
+    tag n = n
+  export impl Tag Bool where
+    tag _ = 0
+  export impl Tag (Box a) requires Tag a where
+    tag (Box x) = tag x
+  export impl Tag (Box Bool) where
+    tag _ = 1
+  export interface Sub a requires Tag a where
+    sub : a -> Int
+  export impl Sub Int where
+    sub n = n
+  export interface P a where
+    p : a -> Int
+  export impl P (Pair Int b) where
+    p _ = 0
+  export impl P (Pair a Int) where
+    p _ = 0
+  export interface Each f where
+    each : Tag a => f a -> Int
+  export impl Each Box where
+    each (Box x) = tag x
+  """
+
+-- An impl of `Tag` that no program below imports.
+unimported : String
+unimported =
+  """
+  import shapes.{Tag, tag}
+  export impl Tag Char where
+    tag _ = 0
+  """
+
+clean : String
+clean =
+  """
+  import shapes.{Box(..), Each, Sub, Tag, each, sub, tag, twice}
+  import shapes as S
+  -- a comment about tag
+  direct = tag 1
+  conditional = tag (Box 1)
+  specific = tag (Box True)
+  given : Tag a => a -> Int
+  given x = tag x
+  through : Sub a => a -> Int
+  through x = tag x
+  signed : Tag a => a -> Int
+  signed x = tag (Box x)
+  open x = tag (Box x)
+  derived = Box 1 == Box 2
+  less = 1 < 2
+  joined = "a" ++ "b"
+  local : Int -> Bool -> Int
+  local n b =
+    let g z = tag z
+    let first = g n
+    g b
+  defaulted = twice 1
+  aliased = S.tag 1
+  quoted = "tag"
+  both : (Tag a, Sub a) => a -> Int
+  both x = tag x
+  called = both 1
+  owned = each (Box 1)
+  nested = tag 1 < tag True
+  holed = "v \\{tag 1}"
+  supered = sub 1
+  loop stop x =
+    if stop then tag x
+    else loop True x
+  """
+
+rejected : String
+rejected =
+  """
+  import shapes.{Box(..), P, Pair(..), Tag, p, tag}
+  ambiguous : Pair Int Int -> Int
+  ambiguous x = p x
+  absent = p True
+  unmet = tag (Box 'c')
+  fine = tag 1
+  plain x = x
+  """
+
+programs : List (String, String)
+programs = [
+  ("shapes.mdk", shapes),
+  ("unimported.mdk", unimported),
+  ("clean.mdk", clean),
+  ("rejected.mdk", rejected),
+  ("broken.mdk", "f = (1 +"),
+  (
+    "alone.mdk",
+    "interface One a where\n  one : a -> Int\nimpl One Int where\n  one n = n\nuse = one 1",
+  ),
+]
+
+-- [body] is given a way to ask about a token of the line of a program that holds a text.
+withPrograms : ((String -> String -> String -> <IO> Result String (String, Json)) -> <IO> Expectation) ->
+  <IO> Expectation
+withPrograms body = withScratchDir (dir => match writeAll dir
+  Err e => fail e
+  Ok _ => body (file text token =>
+    let source = optionOr "" (find (row => fst row == file) programs |> map snd)
+    ask dir file (lineOf text source) (Some token) None))
+
+writeAll : String -> <IO> Result String Unit
+writeAll dir = do
+  _ <- traverse
+    ((name, text) => mapErr debug (writeFile (Path.join dir name) text))
+    programs
+  Ok ()
+
+lineOf : String -> String -> Int
+lineOf text source = optionOr (-1) (findIndex (contains text) (lines source))
+
+ask : String ->
+  String ->
+  Int ->
+  Option String ->
+  Option Int ->
+  <IO> Result String (String, Json)
+ask dir file line token col = do
+  let stdlib = "\{medakaRoot ()}/stdlib"
+  runtime <- mapErr debug (readFile "\{stdlib}/runtime.mdk")
+  core <- mapErr debug (readFile "\{stdlib}/core.mdk")
+  explainReply
+    runtime
+    core
+    stdlib
+    (JObject
+      (arrayFromList
+        ([
+            ("file", JString (Path.join dir file)),
+            ("line", JInt line),
+          ]
+          ++ option [] (t => [("symbol", JString t)]) token
+          ++ option [] (c => [("col", JInt c)]) col)))
+
+-- ── answers in brief ─────────────────────────────────────────────────────────
+
+text : String -> Json -> String
+text key j = optionOr "" (andThen (get key j) asString)
+
+brief : Result String (String, Json) -> List String
+brief (Err e) = ["error: \{e}"]
+brief (Ok (_, doc)) =
+  if get "ambiguous" doc == Some (JBool True) then
+    flatMap
+      (m => match get "result" m
+        Some result => brief (Ok ("", result))
+        None => ["no result"])
+      (items "matches" doc)
+  else match text "answer" doc
+    "dispatches" =>
+      map dispatch (items "dispatches" doc)
+        ++ map (d => "unplaced \{dispatch d}") (items "unplaced" doc)
+    other => [other]
+
+dispatch : Json -> String
+dispatch d =
+  join " " (filter (/= "") [text "use" d, text "name" d]) ++ ": \{evidence d}"
+
+evidence : Json -> String
+evidence d = "\{text "goal" d} <- \{answer d}"
+
+answer : Json -> String
+answer d = match text "status" d
+  "impl" =>
+    let among = match items "mostSpecificOf" d
+      [] => ""
+      impls => " among \{join ", " (map (text "head") impls)}"
+    let premises = match items "requires" d
+      [] => ""
+      some => " [\{join "; " (map evidence some)}]"
+    let body =
+      if text "body" d == "interface_default" then " (default body)" else ""
+    "\{option "?" implBrief (get "impl" d)}\{among}\{premises}\{body}"
+  "given" => option "?" givenBrief (get "given" d)
+  "builtin" => "built-in \{text "type" d}"
+  "not_decided" => "undecided [\{join "; " (map unmet (items "unmet" d))}]"
+  other => other
+
+implBrief : Json -> String
+implBrief i =
+  let how =
+    if get "derived" i == Some (JBool True) then "derived impl" else "impl"
+  "\{how} \{text "head" i} in \{text "module" i}"
+
+givenBrief : Json -> String
+givenBrief g =
+  let how =
+    if get "declared" g == Some (JBool True) then "declared" else "inferred"
+  let path = match items "through" g
+    [] => ""
+    some => " through \{join ", " (filterMap asString some)}"
+  "given \{text "goal" g} \{how} for \{text "of" g}\{path}"
+
+unmet : Json -> String
+unmet u = match items "candidates" u
+  [] => text "goal" u
+  impls => "\{text "goal" u} among \{join ", " (map (text "head") impls)}"
+
+-- ── a program that checks ────────────────────────────────────────────────────
+
+-- The line of `clean.mdk` that holds a text, a token on it, and what is said there.
+cleanRows : List (String, String, List String)
+cleanRows = [
+  ("direct =", "tag", ["method tag: Tag Int <- impl Tag Int in shapes"]),
+  ("direct =", "1", ["literal: Num Int <- impl Num Int in core"]),
+  (
+    "conditional =",
+    "tag",
+    [
+      "method tag: Tag (Box Int) <- impl Tag (Box a) in shapes [Tag Int <- impl Tag Int in shapes]",
+    ],
+  ),
+  (
+    "specific =",
+    "tag",
+    [
+      "method tag: Tag (Box Bool) <- impl Tag (Box Bool) in shapes among Tag (Box a), Tag (Box Bool)",
+    ],
+  ),
+  ("given x", "tag", ["method tag: Tag a <- given Tag a declared for `given`"]),
+  (
+    "through x",
+    "tag",
+    ["method tag: Tag a <- given Sub a declared for `through` through Tag"],
+  ),
+  (
+    "signed x",
+    "tag",
+    [
+      "method tag: Tag (Box a) <- impl Tag (Box a) in shapes [Tag a <- given Tag a declared for `signed`]",
+    ],
+  ),
+  (
+    "open x",
+    "tag",
+    ["method tag: Tag (Box a) <- given Tag (Box a) inferred for `open`"],
+  ),
+  (
+    "derived =",
+    "==",
+    [
+      "operator eq: Eq (Box Int) <- derived impl Eq (Box a) in shapes [Eq Int <- impl Eq Int in core]",
+    ],
+  ),
+  ("less =", "<", ["operator lt: Ord Int <- built-in Int"]),
+  ("joined =", "++", ["operator append: Semigroup String <- built-in String"]),
+  (
+    "let g z",
+    "tag",
+    ["method tag: Tag a <- given Tag a inferred for the local `g`"],
+  ),
+  ("let first", "g", ["call_constraint g: Tag Int <- impl Tag Int in shapes"]),
+  ("  g b", "g", ["call_constraint g: Tag Bool <- impl Tag Bool in shapes"]),
+  (
+    "defaulted =",
+    "twice",
+    ["method twice: Tag Int <- impl Tag Int in shapes (default body)"],
+  ),
+  ("aliased =", "tag", ["method S.tag: Tag Int <- impl Tag Int in shapes"]),
+  ("quoted =", "\"tag\"", ["no_dispatch"]),
+  ("quoted =", "quoted", ["no_dispatch"]),
+]
+
+test "each dispatch of a program that checks is explained by the rule that answers it" = withPrograms
+  (at =>
+    expectEach
+      (map
+        ((line, token, expected) => (
+          "\{line} \{token}",
+          expectEqual expected (brief (at "clean.mdk" line token)),
+        ))
+        cleanRows))
+
+test "a place that several dispatches cover names each of them, the innermost first" = withPrograms
+  (at => expectAll [
+    expectEqual
+      [
+        "call_constraint both: Tag Int <- impl Tag Int in shapes",
+        "call_constraint both: Sub Int <- impl Sub Int in shapes",
+      ]
+      (brief (at "clean.mdk" "called =" "both")),
+    expectEqual
+      [
+        "method_constraint each: Tag Int <- impl Tag Int in shapes",
+        "method each: Each Box <- impl Each Box in shapes",
+      ]
+      (brief (at "clean.mdk" "owned =" "each")),
+    expectEqual
+      [
+        "method tag: Tag Int <- impl Tag Int in shapes",
+        "operator lt: Ord Int <- built-in Int",
+        "method tag: Tag Bool <- impl Tag Bool in shapes",
+        "operator lt: Ord Int <- built-in Int",
+      ]
+      (brief (at "clean.mdk" "nested =" "tag")),
+  ])
+
+test "a hole of a string is a place of its own inside the string" = withPrograms
+  (at =>
+    expectEqual
+      (Some "method tag: Tag Int <- impl Tag Int in shapes")
+      (head (brief (at "clean.mdk" "holed =" "tag"))))
+
+test "a recursive call, which has no recorded position, is offered by its name and said to have none" = withPrograms
+  (at => expectAll [
+    expectEqual
+      [
+        "unplaced call_constraint loop: Tag a <- given Tag a inferred for `loop`",
+      ]
+      (brief (at "clean.mdk" "else loop" "loop")),
+    match at "clean.mdk" "else loop" "loop"
+      Ok (said, _) =>
+        expectTextContainsAll ["did not record", "(no position)"] said
+      Err e => fail e,
+  ])
+
+test "a superinterface the call does not read is said to be unneeded, not absent" = withPrograms
+  (at => match at "clean.mdk" "supered =" "sub"
+    Ok (said, doc) => expectAll [
+      expectTextContainsAll
+        [
+          "its superinterface `Tag Int`: not needed here",
+          "says nothing about whether it holds"
+        ]
+        said,
+      expectEqual
+        [("Tag Int", "not_carried")]
+        (flatMap
+          (d =>
+            map
+              (s => (text "goal" s, text "status" s))
+              (items "superinterfaces" d))
+          (items "dispatches" doc)),
+    ]
+    Err e => fail e)
+
+test "an impl of the prelude, which is parsed without positions, is given a file and no place in it" = withPrograms
+  (at => match at "clean.mdk" "direct =" "1"
+    Ok (_, doc) =>
+      let impls = filterMap (get "impl") (items "dispatches" doc)
+      expectAll [
+        expectEqual
+          [True]
+          (map (i => endsWith "/core.mdk" (text "uri" i)) impls),
+        expectEqual [None] (map (get "range") impls),
+      ]
+    Err e => fail e)
+
+test "a file checked alone is named by its file, and its impl is placed in it" = withPrograms
+  (at => match at "alone.mdk" "use =" "one"
+    Ok (said, doc) => expectAll [
+      expectEqual
+        ["method one: One Int <- impl One Int in alone"]
+        (brief (Ok (said, doc))),
+      expectTextContainsAll ["alone.mdk:2:5"] said,
+    ]
+    Err e => fail e)
+
+-- ── a program with errors ────────────────────────────────────────────────────
+
+rejectedRows : List (String, String, List String)
+rejectedRows = [
+  (
+    "ambiguous x",
+    "p",
+    [
+      "method p: P (Pair Int Int) <- undecided [P (Pair Int Int) among P (Pair Int b), P (Pair a Int)]",
+    ],
+  ),
+  ("absent =", "p", ["method p: P Bool <- undecided [P Bool]"]),
+  -- `unimported.mdk` has the impl; the program does not import it.
+  ("unmet =", "tag", ["method tag: Tag (Box Char) <- undecided [Tag Char]"]),
+  ("fine =", "tag", ["method tag: Tag Int <- withheld"]),
+  ("plain x", "plain", ["withheld"]),
+]
+
+test "a program with errors explains the goals it could not answer and withholds the rest" = withPrograms
+  (at =>
+    expectEach
+      (map
+        ((line, token, expected) => (
+          "\{line} \{token}",
+          expectEqual expected (brief (at "rejected.mdk" line token)),
+        ))
+        rejectedRows))
+
+test "a withheld answer says the errors are why, and an unanswered goal carries the compiler's error" = withPrograms
+  (at => match (
+    at "rejected.mdk" "fine =" "tag",
+    at "rejected.mdk" "absent =" "p",
+  )
+    (Ok (fine, _), Ok (_, absent)) => expectAll [
+      expectTextContainsAll ["the program has 3 errors", "withheld"] fine,
+      expectEqual
+        ["T-NO-IMPL"]
+        (map (text "code") (items "diagnostics" absent)),
+      expectEqual (Some 3) (andThen (get "errorCount" absent) asInt),
+    ]
+    _ => fail "no answer")
+
+test "a file that does not parse is not said to have no dispatch" = withPrograms
+  (at => expectEqual ["withheld"] (brief (at "broken.mdk" "f =" "f")))
+
+-- ── the arguments ────────────────────────────────────────────────────────────
+
+test "a token or column the line does not have is said to be missing, with what the line has" = withPrograms
+  (at => match at "clean.mdk" "direct =" "tga"
+    Ok (said, doc) => expectAll [
+      expectEqual ["no_such_position"] (brief (Ok (said, doc))),
+      expectEqual
+        ["direct", "=", "tag", "1"]
+        (map (text "text") (items "tokensOnLine" doc)),
+    ]
+    Err e => fail e)
+
+test "a call names one place in one readable file" = withScratchDir
+  (dir => expectEach [
+    ("no place", expectTrue (isErr (ask dir "none.mdk" 0 None None))),
+    (
+      "two places",
+      expectTrue (isErr (ask dir "none.mdk" 0 (Some "f") (Some 0))),
+    ),
+    ("no file", expectTrue (isErr (ask dir "none.mdk" 0 (Some "f") None))),
+  ])

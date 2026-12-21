@@ -1,0 +1,696 @@
+-- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain_dispatch`: its input
+-- schema, the check it observes, and its answer as JSON and as text.  What a position
+-- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
+import driver.diagnostics.{
+  CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
+  checkJsonFileParts, diagIsError, sourceCheckFiles
+}
+import frontend.ast.{ImplSource(..), Loc(..)}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import json.{Json(..), asInt, get, jArray, jObject}
+import list.{last, lookup, sort, unique, zipWith}
+import path.{stem}
+import string.{join, trim}
+import support.path.{hostTextAt}
+import support.source_index.{
+  SourceIndex, indexSource, offsetToSourcePosition, offsetToUtf16Position,
+  sourcePositionToOffset, utf16PositionToOffset
+}
+import tools.agent_explain.{
+  Answer(..), Failure(..), Finding(..), Observation(..), Place(..), Verdict(..),
+  explainAt
+}
+import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
+import tools.lsp_positions.{locToLspRange}
+import tools.mcp_schema.{objectSchema, property}
+import tools.mcp_summary.{positionsNote}
+import types.dispatch_evidence.{
+  DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
+  InstanceFacts(..), InterfaceId(..), MethodBody(..), ModuleDispatches(..),
+  NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..), goalText
+}
+import types.tc_dispatch_evidence.{dispatchTrace}
+
+-- ── the call ─────────────────────────────────────────────────────────────────
+
+export
+explainDescription : String
+explainDescription =
+  "Which `impl` an interface method, operator or literal uses at a position, and why: the impl and what its `requires` used, a constraint the caller supplies, a built-in, or why none was chosen. The typechecker's own record, not a guess from the source. Give `file`, zero-based `line`, and `col` or `symbol`."
+
+export
+explainSchema : Json
+explainSchema =
+  objectSchema
+    [
+      property "file" "string" "Path to the .mdk file to query.",
+      property "line" "integer" "0-based line.",
+      property
+        "col"
+        "integer"
+        "0-based UTF-16 column. Alternative to 'symbol': provide exactly one.",
+      property
+        "symbol"
+        "string"
+        "Token to locate on 'line': a name, an operator such as `==`, or a literal. Alternative to 'col'.",
+    ]
+    ["file", "line"]
+
+{- | Answer one call: a text and the document it says, or what is wrong with the
+   arguments. -}
+export
+explainReply : String ->
+  String ->
+  String ->
+  Json ->
+  <IO> Result String (String, Json)
+explainReply runtimeSrc coreSrc stdlibDir args = match (
+  fieldStr "file" args,
+  intField "line" args,
+)
+  (Some file, Some line) => do
+    at <- atOf args
+    src <- mapErr
+      (e =>
+        "medaka_explain_dispatch: cannot read file '\{file}': \{hostTextAt file e}")
+      (readFile file)
+    let index = indexSource src
+    let tokens = tokensOf src
+    match columnsAt index tokens line at
+      [] => Ok (missing file line at (tokensOnLine index tokens line))
+      columns =>
+        let checked = check runtimeSrc coreSrc stdlibDir file
+        let answers = map (answerAt checked index tokens file line) columns
+        Ok (match (answers, at)
+          ([answer], _) => answer
+          (_, AtColumn _) => missing file line at []
+          (_, AtToken token) => several token columns answers)
+  _ =>
+    Err
+      "medaka_explain_dispatch: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
+
+-- Two ways to say where on a line, neither a failure of the other.
+-- lint-disable-next-line rule-clone-type
+data At = AtColumn Int | AtToken String
+
+atOf : Json -> Result String At
+atOf args = match (intField "col" args, fieldStr "symbol" args)
+  (Some col, None | Some "") => Ok (AtColumn col)
+  (None, Some token) if token /= "" => Ok (AtToken token)
+  _ =>
+    Err
+      "medaka_explain_dispatch: provide exactly one of 'col' (integer) or 'symbol' (string)"
+
+intField : String -> Json -> Option Int
+intField key args = andThen (get key args) asInt
+
+-- ── tokens ───────────────────────────────────────────────────────────────────
+
+data Tok = Tok { tkText : String, tkStart : Int, tkEnd : Int }
+
+tokensOf : String -> List Tok
+tokensOf src =
+  let (_, spans) = tokenizeWithOffsetPairs src
+  filterMap
+    ((start, end) =>
+      let text = stringSlice start end src
+      if trim text == "" then
+        None
+      else
+        Some Tok { tkText = text, tkStart = start, tkEnd = end })
+    spans
+
+tokensOnLine : SourceIndex -> List Tok -> Int -> List (Int, String)
+tokensOnLine index tokens line =
+  filterMap
+    (t => match offsetToUtf16Position index t.tkStart
+      Some (l, col) if l == line => Some (col, t.tkText)
+      _ => None)
+    tokens
+
+-- The columns a call asks about: none where the line has no such column or token.
+columnsAt : SourceIndex -> List Tok -> Int -> At -> List Int
+columnsAt index _ line (AtColumn col) =
+  option [] (_ => [col]) (utf16PositionToOffset index line col)
+columnsAt index tokens line (AtToken token) =
+  map fst (filter ((_, text) => text == token) (tokensOnLine index tokens line))
+
+-- The token at a column, or the one that ends there; a column in no token is itself.
+placeAt : SourceIndex -> List Tok -> Int -> Int -> Option Place
+placeAt index tokens line col = do
+  offset <- utf16PositionToOffset index line col
+  let inside = find (t => t.tkStart <= offset && offset < t.tkEnd) tokens
+  let (start, text) = match orElse inside (find (t => t.tkEnd == offset) tokens)
+    Some t => (t.tkStart, t.tkText)
+    None => (offset, "")
+  (sourceLine, sourceCol) <- offsetToSourcePosition index start
+  Some Place { plLine = sourceLine, plCol = sourceCol, plToken = text }
+
+-- ── the check ────────────────────────────────────────────────────────────────
+
+data Checked = Checked {
+  ckObserved : Observation,
+  -- the file by the id of each module the check read
+  ckFiles : List (String, String),
+  -- the errors of the file asked about, with its text
+  ckErrors : List Diag,
+  ckText : String,
+}
+
+-- One check of [file] from source, traced, as `medaka check` runs it.
+check : String -> String -> String -> String -> <IO> Checked
+check runtimeSrc coreSrc stdlibDir file =
+  let record = Ref []
+  let files = { sourceCheckFiles | cfTrace = Some (dispatchTrace record) }
+  let (found, rejected, drive) =
+    checkJsonFileParts files False runtimeSrc coreSrc file stdlibDir
+  -- The entry is the last module of a graph and the last file of its diagnostics.
+  let entry = map fst (andThen drive (d => last d.cdMods))
+  let (text, errors, elsewhere) = match found
+    CjRendered _ => ("", [], 0)
+    CjParts _ triples =>
+      let errorsOf = (_, _, diags) => filter diagIsError diags
+      let all = length (flatMap errorsOf triples)
+      match last triples
+        Some (triple@(_, src, _)) =>
+          let own = errorsOf triple
+          (src, own, all - length own)
+        None => ("", [], 0)
+  Checked {
+    ckObserved = Observation {
+      obSites = andThen entry (sitesOf !record),
+      obErrors = if rejected then max 1 (length errors + elsewhere) else 0,
+    },
+    ckFiles =
+      ("core", "\{stdlibDir}/core.mdk")
+        :: option [] (id => [(id, file)]) entry
+          ++ option [] (d => d.cdPaths) drive,
+    ckErrors = errors,
+    ckText = text,
+  }
+
+-- The dispatches of the module [id], or `None` where the check recorded nothing of it.
+sitesOf : List ModuleDispatches -> String -> Option (List DispatchSite)
+sitesOf record id = match filter (m => m.mdModule == id) record
+  [] => None
+  found => Some (flatMap (m => m.mdSites) found)
+
+-- ── answers ──────────────────────────────────────────────────────────────────
+
+missing : String -> Int -> At -> List (Int, String) -> (String, Json)
+missing file line at tokens =
+  let what = match at
+    AtColumn col => "position \{line}:\{col}"
+    AtToken token => "token `\{token}` on line \{line}"
+  let reason = "'\{file}' has no \{what}"
+  let onLine =
+    joinedOr "none" ", " (map ((col, text) => "`\{text}` (col \{col})") tokens)
+  (
+    "\{reason}. Tokens on the line: \{onLine}.",
+    jObject [
+      ("answer", JString "no_such_position"),
+      ("reason", JString reason),
+      (
+        "tokensOnLine",
+        jArray
+          (map
+            ((col, text) => jObject [("text", JString text), ("col", JInt col)])
+            tokens),
+      ),
+    ],
+  )
+
+-- One answer per place a token has on the line.
+several : String -> List Int -> List (String, Json) -> (String, Json)
+several token columns answers = (
+  join
+    "\n"
+    ("`\{token}` is on the line more than once."
+      :: zipWith (col (text, _) => "At col \{col}: \{text}") columns answers),
+  jObject [
+    ("ambiguous", JBool True),
+    ("symbol", JString token),
+    (
+      "matches",
+      jArray
+        (zipWith
+          (col (_, doc) => jObject [("col", JInt col), ("result", doc)])
+          columns
+          answers),
+    ),
+  ],
+)
+
+answerAt : Checked ->
+  SourceIndex ->
+  List Tok ->
+  String ->
+  Int ->
+  Int ->
+  <IO> (String, Json)
+answerAt checked index tokens file line col =
+  match placeAt index tokens line col
+    None => missing file line (AtColumn col) []
+    Some place => match explainAt checked.ckObserved place
+      Dispatches here named =>
+        let sources = sourcesFor checked (here ++ named)
+        let errors = errorPart checked place
+        (
+          join
+            "\n"
+            ("\{headline (length here) (length named)} \{positionsNote}"
+              :: fst errors
+                ++ flatMap (findingLines index sources) (here ++ named)),
+          jObject
+            ([
+                ("answer", JString "dispatches"),
+                (
+                  "dispatches",
+                  jArray (map (findingJson index sources) here),
+                ),
+              ]
+              ++ listField "unplaced" (map (findingJson index sources) named)
+              ++ snd errors),
+        )
+      NoDispatch =>
+        let others = dispatchesOnLine checked index line
+        refusal
+          "no_dispatch"
+          "no interface method, operator or literal is dispatched at \{line}:\{col}, in a program without errors"
+          ["On this line: \{joinedOr "none" ", " (map fst others)}."]
+          [("dispatchesOnLine", jArray (map snd others))]
+      MayBeUnplaced count =>
+        refusal
+          "not_known"
+          "no dispatch was recorded at \{line}:\{col}, but the compiler recorded \{count} operator or literal use(s) of this module without a position, and one may be here"
+          []
+          []
+      ErrorsHide =>
+        let (lines, fields) = errorPart checked place
+        refusal
+          "withheld"
+          "no dispatch was recorded at \{line}:\{col}, and the program has errors, so one may be missing"
+          lines
+          fields
+      NotObserved =>
+        refusal
+          "not_observed"
+          "the check recorded nothing for this file, so nothing is known of its dispatches"
+          []
+          []
+
+refusal : String ->
+  String ->
+  List String ->
+  List (String, Json) ->
+  (String, Json)
+refusal answer reason lines fields = (
+  join "\n" ("\{answer}: \{reason}." :: lines),
+  jObject ([("answer", JString answer), ("reason", JString reason)] ++ fields),
+)
+
+headline : Int -> Int -> String
+headline here named =
+  let order = if here > 1 then ", the innermost first" else ""
+  let rest =
+    if named > 0 then
+      ", then \{named} of the same name whose position the compiler did not record"
+    else
+      ""
+  "\{counted here "dispatch" "dispatches"} here\{order}\{rest}."
+
+counted : Int -> String -> String -> String
+counted 1 one _ = "1 \{one}"
+counted n _ many = "\{n} \{many}"
+
+joinedOr : String -> String -> List String -> String
+joinedOr none _ [] = none
+joinedOr _ sep parts = join sep parts
+
+listField : String -> List Json -> List (String, Json)
+listField _ [] = []
+listField name items = [(name, jArray items)]
+
+-- What a program with errors adds to an answer: why evidence is held back, and the
+-- errors reported over the place.
+errorPart : Checked -> Place -> (List String, List (String, Json))
+errorPart checked place =
+  if checked.ckObserved.obErrors == 0 then
+    ([], [])
+  else
+    let reason =
+      "the program has \{counted checked.ckObserved.obErrors "error" "errors"}, and an error can change what the compiler chose anywhere, so only the goals it could not answer are shown; medaka_check lists the errors"
+    let over = filter (errorCovers place) checked.ckErrors
+    (
+      "Note: \{reason}." :: map errorLine over,
+      [
+          ("errorCount", JInt checked.ckObserved.obErrors),
+          ("withheldBecause", JString reason),
+        ]
+        ++ (match over
+          [] => []
+          _ =>
+            option
+              []
+              (diags => [("diagnostics", diags)])
+              (get "diagnostics" (cjFileEntry "" checked.ckText over))),
+    )
+
+errorCovers : Place -> Diag -> Bool
+errorCovers place (Diag _ _ _ loc _ _) = match loc
+  Some (Loc _ line col endLine endCol) =>
+    let at = (place.plLine, place.plCol)
+    (line, col) <= at && at < (endLine, endCol)
+  None => False
+
+errorLine : Diag -> String
+errorLine (Diag _ _ message _ _ _) = "error here: \{message}"
+
+-- The dispatches that start on a line, by column and use.
+dispatchesOnLine : Checked -> SourceIndex -> Int -> List (String, Json)
+dispatchesOnLine checked index line =
+  let starts =
+    filterMap
+      (s => do
+        (Loc _ l c _ _) <- s.dsSpan
+        offset <- sourcePositionToOffset index l c
+        (at, col) <- offsetToUtf16Position index offset
+        if at == line then Some (col, useText s.dsUse) else None)
+      (optionOr [] checked.ckObserved.obSites)
+  map
+    ((col, use) => (
+      "\{use} (col \{col})",
+      jObject [("use", JString use), ("col", JInt col)],
+    ))
+    (sort (unique starts))
+
+-- ── sources ──────────────────────────────────────────────────────────────────
+
+-- The files that positions in an answer point into, by module id.
+data Sources = Sources {
+  scNames : String -> String,
+  scFiles : List (String, (String, SourceIndex)),
+}
+
+-- A file checked alone has no module id of its own: it goes by its file's name.
+sourcesFor : Checked -> List Finding -> <IO> Sources
+sourcesFor checked findings =
+  let modules = unique (flatMap findingModules findings)
+  Sources {
+    scNames =
+      id => match lookup id checked.ckFiles
+        Some file if id == "__user__" => stem file
+        _ => id,
+    scFiles =
+      filterMap
+        (id => do
+          file <- lookup id checked.ckFiles
+          text <- okOption (readFile file)
+          Some (id, (uriOfPath (mcpDocumentKey file), indexSource text)))
+        modules,
+  }
+
+okOption : Result e a -> Option a
+okOption (Ok x) = Some x
+okOption (Err _) = None
+
+findingModules : Finding -> List String
+findingModules (Finding _ verdict) = match verdict
+  Decided evidence => evidenceModules evidence
+  NotDecided failures => flatMap ((Failure _ why) => reasonModules why) failures
+  Withheld => []
+
+evidenceModules : Evidence -> List String
+evidenceModules (FromInstance ins) =
+  ins.insImpl.implModule
+    :: map (i => i.implModule) (optionOr [] ins.insCandidates)
+      ++ flatMap
+        ((Premise _ evidence) => evidenceModules evidence)
+        (ins.insRequires ++ ins.insSupers)
+evidenceModules (NoEvidence why) = reasonModules why
+evidenceModules (FromGiven _ _ | BuiltIn _) = []
+
+reasonModules : NoEvidenceReason -> List String
+reasonModules (AmbiguousInstances impls) = map (i => i.implModule) impls
+reasonModules _ = []
+
+-- ── wording ──────────────────────────────────────────────────────────────────
+
+useText : SiteUse -> String
+useText (MethodUse name) = "method `\{name}`"
+useText (OperatorUse method) = "operator (method `\{method}`)"
+useText ArithmeticUse = "arithmetic operator"
+useText LiteralUse = "literal"
+useText (CallConstraint callee _) = "constraint of the call to `\{callee}`"
+useText (MethodConstraint method _) =
+  "constraint of the method `\{method}` itself"
+
+ownerText : Sources -> Owner -> String
+ownerText _ InModule = "module level"
+ownerText _ (InBinding name) = "`\{name}`"
+ownerText _ (InLocal name) = "the local `\{name}`"
+ownerText _ (InImplMethod iface name) =
+  "an impl's `\{iface.interfaceName}.\{name}`"
+ownerText _ (InDefaultBody iface name) =
+  "the default body of `\{iface.interfaceName}.\{name}`"
+ownerText _ (InProp name) = "prop \"\{name}\""
+ownerText _ (InTest name) = "test \"\{name}\""
+
+-- The file of an impl, and the span the compiler has for it.  The prelude is parsed without
+-- positions, which leaves the span of a name empty.
+implPlace : Sources -> ImplFacts -> Option (String, Option Json)
+implPlace sources facts =
+  map
+    ((uri, index) =>
+      let range = do
+        loc@(Loc _ line col endLine endCol) <- match facts.implSource
+          WrittenImpl at | DerivedImpl at => at
+        if (line, col) < (endLine, endCol) then
+          locToLspRange index loc
+        else
+          None
+      (uri, range))
+    (lookup facts.implModule sources.scFiles)
+
+implText : Sources -> ImplFacts -> String
+implText sources facts =
+  let how = match facts.implSource
+    WrittenImpl _ => "impl"
+    DerivedImpl _ => "derived impl"
+  let context = match facts.implRequires
+    [] => ""
+    some => " requires \{join ", " some}"
+  let place = match implPlace sources facts
+    Some (uri, Some range) => " at \{uri}:\{startText range}"
+    Some (uri, None) => " in \{uri}"
+    None => ""
+  "`\{how} \{facts.implHead}\{context}` of module `\{sources.scNames facts.implModule}`\{place}"
+
+startText : Json -> String
+startText range = optionOr "?" (do
+  start <- get "start" range
+  line <- intField "line" start
+  col <- intField "character" start
+  Some "\{line}:\{col}")
+
+rangeText : Json -> String
+rangeText range =
+  optionOrElse
+    (_ => startText range)
+    (do
+      end <- get "end" range
+      Some "\{startText range}-\{startText (jObject [("start", end)])}")
+
+evidenceText : Sources -> Evidence -> String
+evidenceText sources (FromInstance ins) =
+  let chosen = implText sources ins.insImpl
+  match ins.insCandidates
+    None => chosen
+    Some [_] => "\{chosen}, the only impl whose head matches"
+    Some several =>
+      let others = filter (i => i.implId /= ins.insImpl.implId) several
+      "\{chosen}, the most specific of \{length several} whose heads match; the others: \{join "; " (map (implText sources) others)}"
+evidenceText sources (FromGiven given path) =
+  let owner = ownerText sources given.givenOwner
+  let stated =
+    if given.givenDeclared then
+      "a constraint declared for \{owner}"
+    else
+      "a constraint inferred for \{owner}"
+  let through = match path
+    [] => ""
+    _ =>
+      ", through its superinterface \{join ", then " (map (i => "`\{i.interfaceName}`") path)}"
+  "no impl is chosen here: `\{goalText given.givenPredicate}` is \{stated}, and whoever uses it supplies the impl\{through}"
+evidenceText _ (BuiltIn head) = "built in on \{head}; no impl is called"
+evidenceText sources (NoEvidence NotCarried) =
+  "not needed here: \{reasonText sources NotCarried}"
+evidenceText sources (NoEvidence why) = "not decided: \{reasonText sources why}"
+
+reasonText : Sources -> NoEvidenceReason -> String
+reasonText _ NoInstance =
+  "no impl whose head matches is in scope: this module, what it imports, directly or not, and the prelude were searched"
+reasonText sources (AmbiguousInstances impls) =
+  "\{length impls} impls match and none is the most specific: \{join "; " (map (implText sources) impls)}"
+reasonText _ UndecidedInterface =
+  "the compiler did not settle which interface this use belongs to"
+reasonText _ NoRoute =
+  "the compiler recorded no answer for this goal, so this tool cannot say which impl runs"
+reasonText _ NotCarried =
+  "this call reads nothing through it, so its dictionary leaves it out; that says nothing about whether it holds"
+reasonText _ Unexplained =
+  "the compiler has an answer here that this tool cannot name; this does not mean there is no impl"
+
+verdictText : Sources -> Verdict -> List String
+verdictText sources (Decided evidence) =
+  evidenceText sources evidence :: premiseLines sources evidence
+verdictText sources (NotDecided failures) =
+  map
+    ((Failure goal why) => match goal
+      Some g => "`\{goalText g}` not decided: \{reasonText sources why}"
+      None => "not decided: \{reasonText sources why}")
+    failures
+verdictText _ Withheld = [
+  "withheld: what the compiler recorded here is not shown, because the program has errors",
+]
+
+premiseLines : Sources -> Evidence -> List String
+premiseLines sources (FromInstance ins) =
+  let lines =
+    label (Premise goal evidence) =>
+      "\{label} `\{goalText goal}`: \{evidenceText sources evidence}"
+        :: premiseLines sources evidence
+  map
+    (line => "  \{line}")
+    (flatMap (lines "its `requires`") ins.insRequires
+      ++ flatMap (lines "its superinterface") ins.insSupers)
+premiseLines _ (FromGiven _ _ | BuiltIn _ | NoEvidence _) = []
+
+findingLines : SourceIndex -> Sources -> Finding -> List String
+findingLines index sources (Finding site verdict) =
+  let place = match andThen site.dsSpan (locToLspRange index)
+    Some range => rangeText range
+    None => "(no position)"
+  let goal = option "" (g => ", goal `\{goalText g}`") site.dsGoal
+  let body = match (verdict, site.dsBody)
+    (Decided _, Some DefaultBody) => [
+      "  the impl does not define the method: the interface's default body runs",
+    ]
+    _ => []
+  "\{place} \{useText site.dsUse} in \{ownerText sources site.dsOwner}\{goal}"
+    :: map (line => "  \{line}") (verdictText sources verdict) ++ body
+
+-- ── JSON ─────────────────────────────────────────────────────────────────────
+
+findingJson : SourceIndex -> Sources -> Finding -> Json
+findingJson index sources (Finding site verdict) =
+  jObject
+    (useFields site.dsUse
+      ++ option
+        []
+        (range => [("range", range)])
+        (andThen site.dsSpan (locToLspRange index))
+      ++ [("within", JString (ownerText sources site.dsOwner))]
+      ++ option [] (goalFields sources) site.dsGoal
+      ++ verdictFields sources verdict
+      ++ (match (verdict, site.dsBody)
+        (Decided _, Some DefaultBody) => [("body", JString "interface_default")]
+        (Decided _, Some SuppliedBody) => [("body", JString "impl")]
+        _ => []))
+
+useFields : SiteUse -> List (String, Json)
+useFields use =
+  let row kind name slot =
+    [("use", JString kind)]
+      ++ option [] (n => [("name", JString n)]) name
+      ++ option [] (i => [("constraint", JInt i)]) slot
+  match use
+    MethodUse name => row "method" (Some name) None
+    OperatorUse method => row "operator" (Some method) None
+    ArithmeticUse => row "arithmetic" None None
+    LiteralUse => row "literal" None None
+    CallConstraint callee slot =>
+      row "call_constraint" (Some callee) (Some slot)
+    MethodConstraint method slot =>
+      row "method_constraint" (Some method) (Some slot)
+
+goalFields : Sources -> Goal -> List (String, Json)
+goalFields sources goal =
+  ("goal", JString (goalText goal))
+    :: option
+      []
+      (m => [("interfaceModule", JString (sources.scNames m))])
+      goal.goalInterface.interfaceModule
+
+verdictFields : Sources -> Verdict -> List (String, Json)
+verdictFields sources (Decided evidence) = evidenceFields sources evidence
+verdictFields sources (NotDecided failures) = [
+  ("status", JString "not_decided"),
+  (
+    "unmet",
+    jArray
+      (map
+        ((Failure goal why) =>
+          jObject
+            (option [] (goalFields sources) goal ++ reasonFields sources why))
+        failures),
+  ),
+]
+verdictFields _ Withheld = [("status", JString "withheld")]
+
+evidenceFields : Sources -> Evidence -> List (String, Json)
+evidenceFields sources (FromInstance ins) =
+  [("status", JString "impl"), ("impl", implJson sources ins.insImpl)]
+    ++ (match ins.insCandidates
+      Some (several@(_ :: _ :: _)) =>
+        [("mostSpecificOf", jArray (map (implJson sources) several))]
+      _ => [])
+    ++ listField "requires" (map (premiseJson sources) ins.insRequires)
+    ++ listField "superinterfaces" (map (premiseJson sources) ins.insSupers)
+evidenceFields sources (FromGiven given path) = [
+  ("status", JString "given"),
+  (
+    "given",
+    jObject
+      (goalFields sources given.givenPredicate
+        ++ [
+          ("of", JString (ownerText sources given.givenOwner)),
+          ("declared", JBool given.givenDeclared),
+        ]
+        ++ listField "through" (map (i => JString i.interfaceName) path)),
+  ),
+]
+evidenceFields _ (BuiltIn head) =
+  [("status", JString "builtin"), ("type", JString head)]
+evidenceFields sources (NoEvidence why) =
+  let status = if why == NotCarried then "not_carried" else "not_decided"
+  ("status", JString status) :: reasonFields sources why
+
+premiseJson : Sources -> Premise -> Json
+premiseJson sources (Premise goal evidence) =
+  jObject (goalFields sources goal ++ evidenceFields sources evidence)
+
+reasonFields : Sources -> NoEvidenceReason -> List (String, Json)
+reasonFields sources why =
+  ("reason", JString (reasonText sources why))
+    :: (match why
+      AmbiguousInstances impls =>
+        listField "candidates" (map (implJson sources) impls)
+      _ => [])
+
+implJson : Sources -> ImplFacts -> Json
+implJson sources facts =
+  jObject
+    ([
+        ("head", JString facts.implHead),
+        ("module", JString (sources.scNames facts.implModule)),
+      ]
+      ++ listField "requires" (map JString facts.implRequires)
+      ++ option
+        []
+        ((uri, range) =>
+          ("uri", JString uri) :: option [] (r => [("range", r)]) range)
+        (implPlace sources facts)
+      ++ (match facts.implSource
+        DerivedImpl _ => [("derived", JBool True)]
+        WrittenImpl _ => []))

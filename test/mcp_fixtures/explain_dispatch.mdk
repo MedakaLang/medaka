@@ -1,0 +1,16 @@
+data Box a = Box a
+
+interface Tag a where
+  tag : a -> Int
+
+impl Tag Int where
+  tag n = n
+
+impl Tag (Box a) requires Tag a where
+  tag (Box x) = tag x
+
+boxed : Box Int -> Int
+boxed b = tag b
+
+passed : Tag a => a -> Int
+passed x = tag x

@@ -37,7 +37,9 @@ set of entries (#4141).
 | `lsp.mdk` | The language server: hover, completion, references, rename | LSP server |
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
 | `agent_explain.mdk` | What may be said of the interface dispatches at a source position, from the typechecker's record | `explainAt` |
+| `mcp_dispatch.mdk` | The MCP tool `medaka_explain_dispatch`: its schema, the traced check, and its answer as JSON and as text | `explainReply` |
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
+| `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments | — |
 | `mcp_navigation.mdk` | The MCP navigation tools' schemas, argument decoding and JSON | — |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
 | `packed_index.mdk` | A reference index packed into flat arrays, for a server to hold between calls | packed index |

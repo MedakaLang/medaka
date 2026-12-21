@@ -24,6 +24,7 @@ intField key j = andThen (get key j) asInt
 countField : String -> Json -> Int
 countField key j = optionOr 0 (intField key j)
 
+export
 items : String -> Json -> List Json
 items key j = option [] toList (andThen (get key j) asArray)
 
@@ -36,6 +37,7 @@ counted : Int -> String -> String
 counted 1 noun = "1 \{noun}"
 counted n noun = "\{n} \{noun}s"
 
+export
 positionsNote : String
 positionsNote = "Lines and columns are zero-based (UTF-16)."
 
