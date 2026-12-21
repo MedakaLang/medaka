@@ -304,3 +304,26 @@ test "a jitted lowering makes no static-argument copy" = expectAll [
   expectTrue (contains "$static$" (emittedTwice False)),
   expectFalse (contains "$static$" (emittedTwice True)),
 ]
+
+-- A copy of `thirds` made for `small` would take no parameters.
+test "a function whose only parameter is the known function is not copied" =
+  expectKept
+    "(CApp (CVar \"thirds\" AGlobal) ((CVar \"small\" AGlobal)) CallExact true)"
+    "4"
+    (passCase
+      "use"
+      """
+thirds : (Int -> Bool) -> Int
+thirds keep = go 3
+  where
+    go 0 = 0
+    go n = if keep n then n + go (n - 1) else 1 + go (n - 1)
+
+small : Int -> Bool
+small n = n < 3
+
+use : Int -> Int
+use _ = thirds small
+
+main = use 0
+""")
