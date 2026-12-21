@@ -22,7 +22,9 @@
    streams on stdin and writes temp projects, neither of which the interpreter
    binds. -}
 
-import test_process.{medakaBin, medakaRoot, boundedVerbSeconds, withScratchDir}
+import test_process.{
+  medakaBin, medakaRoot, boundedVerbSeconds, makeSymlink, withScratchDir
+}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
   expectTextContainsAll, expectFalse, fail, pass
@@ -1216,7 +1218,7 @@ test "mcp telemetry records completion and cancellation requests without payload
 wrapperDefaultCase : String -> <Exec, IO, FileRead> Expectation
 wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
   "-c",
-  "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_LOG; CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < /dev/null; test ! -e \"$1/.medaka-mcp.log\"",
+  "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_LOG; MEDAKA_MCP_PREFIX=\"$1/none\" CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < /dev/null; test ! -e \"$1/.medaka-mcp.log\"",
   "sh",
   dir,
   medakaBin (),
@@ -1873,21 +1875,20 @@ identityRow input root want = match boundedVerbSeconds 30 "sh" [
   input,
 ]
   Err e => fail "could not spawn: \{e}"
-  Ok (code, out, _) => expectAll [
-    expectEqual 0 code,
+  Ok (0, out, err) => expectAll [
     expectEqual [Some want, Some want, None] (statedSources out),
+    expectEqual (want == "stale") (contains "warning:" err),
   ]
+  Ok (code, _, err) => fail "exited \{intToString code}: \{err}"
 
 -- A root with the real library and, when [compiler] names a source, a compiler
 -- directory that is not the one the binary was built from.
-otherRoot : String -> List String -> <Exec, IO, FileRead> Result String Unit
+otherRoot : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, FileLink> Result String Unit
 otherRoot dir sources = do
   mapErr display (makeDirAll dir)
-  linked <- boundedVerbSeconds 5 "ln" [
-    "-s",
-    "\{medakaRoot ()}/stdlib",
-    "\{dir}/stdlib",
-  ]
+  makeSymlink "\{medakaRoot ()}/stdlib" "\{dir}/stdlib"
   match sources
     [] => Ok ()
     name :: _ => do
