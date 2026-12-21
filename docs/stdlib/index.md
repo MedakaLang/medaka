@@ -966,6 +966,19 @@ Composable decoders from JSON values to application types.
 - [`oneOf`](json.decoder.md#oneof): `List (DecoderE e a) -> DecoderE e a`
 - [`failWith`](json.decoder.md#failwith): `String -> DecoderE e a`
 
+## [`json.encoder`](json.encoder.md)
+
+Builders that turn application values into JSON values.
+
+- [`nullable`](json.encoder.md#nullable): `(a -> <e> Json) -> Option a -> <e> Json`
+- [`list`](json.encoder.md#list): `(a -> <e> Json) -> List a -> <e> Json`
+- [`array`](json.encoder.md#array): `(a -> <e> Json) -> Array a -> <e> Json`
+- [`fromMap`](json.encoder.md#frommap): `(v -> <e> Json) -> Map String v -> <e> Json`
+- [`Member`](json.encoder.md#member): `data Member  -- abstract: the constructors are not exported`
+- [`field`](json.encoder.md#field): `String -> Json -> Member`
+- [`optionalField`](json.encoder.md#optionalfield): `String -> (a -> <e> Json) -> Option a -> <e> Member`
+- [`object`](json.encoder.md#object): `List Member -> Json`
+
 ## [`list`](list.md)
 
 Operations on `List a`.
