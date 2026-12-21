@@ -1,0 +1,31 @@
+-- A `where` value is computed after every sibling value it reaches, here through a
+-- function it calls.
+-- Expected, derived from the source:
+-- `f 3`: b = 3, a = g 1 = 1 + 3 = `4`.
+-- `through 3`: the same bindings in another order, so `4`.
+-- `names "q"`: b = "q", a = g "p" = `["p", "q"]`.
+f : Int -> Int
+f x = a
+  where
+    g y = y + b
+    a = g 1
+    b = x
+
+through : Int -> Int
+through x = a
+  where
+    a = g 1
+    g y = y + b
+    b = x
+
+names : String -> List String
+names x = a
+  where
+    g y = [y, b]
+    a = g "p"
+    b = x
+
+main =
+  println (f 3)
+  println (through 3)
+  println (debug (names "q"))

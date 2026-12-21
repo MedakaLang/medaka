@@ -721,6 +721,11 @@ inlang-frontend-desugar-test:
 inlang-frontend-import-qualifier-test:
 	./medaka test compiler/frontend/import_qualifier_test.mdk
 
+## compiler/frontend/let_order_test.mdk is a `*_test.mdk` sibling, outside every
+## entry's import closure ([W-MODULE-BLIND]): it pins the order a `where` group runs in.
+inlang-frontend-let-order-test:
+	./medaka test compiler/frontend/let_order_test.mdk
+
 ## compiler/frontend/visibility_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the producer's facets.
 inlang-frontend-visibility-test:

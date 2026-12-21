@@ -30,6 +30,7 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `syntax_source.mdk` | Immutable original text, scanner comments, token coverage, strict parse and bounded recovery | `SyntaxSource`, `publishSyntax`, `renderOriginal` |
 | `desugar.mdk` | Lowers sugar (guards, sections, interpolation, comprehensions, do, `?`, deriving) to the core AST; runs after parse, before resolve; owns the shared `mapExpr`/`mapDecl` traversal | `desugar` |
 | `resolve.mdk` | Name environment and scope checks: unbound names, duplicates, privacy; single-file and multi-module paths | `resolveProgram`, `resolveModulesToLines` |
+| `let_order.mdk` | The order a local binding group (`where`) runs in: a stamped group's members, a value after every value it reaches, ties by source position; called by the binding-reference stamp | `orderLetGroup` |
 | `visibility.mdk` | A module's export surface, built from its declarations and the surfaces of the modules it re-exports; imports no resolver state | `ModuleExports`, `buildExportsWith`, `coreExports` |
 | `marker.mdk` | Rewrites interface-method and constrained-function occurrences to marked nodes; not on `check`/`run`/`build` (typecheck marks per binding group) | `markWithPrelude` |
 | `exhaust.mdk` | Guard-fall-through check on the raw pre-desugar AST via the pattern-matrix `useful` recursion; match exhaustiveness is in `types/` | `checkGuardExhaustiveness` |
