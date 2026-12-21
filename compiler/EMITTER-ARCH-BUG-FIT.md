@@ -80,7 +80,7 @@ ones, mapped to the target document's R4 fact ledger:
 | F6 evidence and dispositions (#3966; unblocked 2026-10-10) | none open: #1068, #1020, #1046 and the route half of #1265 closed 2026-09-27 (M-EVIDENCE, PR #3480) |
 | F7 capability manifest | #2426 (`sleepMs` has no WasmGC host import, bare trap) |
 | R5 plan record | #2312 (needs-repro; the two topo-sort dedups), #1030/#1061-class reach and index duplication |
-| Physical residual, no fact | #1469 (WasmGC illegal cast through a multi-constructor record field; the interpreter is correct, both backends are not: #1465), #1359 (mangler has no re-export arm; a `private_mangle` fix pending ruling 3) |
+| Physical residual, no fact | #1469 (WasmGC illegal cast through a multi-constructor record field; fixed: the read goes through the type's root struct), #1359 (mangler has no re-export arm; a `private_mangle` fix pending ruling 3) |
 | Upstream, out of arc | #2397 (mismatched clause arity accepted by typecheck), #1560, #1575, #1579, #1904, #1944, #1956, #1981, #2028, #2049, #2052, #2054, #2056, #2557 and the rest of the `ws:typecheck` population |
 
 **Re-derived 2026-10-10, after sprint lowering-says-it-once landed R4 rows F1,

@@ -305,6 +305,7 @@ import support.util.{
   lookupAssoc,
   listLen,
   maxI,
+  minI,
   setRefName,
   startsWith,
   u64HalvesHex,
@@ -2513,12 +2514,14 @@ userTypesWithCtors : Prog -> List String
 userTypesWithCtors (Prog _ typeNames _ _ _ _ _ _ _) =
   filterList (t => not (isReservedType t)) typeNames
 
--- per-type: a root struct (just the i32 tag) + one struct per PAYLOAD ctor (tag +
--- fields), each declared `(sub $root …)`.  Nullary ctors get no struct.
+-- per-type: a root struct (the i32 tag, then the fields `rootFieldCount` gives it) +
+-- one struct per PAYLOAD ctor (tag + fields), each declared `(sub $root …)`.  Nullary
+-- ctors get no struct.
 emitTypeStructs : Prog -> String -> List String
 emitTypeStructs prog ty =
   let ctors = ctorsOfType prog ty
-  let root = "    (type $" ++ typeRootName ty ++ " (sub (struct (field i32))))"
+  let root =
+    "    (type $\{typeRootName ty} (sub (struct (field i32)\{payloadFieldsW (rootFieldCount prog ctors)})))"
   let payloadStructs = flatMap (emitCtorStruct prog ty) ctors
   [root] ++ payloadStructs
 
@@ -2533,10 +2536,21 @@ emitCtorStruct prog ty ctor =
     -- `(ref eq)` here (no per-field type), so all payload fields are made `mut`; this is
     -- output-neutral (`mut` only PERMITS mutation — nothing writes them yet), following
     -- the `$refbox`/`$arr` precedent.
-    let fields = joinWith "" (replicate arity " (field (mut (ref eq)))")
     [
-      "    (type $\{ctorStructName ctor} (sub $\{typeRootName ty} (struct (field i32)\{fields})))",
+      "    (type $\{ctorStructName ctor} (sub $\{typeRootName ty} (struct (field i32)\{payloadFieldsW arity})))",
     ]
+
+payloadFieldsW : Int -> String
+payloadFieldsW n = joinWith "" (replicate n " (field (mut (ref eq)))")
+
+-- The payload fields the root struct of a type with constructors `ctors` holds: the
+-- positions every constructor fills, so a field all of them declare at one position is
+-- read without knowing which one built the value.  A type with one constructor needs
+-- none, since its reads name that constructor.
+rootFieldCount : Prog -> List String -> Int
+rootFieldCount _ ([] | [_]) = 0
+rootFieldCount prog (c :: rest) =
+  fold (n ctor => minI n (ctorArity prog ctor)) (ctorArity prog c) rest
 
 -- reserved Option/Result/Ordering: declare each type's root + payload structs.
 -- Emitted UNCONDITIONALLY in ref-mode (they are small; unused struct types are
@@ -9587,6 +9601,9 @@ emitRecordRef prog env d name fields =
 -- field access `r.label`: cast to the record's ctor struct and struct.get the field
 -- at index (1 + its declared ordinal), both stamped by `core_ir_lower`.  The label
 -- `value` with no ordinal is the `Ref` read, as in llvm_emit's `emitFieldAccess`.
+-- The stamp names one constructor of the record's type, and the value may have been
+-- built by another: a field every constructor holds is read through the type's root
+-- struct (`fieldReadStruct`).
 emitFieldAccessRef : Prog ->
   Env ->
   Int ->
@@ -9601,10 +9618,11 @@ emitFieldAccessRef prog env d ex label recName ord =
     emitRefExpr prog env d ex
       ++ ["ref.cast (ref $refbox)", "struct.get $refbox 0"]
   else if ord >= 0 then
+    let struct = typeNameW prog (fieldReadStruct prog recName ord)
     emitRefExpr prog env d ex
       ++ [
-        "ref.cast (ref $" ++ typeNameW prog (ctorStructName recName) ++ ")",
-        "struct.get $\{typeNameW prog (ctorStructName recName)} \{intToString (ord + 1)}",
+        "ref.cast (ref $\{struct})",
+        "struct.get $\{struct} \{intToString (ord + 1)}",
       ]
   else
     gapLP
@@ -9612,6 +9630,16 @@ emitFieldAccessRef prog env d ex label recName ord =
       ("ref-mode: CFieldAccess on unknown field '"
         ++ label
         ++ "' (no record ctor in the field-order table)")
+
+-- The struct a read of field `ord` casts to: the root of the constructor's type when
+-- the root holds that field, else the constructor's own struct.
+fieldReadStruct : Prog -> String -> Int -> String
+fieldReadStruct prog ctor ord =
+  let ty = ctorTypeName prog ctor
+  if ord < rootFieldCount prog (ctorsOfType prog ty) then
+    typeRootName ty
+  else
+    ctorStructName ctor
 
 -- functional update `{ base | f = v … }`: copy the base's struct, overriding the
 -- fields at the stamped ordinals.
