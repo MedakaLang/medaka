@@ -169,10 +169,7 @@ import driver.main_autoprint.{
   valueMainCandidate,
 }
 import eval.eval.{runJsonMode}
-import tools.test_cmd.{
-  runTestGradedReport, runTestOne, checkTestMdkRoster, testFilesGo,
-  WalkOutcome(..), runEvalWorker
-}
+import tools.test_cmd.{runTestGradedReport, runTestOne, runEvalWorker}
 import tools.test_json.{
   cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
 }
@@ -183,6 +180,7 @@ import tools.test_options.{
 }
 import tools.test_seed.{initTestSeed, printTestSeedLine}
 import tools.test_selection.{filterMatchedNothing, filterMatchedNothingText}
+import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.eval_props.{EvalWorkerRequest(..)}

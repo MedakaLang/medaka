@@ -1,28 +1,18 @@
 -- End-to-end tests of `medaka test`, and unit tests of `tools/test_cmd.mdk`'s
 -- own entry points.
 
-import frontend.ast.{Decl}
-import frontend.parser.{parse, parseLocated}
 import tools.doctest.{Engine(..), ExResult(..), RunResult(..)}
-import tools.test_cmd.{
-  treesUnread, childJobsPrefix, childGcMarkersPrefix, helperElabDiags,
-  WrittenProgram(..), runTest, besideRuntime, noSelectedResult, childDied,
-  attributeEvalAbort, testChildArgs, walkAckLine, childAckPrefix
-}
 import tools.test_options.{
   PhaseScope(..), TestOptions(..), typecheckFirst, Report(..)
+}
+import tools.test_cmd.{
+  runTest, besideRuntime, noSelectedResult, attributeEvalAbort
 }
 import tools.native_probe.{armResultsFor, NativeArmResults(..)}
 import tools.probe_transcript.{abortLine}
 import tools.eval_props.{EvalWorkerRequest(..), EvalWorkerRows(..)}
 import tools.prop_runner.{PropResult(..), PropStatus(..), PropRequest(..)}
 import tools.probe_backend.{ProbeBackend(..)}
-import frontend.desugar.{desugar}
-import frontend.resolve.{openWalk, resolveGraph}
-import types.typecheck.{defaultDriveInputs, elaborateModules}
-import eval.eval.{Value(..), evalOneFacts, force}
-import types.program_facts.{factsOfElab}
-import support.util.{lookupAssoc}
 import io.{runVerb}
 import string.{
   contains, indexOf, trim, lines, words, startsWith, join, endsWith, repeat,
@@ -37,12 +27,6 @@ import json.{Json(..)}
 import test_process.{makeSymlink, medakaBin, underRoot, withScratchDir}
 import int as Int
 import json as J
-
-noProps : List Decl
-noProps = parse "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f 1 == 2\n"
-
-withProp : List Decl
-withProp = parse "prop \"p\" (x : Int) = x == x\n"
 
 erroredText : ExResult -> String
 erroredText (Errored text) = text
@@ -62,18 +46,6 @@ test "a compiled engine's rows name the engine that ran them" = expectAll [
   expectFalse (typecheckFirst [EngInterp]),
 ]
 
-test "a native-only run with no props leaves the trees unread" =
-  expectTrue (treesUnread [EngNative] noProps)
-
-test "any interpreter engine reads the trees" = expectAll [
-  expectFalse (treesUnread [EngInterp] noProps),
-  expectFalse (treesUnread [EngInterp, EngNative] noProps),
-  expectFalse (treesUnread [EngNative, EngInterp] noProps),
-]
-
-test "a target with props reads the trees, even native-only" =
-  expectFalse (treesUnread [EngNative] withProp)
-
 nativeBuilt : Option NativeArmResults
 nativeBuilt =
   Some (NativeArmResults NativeProbe (RunResult 0 0 0 0 []) [] [] [])
@@ -84,44 +56,6 @@ test "a merged probe stands only for the engine whose backend built it" = expect
     expectFalse (isSome (armResultsFor EngWasm nativeBuilt)),
     expectFalse (isSome (armResultsFor EngInterp nativeBuilt)),
   ]
-
--- A program whose value reads a method occurrence's published evidence.
-methodProgram : List (String, List Decl)
-methodProgram = [
-  (
-    "helper_probe",
-    desugar
-      (parseLocated
-        "interface Def a where\n  def : a\nimpl Def Int where\n  def = 7\nmain : Int\nmain = def\n"),
-  ),
-]
-
--- `main` of the trees one drive elaborated, evaluated after the helper validation's
--- diagnostics-only drive has run, against the facts of the drive that elaborated
--- them, as the property worker does.
-mainAfterHelperDiags : Unit -> Int
-mainAfterHelperDiags _ =
-  let elab =
-    elaborateModules
-      defaultDriveInputs
-      (resolveGraph (openWalk [] []) methodProgram)
-  let coreE = elab.erCore
-  let modulesE = elab.erModules
-  let _ = helperElabDiags WrittenProgram {
-    runtime = [],
-    core = [],
-    modules = methodProgram,
-  }
-  let facts = factsOfElab elab
-  let bindings = evalOneFacts facts coreE ("helper_probe", flatMap snd modulesE)
-  match lookupAssoc "main" bindings
-    Some value => match force value
-      VInt n => n
-      _ => -1
-    None => -2
-
-test "trees elaborated before a helper diagnostics drive still evaluate" =
-  expectEqual 7 (mainAfterHelperDiags ())
 
 -- The programs the directory-run fixtures write: one test that fails, one that
 -- passes, and one that does not parse.
@@ -390,27 +324,6 @@ test "a directory run is the same serial or concurrent, in order, naming only un
       ]
       _ => fail "could not spawn medaka test")
 
-closedReport : String
-closedReport =
-  "running doctests in t/a_test.mdk\n  (no doctests found)\n  FAIL t/a_test.mdk:5: a bad [native]\n\nt/a_test.mdk: 1/2 passed (1 failed, 0 errors, 0 known-red)\n"
-
-test "childDied: a child that exits 1 after its summary line did not die" = expectAll
-  [
-    expectFalse (childDied "t/a_test.mdk" 1 closedReport),
-    expectFalse
-      (childDied
-        "t/a_test.mdk"
-        1
-        "t/a_test.mdk: 1/1 passed\n\nt/a_test.mdk: total 1/2 passed (1 failed)\n"),
-  ]
-
-test "childDied: no stdout, or a status other than 0 or 1, is a death" = expectAll
-  [
-    expectTrue (childDied "t/a_test.mdk" 1 ""),
-    expectTrue (childDied "t/a_test.mdk" 139 closedReport),
-    expectTrue (childDied "t/a_test.mdk" 2 closedReport),
-  ]
-
 test "abortLine: the last runtime error line is the abort, else the first non-empty line" = expectAll
   [
     expectEqual
@@ -426,31 +339,6 @@ test "abortLine: the last runtime error line is the abort, else the first non-em
       (abortLine ["runtime error [E-ONLY]: x"]),
     expectEqual "first" (abortLine ["", "first", "second"]),
   ]
-
-test "childDied: an exit 0 needs the line that says the file ran to the end" = expectAll
-  [
-    expectTrue (childDied "t/a_test.mdk" 0 ""),
-    expectTrue
-      (childDied
-        "t/a_test.mdk"
-        0
-        "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
-    expectTrue (childDied "t/a_test.mdk" 0 "t/a_test.mdk: 1/1 passed\n"),
-    expectTrue
-      (childDied "t/a_test.mdk" 0 (walkAckLine "t/b_test.mdk" ++ "\n")),
-    expectFalse
-      (childDied "t/a_test.mdk" 0 (walkAckLine "t/a_test.mdk" ++ "\n")),
-    expectFalse
-      (childDied
-        "t/a_test.mdk"
-        0
-        "t/a_test.mdk: 1/1 passed\n\{walkAckLine "t/a_test.mdk"}\n"),
-  ]
-
-test "a walked child is asked to acknowledge its own file" =
-  expectEqual
-    ["MEDAKA_TEST_WALK_ACK=t/a_test.mdk"]
-    (childAckPrefix "t/a_test.mdk")
 
 -- Files a quiet run prints nothing for: a module with nothing to test and a
 -- file whose one property passes.
@@ -499,35 +387,6 @@ test "a directory run does not show the line a child acknowledges with" = silent
     expectFalse (contains "test runner died" e),
   ])
 
-test "childDied: a summary for another file, or a cut-off report, is a death" = expectAll
-  [
-    expectTrue
-      (childDied "t/a_test.mdk" 1 "t/b_test.mdk: 1/2 passed (1 failed)\n"),
-    expectTrue
-      (childDied
-        "t/a_test.mdk"
-        1
-        "running doctests in t/a_test.mdk\n  (no doctests found)\n  ok   t/a_test.mdk:3: a ok [native]\n  FAIL t/a_test.mdk:5: a bad [native]\n"),
-    expectTrue
-      (childDied
-        "t/a_test.mdk"
-        1
-        "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
-  ]
-
-test "childDied: a property result row is a closed report" = expectAll [
-  expectFalse
-    (childDied
-      "t/p_test.mdk"
-      1
-      "running doctests in t/p_test.mdk\n  (no doctests found)\nTesting \"bad\" [native] ... FAILED (n = 0)\n  Seed: 1; Cases: 100\n"),
-  expectTrue
-    (childDied
-      "t/p_test.mdk"
-      139
-      "Testing \"bad\" [native] ... FAILED (n = 0)\n"),
-]
-
 dirWithSlowFirst : String -> <FileWrite> Result String Unit
 dirWithSlowFirst dir = do
   _ <- writeFile
@@ -554,22 +413,6 @@ test "a slow first file still prints first under concurrent jobs" = withScratchD
         appearsBefore "fast two" "fast three" o4,
       ]
       _ => fail "could not spawn medaka test")
-
-test "children split the budget with the outer fan-out" = expectAll [
-  expectEqual ["MEDAKA_TEST_JOBS=2"] (childJobsPrefix 2 4),
-  expectEqual ["MEDAKA_TEST_JOBS=4"] (childJobsPrefix 1 4),
-  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 4 4),
-  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 8 4),
-  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 1 1),
-  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 0 1),
-]
-
-test "GC_MARKERS: caller env beats the concurrent-children default" = expectAll
-  [
-    expectEqual ["GC_MARKERS=1"] (childGcMarkersPrefix "" 4),
-    expectEqual [] (childGcMarkersPrefix "4" 4),
-    expectEqual [] (childGcMarkersPrefix "" 1),
-  ]
 
 dirWithKnobProbe : String -> <FileWrite> Result String Unit
 dirWithKnobProbe dir = dirWithKnobProbeFor dir knobProbeSource
@@ -2406,18 +2249,6 @@ test "an abort before the marker, or after every row, errors every request and r
               ("t2", 12, Pass "1" "1"),
             ])),
     ]
-
-test "a directory child is told --quiet only when the run is quiet" = expectAll
-  [
-    expectEqual
-      0
-      (count (== "--quiet") (testChildArgs evalRun EveryRow None "f.mdk")),
-    expectEqual
-      1
-      (count
-        (== "--quiet")
-        (testChildArgs evalRun OmitPlainPasses None "f.mdk")),
-  ]
 
 -- The lines `--quiet` leaves out of the human report: the doctest header, the
 -- note that a file has no doctests, an `ok` line, a passing property's row,

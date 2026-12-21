@@ -59,8 +59,10 @@ set of entries (#4141).
 | `test_selection.mdk` | Which doctests, properties and tests of a target one run selects: `--filter`, the phases asked for, the pins' seeds and case counts | `loadTargetPins`, `propRequestsFor`, `runsTests` |
 | `test_seed.mdk` | The one seed of a run, and how a failed or aborted run reports it | `initTestSeed`, `armAbortReport` |
 | `test_gate.mdk` | How a target is judged before its tests run: the rule, its trust, the refusal text | `gateRuleFor`, `gateRefusal`, `TestReportError` |
+| `test_trees.mdk` | The prelude, graph and elaborated trees a run prepares, and the gate verdict read off the same elaboration | `prepareMulti`, `singleFileGate`, `ProgramTrees` |
 | `test_report.mdk` | The graded rows of a run and the human report printed from them | `GradedReport`, `Tally`, `printTotalLine` |
 | `test_json.mdk` | The `--json` envelope of one file | `cliGradedTestReportJson` |
+| `test_walk.mdk` | A directory run: each child's argv and environment, and how its result is read | `testFilesGo`, `checkTestMdkRoster` |
 | `test_runner.mdk` | The `test "…"` declaration runner returning an `Expectation` value | test rows |
 | `doctest.mdk` | Doctest extraction and running | `ExResult` |
 | `native_doctest.mdk` | The native doctest engine: compile the module plus examples, run, report | native engine |
@@ -93,7 +95,7 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_cmd.mdk`, `refindex.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 

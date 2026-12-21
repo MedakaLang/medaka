@@ -648,11 +648,6 @@ count = 1
 
 [[entry]]
 file = "compiler/tools/test_cmd.mdk"
-rule = "rule-comment-shout"
-count = 1
-
-[[entry]]
-file = "compiler/tools/test_cmd.mdk"
 rule = "rule-param-clump"
 count = 1
 
