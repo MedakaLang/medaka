@@ -23,7 +23,7 @@ import backend.wasm_demand as WD
 import backend.wasm_demand.{JsImport(..), WasmDemand(..)}
 import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
-import ir.core_walk.{guardBinders, patBinders}
+import ir.core_walk.{armChildren, guardBinders, patBinders}
 -- lint-disable-file rule-prefer-assign-op
 -- ⚠️ The `setRef r v` -> `r := v` migration DELIBERATELY SKIPS this file (#1746).
 -- `test/wasm/diff_wasm_typed.sh` pins ~60 of this file's `setRef` call sites as
@@ -8648,8 +8648,10 @@ emitGuardArmTail prog env arity d root occs arms i fail =
       let gLabel = labelName WN.WGuardTail d
       let (tests, binds, env2) = patTestBind prog pat root gLabel env
       -- #379: guards now thread the env (a CGBind binds names the body can see), so the
-      -- body is emitted under env3, not env2.
-      let (gcode, env3) = emitGuardChainRef prog env2 0 gLabel guards
+      -- body is emitted under env3, not env2.  Unlike the body, which nothing returns
+      -- from, a failed guard goes on to the fail subtree: the guards are emitted at `d`,
+      -- above every scrutinee and focus stash that subtree reads back.
+      let (gcode, env3) = emitGuardChainRef prog env2 d gLabel guards
       let armCode =
         ["block " ++ gLabel]
           ++ indent
@@ -9949,8 +9951,7 @@ emitGuardArmRef prog env d decLabel root occs arms i fail =
 -- `collectGuardLocals`.  ONE slot per function suffices: a stash is consumed
 -- (tests ++ binds, into named locals) immediately after it is set, and a nested CGBind
 -- inside the RHS finishes evaluating before the outer `local.set` — live ranges never
--- overlap, so no depth indexing is needed (unlike the `__rf<d>` scratch pool, which
--- `maxIndexAt` sizes by walking arm BODIES only, never their guards).
+-- overlap, so no depth indexing is needed (unlike the `__rf<d>` scratch pool).
 -- emit a clause's guard chain left-to-right, THREADING the env: a `CGBind p <- e` binds
 -- names that later guards AND the body can see -- which the old `flatMap` over a
 -- FIXED env could not express.  A CGBool tests the unboxed i31 Bool; a
@@ -10904,11 +10905,11 @@ maxIndexAt (CDecision scrut arms tree) d =
   let scrutI = maxIndexAt scrut d
   let treeI = maxIndexTree tree (d + 1)
   let armDepth = d + 1 + treeSwitchNesting tree
-  let armsI = foldMaxI (map (a => maxIndexAt (armBody a) armDepth) arms)
+  let armsI = foldMaxI (map (a => maxIndexAtArm a armDepth) arms)
   maxI d (maxI scrutI (maxI treeI armsI))
 maxIndexAt (CMatch scrut arms) d =
   let scrutI = maxIndexAt scrut d
-  let armsI = foldMaxI (map (a => maxIndexAt (armBody a) (d + 1)) arms)
+  let armsI = foldMaxI (map (a => maxIndexAtArm a (d + 1)) arms)
   maxI d (maxI scrutI armsI)
 maxIndexAt (CIf c t f) d =
   maxI (maxIndexAt c d) (maxI (maxIndexAt t d) (maxIndexAt f d))
@@ -10968,6 +10969,10 @@ maxIndexAt (CRangeArray lo hi _) d =
 maxIndexAt (CStatic e) d = maxIndexAt e d
 maxIndexAt _ d = d - 1
 
+-- an arm's guards are emitted inside the tree, no deeper than its body.
+maxIndexAtArm : CArm -> Int -> Int
+maxIndexAtArm arm d = foldMaxI (map (e => maxIndexAt e d) (armChildren arm))
+
 -- the deepest switch nesting in a tree (each CTSwitch increments the emit depth by
 -- 1 for its subtrees; an arm body at a leaf is emitted at decision-depth + this).
 -- A constructor switch emits its default subtree inside the same tower as its
@@ -11005,8 +11010,8 @@ letStashIndex _ e d = maxIndexAt e d + 1
 
 -- the highest scratch index used emitting a decision tree at depth d (a CTSwitch
 -- stashes the focus at index d and recurses subtrees, the default included, at d+1;
--- leaves/guards re-emit arm bodies via emitTreeRef at the same depth, accounted by the
--- arm walk above).
+-- leaves/guards emit guards and arm bodies at the same depth, accounted by the arm
+-- walk above).
 maxIndexTree : CTree -> Int -> Int
 maxIndexTree (CTFail _) d = d - 1
 maxIndexTree (CTLeaf _) d = d - 1
