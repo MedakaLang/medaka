@@ -5,7 +5,8 @@
    one from a year, a month and a day and answers `None` for a day that does
    not exist, and `year`, `month` and `day` read it back. `fromEpochDays` and
    `toEpochDays` convert to and from a count of days since 1970-01-01,
-   `addDays` and `daysBetween` do arithmetic in whole days, and `weekday`,
+   `addDays` and `daysBetween` do arithmetic in whole days, `addMonths` and
+   `addYears` in calendar months and years, and `weekday`,
    `dayOfYear`, `daysInMonth` and `isLeapYear` read the calendar. `formatIso`
    and `parseIso` convert to and from ISO 8601 text. `today` reads the host
    clock.
@@ -50,6 +51,9 @@ minYear = 0 - 999999
 
 maxYear : Int
 maxYear = 999999
+
+outsideYears : String
+outsideYears = "time.date: the date is outside the years -999999 to 999999"
 
 -- Days since 1970-01-01 for a year, month and day. Hinnant's days_from_civil.
 daysFromCivil : Int -> Int -> Int -> Int
@@ -165,7 +169,7 @@ export
 fromEpochDays : Int -> Date
 fromEpochDays n =
   if n < minEpochDays || n > maxEpochDays then
-    panic "time.date: the date is outside the years -999999 to 999999"
+    panic outsideYears
   else match civilFromDays n
     (y, m, d) => Date { year = y, month = m, day = d }
 
@@ -190,6 +194,57 @@ toEpochDays d = daysFromCivil d.year d.month d.day
 export
 addDays : Int -> Date -> Date
 addDays n d = fromEpochDays (toEpochDays d + n)
+
+-- A count of months since January of year 0, negative before it.
+monthIndex : Date -> Int
+monthIndex d = d.year * 12 + (d.month - 1)
+
+-- The date in year `y` and month `m` with the day `d`, or the month's last
+-- day when it is shorter. The year must already be in range.
+clampedDate : Int -> Int -> Int -> Date
+clampedDate y m d = Date { year = y, month = m, day = min d (monthLength y m) }
+
+{- | The date a number of months later, or earlier when the number is
+   negative.
+
+   The day of the month stays the same when the new month has it, and is
+   otherwise the new month's last day: January 31st plus one month is
+   February 28th, or February 29th in a leap year.
+   Panics when the result is outside the years -999999 to 999999.
+
+   > map (d => formatIso (addMonths 1 d)) (fromYmd 2024 1 31)
+   Some "2024-02-29"
+   > map (d => formatIso (addMonths (-2) d)) (fromYmd 2024 1 15)
+   Some "2023-11-15" -}
+export
+addMonths : Int -> Date -> Date
+addMonths n d =
+  let from = monthIndex d
+  if n < minYear * 12 - from || n > maxYear * 12 + 11 - from then
+    panic outsideYears
+  else
+    let to = from + n
+    clampedDate (floorDiv to 12) (floorMod to 12 + 1) d.day
+
+{- | The date a number of years later, or earlier when the number is
+   negative.
+
+   February 29th becomes February 28th in a year that is not a leap year,
+   and every other date keeps its month and day. `addYears n` is
+   `addMonths (12 * n)`.
+   Panics when the result is outside the years -999999 to 999999.
+
+   > map (d => formatIso (addYears 1 d)) (fromYmd 2024 2 29)
+   Some "2025-02-28"
+   > map (d => formatIso (addYears 4 d)) (fromYmd 2024 2 29)
+   Some "2028-02-29" -}
+export
+addYears : Int -> Date -> Date
+addYears n d =
+  if n < minYear - d.year || n > maxYear - d.year then
+    panic outsideYears
+  else
+    clampedDate (d.year + n) d.month d.day
 
 {- | The number of days from `start` to `end`, negative when `end` is
    earlier.
