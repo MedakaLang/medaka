@@ -53,7 +53,12 @@ import json.{
   asInt,
   asArray,
 }
-import string.{stripCR, byteLength, startsWith}
+import string.{stripCR, byteLength}
+import driver.source_stamp.{BuildSources(..)}
+import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
+import tools.mcp_reply.{
+  ReplyBody(..), ReplyStyle(..), ToolReply(..), replyStyle, toolResult
+}
 import tools.mcp_telemetry.{
   TraceContext(..), TraceSettings(..), beginCall, finishCall, recordProtocol
 }
@@ -179,13 +184,11 @@ import regex.{Regex, Match, compileOrPanic, findAll}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
 
--- Protocol revisions this server negotiates, oldest first.  This server is a
--- basic tools-only server (no resources/prompts/sampling), so its wire shape
--- has been protocol-compatible across every revision the SDK has shipped —
--- there's nothing here that changed shape between "2024-11-05" and
--- "2025-11-25". Listed explicitly (rather than derived) per the MCP spec's
--- negotiation rule: echo the client's requested version if it's in this set,
--- else fall back to the newest.
+-- Protocol revisions this server negotiates, oldest first.  The one thing here
+-- whose shape depends on the revision is a tool result (`tools.mcp_reply`).
+-- Listed explicitly (rather than derived) per the MCP spec's negotiation rule:
+-- echo the client's requested version if it's in this set, else fall back to
+-- the newest.
 mcpSupportedVersions : List String
 mcpSupportedVersions = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]
 
@@ -286,7 +289,7 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
 -- can detect (not just be told in a doc to assume) that this server's binary
 -- has drifted from the compiler source at its own MEDAKA_ROOT — the same
 -- fingerprint check `checkSourceStaleness` already uses for the CLI startup
--- warning (medaka_cli.mdk's `sourceStalenessVerdict`), reused here rather than
+-- warning (medaka_cli.mdk's `buildSources`), reused here rather than
 -- reimplemented and threaded down as a closure (mcp.mdk cannot import
 -- medaka_cli — it is the top of the graph and already imports tools.mcp).
 --
@@ -297,32 +300,51 @@ logMcpCall method name args = match getEnv "MEDAKA_MCP_LOG"
 -- fresh-binary response, and one short field on a stale one — never a verbose
 -- per-response note.
 
--- Splice a compact `staleBinary` field onto an already-built tool result
--- (always a `JObject` — every mcpTools handler returns one via
--- `toolTextResult`) ONLY when the live compiler source has diverged from what
--- this binary was built from, and a `stalePreludeInterface` field when the
--- server found `stdlib/core.mdki` stale and checks `core.mdk` instead.
--- Fresh/unknown ⇒ `result` is returned UNCHANGED — zero added tokens in the
--- common case.
-attachStaleness : (Unit -> <IO> Option String) -> Json -> <IO> Json
-attachStaleness stalenessCheck result =
-  let withBinary = match stalenessCheck ()
-    None => result
-    Some compilerDir =>
-      jsonObjectAppend
-        "staleBinary"
-        (JString
-          (stringConcat [
-            "this server's binary predates the compiler source at ",
-            compilerDir,
-            " — results may reflect the OLD compiler. Rebuild with 'make medaka' and reconnect (/mcp).",
-          ]))
-        result
-  -- The prelude interface's verdict was read once, at server start.
-  match lastPreludeStaleLine ()
-    None => withBinary
-    Some line =>
-      jsonObjectAppend "stalePreludeInterface" (JString line) withBinary
+-- What the caller has to know when the live compiler source has diverged from
+-- what this binary was built from. Fresh or unknown sources add nothing.
+staleBinaryNotice : BuildSources -> List (String, Json)
+staleBinaryNotice (UnknownSources | MatchingSources) = []
+staleBinaryNotice (StaleSources compilerDir) = [
+  (
+    "staleBinary",
+    JString
+      "this server's binary predates the compiler source at \{compilerDir} — results may reflect the OLD compiler. Rebuild with 'make medaka' and reconnect (/mcp).",
+  ),
+]
+
+-- The same for a stale `stdlib/core.mdki`, for which the server checks
+-- `core.mdk` instead. Its verdict was read once, at server start.
+stalePreludeNotice : Unit -> <IO> List (String, Json)
+stalePreludeNotice _ =
+  option
+    []
+    (line => [("stalePreludeInterface", JString line)])
+    (lastPreludeStaleLine ())
+
+-- The result of [reply] with the notices about this server. A caller that asks
+-- for the worker's identity judges its sources from that and words the advice
+-- itself, so it gets `staleBinary` as a member only.
+noticedResult : ReplyStyle ->
+  Bool ->
+  BuildSources ->
+  List (String, Json) ->
+  ToolReply ->
+  Json
+noticedResult style judgesItself sources prelude reply =
+  let binary = staleBinaryNotice sources
+  let (told, quiet) = if judgesItself then ([], binary) else (binary, [])
+  let result =
+    toolResult style { reply | notices = reply.notices ++ told ++ prelude }
+  fold (acc (key, value) => jsonObjectAppend key value acc) result quiet
+
+-- The result with this worker's identity in its `_meta`, when [params] asks.
+attachIdentity : Json -> String -> String -> BuildSources -> Json -> <IO> Json
+attachIdentity params version stdlibDir sources result =
+  if identityRequested params then
+    let identity = workerIdentity version stdlibDir sources
+    jsonObjectAppend "_meta" (jObject [(identityKey, identity)]) result
+  else
+    result
 
 -- Append one (key, value) pair onto a `JObject`'s own Array-backed pairs,
 -- preserving insertion order (json.mdk's own invariant).  A total fallback
@@ -366,13 +388,13 @@ toolsListResult = jObject [("tools", jArray (map toolDescriptor mcpTools))]
 --
 -- To add a tool (#249/#250/#251/#252/#255): write its handler, then add ONE
 -- `McpTool` record below.  A handler is
---   runtimeSrc -> coreSrc -> stdlibDir -> args -> <IO> resultJson
+--   runtimeSrc -> coreSrc -> stdlibDir -> args -> <IO> ToolReply
 -- (the prelude sources + stdlib dir are threaded from the driver so a handler can
--- run the compiler pipeline), and returns the tool result Json — typically
--- `{ content: [ { type: "text", text } ], isError }`.
+-- run the compiler pipeline), and returns a `ToolReply`, which the session's
+-- `ReplyStyle` turns into the tool result.
 
 data McpTool =
-  McpTool String String Json (String -> String -> String -> Json -> <IO> Json)
+  McpTool String String Json (String -> String -> String -> Json -> <IO> ToolReply)
 --        name   desc   schema  handler(runtimeSrc coreSrc stdlibDir args)
 
 -- Descriptions are DIRECTIVE (gopls/Serena convention), not just descriptive:
@@ -429,14 +451,14 @@ toolDescriptor (McpTool name desc schema _) = jObject [
 ]
 
 -- Dispatch a tools/call by tool name against `mcpTools`.  `None` ⇒ no such tool
--- (caller emits JSON-RPC -32601).  `Some result` ⇒ the tool's result Json.
+-- (caller emits JSON-RPC -32601).
 callTool : Ref McpSyntaxState ->
   String ->
   String ->
   String ->
   String ->
   Json ->
-  <IO> Option Json
+  <IO> Option ToolReply
 callTool state runtimeSrc coreSrc stdlibDir name args =
   map
     ((McpTool _ _ _ handler) =>
@@ -452,6 +474,13 @@ lookupTool : String -> List McpTool -> Option McpTool
 lookupTool _ [] = None
 lookupTool name (t :: ts) = match t
   McpTool n _ _ _ => if n == name then Some t else lookupTool name ts
+
+-- What outlives one request: the parses kept for the next one, and the style
+-- the last `initialize` chose for tool results.
+data McpSession = McpSession {
+  syntaxState : Ref McpSyntaxState,
+  style : Ref ReplyStyle,
+}
 
 data McpSyntaxState = McpSyntaxState SyntaxCache (List (String, Int)) Int
 
@@ -520,26 +549,23 @@ medakaCheckSchema = jObject [
   ),
 ]
 
--- Wrap a text payload as an MCP tool result: { content:[{type:text,text}], isError }.
-toolTextResult : String -> Bool -> Json
-toolTextResult text isErr = jObject (toolTextFields text isErr)
+succeeded : ReplyBody -> ToolReply
+succeeded body = ToolReply { body = body, isError = False, notices = [] }
 
-toolTextFields : String -> Bool -> List (String, Json)
-toolTextFields text isErr = [
-  (
-    "content",
-    jArray [jObject [("type", JString "text"), ("text", JString text)]],
-  ),
-  ("isError", JBool isErr),
-]
+failed : ReplyBody -> ToolReply
+failed body = ToolReply { body = body, isError = True, notices = [] }
+
+-- A finished report whose own verdict sets `isError`.
+judged : ReplyBody -> Bool -> ToolReply
+judged body isError = ToolReply { body = body, isError = isError, notices = [] }
 
 -- An argument-validation failure, surfaced as an isError:true tool result (NOT a
 -- crash, NOT a JSON-RPC error — the call was well-formed, its arguments weren't).
-toolArgError : String -> Json
-toolArgError msg = toolTextResult msg True
+toolArgError : String -> ToolReply
+toolArgError msg = failed (PlainText msg)
 
 -- The isError:true result for a tool whose `file` argument could not be read.
-cannotReadFile : String -> String -> String -> Json
+cannotReadFile : String -> String -> String -> ToolReply
 cannotReadFile tool path e =
   toolArgError
     (stringConcat [
@@ -551,8 +577,8 @@ cannotReadFile tool path e =
     ])
 
 -- medaka_check handler: run the check pipeline over `file` XOR `source` and return
--- the {"files":[...]} JSON in a text content block.  isError=true iff any
--- diagnostic is a hard error.  Inline `source` is checked WITHOUT touching disk
+-- the {"files":[...]} document.  isError=true iff any diagnostic is a hard error.
+-- Inline `source` is checked WITHOUT touching disk
 -- (checkJsonText), its diagnostics carrying the stable synthetic filename
 -- "<source>" and its imports resolving over the stdlib alone.  `file` is
 -- readFile'd FIRST (#333 — mirrors medaka_symbols/
@@ -563,7 +589,7 @@ cannotReadFile tool path e =
 -- the error as "" — this guard only validates readability; the content it reads is
 -- discarded and checkJsonFile re-reads `path` for the real run, full import
 -- resolution).
-runCheckTool : String -> String -> String -> Json -> <IO> Json
+runCheckTool : String -> String -> String -> Json -> <IO> ToolReply
 runCheckTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldStr "source" args,
@@ -595,23 +621,23 @@ runCheckTool runtimeSrc coreSrc stdlibDir args = match (
       let (json, hasErr) =
         checkJsonFile files False runtimeSrc coreSrc path stdlibDir
       match !notices
-        [] => toolTextResult json hasErr
+        [] => judged (DiagnosticFiles json) hasErr
         messages =>
           let reason = joinWith "\n" (reverse messages)
           if envOr "MEDAKA_STRICT" "" /= "" then
             toolArgError reason
           else
-            jsonObjectAppend
-              "staleStdlibInterfaces"
-              (JString reason)
-              (toolTextResult json hasErr)
+            ToolReply {
+              body = DiagnosticFiles json,
+              isError = hasErr,
+              notices = [("staleStdlibInterfaces", JString reason)],
+            }
   (None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
     let (cj, hasErr) = checkJsonText stdlibDir runtimeSrc coreSrc src
-    let json = ppCheckJson cj
-    toolTextResult json hasErr
+    judged (DiagnosticFiles (ppCheckJson cj)) hasErr
 
 -- ── symbol-name addressing (#849) ───────────────────────────────────────────
 -- `medaka_type_at`/`medaka_definition` accept an alternative to a numeric
@@ -776,7 +802,7 @@ medakaTypeAtSchema = jObject [
 -- text this used to return with no further recourse.  A missing file or bad
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
-runTypeAtTool : String -> String -> String -> Json -> <IO> Json
+runTypeAtTool : String -> String -> String -> Json -> <IO> ToolReply
 runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
@@ -796,29 +822,29 @@ runTypeAtTool runtimeSrc coreSrc stdlibDir args = match (
         let index = indexSource src
         match lineTextAtIndexed index src line
           None =>
-            toolTextResult
-              (stringConcat [
-                "medaka_type_at: line ",
-                intToString line,
-                " does not exist in '",
-                path,
-                "'",
-              ])
-              False
+            succeeded
+              (PlainText
+                (stringConcat [
+                  "medaka_type_at: line ",
+                  intToString line,
+                  " does not exist in '",
+                  path,
+                  "'",
+                ]))
           Some lineText => match symbolColsInSource index line lineText symbol
             [] =>
-              toolTextResult
-                (stringConcat [
-                  "no identifier named '",
-                  symbol,
-                  "' on line ",
-                  intToString line,
-                  " of '",
-                  path,
-                  "' — identifiers on this line: ",
-                  describeIdentifiers (identifiersInLine lineText),
-                ])
-                False
+              succeeded
+                (PlainText
+                  (stringConcat [
+                    "no identifier named '",
+                    symbol,
+                    "' on line ",
+                    intToString line,
+                    " of '",
+                    path,
+                    "' — identifiers on this line: ",
+                    describeIdentifiers (identifiersInLine lineText),
+                  ]))
             [col] => typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
             cols =>
               typeAtManyCols
@@ -846,11 +872,11 @@ typeAtOneCol : String ->
   String ->
   Int ->
   Int ->
-  <IO> Json
+  <IO> ToolReply
 typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col =
   match typeAtPoint runtimeSrc coreSrc stdlibDir path src line col
-    Some ty => toolTextResult ty False
-    None => toolTextResult (typeAtMissNote src line col) False
+    Some ty => succeeded (PlainText ty)
+    None => succeeded (PlainText (typeAtMissNote src line col))
 
 typeAtMissNote : String -> Int -> Int -> String
 typeAtMissNote src line col = match lineTextAt src line
@@ -881,7 +907,7 @@ typeAtManyCols : SourceIndex ->
   Int ->
   String ->
   List Int ->
-  <IO> Json
+  <IO> ToolReply
 typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let header = stringConcat
     [
@@ -897,7 +923,7 @@ typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
   let answers =
     typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir path src line cols
   let bodies = zipWith typeAtColLine cols answers
-  toolTextResult (joinWith "\n" (header :: bodies)) False
+  succeeded (PlainText (joinWith "\n" (header :: bodies)))
 
 typeAtColLine : Int -> Option String -> String
 typeAtColLine col (Some ty) = stringConcat ["  col ", intToString col, ": ", ty]
@@ -947,7 +973,11 @@ regionPosition index off = match offsetToUtf16Position index off
   Some (line, col) => jPosition line col
   None => JNull
 
-symbolsResult : String -> String -> SourceRevision -> PreparedSyntax -> Json
+symbolsResult : String ->
+  String ->
+  SourceRevision ->
+  PreparedSyntax ->
+  ToolReply
 symbolsResult path src revision syntax =
   let result = snapshotSyntaxResult syntax
   let (completeness, stop) = match recoveredCompleteness result
@@ -979,7 +1009,7 @@ symbolsResult path src revision syntax =
         (d => diagnosticJsonOr index JNull (parseDiagnosticToDiag path d))
         (recoveredDiagnostics result),
     )
-  let metadata = jObject [
+  let parse = [
     (
       "origin",
       jObject [
@@ -995,16 +1025,13 @@ symbolsResult path src revision syntax =
   ]
   match symbolsFromRecovered revision syntax
     Err _ => toolArgError "medaka_symbols: snapshot mismatch"
-    Ok symbols =>
-      jObject
-        (toolTextFields (render (jArray symbols)) False
-          ++ [("structuredContent", metadata)])
+    Ok symbols => succeeded (Outline symbols parse)
 
-runSymbolsTool : String -> String -> String -> Json -> <IO> Json
+runSymbolsTool : String -> String -> String -> Json -> <IO> ToolReply
 runSymbolsTool _runtimeSrc _coreSrc _stdlibDir args =
   runSymbolsCached (Ref emptyMcpSyntaxState) args
 
-runSymbolsCached : Ref McpSyntaxState -> Json -> <IO> Json
+runSymbolsCached : Ref McpSyntaxState -> Json -> <IO> ToolReply
 runSymbolsCached state args = match fieldStr "file" args
   None =>
     toolArgError
@@ -1120,11 +1147,11 @@ definitionOneMatch col result = jObject [
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call); every other outcome (hit, miss, ambiguous, out-of-range line) is a
 -- CLEAN, ACTIONABLE result, never a crash.
-runDefinitionTool : String -> String -> String -> Json -> <IO> Json
+runDefinitionTool : String -> String -> String -> Json -> <IO> ToolReply
 runDefinitionTool _runtimeSrc _coreSrc _stdlibDir args =
   runDefinitionCached (Ref emptyMcpSyntaxState) args
 
-runDefinitionCached : Ref McpSyntaxState -> Json -> <IO> Json
+runDefinitionCached : Ref McpSyntaxState -> Json -> <IO> ToolReply
 runDefinitionCached state args = match (
   fieldStr "file" args,
   fieldInt "line" args,
@@ -1144,15 +1171,14 @@ runDefinitionCached state args = match (
           toolArgError
             "medaka_definition: missing argument — provide 'col' (integer) or 'symbol' (string)"
         (Some col, None) =>
-          toolTextResult
-            (render (definitionAtCol path src line col parsed))
-            False
+          succeeded
+            (DefinitionAnswer (definitionAtCol path src line col parsed))
         (None, Some symbol) =>
           let index = indexSource src
           match lineTextAtIndexed index src line
             None =>
-              toolTextResult
-                (render
+              succeeded
+                (DefinitionAnswer
                   (jObject [
                     ("matches", jArray []),
                     (
@@ -1167,11 +1193,10 @@ runDefinitionCached state args = match (
                         ]),
                     ),
                   ]))
-                False
             Some lineText => match symbolColsInSource index line lineText symbol
               [] =>
-                toolTextResult
-                  (render
+                succeeded
+                  (DefinitionAnswer
                     (jObject [
                       ("matches", jArray []),
                       (
@@ -1192,16 +1217,13 @@ runDefinitionCached state args = match (
                         jArray (map identPairJson (identifiersInLine lineText)),
                       ),
                     ]))
-                  False
               [col] =>
-                toolTextResult
-                  (render (definitionAtCol path src line col parsed))
-                  False
+                succeeded
+                  (DefinitionAnswer (definitionAtCol path src line col parsed))
               cols =>
-                toolTextResult
-                  (render
+                succeeded
+                  (DefinitionAnswer
                     (definitionManyCols index path src line symbol cols parsed))
-                  False
   _ =>
     toolArgError
       "medaka_definition: missing or invalid argument — require 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
@@ -1281,7 +1303,7 @@ referencesParams line col includeDecl = jObject [
 -- never writes anything. Off any identifier, or a click that resolves to
 -- nothing indexed, returns an empty `[]` result — never a crash, never a
 -- wrong hit.
-runReferencesTool : String -> String -> String -> Json -> <IO> Json
+runReferencesTool : String -> String -> String -> Json -> <IO> ToolReply
 runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
   fieldInt "line" args,
@@ -1302,7 +1324,7 @@ runReferencesTool runtimeSrc coreSrc stdlibDir args = match (
           src
           (referencesParams line col includeDecl)
           docs
-      toolTextResult (render result) False
+      succeeded (ReferenceLocations result)
   _ =>
     toolArgError
       "medaka_references: missing or invalid argument — require 'file' (string), 'line' (integer), and 'col' (integer)"
@@ -1365,19 +1387,16 @@ fieldBoolOr key dflt j = match get key j
 -- once and `formatSourceChecked` both checks it and formats it, so an
 -- unparseable source returns the located parse diagnostic as an explicit isError
 -- result (never a silent no-op, and never the panicking `formatSource` path).
-fmtResult : Bool -> String -> Json
+fmtResult : Bool -> String -> ToolReply
 fmtResult check src = match fmtOutcome src
   Err failure => failure
-  Ok formatted =>
-    if check then
-      toolTextResult
-        (render (jObject [("clean", JBool (formatted == src))]))
-        False
-    else
-      toolTextResult formatted False
+  Ok formatted => succeeded (if check then
+    FormatVerdict (formatted == src)
+  else
+    PlainText formatted)
 
 -- The formatted text, or the tool error for a source that does not parse.
-fmtOutcome : String -> Result Json String
+fmtOutcome : String -> Result ToolReply String
 fmtOutcome src = match tokenizeWithOffsetPairs src
   (toks, pairs) => match formatSourceChecked src toks pairs
     Err e =>
@@ -1401,7 +1420,7 @@ fmtOutcome src = match tokenizeWithOffsetPairs src
 -- A byte-pinned file's formatted text is not handed back for the caller to
 -- apply: the refusal comes back instead, but only when formatting would change
 -- the text.  `check` only reports a verdict, so it is never refused.
-fmtFileResult : Bool -> String -> String -> <IO> Json
+fmtFileResult : Bool -> String -> String -> <IO> ToolReply
 fmtFileResult check path src = match pinnedRefusal path
   Some refusal if not check => match fmtOutcome src
     Ok formatted if formatted /= src => toolArgError refusal
@@ -1415,7 +1434,7 @@ fmtFileResult check path src = match pinnedRefusal path
 -- worst known source-destroyer (#51: a float literal ≥1e15 round-trips to a
 -- form the lexer can't read back). The formatted text is returned for the
 -- CALLER to apply, exactly as the issue's guardrail requires.
-runFmtTool : String -> String -> String -> Json -> <IO> Json
+runFmtTool : String -> String -> String -> Json -> <IO> ToolReply
 runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
   let check = fieldBoolOr "check" False args
   match (fieldStr "file" args, fieldStr "source" args)
@@ -1594,34 +1613,47 @@ anyDiagErr (d :: rest) = diagIsError d || anyDiagErr rest
 -- `paths` is exactly the set every cross-file rule runs over. `isError` is
 -- true iff any diagnostic is a hard error (severity 1), including parse
 -- errors and findings promoted by `deny`.
-runLintTool : String -> String -> String -> Json -> <IO> Json
+runLintTool : String -> String -> String -> Json -> <IO> ToolReply
 runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
   None =>
     toolArgError
       "medaka_lint: missing or invalid argument — require 'paths' (array of strings)"
-  Some paths =>
-    let disable = lintNameListArg "disable" args
-    let only = lintNameListArg "only" args
-    let deny = lintNameListArg "deny" args
-    -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
-    -- not at all when no index reader is active for these paths (see
-    -- `indexForRun`).
-    let indexResult = indexForRun False only disable paths
-    match indexResult
-      Err faults =>
-        toolTextResult
+  Some paths => match firstUnreadable paths
+    Some (path, e) => cannotReadFile "medaka_lint" path e
+    None => lintReadable paths args
+
+-- The first of [paths] that is not a readable file. The lint pipeline takes one
+-- for an empty source, which has no findings.
+firstUnreadable : List String -> <FileRead> Option (String, String)
+firstUnreadable [] = None
+firstUnreadable (path :: rest) = match readFile path
+  Err e => Some (path, e)
+  Ok _ => firstUnreadable rest
+
+lintReadable : List String -> Json -> <IO> ToolReply
+lintReadable paths args =
+  let disable = lintNameListArg "disable" args
+  let only = lintNameListArg "only" args
+  let deny = lintNameListArg "deny" args
+  -- at most once per REQUEST, not per path (see lintPathsToDiagQuads) — and
+  -- not at all when no index reader is active for these paths (see
+  -- `indexForRun`).
+  let indexResult = indexForRun False only disable paths
+  match indexResult
+    Err faults =>
+      failed
+        (DiagnosticFiles
           (cjAllToJson
             (map
               ((StdlibIndexError { path, source, diagnostic }) =>
                 (path, source, [diagnostic]))
-              faults))
-          True
-      Ok idx =>
-        let quads = lintPathsToDiagQuads idx disable only deny paths
-        let triples = map dropQuadParse quads
-        let cross = projectMcpFindings idx disable only deny quads
-        let merged = mergeProjectIntoTriples cross triples
-        toolTextResult (cjAllToJson merged) (anyTripleHasErr merged)
+              faults)))
+    Ok idx =>
+      let quads = lintPathsToDiagQuads idx disable only deny paths
+      let triples = map dropQuadParse quads
+      let cross = projectMcpFindings idx disable only deny quads
+      let merged = mergeProjectIntoTriples cross triples
+      judged (DiagnosticFiles (cjAllToJson merged)) (anyTripleHasErr merged)
 
 -- ── medaka_test tool ──────────────────────────────────────────────────────────
 
@@ -1851,7 +1883,9 @@ typecheckSkippedField True = [("typecheckSkipped", JBool True)]
 testDeclsSkippedField : List (String, Json)
 testDeclsSkippedField = [("testDeclsSkipped", JBool True)]
 
--- The full structured result body.  `engine`/`note` carry the engine
+-- The full structured result body.  `note` reaches only a session answered in
+-- `JsonText` style; the summary of a `Structured` one names the engine instead.
+-- `engine`/`note` carry the engine
 -- caveat INTO the payload (not just the tool description) so a consumer that
 -- never read the description is still told what these results cover — and,
 -- like the description, both are DERIVED from the engines that actually ran
@@ -1908,7 +1942,7 @@ testReportJson path requested outcome =
 -- argument error, not a crash.  Which engine(s) ran is reported per `engine`/
 -- `note`, DERIVED from the requested `engine` (default native) — see the tool
 -- description too.
-runTestTool : String -> String -> String -> Json -> <IO> Json
+runTestTool : String -> String -> String -> Json -> <IO> ToolReply
 runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
   None =>
     toolArgError
@@ -1925,7 +1959,7 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
         Err err =>
           let failure =
             Err (TestDiagnosticError [(path, tsrc, [parseErrDiag path err])])
-          toolTextResult (render (testReportJson path engines failure)) True
+          failed (TestReport (testReportJson path engines failure))
         Ok decls =>
           let outcome =
             runTestGradedReport
@@ -1942,23 +1976,24 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
                 decls = desugar decls,
                 roots = targetSearchRoots stdlibDir path,
               }
-          toolTextResult
-            (render (testReportJson path engines outcome))
+          judged
+            (TestReport (testReportJson path engines outcome))
             (not (testReportOk outcome))
 
 -- ── tools/call handler ───────────────────────────────────────────────────────
 
 handleToolsCall : TraceContext ->
   String ->
-  Ref McpSyntaxState ->
+  McpSession ->
   String ->
   String ->
   String ->
   Json ->
   Json ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
+  String ->
   <IO> Unit
-handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params stalenessCheck =
+handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson params stalenessCheck serverVersion =
   match fieldStr "name" params
     None =>
       let token = beginCall trace requestId "unknown"
@@ -1971,20 +2006,25 @@ handleToolsCall trace requestId state runtimeSrc coreSrc stdlibDir idJson params
       let args = fieldOr "arguments" params
       logMcpCall "tools/call" name (render args)
       selectToolProfile stdlibDir args
-      match callTool state runtimeSrc coreSrc stdlibDir name args
+      match callTool session.syntaxState runtimeSrc coreSrc stdlibDir name args
         None =>
           let response =
             errorMsg idJson (0 - 32601) (stringConcat ["Unknown tool: ", name])
           writeMessage response
           finishCall token "protocol_error" (responseWireSize response)
-        Some result =>
-          let augmented = attachStaleness stalenessCheck result
+        Some reply =>
+          let sources = stalenessCheck ()
+          let augmented =
+            noticedResult
+                !session.style
+                (identityRequested params)
+                sources
+                (stalePreludeNotice ())
+                reply
+              |> attachIdentity params serverVersion stdlibDir sources
           let response = responseMsg idJson augmented
           writeMessage response
-          finishCall
-            token
-            (traceOutcome name result)
-            (responseWireSize response)
+          finishCall token (traceOutcome name reply) (responseWireSize response)
 
 responseWireSize : Json -> Int
 responseWireSize response = byteLength (render response) + 1
@@ -1992,24 +2032,11 @@ responseWireSize response = byteLength (render response) + 1
 isKnownTool : String -> Bool
 isKnownTool name = isSome (lookupTool name mcpTools)
 
-traceOutcome : String -> Json -> String
-traceOutcome name result = match get "isError" result
-  Some (JBool True) =>
-    if name == "medaka_check" && checkHasDiagnostics result then
-      "success"
-    else
-      "tool_error"
-  _ => "success"
-
-checkHasDiagnostics : Json -> Bool
-checkHasDiagnostics result = match get "content" result
-  Some (JArray content) =>
-    if arrayLength content == 0 then
-      False
-    else match get "text" (arrayGetUnsafe 0 content)
-      Some (JString text) => startsWith "{\"files\":" text
-      _ => False
-  _ => False
+-- A program with errors is a check that did its job.
+traceOutcome : String -> ToolReply -> String
+traceOutcome name reply = match reply.body
+  DiagnosticFiles _ if name == "medaka_check" => "success"
+  _ => if reply.isError then "tool_error" else "success"
 
 -- The profile of the project holding the call's `file`, chosen afresh per call
 -- (this server analyzes many projects).  An unreadable `[target]` leaves no
@@ -2036,15 +2063,15 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
 -- than being silently dropped.
 dispatchMsg : TraceContext ->
   String ->
-  Ref McpSyntaxState ->
+  McpSession ->
   String ->
   String ->
   String ->
   Json ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessCheck serverVersion =
+dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCheck serverVersion =
   match asArray msg
     Some _ =>
       let token = beginCall trace requestId "protocol"
@@ -2070,10 +2097,19 @@ dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessChec
           None => unit  -- notification: no response for ANY method
           Some idJson =>
             if meth == "initialize" then
+              session.style := replyStyle (fieldStr "protocolVersion" params)
+              let result =
+                initializeResultFor (negotiateVersion msg) serverVersion
               writeMessage
-                (responseMsg
-                  idJson
-                  (initializeResultFor (negotiateVersion msg) serverVersion))
+                (responseMsg idJson (if identityRequested params then
+                  attachIdentity
+                    params
+                    serverVersion
+                    stdlibDir
+                    (stalenessCheck ())
+                    result
+                else
+                  result))
             else if meth == "ping" then
               writeMessage (responseMsg idJson (jObject []))
             else if meth == "shutdown" then
@@ -2084,13 +2120,14 @@ dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessChec
               handleToolsCall
                 trace
                 requestId
-                state
+                session
                 runtimeSrc
                 coreSrc
                 stdlibDir
                 idJson
                 params
                 stalenessCheck
+                serverVersion
             else
               let token = beginCall trace requestId "protocol"
               let response =
@@ -2107,15 +2144,15 @@ dispatchMsg trace requestId state runtimeSrc coreSrc stdlibDir msg stalenessChec
 -- to stderr and skipped, never crashing the stream.
 handleLine : TraceContext ->
   String ->
-  Ref McpSyntaxState ->
+  McpSession ->
   String ->
   String ->
   String ->
   String ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-handleLine trace requestId state runtimeSrc coreSrc stdlibDir raw stalenessCheck serverVersion =
+handleLine trace requestId session runtimeSrc coreSrc stdlibDir raw stalenessCheck serverVersion =
   let line = stripCR raw
   if line == "" then
     unit
@@ -2125,7 +2162,7 @@ handleLine trace requestId state runtimeSrc coreSrc stdlibDir raw stalenessCheck
       dispatchMsg
         trace
         requestId
-        state
+        session
         runtimeSrc
         coreSrc
         stdlibDir
@@ -2135,14 +2172,14 @@ handleLine trace requestId state runtimeSrc coreSrc stdlibDir raw stalenessCheck
 
 -- The session loop: one JSON object per line until stdin EOF (clean shutdown).
 serveLoop : TraceContext ->
-  Ref McpSyntaxState ->
+  McpSession ->
   String ->
   String ->
   String ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-serveLoop trace state runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
+serveLoop trace session runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
   where
     go () = match readLineOpt ()
       None => unit
@@ -2153,7 +2190,7 @@ serveLoop trace state runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
         handleLine
           trace
           requestId
-          state
+          session
           runtimeSrc
           coreSrc
           stdlibDir
@@ -2165,7 +2202,7 @@ serveLoop trace state runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
 -- Public entry point for the driver (`runMcpCmd` in medaka_cli.mdk).  The prelude
 -- sources + stdlib dir are threaded in so tools can run the compiler pipeline
 -- (e.g. medaka_check resolves a `file` target's imports against stdlibDir).
--- `stalenessCheck` is medaka_cli.mdk's `sourceStalenessVerdict`, threaded down
+-- `stalenessCheck` is medaka_cli.mdk's `buildSources`, threaded down
 -- as a closure (#846) — see the "staleness signal" section above.
 -- `serverVersion` is medaka_cli.mdk's bare `medakaVersion` literal (issue
 -- #74), threaded down the same way rather than restating a literal here.
@@ -2173,7 +2210,7 @@ export
 runMcpServer : String ->
   String ->
   String ->
-  (Unit -> <IO> Option String) ->
+  (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
 runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
@@ -2195,7 +2232,10 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
   let trace = TraceContext { traceSettings = settings, traceCounter = Ref 0 }
   serveLoop
     trace
-    (Ref emptyMcpSyntaxState)
+    McpSession {
+      syntaxState = Ref emptyMcpSyntaxState,
+      style = Ref JsonText,
+    }
     runtimeSrc
     coreSrc
     stdlibDir

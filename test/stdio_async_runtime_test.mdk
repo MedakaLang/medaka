@@ -10,8 +10,8 @@ import bytes.{
 import list.{reverse}
 import bytes as B
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ExitStatus(..),
-  closeStdin, dispose
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
+  ExitStatus(..), ProcessSignal(..), closeStdin, dispose, signal
 }
 import process_async.{
   Deadline, ReadResult(..), WriteResult(..), StartResult(..), after,
@@ -160,8 +160,7 @@ bothStreams p =
   (out, stderrText p)
 
 stderrText : Process p -> <Exec p, Clock> String
-stderrText p =
-  decodeUtf8Lossy (fst (run (collect p ChildStderr drainIdleMs)))
+stderrText p = decodeUtf8Lossy (fst (run (collect p ChildStderr drainIdleMs)))
 
 countLines : String -> String -> Int
 countLines needle text = count (== needle) (lines text)
@@ -312,6 +311,31 @@ test "a write that commits chunk after chunk gives other tasks more turns" = wit
         ],
   ])
 
+-- The child is parked in a read, with its input still open, when the signal
+-- arrives.
+terminated : Process p -> <Exec p, Clock> (Bytes, String)
+terminated p =
+  let greeted = run (send p (encodeUtf8 "hello"))
+  let (first, _) = run (collect p ChildStdout 500)
+  if not greeted || signal p Terminate /= Ok () then
+    (first, "SIGNAL-FAILED")
+  else
+    let (rest, _) = run (collect p ChildStdout drainIdleMs)
+    (concat [first, rest], stderrText p)
+
+test "a termination signal ends a parked read, and the program still finishes" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "chan",
+    match withChild "\{dir}/chan" ["echo"] terminated
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual "hello" (decodeUtf8Lossy out),
+        expectEqual 1 (countLines "echo-eof" err),
+        expectEqual (Signalled 15 False) status,
+        expectDone err,
+      ],
+  ])
+
 edgeNames : List String
 edgeNames = [
   "pre-cancelled-read",
@@ -459,7 +483,8 @@ nonblockFlag text = match find (startsWith "flags:") (lines text)
   Some l =>
     let digits = S.trim (optionOr "" (stripPrefix "flags:" l))
     Some
-      (optionOr 0 (Int.parse (S.take 1 (S.drop (S.length digits - 4) digits))) >= 4)
+      (optionOr 0 (Int.parse (S.take 1 (S.drop (S.length digits - 4) digits)))
+        >= 4)
   None => None
 
 flagsScript : String

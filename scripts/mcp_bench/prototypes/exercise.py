@@ -1,8 +1,8 @@
-"""Independent subprocess checks for the two installed supervisor experiments."""
+"""Independent subprocess checks for the installed Python supervisor experiment.
+
+The Medaka supervisor is checked by `agent-service/test/supervise.py`.
+"""
 import json
-import ctypes
-import errno
-import platform
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +14,9 @@ import time
 from external import digest
 from package import assemble
 from protocol import validate_sequence
+
+sys.path.append(str(Path(__file__).resolve().parents[3] / 'agent-service/test'))
+from offline import offline
 
 transcript = []
 
@@ -31,25 +34,6 @@ def assert_child_exited(pid, timeout=2):
         if time.monotonic() >= deadline:
             raise AssertionError(f'worker or child survived shutdown: {pid} (state {state})')
         time.sleep(0.01)
-
-
-def offline():
-    """Deny socket and connect syscalls in this process and its descendants."""
-    machine = platform.machine()
-    numbers = {'x86_64': (41, 42), 'aarch64': (198, 203)}[machine]
-    class Filter(ctypes.Structure):
-        _fields_ = [('code', ctypes.c_ushort), ('jt', ctypes.c_ubyte),
-                    ('jf', ctypes.c_ubyte), ('k', ctypes.c_uint)]
-    class Program(ctypes.Structure):
-        _fields_ = [('length', ctypes.c_ushort), ('filter', ctypes.POINTER(Filter))]
-    code = (Filter * 6)(Filter(0x20, 0, 0, 0), Filter(0x15, 2, 0, numbers[0]),
-                        Filter(0x15, 1, 0, numbers[1]), Filter(0x06, 0, 0, 0x7fff0000),
-                        Filter(0x06, 0, 0, 0x00050000 | errno.EPERM),
-                        Filter(0x06, 0, 0, 0x7fff0000))
-    program = Program(len(code), code)
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(program)):
-        raise OSError(ctypes.get_errno(), 'seccomp setup failed')
 
 
 def exchange(process, message):
@@ -80,11 +64,9 @@ def semantic(result, bad):
         raise AssertionError('semantic delegation control failed: ' + text)
 
 
-def exercise(candidate, scenario):
-    if candidate != 'paired':
-        raise ValueError('expected paired experiment')
+def exercise(scenario):
     transcript.clear()
-    bundle, supervisor = scenario['bundle'], scenario['supervisor']
+    bundle = scenario['bundle']
     if sys.platform != 'linux':
         raise RuntimeError('offline control currently requires Linux seccomp')
     control = subprocess.run([sys.executable, '-c', 'import socket; socket.socket()'], preexec_fn=offline, capture_output=True, text=True)
@@ -94,10 +76,7 @@ def exercise(candidate, scenario):
         a, b = root / 'checkout-a', root / 'checkout-b'
         a.mkdir(); b.mkdir()
         assert not (a / 'medaka').exists()
-        manifest = assemble('python', {'bundle': bundle}, [], root / 'installed')
-        assemble('medaka', {'bundle': bundle, 'supervisor': supervisor}, [], root / 'medaka-installed')
-        failure = subprocess.check_output([str(root / 'medaka-installed' / 'supervisor')], cwd=a, text=True)
-        assert 'unavailable' in failure
+        manifest = assemble(bundle, root / 'installed')
         worker = manifest['worker']
         def fake_worker(name, initialize, tool="{'result': {}}", child=False, exit_after=False):
             path = root / name
@@ -214,11 +193,10 @@ for line in sys.stdin:
                     os.kill(int(pid_file.read_text()), 9)
                 except ProcessLookupError:
                     pass
-        return {'python': 'offline seccomp control, A/B/A, replacement, hash/missing, stdout and semantic controls passed',
-                'medaka': 'live lifecycle unavailable (candidate disqualified)'}
+        return {'python': 'offline seccomp control, A/B/A, replacement, hash/missing, stdout and semantic controls passed'}
 
 
 if __name__ == '__main__':
-    result = exercise('paired', {'bundle': sys.argv[1], 'supervisor': sys.argv[2], 'checkout': sys.argv[3]})
+    result = exercise({'bundle': sys.argv[1]})
     for candidate, observation in result.items():
         print(candidate + ': ' + observation)

@@ -22,16 +22,18 @@
    streams on stdin and writes temp projects, neither of which the interpreter
    binds. -}
 
-import test_process.{medakaBin, medakaRoot, boundedVerbSeconds, withScratchDir}
+import test_process.{
+  medakaBin, medakaRoot, boundedVerbSeconds, makeSymlink, withScratchDir
+}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectGolden,
-  expectTextContainsAll, expectFalse, fail, pass
+  expectTextContainsAll, expectFalse, expectTrue, fail, pass
 }
 import fs.{fixtureFiles, makeDirAll, copyFile}
 import path.{stem}
 import json.{Json(..), jObject, jArray, render, parse, get, asString}
-import string.{split, endsWith, join, contains, repeat}
-import list.{unsnoc}
+import string.{split, endsWith, join, contains, repeat, lines, unlines}
+import list.{drop, unsnoc, zipWith}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/mcp_fixtures"
@@ -1216,7 +1218,7 @@ test "mcp telemetry records completion and cancellation requests without payload
 wrapperDefaultCase : String -> <Exec, IO, FileRead> Expectation
 wrapperDefaultCase dir = match boundedVerbSeconds 30 "sh" [
   "-c",
-  "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_LOG; CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < /dev/null; test ! -e \"$1/.medaka-mcp.log\"",
+  "ln -s \"$2\" \"$1/medaka\"; ln -s \"$3/stdlib\" \"$1/stdlib\"; unset MEDAKA_MCP_LOG; MEDAKA_MCP_PREFIX=\"$1/none\" CLAUDE_PROJECT_DIR=\"$1\" \"$3/scripts/medaka-mcp-wrapper.sh\" < /dev/null; test ! -e \"$1/.medaka-mcp.log\"",
   "sh",
   dir,
   medakaBin (),
@@ -1833,3 +1835,252 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
 
 test "mcp references and type_at read a relative file as a path, never a scheme" =
   withScratchDir pathKeyCase
+
+-- The identity a worker gives of itself, asked for in `_meta`. The state must
+-- be `matching` only for the tree the binary was built from: a root whose
+-- sources differ is `stale`, and one with no compiler sources is `unknown`,
+-- which a supervisor may not read as a match.
+identityScript : String
+identityScript = "export MEDAKA_ROOT=\"$1\"; exec \"$2\" mcp < \"$3\""
+
+identityRequest : String
+identityRequest = join "\n" [
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true},\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "",
+]
+
+-- What each answer says of the sources; None for an answer with no identity.
+statedSources : String -> List (Option String)
+statedSources out =
+  map
+    (line => match parse line
+      Err _ => Some "not JSON"
+      Ok message => andThen (get "result" message) (result => andThen (get
+        "_meta"
+        result) (meta => andThen (get
+        "medaka-lang.dev/identity"
+        meta) (identity => andThen (get "sources" identity) (sources =>
+        andThen (get "state" sources) asString)))))
+    (dropLastEmpty (split "\n" out))
+
+identityRow : String -> String -> String -> <Exec, IO, FileRead> Expectation
+identityRow input root want = match boundedVerbSeconds 30 "sh" [
+  "-c",
+  identityScript,
+  "sh",
+  root,
+  medakaBin (),
+  input,
+]
+  Err e => fail "could not spawn: \{e}"
+  Ok (0, out, err) => expectAll [
+    expectEqual [Some want, Some want, None] (statedSources out),
+    expectEqual (want == "stale") (contains "warning:" err),
+  ]
+  Ok (code, _, err) => fail "exited \{intToString code}: \{err}"
+
+-- A root with the real library and, when [compiler] names a source, a compiler
+-- directory that is not the one the binary was built from.
+otherRoot : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite, FileLink> Result String Unit
+otherRoot dir sources = do
+  mapErr display (makeDirAll dir)
+  makeSymlink "\{medakaRoot ()}/stdlib" "\{dir}/stdlib"
+  match sources
+    [] => Ok ()
+    name :: _ => do
+      mapErr display (makeDirAll "\{dir}/compiler")
+      map (_ => ()) (writeOk "\{dir}/compiler/\{name}" "x = 1\n")
+
+identityRoots : String -> <Exec, IO, FileRead> Result String String
+identityRoots dir = do
+  otherRoot "\{dir}/edited" ["other.mdk"]
+  otherRoot "\{dir}/shipped" []
+  writeOk "\{dir}/identity.jsonl" identityRequest
+
+test "mcp identity: given only when asked for, and matching only for the binary's own sources" = withScratchDir
+  (dir => match identityRoots dir
+    Err e => fail "identity setup: \{e}"
+    Ok input => expectEach [
+      ("own tree", identityRow input (medakaRoot ()) "matching"),
+      ("edited compiler", identityRow input "\{dir}/edited" "stale"),
+      ("no compiler sources", identityRow input "\{dir}/shipped" "unknown"),
+    ])
+
+-- What a caller has to know of an answer is in every part of it a client may
+-- show alone, except for a caller that asked for the identity: that one judges
+-- the sources itself. A file that was not read has no clean verdict.
+noticeRequest : String -> String
+noticeRequest missing = unlines [
+  render (initializeRequest "2025-11-25"),
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"_meta\":{\"medaka-lang.dev/identity\":true},\"name\":\"medaka_check\",\"arguments\":{\"source\":\"main = 1\"}}}",
+  "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"medaka_lint\",\"arguments\":{\"paths\":[\"\{missing}\"]}}}",
+]
+
+noticeCase : String -> <Exec, IO, FileRead, FileWrite, FileLink> Expectation
+noticeCase dir =
+  let root = "\{dir}/edited"
+  let setup = do
+    otherRoot root ["other.mdk"]
+    writeOk "\{dir}/notices.jsonl" (noticeRequest "\{dir}/none.mdk")
+  let ask =
+    input => boundedVerbSeconds 30 "sh" [
+      "-c",
+      identityScript,
+      "sh",
+      root,
+      medakaBin (),
+      input,
+    ]
+  match andThen setup ask
+    Err e => fail "notices: \{e}"
+    Ok (0, out, _) => match filterMap (parse >> toOption) (lines out)
+      [_, told, judging, unread] => expectAll [
+        expectEqual 1 (length (resultList "remarks" told)),
+        expectTextContainsAll ["predates", "make medaka"] (resultText told),
+        expectEqual 0 (length (resultList "remarks" judging)),
+        expectFalse (contains "make medaka" (resultText judging)),
+        expectTrue
+          (isSome (andThen (get "result" judging) (get "staleBinary"))),
+        expectTextContainsAll ["cannot read file"] (resultText unread),
+        expectEqual
+          (Some (JBool True))
+          (andThen (get "result" unread) (get "isError")),
+      ]
+      other => fail "expected four answers, got \{length other}: \{out}"
+    Ok (code, _, err) => fail "exited \{intToString code}: \{err}"
+
+resultList : String -> Json -> List Json
+resultList key message =
+  let document = andThen (get "result" message) (get "structuredContent")
+  match andThen document (get key)
+    Some (JArray items) => toList items
+    _ => []
+
+resultText : Json -> String
+resultText message = match andThen (get "result" message) (get "content")
+  Some (JArray blocks) =>
+    unlines (filterMap (b => andThen (get "text" b) asString) (toList blocks))
+  _ => ""
+
+test "mcp a stale build is told in both parts, and an unread file is no clean lint" =
+  withScratchDir noticeCase
+
+-- A session's handshake decides the form of its tool results. The fixtures
+-- name no revision, so their goldens are the text-only form, which a session
+-- that named an old revision or never initialized gets too.
+initializeAsking : String -> String
+initializeAsking = initializeRequest >> render
+
+initializeRequest : String -> Json
+initializeRequest revision = jObject [
+  ("jsonrpc", JString "2.0"),
+  ("id", JInt 1),
+  ("method", JString "initialize"),
+  ("params", jObject [("protocolVersion", JString revision)]),
+]
+
+-- A fixture's responses after the one to `initialize`, its first request, when
+-- the stream opens by asking for [revision], or with no handshake.
+reopened : String ->
+  Option String ->
+  String ->
+  <Exec, IO, FileRead> Result String (List String)
+reopened dir revision name = do
+  stream <- readFile "\{corpus ()}/\{name}.jsonl"
+  let rest = drop 1 (split "\n" stream)
+  let requests = match revision
+    Some asked => initializeAsking asked :: rest
+    None => rest
+  input <- writeOk "\{dir}/\{name}.jsonl" (join "\n" requests)
+  (code, out, err) <- mcpRun 60 input "" []
+  let responses = dropLastEmpty (split "\n" out)
+  if code /= 0 then
+    Err "medaka mcp exited \{code}: \{err}"
+  else match revision
+    Some _ => Ok (drop 1 responses)
+    None => Ok responses
+
+goldenResponses : String -> <Exec, IO, FileRead> Result String (List String)
+goldenResponses name =
+  map
+    (text => drop 1 (dropLastEmpty (split "\n" text)))
+    (readFile "\{corpus ()}/\{name}.golden")
+
+textOnlyRow : String ->
+  Option String ->
+  String ->
+  <Exec, IO, FileRead> Expectation
+textOnlyRow dir revision name =
+  expectEqual (goldenResponses name) (reopened dir revision name)
+
+test "mcp results: an old revision, or no initialize, gets the text-only form byte for byte" = withScratchDir
+  (dir =>
+    let names = [
+      "check", "lint", "symbols", "symbols_broken", "definition_symbol", "fmt",
+      "test_engine_eval", "check_file_not_found"
+    ]
+    let openings = [
+      ("2025-03-26", Some "2025-03-26"),
+      -- A revision this server does not know, answered with its newest.
+      ("2024-10-07", Some "2024-10-07"),
+      ("no initialize", None),
+    ]
+    expectEach
+      (flatMap
+        ((label, revision) =>
+          map
+            (name => ("\{label}: \{name}", textOnlyRow dir revision name))
+            names)
+        openings))
+
+-- The object `structuredContent` must hold, read off the text-only form of the
+-- same result: the document in its text, an array under a name, and a test
+-- report without its `note`. None where the text is not JSON.
+expectedStructure : Json -> Option Json
+expectedStructure textOnly = do
+  text <- firstTextContent textOnly
+  document <- match parse text
+    Ok value => Some value
+    Err _ => None
+  match (document, get "structuredContent" textOnly)
+    (JArray _, Some (JObject parsed)) =>
+      Some (jObject (("symbols", document) :: toList parsed))
+    (JArray _, _) => Some (jObject [("locations", document)])
+    (JObject members, _) if isSome (get "engine" document) =>
+      Some (jObject (filter ((key, _) => key /= "note") (toList members)))
+    _ => Some document
+
+sameAnswer : String -> String -> Expectation
+sameAnswer textOnly structured = match (
+  andThen (parsedMessage textOnly) (get "result"),
+  andThen (parsedMessage structured) (get "result"),
+)
+  (Some old, Some new) => expectAll [
+    expectEqual (expectedStructure old) (get "structuredContent" new),
+    expectEqual (get "isError" old) (get "isError" new),
+  ]
+  _ => fail "a response with no result: \{textOnly} / \{structured}"
+
+parsedMessage : String -> Option Json
+parsedMessage line = match parse line
+  Ok message => Some message
+  Err _ => None
+
+-- The `structured_results` golden pins the summaries; this pins that the
+-- documents beside them are the ones the text-only form carries.
+test "mcp results: structuredContent holds the text-only form's document" = withScratchDir
+  (dir => match (
+    reopened dir (Some "2025-03-26") "structured_results",
+    reopened dir (Some "2025-11-25") "structured_results",
+  )
+    (Ok old, Ok new) => expectAll [
+      expectEqual (length old) (length new),
+      expectAtLeast 10 (length old),
+      expectAll (zipWith sameAnswer old new),
+    ]
+    other => fail (debug other))

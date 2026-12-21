@@ -1,0 +1,18 @@
+{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"source": "main = 1"}}}
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"source": "f x = match x\n  1 => 2\n\nmain = 1 + \"x\"\n"}}}
+{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"source": "import list.{nosuchname}\nmain = 1\n"}}}
+{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "medaka_check", "arguments": {"file": "test/mcp_fixtures/does_not_exist_333.mdk"}}}
+{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "medaka_lint", "arguments": {"paths": ["test/mcp_fixtures/lint_violation.mdk", "test/mcp_fixtures/doctest_sample.mdk"], "deny": "rule-not-eq"}}}
+{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "medaka_symbols", "arguments": {"file": "test/mcp_fixtures/child_spans.mdk"}}}
+{"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "medaka_symbols", "arguments": {"file": "test/mcp_fixtures/broken_symbols.mdk"}}}
+{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "medaka_definition", "arguments": {"file": "test/mcp_fixtures/symbol_addr.mdk", "line": 12, "symbol": "total"}}}
+{"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "medaka_definition", "arguments": {"file": "test/mcp_fixtures/type_at_single.mdk", "line": 4, "col": 1}}}
+{"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "medaka_definition", "arguments": {"file": "test/mcp_fixtures/type_at_single.mdk", "line": 5, "col": 17}}}
+{"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "medaka_references", "arguments": {"file": "test/mcp_fixtures/type_at_single.mdk", "line": 4, "col": 1}}}
+{"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "medaka_fmt", "arguments": {"source": "x   = 1\n", "check": true}}}
+{"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "medaka_fmt", "arguments": {"source": "x   = 1\n"}}}
+{"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "medaka_type_at", "arguments": {"file": "test/mcp_fixtures/type_at_single.mdk", "line": 4, "symbol": "world"}}}
+{"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "medaka_test", "arguments": {"file": "test/mcp_fixtures/doctest_sample.mdk", "engine": "eval"}}}
+{"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "medaka_test", "arguments": {"file": "test/mcp_fixtures/broken_symbols.mdk", "engine": "eval"}}}
+{"jsonrpc": "2.0", "id": 18, "method": "shutdown", "params": {}}

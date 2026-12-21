@@ -1,0 +1,90 @@
+import fs.{canonicalizePath, makeDirAll, writeFile}
+import json.{Json(..), jArray, jObject}
+import supervisor.{Route(..), route}
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{withScratchDir}
+import workspace.{Toolchain(..)}
+
+-- Two compiler checkouts, `a` and `b`.
+checkouts : String -> <FileRead, FileWrite> Result String String
+checkouts given = mapErr display (do
+  dir <- canonicalizePath given
+  makeDirAll "\{dir}/a/.git"
+  makeDirAll "\{dir}/a/compiler"
+  makeDirAll "\{dir}/a/stdlib"
+  makeDirAll "\{dir}/b/.git"
+  writeFile "\{dir}/a/.git/HEAD" ""
+  writeFile "\{dir}/a/compiler/medaka.toml" ""
+  writeFile "\{dir}/a/stdlib/core.mdk" ""
+  writeFile "\{dir}/b/.git/HEAD" ""
+  Ok dir)
+
+inCheckouts : (String -> <FileRead> Expectation) -> <IO> Expectation
+inCheckouts check = withScratchDir (given => match checkouts given
+  Err e => fail e
+  Ok dir => check dir)
+
+-- Where a call made from [home] goes, and what it hands on.
+sent : String ->
+  List (String, Json) ->
+  <FileRead> Result String (String, Toolchain, List (String, Json))
+sent home arguments =
+  map (r => (r.root, r.toolchain, r.arguments)) (route home (jObject arguments))
+
+test "a named file decides the checkout, and `home` does when none is named" = inCheckouts
+  (dir => expectAll [
+    expectEqual
+      (Ok ("\{dir}/a", Own, [("file", JString "\{dir}/a/x.mdk")]))
+      (sent "\{dir}/b" [("file", JString "\{dir}/a/x.mdk")]),
+    expectEqual
+      (Ok ("\{dir}/b", Installed, [("source", JString "x")]))
+      (sent "\{dir}/b" [("source", JString "x")]),
+  ])
+
+test "the supervisor's own arguments are obeyed and not handed on" = inCheckouts
+  (dir => expectAll [
+    expectEqual
+      (Ok ("\{dir}/a", Installed, [("source", JString "x")]))
+      (sent "\{dir}/b" [
+        ("workspace", JString "\{dir}/a"),
+        ("toolchain", JString "installed"),
+        ("source", JString "x"),
+      ]),
+    expectEqual
+      (Err "`toolchain` must be \"own\" or \"installed\"")
+      (sent "\{dir}/b" [("toolchain", JString "newest")]),
+    expectEqual
+      (Err "`workspace` must be a string")
+      (sent "\{dir}/b" [("workspace", JInt 1)]),
+  ])
+
+test "a relative path is read from where the caller stands, not from the root" = inCheckouts
+  (dir => expectAll [
+    expectEqual
+      (Ok ("\{dir}/a", Own, [("file", JString "\{dir}/a/compiler/x.mdk")]))
+      (sent "\{dir}/a/compiler" [("file", JString "x.mdk")]),
+    expectEqual
+      (Ok ("\{dir}/a", Own, [("file", JString "x.mdk")]))
+      (sent "\{dir}/a" [("file", JString "x.mdk")]),
+  ])
+
+test "one call is about one checkout" = inCheckouts (dir =>
+  let refusal =
+    Err
+      "`\{dir}/b/y.mdk` is not in the workspace \{dir}/a: ask about one checkout in each call"
+  expectAll [
+    expectEqual
+      refusal
+      (sent dir [
+        (
+          "paths",
+          jArray [JString "\{dir}/a/x.mdk", JString "\{dir}/b/y.mdk"],
+        ),
+      ]),
+    expectEqual
+      refusal
+      (sent dir [
+        ("workspace", JString "\{dir}/a"),
+        ("file", JString "\{dir}/b/y.mdk"),
+      ]),
+  ])

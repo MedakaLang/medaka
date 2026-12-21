@@ -3219,7 +3219,7 @@ cjAllToJson triples = cjAllToJsonWith [] triples
 -- the `[B-STDERR]` staleness warning.  Those writers are ROUTED INTO this
 -- envelope, never silenced: suppressing the staleness warning under `--json`
 -- would make a stale binary invisible to every machine consumer, which is a
--- severity INCREASE ([W-QUIETER]), not a fix.  Same shape as `attachStaleness`
+-- severity INCREASE ([W-QUIETER]), not a fix.  Same shape as `noticedResult`
 -- (compiler/tools/mcp.mdk), which already splices a `staleBinary` field onto an
 -- MCP tool result rather than inventing a second channel.
 export

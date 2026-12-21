@@ -3,8 +3,8 @@
    file it ships; it must exist), otherwise a fresh scripts/make_dist.sh run whose
    stdout path must exist.
    Proves: the tarball unpacks into exactly one top-level dir holding medaka,
-   medaka_emitter, stdlib (with its core.mdki), runtime/medaka_rt.c, runtime/medaka_abi.h, LICENSE, LICENSE-bdwgc and
-   README.md; from a probe
+   medaka_emitter, stdlib (with its core.mdki), runtime/medaka_rt.c, runtime/medaka_abi.h, LICENSE, LICENSE-bdwgc,
+   README.md and agent-service/; from a probe
    dir OUTSIDE the repo with MEDAKA_ROOT unset, `medaka run` prints 12345,
    `medaka build` exits 0 producing an executable that prints 12345.
    Does NOT prove: that a fresh make_dist.sh tarball equals the shipped bytes (only
@@ -23,7 +23,9 @@ requiredNames = [
   "runtime/medaka_process.c", "runtime/medaka_process.h", "runtime/vm/enter.c",
   "runtime/vm/externs_table.h", "runtime/vm/opcodes.h",
   "runtime/medaka_stdio.c", "runtime/medaka_stdio.h", "LICENSE",
-  "LICENSE-bdwgc", "README.md"
+  "LICENSE-bdwgc", "README.md", "agent-service/supervisor",
+  "agent-service/install.sh", "agent-service/describe.mdk",
+  "agent-service/docs/SYNTAX.md"
 ]
 
 -- Stat helper: a path counts as present if it is a file or a directory.
