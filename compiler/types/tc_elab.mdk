@@ -2157,11 +2157,19 @@ dictPassModulesScoped : ModuleCtx ->
 dictPassModulesScoped mctx idx dn pq reach core2 mods xs = go xs
   where
     plan = scopeSlotPlan core2 mods pq (namesToSet (map fst mods) omEmpty)
+    -- Outside the fallback plan a scope is read only for its constrained
+    -- signatures, so each module contributes those and not all its decls: a
+    -- scope is assembled once per module out of every importer's.
+    slotDecls ds = match plan
+      ScopeSlotFallback => ds
+      _ => filterList (d => isNonEmptyL (constrainedSigPredicateSlots d)) ds
+    coreSlots = slotDecls core2
+    slotMods = map (p => (fst p, slotDecls (snd p))) mods
     go [] = []
     go ((mid, prog) :: rest) =
-      let importers = transitiveImporters reach mid mods
+      let importers = transitiveImporters reach mid slotMods
       let importerDecls = flatMap snd importers
-      let scope = core2 ++ prog ++ importerDecls
+      let scope = coreSlots ++ slotDecls prog ++ importerDecls
       let scopeMods = namesToSet (mid :: map fst importers) omEmpty
       -- IMPORT ALIASING: scopePredicateSlots keys arity by the DEFINITION's name, but an aliased
       -- call site in THIS module writes the LOCAL name.  Re-key this module's own aliases
