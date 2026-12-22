@@ -1,0 +1,100 @@
+-- A `where` value may mention itself where the mention is read only when called; it is
+-- computed once, and what it stored is what the later read finds.
+-- Expected, derived from the source:
+-- `delayed (Ref 0) 3`: each round adds 1 until the cell holds 3, so `3`.
+-- `stored 7`: the lambda counts 3 down to 0, reading `b` each time, then x, so `7`.
+-- `throughFunction 7`: helper 3 counts down through the box that holds it, so `7`.
+-- `mutual 10`: 10 is even: evens 10, odds 9, ... evens 0, so `True`.
+-- `shadowed 5`: the parameter `b` and the inner `b` hide the value.  h 2 = pick (Box _) 2
+-- = 2 * 10 = 20 and inner = 5 + 1 = 6, so 26; h 0 = 5; the sum is `31`.
+-- `once 2`: the value prints `made` one time, however often it is read; h 2 = 2 + 1 = 3
+-- and h 1 = 1, so 3 + 1 = `4`.
+-- `laterValue 3`: b's h 3 = 3 + 2 + 1 + 0 = 6; c = h 3 * 2 = 12, so `12`.
+-- `appended 2`: fs holds one function; it returns length (fs ++ fs) + 2 = `4`.
+-- `lambda 7`: h counts 9 down to 7, so `[7]`.
+-- `mutualLambda 7`: h 7 = 7, down 7 = 7 + 1 = 8, h 8 = down 7 = 8, down 8 = 8 + 1 = 9 and
+-- h 9 = down 8 = 9, so `[9, 8]`.
+import async.{Async, run, liftIO}
+
+data Box = Box (Int -> Int)
+
+open : Box -> Int -> Int
+open (Box h) n = h n
+
+delayed : Ref Int -> Int -> Async <> Int
+delayed cell limit = go
+  where
+    go = defer
+      n <- liftIO (u => !cell)
+      if n >= limit then
+        deferPure n
+      else defer
+        _ <- liftIO (u => cell := n + 1)
+        go
+
+stored : Int -> Int
+stored x = open b 3
+  where
+    b = Box (n => if n <= 0 then x else open b (n - 1))
+
+throughFunction : Int -> Int
+throughFunction x = helper 3
+  where
+    helper n = if n <= 0 then x else open b (n - 1)
+    b = Box helper
+
+mutual : Int -> Bool
+mutual x = fst evens x
+  where
+    evens = (n => if n == 0 then True else fst odds (n - 1), "evens")
+    odds = (n => if n == 0 then False else fst evens (n - 1), "odds")
+
+shadowed : Int -> Int
+shadowed x = open b 2 + open b 0
+  where
+    pick b n = open b n
+    b = Box (n =>
+      if n <= 0 then
+        x
+      else
+        let inner = (b => b + 1) x
+        pick (Box (b => b * 10)) n + inner + open b 0 - x)
+
+once : Int -> <Stdout> Int
+once x = snd p x + snd p 1
+  where
+    p = (println "made", n => if n <= 1 then 1 else n + snd p (n - 1))
+
+laterValue : Int -> Int
+laterValue x = c
+  where
+    c = open b x * 2
+    b = Box (n => if n <= 0 then 0 else n + open b (n - 1))
+
+appended : Int -> List Int
+appended x = map (f => f x) fs
+  where
+    fs = [n => length (fs ++ fs) + n]
+
+lambda : Int -> List Int
+lambda x = map h [9]
+  where
+    h = n => if n <= x then x else h (n - 1)
+
+mutualLambda : Int -> List Int
+mutualLambda x = map h [9] ++ map down [7]
+  where
+    h = n => if n <= x then x else down (n - 1)
+    down m = h (m + x - x) + 1
+
+main =
+  println (run (delayed (Ref 0) 3))
+  println (stored 7)
+  println (throughFunction 7)
+  println (debug (mutual 10))
+  println (shadowed 5)
+  println (once 2)
+  println (laterValue 3)
+  println (debug (appended 2))
+  println (debug (lambda 7))
+  println (debug (mutualLambda 7))
