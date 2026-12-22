@@ -109,7 +109,7 @@ be observed.
 with an effect row, `TEff` index slots; tuples as saturated `__tupleN__` spines; `Scheme`
 without context. To be written from the survey's `W2-C` §1.
 
-Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `re-annotating a binding with its inferred scheme is accepted and re-infers it` and `a binding containing an integer literal is principal and generalizes` (pinned, #3949).
+Conformance fixtures: [hm_core_property_test.mdk](../../compiler/types/hm_core_property_test.mdk) props `re-annotating a binding with its inferred scheme is accepted and re-infers it` and `a binding containing an integer literal is principal and generalizes`.
 
 ## 3. Unification — owed (#2555)
 

@@ -19,7 +19,6 @@ letPatRename : GraphCtx -> Pat -> Expr -> Map String String -> (Pat, Map String 
 localAbsCandidate : Expr -> Bool
 localAbsCandidateBind : LetBind -> Bool
 localAbsCandidateClause : FunClause -> Bool
-localAbsCtorSpine : Expr -> Bool
 mapGroupClauses : ((List Pat, Expr) -> (List Pat, Expr)) -> List String -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 markClauseWith : ModuleCtx -> ArgRw -> (List Pat, Expr) -> (List Pat, Expr)
 markDictNames : GraphCtx -> String -> List Decl -> List String

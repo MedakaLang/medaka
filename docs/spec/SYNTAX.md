@@ -565,9 +565,11 @@ reaches, ties in source order, and one that evaluates itself is rejected
 I1 and I3); it may mention itself where the mention is read only when called, as
 in a stored lambda or the continuation of a `defer` block. A `where` function whose type mentions a numeric
 literal's type generalizes it (`two _ = 2` may be used at `Int` and `Float`); a
-`where` value stays one shared type, so a sibling or the body fixes it
+number a `where` value holds has one shared type, so a sibling or the body fixes it
 (`scale = 100` beside `go y = y / scale` makes `scale` a `Float`), and the
-enclosing definition defaults it to `Int` if nothing does.
+enclosing definition defaults it to `Int` if nothing does. The rest of such a value
+generalizes: in `p = (100, x => x)` the function may be used at two types while the
+`100` has one.
 
 ## Lambdas
 

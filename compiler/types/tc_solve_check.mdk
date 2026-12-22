@@ -104,6 +104,7 @@ import types.tc_mono.{
   locEq,
   matchTyMono,
   monoArgUnboundIds,
+  monoArrowUnboundIds,
   monoClosed,
   monosTvarIds,
   monoTyvarIds,
@@ -694,7 +695,7 @@ finalizeNumBoundary dyn boundary =
       handOffNumVars
         dyn.dcModule
         owner
-        (flatMap monoUnboundIds boundary.nbMembers)
+        (flatMap monoArrowUnboundIds boundary.nbMembers)
         boundary.nbDefaultObls
     NumBoundaryOwnedScc _ =>
       defaultGroupNumWith
@@ -731,10 +732,11 @@ finalizeNumBoundary dyn boundary =
     None => ()
   !guard.agWithheld
 
--- The Num roots a local binding or `where` component does not keep ([keptIds]), such
--- as a key literal it consumes, are no scheme's and no caller's, but its goals may
--- still connect them to variables the enclosing boundary settles, and that boundary
--- determines before it defaults.  They are lowered to the enclosing level, as `lowerToCurrent` lowers
+-- The Num roots a local binding or `where` component does not keep ([keptIds]) are
+-- the enclosing boundary's.  A key literal the binding consumes is no scheme's and
+-- no caller's, but its goals may still connect it to variables that boundary
+-- settles, and it determines before it defaults.  A numeral a `where` value holds
+-- (`scale = 100`) has one type, which a sibling or the enclosing body fixes.  They are lowered to the enclosing level, as `lowerToCurrent` lowers
 -- a value-restricted type, so that boundary owns them.  A deeper root is an inner
 -- binding's and stays where it is.
 handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit

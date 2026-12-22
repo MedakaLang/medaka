@@ -297,7 +297,7 @@ noCandidateMatched : List (Value a) -> Option (Value a)
 noMainMsg : String
 nulMessage : String
 nulRefused : Confine -> Value a
-nulStreamErr : Value <IO>
+nulStreamErr : Value a
 oneModuleFacts : ProgramFacts -> List Decl -> String -> ProgramFacts
 oneOrMulti : List (Value a) -> Value a
 oneOrMultiV : List (Value a) -> List (Value a) -> Value a

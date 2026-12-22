@@ -2945,8 +2945,8 @@ public export data RecordSubst =
 -- outliving channels named data instead of positional arguments:
 --   * member: roots in one member, excluding its arguments; a root its type does
 --     not mention is handed to the enclosing boundary (`handOffNumVars`);
---   * group (a where component): none; every root no member's type mentions is
---     handed to the enclosing boundary;
+--   * group (a where component): none; every root outside the arrows of its
+--     members' types is handed to the enclosing boundary;
 --   * SCC: the group rule plus the existing per-member fallback;
 --   * body-local: roots absent from the boundary's explicit surviving-channel set.
 public export data NumBoundaryDisposition =

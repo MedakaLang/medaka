@@ -2968,12 +2968,12 @@ processLetGroup env binds =
       (map (letBindGeneralizes env) (zipL binds summaries))
   exitLevel env.teDyn.dcModule ()
   -- DICT-SEMANTICS 6.3 D3 at a where block: hand the Num vars owned by this
-  -- just-exited component that no member's type mentions to the enclosing
-  -- boundary, which determines before it defaults.  One a member's type does
-  -- mention, even in return position, generalizes with its constraint, so a
-  -- sibling or the enclosing body instantiates it (`two _ = 2` beside
-  -- `go y = y / two ()`); the enclosing binding's boundary decides what its
-  -- uses leave ambiguous.
+  -- just-exited component that no arrow of a member's type mentions to the
+  -- enclosing boundary, which determines before it defaults.  One a member
+  -- function takes or answers generalizes with its constraint, so a sibling or
+  -- the enclosing body instantiates it (`two _ = 2` beside `go y = y / two ()`);
+  -- the enclosing binding's boundary decides what its uses leave ambiguous.  One a
+  -- member value holds (`scale = 100`) stays one shared type.
   -- Scoped to this group's newly added obligations.
   let addedObls = wWindow env.teDyn.dcModule.mcCells.implObls oblN0
   improveLocalGoals env.teDyn addedObls callN0

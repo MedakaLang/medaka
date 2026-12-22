@@ -1,10 +1,10 @@
 # META
-source_lines=2206
+source_lines=2275
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
--- evidence-site minting, and the method-row and
--- method-return probes (the `methodRow*Probe` and `methodReturn*Probe` rows). The mark pass that
+-- evidence-site minting, the syntactic-value test on expressions (`isSyntacticValue`), and the
+-- method-row and method-return probes (the `methodRow*Probe` and `methodReturn*Probe` rows). The mark pass that
 -- rewrites a group's method references into these occurrences, with the constrained-signature set,
 -- is `tc_mark`.
 --
@@ -155,6 +155,7 @@ import types.tc_shadow.{
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
 import frontend.ast.{
+  FieldAssign(..),
   Constraint(..),
   Decl(..),
   EvId(..),
@@ -630,6 +631,74 @@ mangledCtorShaped cs n i0 = go i0
         && arrayGetUnsafe (i + 1) cs == '_'
         && isUpper (arrayGetUnsafe (i + 2) cs) = True
       | otherwise = go (i + 1)
+
+-- The syntactic values of DICT section 4.1 G2, [isCtor] deciding whether an
+-- application's head is a constructor whose application allocates no mutable cell.
+-- The value restriction (`isNonexpansive`) and the mark pass, which decides before
+-- inference which let binders can take dictionary parameters (`localAbsCandidate`),
+-- both ask this one question: a binder that generalized without being markable would
+-- share one dictionary between uses at different types.
+export
+isSyntacticValue : (String -> Bool) -> Expr -> Bool
+isSyntacticValue isCtor (ELoc _ e) = isSyntacticValue isCtor e
+isSyntacticValue isCtor (EDoOrigin _ e) = isSyntacticValue isCtor e
+isSyntacticValue _ (ELit _) = True
+isSyntacticValue _ (ENumLit _ _ _) = True
+isSyntacticValue _ (EWideLit _ _ _ _) = True
+isSyntacticValue _ (EVar _) = True
+isSyntacticValue _ (ERef _ _) = True
+-- `run`/`build` rewrite a method reference into a dictionary-marked node before
+-- typechecking (the dictionary pre-pass); the marked node is still a variable, so the value
+-- predicate must answer as it does for the `EVar` that `check` sees — otherwise
+-- `callMin = min` is a value under one verb and expansive under another
+-- (check green, build panics on an unbound dictionary witness).
+isSyntacticValue _ (EMethodAt _ _ _) = True
+isSyntacticValue _ (EDictAt _ _ _) = True
+isSyntacticValue _ (EMethodRef _) = True
+isSyntacticValue _ (ELam _ _) = True
+isSyntacticValue isCtor (EAnnot e _) = isSyntacticValue isCtor e
+isSyntacticValue isCtor (EHeadAnnot e _) = isSyntacticValue isCtor e
+isSyntacticValue isCtor (ETuple es) = allList (isSyntacticValue isCtor) es
+isSyntacticValue isCtor (EListLit es) = allList (isSyntacticValue isCtor) es
+-- Constructor application: a value iff the spine head is an EVar naming a
+-- constructor ([isCtor]) and every spine argument is itself a value.
+-- Partial ctor applications (e.g. `MkTwo []`) are also values: they are closures,
+-- not mutable cells.  `isCtorAppSpine` strips ELoc/EDoOrigin wrappers
+-- before testing.
+isSyntacticValue isCtor (app@(EApp _ _)) = isCtorAppSpine isCtor app
+-- Record creation: a value iff every field expression is.
+isSyntacticValue isCtor (ERecordCreate _ _ fs) =
+  allList
+    (fa => match fa
+      FieldAssign _ e => isSyntacticValue isCtor e)
+    fs
+isSyntacticValue _ (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _) =
+  False
+
+-- Walk the left spine of an application to its head, testing every argument on the
+-- way, then ask [isCtor] of the head.
+--
+-- The arguments are tested HERE, on the single walk to the head, rather than by
+-- re-entering `isSyntacticValue` at each `EApp` level: re-entering would re-walk
+-- the whole spine per level, i.e. quadratic in the constructor's arity.  Testing
+-- only the LAST argument was issue 1139 — a `Ref` in any non-final position
+-- escaped the exclusion entirely, so `let b = BR (Ref []) True` generalized and
+-- a cell written at `Int` could be read at `Int -> Int`.
+--
+-- The head is tested BEFORE the argument: `&&` short-circuits, and the common
+-- RHS at a `let` is an ordinary function application, whose head fails the test
+-- immediately.  Testing the argument first would walk its whole subtree before
+-- discovering the spine was never a constructor application at all.  Both
+-- operands are pure `Bool`, so the order is semantically invisible.
+isCtorAppSpine : (String -> Bool) -> Expr -> Bool
+isCtorAppSpine isCtor (ELoc _ e) = isCtorAppSpine isCtor e
+isCtorAppSpine isCtor (EDoOrigin _ e) = isCtorAppSpine isCtor e
+isCtorAppSpine isCtor (EApp f x) =
+  isCtorAppSpine isCtor f && isSyntacticValue isCtor x
+isCtorAppSpine isCtor (EVar name) = isCtor name
+isCtorAppSpine isCtor (ERef name _) = isCtor name
+isCtorAppSpine _ (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  False
 
 export
 bindingDeclaredAt : TcEnv ->
@@ -2227,7 +2296,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "dedupSlotVecs" false) (mem "dispatchMonosOf" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "constraintMonosOf" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "shadowStandaloneDictSlots" false) (mem "standaloneValueBinding" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "recordMethodGrantOcc" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false) (mem "tyConBuiltin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "FieldAssign" true) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false) (mem "tyConBuiltin" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true) (mem "innerNone" false))))
@@ -2308,6 +2377,32 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "ctorHeadShaped" ((PVar "name")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "name"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (EApp (EApp (EApp (EVar "mangledCtorShaped") (EVar "cs")) (EVar "n")) (ELit (LInt 0))))))))
 (DTypeSig false "mangledCtorShaped" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "mangledCtorShaped" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EVar "n")) (EVar "False") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "_"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "_")))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig true "isSyntacticValue" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ELit" PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ENumLit" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EWideLit" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EVar" PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ERef" PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EDictAt" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EMethodRef" PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ELam" PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isSyntacticValue") (EVar "isCtor"))) (EVar "es")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isSyntacticValue") (EVar "isCtor"))) (EVar "es")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PAs "app" (PCon "EApp" PWild PWild))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "app")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "allList") (ELam ((PVar "fa")) (EMatch (EVar "fa") (arm (PCon "FieldAssign" PWild (PVar "e")) () (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))))) (EVar "fs")))
+(DFunDef false "isSyntacticValue" (PWild (POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild))) (EVar "False"))
+(DTypeSig false "isCtorAppSpine" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "f")) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "x"))))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "EVar" (PVar "name"))) (EApp (EVar "isCtor") (EVar "name")))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "ERef" (PVar "name") PWild)) (EApp (EVar "isCtor") (EVar "name")))
+(DFunDef false "isCtorAppSpine" (PWild (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
 (DTypeSig true "bindingDeclaredAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "MethodTrackedInstantiation") (TyApp (TyCon "Option") (TyCon "CDeclared"))))))
 (DFunDef false "bindingDeclaredAt" ((PVar "env") (PVar "name") (PVar "inst")) (EApp (EApp (EApp (EVar "declaredEffectsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EApp (EApp (EVar "bindingDeclared") (EVar "env")) (EVar "name"))))
 (DTypeSig false "recordDeclaredBindingCall" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "CDeclared") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Unit")))))
@@ -2525,7 +2620,7 @@ methodReturnProbeCodes prev ownedRow impls =
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "checkCallObligationsU" false) (mem "dedupSlotVecs" false) (mem "dispatchMonosOf" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "callArgVecsV" false) (mem "constraintMonosOf" false) (mem "declaredConstraintFor" false) (mem "declaredEffectsAt" false) (mem "declaredRowsAt" false) (mem "shadowStandaloneDictSlots" false) (mem "standaloneValueBinding" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "evOrdinal" false) (mem "recordMethodGrantOcc" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false) (mem "tyConBuiltin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "FieldAssign" true) (mem "Constraint" true) (mem "Decl" true) (mem "EvId" true) (mem "Expr" true) (mem "IfaceMethod" true) (mem "Loc" true) (mem "Route" true) (mem "Ty" true) (mem "isUnminted" false) (mem "negateLiteral" false) (mem "tyConBuiltin" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true) (mem "innerNone" false))))
@@ -2606,6 +2701,32 @@ methodReturnProbeCodes prev ownedRow impls =
 (DFunDef false "ctorHeadShaped" ((PVar "name")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "name"))) (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EVar "cs"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (EApp (EApp (EApp (EVar "mangledCtorShaped") (EVar "cs")) (EVar "n")) (ELit (LInt 0))))))))
 (DTypeSig false "mangledCtorShaped" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "mangledCtorShaped" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EVar "n")) (EVar "False") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "_"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "_")))) (EApp (EVar "isUpper") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
+(DTypeSig true "isSyntacticValue" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ELit" PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ENumLit" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EWideLit" PWild PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EVar" PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ERef" PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EDictAt" PWild PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "EMethodRef" PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" (PWild (PCon "ELam" PWild PWild)) (EVar "True"))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isSyntacticValue") (EVar "isCtor"))) (EVar "es")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isSyntacticValue") (EVar "isCtor"))) (EVar "es")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PAs "app" (PCon "EApp" PWild PWild))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "app")))
+(DFunDef false "isSyntacticValue" ((PVar "isCtor") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "allList") (ELam ((PVar "fa")) (EMatch (EVar "fa") (arm (PCon "FieldAssign" PWild (PVar "e")) () (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "e")))))) (EVar "fs")))
+(DFunDef false "isSyntacticValue" (PWild (POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild))) (EVar "False"))
+(DTypeSig false "isCtorAppSpine" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "e")))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EApp (EVar "isCtorAppSpine") (EVar "isCtor")) (EVar "f")) (EApp (EApp (EVar "isSyntacticValue") (EVar "isCtor")) (EVar "x"))))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "EVar" (PVar "name"))) (EApp (EVar "isCtor") (EVar "name")))
+(DFunDef false "isCtorAppSpine" ((PVar "isCtor") (PCon "ERef" (PVar "name") PWild)) (EApp (EVar "isCtor") (EVar "name")))
+(DFunDef false "isCtorAppSpine" (PWild (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
 (DTypeSig true "bindingDeclaredAt" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "MethodTrackedInstantiation") (TyApp (TyCon "Option") (TyCon "CDeclared"))))))
 (DFunDef false "bindingDeclaredAt" ((PVar "env") (PVar "name") (PVar "inst")) (EApp (EApp (EApp (EVar "declaredEffectsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EApp (EApp (EVar "bindingDeclared") (EVar "env")) (EVar "name"))))
 (DTypeSig false "recordDeclaredBindingCall" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "CDeclared") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Unit")))))

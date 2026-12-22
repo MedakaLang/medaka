@@ -4279,6 +4279,39 @@ table = [
     codes = [],
   },
   Row {
+    entry = "g2-literal-is-a-value.mdk",
+    label =
+      "§4.1 G2: a construction holding an integer literal generalizes at a top-level, signed, `let` and `where` binder, the numeral itself keeping one type (#3949: every one was rejected)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "(1, 7, a)\n(2, 7, a)\n(101.5, 2, 2.5)\n(2, 2.5)\n(3, 1, 1)\n",
+    codes = [],
+  },
+  Row {
+    entry = "d3-where-value-numeral-shared-rejected.mdk",
+    label =
+      "§6.3 D3: the numeral a `where` value holds has one type, though the function beside it generalizes",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-MISMATCH"],
+  },
+  Row {
+    entry = "g2-literal-beside-ref-rejected.mdk",
+    label =
+      "§4.1 G2: a literal beside a mutable cell leaves the construction expansive, so the cell keeps one type",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-TYPE-MISMATCH"],
+  },
+  Row {
     entry = "determine-bytes-literal-out-of-range-rejected.mdk",
     label =
       "§3 determination bounds the literal by the determined type: 300 against the determined U8 is refused at the literal (base: Type mismatch Int vs U8 plus the #3811 mislocated T-NO-IMPL)",
@@ -6104,7 +6137,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 541
+tableRows = 544
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

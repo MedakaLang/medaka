@@ -1,0 +1,32 @@
+-- §4.1 G2: an integer literal is a syntactic value, so a construction holding one
+-- generalizes like any other, at every binder.  §6.3 D3: the numeral itself keeps one
+-- type unless a signature declares it.  `pair`, the block `let` and `shared`'s `where`
+-- each use the function beside the literal at two types; `one`'s signature declares
+-- the literal's type, so each use picks it (§4 gen-sig).
+-- Hand-derived: line 1 is `pair`'s literal (default Int) and its identity at Int and
+-- String; line 2 the same through a `let`; line 3 adds the `where` numeral 100 to
+-- 1.5, so it is a Float there, beside `x + 1` at Int and Float; line 4 is
+-- `one + 1` at Int and `one + 1.5` at Float; line 5 reads a record's literal and
+-- uses its list at Int and String.
+data Held a = Held { count : Int, items : List a }
+
+pair : (Int, a -> a)
+pair = (1, x => x)
+
+one : Num a => a
+one = 1
+
+held = Held { count = 3, items = [] }
+
+shared : Int -> Float -> (Float, Int, Float)
+shared n y = (y + fst p, snd p n, snd p y)
+  where
+    p = (100, x => x + 1)
+
+main =
+  println (fst pair, snd pair 7, snd pair "a")
+  let local = (2, x => x)
+  println (fst local, snd local 7, snd local "a")
+  println (shared 1 1.5)
+  println (one + 1, one + 1.5)
+  println (held.count, length (1 :: held.items), length ("s" :: held.items))
