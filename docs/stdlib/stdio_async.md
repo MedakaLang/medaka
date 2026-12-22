@@ -11,11 +11,13 @@ of the `async.deadline` module and a `CancelToken` of the
 
 While the channel is open, the protocol has standard output to itself.
 Anything else the program prints, with `println` for example, goes to
-standard error instead, and the ordinary input functions such as
+standard error instead, which is why `open` lists `Stderr` among its
+effects, and the ordinary input functions such as
 `readLine` read end of input.
 
 A request to terminate also looks like end of input. While the channel is
-open, SIGTERM, SIGINT or SIGHUP does not end the program at once. Every
+open, SIGTERM, SIGINT or SIGHUP does not end the program at once, which is
+why `open` lists `Signal`. Every
 read from then on reports end of input, whatever input is left, so the
 program can stop what it started and return. It then ends as killed by
 that signal, not with an exit code. More such signals are ignored for three seconds;
@@ -60,7 +62,7 @@ message.
 ## `open`
 
 ```
-open : Unit -> <Stdin, Stdout> Result StdioError Stdio
+open : Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio
 ```
 
 Opens the channel, taking over the program's standard input and

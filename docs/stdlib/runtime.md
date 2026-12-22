@@ -1782,12 +1782,14 @@ The program's standard input and output, held open as a byte channel.
 ### `stdioOpenRaw`
 
 ```
-stdioOpenRaw : Unit -> <Stdin, Stdout> Result (Int, Int, String) StdioToken
+stdioOpenRaw : Unit -> <Signal, Stderr, Stdin, Stdout> Result (Int, Int, String) StdioToken
 ```
 
 The primitive behind `stdio_async.open`. An error is a code for the kind
 of failure, the host's error number, and a fixed label naming the step that
-failed, not the host's message.
+failed, not the host's message. The row lists `Stderr` because text printed
+while the channel is open goes to standard error, and `Signal` because the
+signals that ask a program to end are held back until it is released.
 
 ### `stdioTryReadRaw`
 
