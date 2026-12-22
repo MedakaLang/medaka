@@ -1,5 +1,5 @@
 # META
-source_lines=665
+source_lines=675
 stages=DESUGAR,MARK
 # SOURCE
 {- | Parser combinators over `Bytes`.
@@ -241,6 +241,8 @@ manyGo p input pos0 end acc0 = go pos0 acc0
    Err "unexpected byte at byte 0" -}
 export
 some : ByteParser a -> ByteParser (List a)
+-- `parser` has the same combinator over its own abstract parser type.
+-- lint-disable-next-line rule-duplicate-body
 some p = defer
   x <- p
   xs <- many p
@@ -249,6 +251,8 @@ some p = defer
 -- | One or more `p`, separated by `sep`.
 export
 sepBy1 : ByteParser a -> ByteParser b -> ByteParser (List a)
+-- `parser` has the same combinator over its own abstract parser type.
+-- lint-disable-next-line rule-duplicate-body
 sepBy1 p sep = defer
   x <- p
   xs <- many (defer
@@ -259,6 +263,8 @@ sepBy1 p sep = defer
 -- | Zero or more `p`, separated by `sep`.
 export
 sepBy : ByteParser a -> ByteParser b -> ByteParser (List a)
+-- `parser` has the same combinator over its own abstract parser type.
+-- lint-disable-next-line rule-duplicate-body
 sepBy p sep = orElse (sepBy1 p sep) (deferPure [])
 
 {- | `Some` the result of `p`, or `None` when `p` fails, consuming nothing.
@@ -269,11 +275,15 @@ sepBy p sep = orElse (sepBy1 p sep) (deferPure [])
    Ok None -}
 export
 optional : ByteParser a -> ByteParser (Option a)
+-- `parser` has the same combinator over its own abstract parser type.
+-- lint-disable-next-line rule-duplicate-body
 optional p = orElse (deferMap Some p) (deferPure None)
 
 -- | The result of `p` parsed between `open` and `close`.
 export
 between : ByteParser open -> ByteParser close -> ByteParser a -> ByteParser a
+-- `parser` has the same combinator over its own abstract parser type.
+-- lint-disable-next-line rule-duplicate-body
 between open close p = defer
   _ <- open
   x <- p

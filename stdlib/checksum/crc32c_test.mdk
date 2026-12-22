@@ -1,0 +1,101 @@
+-- Tests for `stdlib/checksum/crc32c.mdk`.
+--
+-- The check value and the four 32-byte vectors are those of RFC 3720
+-- appendix B.4, recomputed with an independent bit-serial Python function;
+-- the other fixed values come from that same function, never from this
+-- module's own output. The properties check the table-driven checksum
+-- against a bit-at-a-time reference, and check that summing a stream in two
+-- pieces equals summing it whole.
+
+import array.{fromList, makeWith}
+import bytes as B
+import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain}
+import checksum.crc32c.{digest, update}
+import list.{replicate}
+import test.{expectEqual}
+import u32 as U32
+import u8 as U8
+
+-- Each element keeps its low 8 bits, so a generated `Int` list is a byte string.
+bytesOf : List Int -> Bytes
+bytesOf xs = fromArrayAssumeByteDomain (fromList xs)
+
+-- # Fixed vectors
+
+test "the empty input sums to 0" = expectEqual 0 (digest (bytesOf []))
+
+test "the standard check value of \"123456789\" is e3069283" =
+  expectEqual "e3069283" (U32.toHex (digest (encodeUtf8 "123456789")))
+
+test "RFC 3720: 32 zero bytes" =
+  expectEqual "8a9136aa" (U32.toHex (digest (bytesOf (replicate 32 0))))
+
+test "RFC 3720: 32 bytes of 0xff" =
+  expectEqual "62a8ab43" (U32.toHex (digest (bytesOf (replicate 32 255))))
+
+test "RFC 3720: bytes 0 to 31 ascending" =
+  expectEqual "46dd794e" (U32.toHex (digest (bytesOf [0..=31])))
+
+test "RFC 3720: bytes 31 down to 0" =
+  expectEqual "113fdb5c" (U32.toHex (digest (bytesOf (map (31 - _) [0..=31]))))
+
+test "bytes at and above 0x80" =
+  expectEqual 3030710775 (digest (bytesOf [128, 255, 0, 129, 254]))
+
+test "the bytes of \"hello\"" =
+  expectEqual 2591144780 (digest (encodeUtf8 "hello"))
+
+test "summing in three pieces" =
+  expectEqual
+    3808858755
+    (0
+      |> update (encodeUtf8 "123")
+      |> update (bytesOf [])
+      |> update (encodeUtf8 "456789"))
+
+-- 20000 bytes, byte i holding i mod 251, under the tree evaluator's call-depth
+-- limit of 25000.
+test "20000 bytes" =
+  expectEqual
+    2048148961
+    (digest (fromArrayAssumeByteDomain (makeWith 20000 (i => i % 251))))
+
+-- # An independent bit-at-a-time reference
+--
+-- It feeds the message in one bit at a time, least significant bit of each
+-- byte first, where the module looks whole bytes up in a table. It carries
+-- its own copy of the polynomial and runs on `Int` with an explicit 32-bit
+-- mask, so a broken table, polynomial or `U32` operation makes the two sides
+-- disagree.
+
+castagnoli : Int
+castagnoli = 2197175160
+
+allOnes : Int
+allOnes = 4294967295
+
+-- One message bit into the register.
+feedBit : Int -> Int -> Int
+feedBit reg bit =
+  let shifted = shiftRight reg 1
+  if bitXor (bitAnd reg 1) bit == 1 then bitXor shifted castagnoli else shifted
+
+feedByte : Int -> U8 -> Int
+feedByte reg byte =
+  let b = U8.toInt byte
+  fold (r i => feedBit r (bitAnd (shiftRight b i) 1)) reg [0..=7]
+
+bitwiseCrc : Bytes -> Int
+bitwiseCrc bs = bitXor (B.fold feedByte allOnes bs) allOnes
+
+prop "digest agrees with the bit-at-a-time reference" (xs : List Int) =
+  let bs = bytesOf xs
+  U32.toInt (digest bs) == bitwiseCrc bs
+
+-- A wrong inversion at the start or end of `update` breaks this; a plain fold
+-- split in two would not.
+prop "summing in two pieces split anywhere equals digest" (xs : List Int) (k : Int) =
+  let bs = bytesOf xs
+  let n = B.length bs + 1
+  let (front, back) = B.splitAt ((k % n + n) % n) bs
+  update back (update front 0) == digest bs

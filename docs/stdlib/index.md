@@ -193,6 +193,19 @@ Base64 encoding and decoding, per RFC 4648.
 - [`decodeUrlSafeUnpadded`](base64.md#decodeurlsafeunpadded): `String -> Result String Bytes`
 - [`decodeString`](base64.md#decodestring): `String -> Result String String`
 
+## [`benchmark`](benchmark.md)
+
+Measures how long a function takes to run and how much it allocates.
+
+- [`Options`](benchmark.md#options): `data Options`
+- [`options`](benchmark.md#options-1): `Options`
+- [`Measurement`](benchmark.md#measurement): `data Measurement`
+- [`run`](benchmark.md#run): `String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement`
+- [`runWith`](benchmark.md#runwith): `Options -> String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement`
+- [`allocated`](benchmark.md#allocated): `Int -> (Unit -> <e> a) -> <IO | e> Float`
+- [`table`](benchmark.md#table): `List Measurement -> String`
+- [`json`](benchmark.md#json): `Measurement -> Json`
+
 ## [`byte_builder`](byte_builder.md)
 
 A buffer for building byte arrays.
@@ -319,6 +332,28 @@ Operations on `Char`, one Unicode codepoint.
 - [`toLowerAscii`](char.md#tolowerascii): `Char -> Char`
 - [`toDigit`](char.md#todigit): `Char -> Option Int`
 - [`fromDigit`](char.md#fromdigit): `Int -> Option Char`
+
+## [`checksum.crc32`](checksum.crc32.md)
+
+The CRC-32 checksum of a byte string, the checksum of gzip, zip and PNG.
+
+- [`digest`](checksum.crc32.md#digest): `Bytes -> U32`
+- [`update`](checksum.crc32.md#update): `Bytes -> U32 -> U32`
+
+## [`checksum.crc32c`](checksum.crc32c.md)
+
+The CRC-32C checksum of a byte string, the Castagnoli variant of CRC-32.
+
+- [`digest`](checksum.crc32c.md#digest): `Bytes -> U32`
+- [`update`](checksum.crc32c.md#update): `Bytes -> U32 -> U32`
+
+## [`checksum.crc_table`](checksum.crc_table.md)
+
+Table-driven CRC-32 checksums over any reflected polynomial.
+
+- [`CrcTable`](checksum.crc_table.md#crctable): `data CrcTable  -- abstract: the constructors are not exported`
+- [`fromPolynomial`](checksum.crc_table.md#frompolynomial): `U32 -> CrcTable`
+- [`update`](checksum.crc_table.md#update): `CrcTable -> Bytes -> U32 -> U32`
 
 ## [`core`](core.md)
 
@@ -1275,7 +1310,7 @@ TCP connections and name resolution.
 - [`Listener`](net.md#listener): `type Listener (a : Authority Net) = ListenSocket a`
 - [`Shutdown`](net.md#shutdown): `data Shutdown`
 - [`joinHostPort`](net.md#joinhostport): `String -> Int -> String`
-- [`resolve`](net.md#resolve): `(host : String) -> <Net host> Result IoError (List String)`
+- [`resolve`](net.md#resolve): `(host : String) -> <Net host> Result IoError (List IpAddr)`
 - [`connect`](net.md#connect): `(host : String) -> Int -> <Net host> Result IoError (Connection host)`
 - [`listen`](net.md#listen): `(addr : String) -> Int -> <Net addr> Result IoError (Listener addr)`
 - [`listenPort`](net.md#listenport): `Listener a -> <Net a> Result IoError Int`
@@ -1295,6 +1330,48 @@ TCP connections and name resolution.
 - [`withConnection`](net.md#withconnection): `(host : String) -> Int -> (Connection host -> <Net host | e> Result IoError a) -> <Net host | e> Result IoError a`
 - [`withListener`](net.md#withlistener): `(addr : String) -> Int -> (Listener addr -> <Net addr | e> Result IoError a) -> <Net addr | e> Result IoError a`
 - [`serve`](net.md#serve): `Listener a -> (Connection a -> <Net a | e> Result IoError Unit) -> <Net a | e> Result IoError Unit`
+
+## [`net.ip_addr`](net.ip_addr.md)
+
+IPv4 and IPv6 addresses.
+
+- [`Family`](net.ip_addr.md#family): `data Family`
+- [`IpAddr`](net.ip_addr.md#ipaddr): `data IpAddr  -- abstract: the constructors are not exported`
+- [`v4`](net.ip_addr.md#v4): `U8 -> U8 -> U8 -> U8 -> IpAddr`
+- [`v6`](net.ip_addr.md#v6): `U16 -> U16 -> U16 -> U16 -> U16 -> U16 -> U16 -> U16 -> IpAddr`
+- [`fromBytes`](net.ip_addr.md#frombytes): `Bytes -> Option IpAddr`
+- [`toBytes`](net.ip_addr.md#tobytes): `IpAddr -> Bytes`
+- [`family`](net.ip_addr.md#family-1): `IpAddr -> Family`
+- [`unmap`](net.ip_addr.md#unmap): `IpAddr -> IpAddr`
+- [`loopbackV4`](net.ip_addr.md#loopbackv4): `IpAddr`
+- [`loopbackV6`](net.ip_addr.md#loopbackv6): `IpAddr`
+- [`unspecifiedV4`](net.ip_addr.md#unspecifiedv4): `IpAddr`
+- [`unspecifiedV6`](net.ip_addr.md#unspecifiedv6): `IpAddr`
+- [`parse`](net.ip_addr.md#parse): `String -> Option IpAddr`
+- [`isUnspecified`](net.ip_addr.md#isunspecified): `IpAddr -> Bool`
+- [`isLoopback`](net.ip_addr.md#isloopback): `IpAddr -> Bool`
+- [`isPrivate`](net.ip_addr.md#isprivate): `IpAddr -> Bool`
+- [`isLinkLocal`](net.ip_addr.md#islinklocal): `IpAddr -> Bool`
+- [`isMulticast`](net.ip_addr.md#ismulticast): `IpAddr -> Bool`
+- [`isBroadcast`](net.ip_addr.md#isbroadcast): `IpAddr -> Bool`
+
+## [`net.ip_prefix`](net.ip_prefix.md)
+
+IP networks written as an address and a prefix length, `10.0.0.0/8`.
+
+- [`IpPrefix`](net.ip_prefix.md#ipprefix): `data IpPrefix  -- abstract: the constructors are not exported`
+- [`parse`](net.ip_prefix.md#parse): `String -> Option IpPrefix`
+- [`containing`](net.ip_prefix.md#containing): `Int -> IpAddr -> Option IpPrefix`
+- [`addr`](net.ip_prefix.md#addr): `IpPrefix -> IpAddr`
+- [`bits`](net.ip_prefix.md#bits): `IpPrefix -> Int`
+- [`contains`](net.ip_prefix.md#contains): `IpAddr -> IpPrefix -> Bool`
+
+## [`net.socket_addr`](net.socket_addr.md)
+
+An IP address and a port number.
+
+- [`SocketAddr`](net.socket_addr.md#socketaddr): `data SocketAddr`
+- [`parse`](net.socket_addr.md#parse): `String -> Option SocketAddr`
 
 ## [`net_async`](net_async.md)
 
@@ -1337,6 +1414,40 @@ A list with at least one element.
 - [`zip`](non_empty.md#zip): `NonEmpty a -> NonEmpty b -> NonEmpty (a, b)`
 - [`groupBy`](non_empty.md#groupby): `(a -> a -> <e> Bool) -> List a -> <e> List (NonEmpty a)`
 - [`group`](non_empty.md#group): `Eq a => List a -> List (NonEmpty a)`
+
+## [`parser`](parser.md)
+
+Parsers for structured text, written as ordinary values.
+
+- [`ParseError`](parser.md#parseerror): `data ParseError`
+- [`ParserE`](parser.md#parsere): `data ParserE (e : Effect) a  -- abstract: the constructors are not exported`
+- [`Parser`](parser.md#parser-1): `type Parser a = ParserE <> a`
+- [`run`](parser.md#run): `Parser a -> String -> Result ParseError a`
+- [`satisfy`](parser.md#satisfy): `(Char -> Bool) -> Parser Char`
+- [`char`](parser.md#char): `Char -> Parser Char`
+- [`anyChar`](parser.md#anychar): `Parser Char`
+- [`digit`](parser.md#digit): `Parser Char`
+- [`string`](parser.md#string): `String -> Parser String`
+- [`takeWhile`](parser.md#takewhile): `(Char -> Bool) -> Parser String`
+- [`takeWhile1`](parser.md#takewhile1): `(Char -> Bool) -> Parser String`
+- [`spaces`](parser.md#spaces): `Parser Unit`
+- [`eof`](parser.md#eof): `Parser Unit`
+- [`failWith`](parser.md#failwith): `String -> Parser a`
+- [`orElse`](parser.md#orelse): `Parser a -> Parser a -> Parser a`
+- [`choice`](parser.md#choice): `List (Parser a) -> Parser a`
+- [`optional`](parser.md#optional): `Parser a -> Parser (Option a)`
+- [`many`](parser.md#many): `Parser a -> Parser (List a)`
+- [`some`](parser.md#some): `Parser a -> Parser (List a)`
+- [`sepBy`](parser.md#sepby): `Parser a -> Parser s -> Parser (List a)`
+- [`sepBy1`](parser.md#sepby1): `Parser a -> Parser s -> Parser (List a)`
+- [`between`](parser.md#between): `Parser open -> Parser close -> Parser a -> Parser a`
+- [`chain`](parser.md#chain): `Parser a -> Parser (a -> a -> a) -> Parser a`
+- [`lookAhead`](parser.md#lookahead): `Parser a -> Parser a`
+- [`notFollowedBy`](parser.md#notfollowedby): `Parser a -> Parser Unit`
+- [`capture`](parser.md#capture): `Parser a -> Parser String`
+- [`label`](parser.md#label): `String -> Parser a -> Parser a`
+- [`attempt`](parser.md#attempt): `Parser a -> Parser a`
+- [`recursive`](parser.md#recursive): `(Parser a -> Parser a) -> Parser a`
 
 ## [`path`](path.md)
 

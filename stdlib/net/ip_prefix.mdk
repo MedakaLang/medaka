@@ -1,0 +1,116 @@
+{- | IP networks written as an address and a prefix length, `10.0.0.0/8`.
+
+   An `IpPrefix` (a CIDR block) is the set of addresses that agree with its
+   network address in the first `bits` bits. The network address has every
+   bit after those zero, so each network has one value and one text:
+   `parse` refuses `10.1.0.0/8`, and `containing` clears the host bits of
+   an address to give the network around it.
+
+   `contains` tests membership. An IPv4-mapped IPv6 address is in an IPv4
+   network when the IPv4 address inside it is, as the classifiers of
+   `net.ip_addr` answer for it. -}
+
+import array as Array
+import bytes as B
+import int as Int
+import list.{mapWithIndex}
+import net.ip_addr.{Family(..), IpAddr, family, fromBytes, toBytes, unmap}
+import string.{splitOnce}
+
+{- | A network: an address whose bits after the first `bits` are zero, and
+   that count. Build one with `parse` or `containing`. -}
+export data IpPrefix = IpPrefix IpAddr Int deriving (Eq, Ord, Hashable)
+
+{- | The network written in `s` as `addr/bits`, or `None`.
+
+   The address is read by `net.ip_addr.parse`, and `bits` is decimal with no
+   sign and no leading zero, at most 32 for IPv4 and 128 for IPv6. `None`
+   when any bit of the address after the first `bits` is set.
+
+   > map display (parse "2001:DB8::/32")
+   Some "2001:db8::/32"
+   > parse "10.1.0.0/8"
+   None -}
+export
+parse : String -> Option IpPrefix
+parse s = do
+  (addrText, bitsText) <- splitOnce "/" s
+  a <- IpAddr.parse addrText
+  n <- Int.parse bitsText
+  p <- if display n == bitsText then containing n a else None
+  if addr p == a then Some p else None
+
+{- | The network of `bits` bits that contains `ip`, its host bits cleared.
+
+   `None` when `bits` is negative or longer than the address.
+
+   > map display (containing 24 (IpAddr.v4 192 168 7 42))
+   Some "192.168.7.0/24" -}
+export
+containing : Int -> IpAddr -> Option IpPrefix
+containing bits ip =
+  -- Every prefix is built here, so its address is always the network
+  -- address: no bit after the first `bits` is set.
+  if bits < 0 || bits > widthOf ip then
+    None
+  else
+    Some (IpPrefix (masked bits ip) bits)
+
+-- | The network address, `10.0.0.0` for `10.0.0.0/8`.
+export
+addr : IpPrefix -> IpAddr
+addr (IpPrefix a _) = a
+
+-- | The prefix length, `8` for `10.0.0.0/8`.
+export
+bits : IpPrefix -> Int
+bits (IpPrefix _ n) = n
+
+{- | Whether `ip` is in the network `network`.
+
+   An address of the other family is never in it, except that an
+   IPv4-mapped address is tested as the IPv4 address inside it against an
+   IPv4 network.
+
+   > map (contains (IpAddr.v4 10 1 2 3)) (parse "10.0.0.0/8")
+   Some True -}
+export
+contains : IpAddr -> IpPrefix -> Bool
+contains ip network =
+  let probe = if family (addr network) == V4 then unmap ip else ip
+  family probe == family (addr network)
+    && masked (bits network) probe == addr network
+
+widthOf : IpAddr -> Int
+widthOf ip = match family ip
+  V4 => 32
+  V6 => 128
+
+-- The address with every bit after the first `n` cleared.
+masked : Int -> IpAddr -> IpAddr
+masked n ip =
+  let kept =
+    mapWithIndex
+      (i b => bitAnd b (byteMask (n - 8 * i)))
+      (toList (B.toArray (toBytes ip)))
+  optionOrPanic
+    "a masked address has the length of the address"
+    (fromBytes (B.fromArrayAssumeByteDomain (Array.fromList kept)))
+
+-- The mask of a byte whose first `k` bits are kept.
+byteMask : Int -> Int
+byteMask k =
+  if k <= 0 then
+    0
+  else if k >= 8 then
+    255
+  else
+    bitAnd 255 (shiftLeft 255 (8 - k))
+
+-- # Instances
+
+export impl Display IpPrefix where
+  display p = "\{addr p}/\{bits p}"
+
+export impl Debug IpPrefix where
+  debug p = "IpPrefix \{addr p}/\{bits p}"
