@@ -353,7 +353,7 @@ jobs:
             echo '```'
           } > "$BODY_FILE"
 
-          existing="$(gh issue list --state open --limit 100 --json number,title \
+          existing="$(gh issue list --state open --limit 5000 --json number,title \
             --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file "$BODY_FILE"
@@ -974,7 +974,7 @@ jobs:
             echo '```'
           } > "$BODY_FILE"
 
-          existing="$(gh issue list --state open --limit 100 --json number,title \
+          existing="$(gh issue list --state open --limit 5000 --json number,title \
             --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file "$BODY_FILE"
@@ -1144,7 +1144,7 @@ jobs:
           # `existing_raw` is the issue's `.body` as jq's default (non-raw) output: a
           # single line, JSON-quoted, with real newlines escaped to literal `\n` pairs.
           # Unescape it locally (no second `gh` call) so line-anchored extraction works.
-          existing_raw="$(gh issue list --state open --limit 100 --json number,title,body \
+          existing_raw="$(gh issue list --state open --limit 5000 --json number,title,body \
             --jq ".[] | select(.title == \"$TITLE\") | .body")"
           existing_body=""
           if [ -n "$existing_raw" ]; then
@@ -1230,7 +1230,7 @@ jobs:
             echo '```'
           } > "$BODY_FILE"
 
-          existing="$(gh issue list --state open --limit 100 --json number,title \
+          existing="$(gh issue list --state open --limit 5000 --json number,title \
             --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" --body-file "$BODY_FILE"
