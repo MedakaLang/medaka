@@ -606,18 +606,6 @@ boundTyvarIds boundIds (d :: rest) = match normalize d
     map (tyvarId cell :: _) (boundTyvarIds boundIds rest)
   _ => None
 
-export
-monosTvarIds : List Int -> List Mono -> List Int
-monosTvarIds boundIds monos = flatMap (boundTvarId boundIds) monos
-
--- [mono] normalizing to a tyvar this scheme generalized → that (constraint var)
--- id; a pinned-concrete or foreign var → none
-export
-boundTvarId : List Int -> Mono -> List Int
-boundTvarId boundIds mono = match normalize mono
-  TVar cell => if containsI (tyvarId cell) boundIds then [tyvarId cell] else []
-  _ => []
-
 -- A head the LANGUAGE provides, written here as a string literal.  §8 I6.2(a):
 -- ONE program-global identity, NOT the identity of whichever module wrote it,
 -- or two modules' `(Int, Int)` stop being the same type — silently.  Every name

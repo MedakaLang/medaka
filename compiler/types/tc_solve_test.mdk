@@ -31,7 +31,6 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys}
 import support.util.{joinNl, listLen}
 import types.tc_solve.{
   collectByParam,
-  consSiteFn,
   enclosingVarIds,
   goalKindName,
   goalKindTag,
@@ -56,7 +55,6 @@ import types.tc_solve.{
   outerRigidIds,
   predicateSlotKnownArgs,
   returnPosMethodNames,
-  sitesFor,
   walkDispatch,
   walkGoalDischarged,
   walkGoalSame,
@@ -115,15 +113,6 @@ test "ifaceRefBare carries the spelling it is given and ifaceRefNone carries non
   [
     expectEqual "Sz" (ifaceRefBare "Sz").irName,
     expectEqual "" ifaceRefNone.irName,
-  ]
-
-test "sitesFor reads the sites recorded for a function, most recent first, and none for another" =
-  let idx = consSiteFn "g" 3 (consSiteFn "f" 2 (consSiteFn "f" 1 omEmpty))
-  expectAll [
-    expectEqual [2, 1] (sitesFor "f" idx),
-    expectEqual [3] (sitesFor "g" idx),
-    expectEqual [] (sitesFor "h" idx),
-    expectEqual ["f", "g"] (omKeys idx),
   ]
 
 -- ── routes and stamps ─────────────────────────────────────────────────────

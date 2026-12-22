@@ -442,17 +442,13 @@ methodReturnWanted mctx request = match methodReturnInstantiation mctx request
 -- What is LEFT — grep this name for the live worklist, do not trust this list:
 --   * `recordImplObligation`'s METHOD-OCCURRENCE goal, which is a decl-layer /
 --     occurrence-layer reconciliation and not a table widening.  Owned by #1507, and
---     it is the LAST condition on deleting the bare compatibility leg;
---   * `ifaceForInferredId`'s third fallback, which recovers a slot's interface from
---     the pending dict-apps — a SPELLING-keyed routing channel (see `resolveDictApps` /
---     `dispHeadTab`) whose iface component must stay a route word, so the recovery is
---     bare by construction rather than by omission.
+--     it is the LAST condition on deleting the bare compatibility leg.
 export
 ifaceRefBare : String -> IfaceRef
 ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 
 -- The ABSENT-interface sentinel: the empty name means "this slot has no recoverable
--- interface" (see `ifaceForInferredId`), and every reader tests it and skips.  It is
+-- interface", and every reader tests it and skips.  It is
 -- deliberately NOT spelled `ifaceRefBare ""`: that name is the residual worklist for a
 -- goal whose identity is UNRECOVERABLE, and "no interface at all" is a different fact
 -- that must not pollute the grep.
@@ -471,16 +467,6 @@ uOblArgs gctx o = match o.oblProj
     occurrenceDispatchMonos typarams mty occ omitted
   OpExactReturn request => optionOr [] (methodReturnArgs gctx request)
   OpNumLit _ => o.pred.args
-
--- cons [x] onto the entry for [fn] (absent ⇒ a fresh single-element entry)
-export
-consSiteFn : String -> a -> OrdMap (List a) -> OrdMap (List a)
-consSiteFn fn x idx = omInsert fn (x :: sitesFor fn idx) idx
-
--- the sites recorded for [fn], most-recent-first
-export
-sitesFor : String -> OrdMap (List a) -> List a
-sitesFor fn idx = optionOr [] (omLookup fn idx)
 
 sameTraceEvId : EvId -> EvId -> Bool
 sameTraceEvId (EvId moduleA ordinalA) (EvId moduleB ordinalB) =
@@ -706,8 +692,6 @@ pushLocalDictApp mctx name ev la subst useScope at occurrence =
     pdaCallee = localSourceName name,
     pdaOccurrence = occurrence,
   }
-  mctx.mcCells.dictAppFns :=
-    consSiteFn mctx.mcCells.currentFn.value monos mctx.mcCells.dictAppFns.value
 
 localSlotArgs : ModuleCtx -> List (Int, Mono) -> PredicateSlot -> List Mono
 localSlotArgs mctx subst slot = match slot.psArgs

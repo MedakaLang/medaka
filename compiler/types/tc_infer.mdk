@@ -147,7 +147,7 @@ import types.tc_unify.{
   recordFileValueFlow,
   refStored,
   settleFieldReads,
-  settlePatLitsDeclared,
+  settlePatLitsSince,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -2597,6 +2597,7 @@ inferAnnot env e ty =
   checkAnnotationRow env.teDyn.dcModule ty
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
+  let lits0 = listLen env.teDyn.dcModule.mcCells.patLitDeferred.value
   let t = infer env e
   let pair = astTypeFreshTbl env.teDyn.dcModule ty
   let annot = fst pair
@@ -2604,7 +2605,7 @@ inferAnnot env e ty =
   -- into its parameter: a qualified annotation bounds its abstraction.
   argumentIntoOrd True env (Some e) annot t
   let written = map snd (snd pair)
-  settlePatLitsDeclared env.teDyn written
+  settlePatLitsSince env.teDyn lits0 written
   checkAnnotTooGeneral env.teDyn.dcModule ty written
   -- The written variables are declared for the annotated expression's goals.
   -- Past it they are not: an annotated local that generalizes declares them as

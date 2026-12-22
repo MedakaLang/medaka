@@ -7,9 +7,7 @@
 -- `maybeInferConstraint`); and the registration of what the sites read back: predicate slots, dict
 -- arity and the constraint tables (`registerReqSlots`, `registerImplRequires`, `registerMember`,
 -- `registerConstraintRegs`, `registerInferredFor`, `inferredPredicateSlots`,
--- `declaredPredicateSlots`, `setFunConstraintEntry`, the slot keys `cslotKey` and `cslotVecKey`),
--- with the lookups of an interface by constraint id they use (`ifaceForConstraintId`,
--- `ifaceForInferredId`).
+-- `declaredPredicateSlots`, `setFunConstraintEntry`, the slot keys `cslotKey` and `cslotVecKey`).
 --
 -- Spec: DICT section 3 (the residual walk), section 4 `gen`/`gen-sig` (the point of evidence
 -- abstraction; inferred-constraint promotion: the inferred P' becomes the scheme's context),
@@ -76,7 +74,6 @@ import types.tc_types.{
   MethodReturnResolution,
   ModuleCtx,
   NumBoundary,
-  PendingDictApp,
   ReqWalk,
   ScopedImplMethod,
   ScopedScheme,
@@ -86,7 +83,6 @@ import types.tc_mono.{
   allConcreteHeads,
   anyConcreteHead,
   anyListM,
-  boundTvarId,
   boundTyvarIds,
   cohApply,
   concreteHeadVarIds,
@@ -101,7 +97,6 @@ import types.tc_mono.{
   monoArgUnboundIds,
   monoArrowUnboundIds,
   monoClosed,
-  monosTvarIds,
   monoTyvarIds,
   monoUnboundIds,
   monoVarCells,
@@ -201,9 +196,7 @@ import types.tc_solve_entail.{
 import types.tc_solve.{
   builtinClassPresent,
   collectByParam,
-  currentModuleMarks,
   determinationCandidates,
-  dictAppsSince,
   enclosingVarIds,
   goalAnsweredBy,
   goalDefersOpenWorld,
@@ -211,7 +204,6 @@ import types.tc_solve.{
   goalsOnVar,
   goalWindowOf,
   ifaceRefBare,
-  ifaceRefNone,
   improvementPool,
   methodReturnAmbiguousWithoutGiven,
   methodReturnArgs,
@@ -225,7 +217,6 @@ import types.tc_solve.{
   reqToObligation,
   residualSelectionStable,
   rigidHeadInstanceContext,
-  sitesFor,
   solvedOnWalk,
   solveExactReturnOnce,
   superGoalClosure,
@@ -360,10 +351,7 @@ registerLocalAbs : ModuleCtx ->
 registerLocalAbs mctx name lscope sch oblN0 callN0 =
   let boundIds = schemeIds sch
   let slots =
-    if isEmptyL boundIds then
-      []
-    else
-      localAbsSlots mctx name boundIds oblN0 callN0
+    if isEmptyL boundIds then [] else localAbsSlots mctx boundIds oblN0 callN0
   let st = mctx.mcGraph.graphRun.localAbs
   let recOccs = optionOr [] (omLookup name st.lasRecOccs.value)
   st.lasRecOccs := omDelete name st.lasRecOccs.value
@@ -382,15 +370,10 @@ registerLocalAbs mctx name lscope sch oblN0 callN0 =
           pushLocalDictApp mctx name ev la [] scope at (schemeMono sch))
         recOccs
 
-localAbsSlots : ModuleCtx ->
-  String ->
-  List Int ->
-  Int ->
-  Int ->
-  List PredicateSlot
-localAbsSlots mctx name boundIds oblN0 callN0 =
+localAbsSlots : ModuleCtx -> List Int -> Int -> Int -> List PredicateSlot
+localAbsSlots mctx boundIds oblN0 callN0 =
   let vecs = predsLeftOver mctx boundIds oblN0 callN0
-  inferredPredicateSlots mctx name (dedupI (map inferredPredLead vecs)) vecs
+  inferredPredicateSlots vecs
 
 -- The predicates over [boundIds] that the goals recorded since the two marks leave
 -- unsolved: the context an unsigned binder quantifying those variables abstracts, one
@@ -2187,7 +2170,8 @@ reportUncovered mctx ctx loc (iface, args) =
 -- The recursion is bounded by the shared `requires` measure: [walk] is the path that
 -- reached (iface, args), and a repeated or non-shrinking-past-fuel goal is reported at
 -- [loc] (#1575, #2120).  The goal's dictionary also carries its supers', so each super
--- instance's `requires` is checked too (`superGoalsEntered`).
+-- instance's `requires` is checked too (`superGoalsEntered`), unless a given in scope
+-- answers the super goal.
 checkNestedReqs : SiteCtx ->
   ImplUniverse ->
   ReqWalk ->
@@ -2207,7 +2191,15 @@ checkNestedReqs sx univ walk iface args loc scope =
       let (erred, _) = erredDuring sx.sxModule (_ =>
         checkEnteredReqs sx univ next iface args loc scope
         each
-          (e => checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
+          (e => match givenVectorAt sx.sxModule.mcGraph e.sgIface e.sgArgs scope
+            Some given =>
+              reportGivenQualifiers
+                { sx | sxSite = loc }
+                e.sgIface
+                given
+                e.sgArgs
+            None =>
+              checkEnteredReqs sx univ e.sgWalk e.sgIface e.sgArgs loc scope)
           (superGoalsEntered sx.sxModule univ walk loc [] iface args))
       if erred then () else noteWalkGoalDischarged next iface args
 
@@ -2683,8 +2675,7 @@ registerConstraintRegs mctx (reg :: rest) =
 -- slot's ids and its interface are slot-parallel by TYPE, not by a filter each writer
 -- re-derives and keeps in step by hand.
 --
--- A slot's `psArgs` is `PSArgsUnknown` for a writer that records no vector for it:
--- `registerInferredFor` when it recovered NO vector for any slot (the inferred-args option).
+-- A slot's `psArgs` is `PSArgsUnknown` for a writer that records no vector for it.
 -- The vectors are legitimately a PREFIX of the slots (`declaredPredicateSlots` stops
 -- when its vector list runs out), and truncating the slot list to the vectors would
 -- change the dict ARITY, while inventing a vector would be wrong; so absence is
@@ -2791,17 +2782,15 @@ writtenPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
 
 -- ── inferred-constraint promotion (unsignatured `=>` — the two-pass layer) ──
 -- After a group is generalized, an UNSIGNATURED eligible member that uses a
--- return-position method (methodSiteFns) — or calls a constrained fn (dictAppFns)
--- — at one of its OWN quantified tyvars carries an INFERRED constraint.  Register
+-- method, or calls a constrained fn, at one of its OWN quantified tyvars carries an
+-- INFERRED constraint.  Register
 -- it exactly as a signatured one (`funPredicateSlotsRef` and the givens of its scope) so its body's method routes RDict and dict_pass
 -- prepends a dict param; and record it in `promotedRef` so scheduled marking sees its
 -- occurrences EDictAt on the next pass.  Signatured members are skipped (their
 -- constraints came from preunifySigs); prelude fns are skipped (not eligible).
 -- #1549: the deltas are threaded in so an inferred constraint that arrived as a
 -- `requires` RESIDUAL (`nest x = tagOf (Wrap x)`) gets its dict parameter too.
--- `inferredConstraintIds` reads `methodSiteFns`/`dictAppFns`, which store a bare mono
--- with no interface attached, so a compound receiver (`Wrap t`) cannot be reduced
--- there; `residualInferredPreds` reduces the SAME predicates the scheme-obligation
+-- `residualInferredPreds` reduces the SAME predicates the scheme-obligation
 -- channel just deferred.  Without this the scheme carries `Tag a` while the body
 -- abstracts no dict — `check` would reject the bad call and an ORDINARY correct
 -- program's binary would still read an unpassed dict word (issue 1549's second cell).
@@ -2840,16 +2829,13 @@ maybeInferConstraint mctx _sigs callObls addedObls m scope sch
   | otherwise =
     let boundIds = schemeIds sch
     -- Predicate vectors determine both slot existence and slot arguments. A recursive
-    -- sibling can share a direct predicate without having its own occurrence trace.
+    -- sibling can share a direct predicate without an occurrence of its own.
     -- Residual reduction runs once, and both projections consume the same result.
     let preds =
       flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
     let residualPreds = residualInferredPreds mctx boundIds preds
     let vecs = directInferredPreds boundIds preds ++ residualPreds
-    let ids =
-      dedupI
-        (inferredConstraintIds mctx m boundIds ++ map inferredPredLead vecs)
-    registerInferredFor mctx m scope ids vecs
+    registerInferredFor mctx m scope vecs
 
 -- #991: the impl-channel arm only — a call-channel obligation is re-instantiated from
 -- `schemeObligationsRef` by its own path and contributes nothing here.
@@ -3271,7 +3257,7 @@ residualInferredPredOf mctx boundIds (iface, ds, loc) =
 -- the DIRECT arm's twin: a predicate every one of whose arguments is already a bound
 -- tyvar IS its own residual (`residualVecObls` returns [] for it by design), so its own
 -- monos supply the vector and its lead opens the slot. A recursive sibling can
--- inherit this predicate without a methodSiteFns/dictAppFns entry of its own.
+-- inherit this predicate without an occurrence of its own.
 directInferredPreds : List Int ->
   List (IfaceRef, List Mono, Option Loc) ->
   List (IfaceRef, Int, List Mono)
@@ -3292,35 +3278,16 @@ leadInferredPred (iface, ids, args) = match ids
   id :: _ => [(iface, id, args)]
   [] => []
 
-inferredPredLead : (IfaceRef, Int, List Mono) -> Int
-inferredPredLead (_, id, _) = id
-
--- the member's own quantified tyvar ids that a body method site / propagated
--- constrained-call sits at. This is the legacy trace/fallback supply; complete
--- predicates add their own leads before slot construction.
-export
-inferredConstraintIds : ModuleCtx -> String -> List Int -> List Int
-inferredConstraintIds mctx m boundIds =
-  dedupI
-    (flatMap
-        (boundTvarId boundIds)
-        (sitesFor m mctx.mcCells.methodSiteFns.value)
-      ++ flatMap
-        (monosTvarIds boundIds)
-        (sitesFor m mctx.mcCells.dictAppFns.value))
-
--- [vecs] carries every complete deferred predicate this binding recovered. Predicate
--- identity is the existing `cslotVecKey` (interface/lead plus the full argument vector),
--- so two predicates may share a lead and still open distinct slots. Trace-only ids with
--- no recovered predicate keep the historical scalar/PSArgsUnknown fallback.
+-- [vecs] carries every complete deferred predicate this binding recovered, each a
+-- dictionary parameter of it.  Predicate identity is `cslotVecKey` (interface and lead
+-- plus the full argument vector), so two predicates may share a lead.
 registerInferredFor : ModuleCtx ->
   String ->
   ScopeId ->
-  List Int ->
   List (IfaceRef, Int, List Mono) ->
   Unit
-registerInferredFor mctx m scope ids vecs =
-  let slots = inferredPredicateSlots mctx m ids vecs
+registerInferredFor mctx m scope vecs =
+  let slots = inferredPredicateSlots vecs
   if isEmptyL slots then
     ()
   else
@@ -3328,199 +3295,13 @@ registerInferredFor mctx m scope ids vecs =
     registerSlotPredGivens mctx.mcGraph scope 0 slots
     mctx.mcCells.promotedRef := m :: mctx.mcCells.promotedRef.value
 
-inferredPredicateSlots : ModuleCtx ->
-  String ->
-  List Int ->
-  List (IfaceRef, Int, List Mono) ->
-  List PredicateSlot
-inferredPredicateSlots mctx m ids vecs =
-  let pairs = dedupSlotVecs (flatMap inferredPredicatePair vecs)
-  let slots = map (predicateSlotFromExpanded omEmpty) pairs
-  let buckets = inferredSlotBuckets (reverse slots) omEmpty
-  let covered = inferredSlotCoveredIds slots omEmpty
-  inferredPredicateSlotsGo mctx m ids buckets covered []
+inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
+inferredPredicateSlots vecs =
+  map
+    (predicateSlotFromExpanded omEmpty)
+    (dedupSlotVecs (flatMap inferredPredicatePair vecs))
 
--- An empty interface has no known vector. Its compatibility representation is the
--- trace-only PSArgsUnknown fallback.
 inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
 inferredPredicatePair (iface, id, args)
   | iface.irName == "" = []
   | otherwise = [(CSlot { csIface = iface, csId = id }, args)]
-
--- Build by cons over a reversed slot list so every lead bucket retains predicate order.
-inferredSlotBuckets : List PredicateSlot ->
-  OrdMap (List PredicateSlot) ->
-  OrdMap (List PredicateSlot)
-inferredSlotBuckets [] acc = acc
-inferredSlotBuckets (slot :: rest) acc = match slot.psBoundIds
-  [] => inferredSlotBuckets rest acc
-  lead :: _ =>
-    let key = intToString lead
-    let bucket = optionOr [] (omLookup key acc)
-    inferredSlotBuckets rest (omInsert key (slot :: bucket) acc)
-
-inferredSlotCoveredIds : List PredicateSlot -> OrdMap Unit -> OrdMap Unit
-inferredSlotCoveredIds [] acc = acc
-inferredSlotCoveredIds (slot :: rest) acc =
-  inferredSlotCoveredIds
-    rest
-    (omFromNames (map intToString slot.psBoundIds) acc)
-
--- [acc] is reversed. Each bucket is reversed onto it once, so total work is linear
--- in produced slots rather than repeatedly filtering the remaining id list.
-inferredPredicateSlotsGo : ModuleCtx ->
-  String ->
-  List Int ->
-  OrdMap (List PredicateSlot) ->
-  OrdMap Unit ->
-  List PredicateSlot ->
-  List PredicateSlot
-inferredPredicateSlotsGo mctx m xs0 buckets covered acc0 = go xs0 acc0
-  where
-    go [] acc = reverse acc
-    go (id :: rest) acc = match omLookup (intToString id) buckets
-      Some bucket => go rest (prependPredicateSlots bucket acc)
-      None =>
-        if omHasKey (intToString id) covered then
-          go rest acc
-        else
-          let slot = PredicateSlot {
-            psIface = ifaceForInferredId mctx m id,
-            psArgs = PSArgsUnknown,
-            psBoundIds = [id],
-          }
-          go rest (slot :: acc)
-
-prependPredicateSlots : List PredicateSlot ->
-  List PredicateSlot ->
-  List PredicateSlot
-prependPredicateSlots [] acc = acc
-prependPredicateSlots (slot :: rest) acc =
-  prependPredicateSlots rest (slot :: acc)
-
--- N5 (inherited, slice 1): entry ABSENCE means "no argument vector was recorded for this
--- callee at all", and every reader turns it into `(slot, [])` — the historical scalar
--- per-tyvar goal, byte for byte.  A row of all-empty vectors reads identically at every
--- reader, same-module and cross-module alike, so writing one would only ADD a
--- vector row (`funPredicateSlotsRef`, `crossModuleFunPredicateSlotsQualRef`) that says nothing.
--- Recover nothing ⇒ write nothing, exactly as before this slice.
--- #23: the iface name for an inferred constraint var.  `ifaceForConstraintId` only
--- recovers it from a pendingImplObligation whose `occ` is a BARE `TVar id`; a
--- constraint induced by a `fromInt`/method site records a COMPOUND occ (the whole
--- method type), so it returns "" — leaving the call site's dict route unkeyed
--- (`routeUndeterminedTop ""` → RNone → a NULL Num dict word → build SIGTRAP, while
--- `medaka run` is correct).  Two FALLBACKS recover the name when ifaceForConstraintId
--- returns "" (so existing non-"" routes stay byte-identical):
---   (1) `schemeObligationsRef` pairs each scheme var with its iface via
---       `dispatchMonosOf` (robust to compound occs); covers a fn whose own body has
---       the literal/method site (`app2 f = f 2 3`).
---   (2) a constraint FORWARDED from a constrained callee (`useApp g = app2 g`) never
---       lands in pendingImplObligations/schemeObligations — its iface lives in the
---       pending dict-app entry the callee's inferDictAtFound recorded (slot-parallel
---       monos/ifaces).  Scan it for the var at a slot whose iface is now known.
--- Both run AFTER the callee's own constraints are registered (topological SCC order),
--- so the forwarded callee's ifaces are populated.
--- Returns an `IfaceRef`, since a `funPredicateSlotsRef` slot stores one.
--- Every source carries the interface's declaration: `implObls` and
--- `schemeObligationsRef` hold the occurrence's, and a forwarded constraint takes the
--- callee slot's `pdaIfaces` entry.  Two same-spelled interfaces therefore stay two
--- slots here (#3679), which a name-only recovery would merge.  The scan is over the
--- CURRENT module's goals only: an earlier module's application of the same scheme var
--- id would be a stale read under the graph-wide counter.  `ifaceRefNone` is the "no
--- interface here" sentinel, which is a different fact from "identity unrecoverable".
-export
-ifaceForInferredId : ModuleCtx -> String -> Int -> IfaceRef
-ifaceForInferredId mctx m id =
-  let direct = ifaceForConstraintId mctx id
-  if direct.irName /= "" then
-    direct
-  else match lookupSchemeIface m id mctx.mcCells.schemeObligationsRef.value
-    Some ir => ir
-    None =>
-      ifaceFromDictApps
-        id
-        (dictAppsSince mctx.mcGraph (currentModuleMarks mctx.mcGraph ()).mGoals)
-
--- #837: keyed by member NAME only (the id here is a SCHEME-VAR id, not a binding
--- id) — match the name component of the (name, binding-id) key, first match wins.
-lookupSchemeIface : String ->
-  Int ->
-  List ((String, Int), List VecObl) ->
-  Option IfaceRef
-lookupSchemeIface m id xs0 = go xs0
-  where
-    go [] = None
-    go (((m2, _), obs) :: rest)
-      | m == m2 = match lookupIfaceById id obs
-        Some iface => Some iface
-        None => go rest
-      | otherwise = go rest
-
--- the iface of the first recorded predicate whose ARGUMENT VECTOR mentions [id].
--- (#607: an obligation's ids became a vector; at arity 1 this is the old `id == oid`.)
--- This per-id recovery is inherently 1-ary — it answers "which interface constrains
--- this var", which for a multi-param predicate has no single right answer; it feeds
--- the dict-slot/route tables, whose per-tyvar shattering is punch-list item 3.
-lookupIfaceById : Int -> List VecObl -> Option IfaceRef
-lookupIfaceById _ [] = None
-lookupIfaceById id (o :: rest)
-  | containsI id o.voIds = Some o.voIface
-  | otherwise = lookupIfaceById id rest
-
--- Scan pendingDictApps for [id] at a slot (bare-TVar mono) whose iface is non-empty,
--- returning that slot's interface with its declaration; `ifaceRefNone` when none does.
-ifaceFromDictApps : Int -> List PendingDictApp -> IfaceRef
-ifaceFromDictApps _ [] = ifaceRefNone
-ifaceFromDictApps id (app :: rest) =
-  match ifaceAtMonoId id app.pdaMonos app.pdaIfaces
-    Some ir => ir
-    None => ifaceFromDictApps id rest
-
-ifaceAtMonoId : Int -> List Mono -> List IfaceRef -> Option IfaceRef
-ifaceAtMonoId _ [] _ = None
-ifaceAtMonoId _ _ [] = None
-ifaceAtMonoId id (m :: ms) (i :: is) = match normalize m
-  TVar cell =>
-    if tyvarId cell == id && i.irName /= "" then
-      Some i
-    else
-      ifaceAtMonoId id ms is
-  _ => ifaceAtMonoId id ms is
-
--- recover the interface name of an INFERRED constraint var (unsignatured fn like
--- `f x = x + 1`): the var was recorded in a pendingImplObligation by the method
--- occurrence that induced the constraint (`+` → a `Num <thisvar>` entry).  Slot-
--- aligned with registerInferredFor's id list.  "" if unresolvable — recordCallObligations
--- still pairs it positionally, and checkOneCallObligation with an empty iface finds no
--- matching impl head ⇒ it only fires for a CONCRETE-head mono whose iface genuinely had
--- no impl, which for an inferred Num constraint is exactly the hole we close.  A still-
--- polymorphic head defers regardless of iface, so a blank iface never over-rejects.
-ifaceForConstraintId : ModuleCtx -> Int -> IfaceRef
-ifaceForConstraintId mctx id =
-  ifaceForConstraintIdGo id mctx.mcCells.implObls.items.value
-
-ifaceForConstraintIdGo : Int -> List UObligation -> IfaceRef
-ifaceForConstraintIdGo _ [] = ifaceRefNone
-ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
-  OpMethodOcc _ _ occ _ => match normalize occ
-    TVar cell =>
-      if tyvarId cell == id then
-        o.pred.iface
-      else
-        ifaceForConstraintIdGo id rest
-    _ => ifaceForConstraintIdGo id rest
-  OpExactReturn request => match normalize request.mrrOccurrence
-    TVar cell =>
-      if tyvarId cell == id then
-        request.mrrIface
-      else
-        ifaceForConstraintIdGo id rest
-    _ => ifaceForConstraintIdGo id rest
-  OpProjected => ifaceForConstraintIdGo id rest
-  OpNumLit occ => match normalize occ
-    TVar cell =>
-      if tyvarId cell == id then
-        o.pred.iface
-      else
-        ifaceForConstraintIdGo id rest
-    _ => ifaceForConstraintIdGo id rest

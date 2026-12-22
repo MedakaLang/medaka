@@ -1,0 +1,36 @@
+-- A goal an instance answers whole leaves an unsigned function no constraint, though one
+-- of the goal's arguments is a variable.  Prints "aB" five times.
+data Box a = Box a
+
+interface P a b where
+  p : a -> b -> String
+
+impl P a (Box b) where
+  p _ _ = "aB"
+
+impl P Int Int where
+  p _ _ = "ii"
+
+use : P a b => a -> b -> String
+use x y = p x y
+
+plain x = use x (Box x)
+
+recursive xs x = match xs
+  [] => use x (Box x)
+  _ :: rest => recursive rest x
+
+signed : P a (Box a) => a -> String
+signed x = plain x
+
+unsigned : a -> String
+unsigned x = plain x
+
+direct x = p x (Box x)
+
+main =
+  println (plain (1 : Int))
+  println (recursive [True] True)
+  println (signed True)
+  println (unsigned 'c')
+  println (direct (1 : Int))
