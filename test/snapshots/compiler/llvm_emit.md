@@ -1,5 +1,5 @@
 # META
-source_lines=14770
+source_lines=14768
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
@@ -7,7 +7,7 @@ import backend.native_call_plan.{
 }
 import backend.package_identity.{
   PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
-  IdentityDefect, packSite, packageFileBase
+  IdentityDefect, packSite
 }
 import backend.runtime_layout.{
   abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot,
@@ -4461,9 +4461,9 @@ emitDivZeroGuard e op ri site =
 
 -- ── trap sites ──────────────────────────────────────────────────────────────
 -- A located trap calls the `_at` twin of its runtime abort with one more
--- argument, the packed site `(file + 1) << 44 | line << 20 | col` (16, 24 and
--- 20 bits), where `file` numbers the program's `@mdk_site_files` table.  The
--- runtime prints `file:line:col: ` before the abort's own line.  A site of 0
+-- argument, the packed site `file << 44 | line << 20 | col` (16, 24 and
+-- 20 bits), where `file` is an id in the program's `@mdk_binary_sites` table.
+-- The runtime prints `file:line:col: ` before the abort's own line.  A site of 0
 -- means no location and calls the plain abort, so an unlocated program's IR is
 -- what it was.
 
@@ -4523,45 +4523,43 @@ siteTrapDeclares e =
       None => gapStr e ("unknown located trap: " ++ fn))
     (reverseL !e.siteTraps)
 
--- The site file table, a NULL-terminated array of the files' paths behind the
--- `mdk_site_files` pointer the runtime reads (a weak null there when a program
--- defines none). The prelude half never defines a table, and neither does a
--- library package: its interface supplies the additional paths for each
--- linked bytecode object. Keep writable linkage for bytecode hosts built
--- against runtimes that install those paths in the host table.
+-- The site file table, the runtime's `struct mdk_site_file_table` with one row
+-- per file sorted by id, behind the `mdk_binary_sites` pointer the runtime reads
+-- (a weak null there when a program defines none). The prelude half never
+-- defines a table, and neither does a library package: its interface supplies
+-- the additional paths for each linked bytecode object. Keep writable linkage
+-- for bytecode hosts that install a table of their own.
 siteFileTable : Emit -> List String
 siteFileTable e =
   match if libraryHalf e.input then [] else (identityOf e).orderedFiles
     [] => []
     files =>
-      let n = listLen files
+      let n = intToString (listLen files)
       let linkage = if !e.loadsObjects then "global" else "constant"
-      if !e.loadsObjects && n >= packageFileBase then
-        gapU
-          e
-          "the program has \{intToString n} files; a library package numbers its own from \{intToString packageFileBase}"
-      registerGlobal e False ".sitefiles" "[\{intToString (n + 1)} x ptr]"
-      registerGlobal e False "mdk_site_files" "ptr"
+      let rowsTy = "[\{n} x { i32, ptr, i32 }]"
+      let tableTy = "{ i32, ptr, ptr, i32, ptr }"
+      registerGlobal e False ".siterows" rowsTy
+      registerGlobal e False ".sitetable" tableTy
+      registerGlobal e False "mdk_binary_sites" "ptr"
+      let strings = siteFileStrings e 0 files
       ["; mdk-module \{scopeProgram}"]
-        ++ siteFileStrings e 0 files
+        ++ map fst strings
         ++ [
-          "@.sitefiles = private unnamed_addr constant [\{intToString (n + 1)} x ptr] [\{siteFileElems 0 n}ptr null]",
-          "@mdk_site_files = \{linkage} ptr @.sitefiles",
+          "@.siterows = private unnamed_addr constant \{rowsTy} [\{joinWith ", " (map snd strings)}]",
+          "@.sitetable = private unnamed_addr constant \{tableTy} { i32 \{n}, ptr @.siterows, ptr null, i32 0, ptr null }",
+          "@mdk_binary_sites = \{linkage} ptr @.sitetable",
         ]
 
--- the table's first [n] elements, from [i], each followed by ", ".
-siteFileElems : Int -> Int -> String
-siteFileElems i n
-  | i >= n = ""
-  | otherwise = "ptr @.sitef.\{intToString i}, \{siteFileElems (i + 1) n}"
-
-siteFileStrings : Emit -> Int -> List String -> List String
+-- each file's path constant, from the [i]th, with the row naming it.
+siteFileStrings : Emit -> Int -> List (Int, String) -> List (String, String)
 siteFileStrings _ _ [] = []
-siteFileStrings e i (f :: rest) =
+siteFileStrings e i ((id, f) :: rest) =
   let sym = ".sitef.\{intToString i}"
-  let (ty, constant) = cStringConstant f
+  let (size, ty, constant) = cStringParts f
   registerGlobal e False sym ty
-  "@\{sym} = \{constant}" :: siteFileStrings e (i + 1) rest
+  let row =
+    "{ i32, ptr, i32 } { i32 \{intToString id}, ptr @\{sym}, i32 \{intToString size} }"
+  ("@\{sym} = \{constant}", row) :: siteFileStrings e (i + 1) rest
 
 -- A NUL-terminated byte string's array type and its private constant.
 cStringConstant : String -> (String, String)
@@ -14775,7 +14773,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "emitterCall" false))))
-(DUse false (UseGroup ("backend" "package_identity") ((mem "PackageSiteMap" false) (mem "packageRangeToken" false) (mem "packageRangeRows" false) (mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false) (mem "packageFileBase" false))))
+(DUse false (UseGroup ("backend" "package_identity") ((mem "PackageSiteMap" false) (mem "packageRangeToken" false) (mem "packageRangeRows" false) (mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "ctorTagShift" false) (mem "reservedTypeBase" false) (mem "closureCodeSlot" false) (mem "closureCaptureStart" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeRoster" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false))))
@@ -15597,12 +15595,10 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "siteTrapDeclares" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "siteTrapDeclares" ((PVar "e")) (EApp (EApp (EVar "map") (ELam ((PVar "fn")) (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "Some" (PVar "decl")) () (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "runtimePrototype") (EVar "decl"))))) (arm (PCon "None") () (EApp (EApp (EVar "gapStr") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn"))))))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))
 (DTypeSig false "siteFileTable" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "siteFileTable" ((PVar "e")) (EMatch (EIf (EApp (EVar "libraryHalf") (EFieldAccess (EVar "e") "input")) (EListLit) (EFieldAccess (EApp (EVar "identityOf") (EVar "e")) "orderedFiles")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "files"))) (DoLet false false (PVar "linkage") (EIf (EUnOp "!" (EFieldAccess (EVar "e") "loadsObjects")) (ELit (LString "global")) (ELit (LString "constant")))) (DoExpr (EIf (EBinOp "&&" (EUnOp "!" (EFieldAccess (EVar "e") "loadsObjects")) (EBinOp ">=" (EVar "n") (EVar "packageFileBase"))) (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " files; a library package numbers its own from "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "packageFileBase")))) (ELit (LString "")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString ".sitefiles"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))) (ELit (LString " x ptr]"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString "mdk_site_files"))) (ELit (LString "ptr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-module ")) (EApp (EVar "$core.display") (EVar "scopeProgram"))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (ELit (LInt 0))) (EVar "files"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@.sitefiles = private unnamed_addr constant [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))) (ELit (LString " x ptr] ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "siteFileElems") (ELit (LInt 0))) (EVar "n")))) (ELit (LString "ptr null]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_site_files = ")) (EApp (EVar "$core.display") (EVar "linkage"))) (ELit (LString " ptr @.sitefiles"))))))))))
-(DTypeSig false "siteFileElems" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "siteFileElems" ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit (LString "")) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ptr @.sitef.")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "siteFileElems") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "siteFileStrings" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "siteFileTable" ((PVar "e")) (EMatch (EIf (EApp (EVar "libraryHalf") (EFieldAccess (EVar "e") "input")) (EListLit) (EFieldAccess (EApp (EVar "identityOf") (EVar "e")) "orderedFiles")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "files")))) (DoLet false false (PVar "linkage") (EIf (EUnOp "!" (EFieldAccess (EVar "e") "loadsObjects")) (ELit (LString "global")) (ELit (LString "constant")))) (DoLet false false (PVar "rowsTy") (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " x { i32, ptr, i32 }]")))) (DoLet false false (PVar "tableTy") (ELit (LString "{ i32, ptr, ptr, i32, ptr }"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString ".siterows"))) (EVar "rowsTy"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString ".sitetable"))) (EVar "tableTy"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString "mdk_binary_sites"))) (ELit (LString "ptr")))) (DoLet false false (PVar "strings") (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (ELit (LInt 0))) (EVar "files"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-module ")) (EApp (EVar "$core.display") (EVar "scopeProgram"))) (ELit (LString "")))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "strings"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@.siterows = private unnamed_addr constant ")) (EApp (EVar "$core.display") (EVar "rowsTy"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "strings"))))) (ELit (LString "]"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@.sitetable = private unnamed_addr constant ")) (EApp (EVar "$core.display") (EVar "tableTy"))) (ELit (LString " { i32 "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ", ptr @.siterows, ptr null, i32 0, ptr null }"))) (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_binary_sites = ")) (EApp (EVar "$core.display") (EVar "linkage"))) (ELit (LString " ptr @.sitetable"))))))))))
+(DTypeSig false "siteFileStrings" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "siteFileStrings" (PWild PWild (PList)) (EListLit))
-(DFunDef false "siteFileStrings" ((PVar "e") (PVar "i") (PCons (PVar "f") (PVar "rest"))) (EBlock (DoLet false false (PVar "sym") (EBinOp "++" (EBinOp "++" (ELit (LString ".sitef.")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoLet false false (PTuple (PVar "ty") (PVar "constant")) (EApp (EVar "cStringConstant") (EVar "f"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (EVar "sym")) (EVar "ty"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "constant"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
+(DFunDef false "siteFileStrings" ((PVar "e") (PVar "i") (PCons (PTuple (PVar "id") (PVar "f")) (PVar "rest"))) (EBlock (DoLet false false (PVar "sym") (EBinOp "++" (EBinOp "++" (ELit (LString ".sitef.")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoLet false false (PTuple (PVar "size") (PVar "ty") (PVar "constant")) (EApp (EVar "cStringParts") (EVar "f"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (EVar "sym")) (EVar "ty"))) (DoLet false false (PVar "row") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "{ i32, ptr, i32 } { i32 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ", ptr @"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString ", i32 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString " }")))) (DoExpr (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "constant"))) (ELit (LString ""))) (EVar "row")) (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
 (DTypeSig false "cStringConstant" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "cStringConstant" ((PVar "text")) (EBlock (DoLet false false (PTuple PWild (PVar "ty") (PVar "constant")) (EApp (EVar "cStringParts") (EVar "text"))) (DoExpr (ETuple (EVar "ty") (EVar "constant")))))
 (DTypeSig true "cStringParts" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))
@@ -17227,7 +17223,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "emitterCall" false))))
-(DUse false (UseGroup ("backend" "package_identity") ((mem "PackageSiteMap" false) (mem "packageRangeToken" false) (mem "packageRangeRows" false) (mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false) (mem "packageFileBase" false))))
+(DUse false (UseGroup ("backend" "package_identity") ((mem "PackageSiteMap" false) (mem "packageRangeToken" false) (mem "packageRangeRows" false) (mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "ctorTagShift" false) (mem "reservedTypeBase" false) (mem "closureCodeSlot" false) (mem "closureCaptureStart" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
 (DUse false (UseGroup ("frontend" "runtime_constructors") ((mem "RuntimeOwner" true) (mem "RuntimeCtorId" true) (mem "namedRuntimeCtor" false) (mem "runtimeCtorFact" false) (mem "runtimeRoster" false) (mem "runtimeCtorName" false) (mem "runtimeOwnerWord" false))))
@@ -18049,12 +18045,10 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DTypeSig false "siteTrapDeclares" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "siteTrapDeclares" ((PVar "e")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fn")) (EMatch (EApp (EVar "siteTrapDecl") (EVar "fn")) (arm (PCon "Some" (PVar "decl")) () (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EBinOp "++" (EVar "fn") (ELit (LString "_at")))) (EApp (EVar "runtimePrototype") (EVar "decl"))))) (arm (PCon "None") () (EApp (EApp (EVar "gapStr") (EVar "e")) (EBinOp "++" (ELit (LString "unknown located trap: ")) (EVar "fn"))))))) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "e") "siteTraps")))))
 (DTypeSig false "siteFileTable" (TyFun (TyCon "Emit") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "siteFileTable" ((PVar "e")) (EMatch (EIf (EApp (EVar "libraryHalf") (EFieldAccess (EVar "e") "input")) (EListLit) (EFieldAccess (EApp (EVar "identityOf") (EVar "e")) "orderedFiles")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "files"))) (DoLet false false (PVar "linkage") (EIf (EUnOp "!" (EFieldAccess (EVar "e") "loadsObjects")) (ELit (LString "global")) (ELit (LString "constant")))) (DoExpr (EIf (EBinOp "&&" (EUnOp "!" (EFieldAccess (EVar "e") "loadsObjects")) (EBinOp ">=" (EVar "n") (EVar "packageFileBase"))) (EApp (EApp (EVar "gapU") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the program has ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " files; a library package numbers its own from "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "packageFileBase")))) (ELit (LString "")))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString ".sitefiles"))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))) (ELit (LString " x ptr]"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString "mdk_site_files"))) (ELit (LString "ptr")))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-module ")) (EApp (EVar "$core.display") (EVar "scopeProgram"))) (ELit (LString "")))) (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (ELit (LInt 0))) (EVar "files"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@.sitefiles = private unnamed_addr constant [")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "+" (EVar "n") (ELit (LInt 1)))))) (ELit (LString " x ptr] ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "siteFileElems") (ELit (LInt 0))) (EVar "n")))) (ELit (LString "ptr null]"))) (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_site_files = ")) (EApp (EVar "$core.display") (EVar "linkage"))) (ELit (LString " ptr @.sitefiles"))))))))))
-(DTypeSig false "siteFileElems" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))))
-(DFunDef false "siteFileElems" ((PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ELit (LString "")) (EIf (EVar "otherwise") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "ptr @.sitef.")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "siteFileElems") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (ELit (LString ""))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "siteFileStrings" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "siteFileTable" ((PVar "e")) (EMatch (EIf (EApp (EVar "libraryHalf") (EFieldAccess (EVar "e") "input")) (EListLit) (EFieldAccess (EApp (EVar "identityOf") (EVar "e")) "orderedFiles")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "n") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "files")))) (DoLet false false (PVar "linkage") (EIf (EUnOp "!" (EFieldAccess (EVar "e") "loadsObjects")) (ELit (LString "global")) (ELit (LString "constant")))) (DoLet false false (PVar "rowsTy") (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " x { i32, ptr, i32 }]")))) (DoLet false false (PVar "tableTy") (ELit (LString "{ i32, ptr, ptr, i32, ptr }"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString ".siterows"))) (EVar "rowsTy"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString ".sitetable"))) (EVar "tableTy"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (ELit (LString "mdk_binary_sites"))) (ELit (LString "ptr")))) (DoLet false false (PVar "strings") (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (ELit (LInt 0))) (EVar "files"))) (DoExpr (EBinOp "++" (EBinOp "++" (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "; mdk-module ")) (EApp (EVar "$core.display") (EVar "scopeProgram"))) (ELit (LString "")))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "strings"))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@.siterows = private unnamed_addr constant ")) (EApp (EVar "$core.display") (EVar "rowsTy"))) (ELit (LString " ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "strings"))))) (ELit (LString "]"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@.sitetable = private unnamed_addr constant ")) (EApp (EVar "$core.display") (EVar "tableTy"))) (ELit (LString " { i32 "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ", ptr @.siterows, ptr null, i32 0, ptr null }"))) (EBinOp "++" (EBinOp "++" (ELit (LString "@mdk_binary_sites = ")) (EApp (EVar "$core.display") (EVar "linkage"))) (ELit (LString " ptr @.sitetable"))))))))))
+(DTypeSig false "siteFileStrings" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "siteFileStrings" (PWild PWild (PList)) (EListLit))
-(DFunDef false "siteFileStrings" ((PVar "e") (PVar "i") (PCons (PVar "f") (PVar "rest"))) (EBlock (DoLet false false (PVar "sym") (EBinOp "++" (EBinOp "++" (ELit (LString ".sitef.")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoLet false false (PTuple (PVar "ty") (PVar "constant")) (EApp (EVar "cStringConstant") (EVar "f"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (EVar "sym")) (EVar "ty"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "constant"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
+(DFunDef false "siteFileStrings" ((PVar "e") (PVar "i") (PCons (PTuple (PVar "id") (PVar "f")) (PVar "rest"))) (EBlock (DoLet false false (PVar "sym") (EBinOp "++" (EBinOp "++" (ELit (LString ".sitef.")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (DoLet false false (PTuple (PVar "size") (PVar "ty") (PVar "constant")) (EApp (EVar "cStringParts") (EVar "f"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (EVar "sym")) (EVar "ty"))) (DoLet false false (PVar "row") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "{ i32, ptr, i32 } { i32 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "id")))) (ELit (LString ", ptr @"))) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString ", i32 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "size")))) (ELit (LString " }")))) (DoExpr (EBinOp "::" (ETuple (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "sym"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "constant"))) (ELit (LString ""))) (EVar "row")) (EApp (EApp (EApp (EVar "siteFileStrings") (EVar "e")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
 (DTypeSig false "cStringConstant" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "cStringConstant" ((PVar "text")) (EBlock (DoLet false false (PTuple PWild (PVar "ty") (PVar "constant")) (EApp (EVar "cStringParts") (EVar "text"))) (DoExpr (ETuple (EVar "ty") (EVar "constant")))))
 (DTypeSig true "cStringParts" (TyFun (TyCon "String") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))

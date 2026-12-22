@@ -2321,7 +2321,9 @@ emitRefProgram prog plan groups =
       (target count =>
         callFnAtW (progEmit prog) trapOriginW CallTailW target count)
       physical
-      (map strBytesW (identityW (progEmit prog)).orderedFiles)
+      (map
+        ((id, path) => (id, strBytesW path))
+        (identityW (progEmit prog)).orderedFiles)
   let dataSegs = emitDataSegs (progEmit prog)
   -- S-4: the capture-free closure globals (wConstClos), accumulated during fn / impl /
   -- default / init body emission.  Bound HERE, after every body-emit binding above, for

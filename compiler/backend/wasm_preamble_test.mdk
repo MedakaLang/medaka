@@ -207,7 +207,7 @@ driftUnder plan name =
         (n _ => "call $" ++ n)
         (n _ => "return_call $" ++ n)
         plan
-        [[97, 46, 109]]
+        [(1, [97, 46, 109])]
         name))
 
 test "each helper block's text defines and calls what its manifest row states" = expectAll
@@ -490,7 +490,9 @@ helperCallArityDrift plan =
         None => ()
       "call $" ++ name
   let _ =
-    flatMap (plannedHelperBlock check check plan [[97, 46, 109]]) helperOrder
+    flatMap
+      (plannedHelperBlock check check plan [(1, [97, 46, 109])])
+      helperOrder
   reverseL !bad
 
 test "helper callbacks carry the independent manifest operand counts" =
@@ -578,7 +580,7 @@ manifestUseMutation plan name from to =
       (n _ => "call $" ++ n)
       (n _ => "return_call $" ++ n)
       plan
-      [[97, 46, 109]]
+      [(1, [97, 46, 109])]
       name
   expectFindings name (Ok (usesDrift uses (map (replaceFirst from to) text)))
 

@@ -714,7 +714,13 @@ they sit at different layers.
 Package identity metadata is encoded by `backend/package_identity_sexp.mdk` with a
 format version, native ABI version, package fingerprint and integrity digest. The
 reader validates identities and their high-water marks before a consumer plans local
-assignments. Planning returns `IdentityDefect` values, and decoding returns
+assignments. A type or file id is a hash of its name, moved to the next free id on
+a collision (`assignIds`, `compiler/backend/package_identity.mdk`), so adding a type
+or a module leaves almost every other id, and the object code naming it, unchanged.
+Ids are sparse. A program's own files take ids below `packageFileBase`; a library
+package's files, and those a program linked against it adds, take ids above it. A
+binary's `mdk_binary_sites` table and a linked object's site rows are both sorted by
+id and searched. Planning returns `IdentityDefect` values, and decoding returns
 `PackageIdentityError` values; render them at the diagnostic boundary. A packable site
 whose file is absent is an invariant failure, while unlocated sites retain word zero.
 Automatic package/interface loading belongs to V1. WasmGC keeps named GC

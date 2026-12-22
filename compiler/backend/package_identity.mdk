@@ -5,6 +5,7 @@ import ir.core_ir.{
   CImplBody(..), CallSite(..), siteSentinelName
 }
 import ir.constructor_facts.{planConstructors}
+import types.private_mangle.{hashName, posMod}
 import backend.runtime_layout.{
   abiVersion, reservedTypeBase, siteFileBits, siteLineBits, siteColumnBits,
   siteFileShift, siteLineShift
@@ -13,7 +14,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omLookup, omInsert, omHasKey, omFromNames
 }
 import map.{Map, entries, fromList, get, insert, size}
-import list.{sortOn}
+import list.{sort, sortOn}
 
 public export data PackageIdentity = PackageIdentity {
   fingerprint : String,
@@ -28,7 +29,7 @@ public export data IdentityPlan = IdentityPlan {
   imported : PackageIdentity,
   types : OrdMap Int,
   files : OrdMap Int,
-  orderedFiles : List String,
+  orderedFiles : List (Int, String),
 }
 
 public export data IdentityKind =
@@ -44,7 +45,7 @@ public export data IdentityDefect =
   | Exhausted IdentityKind
   | MissingAssignment IdentityKind String
   | AllocationDisagrees IdentityKind
-  | ReservedHole IdentityKind String
+  | ReservedNumber IdentityKind String
   | ImportedChanged IdentityKind String
   | FileTableDisagrees
   deriving (Eq, Debug, Display)
@@ -68,8 +69,8 @@ renderIdentityDefect (MissingAssignment kind name) =
   "identity: missing \{kindName kind} \{name}"
 renderIdentityDefect (AllocationDisagrees kind) =
   "identity: \{kindName kind} allocation disagrees"
-renderIdentityDefect (ReservedHole kind name) =
-  "identity: local \{kindName kind} uses reserved hole \{name}"
+renderIdentityDefect (ReservedNumber kind name) =
+  "identity: local \{kindName kind} uses a reserved number \{name}"
 renderIdentityDefect (ImportedChanged kind name) =
   "identity: imported \{kindName kind} changed \{name}"
 renderIdentityDefect FileTableDisagrees = "identity: file table disagrees"
@@ -174,18 +175,64 @@ programFiles : CProgram -> List String
 programFiles (CProgram binds _ _ impls _ _) =
   map fst (entries (fold implFiles (fold bindFiles omEmpty binds) impls))
 
-assign : List String -> Int -> OrdMap Int -> (OrdMap Int, Int)
-assign [] high table = (table, high)
-assign (name :: rest) high table =
-  if omHasKey name table then
-    assign rest high table
-  else
-    assign rest (high + 1) (omInsert name (high + 1) table)
+-- The ids a type may take: `[1, reservedTypeBase)`.
+typeSlots : (Int, Int)
+typeSlots = (1, reservedTypeBase - 1)
 
-ordered : Int -> OrdMap Int -> List String
-ordered high files =
-  let reverse = fromList (map (pair => (snd pair, fst pair)) (entries files))
-  if high < 1 then [] else map (n => optionOr "" (get n reverse)) [1..=high]
+-- The ids a file may take in a plan over an identity whose file high-water mark
+-- is [high]: above the base when that identity is a library's or imports one.
+fileSlots : Int -> (Int, Int)
+fileSlots high =
+  if high >= packageFileBase then
+    (packageFileBase + 1, shiftLeft 1 siteFileBits - 1)
+  else
+    (1, packageFileBase - 1)
+
+-- The id a name takes in the range [lo, hi] when no other name wants it.
+export
+homeSlot : (Int, Int) -> String -> Int
+homeSlot (lo, hi) name = lo + posMod (hashName name) (hi - lo + 1)
+
+-- [held] with an id in `range` for each of [names] it does not hold, or None
+-- when the range has too few free ids. An id is a function of the name, so that
+-- adding a name leaves the object code naming the others unchanged: each name
+-- takes the first free id at or after its `homeSlot`, wrapping, in the order of
+-- (home, name). The result depends on [held] and the set of names only.
+export
+assignIds : (Int, Int) -> OrdMap Int -> List String -> Option (OrdMap Int)
+assignIds (lo, hi) held names =
+  let used =
+    fromList
+      (map (row => (snd row, ())) (filter (inSlots (lo, hi)) (entries held)))
+  let fresh = filter (name => not (omHasKey name held)) names
+  if length fresh > hi - lo + 1 - size used then
+    None
+  else
+    let homed = map (name => (homeSlot (lo, hi) name, name)) fresh
+    Some (fst (fold (placeName (lo, hi)) (held, used) (sort homed)))
+
+inSlots : (Int, Int) -> (String, Int) -> Bool
+inSlots (lo, hi) (_, n) = n >= lo && n <= hi
+
+placeName : (Int, Int) ->
+  (OrdMap Int, Map Int Unit) ->
+  (Int, String) ->
+  (OrdMap Int, Map Int Unit)
+placeName range (table, used) (home, name) =
+  if omHasKey name table then
+    (table, used)
+  else
+    let slot = freeSlot range used home
+    (omInsert name slot table, insert slot () used)
+
+-- The first id at or after [slot] that [used] lacks; the caller has counted one.
+freeSlot : (Int, Int) -> Map Int Unit -> Int -> Int
+freeSlot (lo, hi) used slot = match get slot used
+  None => slot
+  Some _ => freeSlot (lo, hi) used (if slot == hi then lo else slot + 1)
+
+ordered : OrdMap Int -> List (Int, String)
+ordered files = sort (map (pair => (snd pair, fst pair)) (entries files))
 
 data IdentityBounds = IdentityBounds {
   kind : IdentityKind,
@@ -235,29 +282,23 @@ planProgramIdentity : PackageIdentity ->
   CProgram ->
   Result (List IdentityDefect) IdentityPlan
 planProgramIdentity imported cp =
-  let (types, typeHigh) =
-    assign
-      (map fst (entries (omFromNames (planConstructors cp).typeOrder omEmpty)))
-      imported.typeHigh
-      imported.types
-  let (files, fileHigh) =
-    assign (programFiles cp) imported.fileHigh imported.files
+  let typeNames =
+    map fst (entries (omFromNames (planConstructors cp).typeOrder omEmpty))
+  let types = assignIds typeSlots imported.types typeNames
+  let files =
+    assignIds (fileSlots imported.fileHigh) imported.files (programFiles cp)
   let defects =
     packageDefects imported
-      ++ (if typeHigh < reservedTypeBase then [] else [Exhausted TypeIdentity])
-      ++ (if fileHigh < shiftLeft 1 siteFileBits then
-        []
-      else
-        [Exhausted FileIdentity])
-  if isEmpty defects then
-    Ok IdentityPlan {
+      ++ (if isSome types then [] else [Exhausted TypeIdentity])
+      ++ (if isSome files then [] else [Exhausted FileIdentity])
+  match (types, files)
+    (Some types, Some files) if isEmpty defects => Ok IdentityPlan {
       imported = imported,
       types = types,
       files = files,
-      orderedFiles = ordered fileHigh files,
+      orderedFiles = ordered files,
     }
-  else
-    Err defects
+    _ => Err defects
 
 export
 planPackageIdentity : String ->
@@ -265,14 +306,13 @@ planPackageIdentity : String ->
   Result (List IdentityDefect) PackageIdentity
 planPackageIdentity = planIdentityFrom emptyPackage
 
--- The file id a library package numbers from: its first file is
--- `packageFileBase + 1`. A binary that links the package keeps its own program's
--- file table at ids `1..K` and the loader joins the two, so the base sits above
--- any program's file count and the package's ids do not depend on it. Ids
--- between K and the base name no file.
+-- The split of the file id space. A program's own files take ids below the base;
+-- a library package's files, and the files a program linked against it adds,
+-- take ids above it. A binary that loads a linked object keeps its own site
+-- table and the loader joins the two, so the two ranges never meet.
 export
 packageFileBase : Int
-packageFileBase = 4096
+packageFileBase = 32768
 
 -- The prefix a library package puts on each file's name (the path below the root
 -- it was built from), so no program file's name equals one of the package's and
@@ -281,13 +321,13 @@ export
 packageFileMark : String
 packageFileMark = "<stdlib>/"
 
--- The empty identity a library package is planned over, so its files number
--- from `packageFileBase`.
+-- The empty identity a library package is planned over, so its files take ids
+-- above `packageFileBase`.
 export
 libraryBase : PackageIdentity
 libraryBase = { emptyPackage | fileHigh = packageFileBase }
 
--- A package's identity, its files numbered from `packageFileBase`.
+-- A package's identity, its files numbered above `packageFileBase`.
 export
 planLibraryIdentity : String ->
   CProgram ->
@@ -330,10 +370,11 @@ validateIdentityPlan cp plan =
   let imported = plan.imported
   let typeHigh = highWater imported.typeHigh plan.types
   let fileHigh = highWater imported.fileHigh plan.files
-  let (expectedTypes, _) =
-    assign (map fst (entries plan.types)) imported.typeHigh imported.types
-  let (expectedFiles, _) =
-    assign (map fst (entries plan.files)) imported.fileHigh imported.files
+  let fileRange = fileSlots imported.fileHigh
+  let expectedTypes =
+    assignIds typeSlots imported.types (map fst (entries plan.types))
+  let expectedFiles =
+    assignIds fileRange imported.files (map fst (entries plan.files))
   packageDefects imported
     ++ mapDefects
       (IdentityBounds TypeIdentity reservedTypeBase typeHigh)
@@ -357,35 +398,35 @@ validateIdentityPlan cp plan =
         else
           [MissingAssignment FileIdentity name])
       (programFiles cp)
-    ++ (if entries expectedTypes == entries plan.types then
+    ++ (if map entries expectedTypes == Some (entries plan.types) then
       []
     else
       [AllocationDisagrees TypeIdentity])
-    ++ (if entries expectedFiles == entries plan.files then
+    ++ (if map entries expectedFiles == Some (entries plan.files) then
       []
     else
       [AllocationDisagrees FileIdentity])
     ++ flatMap
-      (localDefect TypeIdentity imported.typeHigh imported.types)
+      (localDefect TypeIdentity typeSlots imported.types)
       (entries plan.types)
     ++ flatMap
-      (localDefect FileIdentity imported.fileHigh imported.files)
+      (localDefect FileIdentity fileRange imported.files)
       (entries plan.files)
-    ++ (if fileHigh >= 0
-      && fileHigh < shiftLeft 1 siteFileBits
-      && plan.orderedFiles == ordered fileHigh plan.files then
+    ++ (if plan.orderedFiles == ordered plan.files then
       []
     else
       [FileTableDisagrees])
 
+-- A name the plan adds takes an id from its own range, never one outside it.
+-- An id an import holds is refused as a duplicate by `mapDefects`.
 localDefect : IdentityKind ->
-  Int ->
+  (Int, Int) ->
   OrdMap Int ->
   (String, Int) ->
   List IdentityDefect
-localDefect label high imported (name, n) =
-  if not (omHasKey name imported) && n <= high then
-    [ReservedHole label name]
+localDefect label range imported (name, n) =
+  if not (omHasKey name imported) && not (inSlots range (name, n)) then
+    [ReservedNumber label name]
   else
     []
 

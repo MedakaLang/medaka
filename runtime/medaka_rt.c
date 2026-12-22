@@ -822,14 +822,14 @@ static void mdk_flush_run_stdout_on_abort(void);
  * `bytes`/`blen` is an optional counted run (not NUL-terminated) between `pre` and
  * `post`.  mdk_abort_verbatim writes an already-formatted line, plus the newline.
  *
- * `file` of a site indexes the NULL-terminated path table a program that has located
- * traps defines strongly as `mdk_site_files`; this weak null stands in for every
+ * `file` of a site is a row id in the table a program that has located traps
+ * defines strongly as `mdk_binary_sites`; this weak null stands in for every
  * program that defines none (the cold seed bootstrap among them), the same
- * weak-default scheme as the build stamps below.  A file number past the table, or
- * no table, prints the unlocated line. */
+ * weak-default scheme as the build stamps below.  A file id with no row, or no
+ * table, prints the unlocated line. */
 /* A bytecode host may supply a writable definition. A separately compiled
    runtime must read the linked pointer even when its weak default is null. */
-__attribute__((weak)) const char *const *mdk_site_files = NULL;
+__attribute__((weak)) const struct mdk_site_file_table *mdk_binary_sites = NULL;
 
 static _Thread_local const struct mdk_site_file_table *active_site_files;
 
@@ -854,11 +854,23 @@ static const struct mdk_source_location *call_source(unsigned long long site,
   return NULL;
 }
 
-size_t mdk_binary_site_file_count(void) {
-  const char *const *table = mdk_site_files;
-  size_t count = 0;
-  while (table && table[count]) ++count;
-  return count;
+/* The row of `file` in a table whose rows are sorted by id, or NULL. */
+static const struct mdk_site_file *site_file_row(const struct mdk_site_file_table *table,
+                                                 unsigned long long file) {
+  if (!table) return NULL;
+  size_t lo = 0, hi = table->count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    const struct mdk_site_file *row = &table->rows[mid];
+    if (row->id < file) lo = mid + 1;
+    else if (row->id > file) hi = mid;
+    else return row;
+  }
+  return NULL;
+}
+
+int mdk_binary_has_site_file(uint32_t id) {
+  return site_file_row(mdk_binary_sites, id) != NULL;
 }
 
 const struct mdk_site_file_table *mdk_swap_site_files(const struct mdk_site_file_table *next) {
@@ -998,27 +1010,11 @@ static int packed_site_in(const struct mdk_site_file_table *object, unsigned lon
   source.line = (site >> MDK_SITE_LINE_SHIFT) & MDK_SITE_LINE_MASK;
   source.column = site & MDK_SITE_COLUMN_MASK;
 
-  if (object) {
-    size_t lo = 0, hi = object->count;
-    while (lo < hi) {
-      size_t mid = lo + (hi - lo) / 2;
-      const struct mdk_site_file *row = &object->rows[mid];
-      if (row->id < file) lo = mid + 1;
-      else if (row->id > file) hi = mid;
-      else {
-        source.file = (const char *)row->path;
-        source.file_size = row->size;
-        *result = source;
-        return 1;
-      }
-    }
-  }
-  const char *const *table = mdk_site_files;
-  if (!table) return 0;
-  for (size_t i = 0; i < file; ++i)
-    if (!table[i]) return 0;
-  source.file = table[file - 1];
-  source.file_size = strlen(source.file);
+  const struct mdk_site_file *row = site_file_row(object, file);
+  if (!row) row = site_file_row(mdk_binary_sites, file);
+  if (!row) return 0;
+  source.file = (const char *)row->path;
+  source.file_size = row->size;
   *result = source;
   return 1;
 }

@@ -4084,7 +4084,7 @@ test "identity plan corruptions are refused by the emission gateway" =
                 expectTextContainsAll
                   ["identity: file table disagrees"]
                   (defects { original |
-                    identity = Ok ({ identity | orderedFiles = ["bogus"] }),
+                    identity = Ok ({ identity | orderedFiles = [(1, "bogus")] }),
                   }),
                 expectTextContainsAll
                   ["identity: invalid type assignment"]
