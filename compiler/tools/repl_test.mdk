@@ -580,6 +580,39 @@ bump x = x + 1
           (Ok (0, "\{banner}> > 2 : Int\n> Session reset\n> > 3 : Int\n> ", ""))
           (replIn dir reimportSession))
 
+-- Each input is compiled when it is entered, so the type it defaulted to is the
+-- type a later input sees.
+defaultedSession : String
+defaultedSession =
+  """import la.{twiceUp}
+double n = n + n
+up = double >> (n => n + 1)
+up 2
+up 2.5
+twiceUp 2
+twiceUp 2.5
+"""
+
+test "a definition keeps the type it was given when it was entered" = withScratchDir
+  (dir =>
+    match (writeFile
+      "\{dir}/la.mdk"
+      """dbl : Num a => a -> a
+dbl n = n + n
+
+export
+twiceUp = dbl >> (n => n + 1)
+""")
+      Err e => fail "could not write the module: \{e}"
+      Ok _ =>
+        expectEqual
+          (Ok (
+            0,
+            "\{banner}> > val double : Num a => a -> a\n> val up : Int -> Int\n> 5 : Int\n> > 5 : Int\n> > ",
+            "<repl>: type mismatch: Int vs Float\n<repl>: type mismatch: Int vs Float\n",
+          ))
+          (replIn dir defaultedSession))
+
 -- The input's own row bounds the call the prompt makes to it.
 fileBoundSession : String
 fileBoundSession = """readFile "a.txt"

@@ -314,6 +314,7 @@ emptyTcConfig = TcConfig {
   tcFlatEntryIsStdlib = False,
   tcOwnershipKnown = False,
   tcIncrements = omEmpty,
+  tcCompiled = omEmpty,
   tcKey = "\n\n",
   tcSibling = [],
 }
