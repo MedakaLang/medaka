@@ -1603,6 +1603,11 @@ boxedLitPatHelp : String -> String
 boxedLitPatHelp lit = "compare in a guard instead: `x if x == \{lit}`"
 
 export
+annotationRowMsg : Ty -> String
+annotationRowMsg ty =
+  "the row of `\{ppTy ty}` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"
+
+export
 annotTooGeneralMsg : Ty -> String
 annotTooGeneralMsg ty =
   "type annotation `"

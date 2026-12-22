@@ -1,0 +1,9 @@
+-- An alias means its expansion, so a row it leads with is refused on an expression too.
+type Quiet = <> Unit
+
+quiet : Unit -> <Stdout> Unit
+quiet _ =
+  let s : Quiet = putStrLn "x"
+  s
+
+main = quiet ()

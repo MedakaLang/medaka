@@ -1161,6 +1161,10 @@ outermost effect annotation, such as `value : <Audit> Unit`, bounds the binding'
 forcing computation; an effect on an arrow instead bounds application. For an
 ordinary binding with no written forcing annotation, infer its forcing row
 independently of the annotated value type. An explicit `<>` promises pure forcing.
+An annotation on an expression or a local value bounds no forcing: the expression is
+evaluated where it stands, as part of the body around it. A row its type leads with,
+written or through an alias, is refused (`T-EFFECT-KIND-MISMATCH`). The body of a `test`
+or a `prop` is judged as a binding's body with no written row.
 An interface method without a forcing annotation also promises pure forcing:
 generic clients must not depend on inspecting the selected implementation. Method
 occurrences use the interface's declared forcing contract, shared with its value

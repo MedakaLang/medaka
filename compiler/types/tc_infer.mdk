@@ -69,6 +69,7 @@ import types.tc_mono.{
   tupleMono,
 }
 import types.tc_diag_text.{
+  annotationRowMsg,
   appSpineName,
   bangOnBoolHelp,
   bangOnBoolMsg,
@@ -156,6 +157,7 @@ import types.tc_unify.{
   zipBindFrom,
   closeScope,
 }
+import types.tc_decls_types.{signatureSpine}
 import types.tc_decls.{
   astTypeFreshTbl,
   declaredVarMonos,
@@ -2589,6 +2591,7 @@ storedAt env members elem =
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty =
+  checkAnnotationRow env.teDyn.dcModule ty
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let t = infer env e
@@ -2618,6 +2621,14 @@ inferAnnot env e ty =
       (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
         ++ callUOblsWindow env.teDyn.dcModule callN0)
   annot
+
+-- An annotated expression is evaluated where it stands, by no call, so a row its
+-- type leads with would be a bound that holds nothing.
+checkAnnotationRow : ModuleCtx -> Ty -> Unit
+checkAnnotationRow mctx ty = match signatureSpine mctx ty
+  TyEffect _ _ _ | TyConstrained _ (TyEffect _ _ _) =>
+    pushTypeError mctx TEffectKindMismatch (annotationRowMsg ty)
+  _ => ()
 
 -- Head-pin (`:~`, EHeadAnnot): like inferAnnot but WITHOUT the
 -- checkAnnotTooGeneral skolemization guard — the pin's type variables are MEANT
