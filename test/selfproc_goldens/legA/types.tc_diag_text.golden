@@ -168,6 +168,7 @@ ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 parameterCount : Int -> String
 partialExistentialUpdateMsg : String -> List String -> String
+patternArityMsg : String -> Int -> Int -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String
 phantomExportMsg : String -> String -> String -> String
@@ -185,6 +186,7 @@ renderDeclaredRow : List Atom -> List String -> String
 renderEffTailVars : List String -> String
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderKindArrow : List Kind -> String
+repeatedFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
 requiresUnroutedMsg : IfaceRef -> List Mono -> String
 residualFailureMsg : String -> String -> String -> String

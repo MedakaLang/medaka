@@ -197,6 +197,15 @@ test "an unknown constructor is rejected with T-UNKNOWN-CTOR and its sub-pattern
   let (_, binds) = inferPat env (PCon "Nowhere" noCtorOrigin [pvar "kept"])
   expectEqual (["T-UNKNOWN-CTOR"], ["kept"]) (codesOf m, map fst binds)
 
+test "a constructor pattern with the wrong argument count is rejected with T-PATTERN-ARITY and its sub-patterns still bind" =
+  let (m, env) = setup ()
+  let _ = inferPat env (PCon "Pair" noCtorOrigin [])
+  let (_, binds) =
+    inferPat env (PCon "Pair" noCtorOrigin [pvar "a", pvar "b", pvar "c"])
+  expectEqual
+    (["a", "b", "c"], ["T-PATTERN-ARITY", "T-PATTERN-ARITY"])
+    (map fst binds, codesOf m)
+
 test "a record pattern naming no record is rejected with T-UNKNOWN-RECORD" =
   let (m, env) = setup ()
   let _ = inferPat env (PRec "Nowhere" noCtorOrigin [] False)

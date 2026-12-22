@@ -279,6 +279,12 @@ inputIncrements input =
           && not (elem mid state.sourceModules))
       (map fst state.history.codeUnits)
 
+-- The modules the session compiles from source: its inputs and the source
+-- modules they import.
+export
+inputCompiled : ReplInput -> List String
+inputCompiled input = inputIncrements input ++ input.prior.sourceModules
+
 -- Whether the session compiled the module [mid] from its source file.
 export
 holdsModule : String -> ReplSession -> Bool

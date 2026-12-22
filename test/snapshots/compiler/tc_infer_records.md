@@ -1,5 +1,5 @@
 # META
-source_lines=1323
+source_lines=1340
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -47,6 +47,7 @@ import types.tc_diag_text.{
   fieldPositionDiffersMsg,
   fieldTypeDiffersMsg,
   missingFieldMsg,
+  repeatedFieldMsg,
   partialExistentialUpdateMsg,
   undeclaredFieldMsg,
   fieldOfFunctionMsg,
@@ -55,7 +56,7 @@ import types.tc_diag_text.{
   updateMultiCtorMsg,
 }
 import types.tc_env.{lookupRecordByName, recordCandInfo}
-import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt}
+import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt}
 import types.tc_unify.{
   freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
   poisonMismatchVars, unifyIn
@@ -64,7 +65,7 @@ import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
 }
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
-import frontend.ast.{FieldAssign(..), Ident(..), TabKey(..)}
+import frontend.ast.{Expr(..), FieldAssign(..), Ident(..), TabKey(..)}
 import types.registry.{
   HeadKey(..),
   headKeyTag,
@@ -81,7 +82,7 @@ import types.registry.{
   spRows,
 }
 import types.repr.{Mono(..), normalize, ppMono}
-import support.ordmap.{omHasKey, omLookup, omSize, OrdMap}
+import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map}
 import support.util.{
@@ -124,6 +125,22 @@ checkMissingFields mctx rname xs0 supplied = go xs0
       | otherwise =
         pushTypeError mctx TMissingField (missingFieldMsg fname rname)
         go rest
+
+-- A field given two values has no one value to store; each assignment after the
+-- first is an error at its value.
+export
+checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
+checkRepeatedFields mctx rname fields0 = go omEmpty fields0
+  where
+    go _ [] = ()
+    go seen ((FieldAssign fname value) :: rest)
+      | omHasKey fname seen =
+        let loc = match value
+          ELoc l _ => Some l
+          _ => None
+        pushTypeErrorAt mctx TRepeatedField loc (repeatedFieldMsg fname rname)
+        go seen rest
+      | otherwise = go (omInsert fname () seen) rest
 
 -- ── #2839: the stamp names the record by IDENTITY, not by a spelling ─────────
 -- The head this node carries downstream is the selected record's
@@ -1330,16 +1347,16 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false) (mem "ppMono" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1354,6 +1371,8 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "assignedFieldNames" ((PVar "fields")) (EApp (EApp (EVar "map") (ELam ((PVar "fa")) (EApp (EVar "fst") (EApp (EVar "fieldAssignNamePair") (EVar "fa"))))) (EVar "fields")))
 (DTypeSig true "checkMissingFields" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Unit"))))))
 (DFunDef false "checkMissingFields" ((PVar "mctx") (PVar "rname") (PVar "xs0") (PVar "supplied")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "fname") (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "supplied")) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TMissingField")) (EApp (EApp (EVar "missingFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "checkRepeatedFields" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Unit")))))
+(DFunDef false "checkRepeatedFields" ((PVar "mctx") (PVar "rname") (PVar "fields0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "seen") (PCons (PCon "FieldAssign" (PVar "fname") (PVar "value")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "seen")) (EBlock (DoLet false false (PVar "loc") (EMatch (EVar "value") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TRepeatedField")) (EVar "loc")) (EApp (EApp (EVar "repeatedFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "fname")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "fields0"))))
 (DTypeSig true "stampedRecordHead" (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyCon "String"))))
 (DFunDef false "stampedRecordHead" ((PVar "rname") (PVar "ri")) (EMatch (EApp (EVar "recordOwnerModule") (EVar "ri")) (arm (PCon "None") () (EVar "rname")) (arm (PCon "Some" (PVar "mid")) () (EApp (EApp (EVar "ownerQualifiedHead") (EVar "mid")) (EVar "rname")))))
 (DTypeSig false "ownerQualifiedHead" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -1523,16 +1542,16 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelpFixAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false) (mem "ppMono" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1547,6 +1566,8 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "assignedFieldNames" ((PVar "fields")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "fa")) (EApp (EVar "fst") (EApp (EVar "fieldAssignNamePair") (EVar "fa"))))) (EVar "fields")))
 (DTypeSig true "checkMissingFields" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Unit"))))))
 (DFunDef false "checkMissingFields" ((PVar "mctx") (PVar "rname") (PVar "xs0") (PVar "supplied")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "fname") (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "supplied")) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TMissingField")) (EApp (EApp (EVar "missingFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EVar "go") (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "checkRepeatedFields" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Unit")))))
+(DFunDef false "checkRepeatedFields" ((PVar "mctx") (PVar "rname") (PVar "fields0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (ELit LUnit)) (clause ((PVar "seen") (PCons (PCon "FieldAssign" (PVar "fname") (PVar "value")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "fname")) (EVar "seen")) (EBlock (DoLet false false (PVar "loc") (EMatch (EVar "value") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "None")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TRepeatedField")) (EVar "loc")) (EApp (EApp (EVar "repeatedFieldMsg") (EVar "fname")) (EVar "rname")))) (DoExpr (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "fname")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "fields0"))))
 (DTypeSig true "stampedRecordHead" (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyCon "String"))))
 (DFunDef false "stampedRecordHead" ((PVar "rname") (PVar "ri")) (EMatch (EApp (EVar "recordOwnerModule") (EVar "ri")) (arm (PCon "None") () (EVar "rname")) (arm (PCon "Some" (PVar "mid")) () (EApp (EApp (EVar "ownerQualifiedHead") (EVar "mid")) (EVar "rname")))))
 (DTypeSig false "ownerQualifiedHead" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))

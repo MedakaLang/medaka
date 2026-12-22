@@ -1,6 +1,7 @@
 assignedFieldNames : List FieldAssign -> List String
 bestFieldCandidate : String -> Int -> List String -> Option (String, Int) -> Option (String, Int)
 checkMissingFields : ModuleCtx -> String -> List String -> Map String Unit -> Unit
+checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
 ctorFieldConflict : ModuleCtx -> HeadKey -> String -> String -> Option CtorFieldConflict
 ctorFieldConflictHere : ModuleCtx -> Mono -> String -> RecordInfo -> String -> Option CtorFieldConflict
 ctorFieldSlot : ModuleCtx -> HeadKey -> String -> String -> Option (String, Int, RecordInfo)

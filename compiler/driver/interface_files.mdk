@@ -32,7 +32,7 @@ import types.module_tree_sexp.{treeFileCodec}
 import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
 import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
-import types.typecheck.{driveInputsFor, tcConfigOf}
+import types.typecheck.{driveInputsFor, ioJoinAtoms}
 import frontend.desugar_cache.{
   desugaredPrelude, preludeGeneration, registerPreludeDecls
 }
@@ -773,17 +773,17 @@ syntaxVerdict key path = match readFile (path ++ "d")
 -- its file's header alone is read, for the stale line.
 
 -- The IO join a drive of this process checks under: the selected profile's grants
--- over the builtin effect domains, as the drive's configuration computes it
--- (`tcConfigOf`).  A label a program declares registers under its module's name,
+-- over the builtin effect domains, as the drive's preamble computes it
+-- (`ioJoinAtoms`).  A label a program declares registers under its module's name,
 -- so no declaration moves it; a join that differed anyway would only miss.
 export
 driveJoin : Unit -> List Atom
 driveJoin _ =
   let gctx = probeGraphCtx ()
   populateEffectDomainsGraph gctx [] []
-  (tcConfigOf
+  ioJoinAtoms
     gctx.effectDomains.value
-    (driveInputsFor !selectedProfile False [])).tcIoJoin
+    (driveInputsFor !selectedProfile False []).diIoJoinGrants
 
 -- A facts section was written after the module and its imports passed
 -- resolution; the reader of the facts doors does not decode two of its fields

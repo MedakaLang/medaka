@@ -925,6 +925,8 @@ public export data TcConfig = TcConfig {
   -- an increment may declare an impl, and an increment's check is served to
   -- no other drive.
   tcIncrements : OrdMap Unit,
+  -- `DriveInputs.diCompiled`.
+  tcCompiled : OrdMap Unit,
   tcKey : String,
   tcSibling : List SiblingPair,
 }
@@ -993,6 +995,10 @@ public export data DriveInputs = DriveInputs {
   -- The modules of the drive that are increments of one module, as the inputs
   -- of a REPL session are: each holds what any of them declares as its own.
   diIncrements : OrdMap Unit,
+  -- The modules whose code is compiled as soon as they are checked, as each
+  -- module of a REPL session is.  No later module may ground a type variable
+  -- the compiled code has already fixed, so each is its own graph end.
+  diCompiled : OrdMap Unit,
   diFlatEntryIsStdlib : Bool,
   diOwnershipKnown : Bool,
   diTrace : Option TraceSink,
