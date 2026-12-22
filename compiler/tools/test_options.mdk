@@ -137,11 +137,6 @@ testArgSpec =
       value ["--cases"] "N" "property cases per test",
       value ["--policy"] "FILE" "policy the vm engine's run is held to",
       internal
-        (value
-          ["--policy-text"]
-          "TEXT"
-          "INTERNAL: the text the run that spawned this one read from the policy file"),
-      internal
         (switch
           ["--eval-worker"]
           "INTERNAL: run the isolated interpreter worker"),
@@ -199,26 +194,38 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
 -- the flag is refused unless `vm` is the only engine, where letting it apply
 -- to some engines would report tests as held that were not.  The file is read
 -- here, so a policy that cannot be read fails a run that builds no probe too, and it is
--- read once: the processes the run spawns are given its text (`policyFlagArgs`).
+-- read once: the processes the run spawns are given its text, [held] being what this one
+-- was given.
 export
-adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
-adoptTestPolicy a engines = match flagValues "--policy" a
+adoptTestPolicy : Option PolicySource ->
+  Args ->
+  List Engine ->
+  <IO> Result String Unit
+adoptTestPolicy (held@(Some _)) _ _ =
+  testPolicyRef := held
+  Ok ()
+adoptTestPolicy None a engines = match flagValues "--policy" a
   [] => Ok ()
   _ :: _ :: _ => Err "`--policy` is given more than once; give one policy file"
   [path] =>
     if not (onlyVm engines) then
       Err
         "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
-    else match (optionOrElse
-      (_ => readFile path)
-      (map Ok (flagValue "--policy-text" a)))
+    else match readFile path
       Err reason =>
         Err "cannot read the policy \{path}: \{hostTextAt path reason}"
       Ok text => match readPolicy path text
         Err reason => Err "the policy \{reason}"
+        Ok _ if arrayLength (stringToUtf8Bytes text) > policyByteLimit =>
+          Err
+            "the policy \{path} is longer than \{policyByteLimit} bytes, the most `medaka test` can hand to the runs it starts"
         Ok _ =>
           testPolicyRef := Some PolicySource { psFile = path, psText = text }
           Ok ()
+
+-- Linux takes no program argument of 128 KiB or more, and the text is passed as one.
+policyByteLimit : Int
+policyByteLimit = 100000
 
 onlyVm : List Engine -> Bool
 onlyVm [EngVm] = True

@@ -184,7 +184,7 @@ import tools.test_selection.{
 }
 import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
 import tools.test_worker.{runEvalWorker}
-import tools.probe_transcript.{testSeedRef}
+import tools.probe_transcript.{PolicySource(..), testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.eval_props.{EvalWorkerRequest(..)}
 import tools.doctest.{Engine(..)}
@@ -483,7 +483,9 @@ runCli sources = match args ()
   "test" :: "--vm-probe" :: rest =>
     runVmProbeCmd (sources == MatchingSources) rest
   "test" :: "--group-probe" :: rest => runGroupBuildCmd rest
-  "test" :: rest => dispatchSub testHelpText runTestCmd rest
+  "test" :: "--held" :: file :: text :: rest =>
+    runTestCmd (Some PolicySource { psFile = file, psText = text }) rest
+  "test" :: rest => dispatchSub testHelpText (runTestCmd None) rest
   "snapshot" :: rest => dispatchSub snapshotHelpText runSnapshotCmd rest
   "doc" :: rest => dispatchSub docHelpText runDocCmd rest
   "lint" :: rest => dispatchSub lintHelpText runLintCmd rest
@@ -2290,8 +2292,9 @@ finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 -- drop, which would let a typo run nothing and still exit 0 (the exact "didn't
 -- run looks like passed" failure this whole arc exists to close).
 
-runTestCmd : List String -> <IO> Unit
-runTestCmd argv0 =
+-- [held] is the policy a parent run was given (`testChildWords`).
+runTestCmd : Option PolicySource -> List String -> <IO> Unit
+runTestCmd held argv0 =
   -- Every value flag takes both spellings, so `--filter=zzz` and
   -- `--filter zzz` must both parse; that normalisation and the unknown-flag
   -- check are `args.mdk`'s job.
@@ -2318,7 +2321,7 @@ runTestCmd argv0 =
               phases = PropsAndTests,
             }
             let jsonMode = flag "--json" a
-            match (initTestSeed (), adoptTestPolicy a engines)
+            match (initTestSeed (), adoptTestPolicy held a engines)
               (Err msg, _) => testDie "medaka test: \{msg}"
               (_, Err msg) => testDie "medaka test: \{msg}"
               (Ok _, Ok _) => runTestTargets options report seedOpt jsonMode a
