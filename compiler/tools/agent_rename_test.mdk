@@ -9,15 +9,14 @@
 -- A place is written as `file: a line of it`, with `^` before the first character of the
 -- name.  A file here holds no two equal lines, so a place names one token.
 
-import fs.{makeDirAll, withTempDir, writeFile as writeText}
-import io_error.{IoError}
-import json.{Json(..), get as member, jArray, jObject}
+import fs.{withTempDir, writeFile as writeText}
+import json.{Json(..), get as member, jArray, jObject, render}
 import list.{get, sort, zip}
 import string.{join, lines as textLines}
-import support.path.{baseName, canonicalOrSelf, dirOf}
+import support.path.{baseName, canonicalOrSelf}
 import test.{
   Expectation(..), expectAll, expectEqual, expectNoFindings,
-  expectTextContainsAll, fail
+  expectTextContainsAll, expectNotEqual, fail
 }
 import test_process.{boundedVerb, medakaBin}
 import frontend.ast.{Loc(..)}
@@ -29,6 +28,7 @@ import tools.agent_symbols.{
 import tools.agent_symbols_test.{placeOf, shown, utf16Column}
 import tools.change_check.{Toolchain(..)}
 import tools.mcp_edits.{renameReply}
+import tools.mcp_edits_test.{writeIn}
 import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
 import tools.text_edits.{FileEdit(..)}
 
@@ -147,6 +147,23 @@ project = [
     "import lib.{Point}\n\npublic export data Hue = Red | Green\n\nimpl Eq Hue where\n  eq Red Red = True\n  eq Green Green = True\n  eq _ _ = False\n\nshadowed : Int -> Int\nshadowed k =\n  let f = k => k + 1\n  f k\n\nexport moved : Point -> Point\nmoved p = { p | px = shadowed 3 }\n",
   ),
   ("ffi.mdk", "extern cube : Int -> <FFI> Int\n"),
+  (
+    "boxed.mdk",
+    "public export data Boxed = Boxed { value : Int }\n\nexport opened : Boxed -> Int\nopened b = b.value\n",
+  ),
+  (
+    "noted.mdk",
+    "import io_error.{IoError(..)}\n\npublic export data Note = Note { topic : Int }\n\nexport topicOf : Note -> Int\ntopicOf n = n.topic\n",
+  ),
+  ("wide.mdk", "export doubled : Int\ndoubled = 2\n"),
+  (
+    "both.mdk",
+    "import lib.*\nimport wide.*\n\nexport twice : Int\ntwice = doubled + 1\n",
+  ),
+  (
+    "apart.mdk",
+    "public export data Cart = Cart { mass : Int }\n",
+  ),
 ]
 
 library : Unit -> <IO> String
@@ -169,13 +186,6 @@ inProject more body =
 failing : (String, Expectation) -> Option String
 failing (_, Pass _ _) = None
 failing (about, Fail why _ _) = Some "\{about}: \{why}"
-
-writeIn : String ->
-  (String, String) ->
-  <FileRead, FileWrite> Result IoError Unit
-writeIn dir (name, text) = do
-  makeDirAll (dirOf "\{dir}/\{name}")
-  writeText "\{dir}/\{name}" text
 
 targetIn : Snapshot -> String -> String -> <IO> Option Target
 targetIn snap dir place = do
@@ -353,6 +363,15 @@ renames = [
       "lib.mdk: public export data Ride = Car { rate : Int } | Van { rate : Int, load : Int }",
       "lib.mdk: pace (Car { rate = s }) = s",
       "lib.mdk: pace (Van { rate = speed, load }) = speed - load",
+    ],
+  ),
+  (
+    "a field onto another's name that no file reaches with it",
+    "lib.mdk: public export data Ride = Car { speed : Int } | Van { speed : Int, ^load : Int }",
+    "mass",
+    [
+      "lib.mdk: public export data Ride = Car { speed : Int } | Van { speed : Int, mass : Int }",
+      "lib.mdk: pace (Van { speed, mass = load }) = speed - load",
     ],
   ),
   (
@@ -625,6 +644,57 @@ refusals = [
     "derivedText",
     ["lib.mdk:   deriving (^Debug)"],
   ),
+  (
+    "a field onto the one that reads a `Ref`",
+    "lib.mdk: public export data Point = { ^px : Int, py : Int }",
+    "value",
+    "undecidedField",
+    ["main.mdk:   println (px + (Point { px, py = 1 }).^px)"],
+  ),
+  (
+    "a field called as the one that reads a `Ref`",
+    "boxed.mdk: public export data Boxed = Boxed { ^value : Int }",
+    "inside",
+    "undecidedField",
+    ["boxed.mdk: opened b = b.^value"],
+  ),
+  (
+    "onto a field of a library record that a file reaches too",
+    "noted.mdk: public export data Note = Note { ^topic : Int }",
+    "subject",
+    "undecidedField",
+    [],
+  ),
+  (
+    "an effect label onto one of the language",
+    "lib.mdk: export effect ^Audit",
+    "Net",
+    "clash",
+    [],
+  ),
+  (
+    "a type onto one of the language",
+    "main.mdk: area : ^Shape -> Int",
+    "Int",
+    "clash",
+    [],
+  ),
+  (
+    "onto the name an import gives it",
+    "lib.mdk: export ^scale : Int -> Int",
+    "grow",
+    "clash",
+    [
+      "main.mdk: import lib.{Shape(..), Sized, size, ^scale as grow, total, Point(..)}",
+    ],
+  ),
+  (
+    "a name that two imports of everything would then give",
+    "lib.mdk: export ^helper : Int -> Int",
+    "doubled",
+    "changesMeaning",
+    ["both.mdk: ^twice = doubled + 1"],
+  ),
 ]
 
 refusalCase : Snapshot ->
@@ -749,6 +819,27 @@ test "a rename whose uses are not all known is refused" = expectAll [
       ]),
 ]
 
+test "a manifest that names the label is not left behind" =
+  inProject
+    [
+      (
+        "medaka.toml",
+        "[project]\nname = \"rename\"\n\n# Audit\n[agent.capabilities]\nAudit = true\n",
+      ),
+    ]
+    (dir =>
+      let refusal =
+        planAt (snapshotOf dir) dir "lib.mdk: export effect ^Audit" "Trail"
+      let lines r = map ((Site _ (Loc _ line _ _ _)) => line) r.rfPlaces
+      [
+        (
+          "the line of the policy",
+          expectEqual
+            (Err ("namedInManifest", [6]))
+            (map (_ => ()) (mapErr (r => (r.rfCode, lines r)) refusal)),
+        ),
+      ])
+
 -- ── the tool ─────────────────────────────────────────────────────────────────
 
 askTool : String -> String -> String -> String -> Int -> <IO> Json
@@ -792,4 +883,75 @@ test "medaka_rename answers with the edits, their digests and the delta, or refu
           (field "code" (field "structuredContent" broken)),
       ),
       ("is an error", expectEqual (JBool True) (field "isError" broken)),
+      (
+        "where an exported name is not looked for is said",
+        expectTextContainsAll
+          ["\"notSearched\"", "starts with `.`"]
+          (render done),
+      ),
+      (
+        "a private name has no such place",
+        expectEqual
+          JNull
+          (field
+            "notSearched"
+            (field
+              "checked"
+              (field
+                "structuredContent"
+                (askTool dir "lib.mdk" "limit" "cap" 40)))),
+      ),
+      (
+        "a type variable is not a symbol, which is said",
+        expectTextContainsAll
+          ["type variable", "cannot be renamed"]
+          (render (askTool dir "lib.mdk" "a" "elem" 27)),
+      ),
     ])
+
+-- `foo 1` is an error at the renamed word, `mk` leaves out the field `v`, and `held` has
+-- a local `v`.
+faultySource : String
+faultySource =
+  """
+export foo : Int -> String
+foo n = "a"
+
+bad : Int
+bad = foo 1
+
+data R = R { v : Int, w : Int }
+
+mk : R
+mk = R { w = 1 }
+
+held : Int -> Int
+held v = v + 1
+"""
+
+test "an error of before is no reason against a rename" =
+  inProject
+    [("faulty.mdk", faultySource)]
+    (dir =>
+      let answers r =
+        let doc = field "structuredContent" r
+        expectAll [
+          expectEqual (JBool False) (field "isError" r),
+          expectEqual (jArray []) (field "new" doc),
+          expectEqual (jArray []) (field "gone" doc),
+          expectNotEqual (JInt 0) (field "unchangedCount" doc),
+        ]
+      [
+        (
+          "the error is at the word itself",
+          answers (askTool dir "faulty.mdk" "foo" "label" 0),
+        ),
+        (
+          "the error is about a field of the local's name",
+          answers (askTool dir "faulty.mdk" "v" "k" 12),
+        ),
+        (
+          "the error is about the field",
+          answers (askTool dir "faulty.mdk" "v" "k" 6),
+        ),
+      ])

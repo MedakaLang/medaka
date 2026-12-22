@@ -5,20 +5,25 @@
 -- The project below is small enough to say by hand which files import a changed one, and
 -- so where a change of a type, a removal or a syntax error must show.
 
-import fs.{withTempDir, writeFile as writeText}
+import fs.{makeDirAll, withTempDir, writeFile as writeText}
+import io_error.{IoError}
 import json.{Json(..), asArray, asInt, asString, get, jArray, jObject}
-import list.{last, sort, unique}
+import list.{head, last, sort, unique}
 import string.{indexOf, split}
-import support.path.{baseName, canonicalOrSelf}
+import support.path.{baseName, canonicalOrSelf, dirOf}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectTextContainsAll, expectTrue, fail
 }
-import tools.agent_symbols.{newSession}
+import tools.agent_symbols.{
+  Symbol(..), allSymbols, checkedOnce, newSession, openSnapshot
+}
 import tools.change_check.{Toolchain(..)}
 import tools.mcp_edits.{previewReply}
 import tools.mcp_navigation.{searchReply}
 import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
-import tools.text_edits.{textDigest}
+import tools.declaration_edits.{Action(..), declarationEdit}
+import tools.text_edits.{FileEdit(..), textDigest}
 
 -- ── the project ──────────────────────────────────────────────────────────────
 
@@ -57,17 +62,28 @@ project = [
 ]
 
 inProject : (String -> <IO> List (String, Expectation)) -> <IO> Expectation
-inProject body =
+inProject = inFiles project
+
+inFiles : List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+inFiles files body =
   let result = withTempDir "medaka-preview-" (dir =>
-    if all
-      isOk
-      (map ((name, text) => writeText "\{dir}/\{name}" text) project) then
+    if all isOk (map (writeIn dir) files) then
       body dir
     else
       [("setup", fail "cannot write the project")])
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the project's directory"
+
+export
+writeIn : String ->
+  (String, String) ->
+  <FileRead, FileWrite> Result IoError Unit
+writeIn dir (name, text) = do
+  makeDirAll (dirOf "\{dir}/\{name}")
+  writeText "\{dir}/\{name}" text
 
 toolchainHere : Unit -> <IO> Toolchain
 toolchainHere () =
@@ -148,6 +164,7 @@ textOf result = optionOr "" (do
 arrayAt : Array Json -> Option Json
 arrayAt rows = if arrayLength rows > 0 then Some rows[0] else None
 
+export
 elements : String -> Json -> List Json
 elements key j = match andThen (get key j) asArray
   Some rows => toList rows
@@ -164,6 +181,7 @@ diagnosticsIn key doc =
           (elements "diagnostics" entry))
       (elements key doc))
 
+export
 fileOf : Json -> String
 fileOf entry = baseName (optionOr "?" (andThen (get "file" entry) asString))
 
@@ -287,6 +305,262 @@ changeCase (about, args, want) =
 
 test "a change is judged by the files that depend on it" =
   inProject (dir => map changeCase (changes dir))
+
+-- ── one import that reads two files ──────────────────────────────────────────
+
+-- Nothing beside the project's manifest is called `util`, so a load finds the one in its
+-- entry's directory: `a/util` below `a/main`, `b/util` below `b/main`.
+twoHomes : List (String, String)
+twoHomes = [
+  ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("a/util.mdk", "export u : Int\nu = 1\n"),
+  ("b/util.mdk", "export u : Int\nu = 2\n"),
+  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u + 1\n"),
+  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+]
+
+-- An entry's directory is searched first for its own imports and last for those of the
+-- files below it: `c/lone` reads `c/util`, and below `main` it reads `util`.
+nearAndFar : List (String, String)
+nearAndFar = [
+  ("medaka.toml", "[project]\nname = \"near\"\n"),
+  ("util.mdk", "export u : Int\nu = 4\n"),
+  ("c/util.mdk", "export u : Int\nu = 3\n"),
+  ("c/lone.mdk", "import util.{u}\n\nexport w : Int\nw = u + 1\n"),
+  ("main.mdk", "import c.lone.{w}\n\nmain = println w\n"),
+]
+
+-- Of each: the changed file, the entries, the files with a new error.
+test "a change is checked from every entry that reads the file" = expectAll [
+  inFiles twoHomes (dir => map (homeCase dir) [
+    ("b/util.mdk", ["b/main.mdk"], ["shared.mdk error"]),
+    ("a/util.mdk", ["a/main.mdk"], ["shared.mdk error"]),
+  ]),
+  inFiles nearAndFar (dir => map (homeCase dir) [
+    ("c/util.mdk", ["c/lone.mdk"], ["lone.mdk error"]),
+    ("util.mdk", ["main.mdk"], ["lone.mdk error"]),
+    ("c/lone.mdk", ["c/lone.mdk", "main.mdk"], []),
+  ]),
+]
+
+homeCase : String ->
+  (String, List String, List String) ->
+  <IO> (String, Expectation)
+homeCase dir (file, entries, errors) =
+  let (name, line) = if file == "c/lone.mdk" then ("w", 2) else ("u", 0)
+  let doc =
+    document
+      (preview
+        (jObject [
+          ("file", JString "\{dir}/\{file}"),
+          ("line", JInt line),
+          ("symbol", JString name),
+          ("action", JString "replace"),
+          ("text", JString "export \{name} : String\n\{name} = \"\""),
+        ]))
+  let read = optionOr JNull (get "checked" doc)
+  (
+    file,
+    expectAll [
+      expectEqual
+        (map (e => "\{dir}/\{e}") entries)
+        (sort (filterMap asString (elements "entries" read))),
+      expectEqual errors (unique (diagnosticsIn "new" doc)),
+      expectEqual [] (incompleteFiles "uncheckedDependents" doc),
+    ],
+  )
+
+test "one entry's reading of an import is not taken for another's" = inFiles
+  twoHomes
+  (dir =>
+    let doc =
+      document
+        (preview
+          (jObject [
+            ("file", JString "\{dir}/shared.mdk"),
+            ("line", JInt 2),
+            ("symbol", JString "v"),
+            ("action", JString "replace"),
+            ("text", JString "export v : Int\nv = u + 2"),
+          ]))
+    [
+      ("nothing new", expectEqual [] (diagnosticsIn "new" doc)),
+      (
+        "nothing before",
+        expectEqual (Some (JInt 0)) (get "unchangedCount" doc),
+      ),
+      ("nothing left out", expectEqual None (get "incomplete" doc)),
+    ])
+
+-- ── the lines of a declaration ───────────────────────────────────────────────
+
+-- (what the case is about, the source, the declaration, the action, the new text, the
+-- source after, or a part of the refusal)
+lineCases : List (String, String, String, Action, String, Result String String)
+lineCases = [
+  (
+    "after a string of several lines",
+    "bar = \"\"\"\nhello\n\"\"\"\nbaz = 1\n",
+    "bar",
+    InsertAfter,
+    "new = 2",
+    Ok "bar = \"\"\"\nhello\n\"\"\"\n\nnew = 2\nbaz = 1\n",
+  ),
+  (
+    "after a comment of several lines beside the code",
+    "bar = 1 {- a\n b -}\nbaz = 1\n",
+    "bar",
+    InsertAfter,
+    "new = 2",
+    Ok "bar = 1 {- a\n b -}\n\nnew = 2\nbaz = 1\n",
+  ),
+  (
+    "the whole string goes",
+    "bar = \"\"\"\nhello\n\"\"\"\nbaz = 1\n",
+    "bar",
+    Remove,
+    "",
+    Ok "baz = 1\n",
+  ),
+  (
+    "the whole comment goes, and the one that starts on its last line",
+    "bar = 1 {- a\n b -} {- c\n d -}\nbaz = 1\n",
+    "bar",
+    Replace,
+    "bar = 2",
+    Ok "bar = 2\nbaz = 1\n",
+  ),
+  (
+    "a string with a hole",
+    "bar = \"\"\"\nhello \\{baz}\nyou\n\"\"\"\nbaz = 1\n",
+    "bar",
+    Replace,
+    "bar = 2",
+    Ok "bar = 2\nbaz = 1\n",
+  ),
+  (
+    "a property between clauses, which holds no name",
+    "foo 0 = 1\ntest \"t\" = 1\nfoo _ = 2\n",
+    "foo",
+    Remove,
+    "",
+    Err "between them",
+  ),
+  (
+    "a file with CRLF",
+    "bar = 1\r\nbaz = 1\r\n",
+    "bar",
+    InsertAfter,
+    "new : Int\nnew = 2",
+    Ok "bar = 1\r\n\r\nnew : Int\r\nnew = 2\r\nbaz = 1\r\n",
+  ),
+  (
+    "an attribute the new text leaves out",
+    "@inline\nbar : Int\nbar = 1\n",
+    "bar",
+    Replace,
+    "bar : Int\nbar = 2",
+    Err "@inline",
+  ),
+  (
+    "an attribute it repeats",
+    "@inline\nbar : Int\nbar = 1\n",
+    "bar",
+    Replace,
+    "@inline\nbar : Int\nbar = 2",
+    Ok "@inline\nbar : Int\nbar = 2\n",
+  ),
+]
+
+test "a declaration is all of its lines" = expectEach (map lineCase lineCases)
+
+lineCase : (String, String, String, Action, String, Result String String) ->
+  <IO> (String, Expectation)
+lineCase (about, source, name, action, text, want) = (
+  about,
+  inFiles
+    [("medaka.toml", ""), ("one.mdk", source)]
+    (dir =>
+      let snap =
+        openSnapshot (newSession ()) (canonicalOrSelf "stdlib") "\{dir}/one.mdk"
+      let found =
+        find (s => s.syName == name && not s.syLibrary) (allSymbols snap)
+      let done = match found
+        Some s => map (e => e.feAfter) (declarationEdit snap s action text)
+        None => Err "no such declaration"
+      [
+        (
+          about,
+          match (want, done)
+            (Err part, Err why) => expectTextContainsAll [part] why
+            _ => expectEqual want done,
+        ),
+      ]),
+)
+
+-- ── what is said ─────────────────────────────────────────────────────────────
+
+test "an error on edited text is in the first line" = inProject (dir =>
+  let edit = jObject [
+    ("file", JString "\{dir}/alone.mdk"),
+    ("digest", JString (textDigest "main = println (1 + \"a\")\n")),
+    (
+      "edits",
+      jArray [
+        jObject [
+          (
+            "range",
+            jObject [
+              ("start", jObject [("line", JInt 0), ("character", JInt 0)]),
+              ("end", jObject [("line", JInt 0), ("character", JInt 24)]),
+            ],
+          ),
+          ("replacement", JString "main = println (2 + \"b\")"),
+        ],
+      ],
+    ),
+  ]
+  let result = preview edit
+  let first = optionOr "" (head (split "\n" (textOf result)))
+  [
+    (
+      "it is unclear",
+      expectEqual 1 (length (elements "unclear" (document result))),
+    ),
+    ("said", expectTextContainsAll ["1 ERROR THAT MAY BE NEW"] first),
+  ])
+
+test "where a change of an exported name is not looked for is said" = inProject
+  (dir =>
+    let said name text =
+      textOf (preview (onDeclaration dir name "replace" text))
+    let isSaid text = isSome (indexOf "starts with `.`" text)
+    [
+      (
+        "exported",
+        expectTrue (isSaid (said "label" "export label : String\nlabel = \"\"")),
+      ),
+      (
+        "private",
+        expectFalse (isSaid (said "spare" "spare : Int\nspare = 2")),
+      ),
+    ])
+
+test "a check of one snapshot runs once" = inProject (dir =>
+  let snap =
+    openSnapshot (newSession ()) (canonicalOrSelf "stdlib") "\{dir}/base.mdk"
+  let runs = Ref 0
+  let check key = checkedOnce snap key (() =>
+    runs := !runs + 1
+    (True, []))
+  let answers = map (key => fst (check key)) ["a", "a", "b"]
+  [
+    ("the answers", expectEqual [True, True, True] answers),
+    ("the checks", expectEqual 2 !runs),
+  ])
+
+-- ── refused edits and bounds ─────────────────────────────────────────────────
 
 test "a syntax error is new, and nothing is called gone for want of a check" = inProject
   (dir =>

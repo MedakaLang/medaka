@@ -3,8 +3,12 @@
 
 import array.{partitionPoint}
 import frontend.ast.{Loc(..)}
-import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import list.{reverse, zip}
+import frontend.lexer.{
+  Token(..), collectComments, commentLine, commentText, tokenizeWithOffsetPairs
+}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{reverse, unique, zip}
+import string.{contains, lines as textLines}
 
 -- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
 -- [tkAfterDot] one a `.` is before, and [tkLabel] one a `:` follows; [tkAfterEqual] and [tkBeforeEqual] one beside an `=`.
@@ -129,6 +133,55 @@ operatorText TMod = Some "%"
 operatorText TPlus = Some "+"
 operatorText (TMinus | TMinusTight) = Some "-"
 operatorText _ = None
+
+-- The last line of what starts on a line and goes on below it: a string, or a comment
+-- beside the code.  A declaration's own end is the line its last token starts on.
+-- [tokens] and [offsets] are `tokenizeWithOffsetPairs src`.
+export
+lastLineOf : String -> List Token -> List (Int, Int) -> Int -> Int
+lastLineOf src tokens offsets =
+  if not (contains "\"\"\"" src || contains "{-" src) then
+    identity
+  else
+    let below = hmNew ()
+    let starts = lineStarts (stringToChars src)
+    let lineAt offset = partitionPoint (<= offset) starts
+    each
+      ((t, (start, end)) =>
+        if not (isLayout t) then
+          noteBelow below (lineAt start) (lineAt (max start (end - 1))))
+      (zip tokens offsets)
+    each
+      (c =>
+        let first = commentLine c
+        noteBelow below first (first + length (textLines (commentText c)) - 1))
+      (collectComments src)
+    followed below
+
+noteBelow : HashMap Int Int -> Int -> Int -> Unit
+noteBelow below first last =
+  if last > max first (optionOr 0 (hmGet first below)) then
+    hmSet first last below
+
+followed : HashMap Int Int -> Int -> Int
+followed below line = match hmGet line below
+  Some last => followed below last
+  None => line
+
+-- The lines a token starts on.  A comment is no token.
+export
+tokenLines : String -> List Int
+tokenLines src =
+  let starts = lineStarts (stringToChars src)
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  zip tokens offsets
+    |> filter (not << isLayout << fst)
+    |> map ((_, (start, _)) => partitionPoint (<= start) starts)
+    |> unique
+
+isLayout : Token -> Bool
+isLayout (TNewline | TIndent | TDedent | TEof) = True
+isLayout _ = False
 
 -- The offset each line starts at.
 lineStarts : Array Char -> Array Int
