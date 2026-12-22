@@ -159,7 +159,8 @@ gh issue list --label known-red                   # check BEFORE diagnosing a re
 
 *Dossier: `.claude/dossier/build.md`.*
 ```sh
-make medaka                 # warm: 2-stage rebuild; cold: bootstraps from compiler/seed/ first
+make medaka                 # warm: one stage, compiled by a kept earlier `medaka`; cold: bootstraps from compiler/seed/ first
+MEDAKA_TWO_STAGE=1 make medaka   # the tree's own code generator compiles ./medaka (what CI does)
 ./medaka run yourfile.mdk
 make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
 ```
@@ -171,6 +172,13 @@ make -C /abs/worktree medaka   # in a worktree (cwd resets between calls)
   when an empty-stderr gate reds for no reason, or when MCP returns `staleBinary`.
 - 🚨 **[B-STRICT-TWO-ARM]** Don't set `MEDAKA_STRICT=1` on both arms of a two-arm differential
   over a shared tree. Assert freshness once, or give each arm its own tree.
+- ⚠️ **[B-ONE-STAGE]** A default build's `./medaka` is this tree's source compiled by the
+  builder under `.medaka/builder/`, and `./medaka_emitter` is a hard link to it: it is the
+  emitter by its name or under `MEDAKA_EMITTER_MODE=1`, so never copy it under another name.
+  Two stages are taken in CI, under `MEDAKA_TWO_STAGE=1` or `FORCE_EMITTER_REBUILD=1`, and after
+  an edit to `compiler/backend`, `compiler/ir` or `runtime/`. A tree the builder rejects fails
+  with its diagnostics; if this tree's compiler would accept it, build once with
+  `MEDAKA_TWO_STAGE=1`.
 - 🚨 **[B-NO-EDIT-DURING-BUILD]** The fingerprint is baked when stage A starts. Edits made
   during `make medaka` are silently missing from the binary.
 - **[G-BUILD-RACE]** Concurrent `medaka build` is safe. Two `make medaka` runs in the same

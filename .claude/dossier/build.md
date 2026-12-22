@@ -164,3 +164,29 @@ Still smoke-test by hand on macOS before tagging a release (#549).
 Two platform facts: emitted LLVM IR carries **no target triple** (seed cold-bootstraps on x86 or
 arm from the same bytes); the compiler's stack comes from a **256 MB GC-aware worker pthread**
 in `runtime/medaka_rt.c`, not a link flag — fine under Linux's default 8MB `ulimit -s`.
+
+## [B-ONE-STAGE] One stage by default, 2026-12-22
+
+`medaka` runs as the emitter when started as `medaka_emitter` or under
+`MEDAKA_EMITTER_MODE=1` (`compiler/tools/emitter_cmd.mdk`, `runtime/medaka_cli_gc.c`).
+`test/build_native_medaka.sh` therefore keeps an earlier `./medaka` as the builder
+(`.medaka/builder/medaka_emitter`, with the digest of `compiler/backend`, `compiler/ir`
+and `runtime/` it was built from) and has it compile the CLI graph. Stage A is not taken.
+
+What it trades: `./medaka`'s machine code comes from the builder's code generator. Its
+behaviour is the tree's source either way. The stdlib package linked into it is always
+emitted by the tree's own compiler: a one-stage build links the last build's package
+object (`.medaka/package/`), has the new binary emit the package again when the emitter's
+sources or the stdlib moved, and links a second time only when that object differs.
+
+Why the code generator's directories force two stages: the package object and the CLI
+image must come from one code generator, since they share the layout of what the runtime
+reads from both.
+
+The builder changes only when a two-stage build outside CI finishes. That is deliberate:
+what the builder keeps between runs is keyed on its identity.
+
+Measured the day it landed (4 codegen jobs, shared box at load 8-10): a leaf edit
+4:47 / 699 CPU-s on `main` to 1:22 / 101 CPU-s; a type error reported in 6 to 30 s where
+the old path fell through to a seed bootstrap. Report: `archive/perf/` under
+`2026-12-22-build-speed`.
