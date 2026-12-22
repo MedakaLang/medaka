@@ -235,13 +235,11 @@ finishEffectSummaryScope mctx group retained borrowed =
 
 -- A goal the closing scope recorded holds its qualifiers to the evidence
 -- selected for it before the scope takes the least solution of its
--- authorities (`settleScopeQualifiers`).  A scope that holds no authority
--- obligation has no qualifier to settle.
+-- authorities (`settleScopeQualifiers`).  A scope that recorded no authority
+-- obligation settles its goals too: an index a pattern opened is held by its goal alone.
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
 settleOpenScopeQualifiers mctx _ = match mctx.mcCells.openEffectScopes.value
-  scope :: _ =>
-    if EffectSolver.scopeHasAuthorities mctx.mcCells.effectSummaries then
-      settleScopeQualifiers mctx scope.oesImplObls scope.oesObls
+  scope :: _ => settleScopeQualifiers mctx scope.oesImplObls scope.oesObls
   [] => ()
 
 -- Close the scope, keeping as residuals the unproven obligations over the

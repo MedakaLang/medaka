@@ -32,6 +32,7 @@ import types.tc_types.{
 import types.tc_mono.{
   containsI,
   dedupI,
+  evidenceHolds,
   isBareTyvarMono,
   monoTyvarIds,
   monoVecSameGiven,
@@ -61,6 +62,7 @@ import list.{drop, elemIndex}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
+import map as Map
 
 -- B-4 producer migration: pure legacy projections at reader seams.  Mutable state
 -- stores only `PredicateSlot`; ids, ifaces and the known argument-vector prefix are
@@ -501,6 +503,11 @@ predicateRequestArgsMatch (PSArgsKnown requestArgs) (PSArgsKnown slotArgs) =
   monoVecSameGiven requestArgs slotArgs
 predicateRequestArgsMatch _ _ = True
 
+export
+predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
+predicateSlotKnownArgs PSArgsUnknown = []
+predicateSlotKnownArgs (PSArgsKnown args) = args
+
 -- the dict-param slot at which [m]'s tyvar sits among the enclosing fn's
 -- constraint ids (its position in `funPredicateSlotsRef`'s slots for [encl] = the kept slot)
 export
@@ -512,6 +519,7 @@ enclSlot mctx encl m = match normalize m
       (predicateSlotIdsAt encl mctx.mcCells.funPredicateSlotsIdxRef.value)
   _ => None
 
+export
 methodLevelPredicateSlots : ModuleCtx ->
   List String ->
   Ty ->
@@ -549,8 +557,11 @@ methodLevelPredicateSlot mctx typarams sigVars tvMap c
 -- Whether a predicate-keyed given on [scope]'s chain answers the goal
 -- [iface args], and with what: the vector the given's dictionary was built at,
 -- empty for a given that records none.  The match reads through a qualifier
--- (`monoSameGiven`), so the vector can differ from the goal's in qualifiers,
--- and in nothing else.
+-- and an authority index (`monoSameGiven`), so the vector can differ from the goal's in
+-- those, and in nothing else.  Of several givens the one that holds at the goal's own
+-- authorities answers (`evidenceHolds`), so a context that writes a predicate at two
+-- authorities answers each goal whatever order it writes them in; with none that holds,
+-- the first one found is the one the goal is held to.
 export
 givenVectorAt : GraphCtx ->
   IfaceRef ->
@@ -558,28 +569,78 @@ givenVectorAt : GraphCtx ->
   ScopeId ->
   Option (List Mono)
 givenVectorAt gctx iface args scope =
-  firstGivenVector
-    PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+  bestGivenVector
+    iface
+    args
     (Scopes.visibleChain (currentScopeStore gctx ()) scope)
     (givensForScope gctx scope)
 
-firstGivenVector : PredicateRequest ->
+bestGivenVector : IfaceRef ->
+  List Mono ->
   List Int ->
   List GivenEntry ->
   Option (List Mono)
-firstGivenVector request chain xs0 = go xs0
+bestGivenVector iface args chain givens =
+  let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+  nearestEvidence args givens (g =>
+    if givenInScope GSPredicateOnly g
+      && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
+      && predicateRequestMatchesSlot request g.geSlot then
+      Some (predicateSlotKnownArgs g.geSlot.psArgs)
+    else
+      None)
+
+-- The first of [xs] whose vector ([vectorOf]) holds at the goal vector [args], or with
+-- none that holds, the first that has one.
+nearestEvidence : List Mono ->
+  List a ->
+  (a -> Option (List Mono)) ->
+  Option (List Mono)
+nearestEvidence args xs0 vectorOf = go None xs0
   where
-    go [] = None
-    go (g :: rest) =
-      if givenInScope GSPredicateOnly g
-        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-        && predicateRequestMatchesSlot
-          request
-          g.geSlot then match g.geSlot.psArgs
-        PSArgsKnown given => Some given
-        PSArgsUnknown => Some []
+    go nearest [] = nearest
+    go nearest (x :: rest) = match vectorOf x
+      None => go nearest rest
+      Some vector if evidenceHolds vector args => Some vector
+      found => go (orElseOpt nearest found) rest
+
+-- The context a binder's declaration writes, noted when its body is about to be
+-- inferred.  The givens proper are registered once the body is, when the binder's
+-- dictionary parameters and the surviving variables they are filed under are known;
+-- the predicates themselves are the declaration's, and a scope that closes inside the
+-- body already reads its goals' authorities against them (`settleGoalQualifiers`).
+export
+stateContext : ModuleCtx -> ScopeId -> List PredicateSlot -> Unit
+stateContext _mctx _ [] = ()
+stateContext mctx scope slots =
+  mctx.mcCells.statedContextRef :=
+    Map.insert
+      (Scopes.scopeOrdinal scope)
+      slots
+      mctx.mcCells.statedContextRef.value
+
+-- [givenVectorAt] over the contexts stated on [scope]'s chain and their supers, then
+-- over the givens registered so far.
+export
+contextVectorAt : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option (List Mono)
+contextVectorAt mctx iface args scope =
+  let stated = mctx.mcCells.statedContextRef.value
+  let chain = Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope
+  let slots = flatMap (i => optionOr [] (Map.get i stated)) chain
+  let withSupers =
+    flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
+  let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+  orElseOpt
+    (nearestEvidence args withSupers (s =>
+      if predicateRequestMatchesSlot request s then
+        Some (predicateSlotKnownArgs s.psArgs)
       else
-        go rest
+        None))
+    (givenVectorAt mctx.mcGraph iface args scope)
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
@@ -643,7 +704,8 @@ givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
 givenAnswers iface args slot =
   sameIfaceDecl slot.psIface iface
     && (match slot.psArgs
-      PSArgsKnown gargs => monoVecSameGiven gargs args
+      PSArgsKnown gargs =>
+        monoVecSameGiven gargs args && evidenceHolds gargs args
       PSArgsUnknown => False)
 
 -- Register an impl method's OWN method-level constraints (`Thenable m => …`) into

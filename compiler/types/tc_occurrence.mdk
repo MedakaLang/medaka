@@ -136,9 +136,7 @@ import types.tc_solve.{
   pushDictApp,
   pushGoal,
 }
-import types.tc_solve_check.{
-  checkCallObligationsU, dedupSlotVecs, dispatchMonosOf
-}
+import types.tc_solve_check.{checkCallObligationsU, dispatchMonosOf}
 import types.tc_shadow.{
   callArgVecsV,
   constraintMonosOf,
@@ -731,7 +729,7 @@ bindingDeclaredAt env name inst =
 
 recordDeclaredBindingCall : ModuleCtx -> CDeclared -> List (Int, Mono) -> Unit
 recordDeclaredBindingCall mctx dc subst =
-  let expanded = dedupSlotVecs (zipSlotVecs dc.cdSlots dc.cdArgs)
+  let expanded = zipSlotVecs dc.cdSlots dc.cdArgs
   recordCallObligations
     mctx
     (map fst expanded)
@@ -1246,11 +1244,11 @@ inferDeclaredDictAt : ModuleCtx ->
   (Mono, List (Int, Mono)) ->
   Mono
 inferDeclaredDictAt mctx name ev dc inst =
-  -- One dict per distinct declared slot (`dedupSlotVecs`), each carrying its argument
-  -- vector — the same sequence `dedupPredicateSlotsTable` leaves on the define side,
-  -- so the dict params `dictArityOf`/dictPass prepend agree slot for slot.  A slot's
-  -- supers take no dict of their own: the route built for the slot carries them.
-  let expandedV = dedupSlotVecs (zipSlotVecs dc.cdSlots dc.cdArgs)
+  -- One dict per declared slot, each carrying its argument vector: the slots as the
+  -- callee's registration made them (`dedupPredicateSlots`), which are the dict params
+  -- `dictArityOf`/dictPass prepend.  A slot's supers take no dict of their own: the
+  -- route built for the slot carries them.
+  let expandedV = zipSlotVecs dc.cdSlots dc.cdArgs
   let expanded = map fst expandedV
   let ids = map (s => s.csId) expanded
   let monos = constraintMonosOf ids (snd inst)

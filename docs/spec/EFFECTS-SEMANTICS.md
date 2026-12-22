@@ -1507,7 +1507,16 @@ A given is evidence built at one type. It answers a goal only when the goal is
 that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
 answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
 at `List (String @q)` is the use at `List String` an instance at that head
-gives. A goal a given answers is not also reduced through an instance.
+gives. A goal a given answers is not also reduced through an instance. The rule
+is the same for a given written in a signature, one an impl `requires`, one
+reached through a superinterface, and for a goal whose other arguments are still
+variables: `Conv a String =>` does not answer `Conv a (String @"a.com/*")`.
+
+Two predicates that differ only in a row, a qualifier or an authority index are
+two predicates. An inferred context keeps both, each judged where it is used, and
+a written context may hold both, each goal answered by the given at its own type.
+A type in a `requires` clause is read as it is written, so
+`requires C a (String @"a.com/*")` is a goal at that type.
 
 Historical design alternatives and dated implementation observations are in
 [the design history](archive/EFFECTS-DESIGN-HISTORY.md); they are not additional

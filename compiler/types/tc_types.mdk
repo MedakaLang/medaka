@@ -42,7 +42,6 @@ import support.ordmap.{
   OrdMap,
   omDelete,
   omEmpty,
-  omFromNames,
   omFromPairs,
   omHasKey,
   omInsert,
@@ -51,7 +50,6 @@ import support.ordmap.{
   omMapValues,
 }
 import support.util.{lookupAssoc, reverseL}
-import list.{take}
 import map.{
   Map,
   entries,
@@ -1225,37 +1223,24 @@ slotCarriesArgs s = match s.psArgs
 
 -- The bare cross-module function-slot table (`CrossRun.crossModuleFunPredicateSlotsRef`):
 -- its rows, newest first and stripped of their vectors, which a module's seed and an
--- interface's prefix read; the first-wins index over those rows, which lookups read;
--- and which rows a module's slot dedup could still change.  Those are the leading
--- `fstFresh` rows (the last pass's own rows, or rows replayed in front) and the rows
--- named in `fstKept` (unsettled rows a pass put back as they were); `fstUnsettled` is
--- the names of all of them.  Every other row is one the dedup leaves as it is, so a
--- module dedups its own rows and those, and what it pays for the table follows its own
--- rows, not the table's size.  Built only by `funSlotTableOf`, `funSlotTablePrepend`
--- and `funSlotTableAfterModule`, each of which keeps `fstFirst` the first-wins index of
--- `fstRows`.
+-- interface's prefix read, and the first-wins index over those rows, which lookups
+-- read.  A row's slot sequence is decided once, where the row is written
+-- (`setFunConstraintEntry`), so a module takes every row it was seeded with as it is.
+-- Built only by `funSlotTableOf`, `funSlotTablePrepend` and `funSlotTableAfterModule`,
+-- each of which keeps `fstFirst` the first-wins index of `fstRows`.
 export data FunSlotTable = FunSlotTable {
   fstRows : List (String, List PredicateSlot),
   fstFirst : OrdMap (List PredicateSlot),
-  fstFresh : Int,
-  fstKept : OrdMap Unit,
-  fstUnsettled : OrdMap Unit,
 }
 
--- A table over [rows], none of them known to dedup to itself: the rows come from
--- outside a module pass (the prelude interface, or nothing).
+-- A table over [rows], which come from outside a module pass (the prelude interface,
+-- or nothing).
 export
 funSlotTableOf : List (String, List PredicateSlot) -> FunSlotTable
 funSlotTableOf rows = funSlotTablePrepend rows funSlotTableEmpty
 
 funSlotTableEmpty : FunSlotTable
-funSlotTableEmpty = FunSlotTable {
-  fstRows = [],
-  fstFirst = omEmpty,
-  fstFresh = 0,
-  fstKept = omEmpty,
-  fstUnsettled = omEmpty,
-}
+funSlotTableEmpty = FunSlotTable { fstRows = [], fstFirst = omEmpty }
 
 -- [t] with [front] in front of its rows, as a served module interface replays them.
 export
@@ -1267,46 +1252,21 @@ funSlotTablePrepend front t =
   { t |
     fstRows = rows ++ t.fstRows,
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
-    fstFresh = length rows + t.fstFresh,
-    fstUnsettled = omFromNames (map fst rows) t.fstUnsettled,
   }
 
--- What one module's pass leaves for the table.  [mprRows] is the table's new row list,
--- stripped, whose leading [mprFresh] rows are the module's own; [mprWritten] is the
--- first row, stripped, of each name the pass deduped (its own rows' names,
--- [mprOwnNames], and the unsettled names it did not mask); [mprKept] is the names
--- whose rows it put back as they were.
-public export data ModulePassRows = ModulePassRows {
-  mprRows : List (String, List PredicateSlot),
-  mprFresh : Int,
-  mprWritten : OrdMap (List PredicateSlot),
-  mprOwnNames : OrdMap (List PredicateSlot),
-  mprKept : OrdMap Unit,
-}
-
--- [t] after one module's pass.  Every name the pass did not write keeps its first row.
--- A row the dedup ran on and the strip settled is settled, so what stays unsettled is
--- the module's own rows and the unsettled rows kept.
+-- [t] after one module's pass, whose table is now [rows], stripped: the module's own
+-- rows, the first of each name in [own], in front.  Every name the module did not
+-- write keeps its first row.
 export
-funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
-funSlotTableAfterModule pass t =
-  let rows = pass.mprRows
-  let fresh = pass.mprFresh
-  let written = pass.mprWritten
-  let ownNames = pass.mprOwnNames
-  let kept = pass.mprKept
-  let stillKept =
-    fold
-      (acc k => if omHasKey k kept then omInsert k () acc else acc)
-      omEmpty
-      (omKeys t.fstUnsettled)
-  FunSlotTable {
-    fstRows = rows,
-    fstFirst = omFromPairs (entries written) t.fstFirst,
-    fstFresh = fresh,
-    fstKept = stillKept,
-    fstUnsettled = omFromNames (omKeys ownNames) stillKept,
-  }
+funSlotTableAfterModule : List (String, List PredicateSlot) ->
+  OrdMap (List PredicateSlot) ->
+  FunSlotTable ->
+  FunSlotTable
+funSlotTableAfterModule rows own t = FunSlotTable {
+  fstRows = rows,
+  fstFirst =
+    omFromPairs (entries (omMapValues predicateSlotsWithoutArgs own)) t.fstFirst,
+}
 
 export
 funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
@@ -1326,16 +1286,13 @@ funSlotRowsNamed names t =
 -- The first-wins index a module's lookups read over its `funPredicateSlotsRef`: the
 -- module's own rows (the list's leading `psxOwnRows`) over the rows of the cross-module
 -- table it was seeded from, which answers no name in `psxMasked` (the names the module
--- declares, see `selfDeclArities`); `psxBaseFresh` of those base rows lead the rest.
--- After the module's dedup, `psxPulled` holds the table's unsettled first rows
--- deduped.  A lookup answers what a first-match scan of the list answers.
+-- declares, see `selfDeclArities`).  A lookup answers what a first-match scan of the
+-- list answers.
 export data PredicateSlotIndex = PredicateSlotIndex {
   psxOwn : OrdMap (List PredicateSlot),
   psxOwnRows : Int,
   psxMasked : OrdMap Unit,
-  psxPulled : OrdMap (List PredicateSlot),
   psxBase : FunSlotTable,
-  psxBaseFresh : Int,
 }
 
 -- The two tables below are lists read by first match, once per occurrence; each
@@ -1413,39 +1370,25 @@ predicateSlotSeed : List (String, List PredicateSlot) ->
   FunSlotTable ->
   PredicateSlotSeed
 predicateSlotSeed own masked base =
-  let (rows, fresh) =
+  let rows =
     if any (n => omHasKey n base.fstFirst) (omKeys masked) then
-      unmaskedRows masked base.fstFresh base.fstRows
+      filter (e => not (omHasKey (fst e) masked)) base.fstRows
     else
-      (base.fstRows, base.fstFresh)
+      base.fstRows
   let index = PredicateSlotIndex {
     psxOwn = omFromPairs (reverseL own) omEmpty,
     psxOwnRows = length own,
     psxMasked = masked,
-    psxPulled = omEmpty,
     psxBase = base,
-    psxBaseFresh = fresh,
   }
   PredicateSlotSeed { pssRows = own ++ rows, pssIndex = index }
-
--- [rows] without those named in [masked], with how many of its first [fresh] remain.
-unmaskedRows : OrdMap Unit ->
-  Int ->
-  List (String, List PredicateSlot) ->
-  (List (String, List PredicateSlot), Int)
-unmaskedRows masked fresh rows =
-  let unmasked e = not (omHasKey (fst e) masked)
-  (filter unmasked rows, count unmasked (take fresh rows))
 
 export
 predicateSlotIndexLookup : String ->
   PredicateSlotIndex ->
   Option (List PredicateSlot)
 predicateSlotIndexLookup k x = orElseWith (omLookup k x.psxOwn) (_ =>
-  if omHasKey k x.psxMasked then
-    None
-  else
-    orElseWith (omLookup k x.psxPulled) (_ => omLookup k x.psxBase.fstFirst))
+  if omHasKey k x.psxMasked then None else omLookup k x.psxBase.fstFirst)
 
 -- [x] with a row for [k] in front of every other.
 export
@@ -1456,36 +1399,6 @@ predicateSlotIndexInsert : String ->
 predicateSlotIndexInsert k slots x =
   { x | psxOwn = omInsert k slots x.psxOwn, psxOwnRows = x.psxOwnRows + 1 }
 
--- [x] answering [f] of each of its answers, for an [f] that leaves a settled row as it
--- is: [f] of the own rows, and of the first row of each unsettled base name [x] does
--- not mask, so a settled base row answers as it is.
-export
-predicateSlotIndexMap : (List PredicateSlot -> List PredicateSlot) ->
-  PredicateSlotIndex ->
-  PredicateSlotIndex
-predicateSlotIndexMap f x =
-  let pull acc k =
-    if omHasKey k x.psxOwn || omHasKey k x.psxMasked then
-      acc
-    else match omLookup k x.psxBase.fstFirst
-      Some slots => omInsert k (f slots) acc
-      None => acc
-  { x |
-    psxOwn = omMapValues f x.psxOwn,
-    psxPulled = fold pull omEmpty (omKeys x.psxBase.fstUnsettled),
-  }
-
--- How many leading rows of the list [x] indexes the slot dedup may change: the
--- module's own and the base's fresh rows.
-export
-predicateSlotIndexFront : PredicateSlotIndex -> Int
-predicateSlotIndexFront x = x.psxOwnRows + x.psxBaseFresh
-
--- The names of the rows past that front that the slot dedup may change.
-export
-predicateSlotIndexKept : PredicateSlotIndex -> OrdMap Unit
-predicateSlotIndexKept x = x.psxBase.fstKept
-
 -- How many leading rows of the list [x] indexes are the module's own.
 export
 predicateSlotIndexOwnRows : PredicateSlotIndex -> Int
@@ -1495,11 +1408,6 @@ predicateSlotIndexOwnRows x = x.psxOwnRows
 export
 predicateSlotIndexOwn : PredicateSlotIndex -> OrdMap (List PredicateSlot)
 predicateSlotIndexOwn x = x.psxOwn
-
--- The first row of each name the dedup ran on: the own rows, then the pulled ones.
-export
-predicateSlotIndexDeduped : PredicateSlotIndex -> OrdMap (List PredicateSlot)
-predicateSlotIndexDeduped x = omFromPairs (entries x.psxOwn) x.psxPulled
 
 -- One method-level predicate and the stable positions of every quantified variable
 -- it mentions.  The positions, unlike allocation-local tyvar ids, survive the
@@ -2392,7 +2300,8 @@ public export data ModuleCells = ModuleCells {
   localSchemesOut : Ref (List (String, Option Loc, Scheme)),
   seedSchemesOut : Ref (List (String, Scheme)),
   funPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
-  funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, dedupPredicateSlotsTable, or alongside the cons at setFunConstraintEntry
+  funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, or alongside the cons at setFunConstraintEntry
+  statedContextRef : Ref (Map Int (List PredicateSlot)),  -- the predicates each binder's declaration gives its body, by the body scope's ordinal; written only through stateContext
   funConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
   funConstraintDeclaredMemoRef : Ref (OrdMap (Option CDeclaredPrefix)),  -- first-match lookups over funConstraintDeclaredRef; written only through setFunConstraintDeclared, addFunConstraintDeclared and funConstraintDeclaredFor
   currentImportDefinersRef : Ref (OrdMap String),

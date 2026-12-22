@@ -1,0 +1,37 @@
+-- `f` poses `Mk a (Unit -> <e> Unit)` at two cells' rows, and `j` makes the two rows one
+-- after `f` is generalized.  `f` keeps the dictionary parameters it was generalized
+-- with, so the uses before and after `j` pass it the same number.
+-- Expected value from the source: `other`, twice.
+interface Mk a b where
+  mk : a -> b
+interface Oth a where
+  oth : a -> String
+impl Mk Int (Unit -> <e> Unit) where
+  mk _ = (_ => ())
+impl Oth Int where
+  oth _ = "other"
+
+cell : Unit -> Ref (List (Unit -> <e> Unit))
+cell _ = Ref []
+
+r1 = cell ()
+r2 = cell ()
+
+f x =
+  r1 := [mk x]
+  r2 := [mk x]
+  oth x
+
+early _ = putStrLn (f 1)
+
+join2 : Ref a -> Ref a -> Unit
+join2 _ _ = ()
+
+j = join2 r1 r2
+
+late _ = putStrLn (f 1)
+
+main : <Stdout> Unit
+main =
+  early ()
+  late ()

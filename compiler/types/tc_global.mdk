@@ -189,11 +189,13 @@ import types.tc_decls.{
 }
 import types.tc_solve_givens.{
   givenAnswers,
+  methodLevelPredicateSlots,
   predicateSlotKnownSupers,
   publishMethodPredGivens,
   registerFunPredGiven,
   registerImplMethodDicts,
   registerMethodDictSlots,
+  stateContext,
 }
 import types.tc_solve_entail.{
   goalCandidates,
@@ -2014,6 +2016,10 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let inst = instantiateMethodBody env.teDyn.dcModule kind params mty gscope
+  stateContext
+    env.teDyn.dcModule
+    bodyScope
+    (methodBodyContext env.teDyn.dcModule kind params mty inst)
   let headBefore = match kind
     ImplBody site => implHeadVarRoots (implHeadVars site)
     DefaultBody => []
@@ -2295,6 +2301,25 @@ openMethodBodyScope mctx iface mname DefaultBody =
       (DefaultBodyOwner owner)
   openScope mctx bodyScope
   bodyScope
+
+-- The predicates a method body is given by what is written: the method's own `=>`
+-- context, and for an impl body its impl's `requires`.
+methodBodyContext : ModuleCtx ->
+  MethodBodyKind ->
+  List String ->
+  Ty ->
+  MethodBodyInstance ->
+  List PredicateSlot
+methodBodyContext mctx kind params mty inst =
+  let own =
+    methodLevelPredicateSlots mctx params mty inst.mbiSigVars inst.mbiNamedVars
+  match kind
+    ImplBody site =>
+      own
+        ++ map
+          (requirePredicateSlot mctx site.ibHeadSig site.ibImplTvMap)
+          site.ibRequires
+    DefaultBody => own
 
 -- Instantiate the declared method type for one body.
 instantiateMethodBody : ModuleCtx ->

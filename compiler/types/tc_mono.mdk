@@ -96,7 +96,7 @@ import types.registry.{HeadKey(..), headKeyIdent, headKeyOfCon, headKeyTag}
 import types.route_key.{funHeadTag}
 import types.invocation_basis.{authorityParamSubst}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
-import list.{sort, take}
+import list.{sort, take, zip}
 
 export
 effectCells : Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
@@ -1468,21 +1468,46 @@ monoHasQualifier m = match normalize m
   TFun a _ b => monoHasQualifier a || monoHasQualifier b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
 
--- What a goal vector's qualifiers owe the vector its evidence was built at
+-- Whether a type states an authority anywhere, as a qualifier or as an index.
+export
+monoHasAuthority : Mono -> Bool
+monoHasAuthority m = match normalize m
+  TQual _ _ | TAuth _ => True
+  TApp a b => monoHasAuthority a || monoHasAuthority b
+  TFun a _ b => monoHasAuthority a || monoHasAuthority b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ => False
+
+-- What a goal vector's authorities owe the vector its evidence was built at
 -- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
 -- full type, so wherever either side is qualified the other is the same
--- authority, an unqualified type being the type at its domain's top.  A
--- position where the two differ in shape owes nothing: shape is selection's
--- question.
+-- authority, an unqualified type being the type at its domain's top, and an
+-- authority index of one is the other's.  A position where the two differ in
+-- shape owes nothing: shape is selection's question.
 export
 qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
-qualifierDebtsOf evidence goals = qualifierDebtsThrough (Ref []) evidence goals
+qualifierDebtsOf evidence goals =
+  qualifierDebtsThrough (Ref []) evidence goals
+    ++ flatMap (p => indexDebts (fst p) (snd p)) (zip evidence goals)
 
--- The same with both vectors read through [subst], the substitution that
+indexDebts : Mono -> Mono -> List QualifierDebt
+indexDebts evidence goal = match (peelQual evidence, peelQual goal)
+  (TAuth e, TAuth g) => [QualifierSame e g]
+  (TApp e1 e2, TApp g1 g2) => indexDebts e1 g1 ++ indexDebts e2 g2
+  (TFun e1 _ e2, TFun g1 _ g2) => indexDebts e1 g1 ++ indexDebts e2 g2
+  _ => []
+
+-- Whether evidence built at one vector is evidence at the goal's, as the
+-- authorities now stand.
+export
+evidenceHolds : List Mono -> List Mono -> Bool
+evidenceHolds evidence goals =
+  allList qualifierDebtHolds (qualifierDebtsOf evidence goals)
+
+-- The qualifiers' half of the same with both vectors read through [subst], the substitution that
 -- unifies an instance's freshened heads with the goal (`headsUnifier`): a head
 -- variable then reads as the goal's own type at its position, qualifier
 -- included, and owes nothing there, while a type the head writes faces the
--- goal's qualifier.
+-- goal's qualifier.  A head's index is always a variable, which takes the goal's.
 export
 qualifierDebtsThrough : Ref (List (Int, Mono)) ->
   List Mono ->
@@ -2307,7 +2332,7 @@ declaredOblArgOk isBound m = match normalize m
 -- S-nonlead-arg-identity (#1904): ONE predicate-argument position, rendered as a
 -- PREFIX-FREE PREORDER of the normalized mono, so the key REALISES the sprint's settled
 -- notion of "same predicate" — pointwise `monoSameGiven` over the vector — rather than a
--- weaker local one.  Every arm below mirrors an arm of `monoSameGiven`:
+-- weaker local one.  Every arm but the authorities' mirrors an arm of `monoSameGiven`:
 --   * `TVar` keys on the tyvar's IDENTITY, not on its mere presence.  This is the whole
 --     fix: the old encoding keyed EVERY tyvar position as the constant "*", so
 --     `(Ix a b c, Ix a c b)` rendered `Ix|*,*,*` twice and `dedupSlotVecs` collapsed two
@@ -2324,35 +2349,55 @@ declaredOblArgOk isBound m = match normalize m
 --     authorities and on its tail variables (`rowKey`), as `matchEqRow` compares them.
 --     Two predicates that differ only in a row are two predicates: the evidence for one
 --     is not evidence for the other (EFFECTS-SEMANTICS §6.9).
---   * `TAuth` keys as the constant "*", realising `monoSameGiven`'s erasure of an
---     authority index.
+--   * A qualifier keys with its authority, except at its domain's top, where it is the
+--     type it qualifies; an authority index keys on its authority.  `monoSameGiven`
+--     erases both, because one runtime dictionary serves every authority, but a goal is
+--     judged at the authority it has, so two that differ there are two predicates.
 -- One deliberate residual under-split: TYCON ORIGIN is dropped (name only, as
 -- `headTyconNameMono` always did).  It cannot be folded into a key string at all:
 -- `sameTyConHead`'s absent-origin arm is non-transitive, so no string equivalence can
 -- realise it.
 -- Injectivity: each arm emits a self-delimiting tag — "v"+digits+"." , "c"+`lenKey`, and
--- the fixed-arity "a"/"f"/"e", a row being length-prefixed — so a preorder walk parses
--- back uniquely and the joined vector
--- key is injective over the vector.
+-- the fixed-arity "a"/"f"/"e"/"q"/"i", a row and an authority being length-prefixed —
+-- so a preorder walk parses back uniquely and the joined vector key is injective over
+-- the vector.
 -- Raw tyvar ids in A KEY STRING: safe HERE, and not by an "ids are unique" claim.
 -- `cslotKey` already folds the raw lead `csId` into this same key, and the non-lead ids
 -- come from the SAME predicate occurrence in the SAME signature, normalized together.
--- Both `dedupSlotVecs` call sites compare keys only WITHIN one binding's slot list
--- (a call's declared slots, `setFunConstraintEntry`'s declared prefix) and
+-- The slot dedups compare keys only WITHIN one binding's slot list and
 -- `vecOblKey`'s `voIds` are equally raw — so this adds no exposure the lead id did not
 -- already carry.  The G4 hazard at `registerPredGiven` is about `activeDictVars`, which
 -- no key here consults.
 export
 oblArgKey : Mono -> String
-oblArgKey m = match normalize m
-  TVar cell => "v\{intToString (tyvarId cell)}."
-  TCon name _ => "c\{lenKey name}"
-  TRigid name => "c\{lenKey name}"
-  TApp a b => "a\{oblArgKey a}\{oblArgKey b}"
-  TFun a row b => "f\{oblArgKey a}\{rowKey row}\{oblArgKey b}"
-  TQual a _ => oblArgKey a
-  TEff row => "e\{rowKey row}"
-  TAuth _ => "*"
+oblArgKey m = argKeyWith authorityKey qualifierKey m
+
+-- The same key with every authority erased, as `monoSameGiven` compares: goals equal
+-- under it share a key.  It names a selection or a dictionary, which one instance
+-- answers at every authority, never what a goal is judged at.
+export
+selectionArgKey : Mono -> String
+selectionArgKey m = argKeyWith (_ => "") (_ => "") m
+
+argKeyWith : (Authority -> String) -> (Authority -> String) -> Mono -> String
+argKeyWith indexKey qualKey t0 = go t0
+  where
+    go t = match normalize t
+      TVar cell => "v\{intToString (tyvarId cell)}."
+      TCon name _ => "c\{lenKey name}"
+      TRigid name => "c\{lenKey name}"
+      TApp a b => "a\{go a}\{go b}"
+      TFun a row b => "f\{go a}\{rowKey row}\{go b}"
+      TQual a q => "\{qualKey q}\{go a}"
+      TEff row => "e\{rowKey row}"
+      TAuth q => "i\{indexKey q}"
+
+qualifierKey : Authority -> String
+qualifierKey q = if authIsTop q then "" else "q\{authorityKey q}"
+
+authorityKey : Authority -> String
+authorityKey q =
+  lenKey (renderAuthorityWith (cell => "#\{intToString (authvarId cell)}") q)
 
 rowKey : EffRow -> String
 rowKey row =
@@ -2362,12 +2407,7 @@ rowKey row =
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
 
 rowAtomKey : Atom -> String
-rowAtomKey atom =
-  let term =
-    renderAuthorityWith
-      (cell => "#\{intToString (authvarId cell)}")
-      (atomAuth atom)
-  "\{lenKey (atomKey atom)}\{lenKey term}"
+rowAtomKey atom = "\{lenKey (atomKey atom)}\{authorityKey (atomAuth atom)}"
 
 -- test-only observation: declarations whose only callers are tests and probes.
 

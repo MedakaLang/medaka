@@ -38,9 +38,7 @@ import types.tc_mono.{
   stripEff,
   tconBuiltin,
   tconFrom,
-  tconTupleHead,
   tupleMono,
-  tupleSpineOf,
   tyAppSpine,
   tyVarNames,
 }
@@ -106,6 +104,7 @@ import types.tc_env.{
   ifaceTabKey,
   kindAnnSlots,
   padAnns,
+  removeAllS,
   tyTabKey,
 }
 import types.tc_diag.{
@@ -116,12 +115,14 @@ import types.tc_diag.{
   pushTypeErrorOncePerSite,
 }
 import types.tc_unify.{
-  atomBindersIn, authSlotNamesIn, freshAuthvarRanged, freshTvMap, freshVar
+  atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
+  freshEffMap, freshTvMap, freshVar
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authDomainTop,
   authJoinAll,
   authPatternClose,
   authTop,
@@ -2268,53 +2269,52 @@ payloadTypesE mctx etbl tvs (ConNamed fields _) =
 fieldTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> Mono
 fieldTypeE mctx etbl tvs (Field _ ty) = fromAstTypeE mctx etbl tvs ty
 
--- Convert a `Require`'s declared type arg to a mono under the head-match subst.
--- Impl-typaram vars (the common case, `Display a`) resolve to their bound mono; an
--- unbound name gets a fresh var (defers, never a spurious concrete head).
--- An arrow carries the row written on it, read in the head's scope: a row
--- variable is the row the substitution gives it, and an arrow with no row is
--- pure, as it is wherever else a type is written.
+-- The type an instance's own declaration writes — its head's or a `requires` clause's —
+-- at [sub], what a match of the head bound its variables to.  It is read as a signature
+-- reads the same text (`fromAstTypeE`), with a row or an authority the match bound in
+-- scope by its name, so a written row, qualifier or index means here what it means to
+-- the instance's own body.  A variable the match did not bind is fresh: nothing chose
+-- it, so it must not read as a constructor or as the empty row.
 export
 reqTyToMono : ModuleCtx -> List (String, Mono) -> Ty -> Mono
-reqTyToMono mctx sub ty0 = go ty0
-  where
-    go (TyVar n) = optionOrElse (_ => freshVar mctx ()) (lookupAssoc n sub)
-    go (TyCon { tyConName = n, tyConOrigin = o }) = tconFrom o n
-    go (TyApp a b) = TApp (go a) (go b)
-    go (TyFun a b) =
-      TFun
-        (go a)
-        (returnRowE mctx (substRowVars mctx.mcGraph sub) sub b)
-        (go (stripEff b))
-    go (TyTuple ts) = tupleSpineOf (tconTupleHead (listLen ts)) (map go ts)
-    go (TyEffect _ _ t) = go t
-    go (TyConstrained _ t) = go t
-    -- Same diagnostic + recovery as `fromAstTypeE`'s `TyRow` arm: `reqTyToMono` has no
-    -- kind-directed KRow branch at all (its `TyApp` arm is unconditional),
-    -- so a row written in a `requires` clause's type argument was ALREADY a
-    -- silent `Unit` mistype before #997 for the degenerate spelling — push the
-    -- same diagnostic rather than let #997's new syntax spelling reach it in
-    -- silence too.
-    go (TyRow labels tail loc) =
-      pushTypeErrorOncePerSite
-        mctx
-        TEffectKindMismatch
-        loc
-        (rowKindMismatchMsg labels tail)
-      tconBuiltin "Unit"
+reqTyToMono mctx sub (TyVar n) =
+  optionOrElse (_ => freshVar mctx ()) (lookupAssoc n sub)
+reqTyToMono mctx sub ty =
+  let isFree n = isNone (lookupAssoc n sub)
+  let rows = filterList isFree (dedup (effTailNames ty ++ rowArgNames mctx ty))
+  let auths = filterList (b => isFree (fst b)) (authArgBindersIn mctx ty)
+  let pats = patternSlotNamesIn mctx ty
+  let types =
+    filterList
+      isFree
+      (removeAllS (map fst auths ++ rows) (dedup (tyVarNames ty)))
+  let scope = SigVars {
+    svRows = substRowVars mctx.mcGraph sub ++ freshEffMap mctx rows,
+    svAuths =
+      substAuthVars mctx.mcGraph sub
+        ++ map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths,
+  }
+  fromAstTypeE mctx scope (sub ++ freshTvMap mctx types) ty
 
 -- The row variables a head-match substitution binds, as the signature table a
 -- written row is read through: each name stands for the row it was given.
-substRowVars : GraphCtx -> List (String, Mono) -> SigVars
-substRowVars gctx sub = SigVars {
-  svRows =
-    flatMap
-      (b => match normalize (snd b)
-        TEff row => [(fst b, Ref (ELink (newEffvarId gctx ()) row))]
-        _ => [])
-      sub,
-  svAuths = [],
-}
+substRowVars : GraphCtx -> List (String, Mono) -> List (String, Ref Effvar)
+substRowVars gctx sub =
+  flatMap
+    (b => match normalize (snd b)
+      TEff row => [(fst b, Ref (ELink (newEffvarId gctx ()) row))]
+      _ => [])
+    sub
+
+-- The same for the authorities it binds.
+substAuthVars : GraphCtx -> List (String, Mono) -> List (String, Ref Authvar)
+substAuthVars gctx sub =
+  flatMap
+    (b => match normalize (snd b)
+      TAuth q =>
+        [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q))]
+      _ => [])
+    sub
 
 -- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
 --

@@ -159,12 +159,11 @@ import types.tc_state.{
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkSigVarGoals,
-  dedupPredicateSlotsTable, finalizeNumBoundary, liveNumVarGo,
-  funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
-  registerInferredConstraints, rejectUndeterminedVectors,
-  rejectWithheldAmbiguity, setModulePredicateSlots, tiedSurvivors,
-  undeterminedVectorVerdict
+  callOblsWindow, checkCallObligationsU, checkSigVarGoals, finalizeNumBoundary,
+  liveNumVarGo, funSlotTableAfterPass, numConstrainedIds,
+  registerConstraintRegs, registerInferredConstraints,
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, setModulePredicateSlots,
+  tiedSurvivors, undeterminedVectorVerdict
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
@@ -1058,7 +1057,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
 
-  dedupPredicateSlotsTable mctx ()
   -- #1425: restore the rows the per-module view masked (see `selfNameRows`) — the view
   -- must not propagate as a graph-wide deletion into the next module's seed.
   gctx.crossRun.crossModuleFunPredicateSlotsRef :=

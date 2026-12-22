@@ -1,0 +1,20 @@
+-- The goal is over the binder's own `a`, which no instance answers: the given does,
+-- and only at the `String` it writes.
+effect Web Prefix
+
+interface Conv a b where
+  conv : a -> b
+
+impl Conv Int String where
+  conv _ = "evil.example/x"
+
+visit : (h : String) -> <Stdout, Web h> Unit
+visit h = putStrLn h
+
+names : Conv a String => a -> List (String @"a.com/*")
+names x = [conv x]
+
+main : <Stdout, Web "a.com/*"> Unit
+main = match names 1
+  h :: _ => visit h
+  [] => ()

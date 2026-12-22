@@ -169,16 +169,15 @@ import types.tc_solve.{
   isLocalAbsName,
   pushLocalDictApp,
 }
+import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   callOblsWindow,
   checkSigVarGoals,
   declaredPredicateSlots,
-  dedupSlotVecs,
   finalizeNumBoundary,
   localNumGuard,
   memberTiedSurvivors,
   numConstrainedIds,
-  predicateSlotView,
 }
 import types.tc_shadow.{methodCellOf}
 import types.tc_effects.{
@@ -3160,9 +3159,7 @@ preunifySigsEx mctx xs0 = go xs0
                   declaredValue,
               vsDeclared = Some CDeclared {
                 cdSlots = predicateSlotCSlots slots,
-                cdPrefix =
-                  CDPLen
-                    (listLen (dedupSlotVecs (map predicateSlotView slots))),
+                cdPrefix = CDPLen (listLen slots),
                 cdArgs = predicateSlotArgs slots,
               },
             },
@@ -3170,22 +3167,24 @@ preunifySigsEx mctx xs0 = go xs0
             ebStandalone = None,
           }
           bindFrom (dynFor mctx) v signedMono
-          let regs = [
-            ConstraintReg {
-              crName = m,
-              crScope = member.smScope,
-              crSigVars = sigVars,
-              crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
-              crArgVecs =
-                constraintVarArgMonos
-                  mctx
-                  (sigConstraints ty)
-                  (sigConstraintArgTys ty)
-                  sigVars
-                  tvs,
-            },
-          ]
-          (regs ++ restRegs, (m, ty, tvs) :: restTvs)
+          let reg = ConstraintReg {
+            crName = m,
+            crScope = member.smScope,
+            crSigVars = sigVars,
+            crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
+            crArgVecs =
+              constraintVarArgMonos
+                mctx
+                (sigConstraints ty)
+                (sigConstraintArgTys ty)
+                sigVars
+                tvs,
+          }
+          stateContext
+            mctx
+            member.smScope
+            (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs)
+          (reg :: restRegs, (m, ty, tvs) :: restTvs)
         None =>
           unify mctx v member.smOwned.bsValue
           (restRegs, restTvs)

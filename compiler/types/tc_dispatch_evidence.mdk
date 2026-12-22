@@ -37,7 +37,9 @@ import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
 import types.tc_elab.{builtinClassOfMethod}
 import types.tc_env.{builtinIfaceRef, ieRowsAll, originMethodName}
-import types.tc_mono.{monoUnboundIds, monoVecSameGiven, oblArgKey, tyvarId}
+import types.tc_mono.{
+  monoUnboundIds, monoVecSameGiven, selectionArgKey, tyvarId
+}
 import types.tc_occurrence.{siteCellOf}
 import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
 import types.tc_shadow.{methodCellOf}
@@ -201,7 +203,7 @@ selectionsByGoal notes =
 -- A key that equal goals share; `selectionFor` compares the goals themselves.
 goalKey : PosedGoal -> String
 goalKey (PosedGoal iface args) =
-  "\{ifaceWordOf iface.irOrigin iface.irName}|\{join "" (map oblArgKey args)}"
+  "\{ifaceWordOf iface.irOrigin iface.irName}|\{join "" (map selectionArgKey args)}"
 
 selectionFor : Recorder -> PosedGoal -> Option SelectionNote
 selectionFor rc (goal@(PosedGoal _ args)) = do
