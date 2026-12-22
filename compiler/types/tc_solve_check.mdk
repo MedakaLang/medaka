@@ -104,6 +104,7 @@ import types.tc_mono.{
   locEq,
   matchTyMono,
   monoArgUnboundIds,
+  monoArrowUnboundIds,
   monoClosed,
   monosTvarIds,
   monoTyvarIds,
@@ -686,16 +687,18 @@ finalizeNumBoundary dyn boundary =
           boundary.nbSurvivingIds
           boundary.nbDefaultObls
           member
-        handOffAbsentNumVars dyn.dcModule owner member boundary.nbDefaultObls
+        handOffNumVars
+          dyn.dcModule
+          owner
+          (monoUnboundIds member)
+          boundary.nbDefaultObls
       _ => panic "NumBoundaryOwnedMember must carry exactly one member"
-    NumBoundaryOwnedGroup _ =>
-      defaultAbsentNumWith
-        dyn
-        defaultOwnerPolicy
-        guard
-        boundary.nbSurvivingIds
+    NumBoundaryOwnedGroup owner =>
+      handOffNumVars
+        dyn.dcModule
+        owner
+        (flatMap monoArrowUnboundIds boundary.nbMembers)
         boundary.nbDefaultObls
-        boundary.nbMembers
     NumBoundaryOwnedScc _ =>
       defaultGroupNumWith
         dyn
@@ -731,18 +734,18 @@ finalizeNumBoundary dyn boundary =
     None => ()
   !guard.agWithheld
 
--- A local binding's Num roots that its type does not mention (a key literal it
--- consumes) are no scheme's and no caller's, but its goals may still connect them
--- to variables the enclosing boundary settles, and that boundary determines before
--- it defaults.  They are lowered to the enclosing level, as `lowerToCurrent` lowers
+-- The Num roots a local binding or `where` component does not keep ([keptIds]) are
+-- the enclosing boundary's.  A key literal the binding consumes is no scheme's and
+-- no caller's, but its goals may still connect it to variables that boundary
+-- settles, and it determines before it defaults.  A numeral a `where` value holds
+-- (`scale = 100`) has one type, which a sibling or the enclosing body fixes.  They are lowered to the enclosing level, as `lowerToCurrent` lowers
 -- a value-restricted type, so that boundary owns them.  A deeper root is an inner
 -- binding's and stays where it is.
-handOffAbsentNumVars : ModuleCtx -> Int -> Mono -> List UObligation -> Unit
-handOffAbsentNumVars mctx owner member obls =
-  let inT = monoUnboundIds member
+handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
+handOffNumVars mctx owner keptIds obls =
   each
     (id =>
-      if containsI id inT then
+      if containsI id keptIds then
         ()
       else match liveNumVarGo id obls
         Some m => lowerOwnedRoot mctx owner m
@@ -792,26 +795,6 @@ defaultGroupNumWith dyn ownerPolicy guard protectedIds obls monos =
     guard
     obls
     (filterList (id => not (containsI id argIds)) candidates)
-
--- where-component defaulting: ground every unprotected Num-constrained var no
--- member's type mentions (a var consumed inside a body, `n = length [1, 2]`).
--- A var a member's type mentions generalizes with its constraint instead.
-defaultAbsentNumWith : DynCtx ->
-  Option Int ->
-  ArmedGuard ->
-  OrdMap Unit ->
-  List UObligation ->
-  List Mono ->
-  Unit
-defaultAbsentNumWith dyn ownerPolicy guard protectedIds obls monos =
-  let inTypes = flatMap monoUnboundIds monos
-  let candidates = unprotectedNumCandidates protectedIds obls
-  groundNumVarsWith
-    dyn
-    ownerPolicy
-    guard
-    obls
-    (filterList (id => not (containsI id inTypes)) candidates)
 
 unprotectedNumCandidates : OrdMap Unit -> List UObligation -> List Int
 unprotectedNumCandidates protectedIds obls =

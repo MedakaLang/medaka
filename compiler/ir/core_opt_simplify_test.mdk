@@ -81,7 +81,7 @@ main = f 4
 
 test "R1: a let of an Int literal at Int is substituted and dropped" =
   expectCase
-    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) \{n1} \"Int\")))"
+    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k$passcase$0$lb\" AGlobal) \{n1} \"Int\")))"
     "(CBlock (CSExpr (CBinPrim \"+\" \{lit 3} \{n1} \"Int\")))"
     "7"
     (passCase
@@ -97,7 +97,7 @@ main = f 4
 
 test "R1: a let of an Int literal that holds a U8 keeps its let" =
   expectKept
-    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"x\" AGlobal) \"U8\")))"
+    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k$passcase$0$lb\" AGlobal) (CVar \"x\" AGlobal) \"U8\")))"
     "7"
     (passCase
       simplify
@@ -112,7 +112,7 @@ main = f (4 : U8)
 
 test "R1: a let of a literal with no binder table keeps its let" =
   expectKept
-    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) \{n1} \"Int\")))"
+    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") \{lit 3}) (CSExpr (CBinPrim \"+\" (CVar \"k$passcase$0$lb\" AGlobal) \{n1} \"Int\")))"
     "7"
     (passCase
       (_ p => simplifyProgram None p)
@@ -198,7 +198,7 @@ main = f 4
 
 test "R1, R2 and R3 compose: let k = 3 decides the branch" =
   expectCase
-    "(CBlock (CSLet false (PVar \"k\") \{lit 3}) (CSExpr (CIf (CBinPrim \"<\" (CVar \"k\" AGlobal) \{lit 0} \"Int\") \{lit 1} \{lit 2})))"
+    "(CBlock (CSLet false (PVar \"k$passcase$0$lb\") \{lit 3}) (CSExpr (CIf (CBinPrim \"<\" (CVar \"k$passcase$0$lb\" AGlobal) \{lit 0} \"Int\") \{lit 1} \{lit 2})))"
     "(CBlock (CSExpr \{lit 2}))"
     "2"
     (passCase
@@ -296,8 +296,8 @@ main = f 4
 -- pair would read 21.
 test "R4: two effectful statements stay in order" =
   expectCase
-    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSLet false (PTuple (PVar \"a\") (PVar \"b\")) (CBlock \{setDigit 1} \{setDigit 2} (CSExpr (CTuple \{n1} \{n1})))) (CSExpr \{readRef}))"
-    "(CBlock (CSLet false (PVar \"r\") \{refNew}) \{setDigit 1} \{setDigit 2} (CSExpr \{readRef}))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") \{refNew}) (CSLet false (PTuple (PVar \"a\") (PVar \"b\")) (CBlock \{setDigit 1} \{setDigit 2} (CSExpr (CTuple \{n1} \{n1})))) (CSExpr \{readRef}))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") \{refNew}) \{setDigit 1} \{setDigit 2} (CSExpr \{readRef}))"
     "12"
     (passCase
       simplify
@@ -318,12 +318,12 @@ refNew : String
 refNew = "(CApp (CVar \"Ref\" AGlobal) (\{lit 0}) CallDynamic false)"
 
 readRef : String
-readRef = "(CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1)"
+readRef = "(CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1)"
 
 -- `r := !r * 10 + d` as a statement.
 setDigit : Int -> String
 setDigit d =
-  "(CSExpr (CApp (CVar \"$setRef\" AGlobal) ((CVar \"r\" AGlobal) (CBinPrim \"+\" (CBinPrim \"*\" \{readRef} \{lit 10} \"Int\") \{lit d} \"Int\")) CallDynamic false))"
+  "(CSExpr (CApp (CVar \"$setRef\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CBinPrim \"+\" (CBinPrim \"*\" \{readRef} \{lit 10} \"Int\") \{lit d} \"Int\")) CallDynamic false))"
 
 -- ── guards that need a binder the lowering would have renamed ──────────────
 
@@ -804,8 +804,8 @@ main = f 4
 -- would read 21.
 test "R5 source: the fields are evaluated once, in order" =
   expectCase
-    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CDecision (CApp (CVar \"Pair\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 1}) CallExact false) (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 2}) CallExact false)) CallExact false) ((arm (PCon \"Pair\" PWild PWild) () \{readRef})) (CTSwitch ((CTBranch (HCon \"Pair\" 2) (CTLeaf 0))) CTFail))))"
-    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CBlock (CSLet false PWild (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 1}) CallExact false)) (CSLet false PWild (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit 2}) CallExact false)) (CSExpr \{readRef}))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") \{refNew}) (CSExpr (CDecision (CApp (CVar \"Pair\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) \{lit 1}) CallExact false) (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) \{lit 2}) CallExact false)) CallExact false) ((arm (PCon \"Pair\" PWild PWild) () \{readRef})) (CTSwitch ((CTBranch (HCon \"Pair\" 2) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") \{refNew}) (CSExpr (CBlock (CSLet false PWild (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) \{lit 1}) CallExact false)) (CSLet false PWild (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) \{lit 2}) CallExact false)) (CSExpr \{readRef}))))"
     "12"
     (passCase
       simplify
@@ -1043,7 +1043,7 @@ bigN = "(CBinPrim \">\" \{n1} \{lit 10} \"Int\")"
 -- `tick r d` as the call the source lowers to.
 tickCall : Int -> String
 tickCall d =
-  "(CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) \{lit d}) CallExact false)"
+  "(CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) \{lit d}) CallExact false)"
 
 tickPositive : String
 tickPositive = "(CBinPrim \">\" \{tickCall 1} \{lit 0} \"Int\")"
@@ -1057,8 +1057,8 @@ digitAfter =
 -- so a reordered or repeated one would not read 1234.
 test "R7 source: the condition, the fields and the arm run once, in order" =
   expectCase
-    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CDecision (CIf \{tickPositive} (CApp (CVar \"Two\" AGlobal) (\{tickCall 2} \{tickCall 3}) CallExact false) (CVar \"Zero\" AGlobal)) ((arm (PCon \"Two\" PWild PWild) () \{digitAfter}) (arm (PCon \"Zero\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Two\" 2) (CTLeaf 0)) (CTBranch (HCon \"Zero\" 0) (CTLeaf 1))) CTFail))))"
-    "(CBlock (CSLet false (PVar \"r\") \{refNew}) (CSExpr (CIf \{tickPositive} (CBlock (CSLet false PWild \{tickCall 2}) (CSLet false PWild \{tickCall 3}) (CSExpr \{digitAfter})) (CBlock (CSExpr \{lit 0})))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") \{refNew}) (CSExpr (CDecision (CIf \{tickPositive} (CApp (CVar \"Two\" AGlobal) (\{tickCall 2} \{tickCall 3}) CallExact false) (CVar \"Zero\" AGlobal)) ((arm (PCon \"Two\" PWild PWild) () \{digitAfter}) (arm (PCon \"Zero\") () \{lit 0})) (CTSwitch ((CTBranch (HCon \"Two\" 2) (CTLeaf 0)) (CTBranch (HCon \"Zero\" 0) (CTLeaf 1))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") \{refNew}) (CSExpr (CIf \{tickPositive} (CBlock (CSLet false PWild \{tickCall 2}) (CSLet false PWild \{tickCall 3}) (CSExpr \{digitAfter})) (CBlock (CSExpr \{lit 0})))))"
     "1234"
     (passCase
       simplify
@@ -1114,8 +1114,8 @@ main = f 4
 -- argument evaluated twice or out of order would not read 1212.
 test "R6 source: effectful arguments are evaluated once, in order" =
   expectCase
-    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"k$passcase$0$lb\") (CLam ((PVar \"a\") (PVar \"b\")) (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CLit (LInt 10)) \"Int\") \"Int\") (CVar \"b\" AGlobal) \"Int\"))) (CSExpr (CApp (CVar \"k$passcase$0$lb\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false) (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact false)) CallExact true)))"
-    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSExpr (CBlock (CSLet false (PVar \"a\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSLet false (PVar \"b\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CLit (LInt 10)) \"Int\") \"Int\") (CVar \"b\" AGlobal) \"Int\")))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"k$passcase$1$lb\") (CLam ((PVar \"a\") (PVar \"b\")) (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CLit (LInt 10)) \"Int\") \"Int\") (CVar \"b\" AGlobal) \"Int\"))) (CSExpr (CApp (CVar \"k$passcase$1$lb\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false) (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 2))) CallExact false)) CallExact true)))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSExpr (CBlock (CSLet false (PVar \"a\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSLet false (PVar \"b\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 2))) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CLit (LInt 10)) \"Int\") \"Int\") (CVar \"b\" AGlobal) \"Int\")))))"
     "1212"
     (passCase
       simplify
@@ -1371,7 +1371,7 @@ main = f 4
 -- the decision keeps R10 out.
 test "R8 source: an arm reading a field that is not an atom keeps the decision" =
   expectKept
-    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CApp (CVar \"$setRef\" AGlobal) ((CVar \"r\" AGlobal) (CBinPrim \"+\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 0)) \"Int\")) CallDynamic false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CApp (CVar \"$setRef\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CBinPrim \"+\" (CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 0)) \"Int\")) CallDynamic false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
     "15"
     (passCase
       simplify
@@ -1396,8 +1396,8 @@ main = f 4
 -- binds its field where it was computed.
 test "R10 source: a let read only as the scrutinee is matched where it is built" =
   expectCase
-    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
-    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSExpr (CBlock (CSLet false (PVar \"v\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\")))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"r$passcase$0$lb\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSExpr (CBlock (CSLet false (PVar \"v\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r$passcase$0$lb\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r$passcase$0$lb\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\")))))"
     "15"
     (passCase
       simplify

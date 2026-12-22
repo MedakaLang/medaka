@@ -1,5 +1,5 @@
 # META
-source_lines=1296
+source_lines=1267
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -103,7 +103,6 @@ import support.ordmap.{
   omSize,
 }
 import support.util.{
-  allList,
   anyList,
   contains,
   dedup,
@@ -147,6 +146,7 @@ import types.tc_occurrence.{
   freshEvId,
   indexWithSlot,
   isGrantOnlyEv,
+  isSyntacticValue,
   methodConstraintNames,
   mintMethodCellRaw,
   pushRecDictAppGoal,
@@ -307,39 +307,10 @@ boundInsert (n :: rest) b = boundInsert rest (omInsert n "" b)
 -- to take dictionary parameters, since generalizing one over a class predicate without
 -- abstracting it would share one dictionary between uses at different types.  This
 -- runs before inference, without the constructor table, so it over-approximates
--- `isCtorAppSpine` by the head's spelling alone.  A candidate that does not generalize
--- with predicates abstracts nothing and its uses stay plain variables.
+-- `isDeclaredCtorHead` by the head's spelling alone.  A candidate that does not
+-- generalize with predicates abstracts nothing and its uses stay plain variables.
 localAbsCandidate : Expr -> Bool
-localAbsCandidate (ELoc _ e) = localAbsCandidate e
-localAbsCandidate (EDoOrigin _ e) = localAbsCandidate e
-localAbsCandidate (EAnnot e _) = localAbsCandidate e
-localAbsCandidate (EHeadAnnot e _) = localAbsCandidate e
-localAbsCandidate (ELit _) = True
-localAbsCandidate (EVar _) = True
-localAbsCandidate (ERef _ _) = True
-localAbsCandidate (EMethodAt _ _ _) = True
-localAbsCandidate (EDictAt _ _ _) = True
-localAbsCandidate (EMethodRef _) = True
-localAbsCandidate (ELam _ _) = True
-localAbsCandidate (ETuple es) = allList localAbsCandidate es
-localAbsCandidate (EListLit es) = allList localAbsCandidate es
-localAbsCandidate (app@(EApp _ _)) = localAbsCtorSpine app
-localAbsCandidate (ERecordCreate _ _ fs) =
-  allList
-    (fa => match fa
-      FieldAssign _ e => localAbsCandidate e)
-    fs
-localAbsCandidate (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  False
-
-localAbsCtorSpine : Expr -> Bool
-localAbsCtorSpine (ELoc _ e) = localAbsCtorSpine e
-localAbsCtorSpine (EDoOrigin _ e) = localAbsCtorSpine e
-localAbsCtorSpine (EApp f x) = localAbsCtorSpine f && localAbsCandidate x
-localAbsCtorSpine (EVar name) = ctorHeadShaped name
-localAbsCtorSpine (ERef name _) = ctorHeadShaped name
-localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  False
+localAbsCandidate e = isSyntacticValue ctorHeadShaped e
 
 localAbsCandidateBind : LetBind -> Bool
 localAbsCandidateBind (LetBind _ clauses _ _) =
@@ -1309,14 +1280,14 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Loc" false) (mem "noDeclLoc" false) (mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginBuiltin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "constrainedSigName" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "primitiveConstructors" false) (mem "resolvedCore" false) (mem "resolvedCoreScope" false) (mem "resolvedPreludeScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "isSyntacticValue" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
 (DFunDef false "mintMethodCell" ((PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EVar "mintMethodCellRaw") (EVar "mctx")) (ELit (LString ""))) (EVar "None")) (EVar "RNone")) (EListLit)))
 (DTypeSig false "mintOpSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Loc") (TyFun (TyCon "Unit") (TyCon "EvId")))))
@@ -1356,29 +1327,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "boundInsert" ((PList) (PVar "b")) (EVar "b"))
 (DFunDef false "boundInsert" ((PCons (PVar "n") (PVar "rest")) (PVar "b")) (EApp (EApp (EVar "boundInsert") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit (LString ""))) (EVar "b"))))
 (DTypeSig false "localAbsCandidate" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "localAbsCandidate" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "ELit" PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EVar" PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "ERef" PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EDictAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EMethodRef" PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EVar "localAbsCandidate")) (EVar "es")))
-(DFunDef false "localAbsCandidate" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "allList") (EVar "localAbsCandidate")) (EVar "es")))
-(DFunDef false "localAbsCandidate" ((PAs "app" (PCon "EApp" PWild PWild))) (EApp (EVar "localAbsCtorSpine") (EVar "app")))
-(DFunDef false "localAbsCandidate" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "allList") (ELam ((PVar "fa")) (EMatch (EVar "fa") (arm (PCon "FieldAssign" PWild (PVar "e")) () (EApp (EVar "localAbsCandidate") (EVar "e")))))) (EVar "fs")))
-(DFunDef false "localAbsCandidate" ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
-(DTypeSig false "localAbsCtorSpine" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "localAbsCtorSpine" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "localAbsCtorSpine") (EVar "e")))
-(DFunDef false "localAbsCtorSpine" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "localAbsCtorSpine") (EVar "e")))
-(DFunDef false "localAbsCtorSpine" ((PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EVar "localAbsCtorSpine") (EVar "f")) (EApp (EVar "localAbsCandidate") (EVar "x"))))
-(DFunDef false "localAbsCtorSpine" ((PCon "EVar" (PVar "name"))) (EApp (EVar "ctorHeadShaped") (EVar "name")))
-(DFunDef false "localAbsCtorSpine" ((PCon "ERef" (PVar "name") PWild)) (EApp (EVar "ctorHeadShaped") (EVar "name")))
-(DFunDef false "localAbsCtorSpine" ((POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
+(DFunDef false "localAbsCandidate" ((PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EVar "ctorHeadShaped")) (EVar "e")))
 (DTypeSig false "localAbsCandidateBind" (TyFun (TyCon "LetBind") (TyCon "Bool")))
 (DFunDef false "localAbsCandidateBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "anyList") (EVar "localAbsCandidateClause")) (EVar "clauses")))
 (DTypeSig false "localAbsCandidateClause" (TyFun (TyCon "FunClause") (TyCon "Bool")))
@@ -1565,14 +1514,14 @@ finishModuleMarking mm env grouped prog =
 (DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Loc" false) (mem "noDeclLoc" false) (mem "NameRef" true) (mem "Section" true) (mem "Arm" true) (mem "Decl" true) (mem "DoStmt" true) (mem "EvId" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Route" true) (mem "isUnminted" false) (mem "UsePath" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginBuiltin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "OrdMap" false) (mem "omSize" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "listLen" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("types" "chain_key") ((mem "constrainedSigName" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "primitiveConstructors" false) (mem "resolvedCore" false) (mem "resolvedCoreScope" false) (mem "resolvedPreludeScope" false) (mem "resolvedRuntime" false) (mem "resolvedScopes" false))))
 (DUse false (UseGroup ("frontend" "name_scope") ((mem "NameBinding" true) (mem "NameScope" false) (mem "bareBinding" false) (mem "declaredNames" false) (mem "declaredValueSets" false) (mem "namespaceBinding" false) (mem "occurrenceBinding" false) (mem "spellingNs" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "declExternNames" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "argDispatchIndicesById" false) (mem "argDispatchIndices" false) (mem "ctorHeadShaped" false) (mem "freshEvId" false) (mem "indexWithSlot" false) (mem "isGrantOnlyEv" false) (mem "isSyntacticValue" false) (mem "methodConstraintNames" false) (mem "mintMethodCellRaw" false) (mem "pushRecDictAppGoal" false))))
 (DTypeSig false "mintMethodCell" (TyFun (TyCon "ModuleCtx") (TyCon "EvId")))
 (DFunDef false "mintMethodCell" ((PVar "mctx")) (EApp (EApp (EApp (EApp (EApp (EVar "mintMethodCellRaw") (EVar "mctx")) (ELit (LString ""))) (EVar "None")) (EVar "RNone")) (EListLit)))
 (DTypeSig false "mintOpSite" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Loc") (TyFun (TyCon "Unit") (TyCon "EvId")))))
@@ -1612,29 +1561,7 @@ finishModuleMarking mm env grouped prog =
 (DFunDef false "boundInsert" ((PList) (PVar "b")) (EVar "b"))
 (DFunDef false "boundInsert" ((PCons (PVar "n") (PVar "rest")) (PVar "b")) (EApp (EApp (EVar "boundInsert") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit (LString ""))) (EVar "b"))))
 (DTypeSig false "localAbsCandidate" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "localAbsCandidate" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "localAbsCandidate") (EVar "e")))
-(DFunDef false "localAbsCandidate" ((PCon "ELit" PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EVar" PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "ERef" PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EDictAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "EMethodRef" PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "localAbsCandidate" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EVar "localAbsCandidate")) (EVar "es")))
-(DFunDef false "localAbsCandidate" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "allList") (EVar "localAbsCandidate")) (EVar "es")))
-(DFunDef false "localAbsCandidate" ((PAs "app" (PCon "EApp" PWild PWild))) (EApp (EVar "localAbsCtorSpine") (EVar "app")))
-(DFunDef false "localAbsCandidate" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "allList") (ELam ((PVar "fa")) (EMatch (EVar "fa") (arm (PCon "FieldAssign" PWild (PVar "e")) () (EApp (EVar "localAbsCandidate") (EVar "e")))))) (EVar "fs")))
-(DFunDef false "localAbsCandidate" ((POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
-(DTypeSig false "localAbsCtorSpine" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "localAbsCtorSpine" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "localAbsCtorSpine") (EVar "e")))
-(DFunDef false "localAbsCtorSpine" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "localAbsCtorSpine") (EVar "e")))
-(DFunDef false "localAbsCtorSpine" ((PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EVar "localAbsCtorSpine") (EVar "f")) (EApp (EVar "localAbsCandidate") (EVar "x"))))
-(DFunDef false "localAbsCtorSpine" ((PCon "EVar" (PVar "name"))) (EApp (EVar "ctorHeadShaped") (EVar "name")))
-(DFunDef false "localAbsCtorSpine" ((PCon "ERef" (PVar "name") PWild)) (EApp (EVar "ctorHeadShaped") (EVar "name")))
-(DFunDef false "localAbsCtorSpine" ((POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
+(DFunDef false "localAbsCandidate" ((PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EVar "ctorHeadShaped")) (EVar "e")))
 (DTypeSig false "localAbsCandidateBind" (TyFun (TyCon "LetBind") (TyCon "Bool")))
 (DFunDef false "localAbsCandidateBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "anyList") (EVar "localAbsCandidateClause")) (EVar "clauses")))
 (DTypeSig false "localAbsCandidateClause" (TyFun (TyCon "FunClause") (TyCon "Bool")))

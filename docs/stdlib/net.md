@@ -72,13 +72,14 @@ its colons are not read as the port's.
 ### `resolve`
 
 ```
-resolve : (host : String) -> <Net host> Result IoError (List String)
+resolve : (host : String) -> <Net host> Result IoError (List IpAddr)
 resolve host
 ```
 
-The numeric addresses a host name resolves to.
+The addresses a host name resolves to.
 
-`resolve "localhost"` gives `Ok ["127.0.0.1"]` or similar.
+`resolve "localhost"` gives the loopback addresses, such as `127.0.0.1`
+and `::1`, in an order the host's resolver chooses.
 
 ### `connect`
 

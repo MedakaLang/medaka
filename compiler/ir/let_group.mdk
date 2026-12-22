@@ -1,0 +1,160 @@
+-- compiler/ir/let_group.mdk — a `where` group as nested groups every backend can install.
+--
+-- `frontend/let_order.mdk` has put the group's bindings in the order they run, so a
+-- binding reads a later value, or a value reads itself, only inside a cycle, and the
+-- typechecker admits such a read only where it happens after the value is stored
+-- (language-design I3).  Lowering makes that explicit, so a backend that captures a
+-- closure's free names by value needs no rule of its own:
+--
+-- - a run of functions is one group, and a run of values (bindings without parameters,
+--   lambdas included) is another inside or around it, so each value is computed after the
+--   closures of the functions it may call;
+-- - a value read before it is bound gets a reference cell, allocated outside the group
+--   and written right after the value is computed; the early readers read the cell, and
+--   everything later reads the value itself.
+
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{CBind(..), CClause(..), CExpr(..), mkApp}
+import ir.core_walk.{
+  bindName, bindPats, foldExpr, freeNames, patBinders, rewriteExprScoped
+}
+import list.{partition, zip}
+import support.ordmap.{
+  OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omKeys,
+  omLookup, omSize
+}
+import support.util.{setRefName}
+import types.extern_source.{runtimeExternSymbol}
+
+-- The runtime externs a cell is made of, by declared name.  The lowered program calls
+-- them by extern symbol, which no source name can shadow.
+export
+cellExterns : List String
+cellExterns = ["Ref", setRefName]
+
+-- [body] under the members of [binds].  A member of a cycle can name a function with a
+-- value between them; installing a function runs nothing, so the functions then go first.
+export
+nestLetGroup : List CBind -> CExpr -> CExpr
+nestLetGroup binds body
+  | not (any isValue binds) = CLetGroup binds body
+  | otherwise =
+    let slots = slotsOf binds
+    let byName = omFromPairs (map (s => (s.name, s)) slots) omEmpty
+    let early = flatMap ((s, b) => readsAhead byName s b) (zip slots binds)
+    if any (s => not s.holdsValue) early then
+      let (values, functions) = partition isValue binds
+      nestLetGroup (functions ++ values) body
+    else
+      let celled = omFromNames (map (s => s.name) early) omEmpty
+      let inner = installRuns celled binds body
+      fold
+        (acc x => CLet False (cellBinder x) newCell acc)
+        inner
+        (omKeys celled)
+
+-- A binding whose right-hand side is computed where it stands.  A lambda is one: its
+-- closure captures what it names when it is built, itself included.
+export
+isValue : CBind -> Bool
+isValue (CBind _ [CClause [] _] _ _) = True
+isValue _ = False
+
+-- ── early reads ──────────────────────────────────────────────────────────────
+
+-- A member's place in the group: what it is, and how many values precede it.
+data Slot = Slot { name : String, holdsValue : Bool, valuesBefore : Int }
+
+slotsOf : List CBind -> List Slot
+slotsOf binds = go 0 binds
+  where
+    go _ [] = []
+    go n (b :: rest) =
+      let value = isValue b
+      Slot { name = bindName b, holdsValue = value, valuesBefore = n }
+        :: go (if value then n + 1 else n) rest
+
+-- Whether [reader] is installed before [target] can be read directly: at or before a
+-- value, or with a value between it and a function.
+isEarly : Slot -> Slot -> Bool
+isEarly reader target
+  | target.holdsValue = reader.valuesBefore <= target.valuesBefore
+  | otherwise = reader.valuesBefore < target.valuesBefore
+
+-- The members the binding [b], in the place [reader], reads early.  Nearly every binding
+-- reads none, which the first walk settles without tracking scopes.
+readsAhead : OrdMap Slot -> Slot -> CBind -> List Slot
+readsAhead byName reader (CBind _ clauses _ _)
+  | any spelledEarly clauses = flatMap earlyReads clauses
+  | otherwise = []
+  where
+    spelledEarly (CClause _ body) = foldExpr spellsEarly False body
+    earlyReads (CClause pats body) =
+      filterMap early (freeNames (flatMap patBinders pats) body)
+    early x = match omLookup x byName
+      Some target if isEarly reader target => Some target
+      _ => None
+    spellsEarly found (CVar x _) = found || isSome (early x)
+    spellsEarly found (CDict x _) = found || isSome (early x)
+    spellsEarly found _ = found
+
+-- ── installation ─────────────────────────────────────────────────────────────
+
+installRuns : OrdMap Unit -> List CBind -> CExpr -> CExpr
+installRuns _ [] body = body
+installRuns celled binds body =
+  let (run, rest) = nextRun celled binds
+  let stored = filter (x => omHasKey x celled) (map bindName run)
+  let after =
+    installRuns (fold (acc x => omDelete x acc) celled stored) rest body
+  CLetGroup
+    (if omSize celled == 0 then run else map (readCells celled) run)
+    (fold (acc x => CLet False PWild (storeCell x) acc) after stored)
+
+-- The longest prefix of functions only or of values only, ended by a celled value, whose
+-- cell is written before anything after it runs.
+nextRun : OrdMap Unit -> List CBind -> (List CBind, List CBind)
+nextRun _ [] = ([], [])
+nextRun celled (b :: rest) = match rest
+  next :: _ if isValue next == isValue b
+    && not (omHasKey (bindName b) celled) =>
+    let (run, after) = nextRun celled rest
+    (b :: run, after)
+  _ => ([b], rest)
+
+-- ── cells ────────────────────────────────────────────────────────────────────
+
+cellName : String -> String
+cellName x = "\{x}$cell"
+
+cellBinder : String -> Pat
+cellBinder x = PVar (cellName x) noDeclLoc noBinderId
+
+newCell : CExpr
+newCell = callExtern "Ref" [CLit LUnit]
+
+storeCell : String -> CExpr
+storeCell x = callExtern setRefName [CVar (cellName x) AGlobal, CVar x AGlobal]
+
+-- [b] with each free read of a celled name turned into a read of its cell.
+readCells : OrdMap Unit -> CBind -> CBind
+readCells celled (CBind name clauses site bid) =
+  CBind
+    name
+    (map
+      ((CClause pats body) =>
+        CClause
+          pats
+          (rewriteExprScoped (readCell celled) (bindPats pats omEmpty) body))
+      clauses)
+    site
+    bid
+
+readCell : OrdMap Unit -> OrdMap Unit -> CExpr -> CExpr
+readCell celled scope (CVar x _)
+  | omHasKey x celled && not (omHasKey x scope) =
+    CFieldAccess (CVar (cellName x) AGlobal) "value" "" (-1)
+readCell _ _ e = e
+
+callExtern : String -> List CExpr -> CExpr
+callExtern name args = mkApp (CVar (runtimeExternSymbol name) AGlobal) args

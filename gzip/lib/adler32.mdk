@@ -1,0 +1,73 @@
+-- | gzip.lib.adler32 — Adler-32, the checksum that trails a zlib stream.
+--
+-- Adler-32 trails a zlib stream (RFC 1950 §2.2). gzip's own trailer checksum
+-- is CRC-32, which comes from the standard library's `checksum.crc32`. The
+-- message bytes checksummed by `adler32` are `Bytes`. Adler-32 runs on `Int`:
+-- its sums are reduced modulo 65521, which is not a power-of-two wrap.
+
+import array.{fromList}
+import bytes as B
+import bytes.{Bytes, fromArrayAssumeByteDomain}
+import u8 as U8
+import test.{expectEqual}
+
+-- Adler-32's modulus, the largest prime below 2^16 (RFC 1950 §2.2).
+adlerMod : Int
+adlerMod = 65521
+
+-- Fold one byte into the running (a, b) sums; both reduced mod 65521 on
+-- every step, per RFC 1950 §2.2.
+adlerStep : (Int, Int) -> Int -> (Int, Int)
+adlerStep pair byte =
+  let (a, b) = pair
+  let a2 = (a + byte) % adlerMod
+  let b2 = (b + a2) % adlerMod
+  (a2, b2)
+
+-- | Adler-32 checksum of a byte sequence: `(b << 16) | a`, `a` starts at 1,
+-- `b` starts at 0 (RFC 1950 §2.2).
+--
+-- > adler32 (fromArrayAssumeByteDomain (fromList [49, 50, 51, 52, 53, 54, 55, 56, 57]))
+-- 152961502
+export
+adler32 : Bytes -> Int
+adler32 bytes =
+  let (a, b) = B.fold (acc byte => adlerStep acc (U8.toInt byte)) (1, 0) bytes
+  shiftLeft b 16 + a
+
+-- ---------------------------------------------------------------------------
+-- Tests — external-oracle vectors (test) + an algorithmic invariant (prop)
+-- ---------------------------------------------------------------------------
+
+-- The four `test` vectors below are the external oracle: independently
+-- computed with Python's `zlib.adler32` (not captured from this module's own
+-- output — a captured golden only proves self-consistency, not correctness).
+-- Covers: empty input, one byte, the check string "123456789", and an input
+-- with bytes >= 0x80.
+
+test "adler32 of empty input is 1" =
+  expectEqual 1 (adler32 (fromArrayAssumeByteDomain (fromList [])))
+test "adler32 of a single byte matches zlib" =
+  expectEqual 6422626 (adler32 (fromArrayAssumeByteDomain (fromList [97])))
+test "adler32 check value \"123456789\" matches zlib" =
+  expectEqual
+    152961502
+    (adler32
+      (fromArrayAssumeByteDomain
+        (fromList [49, 50, 51, 52, 53, 54, 55, 56, 57])))
+test "adler32 of high bytes (>= 0x80) matches zlib" =
+  expectEqual
+    142672639
+    (adler32 (fromArrayAssumeByteDomain (fromList [128, 255, 0, 129, 254])))
+
+-- Mask an arbitrary generated Int down to a single byte (0..255).
+mask8 : Int -> Int
+mask8 n = bitAnd n 255
+
+-- Adler-32's `a` component is an independent re-derivation of half the
+-- algorithm (1 + sum of bytes, mod 65521) — a table/loop bug in `adlerStep`
+-- shows up as a mismatch against this from-scratch formula.
+prop "adler32 a-component equals 1 + sum bytes mod 65521" (bytes : List Int) =
+  let bs = map mask8 bytes
+  let (a, _) = fold adlerStep (1, 0) (fromList bs)
+  a == (1 + sum bs) % adlerMod

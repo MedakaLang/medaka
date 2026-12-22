@@ -217,7 +217,7 @@ file = "gzip/lib/bitio.mdk"
 count = 0
 
 [[entry]]
-file = "gzip/lib/crc32.mdk"
+file = "gzip/lib/adler32.mdk"
 count = 0
 
 [[entry]]

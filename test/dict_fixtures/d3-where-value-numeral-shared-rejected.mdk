@@ -1,0 +1,10 @@
+-- §6.3 D3: a numeral a `where` value holds has one type, though the function beside it
+-- generalizes.  `fst p` is added to an Int and to a Float, so no one type fits.
+-- Hand-derived: REJECT at the second use.  The `let` spelling defaults the numeral to
+-- Int at its own close and is rejected at the same use.
+mixed : Int -> Float -> (Int, Float)
+mixed n y = (n + fst p, y + fst p)
+  where
+    p = (100, x => x)
+
+main = println (mixed 1 1.5)
