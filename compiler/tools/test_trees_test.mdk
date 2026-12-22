@@ -15,7 +15,12 @@ import support.util.{lookupAssoc}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 noProps : List Decl
-noProps = parse "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f 1 == 2\n"
+noProps = parse """
+f : Int -> Int
+f x = x + 1
+
+test "t" = f 1 == 2
+"""
 
 withProp : List Decl
 withProp = parse "prop \"p\" (x : Int) = x == x\n"
@@ -39,7 +44,14 @@ methodProgram = [
     "helper_probe",
     desugar
       (parseLocated
-        "interface Def a where\n  def : a\nimpl Def Int where\n  def = 7\nmain : Int\nmain = def\n"),
+        """
+interface Def a where
+  def : a
+impl Def Int where
+  def = 7
+main : Int
+main = def
+"""),
   ),
 ]
 

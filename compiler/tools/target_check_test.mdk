@@ -136,7 +136,14 @@ writeAll dir ((file, src) :: rest) = match writeFile "\{dir}/\{file}" src
 
 resolveImpl : String
 resolveImpl =
-  "interface Res a where\n  res : a -> <Net> Result String (List String)\n\nimpl Res String where\n  res s = netResolve s\n\n"
+  """
+interface Res a where
+  res : a -> <Net> Result String (List String)
+
+impl Res String where
+  res s = netResolve s
+
+"""
 
 implUnused : (String, String)
 implUnused = ("impl_unused.mdk", resolveImpl ++ "main = println \"hi\"\n")
@@ -144,13 +151,33 @@ implUnused = ("impl_unused.mdk", resolveImpl ++ "main = println \"hi\"\n")
 fetchImplUnused : (String, String)
 fetchImplUnused = (
   "fetch_impl_unused.mdk",
-  "interface Get a where\n  get : a -> <Net> Result String String\n\nimpl Get String where\n  get u = fetchText u\n\nmain = println \"hi\"\n",
+  """
+interface Get a where
+  get : a -> <Net> Result String String
+
+impl Get String where
+  get u = fetchText u
+
+main = println "hi"
+""",
 )
 
 dialLib : (String, String)
 dialLib = (
   "lib.mdk",
-  "public export data Srv = Srv String\n\nexport interface Dial a where\n  dial : a -> <Net> Result String (List String)\n\nexport impl Dial Srv where\n  dial (Srv h) = netResolve h\n\nexport\nname : Srv -> String\nname (Srv h) = h\n",
+  """
+public export data Srv = Srv String
+
+export interface Dial a where
+  dial : a -> <Net> Result String (List String)
+
+export impl Dial Srv where
+  dial (Srv h) = netResolve h
+
+export
+name : Srv -> String
+name (Srv h) = h
+""",
 )
 
 printResult : String
@@ -169,7 +196,11 @@ test "target_check: run judges what the interpreter reaches, the emitters what t
         [
           (
             "letrec_unused.mdk",
-            "let rec go x = netResolve x\n\nmain = println \"hi\"\n",
+            """
+let rec go x = netResolve x
+
+main = println "hi"
+""",
           ),
         ]
         ["run"]
@@ -185,7 +216,11 @@ test "target_check: run judges what the interpreter reaches, the emitters what t
           dialLib,
           (
             "dial_main.mdk",
-            "import lib.{Srv(..), name}\n\nmain = println (name (Srv \"db.local\"))\n",
+            """
+import lib.{Srv(..), name}
+
+main = println (name (Srv "db.local"))
+""",
           ),
         ]
         ["run"]
@@ -258,11 +293,21 @@ test "target_check: a user module named runtime keeps its own names" = withScrat
       [
         (
           "runtime.mdk",
-          "export\nfetchText : String -> Result String String\nfetchText u = Ok (\"rt \" ++ u)\n",
+          """
+export
+fetchText : String -> Result String String
+fetchText u = Ok ("rt " ++ u)
+""",
         ),
         (
           "main.mdk",
-          "import runtime.{fetchText}\n\nmain = match fetchText \"x\"\n  Ok s => println s\n  Err e => println e\n",
+          """
+import runtime.{fetchText}
+
+main = match fetchText "x"
+  Ok s => println s
+  Err e => println e
+""",
         ),
       ]
       ["run"]
@@ -289,7 +334,10 @@ main = 6.0
                 programCase
                   dir
                   [
-                    ("medaka.toml", "[project]\nname = \"target-collision\"\n"),
+                    ("medaka.toml", """
+[project]
+name = "target-collision"
+"""),
                     ("dep.mdk", "export token = ()\n"),
                     (entry, source),
                   ]
@@ -309,7 +357,16 @@ main = 6.0
 twoHeld : (String, String)
 twoHeld = (
   "two.mdk",
-  "say : String -> <Exec, Stdout> Unit\nsay word = match runCommand \"echo\" [word]\n  Ok (_, out, _) => putStr out\n  Err reason => putStrLn reason\n\nmain =\n  say \"one\"\n  println (length (runCommandBatch \"printf\" 1 [[\"two\"]]))\n",
+  """
+say : String -> <Exec, Stdout> Unit
+say word = match runCommand "echo" [word]
+  Ok (_, out, _) => putStr out
+  Err reason => putStrLn reason
+
+main =
+  say "one"
+  println (length (runCommandBatch "printf" 1 [["two"]]))
+""",
 )
 
 test "target_check: built-ins refused for one reason are told once, the rest by name" = withScratchDir
@@ -336,7 +393,11 @@ test "target_check: a reason of its own keeps a refusal of its own" = withScratc
     let files = [
       (
         "mixed.mdk",
-        "main =\n  println (debug (runCommand \"true\" []))\n  println (debug (ioPoll [|1|] [|2|] 0))\n",
+        """
+main =
+  println (debug (runCommand "true" []))
+  println (debug (ioPoll [|1|] [|2|] 0))
+""",
       ),
     ]
     match writeAll dir files

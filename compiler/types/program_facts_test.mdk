@@ -209,7 +209,10 @@ test "source-aware checked facts retain module ownership and checked alias heads
           "a",
           desugar
             (parseLocated
-              "type Number = Int\nextern shared : Number -> <FFI \"c\"> Number\n"),
+              """
+type Number = Int
+extern shared : Number -> <FFI "c"> Number
+"""),
         ),
         (
           "b",

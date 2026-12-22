@@ -14,7 +14,11 @@ srcA : String
 srcA = "a1 = 1\n"
 
 srcB : String
-srcB = "b1 = 1\nb2 = 2\nb3 = 3\n"
+srcB = """
+b1 = 1
+b2 = 2
+b3 = 3
+"""
 
 badSrc : String
 badSrc = "f x = (\n"

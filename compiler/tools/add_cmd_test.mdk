@@ -318,7 +318,13 @@ test "a line of the key that opens a multi-line string is not replaced" = expect
     (
       "a literal string",
       untouched
-        "[package]\nname = \"app\"\n[dependencies]\njson5 = '''\nevil = \"../evil\" # '''\n",
+        """
+[package]
+name = "app"
+[dependencies]
+json5 = '''
+evil = "../evil" # '''
+""",
     ),
     (
       "a basic string",
@@ -338,7 +344,10 @@ test "a package with no name line the reader reads says why, and names a refused
   [
     (
       "a single-quoted name",
-      withScratchDir (dir => match unnamedOf dir "[package]\nname = 'json5'\n"
+      withScratchDir (dir => match unnamedOf dir """
+[package]
+name = 'json5'
+"""
         Err e => Fail e "a written manifest" "none"
         Ok said =>
           expectTextContainsAll
@@ -349,7 +358,10 @@ test "a package with no name line the reader reads says why, and names a refused
     ),
     (
       "no name line",
-      withScratchDir (dir => match unnamedOf dir "[package]\nversion = \"1\"\n"
+      withScratchDir (dir => match unnamedOf dir """
+[package]
+version = "1"
+"""
         Err e => Fail e "a written manifest" "none"
         Ok said =>
           expectTextContainsAll
@@ -361,7 +373,10 @@ test "a package with no name line the reader reads says why, and names a refused
   ]
 
 test "a package that cannot be named offers no line to write by hand" = withScratchDir
-  (dir => match unnamedOf dir "[package]\nversion = \"1\"\n"
+  (dir => match unnamedOf dir """
+[package]
+version = "1"
+"""
     Err e => Fail e "a written manifest" "none"
     Ok said => expectEach [
       ("no line to write", expectFalse (contains "<name> = " said)),

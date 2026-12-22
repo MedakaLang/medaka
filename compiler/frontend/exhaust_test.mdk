@@ -76,7 +76,11 @@ test "a record clause with variable fields can still miss a constructor" =
   expectSome (indexOf "missing `Empty`" (exhaustToLines (parse src)))
 
 test "an unconditional outer clause still checks local clauses" =
-  let src = "outer x = inner x\n  where\n    inner True = 1\n"
+  let src = """
+outer x = inner x
+  where
+    inner True = 1
+"""
   expectSome
     (indexOf "clauses of `inner`: missing `False`" (exhaustToLines (parse src)))
 
@@ -106,7 +110,11 @@ outer x = inner x
     expectSome
       (indexOf
         "missing `B`"
-        (exhaustToLines (parse "@must_use\ndata T = A | B\ng A = 1\n"))),
+        (exhaustToLines (parse """
+@must_use
+data T = A | B
+g A = 1
+"""))),
   ),
 ]
 
@@ -161,19 +169,40 @@ rejectedNestedGroups : List (String, String)
 rejectedNestedGroups = [
   (
     "a constructor argument",
-    "data K = C | D\nf : Option K -> Int -> Int\nf None x = x\nf (Some C) x = x\n",
+    """
+data K = C | D
+f : Option K -> Int -> Int
+f None x = x
+f (Some C) x = x
+""",
   ),
   (
     "a tuple component",
-    "data K = C | D | E\nf : (K, Int) -> Int\nf (D, x) = x\nf (C, x) = x\n",
+    """
+data K = C | D | E
+f : (K, Int) -> Int
+f (D, x) = x
+f (C, x) = x
+""",
   ),
   (
     "a cons head",
-    "data K = C | D\nf : List K -> Int\nf [] = 0\nf (C :: t) = 1\n",
+    """
+data K = C | D
+f : List K -> Int
+f [] = 0
+f (C :: t) = 1
+""",
   ),
   (
     "a record field",
-    "data K = C | D | E\ndata W = W { k : K }\nf : W -> Int\nf (W { k = D }) = 0\nf (W { k = C }) = 1\n",
+    """
+data K = C | D | E
+data W = W { k : K }
+f : W -> Int
+f (W { k = D }) = 0
+f (W { k = C }) = 1
+""",
   ),
 ]
 
@@ -254,13 +283,22 @@ oracleTables o = (
 )
 
 layerFront : String
-layerFront = "data T = Bin Int Int | Leaf\nnewtype W = MkW Int\n"
+layerFront = """
+data T = Bin Int Int | Leaf
+newtype W = MkW Int
+"""
 
 layerFirst : String
-layerFirst = "data Other = Bin Int | Z\ndata Rec = Rec { a : Int, b : Bool }\n"
+layerFirst = """
+data Other = Bin Int | Z
+data Rec = Rec { a : Int, b : Bool }
+"""
 
 layerSecond : String
-layerSecond = "data Late = Bin Int Int Int | Late2\nnewtype W2 = Leaf Int\n"
+layerSecond = """
+data Late = Bin Int Int Int | Late2
+newtype W2 = Leaf Int
+"""
 
 test "an oracle built over an accumulated prefix is the oracle of the concatenation" =
   let front = parse layerFront
@@ -453,14 +491,32 @@ nonExhaustiveWarning src = indexOf "non-exhaustive" (exhaustToLines (parse src))
 test "a non-exhaustive local function inside a map literal is warned about" =
   expectSome
     (nonExhaustiveWarning
-      "main =\n  let t = Map { \"k\" => (match 1\n    _ => f (Some 1) where\n      f (Some x) = x) }\n  println t\n")
+      """
+main =
+  let t = Map { "k" => (match 1
+    _ => f (Some 1) where
+      f (Some x) = x) }
+  println t
+""")
 
 test "a non-exhaustive local function inside a set literal is warned about" =
   expectSome
     (nonExhaustiveWarning
-      "main =\n  let t = Set { (match 1\n    _ => f (Some 1) where\n      f (Some x) = x), 2 }\n  println t\n")
+      """
+main =
+  let t = Set { (match 1
+    _ => f (Some 1) where
+      f (Some x) = x), 2 }
+  println t
+""")
 
 test "an exhaustive local function inside a map literal is not warned about" =
   expectNone
     (nonExhaustiveWarning
-      "main =\n  let t = Map { \"k\" => (match 1\n    _ => f 1 where\n      f x = x) }\n  println t\n")
+      """
+main =
+  let t = Map { "k" => (match 1
+    _ => f 1 where
+      f x = x) }
+  println t
+""")

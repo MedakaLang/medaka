@@ -62,11 +62,26 @@ sameUpToOrder left right =
 -- DICT-SEMANTICS T1 and HM generalization observed through the comparison: a
 -- hand-built violation of each kind is detected, and a pure renaming is not.
 test "the invariance comparison detects a changed scheme, a changed verdict and a lost binding" =
-  let original = graphOutcome [("law", "f x = x\ng = f \"s\"\n")]
-  let renamed = graphOutcome [("law", "f y = y\ng = f \"s\"\n")]
-  let rescheme = graphOutcome [("law", "f x y = x\ng = f \"s\" \"s\"\n")]
-  let reverdict = graphOutcome [("law", "f x = x\ng = (1 : String)\n")]
-  let reused = graphOutcome [("law", "f x = x\ng = f (1 : Int)\n")]
+  let original = graphOutcome [("law", """
+f x = x
+g = f "s"
+""")]
+  let renamed = graphOutcome [("law", """
+f y = y
+g = f "s"
+""")]
+  let rescheme = graphOutcome [("law", """
+f x y = x
+g = f "s" "s"
+""")]
+  let reverdict = graphOutcome [("law", """
+f x = x
+g = (1 : String)
+""")]
+  let reused = graphOutcome [("law", """
+f x = x
+g = f (1 : Int)
+""")]
   expectAll [
     expectTrue (invariant (n => n) original renamed),
     expectTrue (sameUpToOrder original renamed),
@@ -92,7 +107,10 @@ public export data Block =
   deriving (Eq, Debug)
 
 baseBlock : String
-baseBlock = "export\np0 x = x\n"
+baseBlock = """
+export
+p0 x = x
+"""
 
 renderBlock : Int -> Block -> String
 renderBlock i BPoly = "export\np\{intToString i} x = x\n"
@@ -246,7 +264,10 @@ params A2 p = "\{p} \{p}2"
 -- The provider of the interface and its two impls.
 ifaceText : Arity -> String
 ifaceText arity = join "" [
-  "export interface Sizeable a where\n  size : \{methodSig arity}\n",
+  """
+export interface Sizeable a where
+  size : \{methodSig arity}
+""",
   "public export data Tag = Tag\n",
   "export impl Sizeable Int where\n  size \{params arity "n"} = n\n",
   "export impl Sizeable Tag where\n  size \{params arity "t"} = 1\n",
@@ -260,7 +281,10 @@ standaloneText arity _ p =
 
 constrainedText : String -> String
 constrainedText p = join "" [
-  "interface Show2 a where\n  show2 : a -> Int\n",
+  """
+interface Show2 a where
+  show2 : a -> Int
+""",
   "impl Show2 String where\n  show2 \{p} = 1\n",
   "size : Show2 a => a -> Int\nsize \{p} = show2 \{p}\n",
 ]

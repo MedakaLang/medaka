@@ -219,21 +219,29 @@ selectionAgrees Ambiguous codes = hasCode ambiguityCode codes
 
 instanceSupport : String
 instanceSupport =
-  "data Box a = Box a\n"
-    ++ "data Pair a b = Pair a b\n"
-    ++ "extern anyv : a\n"
-    ++ "extern anInt : Int\n"
+  """
+data Box a = Box a
+data Pair a b = Pair a b
+extern anyv : a
+extern anInt : Int
+"""
 
 tagImpl : (String -> String) -> Head -> String
 tagImpl spell h =
-  "impl Tag \{renderHT spell (headHT h)} where\n  tag x = anInt\n"
+  """
+impl Tag \{renderHT spell (headHT h)} where
+  tag x = anInt
+"""
 
 {- The C1 program: one `Tag` impl per head, a use at the goal and a
    constrained binding whose scheme the C3 comparison reads. -}
 c1Program : (String -> String) -> List Head -> Goal -> String
 c1Program spell heads goal = join "" [
   instanceSupport,
-  "interface Tag a where\n  tag : a -> Int\n",
+  """
+interface Tag a where
+  tag : a -> Int
+""",
   join "" (map (tagImpl spell) heads),
   "probe = tag (anyv : \{renderHT plain (goalHT goal)})\n",
   "useT x = tag x\n",
@@ -355,11 +363,17 @@ determinationAgrees other codes = selectionAgrees other codes
 determinationProgram : List Head -> Ctx -> String
 determinationProgram heads ctx = join "" [
   instanceSupport,
-  "interface Zero a where\n  zero : a\n",
+  """
+interface Zero a where
+  zero : a
+""",
   join
     ""
     (map
-      (h => "impl Zero \{renderHT plain (headHT h)} where\n  zero = anyv\n")
+      (h => """
+impl Zero \{renderHT plain (headHT h)} where
+  zero = anyv
+""")
       heads),
   "extern peel : \{ctxSource ctx} -> Int\n",
   "probe = peel zero\n",
@@ -433,9 +447,18 @@ improvementProgram second t1 t2 t3 = join "" [
   "extern anyv : a\n",
   "extern anInt : Int\n",
   "extern same : a -> a -> a\n",
-  "interface Pick a b c where\n  pick : a -> b -> c\n",
-  "impl Pick a a a where\n  pick x y = x\n",
-  if second then "impl Pick a (Box Int) a where\n  pick x y = x\n" else "",
+  """
+interface Pick a b c where
+  pick : a -> b -> c
+""",
+  """
+impl Pick a a a where
+  pick x y = x
+""",
+  if second then """
+impl Pick a (Box Int) a where
+  pick x y = x
+""" else "",
   "probe = same (pick \{ptSource t1} \{ptSource t2}) \{ptSource t3}\n",
 ]
 
@@ -500,17 +523,27 @@ defaultingModel heads = match (tagKept heads, numKept heads)
   _ => if any (h => answers h DInt) heads then Accepted else Rejected
 
 natSupport : String
-natSupport = "data Nat = Zero\nimpl Num Nat where\n  fromInt n = Zero\n"
+natSupport = """
+data Nat = Zero
+impl Num Nat where
+  fromInt n = Zero
+"""
 
 defaultingProgram : List DHead -> String
 defaultingProgram heads = join "" [
   "data Box a = Box a\n",
   natSupport,
   "extern anInt : Int\n",
-  "interface Tag a where\n  tag : a -> Int\n",
+  """
+interface Tag a where
+  tag : a -> Int
+""",
   join
     ""
-    (map (h => "impl Tag \{dHeadSource h} where\n  tag x = anInt\n") heads),
+    (map (h => """
+impl Tag \{dHeadSource h} where
+  tag x = anInt
+""") heads),
   "probe = tag 1\n",
 ]
 
@@ -539,7 +572,11 @@ numTySource NNat = "Nat"
 placeDecl : Place -> String
 placeDecl PArg = "f x = same x 1\n"
 placeDecl PResult = "f x = 1\n"
-placeDecl PSigned = "f : Num a => b -> a\nf x = 1\n"
+placeDecl PSigned = """
+f : Num a => b -> a
+f x = 1
+"""
+
 placeDecl PConnected = "f x = same (conv x) 1\n"
 placeDecl PLocal = "f x =\n  let n = 1\n  same x n\n"
 placeDecl PEnclosing = "f x =\n  let n = same x 1\n  n\n"
@@ -568,9 +605,18 @@ placeProgram p t1 t2 = join "" [
   natSupport,
   "extern same : a -> a -> a\n",
   "extern anyv : a\n",
-  "interface Conv a b where\n  conv : a -> b\n",
-  "impl Conv String Int where\n  conv x = anyv\n",
-  "impl Conv String Nat where\n  conv x = anyv\n",
+  """
+interface Conv a b where
+  conv : a -> b
+""",
+  """
+impl Conv String Int where
+  conv x = anyv
+""",
+  """
+impl Conv String Nat where
+  conv x = anyv
+""",
   placeDecl p,
   "useA = (f : \{useType p t1})\n",
   "useB = (f : \{useType p t2})\n",
@@ -599,8 +645,11 @@ i5Modules imported other goal place =
     "import base.{Box(..), Pair(..), Tag}\nextern anInt : Int\n"
       ++ join "" (map (h => "export \{tagImpl plain h}") other)
   let entry =
-    "import base.{Box(..), Pair(..), tag}\nextern anyv : a\n"
-      ++ "probe () = tag (anyv : \{renderHT plain (goalHT goal)})\n"
+    """
+import base.{Box(..), Pair(..), tag}
+extern anyv : a
+probe () = tag (anyv : \{renderHT plain (goalHT goal)})
+"""
   match place
     BeforeEntry => [("base", base), ("inst", inst), ("law", entry)]
     AfterEntry => [("base", base), ("law", entry), ("inst", inst)]

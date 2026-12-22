@@ -279,7 +279,10 @@ test "a byte-literal-shaped identifier carries help but no machine edit" =
   ]
 
 test "a raw literal glued to a dot points at the r and edits in a space" =
-  let source = "main =\n  println (p.r\"x\")\n"
+  let source = """
+main =
+  println (p.r"x")
+"""
   let check result = match result
     Ok _ => fail "unexpected acceptance of a glued raw literal"
     Err error =>

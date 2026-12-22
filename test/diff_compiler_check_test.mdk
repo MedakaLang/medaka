@@ -606,8 +606,16 @@ test "every check front-end driver reproduces its corpora's goldens" =
    of a process the retired script read and the half a golden cannot hold. -}
 cycleModules : List (String, String)
 cycleModules = [
-  ("a.mdk", "import b.{bar}\nexport foo : Int\nfoo = 1\n"),
-  ("b.mdk", "import a.{foo}\nexport bar : Int\nbar = 2\n"),
+  ("a.mdk", """
+import b.{bar}
+export foo : Int
+foo = 1
+"""),
+  ("b.mdk", """
+import a.{foo}
+export bar : Int
+bar = 2
+"""),
 ]
 
 cycleChain : String
@@ -744,7 +752,11 @@ test "a cycle located by check --json names the importer file with a range" =
 test "an unknown module located by check --json carries the available modules in the message and as help" =
   cycleTreeRun
     "unknown_json"
-    [("e.mdk", "import nosuch.mod as N\n\nmain = 1\n")]
+    [("e.mdk", """
+import nosuch.mod as N
+
+main = 1
+""")]
     ["check", "--json", "@e.mdk"]
     [
       "\"message\":\"unknown module: nosuch.mod; available modules:",
@@ -756,10 +768,25 @@ test "a cycle through a src-prefixed project module is located" =
   cycleTreeRun
     "cycle_src"
     [
-      ("medaka.toml", "[package]\nname = \"p\"\n"),
-      ("src/main.mdk", "import util.x.*\n\nmain = 1\n"),
-      ("src/util/x.mdk", "import util.y.*\n\nx = 1\n"),
-      ("src/util/y.mdk", "import util.x.*\n\ny = 1\n"),
+      ("medaka.toml", """
+[package]
+name = "p"
+"""),
+      ("src/main.mdk", """
+import util.x.*
+
+main = 1
+"""),
+      ("src/util/x.mdk", """
+import util.y.*
+
+x = 1
+"""),
+      ("src/util/y.mdk", """
+import util.x.*
+
+y = 1
+"""),
     ]
     ["check", "@src/main.mdk"]
     [
@@ -773,12 +800,33 @@ test "a cycle through a dep-prefixed module is located" =
     [
       (
         "app/medaka.toml",
-        "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+        """
+[package]
+name = "app"
+
+[dependencies]
+dep = "../dep"
+""",
       ),
-      ("app/main.mdk", "import dep.lib.a.*\n\nmain = 1\n"),
-      ("dep/medaka.toml", "[package]\nname = \"dep\"\n"),
-      ("dep/lib/a.mdk", "import lib.b.*\n\na = 1\n"),
-      ("dep/lib/b.mdk", "import lib.a.*\n\nb = 1\n"),
+      ("app/main.mdk", """
+import dep.lib.a.*
+
+main = 1
+"""),
+      ("dep/medaka.toml", """
+[package]
+name = "dep"
+"""),
+      ("dep/lib/a.mdk", """
+import lib.b.*
+
+a = 1
+"""),
+      ("dep/lib/b.mdk", """
+import lib.a.*
+
+b = 1
+"""),
     ]
     ["check", "@app/main.mdk"]
     [
@@ -789,7 +837,11 @@ test "a cycle through a dep-prefixed module is located" =
 test "a module importing itself is located at that import" =
   cycleTreeRun
     "cycle_self"
-    [("m.mdk", "import m.*\n\nmain = 1\n")]
+    [("m.mdk", """
+import m.*
+
+main = 1
+""")]
     ["check", "@m.mdk"]
     ["m.mdk:1:0: cyclic dependency: m → m", "1 | import m.*"]
 
@@ -797,7 +849,11 @@ test "a module importing itself is located at that import" =
 test "a file importing its own spelling is told which module the import missed" =
   cycleTreeRun
     "cycle_shadow"
-    [("json.mdk", "import json.{parse}\n\nmain = println \"x\"\n")]
+    [("json.mdk", """
+import json.{parse}
+
+main = println "x"
+""")]
     ["check", "@json.mdk"]
     [
       "json.mdk:1:0: cyclic dependency: ",
@@ -809,9 +865,21 @@ test "a cycle closed by a non-entry module is located in that module" =
   cycleTreeRun
     "cycle_nonentry"
     [
-      ("main.mdk", "import a.*\n\nmain = 1\n"),
-      ("a.mdk", "import b.*\n\na = 1\n"),
-      ("b.mdk", "import a.*\n\nb = 1\n"),
+      ("main.mdk", """
+import a.*
+
+main = 1
+"""),
+      ("a.mdk", """
+import b.*
+
+a = 1
+"""),
+      ("b.mdk", """
+import a.*
+
+b = 1
+"""),
     ]
     ["check", "@main.mdk"]
     ["b.mdk:1:0: cyclic dependency: a → b → a", "1 | import a.*"]
@@ -824,7 +892,12 @@ letInBodyRows : List (String, String, List String, List String)
 letInBodyRows = [
   (
     "let_in_var_body",
-    "f : Int -> String\nf x =\n  let y = x + 1 in y\nmain = println (f 1)\n",
+    """
+f : Int -> String
+f x =
+  let y = x + 1 in y
+main = println (f 1)
+""",
     ["let_in_var_body.mdk:3:19: type mismatch: String vs Int"],
     [
       "\"message\":\"type mismatch: String vs Int\",\"range\":{\"end\":{\"character\":20,\"line\":2},\"start\":{\"character\":19,\"line\":2}}",
@@ -832,7 +905,12 @@ letInBodyRows = [
   ),
   (
     "let_in_if_body",
-    "f : Int -> String\nf x =\n  let y = x + 1 in if y > 0 then y else \"n\"\nmain = println (f 1)\n",
+    """
+f : Int -> String
+f x =
+  let y = x + 1 in if y > 0 then y else "n"
+main = println (f 1)
+""",
     [
       "let_in_if_body.mdk:3:40: type mismatch: Int vs String",
       "let_in_if_body.mdk:3:19: type mismatch: String vs Int",
@@ -843,7 +921,12 @@ letInBodyRows = [
   ),
   (
     "let_in_tuple_body",
-    "f : Int -> String\nf x =\n  let (a, b) = (x, x) in a + b\nmain = println (f 1)\n",
+    """
+f : Int -> String
+f x =
+  let (a, b) = (x, x) in a + b
+main = println (f 1)
+""",
     ["let_in_tuple_body.mdk:3:25: type mismatch: String vs Int"],
     [
       "\"message\":\"type mismatch: String vs Int\",\"range\":{\"end\":{\"character\":30,\"line\":2},\"start\":{\"character\":25,\"line\":2}}",
@@ -851,7 +934,14 @@ letInBodyRows = [
   ),
   (
     "let_in_call_body",
-    "g : Int -> Int\ng x = x\nf : Int -> String\nf x =\n  let y = 1 in g y\nmain = println (f 1)\n",
+    """
+g : Int -> Int
+g x = x
+f : Int -> String
+f x =
+  let y = 1 in g y
+main = println (f 1)
+""",
     ["let_in_call_body.mdk:5:15: type mismatch: String vs Int"],
     [
       "\"message\":\"type mismatch: String vs Int\",\"range\":{\"end\":{\"character\":18,\"line\":4},\"start\":{\"character\":15,\"line\":4}}",
@@ -922,7 +1012,12 @@ validModules = [
   ("shapes.mdk", "public export data Shape = Circle Int | Square Int\n"),
   (
     "areas.mdk",
-    "import shapes.{Shape(..)}\nexport area : Shape -> Int\narea (Circle r) = r * r * 3\narea (Square s) = s * s\n",
+    """
+import shapes.{Shape(..)}
+export area : Shape -> Int
+area (Circle r) = r * r * 3
+area (Square s) = s * s
+""",
   ),
 ]
 
@@ -982,7 +1077,12 @@ test "a valid multi-module program resolves with no false positives" =
 selfNamedModules : List (String, String)
 selfNamedModules = [
   ("nt.mdk", "export newtype NT = NT Int\n"),
-  ("use_nt.mdk", "import nt.{NT}\n\nbuild : Int -> NT\nbuild x = NT x\n"),
+  ("use_nt.mdk", """
+import nt.{NT}
+
+build : Int -> NT
+build x = NT x
+"""),
 ]
 
 selfNamedScratch : Unit -> <Exec, FileRead, FileWrite> Result String String
@@ -1232,7 +1332,10 @@ test "parseResult reports a located parse error within the source, never a panic
 -- | A well-formed program's `main`-free body — sanity that `parseResult`
 -- returns `Ok` rather than only ever exercising the error arm.
 validParseResultSrc : String
-validParseResultSrc = "f = 1\ng x = x + 1\n"
+validParseResultSrc = """
+f = 1
+g x = x + 1
+"""
 
 parseResultValidProgramVerdict : String -> <Exec, IO> Option String
 parseResultValidProgramVerdict path =
@@ -1403,7 +1506,10 @@ test "run keeps the unknown-module message for a bare name with no file" =
 stringEofCases : List (String, String)
 stringEofCases = [
   ("triple.mdk", "main = \"\"\"oops\nafter = 2\n"),
-  ("interp.mdk", "main = \"a\\{1}tail\nafter = 2\n"),
+  ("interp.mdk", """
+main = "a\\{1}tail
+after = 2
+"""),
   ("triple_interp.mdk", "main = \"\"\"a\\{1}tail\nafter = 2\n"),
 ]
 
@@ -1442,7 +1548,11 @@ recoveryStrictRun () = match scratchDir ()
   Err e => fail "could not make scratch directory: \{e}"
   Ok dir =>
     let _ = runVerb "mkdir" ["-p", dir]
-    match writeAll dir [("broken.mdk", "before = 1\nbroken = )\nafter = 2\n")]
+    match writeAll dir [("broken.mdk", """
+before = 1
+broken = )
+after = 2
+""")]
       Err e => fail "could not write broken source: \{e}"
       Ok () =>
         let result =

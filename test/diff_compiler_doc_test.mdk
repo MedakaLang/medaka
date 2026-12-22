@@ -435,13 +435,28 @@ test "medaka doc of a project with a package fault prints the fault and exits 1"
   [
     faultRow
       "a path dependency whose directory is missing, in a file with no import"
-      "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+      """
+[package]
+name = "app"
+
+[dependencies]
+x = "../nonexist"
+"""
       "main = println \"hi\"\n"
       ["medaka.toml:5: dependency `x` names a directory that does not exist"],
     faultRow
       "a git dependency that is not fetched"
-      "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n"
-      "import json5.core as J\nmain = println J.v\n"
+      """
+[package]
+name = "app"
+
+[dependencies]
+json5 = "git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567"
+"""
+      """
+import json5.core as J
+main = println J.v
+"""
       [
         "dependency `json5`",
         "is not fetched",
@@ -458,7 +473,10 @@ test "medaka doc of a project with a package fault prints the fault and exits 1"
         (dir =>
           match (docInProject
             "\{dir}/p"
-            "[package]\nname = \"app\"\n"
+            """
+[package]
+name = "app"
+"""
             "main = println \"hi\"\n")
             Err e => fail "could not stage or run: \{e}"
             Ok (0, out, _) => expectTextContainsAll ["# main"] out
@@ -503,8 +521,14 @@ test "medaka doc of a file with an import fault prints it located, as check does
     importFaultRow
       "an unknown module in the entry"
       [
-        ("app", "medaka.toml", "[package]\nname = \"app\"\n"),
-        ("app", "main.mdk", "import nosuch.mod as N\nmain = println \"hi\"\n"),
+        ("app", "medaka.toml", """
+[package]
+name = "app"
+"""),
+        ("app", "main.mdk", """
+import nosuch.mod as N
+main = println "hi"
+"""),
       ]
       [
         "main.mdk:1:0: unknown module: nosuch.mod; available modules:",
@@ -513,10 +537,24 @@ test "medaka doc of a file with an import fault prints it located, as check does
     importFaultRow
       "a cycle"
       [
-        ("app", "medaka.toml", "[package]\nname = \"app\"\n"),
-        ("app", "a.mdk", "import b.{w}\nexport\nv = 1\n"),
-        ("app", "b.mdk", "import a.{v}\nexport\nw = 1\n"),
-        ("app", "main.mdk", "import a.{v}\nmain = println v\n"),
+        ("app", "medaka.toml", """
+[package]
+name = "app"
+"""),
+        ("app", "a.mdk", """
+import b.{w}
+export
+v = 1
+"""),
+        ("app", "b.mdk", """
+import a.{v}
+export
+w = 1
+"""),
+        ("app", "main.mdk", """
+import a.{v}
+main = println v
+"""),
       ]
       ["b.mdk:1:0: cyclic dependency: a", "1 | import a.{v}"],
     importFaultRow
@@ -525,11 +563,27 @@ test "medaka doc of a file with an import fault prints it located, as check does
         (
           "app",
           "medaka.toml",
-          "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+          """
+[package]
+name = "app"
+
+[dependencies]
+d = "../d"
+""",
         ),
-        ("d", "medaka.toml", "[package]\nname = \"d\"\n"),
-        ("d", "m.mdk", "import nosuch3\nexport\nv = 1\n"),
-        ("app", "main.mdk", "import d.m as Dm\nmain = println Dm.v\n"),
+        ("d", "medaka.toml", """
+[package]
+name = "d"
+"""),
+        ("d", "m.mdk", """
+import nosuch3
+export
+v = 1
+"""),
+        ("app", "main.mdk", """
+import d.m as Dm
+main = println Dm.v
+"""),
       ]
       ["m.mdk:1:0: import `nosuch3`", "1 | import nosuch3"],
   ]

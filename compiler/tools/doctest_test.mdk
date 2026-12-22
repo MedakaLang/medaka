@@ -33,7 +33,16 @@ test "a -- comment after a doc block does not join its last expected output" = e
     expectEqual
       [("1 + 1", Some "2")]
       (extracted
-        "{- | E.\n\n   > 1 + 1\n   2 -}\n-- one\n-- two\nexport\naddOne n = n + 1\n"),
+        """
+{- | E.
+
+   > 1 + 1
+   2 -}
+-- one
+-- two
+export
+addOne n = n + 1
+"""),
   ]
 
 test "a -- comment before a doc block does not join its first lines" = expectAll
@@ -73,7 +82,14 @@ test "an input line indented under an input line is a further line of its exampl
     expectEqual
       [("xs\n  |> map inc", Some "[2]")]
       (extracted
-        "{- | E.\n\n   > xs\n   >   |> map inc\n   [2] -}\ninc n = n + 1\n"),
+        """
+{- | E.
+
+   > xs
+   >   |> map inc
+   [2] -}
+inc n = n + 1
+"""),
     expectEqual
       [("f 1", None), ("f 2", Some "2")]
       (extracted "-- > f 1\n-- > f 2\n-- 2\nf n = n\n"),

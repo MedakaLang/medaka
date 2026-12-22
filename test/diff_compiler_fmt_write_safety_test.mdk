@@ -32,7 +32,10 @@ bothChanged [b1, b2] [a1, a2] = b1 /= a1 && b2 /= a2
 bothChanged _ _ = False
 
 unformatted : String
-unformatted = "main    =\n  println   1\n"
+unformatted = """
+main    =
+  println   1
+"""
 
 -- 1a-1c: bare `fmt <file>` on unformatted input never mutates, exits 1, reports on stderr.
 bareNeverMutates : String -> <Exec, IO, FileRead> Expectation
@@ -160,9 +163,15 @@ dirArm scratch = dirArmIn "\{scratch}/dir_target"
 dirArmIn : String -> <Exec, IO, FileRead> Expectation
 dirArmIn dir = match boundedVerb "mkdir" ["-p", dir]
   Err e => fail "mkdir: \{e}"
-  Ok _ => match writeText "\{dir}/a.mdk" "main    =\n  println   1\n"
+  Ok _ => match writeText "\{dir}/a.mdk" """
+main    =
+  println   1
+"""
     Err e => fail "setup a: \{e}"
-    Ok a => match writeText "\{dir}/b.mdk" "main    =\n  println   2\n"
+    Ok a => match writeText "\{dir}/b.mdk" """
+main    =
+  println   2
+"""
       Err e => fail "setup b: \{e}"
       Ok b => match readAll [a, b]
         Err e => fail "read before: \{e}"

@@ -355,7 +355,11 @@ manifestOf naming dir decls declarer =
   "\{header}\{stringJoin "\n" ("[dependencies]" :: lines)}\n"
 
 nameHeader : List String -> String
-nameHeader [key] = "[package]\nname = \"\{key}\"\n\n"
+nameHeader [key] = """
+[package]
+name = "\{key}"
+
+"""
 nameHeader _ = ""
 
 -- The declarations the package [from] makes, every one of them.
@@ -1040,12 +1044,24 @@ needs (Ok a) k = k a
 -- `bar` is offered a line.
 test "a dependency's nested package named like a directory of the root package is offered a rename" = withScratchDir
   (dir => needs (writeTree dir [
-    ("app/medaka.toml", "[dependencies]\nd = \"../d\"\n"),
+    ("app/medaka.toml", """
+[dependencies]
+d = "../d"
+"""),
     ("app/foo/z.mdk", ""),
     ("app/main.mdk", ""),
-    ("d/medaka.toml", "[package]\nname = \"d\"\n"),
-    ("d/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
-    ("d/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
+    ("d/medaka.toml", """
+[package]
+name = "d"
+"""),
+    ("d/foo/medaka.toml", """
+[package]
+name = "foo"
+"""),
+    ("d/bar/medaka.toml", """
+[package]
+name = "bar"
+"""),
   ]) (_ =>
     let d = "\{dir}/app/../d"
     expectEach [
@@ -1065,12 +1081,24 @@ test "a nested package named like a key the importer declares is offered a renam
   (dir => needs (writeTree dir [
     (
       "app/medaka.toml",
-      "[dependencies]\nfoo = \"../other\"\n",
+      """
+[dependencies]
+foo = "../other"
+""",
     ),
     ("app/main.mdk", ""),
-    ("app/sub/foo/medaka.toml", "[package]\nname = \"foo\"\n"),
-    ("app/sub/bar/medaka.toml", "[package]\nname = \"bar\"\n"),
-    ("other/medaka.toml", "[package]\nname = \"foo\"\n"),
+    ("app/sub/foo/medaka.toml", """
+[package]
+name = "foo"
+"""),
+    ("app/sub/bar/medaka.toml", """
+[package]
+name = "bar"
+"""),
+    ("other/medaka.toml", """
+[package]
+name = "foo"
+"""),
   ]) (_ =>
     let app = "\{dir}/app"
     expectEach [
@@ -1097,12 +1125,24 @@ keyFaultOf _ = []
 -- `foo` is not.
 test "a dependency declared under another name than its package's is a fault at its line" = withScratchDir
   (dir => needs (writeTree dir [
-    ("app/medaka.toml", "[dependencies]\nfoo = \"../other\"\n"),
+    ("app/medaka.toml", """
+[dependencies]
+foo = "../other"
+"""),
     ("app/main.mdk", ""),
-    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
-    ("same/medaka.toml", "[dependencies]\nfoo = \"../named\"\n"),
+    ("other/medaka.toml", """
+[package]
+name = "other"
+"""),
+    ("same/medaka.toml", """
+[dependencies]
+foo = "../named"
+"""),
     ("same/main.mdk", ""),
-    ("named/medaka.toml", "[package]\nname = \"foo\"\n"),
+    ("named/medaka.toml", """
+[package]
+name = "foo"
+"""),
   ]) (_ => expectEach [
     (
       "another name",
@@ -1738,9 +1778,20 @@ test "the package name of a two-roots line is a key, a key the manifest holds, o
   (dir => needs (writeTree dir [
     (
       "app/medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nj = \"../g1\"\ngamma = \"../other\"\nlist = \"../other\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+j = "../g1"
+gamma = "../other"
+list = "../other"
+""",
     ),
-    ("g1/medaka.toml", "[package]\nname = \"delta\"\n"),
+    ("g1/medaka.toml", """
+[package]
+name = "delta"
+"""),
   ]) (_ => expectEach [
     ("a free name", expectEqual "a key" (ownKeyKind dir "delta")),
     (
@@ -1795,7 +1846,10 @@ test "a line is in a fetched copy by where its manifest lies, not by what the li
 
 test "the line that holds a key is the fault's own directory, a key fault, or another package" = withScratchDir
   (dir => needs (writeTree dir [
-    ("other/medaka.toml", "[package]\nname = \"other\"\n"),
+    ("other/medaka.toml", """
+[package]
+name = "other"
+"""),
   ]) (_ =>
     let named = pathLineAt "/m/medaka.toml" 6 "gamma" "../other" "\{dir}/other"
     expectEach [
@@ -1864,7 +1918,11 @@ test "a load whose module walk fails hands back the valid graph's note" = withSc
     let files = [
       (
         "app/medaka.toml",
-        "[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
+        """
+[dependencies]
+alpha = "../alpha"
+gamma = "../gamma2"
+""",
       ),
       (
         "app/main.mdk",
@@ -1874,10 +1932,22 @@ main = 1
       ),
       (
         "alpha/medaka.toml",
-        "[dependencies]\ngamma = \"../gamma1\"\n\n[package]\nname = \"alpha\"\n",
+        """
+[dependencies]
+gamma = "../gamma1"
+
+[package]
+name = "alpha"
+""",
       ),
-      ("gamma1/medaka.toml", "[package]\nname = \"gamma\"\n"),
-      ("gamma2/medaka.toml", "[package]\nname = \"gamma\"\n"),
+      ("gamma1/medaka.toml", """
+[package]
+name = "gamma"
+"""),
+      ("gamma2/medaka.toml", """
+[package]
+name = "gamma"
+"""),
     ]
     let written =
       forEach
@@ -2066,7 +2136,11 @@ test "a text with no directory loads a stdlib import, keyed as spelled" =
   let keyed =
     map
       (map ((key, path, _) => (key, path)))
-      (textLoad stdlib "import list.{sum}\n\nmain = sum 1 + \"x\"\n")
+      (textLoad stdlib """
+import list.{sum}
+
+main = sum 1 + "x"
+""")
   expectEach [
     (
       "the stdlib module",
@@ -2118,7 +2192,11 @@ test "a held program's own module is never trusted, and the stdlib's modules are
   expectEqual
     (Ok (False, "held", "True True held"))
     (heldTextTrust
-      "import list.{sum}\n\nmain = println (arrayGetUnsafe 0 (arrayFromList [sum [1]]))\n")
+      """
+import list.{sum}
+
+main = println (arrayGetUnsafe 0 (arrayFromList [sum [1]]))
+""")
 
 -- The output of `module_closure_probe` loading [text] as the entry with no
 -- directory over the stdlib root, run from the directory [dir] that holds a
@@ -2161,7 +2239,11 @@ test "a text with no directory reads neither the working directory's module nor 
     ),
     (
       "a module only the working directory holds",
-      textLoadInSays "import util.{f}\n\nmain = f\n" "unknown module: util",
+      textLoadInSays """
+import util.{f}
+
+main = f
+""" "unknown module: util",
     ),
   ]
 
@@ -2191,13 +2273,21 @@ test "an `import a.b` that reads neither a module nor a name says so" = withScra
   (dir => expectEach [
     (
       "the directory holds modules, not this one",
-      nestedSays dir "import shapes.volume\n\nmain = 1\n" [
+      nestedSays dir """
+import shapes.volume
+
+main = 1
+""" [
         "unknown module: shapes; `import shapes.volume` reads the module `shapes.volume`, or else the name `volume` from a module `shapes`, and there is neither: `shapes` is a directory of modules",
       ],
     ),
     (
       "no such directory",
-      nestedSays dir "import nosuch.area\n\nmain = 1\n" [
+      nestedSays dir """
+import nosuch.area
+
+main = 1
+""" [
         "unknown module: nosuch; available modules:",
       ],
     ),
@@ -2223,7 +2313,11 @@ nestedArea = ("shapes/area.mdk", "export square n = n * n\n")
 -- A module `shapes` that exports the name `area`, the name a nested module
 -- `shapes.area` also spells.
 parentWithArea : (String, String)
-parentWithArea = ("shapes.mdk", "export area = 7\n\nexport sides = 4\n")
+parentWithArea = ("shapes.mdk", """
+export area = 7
+
+export sides = 4
+""")
 
 test "`import a.b` reads the module `a.b` when there is one" = expectEach [
   (
@@ -2234,7 +2328,11 @@ test "`import a.b` reads the module `a.b` when there is one" = expectEach [
         (runProject
           dir
           [nestedArea]
-          "import shapes.area\n\nmain = println (Area.square 3)\n")),
+          """
+import shapes.area
+
+main = println (Area.square 3)
+""")),
   ),
   (
     "beside a parent that exports the same name",
@@ -2244,7 +2342,11 @@ test "`import a.b` reads the module `a.b` when there is one" = expectEach [
         (runProject
           dir
           [nestedArea, parentWithArea]
-          "import shapes.area\n\nmain = println (Area.square 3)\n")),
+          """
+import shapes.area
+
+main = println (Area.square 3)
+""")),
   ),
   (
     "the braces take the parent's name there",
@@ -2254,7 +2356,11 @@ test "`import a.b` reads the module `a.b` when there is one" = expectEach [
         (runProject
           dir
           [nestedArea, parentWithArea]
-          "import shapes.{area}\n\nmain = println (area + Shapes.sides)\n")),
+          """
+import shapes.{area}
+
+main = println (area + Shapes.sides)
+""")),
   ),
 ]
 
@@ -2265,7 +2371,11 @@ test "`import a.b` takes the name `b` from `a` when no module `a.b` exists" = wi
       (runProject
         dir
         [parentWithArea]
-        "import shapes.area\n\nmain = println (area + Shapes.sides)\n"))
+        """
+import shapes.area
+
+main = println (area + Shapes.sides)
+"""))
 
 -- What `medaka <verb>` writes, and its exit code, for a project whose
 -- manifest holds [manifest] and whose `main.mdk` prints a line.
@@ -2295,7 +2405,11 @@ verbSays dir verb manifest code needles = match verbInProject dir verb manifest
 
 test "a project that names another compiler release is refused by every verb, and its own release runs" = withScratchDir
   (dir =>
-    let other = "[package]\nname = \"app\"\nmedaka = \"0.0.1-preview.1\"\n"
+    let other = """
+[package]
+name = "app"
+medaka = "0.0.1-preview.1"
+"""
     let refusal =
       "medaka.toml:3: the project is built with medaka 0.0.1-preview.1"
     expectEach [
@@ -2307,7 +2421,11 @@ test "a project that names another compiler release is refused by every verb, an
         verbSays
           dir
           "run"
-          "[package]\nname = \"app\"\nmedaka = \"\{medakaVersion}\"\n"
+          """
+[package]
+name = "app"
+medaka = "\{medakaVersion}"
+"""
           0
           ["ran"],
       ),

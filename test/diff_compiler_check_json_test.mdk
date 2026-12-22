@@ -354,11 +354,22 @@ test "2373/check-json-perf: MEDAKA_PERF=1 writes [perf] rows to stderr, stdout u
 -- A project of three files, one of them ill-typed, two levels deep.
 writeCheckProject : String -> <FileWrite> Result String Unit
 writeCheckProject dir = do
-  writeFile "\{dir}/medaka.toml" "[package]\nname = \"proj\"\n"
-  writeFile "\{dir}/a.mdk" "export\na : Int\na = 1\n"
+  writeFile "\{dir}/medaka.toml" """
+[package]
+name = "proj"
+"""
+  writeFile "\{dir}/a.mdk" """
+export
+a : Int
+a = 1
+"""
   writeFile "\{dir}/b.mdk" "main = println (1 + \"a\")\n"
   makeDir "\{dir}/sub"
-  writeFile "\{dir}/sub/c.mdk" "export\nc : Int\nc = 2\n"
+  writeFile "\{dir}/sub/c.mdk" """
+export
+c : Int
+c = 2
+"""
 
 test "check over a directory checks every file under it and ends with one total" = withScratchDir
   (dir => match writeCheckProject dir

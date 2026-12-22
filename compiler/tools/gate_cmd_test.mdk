@@ -71,11 +71,25 @@ violations table src =
 -- the helper itself; the gate only consumes the result.
 helperGradesSrc : String
 helperGradesSrc =
-  "import io.{runVerb}\n\nspawnOut : List String -> Result String String\nspawnOut args = match runVerb \"medaka\" args\n  Ok (code, out, err) => if code == 0 then Ok out else Err err\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnOut : List String -> Result String String
+spawnOut args = match runVerb "medaka" args
+  Ok (code, out, err) => if code == 0 then Ok out else Err err
+  Err e => Err e
+"""
 
 gateOverHelperSrc : String
 gateOverHelperSrc =
-  "import test.oracle_support.{spawnOut}\nimport test.{fail, pass}\n\ntest \"one row\" = match spawnOut [\"check\", \"row.mdk\"]\n  Ok out => if out == \"\" then fail \"empty\" else pass\n  Err e => fail e\n"
+  """
+import test.oracle_support.{spawnOut}
+import test.{fail, pass}
+
+test "one row" = match spawnOut ["check", "row.mdk"]
+  Ok out => if out == "" then fail "empty" else pass
+  Err e => fail e
+"""
 
 test "a followed helper that grades its own spawn leaves the gate clean" =
   expectEqual
@@ -90,6 +104,43 @@ test "a followed helper that grades its own spawn leaves the gate clean" =
       ]
       gateOverHelperSrc)
 
+-- ── a program held in a triple-quoted string ─────────────────────────────────
+
+quotes : String
+quotes = "\"\"\""
+
+programInStringSrc : String
+programInStringSrc =
+  """
+import test.{expectEqual}
+
+program : String
+program = \{quotes}
+import nosuch.{x}
+-- a comment of the program, and an opener {-
+main = println x
+\{quotes}
+
+"""
+
+test "an import inside a triple-quoted program is not the gate's" =
+  expectEqual
+    []
+    (violations
+      [("test", Elsewhere)]
+      (programInStringSrc
+        ++ "test \"one row\" = expectEqual program program\n"))
+
+test "code after a triple-quoted program is still checked, at its own line" =
+  expectTextContainsAll
+    ["test/fixture_gate_test.mdk:10: `runAll` spawns a process"]
+    (firstOr
+      ""
+      (violations
+        [("test", Elsewhere)]
+        (programInStringSrc
+          ++ "runAll x = runVerb \"medaka\" [x]\n\ntest \"one row\" = runAll \"y\"\n")))
+
 -- ── a helper that spawns and grades nothing ──────────────────────────────────
 
 -- The wall this file exists for: `spawnOut` hands back only the captured
@@ -97,7 +148,14 @@ test "a followed helper that grades its own spawn leaves the gate clean" =
 -- followed imports the gate module held no spawn marker at all and passed.
 helperUngradedSrc : String
 helperUngradedSrc =
-  "import io.{runVerb}\n\nspawnOut : List String -> Result String String\nspawnOut args = match runVerb \"medaka\" args\n  Ok (_, out, _) => Ok out\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnOut : List String -> Result String String
+spawnOut args = match runVerb "medaka" args
+  Ok (_, out, _) => Ok out
+  Err e => Err e
+"""
 
 ungradedTable : List (String, ImportTarget)
 ungradedTable = [
@@ -126,11 +184,24 @@ firstOr _ (x :: _) = x
 -- stdlib module it imports grades.
 stdlibShapedSrc : String
 stdlibShapedSrc =
-  "runVerb : String -> List String -> Result String (Int, String, String)\nrunVerb cmd args = primRunVerb cmd args\n\nverdictOf : Int -> String\nverdictOf exit = if exit == 0 then \"ok\" else \"failed\"\n"
+  """
+runVerb : String -> List String -> Result String (Int, String, String)
+runVerb cmd args = primRunVerb cmd args
+
+verdictOf : Int -> String
+verdictOf exit = if exit == 0 then "ok" else "failed"
+"""
 
 gateSpawnsItselfSrc : String
 gateSpawnsItselfSrc =
-  "import io.{runVerb}\nimport test.{fail, pass}\n\ntest \"one row\" = match runVerb \"medaka\" [\"check\", \"row.mdk\"]\n  Ok (_, out, _) => if out == \"\" then fail \"empty\" else pass\n  Err e => fail e\n"
+  """
+import io.{runVerb}
+import test.{fail, pass}
+
+test "one row" = match runVerb "medaka" ["check", "row.mdk"]
+  Ok (_, out, _) => if out == "" then fail "empty" else pass
+  Err e => fail e
+"""
 
 test "a stdlib import neither hides the gate's own ungraded spawn" =
   expectEqual
@@ -160,14 +231,29 @@ test "an import naming no module file is a named error" =
 
 gateMissingImportSrc : String
 gateMissingImportSrc =
-  "import test.nowhere.{spawnOut}\nimport test.{fail, pass}\n\ntest \"one row\" = match spawnOut [\"check\", \"row.mdk\"]\n  Ok out => if out == \"\" then fail \"empty\" else pass\n  Err e => fail e\n"
+  """
+import test.nowhere.{spawnOut}
+import test.{fail, pass}
+
+test "one row" = match spawnOut ["check", "row.mdk"]
+  Ok out => if out == "" then fail "empty" else pass
+  Err e => fail e
+"""
 
 -- A helper importing its own importer back is a cycle the loader rejects
 -- outright; saying so beats reporting a clean gate whose helper was never
 -- read.
 helperCycleSrc : String
 helperCycleSrc =
-  "import test.fixture_gate_test.{gateName}\nimport io.{runVerb}\n\nspawnOut : List String -> Result String String\nspawnOut args = match runVerb \"medaka\" args\n  Ok (_, out, _) => Ok out\n  Err e => Err e\n"
+  """
+import test.fixture_gate_test.{gateName}
+import io.{runVerb}
+
+spawnOut : List String -> Result String String
+spawnOut args = match runVerb "medaka" args
+  Ok (_, out, _) => Ok out
+  Err e => Err e
+"""
 
 cycleTable : List (String, ImportTarget)
 cycleTable = [
@@ -197,7 +283,17 @@ test "the cycle is reported instead of a silently clean gate" =
 -- looked at — which is the whole shared spawn layer going unwalled.
 helperWrapperUngradedSrc : String
 helperWrapperUngradedSrc =
-  "import io.{runVerb}\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw args = runVerb \"medaka\" args\n\nspawnOut : List String -> Result String String\nspawnOut args = match spawnRaw args\n  Ok (_, out, _) => Ok out\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw args = runVerb "medaka" args
+
+spawnOut : List String -> Result String String
+spawnOut args = match spawnRaw args
+  Ok (_, out, _) => Ok out
+  Err e => Err e
+"""
 
 wrapperUngradedTable : List (String, ImportTarget)
 wrapperUngradedTable = [
@@ -220,7 +316,19 @@ test "it names the binding that spawns, not the wrapper the gate imported" =
 -- reaching a site is not reporting it.
 helperWrapperGradedSrc : String
 helperWrapperGradedSrc =
-  "import io.{runVerb}\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw args = match runVerb \"medaka\" args\n  Ok (code, out, err) => if code == 0 then Ok (code, out, err) else Err err\n  Err e => Err e\n\nspawnOut : List String -> Result String String\nspawnOut args = match spawnRaw args\n  Ok (_, out, _) => Ok out\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw args = match runVerb "medaka" args
+  Ok (code, out, err) => if code == 0 then Ok (code, out, err) else Err err
+  Err e => Err e
+
+spawnOut : List String -> Result String String
+spawnOut args = match spawnRaw args
+  Ok (_, out, _) => Ok out
+  Err e => Err e
+"""
 
 test "the same shape with the lower binding grading leaves the gate clean" =
   expectEqual
@@ -241,11 +349,29 @@ test "the same shape with the lower binding grading leaves the gate clean" =
 -- violation for every gate that imports anything at all from it.
 helperUnnamedSrc : String
 helperUnnamedSrc =
-  "import io.{runVerb}\n\noutLines : String -> List String\noutLines out = [out]\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw args = runVerb \"medaka\" args\n\nspawnOut : List String -> Result String String\nspawnOut args = match spawnRaw args\n  Ok (_, out, _) => Ok out\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+outLines : String -> List String
+outLines out = [out]
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw args = runVerb "medaka" args
+
+spawnOut : List String -> Result String String
+spawnOut args = match spawnRaw args
+  Ok (_, out, _) => Ok out
+  Err e => Err e
+"""
 
 gateNamesNeitherSrc : String
 gateNamesNeitherSrc =
-  "import test.oracle_support.{outLines}\nimport test.{fail, pass}\n\ntest \"one row\" = if outLines \"\" == [] then pass else fail \"no\"\n"
+  """
+import test.oracle_support.{outLines}
+import test.{fail, pass}
+
+test "one row" = if outLines "" == [] then pass else fail "no"
+"""
 
 test "a helper spawn the gate names no route to is not that gate's site" =
   expectEqual
@@ -269,7 +395,15 @@ test "a helper spawn the gate names no route to is not that gate's site" =
 -- module happens to need, not a code relationship.
 gateFoldedImportSrc : String
 gateFoldedImportSrc =
-  "import test_process.{expectSpawnFails}\nimport test.oracle_support.{spawnOut}\nimport test.{fail, pass}\n\ntest \"one row\" = match spawnOut [\"check\", \"row.mdk\"]\n  Ok out => if out == \"\" then fail \"empty\" else pass\n  Err e => fail e\n"
+  """
+import test_process.{expectSpawnFails}
+import test.oracle_support.{spawnOut}
+import test.{fail, pass}
+
+test "one row" = match spawnOut ["check", "row.mdk"]
+  Ok out => if out == "" then fail "empty" else pass
+  Err e => fail e
+"""
 
 foldedImportTable : List (String, ImportTarget)
 foldedImportTable = [
@@ -291,11 +425,26 @@ test "a grading name imported beside the spawn helper does not answer for it" =
 -- Mirrors that shape exactly: no `code`/`Code` binding, no marker call.
 helperOkIntSrc : String
 helperOkIntSrc =
-  "import io.{runVerb}\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw args = match runVerb \"medaka\" args\n  Ok (127, _, err) => Err err\n  Ok triple => Ok triple\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw args = match runVerb "medaka" args
+  Ok (127, _, err) => Err err
+  Ok triple => Ok triple
+  Err e => Err e
+"""
 
 gateOverOkIntSrc : String
 gateOverOkIntSrc =
-  "import test.oracle_support.{spawnRaw}\nimport test.{fail, pass}\n\ntest \"one row\" = match spawnRaw [\"check\", \"row.mdk\"]\n  Ok _ => pass\n  Err e => fail e\n"
+  """
+import test.oracle_support.{spawnRaw}
+import test.{fail, pass}
+
+test "one row" = match spawnRaw ["check", "row.mdk"]
+  Ok _ => pass
+  Err e => fail e
+"""
 
 okIntTable : List (String, ImportTarget)
 okIntTable = [
@@ -311,7 +460,14 @@ test "a followed helper graded solely by an Ok (<int literal>, ...) match leaves
 -- carries neither a literal nor a marker, so it is still a violation.
 helperOkVarSrc : String
 helperOkVarSrc =
-  "import io.{runVerb}\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw args = match runVerb \"medaka\" args\n  Ok (n, out, err) => Ok (n, out, err)\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw args = match runVerb "medaka" args
+  Ok (n, out, err) => Ok (n, out, err)
+  Err e => Err e
+"""
 
 okVarTable : List (String, ImportTarget)
 okVarTable = [
@@ -327,7 +483,16 @@ test "an Ok (<var>, ...) match with no literal and no marker is still a violatio
 -- answer the helper falls back to, and it grades nothing.
 helperOkCtorSrc : String
 helperOkCtorSrc =
-  "import io.{runVerb}\n\nemptyOutcome : Result String (Int, String, String)\nemptyOutcome = Ok (0, \"\", \"\")\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw [] = emptyOutcome\nspawnRaw args = runVerb \"medaka\" args\n"
+  """
+import io.{runVerb}
+
+emptyOutcome : Result String (Int, String, String)
+emptyOutcome = Ok (0, "", "")
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw [] = emptyOutcome
+spawnRaw args = runVerb "medaka" args
+"""
 
 okCtorTable : List (String, ImportTarget)
 okCtorTable = [
@@ -343,7 +508,16 @@ test "an Ok (<int>, ...) that CONSTRUCTS rather than matches grades nothing" =
 -- `Ok (` comes first.
 helperOkLaterArmSrc : String
 helperOkLaterArmSrc =
-  "import io.{runVerb}\n\nspawnRaw : List String -> Result String (Int, String, String)\nspawnRaw args = match runVerb \"medaka\" args\n  Ok (_, \"\", _) => Err \"no output\"\n  Ok (127, _, err) => Err err\n  Ok triple => Ok triple\n  Err e => Err e\n"
+  """
+import io.{runVerb}
+
+spawnRaw : List String -> Result String (Int, String, String)
+spawnRaw args = match runVerb "medaka" args
+  Ok (_, "", _) => Err "no output"
+  Ok (127, _, err) => Err err
+  Ok triple => Ok triple
+  Err e => Err e
+"""
 
 okLaterArmTable : List (String, ImportTarget)
 okLaterArmTable = [
@@ -370,7 +544,25 @@ gateTomlPrepare = gateTomlKind "shell"
 
 gateTomlKind : String -> String -> String -> String -> String -> String
 gateTomlKind kind name run shares prepare =
-  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"s\"\nproject = \"p\"\ntiers = [\"pr\"]\ncost = \"cheap\"\nkind = \"\{kind}\"\nmigration = \"none\"\nrun = \"\{run}\"\noracles = []\nsources = []\ncorpus = []\ntoolchain = []\nprepare = \{prepare}\nlink = \"production\"\n\{shareLine shares}\n"
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "s"
+project = "p"
+tiers = ["pr"]
+cost = "cheap"
+kind = "\{kind}"
+migration = "none"
+run = "\{run}"
+oracles = []
+sources = []
+corpus = []
+toolchain = []
+prepare = \{prepare}
+link = "production"
+\{shareLine shares}
+"""
 
 regOf : List (String, String, String) -> Result String (List Gate)
 regOf rows = parseRegistry (joinNl (map ((n, r, h) => gateToml n r h) rows))
@@ -566,11 +758,36 @@ test "the gate reader still reads a baseline carrying oracles[]" =
 -- (name, row, toolchain); the run path, hence the baseline key, is the name.
 packGate : (String, String, String) -> String
 packGate (name, row, tc) =
-  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"\{row}\"\nproject = \"p\"\ntiers = [\"merge\"]\ncost = \"cheap\"\nkind = \"exec\"\nmigration = \"none\"\nrun = \"test/\{name}.sh\"\noracles = []\nsources = []\ncorpus = []\ntoolchain = [\{tc}]\nprepare = []\nlink = \"production\"\n"
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "\{row}"
+project = "p"
+tiers = ["merge"]
+cost = "cheap"
+kind = "exec"
+migration = "none"
+run = "test/\{name}.sh"
+oracles = []
+sources = []
+corpus = []
+toolchain = [\{tc}]
+prepare = []
+link = "production"
+"""
 
 packRow : (String, Bool) -> String
 packRow (name, wasm) =
-  "[[shard]]\nname = \"\{name}\"\nfull_cores = false\nwasm_arm = \{if wasm then "true" else "false"}\noracle_job = true\nrationale = \"r\"\npinned_gates = []\n"
+  """
+[[shard]]
+name = "\{name}"
+full_cores = false
+wasm_arm = \{if wasm then "true" else "false"}
+oracle_job = true
+rationale = "r"
+pinned_gates = []
+"""
 
 packReg : List (String, String, String) -> List (String, Bool) -> String
 packReg gs rows = joinNl (map packGate gs ++ map packRow rows)
@@ -777,7 +994,15 @@ test "an unsampled multicall oracle is priced at the stated default" =
 -- (name, oracle_job); no row has the Wasm arm.
 lateRow : (String, Bool) -> String
 lateRow (name, waits) =
-  "[[shard]]\nname = \"\{name}\"\nfull_cores = false\nwasm_arm = false\noracle_job = \{if waits then "true" else "false"}\nrationale = \"r\"\npinned_gates = []\n"
+  """
+[[shard]]
+name = "\{name}"
+full_cores = false
+wasm_arm = false
+oracle_job = \{if waits then "true" else "false"}
+rationale = "r"
+pinned_gates = []
+"""
 
 lateReg : List (String, String, String) -> List (String, Bool) -> String
 lateReg gs rows = joinNl (map packGate gs ++ map lateRow rows)
@@ -857,7 +1082,14 @@ test "a [[shard]] row with no oracle_job is refused, not read as waiting" =
     (map
       renderShards
       (parseShards
-        "[[shard]]\nname = \"a\"\nfull_cores = false\nwasm_arm = false\nrationale = \"r\"\npinned_gates = []\n"))
+        """
+[[shard]]
+name = "a"
+full_cores = false
+wasm_arm = false
+rationale = "r"
+pinned_gates = []
+"""))
 
 test "gate list --shards prints each row's oracle_job" =
   expectEqual
@@ -1005,7 +1237,24 @@ test "a missing path that climbs out of the root with .. fails closed" =
 
 blastTomlRow : String -> String -> String -> String -> String
 blastTomlRow name cost sources toolchain =
-  "[[gate]]\nname = \"\{name}\"\narea = \"a\"\nshard = \"s\"\nproject = \"p\"\ntiers = [\"pr\"]\ncost = \"\{cost}\"\nkind = \"shell\"\nmigration = \"none\"\nrun = \"test/\{name}.sh\"\noracles = []\nsources = \{sources}\ncorpus = []\ntoolchain = \{toolchain}\nprepare = []\nlink = \"production\"\n"
+  """
+[[gate]]
+name = "\{name}"
+area = "a"
+shard = "s"
+project = "p"
+tiers = ["pr"]
+cost = "\{cost}"
+kind = "shell"
+migration = "none"
+run = "test/\{name}.sh"
+oracles = []
+sources = \{sources}
+corpus = []
+toolchain = \{toolchain}
+prepare = []
+link = "production"
+"""
 
 blastExplainText : String
 blastExplainText =

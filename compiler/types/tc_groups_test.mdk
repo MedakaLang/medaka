@@ -940,12 +940,18 @@ test "the goals one impl requires are followed in the order the impl lists them"
     expectEqual
       ["P", "Q"]
       (requireGoalNames
-        "impl R (List a) requires P a, Q a where\n  r _ = 0\n"
+        """
+impl R (List a) requires P a, Q a where
+  r _ = 0
+"""
         1),
     expectEqual
       ["S", "Q", "P"]
       (requireGoalNames
-        "impl R (List a) requires S a, Q a, P a where\n  r _ = 0\n"
+        """
+impl R (List a) requires S a, Q a, P a where
+  r _ = 0
+"""
         1),
   ]
 
