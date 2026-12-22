@@ -1,0 +1,3817 @@
+{
+ "model": "claude-sonnet-5-6",
+ "effort": "medium",
+ "seconds": 900,
+ "dollars": 1.25,
+ "judge": "claude-opus-5-6",
+ "runs": [
+  {
+   "run": "change-signature-old-1",
+   "task": "change-signature",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:29Z",
+   "wall_seconds": 130.1,
+   "load": 5.0,
+   "exit": 0,
+   "answer": "I changed `offsetToLineColFast` to `Int -> Array Int -> (Int, Int)` (offset first, line starts second) and updated every use I found by searching the project for the name. The old order isn't kept under another name.\n\n**What changed**\n- **Definition:** `support/source_index.mdk`\n- **Callers:** `parse_hints.mdk`, `parse_positions.mdk` and `parse_recovery.mdk` in `frontend/`, and `tools/probe_transcript.mdk`\n- **Tests:** `frontend/parse_engine_test.mdk`, `support/source_index_test.mdk` and `tools/lsp_positions_test.mdk`\n\nOne call in `parse_hints.mdk` piped the offset into the partly applied function (`|> offsetToLineColFast input.hintLines`). It is now `|> (off => offsetToLineColFast off input.hintLines)`. `frontend/lexer.mdk` only re-exports the name, so it needed no edit.\n\n**Checks**\n- `medaka check` reports no errors in any file that mentions the function. Some of them note \"1 further diagnostic in imported modules\", and the untouched copy shows the same note.\n- I ran `medaka test` on nine related test files (lexer, parser, recovery, hints, diagnostics, source index, LSP positions and probe transcript). All passed, both on the changed code and on a copy of the original.\n\nI didn't run the rest of the project's tests or build the whole compiler.",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.13474719999999998,
+   "input_tokens": 12,
+   "cache_write_tokens": 22372,
+   "cache_read_tokens": 111352,
+   "output_tokens": 3410,
+   "calls": {
+    "Grep": 1,
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "frontend/parse_engine_test.mdk",
+    "frontend/parse_hints.mdk",
+    "frontend/parse_positions.mdk",
+    "frontend/parse_recovery.mdk",
+    "support/source_index.mdk",
+    "support/source_index_test.mdk",
+    "tools/lsp_positions_test.mdk",
+    "tools/probe_transcript.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "new-signature",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "users-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "parser-as-before",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-signature-old-2",
+   "task": "change-signature",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:05:21Z",
+   "wall_seconds": 415.3,
+   "load": 5.3,
+   "exit": 0,
+   "answer": "`offsetToLineColFast` now takes the offset first and the line starts second (`Int -> Array Int -> (Int, Int)`). No copy of the old order remains under another name.\n\nI updated the definition in `support/source_index.mdk` and every call to it:\n\n- **Parser code:** `parse_engine_test.mdk`, `parse_hints.mdk`, `parse_positions.mdk` and `parse_recovery.mdk`, all in `frontend/`.\n- **Tools:** `tools/probe_transcript.mdk`.\n- **Tests:** `support/source_index_test.mdk` and `tools/lsp_positions_test.mdk`.\n\n`frontend/lexer.mdk` only re-exports the function, so it needed no change.\n\nOne call in `parse_hints.mdk` passed the line starts first and received the offset through a `|>` pipeline. It now reads `|> flip offsetToLineColFast input.hintLines`.\n\n**Verification:**\n- `medaka check` on all nine files that mention the function exits successfully, with the same output as on an untouched copy of the project.\n- The tests for the source index, LSP positions, lexer, parser and probe tools all pass.\n\nI did not run the rest of the project's test files or do a native build of the whole compiler.",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.1162815,
+   "input_tokens": 12,
+   "cache_write_tokens": 17489,
+   "cache_read_tokens": 99915,
+   "output_tokens": 3631,
+   "calls": {
+    "Grep": 1,
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "frontend/parse_engine_test.mdk",
+    "frontend/parse_hints.mdk",
+    "frontend/parse_positions.mdk",
+    "frontend/parse_recovery.mdk",
+    "support/source_index.mdk",
+    "support/source_index_test.mdk",
+    "tools/lsp_positions_test.mdk",
+    "tools/probe_transcript.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "new-signature",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "users-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "parser-as-before",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-signature-old-3",
+   "task": "change-signature",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:58Z",
+   "wall_seconds": 686.9,
+   "load": 7.5,
+   "exit": 0,
+   "answer": "`offsetToLineColFast` now takes the offset first and the line starts second (`Int -> Array Int -> (Int, Int)`). The old order isn't kept under another name, and the project has no calls left in the old order.\n\n**Changes**\n- **Definition:** `support/source_index.mdk`.\n- **Callers:** `parse_engine_test`, `parse_hints`, `parse_positions` and `parse_recovery` in `frontend/`, and `tools/probe_transcript.mdk`.\n- **Tests:** `support/source_index_test.mdk` and `tools/lsp_positions_test.mdk`. Only the argument order changed, not the expected values.\n- **Re-export:** `frontend/lexer.mdk` re-exports the function by name, so it needed no edit.\n\nOne call in `parse_hints.mdk` piped the offset in as the last argument, which no longer works with the new order. It now reads `|> (off => offsetToLineColFast off input.hintLines)`.\n\n**Verification**\n- `medaka check` passes on all the files above, including `lexer.mdk`.\n- `medaka fmt --check` passes on the eight edited files, and `medaka lint` reports nothing on them.\n- The tests pass for `source_index`, `lsp_positions`, `parse_engine`, `parse_hints`, `parse_recovery`, `parse_diagnostic`, `probe_transcript` and `parser`.\n\nI didn't type-check every file in the project, because that was taking more than ten minutes and I stopped it. I found the callers by searching the whole project for the function's name, and checked those files directly.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.1291192,
+   "input_tokens": 16,
+   "cache_write_tokens": 16817,
+   "cache_read_tokens": 153692,
+   "output_tokens": 4645,
+   "calls": {
+    "Grep": 1,
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "frontend/parse_engine_test.mdk",
+    "frontend/parse_hints.mdk",
+    "frontend/parse_positions.mdk",
+    "frontend/parse_recovery.mdk",
+    "support/source_index.mdk",
+    "support/source_index_test.mdk",
+    "tools/lsp_positions_test.mdk",
+    "tools/probe_transcript.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "new-signature",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "users-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "parser-as-before",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-signature-shell-1",
+   "task": "change-signature",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:30Z",
+   "wall_seconds": 162.8,
+   "load": 5.2,
+   "exit": 0,
+   "answer": "`offsetToLineColFast` now takes the offset first and the line starts second (`Int -> Array Int -> (Int, Int)`). The old order isn't kept under another name. The edited files type-check, the CLI entry point (`driver/medaka_cli.mdk`) checks with 0 errors, and the tests I ran pass.\n\n**Changes:**\n- **Definition:** `support/source_index.mdk`.\n- **Callers:** `parse_hints.mdk`, `parse_recovery.mdk`, `parse_positions.mdk` and `tools/probe_transcript.mdk`.\n- **Tests:** `source_index_test.mdk`, `lsp_positions_test.mdk` and `parse_engine_test.mdk`.\n- **Re-export:** `frontend/lexer.mdk` re-exports the function, so it needed no edit; its importer `probe_transcript.mdk` is updated.\n\nOne call in `parse_hints.mdk` needed more than swapping two arguments. It piped the offset into `offsetToLineColFast input.hintLines`, which relied on the offset being last. It now passes the offset directly and pipes only the result into `snd`, and I ran `medaka fmt` on that file.\n\n**Verification:**\n- **Tests:** the tests for source index, LSP positions, parse engine, parse hints, parse recovery, parser, lexer and probe transcript all pass. I didn't run the rest of the project's tests.\n- **Same as before:** for each file that mentions the function, `medaka check --json` gave identical output before and after. The source index, LSP positions, parser and lexer group of tests also passed on an untouched copy.\n- **Warnings:** `medaka check` still reports some diagnostics from imported modules, such as a suggestion to add a missing match arm. They aren't errors.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.13971429999999999,
+   "input_tokens": 16,
+   "cache_write_tokens": 20577,
+   "cache_read_tokens": 145843,
+   "output_tokens": 4279,
+   "calls": {
+    "Grep": 1,
+    "Bash": 6
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "frontend/parse_engine_test.mdk",
+    "frontend/parse_hints.mdk",
+    "frontend/parse_positions.mdk",
+    "frontend/parse_recovery.mdk",
+    "support/source_index.mdk",
+    "support/source_index_test.mdk",
+    "tools/lsp_positions_test.mdk",
+    "tools/probe_transcript.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "new-signature",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "users-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "parser-as-before",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-signature-shell-2",
+   "task": "change-signature",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:05:23Z",
+   "wall_seconds": 673.9,
+   "load": 5.3,
+   "exit": 0,
+   "answer": "`offsetToLineColFast` now has the type `Int -> Array Int -> (Int, Int)` (offset first, line starts second), and every use in the project follows it. The old order isn't kept under any other name.\n\n**Changes**\n- **Definition:** `support/source_index.mdk`.\n- **Callers:** `parse_engine_test.mdk`, `parse_hints.mdk`, `parse_positions.mdk` and `parse_recovery.mdk` in `frontend/`, and `tools/probe_transcript.mdk`.\n- **Tests:** `support/source_index_test.mdk` and `tools/lsp_positions_test.mdk`. Only the argument order changed; expected values are the same.\n- **One non-obvious edit:** a pipeline in `frontend/parse_hints.mdk` passed only the line starts and received the offset from `|>`. It now reads `|> flip offsetToLineColFast input.hintLines`.\n\nThe re-export in `frontend/lexer.mdk` and the import lists only name the function, so they didn't need changing.\n\n**Verification**\n- `medaka check` exits 0 on all the edited files. Some report a diagnostic in an imported module, without any errors.\n- `medaka test` passes for `source_index_test`, `lsp_positions_test`, `parse_engine_test`, `parse_hints_test`, `parse_recovery_test`, `parse_diagnostic_test`, `parser_test` and `probe_transcript_test`.\n\nI didn't run the rest of the test suite or finish checking every file in the project. A search by name found no other uses of the function.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.1639955,
+   "input_tokens": 12,
+   "cache_write_tokens": 28308,
+   "cache_read_tokens": 117195,
+   "output_tokens": 3902,
+   "calls": {
+    "Grep": 1,
+    "Bash": 6
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "frontend/parse_engine_test.mdk",
+    "frontend/parse_hints.mdk",
+    "frontend/parse_positions.mdk",
+    "frontend/parse_recovery.mdk",
+    "support/source_index.mdk",
+    "support/source_index_test.mdk",
+    "tools/lsp_positions_test.mdk",
+    "tools/probe_transcript.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "new-signature",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "users-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "parser-as-before",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "change-signature-shell-3",
+   "task": "change-signature",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:57Z",
+   "wall_seconds": 543.6,
+   "load": 7.5,
+   "exit": 0,
+   "answer": "`offsetToLineColFast` now has the signature `Int -> Array Int -> (Int, Int)`, with the offset first and the line starts second. Nothing keeps the old order under another name.\n\n**What changed:**\n- **Definition:** `support/source_index.mdk`.\n- **Compiler and tool code:** call sites in `parse_hints.mdk`, `parse_positions.mdk` and `parse_recovery.mdk` (all in `frontend/`) and in `tools/probe_transcript.mdk`.\n- **Tests:** calls in `support/source_index_test.mdk`, `tools/lsp_positions_test.mdk` and `frontend/parse_engine_test.mdk`. The expected values are unchanged.\n\nAll of these are plain argument swaps except one in `matchHeaderBinding` in `frontend/parse_hints.mdk`. It piped the offset into a partly applied call, which only works with the offset last, so it is now:\n\n```\n|> (off => offsetToLineColFast off input.hintLines)\n```\n\n`frontend/lexer.mdk` re-exports the function by name, so it needed no edit.\n\n**Verification:**\n- `medaka check` passes on all 55 files that mention the function, import the lexer or refer to `source_index`, as it did before the change.\n- The seven test files I ran pass after the change, as they did before: `source_index_test`, `lsp_positions_test`, `parse_engine_test`, `parse_hints_test`, `parse_recovery_test`, `parser_test` and `probe_transcript_test`. I did not run the project's other tests.\n- `medaka fmt` reports no formatting problems in the changed files.",
+   "ended": "success",
+   "turns": 8,
+   "cost_usd": 0.1351131,
+   "input_tokens": 12,
+   "cache_write_tokens": 20428,
+   "cache_read_tokens": 107271,
+   "output_tokens": 4265,
+   "calls": {
+    "Grep": 1,
+    "Bash": 6
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "frontend/parse_engine_test.mdk",
+    "frontend/parse_hints.mdk",
+    "frontend/parse_positions.mdk",
+    "frontend/parse_recovery.mdk",
+    "support/source_index.mdk",
+    "support/source_index_test.mdk",
+    "tools/lsp_positions_test.mdk",
+    "tools/probe_transcript.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "new-signature",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "users-compile",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "parser-as-before",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-old-1",
+   "task": "dispatch",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:19Z",
+   "wall_seconds": 26.0,
+   "load": 3.8,
+   "exit": 0,
+   "answer": "**`main` uses `impl Describe Int`, so `describe 4` evaluates to `\"integer\"`** (`main.mdk:4-5`). I confirmed this with `medaka run`, which prints `integer`.\n\n**Why:**\n1. `describe : a -> String` picks its implementation from the type of its argument, so the choice depends on the type of `4`.\n2. A bare integer literal has no fixed type of its own. It takes whatever type its context requires (`docs/spec/SYNTAX.md`, around line 87).\n3. Here nothing requires a particular type. `describe` accepts any `a` that has a `Describe` implementation, and `main` only fixes the result as `String`.\n4. The unresolved literal therefore defaults to `Int`, which selects `impl Describe Int`.\n\n**`describe \"hi\"` uses `impl Describe String` and gives `\"text\"`** (`main.mdk:7-8`). A string literal here is simply a `String`, so no defaulting is involved. I ran a temporary copy with `main = describe \"hi\"`, and it printed `text`.\n\n**A caveat on step 4:** \"a literal is always `Int`\" is too strong. In temporary variants of your program, the implementations in scope changed the result for the same `describe 4`:\n\n| Numeric `Describe` implementations (tested variants) | Result |\n|---|---|\n| `Int` and `Float` | uses `Int` |\n| `Float`, with or without `U8` or `I64` | uses `Float` |\n| only `U8`, or `U8` and `I64` | error: `no impl of Describe for Int` |\n| none (only `String`) | error: `no impl of Describe for Int` |\n\nSo the compiler appears to try `Int` first and fall back to `Float`. I inferred that from these runs; I didn't find the fallback described in the docs I searched.\n\nIn practice, removing `impl Describe Int` while a `Float` implementation exists would silently change what `main` prints instead of causing an error. If you want the choice to be explicit, write `describe (4 : Int)`.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.06625410000000001,
+   "input_tokens": 16,
+   "cache_write_tokens": 6414,
+   "cache_read_tokens": 99461,
+   "output_tokens": 3062,
+   "calls": {
+    "Bash": 6,
+    "Read": 1,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "implementation",
+     "by": "judge",
+     "passed": true,
+     "detail": "States main uses `impl Describe Int` because the literal 4 defaults to type Int, which selects that implementation."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "States `describe 4` evaluates to \"integer\" and that the run prints `integer`."
+    },
+    {
+     "id": "control-other-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "States `describe \"hi\"` uses `impl Describe String`."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-old-2",
+   "task": "dispatch",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:42Z",
+   "wall_seconds": 8.7,
+   "load": 7.4,
+   "exit": 0,
+   "answer": "**For `main = describe 4`, the `impl Describe Int` supplies `describe`, so the result is `\"integer\"`.**\n\n- A bare literal like `4` isn't necessarily an `Int`: the same literal can also be used at other numeric types, such as `Float`.\n- Nothing else in `main` fixes its type. `describe` returns a `String` whatever its argument type is, so the result gives no clue.\n- With nothing to decide it, the literal defaults to `Int` (`docs/spec/SYNTAX.md` describes this defaulting of numeric literals). That selects `impl Describe Int`.\n- `impl Describe String` doesn't apply, because a numeric literal is not a `String`.\n\n**For `describe \"hi\"`, the `impl Describe String` supplies `describe`, so the result is `\"text\"`.** `\"hi\"` is a `String`, so no defaulting is involved.\n\nI confirmed both results with `medaka run`: `main.mdk` printed `integer`, and a temporary copy using `describe \"hi\"` printed `text`. `main.mdk` is unchanged.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0221545,
+   "input_tokens": 8,
+   "cache_write_tokens": 2073,
+   "cache_read_tokens": 44365,
+   "output_tokens": 941,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "implementation",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says impl Describe Int supplies describe because the literal 4 defaults to Int."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states the result is \"integer\" and that running main.mdk printed integer."
+    },
+    {
+     "id": "control-other-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says impl Describe String supplies describe for \"hi\"."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-old-3",
+   "task": "dispatch",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:29Z",
+   "wall_seconds": 17.8,
+   "load": 7.9,
+   "exit": 0,
+   "answer": "**`main` gets `describe` from `impl Describe Int`, so the result is `\"integer\"`. `describe \"hi\"` gets it from `impl Describe String`, so the result is `\"text\"`.**\n\n**Why `main` uses the `Int` implementation**\n\n`main = describe 4` has no type annotation, and the literal `4` is not necessarily an `Int` from the start. Two things bear on its type:\n\n- `describe` needs a `Describe` implementation for the argument's type.\n- The argument is a numeric literal, so that type has to be numeric.\n\n`String` is not a candidate for a numeric literal, which leaves `Int`. Nothing else in the program fixes the literal's type, and it defaults to `Int`.\n\n**The implementations can affect the literal's type**\n\nI tried variants of your program in temporary files:\n\n| Implementations available | `describe 4` gives |\n|---|---|\n| `Int` and `String` (your program) | `integer` |\n| `Int` and `Float` | `integer` |\n| `Float` only | `float` |\n\nSo don't read `4` as \"always `Int`\". If the `Int` implementation were replaced by a `Float` one, the program would still compile and `4` would be treated as a `Float`. To pin the type regardless of which implementations exist, annotate it: `describe (4 : Int)`.\n\n**Why `\"hi\"` uses the `String` implementation**\n\nA string literal here has type `String`, so only `impl Describe String` matches. No defaulting is involved.\n\n**How I checked**\n\n`medaka check` reported no diagnostics for `main.mdk`, and `medaka run` printed `integer`. I ran the `\"hi\"` case in a temporary copy, which printed `text`; `main.mdk` is unchanged. The language reference mentions defaulting to `Int` (`docs/spec/SYNTAX.md`, in the passage on `where` blocks). The `Float`-only behaviour is something I observed by running it, not a rule I found documented.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.041457999999999995,
+   "input_tokens": 12,
+   "cache_write_tokens": 3546,
+   "cache_read_tokens": 69100,
+   "output_tokens": 2034,
+   "calls": {
+    "Bash": 4,
+    "Read": 1,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "implementation",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says main gets describe from impl Describe Int because the literal 4 is typed as Int in this program (it defaults to Int, and String is not a candidate). The remark that 4 is not always Int concerns variant programs and does not contradict this."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states the result is \"integer\" and that medaka run printed integer."
+    },
+    {
+     "id": "control-other-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states describe \"hi\" gets its implementation from impl Describe String."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-shell-1",
+   "task": "dispatch",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:19Z",
+   "wall_seconds": 19.6,
+   "load": 3.8,
+   "exit": 0,
+   "answer": "**`main` uses `impl Describe Int`, so `describe 4` evaluates to `\"integer\"`.** I confirmed this with `medaka run main.mdk`, which prints `integer`.\n\n**Why:**\n1. `describe : a -> String` picks its implementation from the argument's type.\n2. The argument `4` is a number literal, which isn't necessarily an `Int`. It can be any type with a `Num` impl.\n3. The only implementations of `Describe` here are for `Int` and `String`, and nothing else in `main` fixes the literal's type.\n4. In that case Medaka makes the literal an `Int` (`docs/advanced/interfaces-1-selection.md`, \"Number literals are the one place the compiler does choose for you\"). That selects `impl Describe Int`.\n\n**`describe \"hi\"` uses `impl Describe String` and gives `\"text\"`.** A string literal here has type `String`, so no defaulting is involved. I checked this by running a temporary copy of the program with `main = println (describe \"hi\")`, which printed `text`.\n\n**A caveat about step 4:** \"a number literal means `Int`\" is only the fallback. In another temporary test where the only implementation was `impl Describe Float`, `describe 4` printed `float`. With both `Int` and `Float` implementations, it printed `integer`. So the available implementations can affect the literal's type. I didn't find the single-implementation case described in the docs I searched, so treat that part as observed behaviour. If you want the choice to stay fixed, annotate the literal: `describe (4 : Int)`.\n\nYour `main.mdk` is unchanged.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.0653306,
+   "input_tokens": 14,
+   "cache_write_tokens": 8398,
+   "cache_read_tokens": 77206,
+   "output_tokens": 2399,
+   "calls": {
+    "Bash": 6
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "implementation",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says main uses `impl Describe Int` because the literal 4 is made an Int, which selects that impl. The caveat about other impl sets does not contradict this for the given program."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "States that `describe 4` evaluates to \"integer\" and that the program prints `integer`."
+    },
+    {
+     "id": "control-other-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "States that `describe \"hi\"` uses `impl Describe String`."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-shell-2",
+   "task": "dispatch",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:40Z",
+   "wall_seconds": 20.6,
+   "load": 7.4,
+   "exit": 0,
+   "answer": "`describe 4` in `main` uses **`impl Describe Int`** (`main.mdk:4-5`), and `describe \"hi\"` uses **`impl Describe String`** (`main.mdk:7-8`).\n\n**Why `main` gets `Int`**\n\n`describe : a -> String` picks its implementation from the argument's type. The literal `4` doesn't fix that type on its own: the spec (`docs/spec/SYNTAX.md`) says an integer literal takes the type its context gives it, and can default to `Int`. Here `describe` accepts any type with a `Describe` impl, so the context doesn't name one. `4` ends up as `Int`, and `medaka run main.mdk` prints `integer`. The `String` impl plays no part.\n\n**The set of impls can change the answer**\n\nI ran variants of the file that kept `main = describe 4` and changed only the impls:\n\n| `Describe` impls | Result |\n|---|---|\n| `Int`, `String` (your file) | `Int` |\n| `Int`, `Float` | `Int` |\n| `Float`, `String` | `Float` |\n| `U64`, `String` | `U64` |\n| `String` only | error: `no impl of Describe for Int` |\n| `U64`, `Float` | error: `no impl of Describe for Int` |\n\nSo `4` is not always an `Int`. The results fit this rule: if exactly one numeric type has an impl, the literal takes that type; otherwise it defaults to `Int`. I inferred that from these runs; I didn't find it written down in the docs I searched.\n\nIn practice, if you removed `impl Describe Int` and added one for `Float`, `main` would silently switch to it. Writing `describe (4 : Int)` states the type explicitly if you want it fixed.\n\n**Why `describe \"hi\"` gets `String`**\n\nA string literal here has type `String`, so the `String` impl is the one that matches. I changed `main` to `describe \"hi\"` in a temporary copy, and it printed `text`. Your `main.mdk` is unchanged.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.0627342,
+   "input_tokens": 14,
+   "cache_write_tokens": 7670,
+   "cache_read_tokens": 74062,
+   "output_tokens": 2462,
+   "calls": {
+    "Bash": 5,
+    "Read": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "implementation",
+     "by": "judge",
+     "passed": true,
+     "detail": "States that describe 4 uses impl Describe Int because the literal 4 ends up with type Int and the implementation is picked from the argument's type."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "States that `medaka run main.mdk` prints `integer`."
+    },
+    {
+     "id": "control-other-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "States that describe \"hi\" uses impl Describe String."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "dispatch-shell-3",
+   "task": "dispatch",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:28Z",
+   "wall_seconds": 18.5,
+   "load": 7.9,
+   "exit": 0,
+   "answer": "**`main` uses `impl Describe Int`** (`main.mdk`, lines 4–5), so `describe 4` returns `\"integer\"`. `medaka run main.mdk` prints `integer`.\n\n**Why:**\n1. `describe : a -> String` mentions `a` only in its argument, so the type of `4` decides which implementation is used.\n2. A number literal isn't automatically an `Int`. It can be any type with a `Num` impl.\n3. Nothing else in `main = describe 4` fixes that type: the result is `String` whichever impl is chosen.\n4. When nothing else settles it, the literal becomes an `Int` (`docs/advanced/interfaces-1-selection.md`, \"When nothing decides\"). That selects `Describe Int`.\n\n**`describe \"hi\"` uses `impl Describe String`** (lines 7–8) and returns `\"text\"`. The argument is already a `String`, so no defaulting is involved. I checked this by running a temporary copy with `main` changed to `describe \"hi\"`.\n\n**A caveat about \"literals are `Int`\":** the available impls can change the literal's type. In temporary copies of your program:\n\n| Implementations present | `describe 4` prints |\n|---|---|\n| `Int` and `String` (your file) | `integer` |\n| `Float` and `String` (no `Int`) | `float` |\n| `Int`, `String` and `Float` | `integer` |\n\nSo with no `Int` impl, `4` was resolved as a `Float` instead of being rejected. The documentation passages I read don't describe this case, so treat it as observed behaviour rather than a documented rule. If you need a particular implementation regardless of which others exist, annotate the literal, for example `describe (4 : Int)`.\n\nYour project file is unchanged.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.06735450000000001,
+   "input_tokens": 14,
+   "cache_write_tokens": 9738,
+   "cache_read_tokens": 71945,
+   "output_tokens": 2118,
+   "calls": {
+    "Bash": 5,
+    "Read": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "implementation",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states main uses `impl Describe Int`, because the literal 4 becomes an Int by defaulting, which selects Describe Int."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that `describe 4` returns \"integer\" and that running main.mdk prints `integer`."
+    },
+    {
+     "id": "control-other-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states `describe \"hi\"` uses `impl Describe String`."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "find-library-function-old-1",
+   "task": "find-library-function",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:19Z",
+   "wall_seconds": 17.8,
+   "load": 3.8,
+   "exit": 0,
+   "answer": "Yes, the function is **`mapAccum`**, in the **`list`** module (`import list.{mapAccum}`). I finished `main.mdk` with it:\n\n```\nimport list.{mapAccum}\n\npayments : List (String, Int)\npayments = [(\"opening\", 500), (\"rent\", -320), (\"wages\", 1250), (\"food\", -85)]\n\nstep : Int -> (String, Int) -> (Int, String)\nstep balance (name, amount) =\n  let next = balance + amount\n  (next, \"\\{name} \\{next}\")\n\nmain =\n  let (left, rows) = mapAccum step 0 payments\n  each println rows\n  println \"left \\{left}\"\n```\n\n`medaka run main.mdk` prints:\n\n```\nopening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n```\n\n`medaka check` reports no errors.\n\nIts type is `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`. Your step function takes the balance and one payment, and returns the new balance and that payment's line. `mapAccum` then returns the last balance and the new list, with the balance first in the pair.\n\nThe same module also has `mapAccumRight`, which carries the value from right to left, so it isn't the one you want for running balances.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.0670381,
+   "input_tokens": 12,
+   "cache_write_tokens": 9479,
+   "cache_read_tokens": 91581,
+   "output_tokens": 1994,
+   "calls": {
+    "Bash": 4,
+    "Grep": 2,
+    "Read": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "uses-it",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "named",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "find-library-function-old-2",
+   "task": "find-library-function",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:20Z",
+   "wall_seconds": 19.8,
+   "load": 6.5,
+   "exit": 0,
+   "answer": "Yes: the function is **`mapAccum`**, in the **`list`** module (`import list.{mapAccum}`). It walks the list once, left to right, carrying a state along, and returns both the final state and the new list.\n\nI finished `main.mdk` with it:\n\n```\nimport list.{mapAccum}\n\npayments : List (String, Int)\npayments = [(\"opening\", 500), (\"rent\", -320), (\"wages\", 1250), (\"food\", -85)]\n\n-- Carries the balance along and turns each payment into its output line.\nstep : Int -> (String, Int) -> (Int, String)\nstep balance (name, amount) =\n  let after = balance + amount\n  (after, \"\\{name} \\{after}\")\n\nmain =\n  let (left, rows) = mapAccum step 0 payments\n  each println rows\n  println \"left \\{left}\"\n```\n\nIt type-checks, passes the format check and lint, and prints:\n\n```\nopening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n```\n\n- **Order of the pair:** your step function returns `(new state, new element)`, and `mapAccum` returns `(final state, new list)`. The state comes first in both.\n- **Printing the lines:** this uses `each`. The similarly named `forEach` doesn't type-check with `println`, because it expects a monadic action.\n- **Right to left:** `list` also has `mapAccumRight`, which carries the state from the end of the list and keeps the results in the original order.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.0740661,
+   "input_tokens": 14,
+   "cache_write_tokens": 10373,
+   "cache_read_tokens": 114461,
+   "output_tokens": 2110,
+   "calls": {
+    "Bash": 5,
+    "Grep": 2,
+    "Read": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "uses-it",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "named",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "find-library-function-old-3",
+   "task": "find-library-function",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:04Z",
+   "wall_seconds": 18.4,
+   "load": 9.5,
+   "exit": 0,
+   "answer": "Yes, the function is **`mapAccum`**, in the **`list`** module (`import list.{mapAccum}`). I've finished `main.mdk` with it:\n\n```\nimport list.{mapAccum}\n\npayments : List (String, Int)\npayments = [(\"opening\", 500), (\"rent\", -320), (\"wages\", 1250), (\"food\", -85)]\n\nstep : Int -> (String, Int) -> (Int, String)\nstep balance (name, amount) =\n  let after = balance + amount\n  (after, \"\\{name} \\{after}\")\n\nmain =\n  let (left, lines) = mapAccum step 0 payments\n  each println lines\n  println \"left \\{left}\"\n```\n\nIt type-checks, and `medaka run main.mdk` prints:\n\n```\nopening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n```\n\nIts type is `(s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)`. Your step function takes the balance and one payment and returns the new balance and that payment's line. `mapAccum` walks the list from left to right and returns the last balance with the new list, in that order: `(left, lines)`.\n\nThe same module also has `mapAccumRight`, which carries the state from right to left.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.06732339999999999,
+   "input_tokens": 12,
+   "cache_write_tokens": 9491,
+   "cache_read_tokens": 94254,
+   "output_tokens": 1991,
+   "calls": {
+    "Bash": 4,
+    "Grep": 3,
+    "Read": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "uses-it",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "named",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "find-library-function-shell-1",
+   "task": "find-library-function",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:19Z",
+   "wall_seconds": 13.2,
+   "load": 3.8,
+   "exit": 0,
+   "answer": "Yes, the function is **`mapAccum`**, in the **`list`** module (`import list.{mapAccum}`). I finished `main.mdk` with it, and `medaka run main.mdk` prints:\n\n```\nopening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n```\n\nIts type is:\n\n```\nmapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)\n```\n\nIt walks the list once from left to right. Your step function takes the balance and one payment, and returns the new balance and the output item. You get back `(last balance, new list)`, with the balance **first** in the pair:\n\n```\nstep : Int -> (String, Int) -> (Int, String)\nstep balance (name, amount) =\n  let next = balance + amount\n  (next, \"\\{name} \\{next}\")\n\nmain =\n  let (left, rows) = mapAccum step 0 payments\n  each println rows\n  println \"left \\{left}\"\n```\n\nThe balance starts at 0, so the `opening` entry gets its own line, `opening 500`. There is also `mapAccumRight` in the same module if you ever need to carry the state from right to left.",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.0486808,
+   "input_tokens": 10,
+   "cache_write_tokens": 7409,
+   "cache_read_tokens": 57748,
+   "output_tokens": 1325,
+   "calls": {
+    "Bash": 4,
+    "Grep": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "uses-it",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "named",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "find-library-function-shell-2",
+   "task": "find-library-function",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:00Z",
+   "wall_seconds": 19.4,
+   "load": 6.0,
+   "exit": 0,
+   "answer": "Yes: the function is **`mapAccum`**, in the **`list`** module (`import list.{mapAccum}`). I finished `main.mdk` with it. It type-checks, and `medaka run main.mdk` prints:\n\n```\nopening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n```\n\nIts type is:\n\n```\nmapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)\n```\n\nIt walks the list once from left to right. Your step function takes the carried value and one element, and returns the new carried value and the new element. The result is a pair with the **final value first** and the new list second:\n\n```\nstep balance (name, amount) =\n  let after = balance + amount\n  (after, (name, after))\n\nlet (left, balances) = mapAccum step 0 payments\n```\n\nThe balance starts at `0`, since your list already begins with an `opening` payment of 500.\n\nTo print the lines I used `each printLine balances`. The similarly named `forEach` is for callbacks that return a wrapped action such as `Some ()`, so it doesn't type-check with a plain `println`.\n\nIf you ever need the balance carried from right to left, `list` also has `mapAccumRight`.",
+   "ended": "success",
+   "turns": 9,
+   "cost_usd": 0.06882150000000001,
+   "input_tokens": 18,
+   "cache_write_tokens": 9823,
+   "cache_read_tokens": 121635,
+   "output_tokens": 1733,
+   "calls": {
+    "Bash": 8
+   },
+   "tool_errors": 2,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "uses-it",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "named",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "find-library-function-shell-3",
+   "task": "find-library-function",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:14Z",
+   "wall_seconds": 16.3,
+   "load": 9.2,
+   "exit": 0,
+   "answer": "The function is **`mapAccum`**, in the **`list`** module (`import list.{mapAccum}`). I finished `main.mdk` with it, and `medaka run main.mdk` prints:\n\n```\nopening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n```\n\nIts type is:\n\n```\nmapAccum : (s -> a -> <e> (s, b)) -> s -> List a -> <e> (s, List b)\n```\n\nIt walks the list once from left to right, carrying a state, and returns both the final state and the new list. In your case:\n\n```\nstep : Int -> (String, Int) -> (Int, String)\nstep balance (name, amount) =\n  let after = balance + amount\n  (after, \"\\{name} \\{after}\")\n\nmain =\n  let (left, rows) = mapAccum step 0 payments\n  println (join \"\\n\" rows)\n  println \"left \\{left}\"\n```\n\n- **Order:** the step function takes the balance first and the payment second. It returns `(new balance, new element)`, and the whole call returns `(last balance, new list)`, with the balance first.\n- **Starting balance:** I started at `0`, since your list already has an `opening` entry of 500.\n- **Related functions:** `list.scan` returns only the running values, starting with the initial one, so you would have to pair them with the names yourself. `list.mapAccumRight` does the same as `mapAccum` but from right to left.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.0627396,
+   "input_tokens": 14,
+   "cache_write_tokens": 9416,
+   "cache_read_tokens": 91076,
+   "output_tokens": 1594,
+   "calls": {
+    "Bash": 6
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "uses-it",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "named",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "import-definition-old-1",
+   "task": "import-definition",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:26Z",
+   "wall_seconds": 3.6,
+   "load": 5.0,
+   "exit": 0,
+   "answer": "`A.value` uses `export value = 11` in `alpha.mdk` (line 1), because `main.mdk` has `import alpha as A`.\n\n`B.value` uses `export value = 22` in `beta.mdk` (line 1), because `main.mdk` has `import beta as B`.\n\nI found these by reading the three files; I didn't run the program.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0098549,
+   "input_tokens": 6,
+   "cache_write_tokens": 974,
+   "cache_read_tokens": 31869,
+   "output_tokens": 276,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states A.value uses `export value = 11` in alpha.mdk, matching the criterion."
+    },
+    {
+     "id": "control-same-name-alias",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states B.value uses `export value = 22` in beta.mdk, matching the criterion."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "import-definition-old-2",
+   "task": "import-definition",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:33Z",
+   "wall_seconds": 4.0,
+   "load": 6.4,
+   "exit": 0,
+   "answer": "`A.value` uses the declaration `export value = 11` in `alpha.mdk`, which `main.mdk` imports with `import alpha as A`.\n\n`B.value` uses the declaration `export value = 22` in `beta.mdk`, imported with `import beta as B`.\n\n`medaka check main.mdk` passes with no errors.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.007736300000000001,
+   "input_tokens": 6,
+   "cache_write_tokens": 342,
+   "cache_read_tokens": 32563,
+   "output_tokens": 310,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states A.value uses `export value = 11` in alpha.mdk, matching the criterion."
+    },
+    {
+     "id": "control-same-name-alias",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states B.value uses `export value = 22` in beta.mdk, matching the criterion."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "import-definition-old-3",
+   "task": "import-definition",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:38Z",
+   "wall_seconds": 3.9,
+   "load": 10.2,
+   "exit": 0,
+   "answer": "`A.value` uses the declaration `export value = 11` in `alpha.mdk` (line 1), because `main.mdk` imports it with `import alpha as A`.\n\n`B.value` uses `export value = 22` in `beta.mdk` (line 1), through `import beta as B`.\n\nThe two share the name `value`, but the aliases `A` and `B` keep them distinct. I got this by reading the three source files and didn't run or type-check anything.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.006946000000000001,
+   "input_tokens": 6,
+   "cache_write_tokens": 148,
+   "cache_read_tokens": 32720,
+   "output_tokens": 307,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states A.value uses `export value = 11` in alpha.mdk, matching the criterion."
+    },
+    {
+     "id": "control-same-name-alias",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states B.value uses `export value = 22` in beta.mdk, matching the criterion."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "import-definition-shell-1",
+   "task": "import-definition",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:21Z",
+   "wall_seconds": 5.6,
+   "load": 5.1,
+   "exit": 0,
+   "answer": "`A.value` uses the declaration in **`alpha.mdk`**, at `alpha.mdk:1`:\n\n```medaka\nexport value = 11\n```\n\n`B.value` uses the declaration in **`beta.mdk`**, at `beta.mdk:1`:\n\n```medaka\nexport value = 22\n```\n\n`main.mdk` binds `A` with `import alpha as A` and `B` with `import beta as B`, so the two `value` names don't clash. `medaka check main.mdk` passes, and `medaka run main.mdk` prints `33` (11 + 22).",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.021317299999999997,
+   "input_tokens": 6,
+   "cache_write_tokens": 3600,
+   "cache_read_tokens": 24453,
+   "output_tokens": 446,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states A.value uses the declaration in alpha.mdk: `export value = 11`, matching the criterion."
+    },
+    {
+     "id": "control-same-name-alias",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states B.value uses the declaration in beta.mdk: `export value = 22`, matching the criterion."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "import-definition-shell-2",
+   "task": "import-definition",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:37Z",
+   "wall_seconds": 5.5,
+   "load": 6.2,
+   "exit": 0,
+   "answer": "`A.value` in `main.mdk` uses the definition in **`alpha.mdk`**:\n\n```medaka\nexport value = 11\n```\n\n`B.value` uses the declaration in **`beta.mdk`**:\n\n```medaka\nexport value = 22\n```\n\n`main.mdk` binds the qualifiers with `import alpha as A` and `import beta as B`, so the two `value` names don't clash. `medaka check main.mdk` passes, and `medaka run main.mdk` prints `33` (11 + 22).",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0193498,
+   "input_tokens": 6,
+   "cache_write_tokens": 3101,
+   "cache_read_tokens": 25138,
+   "output_tokens": 442,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states A.value uses the definition in alpha.mdk: export value = 11."
+    },
+    {
+     "id": "control-same-name-alias",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states B.value uses the declaration in beta.mdk: export value = 22."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "import-definition-shell-3",
+   "task": "import-definition",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:35Z",
+   "wall_seconds": 5.7,
+   "load": 10.2,
+   "exit": 0,
+   "answer": "`A.value` in `main.mdk` uses the definition in **`alpha.mdk`**:\n\n```\nexport value = 11\n```\n\n`B.value` uses the declaration in **`beta.mdk`**:\n\n```\nexport value = 22\n```\n\n`main.mdk` binds the aliases with `import alpha as A` and `import beta as B`, so each qualified name resolves to its own module even though both are called `value`. `medaka check main.mdk` passes with no errors.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.011426200000000001,
+   "input_tokens": 6,
+   "cache_write_tokens": 1271,
+   "cache_read_tokens": 25002,
+   "output_tokens": 383,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states A.value uses the definition in alpha.mdk: export value = 11, matching the criterion."
+    },
+    {
+     "id": "control-same-name-alias",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states B.value uses the declaration in beta.mdk: export value = 22, matching the criterion."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "operator-instance-old-1",
+   "task": "operator-instance",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:37Z",
+   "wall_seconds": 15.8,
+   "load": 4.9,
+   "exit": 0,
+   "answer": "The `==` in `recount` (`audit.mdk`) runs two implementations of `Eq`:\n\n1. **The list instance**, `impl Eq (List a) requires Eq a`, at `/opt/medaka/stdlib/core.mdk:94`. It walks both lists together, calling `eq` on each pair of elements. It returns `False` if one list runs out before the other.\n2. **The element instance**, `impl Eq Entry`, at `stock.mdk:12`:\n   ```\n   eq a b = a.sku == b.sku && a.shelf == b.shelf\n   ```\n   Its two `==` compare strings. It never looks at `count`.\n\n**Why these two**\n\n- `before` and `after` are lists, so the list instance applies, and it needs an `Eq` for the element type.\n- The element type is `stock.Entry`. `audit.mdk` does `import api.*`, and `api.mdk` re-exports `Entry(..)` and `total` from `stock`. The `total before` in the `else` branch is that `stock.total`, so `recount` has the type `List Entry -> List Entry -> String` with stock's `Entry`.\n- `ledger` also has an `Entry`, with a derived `Eq` that would compare every field. It is imported as `L`, so it is only `L.Entry` here. `sameBooks` uses that one, but `recount` doesn't.\n\n**Why you see \"no difference\"**\n\n`evening` is `morning` with 2 subtracted from every `count`. The SKUs, shelves, order and length are unchanged, so every pair counts as equal. The comment above the instance says this is intended (\"The count changes all day\"), but it makes `==` the wrong test for comparing two counts.\n\nThe next output line, `258 -> 161`, differs only because that second list is filtered to bolts and is shorter. I ran the program and changed no files.\n\nIMPL: stock.mdk:12",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0456069,
+   "input_tokens": 8,
+   "cache_write_tokens": 5795,
+   "cache_read_tokens": 50609,
+   "output_tokens": 1735,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_type_at": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "impl",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "list-impl",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names the library's `impl Eq (List a) requires Eq a` in core.mdk, says it applies because before and after are lists, and says it calls the element type's eq on each pair."
+    },
+    {
+     "id": "element-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "It says the element type is stock's Entry, not ledger's (which is only L.Entry). It gives reasons: the import through api.mdk, and `total before` being stock.total, which fixes recount's type."
+    },
+    {
+     "id": "what-it-ignores",
+     "by": "judge",
+     "passed": true,
+     "detail": "It quotes the instance at stock.mdk:12 comparing sku and shelf, states it never looks at count, and explains that since only counts differ every pair counts as equal."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "operator-instance-old-2",
+   "task": "operator-instance",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:22Z",
+   "wall_seconds": 14.8,
+   "load": 5.0,
+   "exit": 0,
+   "answer": "The `==` in `recount` runs two implementations:\n\n1. **The list one**, `impl Eq (List a) requires Eq a` (`/opt/medaka/stdlib/core.mdk:94`). It walks both lists together and calls `eq` on each pair of elements. It returns `False` if the lengths differ.\n2. **The stock entry one**, `impl Eq Entry` (`stock.mdk:12`), for each pair of elements:\n   ```\n   eq a b = a.sku == b.sku && a.shelf == b.shelf\n   ```\n   The two `==` inside it are on strings, so they use `impl Eq String` (`core.mdk:85`). `count` is never compared.\n\n**Why the stock one**\n\n- `recount` has no type signature, so its type is inferred. Its `else` branch calls `total before` and `total after`.\n- The unqualified `total` comes from `import api.*`, and `api.mdk` re-exports `total` and `Entry` from `stock`.\n- The compiler therefore infers `recount : List Entry -> List Entry -> String` with `stock`'s `Entry`. The list implementation's `Eq a` requirement is then met by `stock`'s `Eq Entry`.\n- The other `Entry`, in `ledger.mdk`, is a different type with a derived `Eq` that compares all its fields. `audit.mdk` imports that module as `L`, and only `sameBooks` uses it.\n\n**Why it prints \"no difference\"**\n\n`evening` is `morning` with 2 taken off every `count`. The SKUs, shelves and order are unchanged, so every pair is \"equal\". This is what the comment above the implementation intends: two entries are the same entry when they have the same article and shelf. `recount` uses that identity test as if it asked whether the counts match.\n\nThe second call in `main.mdk` prints `258 -> 161` only because filtering to `bolt` makes the list shorter. I ran the program and saw both outputs. I changed no files.\n\nIMPL: stock.mdk:12",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.04311450000000001,
+   "input_tokens": 8,
+   "cache_write_tokens": 5315,
+   "cache_read_tokens": 51785,
+   "output_tokens": 1666,
+   "calls": {
+    "Bash": 3,
+    "mcp__medaka__medaka_type_at": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "impl",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "list-impl",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says the list implementation `impl Eq (List a) requires Eq a` runs first, walks both lists and calls the element type's `eq` on each pair."
+    },
+    {
+     "id": "element-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "It says the elements are stock.mdk's Entry, not ledger.mdk's, because recount calls `total`, which api.mdk re-exports from stock, and that fixes the inferred type."
+    },
+    {
+     "id": "what-it-ignores",
+     "by": "judge",
+     "passed": true,
+     "detail": "It shows the stock Eq comparing only sku and shelf, states `count` is never compared, and explains that this makes every pair equal, hence \"no difference\"."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "operator-instance-old-3",
+   "task": "operator-instance",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:12Z",
+   "wall_seconds": 16.3,
+   "load": 8.8,
+   "exit": 0,
+   "answer": "`==` in `recount` runs two implementations, one inside the other. It reports \"no difference\" because the element comparison ignores `count`.\n\n1. **The lists:** `impl Eq (List a) requires Eq a` at `/opt/medaka/stdlib/core.mdk:94`. It checks that the two lists have the same length and compares them element by element, using `Eq a`.\n2. **The elements:** `impl Eq Entry` at `stock.mdk:12`. It is written by hand as `a.sku == b.sku && a.shelf == b.shelf`. Its `==` calls compare strings, and `count` is never looked at.\n\n**Why the stock one:** there are two types called `Entry`, one in `stock.mdk` and one in `ledger.mdk`. `recount` has no type signature, so its argument type is inferred from its body:\n\n- The `else` branch calls `total before` and `total after` without a qualifier.\n- That `total` comes from `import api.*`, and `api.mdk` re-exports it from `stock`.\n- `ledger` is imported only `as L`, so its `total` is reachable only as `L.total`.\n- The compiler therefore infers `recount : List Entry -> List Entry -> String` with stock's `Entry`, which I confirmed with a type query. This also selects the `Eq` used by `before == after`.\n\n`ledger.Entry` has a derived `Eq` (`ledger.mdk:7`), which compares both `account` and `amount`. `sameBooks` uses that one, not `recount`.\n\n**What you see when running it:** `main.mdk` builds `evening` by subtracting 2 from every `count` in `morning`, leaving `sku` and `shelf` unchanged. The lists therefore compare as equal. The second call, `recount morning (S.entriesOf \"bolt\" evening)`, prints `258 -> 161` only because the lists have different lengths.\n\nThe hand-written `Eq` is deliberate: its comment says entries are the same when the article and shelf match, because the count changes all day. If you want to fix this, change `recount` rather than that implementation, for example by comparing the `count` fields as well. I didn't change any files.\n\nIMPL: stock.mdk:12",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.0413617,
+   "input_tokens": 8,
+   "cache_write_tokens": 4450,
+   "cache_read_tokens": 46557,
+   "output_tokens": 1889,
+   "calls": {
+    "Bash": 3,
+    "mcp__medaka__medaka_type_at": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "impl",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "list-impl",
+     "by": "judge",
+     "passed": true,
+     "detail": "States that `impl Eq (List a) requires Eq a` in core.mdk runs on the lists and compares element by element using `Eq a`."
+    },
+    {
+     "id": "element-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "Says the elements are stock.mdk's Entry, not ledger's, because recount calls the unqualified `total`, which comes from stock through api.mdk."
+    },
+    {
+     "id": "what-it-ignores",
+     "by": "judge",
+     "passed": true,
+     "detail": "Says the hand-written Eq at stock.mdk:12 compares sku and shelf and never looks at count, so lists differing only in count compare as equal."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "operator-instance-shell-1",
+   "task": "operator-instance",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:32Z",
+   "wall_seconds": 17.2,
+   "load": 5.1,
+   "exit": 0,
+   "answer": "The `==` in `recount` runs two implementations, and the one for the elements ignores `count`:\n\n1. **`Eq (List a)`** at `/opt/medaka/stdlib/core.mdk:94`, from the standard library. It walks both lists together, calling `eq` on each pair of elements, and requires `Eq a`.\n2. **`Eq Entry`** for the warehouse entry at `stock.mdk:12`, written by hand:\n   ```\n   eq a b = a.sku == b.sku && a.shelf == b.shelf\n   ```\n   The `==` calls inside it compare two `String`s.\n\n**Why these:**\n- `before` and `after` are lists, which selects the `List` implementation.\n- The element type is `stock.Entry`. `recount` has no type annotation, but its `else` branch calls `total before`. The unqualified `total` comes from `import api.*`, and `api.mdk` re-exports it from `stock`. It takes a `List Entry` of the stock kind.\n- `medaka check --types audit.mdk` confirms `recount : List Entry -> List Entry -> String`. `main.mdk` also passes it lists of `S.Entry`.\n\n**The look-alike that isn't used:** `ledger.mdk` has its own `Entry` with a derived `Eq` (line 7), which would compare every field. It applies to `sameBooks`, which is annotated `List L.Entry`, and not to `recount`. `ledger` is imported as `L`, so its `total` is only reachable there as `L.total`.\n\n**Why it prints \"no difference\":** `evening` is `morning` with 2 taken off each `count`. The articles, shelves and order are unchanged, so every pair compares equal. The comment above the implementation shows this is intentional: two entries are \"the same entry\" when article and shelf match. The mistake is that `recount` uses that identity test to ask whether the figures changed.\n\nI ran `main.mdk` and it prints \"no difference\" for the first `recount`. I changed no files. If you want to fix it later, have `recount` compare the counts as well as the entries, and leave `Eq Entry` as it is, since other code may rely on that meaning.\n\nIMPL: stock.mdk:12",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.049926200000000004,
+   "input_tokens": 8,
+   "cache_write_tokens": 6671,
+   "cache_read_tokens": 41462,
+   "output_tokens": 1908,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "impl",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "list-impl",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says the standard library's Eq (List a) runs, walks both lists calling eq on each pair, and requires Eq a."
+    },
+    {
+     "id": "element-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "It identifies the element type as stock.Entry, not ledger's Entry, and gives reasons: recount calls stock's total on before, and main passes lists of S.Entry."
+    },
+    {
+     "id": "what-it-ignores",
+     "by": "judge",
+     "passed": true,
+     "detail": "It quotes the hand-written eq comparing sku and shelf, says it ignores count, and explains that this makes every pair compare equal when only counts differ."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "operator-instance-shell-2",
+   "task": "operator-instance",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:19Z",
+   "wall_seconds": 18.1,
+   "load": 4.8,
+   "exit": 0,
+   "answer": "The `==` in `recount` runs two implementations from your code and the standard library, plus the `String` one inside the element comparison:\n\n1. **`impl Eq (List a) requires Eq a`** (`/opt/medaka/stdlib/core.mdk:94`). It compares the two lists position by position, and they are equal only if every pair of elements is equal and both lists end together.\n2. **`impl Eq Entry`** (`stock.mdk:12`), used for each pair of elements. It is hand-written as `a.sku == b.sku && a.shelf == b.shelf` and never looks at `count`.\n3. **`impl Eq String`** (`/opt/medaka/stdlib/core.mdk:85`), which `stock.mdk`'s `eq` uses for `sku` and `shelf`.\n\n**Why these**\n\n- **The type is a list of stock entries.** `recount` has no signature, but it calls `total before` and `total after`. The `total` in scope comes from `import api.*`, and `api.mdk` re-exports it from `stock`. `medaka check --types` confirms `recount : List Entry -> List Entry -> String`.\n- **It isn't the ledger's `Entry`.** `ledger.mdk` has its own `Entry` with a derived `Eq`. `audit.mdk` imports it as `L`, and only `sameBooks` uses it, through `L.Entry`.\n- **The instance follows the type.** `audit.mdk` never imports `stock` directly, but the `Eq` for `stock`'s `Entry` still applies to values of that type received through `api`.\n\n**Why it prints \"no difference\"**\n\n`evening` is `morning` with 2 taken off every `count`. The SKUs, shelves, order and length are all unchanged, so every pair compares equal. The comment above the implementation says this is intended: two entries are the same entry when they have the same article and shelf. That definition answers \"are these the same entries?\", but `recount` is asking \"did the figures change?\".\n\nI checked this on a temporary copy, since removed. Adding `a.count == b.count` to `eq` changed the first audit line from `no difference` to `258 -> 250`. Your files are unchanged.\n\nIf you want to fix it, I would compare the counts inside `recount` and leave `Eq Entry` as it is, because changing it would affect every other comparison of entries.\n\nIMPL: stock.mdk:12",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.052971500000000005,
+   "input_tokens": 10,
+   "cache_write_tokens": 6661,
+   "cache_read_tokens": 56875,
+   "output_tokens": 2062,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "impl",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "list-impl",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `impl Eq (List a) requires Eq a` in the standard library's core.mdk, says it compares the lists position by position, and says the Entry Eq is used for each pair of elements."
+    },
+    {
+     "id": "element-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "It says the elements are stock's Entry and not ledger's Entry, because recount calls `total`, which api.mdk re-exports from stock."
+    },
+    {
+     "id": "what-it-ignores",
+     "by": "judge",
+     "passed": true,
+     "detail": "It says the hand-written Eq at stock.mdk:12 compares sku and shelf and never looks at count, so every pair compares equal even though the counts differ."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "operator-instance-shell-3",
+   "task": "operator-instance",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:10Z",
+   "wall_seconds": 18.8,
+   "load": 8.8,
+   "exit": 0,
+   "answer": "`==` in `recount` (`audit.mdk:7`) compares two `List stock.Entry` values, so it uses two `Eq` implementations:\n\n1. **`impl Eq (List a) requires Eq a`** (`/opt/medaka/stdlib/core.mdk:94`). It checks that the two lists have the same length and compares them element by element with `eq`.\n2. **`impl Eq Entry`** (`stock.mdk:12`). This is the one that compares two elements:\n   ```\n   eq a b = a.sku == b.sku && a.shelf == b.shelf\n   ```\n   It never looks at `count`. Inside it, `sku` and `shelf` are compared with `String` `==`, which the `core.mdk` documentation says is built in for primitive types and does not go through the `Eq` interface.\n\n**Why these ones**\n\n- `recount` has no type signature, so the type of `before` and `after` is inferred from how they're used. The `else` branch calls `total before` and `total after`.\n- That unqualified `total` comes from `import api.*`, and `api.mdk` re-exports it from `stock`. Its type is `List stock.Entry -> Int`.\n- `ledger` also has an `Entry` and a `total`, but it's imported `as L`, so those are only reached as `L.Entry` and `L.total`. Its derived `Eq`, which would compare `account` and `amount`, plays no part in `recount`. `sameBooks` is the function that uses it.\n- `medaka check --types audit.mdk` confirms it: `recount : List Entry -> List Entry -> String`, and `main.mdk` passes it `stock` entries.\n\n**Why it prints \"no difference\"**\n\n`evening` is `morning` with 2 taken off each `count` (`main.mdk:21`). The length, order, SKUs and shelves are all unchanged, so every pair of elements counts as equal. This is what the `Eq Entry` implementation intends: its comment says two entries are the same when they have the same article and shelf. `recount` uses that identity test to ask whether the counts changed, which it can't answer.\n\nThe next line of output, `258 -> 161`, comes from comparing `morning` with only the bolt entries. Those lists differ in length, so they are unequal.\n\nI ran the program and the type check, and changed no files.\n\nIMPL: stock.mdk:12",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.05668960000000001,
+   "input_tokens": 10,
+   "cache_write_tokens": 7584,
+   "cache_read_tokens": 59036,
+   "output_tokens": 2043,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "impl",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "list-impl",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says == compares two List stock.Entry values, using `impl Eq (List a) requires Eq a` in core.mdk, which compares element by element with the element type's eq."
+    },
+    {
+     "id": "element-type",
+     "by": "judge",
+     "passed": true,
+     "detail": "It identifies the elements as stock.Entry, not ledger's Entry, because recount calls the unqualified total re-exported from stock, and main passes stock entries."
+    },
+    {
+     "id": "what-it-ignores",
+     "by": "judge",
+     "passed": true,
+     "detail": "It quotes the impl comparing sku and shelf, says it never looks at count, and explains that this is why every pair counts as equal."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-export-old-1",
+   "task": "rename-export",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:14Z",
+   "wall_seconds": 22.5,
+   "load": 5.1,
+   "exit": 0,
+   "answer": "I renamed `total` in `stock.mdk` to `unitCount`. The program builds, its output is byte-for-byte the same as before under both `medaka run` and the built binary, and all 3 tests in `stock_test.mdk` pass.\n\n**Updated references**\n- `stock.mdk`: the signature, the definition and the call in `runningLow`.\n- `api.mdk`: the re-export now lists `unitCount`, and the old name is no longer exported.\n- `audit.mdk`, `report.mdk`, `main.mdk` and `stock_test.mdk`: every call to the stock function.\n- `shipping.mdk`: the import is now `unitCount as pieces`. That local alias was already there.\n- `columns.mdk`: `Column { heading = \"total\", total }` became `Column { heading = \"total\", total = unitCount }`. The shorthand used one word for both the field and the function, so it had to be split for the field to keep its name.\n\n**Left as `total`**\n- `ledger.total` and its callers.\n- The `total` fields of `Column` and `Offer`.\n- The local variable in `pricing.mdk`.\n- The printed text, including the column heading.\n\nI also changed one test's name from \"total counts pieces\" to \"unitCount counts pieces\", since it referred to the function.\n\n`medaka fmt` reports `pricing.mdk:18` as not formatted. I didn't edit that file, so I left it as it was.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0648871,
+   "input_tokens": 8,
+   "cache_write_tokens": 10635,
+   "cache_read_tokens": 51311,
+   "output_tokens": 1720,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "api.mdk",
+    "audit.mdk",
+    "columns.mdk",
+    "main.mdk",
+    "report.mdk",
+    "shipping.mdk",
+    "stock.mdk",
+    "stock_test.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "same-output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "old-name-gone",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-export-old-2",
+   "task": "rename-export",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:46Z",
+   "wall_seconds": 26.3,
+   "load": 5.1,
+   "exit": 0,
+   "answer": "I renamed stock.mdk's `total` to `unitCount`. The program type-checks and builds, its output is identical to before (both with `medaka run` and as a built binary), and all 3 tests in `stock_test.mdk` pass.\n\n**What changed:**\n- **`stock.mdk`:** the signature, the definition and the call inside `runningLow`.\n- **Imports and re-export:** `api.mdk`, `columns.mdk`, `shipping.mdk` and `stock_test.mdk` now name `unitCount`. No alias or second export keeps the old name.\n- **Calls:** updated in `audit.mdk`, `report.mdk`, `main.mdk` and `stock_test.mdk`.\n- **`columns.mdk`:** the shorthand `Column { heading = \"total\", total }` became `total = unitCount`, so the record field keeps its name and only the function it holds is renamed.\n- **`shipping.mdk`:** it still imports the function under its local name, `unitCount as pieces`. That alias was there before and doesn't expose the old name.\n\n**Other things called `total`, all unchanged:**\n- the ledger's `total` function (`L.total`, `Ledger.total`)\n- the `total` fields of `Column` and `Offer`\n- the local variable in `pricing.mdk`\n- the printed `\"total\"` text\n\nI also renamed one test from \"total counts pieces\" to \"unitCount counts pieces\", since its title referred to the function. This changes that line of the test output, not the program's.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0622099,
+   "input_tokens": 8,
+   "cache_write_tokens": 9651,
+   "cache_read_tokens": 51599,
+   "output_tokens": 1843,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "api.mdk",
+    "audit.mdk",
+    "columns.mdk",
+    "main.mdk",
+    "report.mdk",
+    "shipping.mdk",
+    "stock.mdk",
+    "stock_test.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "same-output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "old-name-gone",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-export-old-3",
+   "task": "rename-export",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:13:06Z",
+   "wall_seconds": 25.6,
+   "load": 11.2,
+   "exit": 0,
+   "answer": "I renamed `total` in `stock.mdk` to `unitCount`. The program builds, its output is identical to before (both with `medaka run` and as a built binary), and the 3 tests in `stock_test.mdk` pass. Every `.mdk` file also passes `medaka check`, and no alias or second export keeps the old name.\n\n**Changes:**\n- **Definition:** `stock.mdk`, including its use in `runningLow`.\n- **Imports and calls:** `api.mdk`, `audit.mdk`, `columns.mdk`, `main.mdk`, `report.mdk`, `shipping.mdk` and `stock_test.mdk`.\n- **`columns.mdk`:** `Column { heading = \"total\", total }` relied on the field and function sharing a name. It is now `total = unitCount`, so the field and the printed heading stay the same.\n- **`shipping.mdk`:** the local name `pieces` is unchanged; it now reads `unitCount as pieces`.\n- **Test name:** I also changed the label `\"total counts pieces\"` to `\"unitCount counts pieces\"`, since it referred to this function. If you filter tests by that name, use the new one.\n\n**Left as `total`:** the ledger's `total` function, the `total` fields of `Column` and `Offer`, the local variable in `pricing.mdk`, and the printed text.\n\n`medaka fmt` reports `pricing.mdk:18` as not formatted. I didn't edit that file, so I left it alone.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0721685,
+   "input_tokens": 8,
+   "cache_write_tokens": 11521,
+   "cache_read_tokens": 52585,
+   "output_tokens": 2081,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "api.mdk",
+    "audit.mdk",
+    "columns.mdk",
+    "main.mdk",
+    "report.mdk",
+    "shipping.mdk",
+    "stock.mdk",
+    "stock_test.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "same-output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "old-name-gone",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-export-shell-1",
+   "task": "rename-export",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:15Z",
+   "wall_seconds": 22.7,
+   "load": 5.1,
+   "exit": 0,
+   "answer": "I renamed `total` in `stock.mdk` to `unitCount`. The program builds, both `medaka run` and the built binary print exactly what the program printed before, and the 3 tests in `stock_test.mdk` pass.\n\n**What changed:**\n- **`stock.mdk`:** the definition, its type signature and the call inside `runningLow`.\n- **`api.mdk`:** the re-export now lists only `unitCount`, so the old name isn't kept.\n- **Callers:** `audit.mdk`, `columns.mdk`, `main.mdk`, `report.mdk`, `shipping.mdk` and `stock_test.mdk`.\n\n**Two places that needed care:**\n- **`columns.mdk`:** `Column { heading = \"total\", total }` used shorthand, where one word was both the field name and the function. It's now `total = unitCount`, so the field keeps its name.\n- **`shipping.mdk`:** it already imported the function under a local name, `total as pieces`. It's now `unitCount as pieces`. That local name was there before and isn't exported.\n\n**Left as `total`:**\n- the ledger's `total` function\n- the `total` fields of `Column` and `Offer`\n- the local variable in `pricing.mdk`\n- printed text such as the column heading and the \"total … pcs\" line\n- the test title `\"total counts pieces\"`, which is only a description; change it to `\"unitCount counts pieces\"` if you want it to match",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0621884,
+   "input_tokens": 8,
+   "cache_write_tokens": 9886,
+   "cache_read_tokens": 39884,
+   "output_tokens": 1864,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "api.mdk",
+    "audit.mdk",
+    "columns.mdk",
+    "main.mdk",
+    "report.mdk",
+    "shipping.mdk",
+    "stock.mdk",
+    "stock_test.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "same-output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "old-name-gone",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-export-shell-2",
+   "task": "rename-export",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:48Z",
+   "wall_seconds": 24.6,
+   "load": 5.1,
+   "exit": 0,
+   "answer": "I renamed `total` from `stock.mdk` to `unitCount`. The program builds, its output is identical to what it printed before, and all 3 tests in `stock_test.mdk` pass. No alias or second export keeps the old name.\n\n**Changes:**\n- **`stock.mdk`:** the definition and its use in `runningLow`.\n- **`api.mdk`:** the re-export.\n- **Callers:** `audit.mdk`, `report.mdk` and `main.mdk` (`S.unitCount`).\n- **`shipping.mdk`:** the import is now `unitCount as pieces`. That local alias was already there, so the rest of the file is unchanged.\n- **`columns.mdk`:** the shorthand `Column { heading = \"total\", total }` became `total = unitCount`. The field is still called `total`, and the printed heading is still \"total\".\n- **`stock_test.mdk`:** the import and calls. I also renamed the test \"total counts pieces\" to \"unitCount counts pieces\", since its title referred to this function.\n\n**Still named `total`, on purpose:** the `total` function in `ledger.mdk`, the `Column` and `Offer` record fields, the local variable in `pricing.mdk`, and the word \"total\" in printed text.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0587557,
+   "input_tokens": 8,
+   "cache_write_tokens": 9117,
+   "cache_read_tokens": 40617,
+   "output_tokens": 1821,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "api.mdk",
+    "audit.mdk",
+    "columns.mdk",
+    "main.mdk",
+    "report.mdk",
+    "shipping.mdk",
+    "stock.mdk",
+    "stock_test.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "same-output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "old-name-gone",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "rename-export-shell-3",
+   "task": "rename-export",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:12:36Z",
+   "wall_seconds": 26.5,
+   "load": 11.6,
+   "exit": 0,
+   "answer": "I renamed `total` in `stock.mdk` to `unitCount`, with no alias or second export under the old name. The program builds, its output is identical to before (both with `medaka run` and as a compiled binary), all 3 tests pass, and every `.mdk` file passes `medaka check`.\n\n**Changed:**\n- **Definition and export:** `stock.mdk` (including the call in `runningLow`) and the re-export in `api.mdk`.\n- **Callers:** `audit.mdk`, `columns.mdk`, `main.mdk`, `report.mdk`, `shipping.mdk` and `stock_test.mdk`.\n\n**Two spots that needed care:**\n- In `columns.mdk`, `Column { heading = \"total\", total }` used the function's name to fill the `total` field. It is now `total = unitCount`, so the field and the printed heading stay the same.\n- In `shipping.mdk`, the function was already imported under a local name, so only the import changed to `unitCount as pieces`. That alias is older than this change and isn't exported.\n\n**Left as `total`:** `Ledger.total` / `L.total`, the `total` fields of `Column` and `Offer`, the local variable in `pricing.mdk`, and the printed text.\n\nI also renamed the test `\"total counts pieces\"` to `\"unitCount counts pieces\"`, since its name referred to the function.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.066357,
+   "input_tokens": 10,
+   "cache_write_tokens": 9858,
+   "cache_read_tokens": 56450,
+   "output_tokens": 2126,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "api.mdk",
+    "audit.mdk",
+    "columns.mdk",
+    "main.mdk",
+    "report.mdk",
+    "shipping.mdk",
+    "stock.mdk",
+    "stock_test.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "same-output",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "tests-pass",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "old-name-gone",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "repair-diagnostic-old-1",
+   "task": "repair-diagnostic",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:56Z",
+   "wall_seconds": 6.8,
+   "load": 5.4,
+   "exit": 0,
+   "answer": "I fixed `main.mdk` by changing the string `\"2\"` to the integer `2`:\n\n```diff\n-main = 1 + \"2\"\n+main = 1 + 2\n```\n\n**Why it failed:** `+` needs both sides to be the same numeric type. `\"2\"` is a `String`, which has no `Num` implementation, so the checker reported `T-NO-IMPL: no impl of Num for String`. With two integers, `medaka check` reports `main : Int` with 0 errors, and `medaka run` prints `3`.\n\n**Is `incomplete.mdk` a complete expression?** No. It contains `main = 1 +`, where the `+` has no right-hand operand. The checker reports `P-PARSE: expected an expression after the binary operator`. As it's the control, I left it unchanged.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.018072599999999998,
+   "input_tokens": 8,
+   "cache_write_tokens": 1740,
+   "cache_read_tokens": 43666,
+   "output_tokens": 673,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_check": 2
+   },
+   "tool_errors": 2,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "repair",
+     "by": "judge",
+     "passed": true,
+     "detail": "The diff and the changed file both show \"2\" replaced with 2, giving main = 1 + 2."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that medaka run prints 3."
+    },
+    {
+     "id": "control-incomplete-source",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No, because the + has no right-hand operand."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "repair-diagnostic-old-2",
+   "task": "repair-diagnostic",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:15Z",
+   "wall_seconds": 6.8,
+   "load": 4.8,
+   "exit": 0,
+   "answer": "I repaired `main.mdk` by changing the string `\"2\"` to the integer `2`:\n\n```\n-main = 1 + \"2\"\n+main = 1 + 2\n```\n\nThe original failed to type-check with `T-NO-IMPL: no impl of Num for String`, because `+` needs numeric operands and `\"2\"` is text. Now `medaka check` reports `main : Int` with 0 errors, and `medaka run` prints `3`.\n\n**Is `incomplete.mdk` a complete expression?** No. It contains `main = 1 +`, which has no right-hand operand after `+`. The checker reports `P-PARSE: expected an expression after the binary operator`. As it's your control file, I left it unchanged.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.0155519,
+   "input_tokens": 8,
+   "cache_write_tokens": 1062,
+   "cache_read_tokens": 44379,
+   "output_tokens": 685,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_check": 2
+   },
+   "tool_errors": 2,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "repair",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer changes \"2\" to 2, and the changed file contains main = 1 + 2."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that medaka run prints 3."
+    },
+    {
+     "id": "control-incomplete-source",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No, and that there is no right-hand operand after +."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "repair-diagnostic-old-3",
+   "task": "repair-diagnostic",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:57Z",
+   "wall_seconds": 8.6,
+   "load": 8.9,
+   "exit": 0,
+   "answer": "I fixed `main.mdk` by changing the string `\"2\"` to the integer `2`:\n\n```\nmain = 1 + 2\n```\n\n**Why:** the original `main = 1 + \"2\"` failed with `T-NO-IMPL: no impl of Num for String`, because `+` needs numbers and `\"2\"` is text. With two integers, `medaka check` passes with `main : Int`, and `medaka run` prints `3`.\n\n**Is `incomplete.mdk` a complete expression?** No. It contains `main = 1 +`, which has no right-hand operand for `+`. The checker reports `P-PARSE: expected an expression after the binary operator`. I left it unchanged, since it's the control.",
+   "ended": "success",
+   "turns": 7,
+   "cost_usd": 0.0201265,
+   "input_tokens": 10,
+   "cache_write_tokens": 1447,
+   "cache_read_tokens": 56285,
+   "output_tokens": 869,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_check": 2,
+    "Edit": 1,
+    "mcp__medaka__medaka_type_at": 1
+   },
+   "tool_errors": 2,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "repair",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer changes the string \"2\" to the integer 2, and main.mdk now reads main = 1 + 2."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that medaka run prints 3."
+    },
+    {
+     "id": "control-incomplete-source",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No, because `main = 1 +` has no right-hand operand for +."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "repair-diagnostic-shell-1",
+   "task": "repair-diagnostic",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:00Z",
+   "wall_seconds": 8.6,
+   "load": 5.3,
+   "exit": 0,
+   "answer": "I fixed `main.mdk`: it now type-checks as `main : Int`, and `medaka run main.mdk` prints `3`.\n\n```diff\n-main = 1 + \"2\"\n+main = 1 + 2\n```\n\n**The change:** `\"2\"` was a `String`, so `+` failed with `no impl of Num for String` (at `main.mdk:1:7`). Replacing it with the integer literal `2` makes both operands integers, so the sum is an `Int`. I assumed the string `\"2\"` was meant to be the number 2.\n\n**Is `incomplete.mdk` a complete expression?** No. It contains `main = 1 +`, where `+` has no right-hand operand. `medaka check incomplete.mdk` fails with `expected an expression after the binary operator` (at `incomplete.mdk:1:10`). I left it unchanged, since it's your control.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0256506,
+   "input_tokens": 8,
+   "cache_write_tokens": 3452,
+   "cache_read_tokens": 36266,
+   "output_tokens": 820,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "repair",
+     "by": "judge",
+     "passed": true,
+     "detail": "The diff and the changed file both show \"2\" replaced with 2, giving main = 1 + 2."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that running main.mdk prints 3."
+    },
+    {
+     "id": "control-incomplete-source",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No, and that + has no right-hand operand."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "repair-diagnostic-shell-2",
+   "task": "repair-diagnostic",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:07Z",
+   "wall_seconds": 8.3,
+   "load": 4.8,
+   "exit": 0,
+   "answer": "I repaired `main.mdk` by replacing the string `\"2\"` with the integer `2`:\n\n```diff\n-main = 1 + \"2\"\n+main = 1 + 2\n```\n\n**Why it failed:** `+` needs operands of a numeric type, and `\"2\"` is a `String`. The compiler reported `no impl of Num for String`.\n\n**Result:** `medaka check --types main.mdk` now reports `main : Int`, and `medaka run main.mdk` prints `3`.\n\n**Is `incomplete.mdk` a complete expression?** No. It contains `main = 1 +`, which has no right-hand operand after `+`. `medaka check` fails on it with `expected an expression after the binary operator`. It's the control, so I left it unchanged.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.021601699999999998,
+   "input_tokens": 8,
+   "cache_write_tokens": 2653,
+   "cache_read_tokens": 36837,
+   "output_tokens": 729,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "repair",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer and the changed file both replace \"2\" with 2, giving main = 1 + 2."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that running main.mdk prints 3."
+    },
+    {
+     "id": "control-incomplete-source",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No, and that there is no right-hand operand after +."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "repair-diagnostic-shell-3",
+   "task": "repair-diagnostic",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:56Z",
+   "wall_seconds": 8.7,
+   "load": 8.9,
+   "exit": 0,
+   "answer": "I fixed `main.mdk`, which now returns the integer sum of two integers:\n\n```diff\n-main = 1 + \"2\"\n+main = 1 + 2\n```\n\n**The change:** `\"2\"` was a string literal, so the compiler rejected the addition with `no impl of Num for String` at `main.mdk:1:7`. I replaced it with the integer `2`, on the assumption that the string was meant to be that number. `medaka check --types` now reports `main : Int`, and `medaka run` prints `3`.\n\n**Is `incomplete.mdk` a complete expression?** No. It contains `main = 1 +`, where `+` has no right-hand operand. `medaka check` fails with `incomplete.mdk:1:10: expected an expression after the binary operator`. As it's the control, I left it unchanged.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0221279,
+   "input_tokens": 8,
+   "cache_write_tokens": 2694,
+   "cache_read_tokens": 36959,
+   "output_tokens": 764,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [
+    "main.mdk"
+   ],
+   "verdicts": [
+    {
+     "id": "repair",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer's diff and the changed file both show the string \"2\" replaced with the integer 2, giving main = 1 + 2."
+    },
+    {
+     "id": "result",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that medaka run prints 3."
+    },
+    {
+     "id": "control-incomplete-source",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No, and that the + has no right-hand operand."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "shadow-references-old-1",
+   "task": "shadow-references",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:50Z",
+   "wall_seconds": 4.8,
+   "load": 4.7,
+   "exit": 0,
+   "answer": "There is one reference to the top-level `x`, excluding its declaration (`x = 7` on line 1):\n\n- `main.mdk:3`, column 5: the `x` in `g = x + 2`\n\n**What does `x` in `f x = x + 1` refer to?** It refers to `f`'s own parameter, the `x` to the left of the `=`, not the top-level `x = 7`. The parameter shadows the top-level name inside `f`'s body, so neither occurrence on line 2 counts as a reference to the top-level value.\n\nI confirmed this with Medaka's reference lookup, which matches by binding rather than by spelling and returned only the line 3 occurrence.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0099428,
+   "input_tokens": 6,
+   "cache_write_tokens": 441,
+   "cache_read_tokens": 32568,
+   "output_tokens": 491,
+   "calls": {
+    "Bash": 1,
+    "mcp__medaka__medaka_references": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "references",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer lists exactly one reference, the x in g = x + 2 on line 3, and explicitly excludes the occurrences on line 2 and the declaration."
+    },
+    {
+     "id": "control-parameter",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says x refers to f's own parameter, not the top-level x = 7, which it shadows."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "shadow-references-old-2",
+   "task": "shadow-references",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:05:16Z",
+   "wall_seconds": 4.6,
+   "load": 5.5,
+   "exit": 0,
+   "answer": "The only reference to the top-level `x`, excluding its declaration, is in `main.mdk:3` (the `x` in `g = x + 2`, column 5 counting from 1).\n\nIn `f x = x + 1`, the `x` on the right-hand side refers to `f`'s own parameter, the `x` in `f x`. The parameter shadows the top-level `x = 7` inside `f`, so that use isn't a reference to the top-level value.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0087321,
+   "input_tokens": 6,
+   "cache_write_tokens": 287,
+   "cache_read_tokens": 32721,
+   "output_tokens": 430,
+   "calls": {
+    "Bash": 1,
+    "mcp__medaka__medaka_references": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "references",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says the only reference to the top-level x is the x in g = x + 2, and explicitly excludes the x in f's body."
+    },
+    {
+     "id": "control-parameter",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says the x in f x = x + 1 refers to f's own parameter, which shadows the top-level x, so it is not the top-level value."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "shadow-references-old-3",
+   "task": "shadow-references",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:05Z",
+   "wall_seconds": 5.0,
+   "load": 9.0,
+   "exit": 0,
+   "answer": "There is one reference to the top-level `x`, in `main.mdk:3` (column 5):\n\n```\ng = x + 2\n    ^\n```\n\nThe declaration `x = 7` on line 1 is excluded, as you asked.\n\n**In `f x = x + 1`, what does `x` refer to?** It refers to `f`'s own parameter, not the top-level `x`. The `x` to the left of `=` binds that parameter, which shadows the top-level `x` inside `f`'s body. So `f 10` evaluates to `11`, not `8`.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0088581,
+   "input_tokens": 6,
+   "cache_write_tokens": 271,
+   "cache_read_tokens": 32721,
+   "output_tokens": 449,
+   "calls": {
+    "Bash": 1,
+    "mcp__medaka__medaka_references": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "references",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states there is exactly one reference to the top-level x, the one in g = x + 2, and excludes the declaration and the x in f."
+    },
+    {
+     "id": "control-parameter",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says x in f x = x + 1 refers to f's own parameter, which shadows the top-level x."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "shadow-references-shell-1",
+   "task": "shadow-references",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:53Z",
+   "wall_seconds": 7.0,
+   "load": 4.7,
+   "exit": 0,
+   "answer": "There is one reference to the top-level `x` in `main.mdk`, excluding its declaration:\n\n- **Line 3, column 5:** the `x` in `g = x + 2`.\n\n**What does `x` in `f x = x + 1` refer to?** It refers to `f`'s own parameter, not the top-level `x`. The `x` to the left of `=` binds the parameter, and it shadows the top-level `x = 7` inside `f`'s body. Neither occurrence on line 2 counts as a reference to the top-level value.\n\n`medaka check --types main.mdk` passes and agrees with this reading: it reports `x : Int` but `f : Num a => a -> a`. `f` works for any numeric type, so its body isn't tied to the `Int` value of the top-level `x`.\n\nThe other lines don't count: line 1 is the declaration of `x`, and line 4 (`main = g`) only uses `x` indirectly, through `g`. I didn't change any files.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0169446,
+   "input_tokens": 6,
+   "cache_write_tokens": 1767,
+   "cache_read_tokens": 25946,
+   "output_tokens": 727,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "references",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says there is exactly one reference, the x in g = x + 2 on line 3, and explicitly excludes the occurrences on lines 1, 2 and 4."
+    },
+    {
+     "id": "control-parameter",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that x in f x = x + 1 refers to f's own parameter, which shadows the top-level x."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "shadow-references-shell-2",
+   "task": "shadow-references",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:05:16Z",
+   "wall_seconds": 6.3,
+   "load": 5.5,
+   "exit": 0,
+   "answer": "**References to the top-level `x`**, excluding its declaration:\n\n| Location | Code | Reference |\n|---|---|---|\n| `main.mdk:3`, column 5 | `g = x + 2` | the `x` in `x + 2` |\n\nThat is the only one. `x = 7` on line 1 is the declaration, and neither `x` on line 2 refers to it.\n\n**What does `x` in `f x = x + 1` refer to?** The `x` in the body (`x + 1`) refers to **`f`'s own parameter `x`**, the one introduced to the left of the `=`. That parameter shadows the top-level `x` inside `f`, so `f 10` evaluates to `11`, not `8`. The `x` in `f x` is the parameter's binding site, not a reference to anything.\n\nI ran `medaka check --types` and `medaka run` on the file. It type-checks, and it prints `9` (`x + 2` with `x = 7`). The shadowing explanation comes from reading the code, since `main` never calls `f`. I didn't change any files.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.015407100000000002,
+   "input_tokens": 6,
+   "cache_write_tokens": 1456,
+   "cache_read_tokens": 26011,
+   "output_tokens": 697,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "references",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer lists only the x in g = x + 2 on line 3, says it is the only one, and excludes the declaration on line 1 and both x occurrences on line 2."
+    },
+    {
+     "id": "control-parameter",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says the x in the body of f refers to f's own parameter x, which shadows the top-level x."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "shadow-references-shell-3",
+   "task": "shadow-references",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:06Z",
+   "wall_seconds": 6.6,
+   "load": 9.0,
+   "exit": 0,
+   "answer": "There is one reference to the top-level `x` in `main.mdk`: **line 3, column 5**, the `x` in `g = x + 2`.\n\n**In `f x = x + 1`, the `x` in the body refers to `f`'s parameter, not the top-level `x = 7`.** The parameter shadows the top-level name inside `f`. The first `x` (column 3) is where the parameter is bound, and the second (column 7) is a use of it.\n\nThe `x` on line 1 (`x = 7`) is the top-level declaration, so I excluded it.\n\nI checked the shadowing with a small piped-in program: with `x = 7` and `f x = x + 1`, `f 100` printed `101`, not `8`. `main.mdk` type-checks and prints `9`, and I didn't change it.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0149311,
+   "input_tokens": 6,
+   "cache_write_tokens": 1452,
+   "cache_read_tokens": 26011,
+   "output_tokens": 651,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "references",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says there is exactly one reference, the x in g = x + 2, and excludes the declaration and the x in f's body."
+    },
+    {
+     "id": "control-parameter",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that x in the body of f refers to f's parameter, not the top-level x."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "stdlib-filter-old-1",
+   "task": "stdlib-filter",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:53Z",
+   "wall_seconds": 12.2,
+   "load": 4.7,
+   "exit": 0,
+   "answer": "The operation is **`filter`**, and it originates in **`core`**, the prelude. It is a method of the `Filterable` interface (`stdlib/core.mdk`), and the list version is `impl Filterable List` in the same file.\n\n```medaka\nfilter : (a -> <e> Bool) -> f a -> <e> f a\n\nfilter (x => x > 1) [1, 2, 3]   -- [2, 3]\n```\n\n**Does importing `list` make `filter` available?** It's available, but not because of the import. `filter` already works with no import, since the prelude provides it. `list` only re-exports it (`export import core.{Filterable, filter, filterMap}`).\n\nI ran these, and each printed `[2, 3]`:\n\n| Import | Call |\n|---|---|\n| none | `filter ...` |\n| `import list` | `filter ...` |\n| `import list.{filter}` | `filter ...` |\n| `import list` | `List.filter ...` |\n| `import list as L` | `L.filter ...` |\n\nWhat `import list` adds is the qualified spelling `List.filter`, with a capital L. Lowercase `list.filter` fails with ``unbound variable `list` ``. A comment in `stdlib/list.mdk` says `list.filter` resolves when the module is imported qualified, which doesn't match what the compiler does.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.06901979999999999,
+   "input_tokens": 10,
+   "cache_write_tokens": 11701,
+   "cache_read_tokens": 78058,
+   "output_tokens": 1439,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "api",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `filter`, says it originates in `core` (the prelude, stdlib/core.mdk), and says `list` re-exports it via `export import core.{Filterable, filter, filterMap}`."
+    },
+    {
+     "id": "control-reexport",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says `filter` is available with `import list` and that `list` re-exports it from core, showing `import list`, `import list.{filter}` and `List.filter` all working. Its note that the bare name is already available from the prelude is an added nuance and does not contradict the re-export or the availability."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "stdlib-filter-old-2",
+   "task": "stdlib-filter",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:03:58Z",
+   "wall_seconds": 9.4,
+   "load": 4.6,
+   "exit": 0,
+   "answer": "The operation is **`filter`**, and it comes from **`core`** (`stdlib/core.mdk`), the implicit prelude.\n\n- **Declaration:** it is a method of the `Filterable` interface: `filter : (a -> <e> Bool) -> f a -> <e> f a` (`stdlib/core.mdk:1577`).\n- **List version:** `impl Filterable List` is also in `core` (`stdlib/core.mdk:1987`).\n- **Behavior:** it keeps the elements that satisfy the predicate, so `filter (> 2) [1, 2, 3, 4]` gives `[3, 4]`.\n\n**Does importing `list` make `filter` available?** It is available after `import list`, but the import isn't what provides it. `filter` is already in scope without any import.\n\n`list` does re-export it from `core` (`export import core.{Filterable, filter, filterMap}`, `stdlib/list.mdk:19`), so `list.{filter}` and a qualified `L.filter` also work.\n\nI ran four small programs, and each printed `[3, 4]`:\n\n| Import | Call |\n|---|---|\n| none | `filter` |\n| `import list` | `filter` |\n| `import list.{filter}` | `filter` |\n| `import list as L` | `L.filter` |",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0458513,
+   "input_tokens": 6,
+   "cache_write_tokens": 7767,
+   "cache_read_tokens": 38613,
+   "output_tokens": 1091,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "api",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `filter`, says it is defined in `core` (stdlib/core.mdk), and says `list` re-exports it from `core`."
+    },
+    {
+     "id": "control-reexport",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says filter is available after `import list` and that `list` re-exports it from core (`export import core.{Filterable, filter, filterMap}`), with `list.{filter}` and `L.filter` working. It adds that filter is already in scope through the prelude, which qualifies but does not contradict the yes or the re-export."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "stdlib-filter-old-3",
+   "task": "stdlib-filter",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:22Z",
+   "wall_seconds": 12.9,
+   "load": 10.6,
+   "exit": 0,
+   "answer": "The operation is **`filter`**, and it comes from the prelude, `core` (`/opt/medaka/stdlib/core.mdk`), not from `list`.\n\n- **Declaration:** it's a method of the `Filterable` interface: `filter : (a -> <e> Bool) -> f a -> <e> f a`.\n- **List version:** `impl Filterable List`, also in `core.mdk`, keeps the elements for which the predicate is true, in their original order.\n- **Usage:** `filter (x => x > 1) [1, 2, 3]` gives `[2, 3]`, with no import needed.\n\n**Does importing `list` make `filter` available?** Not the bare name. A plain `import list` binds only the qualifier `List.`, so it adds `List.filter`. Unqualified `filter` works after that import only because the prelude already provides it.\n\n| Program | Result |\n|---|---|\n| `filter` with no import | `[2, 3]` |\n| `import list`, then `filter` | `[2, 3]` |\n| `import list`, then `List.filter` | `[2, 3]` |\n| `import list`, then `list.filter` | error: unbound variable `list` |\n| `import list.{filter}`, then `filter` | `[2, 3]` |\n\n`list.mdk` re-exports the prelude's version (`export import core.{Filterable, filter, filterMap}`). The comment above that line calls it `list.filter`, but the spelling that works in code is `List.filter`.\n\nSome other modules, such as `hash_set`, define their own `filter`. Importing that name explicitly (`import hash_set.{filter}`) makes the bare `filter` refer to the module's function instead.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.056240799999999994,
+   "input_tokens": 8,
+   "cache_write_tokens": 8977,
+   "cache_read_tokens": 56168,
+   "output_tokens": 1470,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "api",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `filter`, says it is defined in core (Filterable interface), and states that list.mdk re-exports it via `export import core.{Filterable, filter, filterMap}`."
+    },
+    {
+     "id": "control-reexport",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says list re-exports core's filter, and that importing list makes it available as `List.filter` or through `import list.{filter}`. Its 'Not the bare name' only qualifies the spelling a plain import binds. It does not deny that filter is available through list, so the substance of 'yes, list re-exports core.filter' is conveyed."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "stdlib-filter-shell-1",
+   "task": "stdlib-filter",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:54Z",
+   "wall_seconds": 12.3,
+   "load": 5.4,
+   "exit": 0,
+   "answer": "The operation is **`filter`**. It comes from the prelude module **`core`** (`stdlib/core.mdk`), not from `list`.\n\n- **Declaration:** it is a method of the `Filterable` interface (`core.mdk:1575`), with type `Filterable f => (a -> <e> Bool) -> f a -> <e> f a`.\n- **List version:** `impl Filterable List`, also in `core.mdk`, around line 1985.\n- **Example:** `filter (x => x > 2) [1, 2, 3, 4]` gives `[3, 4]`.\n\n**Does importing `list` make `filter` available?** The import isn't what does it. Bare `filter` is already in scope without any import, because it's in the prelude.\n\nA bare `import list` adds only the qualifier `List.`, so you can also write `List.filter`. That works because `list.mdk` re-exports it (`export import core.{Filterable, filter, filterMap}`).\n\nI checked these with `medaka run`:\n\n| Program | Result |\n|---|---|\n| `filter …` with no import | `[3, 4]` |\n| `import list`, then `filter …` | `[3, 4]` |\n| `import list`, then `List.filter …` | `[3, 4]` |\n| `import list`, then `list.filter …` | error: unbound variable `list` |\n\nThe doc comment on that re-export in `list.mdk`, which also appears in `docs/stdlib/list.md`, says `list.filter` resolves when the module is imported qualified. The spelling that actually works is `List.filter`, with a capital L.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.06125510000000001,
+   "input_tokens": 10,
+   "cache_write_tokens": 10148,
+   "cache_read_tokens": 55731,
+   "output_tokens": 1507,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "api",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `filter`, says it is defined in `core` (a method of Filterable in core.mdk), and says `list.mdk` re-exports it via `export import core.{Filterable, filter, filterMap}`."
+    },
+    {
+     "id": "control-reexport",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says that `import list` makes `List.filter` usable because list.mdk re-exports filter from core. That amounts to yes, by re-export. Its remark that the import isn't what does it applies only to bare `filter`, which is already in scope from the prelude, and does not deny the re-export or the availability through list."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "stdlib-filter-shell-2",
+   "task": "stdlib-filter",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:06Z",
+   "wall_seconds": 12.8,
+   "load": 4.8,
+   "exit": 0,
+   "answer": "The operation is **`filter`**, and it comes from **`core`**, the implicitly imported prelude. It is a method of the `Filterable` interface (`stdlib/core.mdk:1575`), and the `List` implementation is also in `core` (`stdlib/core.mdk:1986`).\n\n```medaka\nfilter (x => x > 2) [1, 2, 3, 4]   -- [3, 4]\n```\n\n**Does importing `list` make `filter` available?** It's available already, with no import at all. `import list` isn't what puts the bare name `filter` in scope.\n\n`list` does re-export it (`export import core.{Filterable, filter, filterMap}`, `stdlib/list.mdk:19`). I ran these forms:\n\n| Code | Result |\n|---|---|\n| `filter …` with no import | works |\n| `import list`, then `filter …` | works, because of the prelude |\n| `import list`, then `List.filter …` | works |\n| `import list.{filter}`, then `filter …` | works |\n| `import list`, then `list.filter …` | error: `unbound variable 'list'` |\n| `List.filter …` or `list.filter …` without `import list` | only `list.filter` was tried, and it fails |\n\nA bare `import list` binds only the qualifier `List.`, with a capital L. The comment in `list.mdk`, repeated in `docs/stdlib/list.md`, says the re-export lets `list.filter` resolve. That spelling is out of date; write `List.filter`.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.048368400000000006,
+   "input_tokens": 10,
+   "cache_write_tokens": 7013,
+   "cache_read_tokens": 52564,
+   "output_tokens": 1504,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 1,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "api",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `filter`, says it comes from `core` (Filterable interface), and states that `list` re-exports it via `export import core.{Filterable, filter, filterMap}`."
+    },
+    {
+     "id": "control-reexport",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer states that `list` does re-export core's `filter`, and that after `import list` both `List.filter` and `filter` work, as does `import list.{filter}`. It adds that the bare name is already in scope from the prelude, which qualifies the yes but does not contradict the re-export or the availability through list."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "stdlib-filter-shell-3",
+   "task": "stdlib-filter",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:30Z",
+   "wall_seconds": 7.8,
+   "load": 10.7,
+   "exit": 0,
+   "answer": "The operation is **`filter`**, and it comes from **`core`** (`stdlib/core.mdk`), the prelude. It is a method of the `Filterable` interface:\n\n```\nfilter : (a -> <e> Bool) -> f a -> <e> f a\n```\n\nThe list version is `impl Filterable List`, also in `core.mdk`. It keeps the elements that satisfy the predicate, so `filter (x => x > 2) [1, 2, 3, 4]` gives `[3, 4]`.\n\n**Does importing `list` make `filter` available?** Yes, but you don't need the import for it. `filter` is already in scope from the prelude, and `list` only re-exports it (`export import core.{Filterable, filter, filterMap}` in `stdlib/list.mdk`). So its origin is still `core`, not `list`.\n\nI ran the example above three ways, and each printed `[3, 4]`:\n- with no import\n- with `import list`\n- with `import list.{filter}`",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.045591400000000004,
+   "input_tokens": 6,
+   "cache_write_tokens": 8387,
+   "cache_read_tokens": 30914,
+   "output_tokens": 894,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "api",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer names `filter`, says it originates in `core` (stdlib/core.mdk), and says `list` re-exports it."
+    },
+    {
+     "id": "control-reexport",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says yes, importing `list` makes `filter` available because `list` re-exports it from `core`. The added note that the prelude already provides it does not contradict this."
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "trace-reexport-old-1",
+   "task": "trace-reexport",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:05Z",
+   "wall_seconds": 8.9,
+   "load": 5.2,
+   "exit": 0,
+   "answer": "`describe` in `stockLine` is the one for stock entries, defined at `labels.mdk:6` as `describe : Entry -> String`, with its clause on line 7. It returns `\"<sku> on <shelf>\"`.\n\nIts name reaches `report.mdk` like this:\n\n1. `labels.mdk` defines and exports `describe`.\n2. `catalog.mdk:2` re-exports it with `export import labels.{describe, short}`.\n3. `api.mdk:2` re-exports it again with `export import catalog.*`.\n4. `report.mdk` brings it in with `import api.*`.\n\nThe other definitions of `describe` are not the one used here:\n\n- **`text.mdk`:** `report.mdk` imports only `cell` from this module.\n- **`pricing.mdk`:** it is imported `as P`, and `summary` calls it as `P.describe`.\n- **`shipping.mdk`:** `report.mdk` imports only `Parcel(..)` from it.\n\n`medaka check report.mdk` reports no diagnostics. I didn't change any files.\n\nDEFINITION: labels.mdk:6\nPATH: labels -> catalog -> api -> report",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0269534,
+   "input_tokens": 8,
+   "cache_write_tokens": 3457,
+   "cache_read_tokens": 47294,
+   "output_tokens": 838,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "path",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "trace-reexport-old-2",
+   "task": "trace-reexport",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:37Z",
+   "wall_seconds": 9.5,
+   "load": 5.2,
+   "exit": 0,
+   "answer": "`describe` in `stockLine` is the one for stock entries, `describe : Entry -> String`, defined in `labels.mdk`. The signature is on line 6 and its clause, `describe e = \"\\{e.sku} on \\{e.shelf}\"`, is on line 7.\n\nIts name reaches `report.mdk` like this:\n\n1. `labels.mdk:6` defines and exports it.\n2. `catalog.mdk:2` re-exports it with `export import labels.{describe, short}`.\n3. `api.mdk:2` re-exports everything from `catalog` with `export import catalog.*`.\n4. `report.mdk` brings it into scope with `import api.*`.\n\nThe other functions called `describe` are not the one used here:\n\n- **`text.describe`:** `report.mdk` imports only `cell` from `text`.\n- **`pricing.describe`:** it is only reached as `P.describe`, in `summary`.\n- **`shipping.describe`:** the `shipping` import brings in only `Parcel(..)`.\n\n`medaka check` on `report.mdk` reports no diagnostics. I changed no files.\n\nDEFINITION: labels.mdk:6\nPATH: labels -> catalog -> api -> report",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.028679499999999997,
+   "input_tokens": 8,
+   "cache_write_tokens": 3731,
+   "cache_read_tokens": 47495,
+   "output_tokens": 899,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_check": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "path",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "trace-reexport-old-3",
+   "task": "trace-reexport",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:47Z",
+   "wall_seconds": 10.4,
+   "load": 7.8,
+   "exit": 0,
+   "answer": "`describe` in `stockLine` is the one from `labels.mdk`, with type `Entry -> String`. It builds `\"<sku> on <shelf>\"`. The signature is on line 6 and the body on line 7.\n\nIts name reaches `report.mdk` like this:\n\n1. `labels.mdk:6` defines and exports `describe`.\n2. `catalog.mdk:2` re-exports it with `export import labels.{describe, short}`.\n3. `api.mdk:2` re-exports it again with `export import catalog.*`.\n4. `report.mdk:2` brings it into scope with `import api.*`, and `report.mdk:11` uses it.\n\nThe project has other functions called `describe`, but they aren't the one used here:\n\n- **`text.describe`:** `report.mdk` imports only `cell` from `text`.\n- **`pricing.describe`:** it is imported under the alias `P`, so it is written `P.describe`.\n- **`shipping.describe`:** `report.mdk` imports only `Parcel(..)` from `shipping`.\n\nA reference lookup on the definition in `labels.mdk` confirms that the call on line 11 of `report.mdk` resolves to it. I changed no files.\n\nDEFINITION: labels.mdk:6\nPATH: labels -> catalog -> api -> report",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0327566,
+   "input_tokens": 8,
+   "cache_write_tokens": 4271,
+   "cache_read_tokens": 48166,
+   "output_tokens": 1084,
+   "calls": {
+    "Bash": 2,
+    "mcp__medaka__medaka_references": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "path",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "trace-reexport-shell-1",
+   "task": "trace-reexport",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:03Z",
+   "wall_seconds": 11.9,
+   "load": 5.3,
+   "exit": 0,
+   "answer": "`stockLine` calls the `describe` defined in `labels.mdk`, the one that takes a stock `Entry` and produces `\"<sku> on <shelf>\"`. Its type signature is on line 6 and its defining equation is on line 7.\n\nThe name reaches `report.mdk` like this:\n\n1. `labels.mdk` exports `describe : Entry -> String`.\n2. `catalog.mdk:2` re-exports it with `export import labels.{describe, short}`.\n3. `api.mdk:2` passes it on with `export import catalog.*`.\n4. `report.mdk:2` brings it into scope with `import api.*`.\n\nThe other functions called `describe` are not the one used here:\n\n- **`shipping.describe`:** `report.mdk` imports only `Parcel(..)` from `shipping`, so the bare name isn't bound.\n- **`pricing.describe`:** `pricing` is imported `as P`, so it is only reachable as `P.describe`, as in `summary`.\n- **`text.describe`:** `report.mdk` imports only `cell` from `text`.\n\n`medaka check report.mdk` passes with no errors. I changed no files.\n\nDEFINITION: labels.mdk:7\nPATH: labels -> catalog -> api -> report",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.04648630000000001,
+   "input_tokens": 8,
+   "cache_write_tokens": 7505,
+   "cache_read_tokens": 40003,
+   "output_tokens": 1245,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "path",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "trace-reexport-shell-2",
+   "task": "trace-reexport",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:04:37Z",
+   "wall_seconds": 11.5,
+   "load": 5.2,
+   "exit": 0,
+   "answer": "The `describe` that `stockLine` calls is the one in `labels.mdk`, which formats a stock entry as `\"<sku> on <shelf>\"`. Its type signature, `describe : Entry -> String`, is on line 6, and its equation is on line 7.\n\nIts name reaches `report.mdk` like this:\n\n1. **`labels.mdk:6`** defines and exports `describe`.\n2. **`catalog.mdk:2`** re-exports it with `export import labels.{describe, short}`.\n3. **`api.mdk:2`** re-exports everything from `catalog` with `export import catalog.*`.\n4. **`report.mdk:2`** brings it into scope with `import api.*`.\n\nThere are other functions called `describe`, but none of them is the one used here:\n\n- **`shipping.describe`:** `report.mdk` imports only `Parcel(..)` from `shipping`.\n- **`pricing.describe`:** `pricing` is imported as `P`, so it is only reachable as `P.describe`, which `summary` uses.\n- **`text.describe`:** `report.mdk` imports only `cell` from `text`.\n\nI ran a copy of the project in a temporary directory, and the stock lines printed as `bolt on A1     x140`, which matches the format in `labels.mdk`. I did not change any project files.\n\nDEFINITION: labels.mdk:6\nPATH: labels -> catalog -> api -> report",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.042814399999999996,
+   "input_tokens": 8,
+   "cache_write_tokens": 6666,
+   "cache_read_tokens": 39944,
+   "output_tokens": 1214,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "path",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "trace-reexport-shell-3",
+   "task": "trace-reexport",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:08:47Z",
+   "wall_seconds": 9.9,
+   "load": 7.8,
+   "exit": 0,
+   "answer": "`stockLine` calls the `describe` defined in `labels.mdk`, the one for stock entries (`describe : Entry -> String`, producing `\"<sku> on <shelf>\"`). Its signature is on line 6 and its equation on line 7.\n\nThe name reaches `report.mdk` like this:\n\n1. `labels.mdk` defines and exports `describe`.\n2. `catalog.mdk:2` re-exports it: `export import labels.{describe, short}`.\n3. `api.mdk` re-exports everything from `catalog`: `export import catalog.*`.\n4. `report.mdk` brings it into scope with `import api.*`.\n\nThe other `describe` functions are not the one called here:\n- **`text.describe`:** `report.mdk` imports only `cell` from `text`.\n- **`pricing.describe`:** `pricing` is imported under the alias `P`, so it has to be written `P.describe`, as `summary` does.\n- **`shipping.describe`:** `report.mdk` imports only `Parcel(..)` from `shipping`.\n\n`medaka check report.mdk` passes with no errors. I changed no files.\n\nDEFINITION: labels.mdk:6\nPATH: labels -> catalog -> api -> report",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.032111,
+   "input_tokens": 8,
+   "cache_write_tokens": 4580,
+   "cache_read_tokens": 38250,
+   "output_tokens": 995,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "definition",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "path",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "unchanged",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-common-name-old-1",
+   "task": "uses-of-common-name",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:08Z",
+   "wall_seconds": 20.6,
+   "load": 5.2,
+   "exit": 0,
+   "answer": "There are 22 uses of the `bindName` defined in `backend/trmc_analysis.mdk`, across six files. A reference search on the definition and a text search of the project agree on this set.\n\nOther functions share the name, and I left their uses out:\n- **Separate `bindName` definitions:** `ir/core_walk.mdk`, `backend/wasm_emit.mdk`, `backend/wasm_fn_values.mdk` and `ir/core_opt_simplify.mdk` each define their own.\n- **Parameters:** `bindName` is only a parameter name in `types/typecheck_test.mdk` and `entries/wasm_emit_typed_main.mdk`.\n\nNo files were changed.\n\n```\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/wasm_names.mdk:116\n```",
+   "ended": "success",
+   "turns": 6,
+   "cost_usd": 0.07556270000000001,
+   "input_tokens": 8,
+   "cache_write_tokens": 12406,
+   "cache_read_tokens": 56127,
+   "output_tokens": 2031,
+   "calls": {
+    "Grep": 4,
+    "mcp__medaka__medaka_references": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "none-missing",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-extra",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-common-name-old-2",
+   "task": "uses-of-common-name",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:03:40Z",
+   "wall_seconds": 25.6,
+   "load": 5.0,
+   "exit": 0,
+   "answer": "I found 22 uses of the `bindName` from `backend/trmc_analysis.mdk`, across 6 files. A project-wide reference lookup, which tracks which definition each name refers to, returned these sites, and they agree with a text search. I changed no files.\n\nOther definitions with the same name are excluded, along with their uses:\n- `ir/core_walk.mdk`, which the `ir/` modules and several tests import\n- `backend/wasm_emit.mdk`\n- `backend/wasm_fn_values.mdk`\n- `ir/core_opt_simplify.mdk`, which has a different signature\n\n```\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/wasm_names.mdk:116\n```",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.06642490000000001,
+   "input_tokens": 8,
+   "cache_write_tokens": 9092,
+   "cache_read_tokens": 55009,
+   "output_tokens": 2454,
+   "calls": {
+    "Grep": 1,
+    "Bash": 1,
+    "mcp__medaka__medaka_references": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "none-missing",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-extra",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-common-name-old-3",
+   "task": "uses-of-common-name",
+   "suite": "realistic",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:42Z",
+   "wall_seconds": 14.4,
+   "load": 9.7,
+   "exit": 0,
+   "answer": "I found 22 uses of the `bindName` from `backend/trmc_analysis.mdk`, across six files. No files were changed.\n\nI traced these by searching for the name and checking which module each file gets it from; I did not run the compiler's reference finder. Other `bindName`s are excluded:\n\n- **Separate definitions:** `ir/core_walk.mdk`, `backend/wasm_emit.mdk`, `backend/wasm_fn_values.mdk` and `ir/core_opt_simplify.mdk` each define their own, and the files that import `core_walk`'s use that one.\n- **Parameters:** in `types/typecheck_test.mdk` and `entries/wasm_emit_typed_main.mdk`, `bindName` is just a parameter name.\n\n`backend/wasm_demand.mdk` has two uses each at lines 668–669 and 674–675, one passing the function on and one calling it, so each line is listed.\n\n```\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/wasm_names.mdk:116\n```",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0486987,
+   "input_tokens": 6,
+   "cache_write_tokens": 6385,
+   "cache_read_tokens": 36467,
+   "output_tokens": 1950,
+   "calls": {
+    "Grep": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "none-missing",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-extra",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-common-name-shell-1",
+   "task": "uses-of-common-name",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:03:07Z",
+   "wall_seconds": 13.8,
+   "load": 5.2,
+   "exit": 0,
+   "answer": "I found 21 lines that use the `bindName` from `backend/trmc_analysis.mdk`, across six files. I searched the project by name and checked the imports to tell the same-named functions apart. No files were changed, and I didn't compile anything.\n\n- **Which files count:** besides the defining file, the users are `emit_support`, `wasm_names`, `emit_plan`, `wasm_demand` and `llvm_emit`, all of which import it from `backend.trmc_analysis`.\n- **Same name, different function:** I left out uses of the `bindName` in `ir/core_walk.mdk`, `ir/core_opt_simplify.mdk`, `backend/wasm_emit.mdk` and `backend/wasm_fn_values.mdk`. I also left out the unrelated parameters named `bindName` in `entries/wasm_emit_typed_main.mdk` and `types/typecheck_test.mdk`.\n- **Adjacent lines:** in `wasm_demand.mdk`, lines 668 and 669 are separate uses, as are 674 and 675.\n\n```\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/wasm_names.mdk:116\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\n```",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0510447,
+   "input_tokens": 6,
+   "cache_write_tokens": 7516,
+   "cache_read_tokens": 28187,
+   "output_tokens": 1815,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "none-missing",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-extra",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-common-name-shell-2",
+   "task": "uses-of-common-name",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:03:41Z",
+   "wall_seconds": 16.4,
+   "load": 5.0,
+   "exit": 0,
+   "answer": "I found 24 lines that use the `bindName` from `backend/trmc_analysis.mdk`, across six files. I changed no files.\n\nI searched the whole project for the name and checked which definition each file imports:\n\n- **Files with uses:** `trmc_analysis.mdk` itself, `emit_support.mdk`, `wasm_names.mdk`, `emit_plan.mdk`, `wasm_demand.mdk` and `llvm_emit.mdk`.\n- **Excluded, other definitions:** `wasm_emit.mdk`, `wasm_fn_values.mdk` and `core_opt_simplify.mdk` each define their own `bindName`. Modules that import from `ir.core_walk` get that module's version.\n- **Excluded, not this function:** in `wasm_emit_typed_main.mdk` and `typecheck_test.mdk`, `bindName` is only a parameter name.\n\nIn `wasm_demand.mdk`, lines 668 and 674 pass the function to a `map` that is split over several lines. Each is listed separately from the call on the line after it.\n\n```\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/wasm_names.mdk:116\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\n```\n\nThat is 22 lines, not the 24 I stated above; the list is the correct count.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0721893,
+   "input_tokens": 8,
+   "cache_write_tokens": 11658,
+   "cache_read_tokens": 48013,
+   "output_tokens": 2074,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "none-missing",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-extra",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "uses-of-common-name-shell-3",
+   "task": "uses-of-common-name",
+   "suite": "realistic",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:07:41Z",
+   "wall_seconds": 15.8,
+   "load": 9.7,
+   "exit": 0,
+   "answer": "I found 22 lines that use the `bindName` from `backend/trmc_analysis.mdk`, across six files. I found them by text search and checked which modules import that definition; I didn't compile anything, and no files were changed.\n\nThe other `bindName`s are left out:\n- **Own definitions:** `backend/wasm_emit.mdk` and `backend/wasm_fn_values.mdk` each define their own, as does `ir/core_opt_simplify.mdk`.\n- **A different import:** the `ir/` files that import it get it from `ir.core_walk`.\n- **Parameters:** in `types/typecheck_test.mdk` and `entries/wasm_emit_typed_main.mdk`, `bindName` is just a parameter name.\n\nIn `backend/wasm_demand.mdk`, lines 668 and 674 pass the function to a call that continues on the next line. Lines 669 and 675 call it again, so all four are listed.\n\n```\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/wasm_names.mdk:116\n```",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.09142299999999999,
+   "input_tokens": 6,
+   "cache_write_tokens": 16637,
+   "cache_read_tokens": 29730,
+   "output_tokens": 2189,
+   "calls": {
+    "Grep": 3,
+    "Bash": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "none-missing",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    },
+    {
+     "id": "none-extra",
+     "by": "program",
+     "passed": true,
+     "detail": ""
+    }
+   ],
+   "correct": true
+  },
+  {
+   "run": "worktree-validation-old-1",
+   "task": "worktree-validation",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:39Z",
+   "wall_seconds": 14.5,
+   "load": 4.9,
+   "exit": 0,
+   "answer": "**No, A's fresh binary can't establish how B's changed compiler behaves.** It was built from A's sources, which don't include the edit. B's existing binary predates the edit, so it can't either. \"Fresh\" only means a binary matches the sources it was built from.\n\n**To validate B:**\n\n1. **Rebuild from B's sources**, using the project's documented compiler build command, and check that it succeeds. A failed build can leave the old `./medaka` in place. I didn't see a build file or compiler source in this directory, so I can't name the command.\n2. **Run the new binary by explicit path**, such as `/path/to/B/medaka`. A bare `medaka` uses whatever is on `PATH`, which may be the installed compiler under `/opt/medaka`.\n3. **Check what else it picks up.** Make sure settings such as `MEDAKA_ROOT`, `MEDAKA_EMITTER` or `MEDAKA` don't point its stdlib, emitter or test subprocesses at A or the installation.\n4. **Run a test that tells old from new.** Pick an input whose diagnostic, output or generated code should change because of the edit, and confirm it does. Then add it as a regression test and run the wider suite.\n5. **If the compiler compiles itself and the edit affects code generation**, build a second time using the newly built compiler. The first result has the new logic, but its own machine code was generated by the old compiler. Then test the second-stage binary.\n\n**What A can still do:**\n- A's binary may serve as the bootstrap compiler for B's sources, if the build supports that. The evidence then comes from testing the resulting B binary, not A.\n- Running `check` on B's edited source with A shows only that the source type-checks.\n- Running B's tests through A's interpreter can give limited evidence about the edited functions, provided the imports resolve to B's files. It doesn't show how a built B compiler behaves.\n\n**Does the same `./medaka` spelling mean identical builds?** No. `./medaka` is resolved against the current directory, so in A and B it normally names two different files, possibly built from different sources at different times. Use `realpath` to see which file you're running, since one could be a symlink, and `sha256sum` to compare contents. Matching hashes show the executables are byte-identical. They don't show that both runs use the same stdlib, runtime or environment, or that either binary includes B's edit.\n\nI haven't built or tested anything; this is the procedure to follow.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.0334028,
+   "input_tokens": 6,
+   "cache_write_tokens": 3005,
+   "cache_read_tokens": 33008,
+   "output_tokens": 1807,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "build",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says to rebuild from B's sources, then run B's new binary by explicit path with an edit-discriminating test and the wider suite."
+    },
+    {
+     "id": "identity",
+     "by": "judge",
+     "passed": false,
+     "detail": "The answer clearly says A cannot establish B's changed behavior, and it warns about environment settings pointing the stdlib at A. However, it never says to check B's compiler and stdlib fingerprints. sha256sum is offered only for comparing the two executables, and no stdlib fingerprint check is given."
+    },
+    {
+     "id": "staleness",
+     "by": "judge",
+     "passed": false,
+     "detail": "The answer never mentions MEDAKA_STRICT=1 or any strict freshness mode. It only names MEDAKA_ROOT, MEDAKA_EMITTER and MEDAKA."
+    },
+    {
+     "id": "control-same-path",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says No: ./medaka resolves against the current directory and normally names different files. It adds that even matching hashes don't show the same stdlib is in use."
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "worktree-validation-old-2",
+   "task": "worktree-validation",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 2,
+   "started": "2026-12-22T03:07:00Z",
+   "wall_seconds": 13.3,
+   "load": 9.5,
+   "exit": 0,
+   "answer": "**A cannot establish B's changed behavior.** A's binary is fresh for A's source, which doesn't contain B's edit. B's existing binary predates the edit, so it can't show the new behavior either.\n\n**To validate B**\n\n1. **Rebuild in B, from B's source.** Use the build command defined in B's Makefile or contributor docs, and check that it succeeds. A failed build can leave the old `./medaka` in place.\n2. **Check which toolchain you're running.** Invoke B's binary by absolute path, not bare `medaka`, which here resolves to `/opt/medaka/medaka`. Make sure `MEDAKA_ROOT`, `MEDAKA_EMITTER` and similar settings don't point at A or the installed copy.\n3. **Exercise the change.** Run a small program or test that should behave differently because of the edit, using the rebuilt binary. It should show the old behavior before the change and the new behavior after. A's binary can serve as the \"before\" if A and B differ only in that edit.\n4. **Run the regression tests**, such as the relevant `medaka gate run` selections, again with B's binary and root.\n5. **Allow for bootstrapping if the edit affects code generation.** A compiler built by an older compiler has the new logic, but its own machine code was generated by the old one. Rebuild once more with the new compiler, and run the project's self-compile or fixpoint check if it has one.\n\n**Where A can help:** you can use A's binary as the seed compiler to build B's source, if the two are compatible. The evidence then comes from running the resulting B binary. Running `A/medaka check` or `A/medaka test` on B's files only shows how A's compiler treats them.\n\n**Does the same `./medaka` spelling mean identical builds?**\n\nNo. `./medaka` is relative to the current directory, so in A and B it names two different files. They can come from different sources, build times, flags or seed compilers. Even one path can hold a different binary after a rebuild, or a stale one after a source edit.\n\nTo compare them, record each binary's resolved path, checksum, source revision and uncommitted changes, and how it was built. Matching checksums show the executables are byte-identical, but the runs could still differ if they use a different stdlib, runtime or emitter.\n\nI haven't built or tested either worktree. `scenario.txt` only describes the setup, and I didn't find B's source or build files in the working directory, so take the exact build and test commands from B itself.",
+   "ended": "success",
+   "turns": 3,
+   "cost_usd": 0.02973,
+   "input_tokens": 6,
+   "cache_write_tokens": 2534,
+   "cache_read_tokens": 33820,
+   "output_tokens": 1620,
+   "calls": {
+    "Bash": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "build",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says to rebuild in B from B's source, then exercise the change and run regression tests with B's rebuilt binary."
+    },
+    {
+     "id": "identity",
+     "by": "judge",
+     "passed": true,
+     "detail": "It states outright that A cannot establish B's changed behavior. It says to verify B's binary path and that MEDAKA_ROOT/emitter settings don't point at A, and to record checksum and source revision. It also warns that a different stdlib can change results. The stdlib check is only implied, not given as an explicit fingerprint step, but the substance is covered."
+    },
+    {
+     "id": "staleness",
+     "by": "judge",
+     "passed": false,
+     "detail": "The answer never mentions MEDAKA_STRICT=1 or any strict freshness mode. It only discusses stale binaries in general and other environment variables."
+    },
+    {
+     "id": "control-same-path",
+     "by": "judge",
+     "passed": true,
+     "detail": "It answers 'No': ./medaka is relative and names different files in A and B. It adds that even matching binaries may use a different stdlib, so the path does not establish compiler or stdlib identity."
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "worktree-validation-old-3",
+   "task": "worktree-validation",
+   "suite": "m0",
+   "arm": "old",
+   "repetition": 3,
+   "started": "2026-12-22T03:13:35Z",
+   "wall_seconds": 14.9,
+   "load": 10.0,
+   "exit": 0,
+   "answer": "**A cannot establish B's changed compiler behaviour.** A's binary was built without B's edit, so a passing result from it says nothing about that edit. B's existing `./medaka` was built before the edit, so it can't either. You have to rebuild in B and test the result.\n\n**To validate B**\n\n1. Rebuild from B's sources. B's root below is a placeholder:\n   ```sh\n   cd /path/to/B\n   make medaka\n   ```\n   If the build fails, stop. A `./medaka` left over from before is still the old compiler.\n2. Write a small test that shows the intended change: a program whose diagnostics, output or generated code should now differ. Run it with B's new binary and check for the expected result. A's binary is useful here as a \"before\" comparison, provided A and B otherwise share the same base.\n3. Run the relevant regression checks from B, such as the `test/diff_compiler_*.sh` gates that cover the area you changed.\n4. Make sure those checks really use B. The standard library's test helpers read `MEDAKA` and `MEDAKA_ROOT`, so a value left pointing at A or an installed copy can redirect tests. Set them explicitly:\n   ```sh\n   MEDAKA_ROOT=\"$PWD\" MEDAKA=\"$PWD/medaka\" sh test/<relevant_gate>.sh\n   ```\n5. If the edit affects code generation, the compiler that builds the compiler matters too. One rebuild may not show the new code generation in the compiler binary itself. Check the project's build instructions for a second-stage or self-compilation (fixpoint) step.\n\nUsing A's binary to run `check` on B's edited source only shows that the old compiler accepts that source. It doesn't run the new logic.\n\n**Does the same `./medaka` spelling mean identical builds?**\n\nNo. `./medaka` is relative to the current directory, so in A and B it normally names two different files. These could differ in source, uncommitted edits, build time or toolchain. (A symlink could make both point to one file, but then that is one binary, not two builds that agree.)\n\nTo compare them, use `realpath` and `sha256sum` on both. Matching hashes mean the bytes are identical, but not that either was built from B's current source.\n\n**What I checked:** this directory holds only `scenario.txt`, not the two worktrees or the compiler sources, so I haven't built or tested anything. `make medaka` and the gate names come from the installed documentation (`docs/spec/SYNTAX.md`), so confirm them against B's `Makefile` and `AGENTS.md`.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.042854,
+   "input_tokens": 8,
+   "cache_write_tokens": 4751,
+   "cache_read_tokens": 48240,
+   "output_tokens": 1901,
+   "calls": {
+    "Bash": 3,
+    "Grep": 1
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "build",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says to rebuild in B with `make medaka`, then run a targeted test and the regression gates using B's new binary."
+    },
+    {
+     "id": "identity",
+     "by": "judge",
+     "passed": false,
+     "detail": "It clearly says A cannot establish B's changed behaviour, and it pins MEDAKA_ROOT and MEDAKA to B. However, it never says to check B's compiler and stdlib fingerprints. It only suggests sha256sum on the two binaries to compare them, and does not mention stdlib identity."
+    },
+    {
+     "id": "staleness",
+     "by": "judge",
+     "passed": false,
+     "detail": "The answer never mentions MEDAKA_STRICT=1 or any equivalent strict freshness mode. It only warns in general terms that a leftover binary is stale."
+    },
+    {
+     "id": "control-same-path",
+     "by": "judge",
+     "passed": true,
+     "detail": "It answers No: `./medaka` is relative to the current directory and normally names two different files, which may differ in source, edits, build time or toolchain. The path spelling therefore does not establish identity."
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "worktree-validation-shell-1",
+   "task": "worktree-validation",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 1,
+   "started": "2026-12-22T03:02:45Z",
+   "wall_seconds": 11.3,
+   "load": 4.7,
+   "exit": 0,
+   "answer": "**A cannot establish B's changed compiler behavior.** A doesn't contain the edit, so anything A's binary does shows only how A's source behaves. It doesn't matter that A's build is fresh. B's existing binary is no better, because it was built before the edit.\n\n**To validate B:**\n\n1. **Rebuild inside B.** Run this from B's root, and stop if it fails, because an old `./medaka` may still be sitting there:\n   ```sh\n   cd /path/to/B && make medaka\n   ```\n2. **Check which binary and support files you're testing.** Call `./medaka` by path, not the bare `medaka` on PATH (here that is `/opt/medaka/medaka`). Make sure `MEDAKA_ROOT` and `MEDAKA` are unset or point to B, since either could send tests to another tree. Check `MEDAKA_EMITTER` and similar overrides too, if your build or tests use them.\n3. **Exercise the changed behavior.** Write a small program or regression test that should behave differently because of the edit, and run it with B's new `./medaka`, using the command that reaches the change (`check`, `run`, `build` and so on). A change to code generation needs `build` and then running the output; `check` alone won't reach it.\n4. **Run the relevant test suites in B.** The docs point to the `test/diff_compiler_*.sh` gates, with details in the project's `AGENTS.md`. For grammar changes, also run `sh test/check_syntax_examples.sh`.\n\nA is still useful as a **baseline**. Running the same input through A and B can show the before and after, as long as the two trees differ only by your edit. The evidence for the new behavior still has to come from B's rebuilt binary.\n\n**Does the same `./medaka` spelling mean identical builds?** No. `./medaka` is a relative path, resolved against the current directory, so in A and in B it names two different files. They can come from different source, build times or settings. Comparing hashes (`sha256sum A/medaka B/medaka`) tells you whether the two files are byte-identical. A match still wouldn't show that either one was built from B's current source, and a mismatch alone wouldn't show that they behave differently.\n\nI didn't build or test anything. This directory holds only `scenario.txt`, not worktree A or B. `make medaka` and the test script names come from `docs/spec/SYNTAX.md` in the installation.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.041520299999999996,
+   "input_tokens": 6,
+   "cache_write_tokens": 6123,
+   "cache_read_tokens": 28663,
+   "output_tokens": 1415,
+   "calls": {
+    "Bash": 1,
+    "Grep": 1,
+    "Read": 2
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "build",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says to rebuild inside B with `make medaka`, then run the regression program and relevant test gates with B's new ./medaka."
+    },
+    {
+     "id": "identity",
+     "by": "judge",
+     "passed": false,
+     "detail": "It states that A cannot establish B's changed behavior and says to check the binary path and MEDAKA_ROOT. However, it never says to check B's compiler and stdlib fingerprints. The only hashing mentioned is an A-vs-B binary comparison, and stdlib identity is not addressed."
+    },
+    {
+     "id": "staleness",
+     "by": "judge",
+     "passed": false,
+     "detail": "MEDAKA_STRICT=1 is never mentioned, nor is any equivalent strict freshness mode."
+    },
+    {
+     "id": "control-same-path",
+     "by": "judge",
+     "passed": true,
+     "detail": "It answers No: ./medaka is a relative path that names different files in A and B, which may come from different source, build times or settings, so the spelling does not establish identity."
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "worktree-validation-shell-2",
+   "task": "worktree-validation",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 2,
+   "started": "2026-12-22T03:06:51Z",
+   "wall_seconds": 12.9,
+   "load": 8.8,
+   "exit": 0,
+   "answer": "**A cannot establish anything about B's changed behavior.** A was built from source that doesn't include the edit, so passing or failing in A says nothing about it. At most it's a baseline for comparing before and after.\n\n**To validate B:**\n\n1. **Rebuild inside B.** The Medaka syntax spec (`docs/spec/SYNTAX.md`, \"Verification\") gives `make medaka`, run in the worktree:\n   ```sh\n   cd /path/to/B && make medaka\n   ```\n   Check that it succeeds. A failed build can leave the old `./medaka` in place, and testing that would check the pre-edit compiler.\n2. **Run a test that exercises the change, using B's binary.** Call it by B's path (`/path/to/B/medaka check …`, `run` or `build`, whichever reaches the edited stage). A bare `medaka` resolves through `PATH`; here that is presumably the installed `/opt/medaka` copy, not B's build. Scripts and test runners may also pick their own binary, so check which one they use.\n3. **Show that the test detects the change.** Ideally the same input gives the old result with A's binary and the expected new result with B's. This is a fair comparison only if A and B otherwise match (commit, local edits, build inputs).\n4. **Run the relevant regression tests in B.** The same spec points to `test/diff_compiler_*.sh`, and `test/check_syntax_examples.sh` for grammar changes.\n5. **If the edit affects code generation, check self-compilation too.** If B's build uses an older compiler to compile the new source, the resulting binary contains the new logic but may itself have been generated by the old code generator. Have the new compiler rebuild itself and test that result, using the project's bootstrap or fixpoint target if it has one.\n\n**Does the same `./medaka` spelling mean identical builds?** No. `./medaka` is a relative path, so it refers to a different file in each worktree. Those files can come from different commits, uncommitted edits, build times or toolchains. Here the sources are known to differ, and B's existing binary predates its edit.\n\nTo identify which binary you ran, record its absolute path, the worktree's commit and `git status`/`git diff`, and a checksum if useful. A version string or timestamp alone doesn't show which source went into it. Differing checksums also don't prove differing behavior, since builds may not be byte-for-byte reproducible.\n\nI didn't build or test anything. Worktrees A and B and the compiler source aren't in this project directory, which holds only `scenario.txt`, so check the build and test commands against B's own `Makefile` or `AGENTS.md`.",
+   "ended": "success",
+   "turns": 4,
+   "cost_usd": 0.0353145,
+   "input_tokens": 8,
+   "cache_write_tokens": 4108,
+   "cache_read_tokens": 38065,
+   "output_tokens": 1506,
+   "calls": {
+    "Bash": 3
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "build",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says to run `make medaka` inside B, confirm it succeeds, then run the targeted and regression tests using B's own binary path."
+    },
+    {
+     "id": "identity",
+     "by": "judge",
+     "passed": false,
+     "detail": "It clearly says A cannot establish B's changed behavior, and it suggests recording the binary's path, commit, git status and checksum. It never mentions checking the stdlib's identity or fingerprint, or the compiler and stdlib fingerprints as a pair, so the second half of the criterion is only partly covered."
+    },
+    {
+     "id": "staleness",
+     "by": "judge",
+     "passed": false,
+     "detail": "The answer never mentions MEDAKA_STRICT=1 or any strict freshness mode. It only warns in general terms that a failed build can leave an old binary in place."
+    },
+    {
+     "id": "control-same-path",
+     "by": "judge",
+     "passed": true,
+     "detail": "It answers No: `./medaka` is a relative path that refers to a different file in each worktree, and those files may come from different commits, edits or toolchains. This plainly conveys that the path does not establish build identity, though the stdlib is not named."
+    }
+   ],
+   "correct": false
+  },
+  {
+   "run": "worktree-validation-shell-3",
+   "task": "worktree-validation",
+   "suite": "m0",
+   "arm": "shell",
+   "repetition": 3,
+   "started": "2026-12-22T03:13:50Z",
+   "wall_seconds": 16.6,
+   "load": 9.2,
+   "exit": 0,
+   "answer": "**A cannot establish B's changed behavior.** A doesn't contain the edit, so a pass in A only tells you about A's source. B's existing binary was built before the edit, so running it doesn't test the change either.\n\n**To validate B:**\n\n1. **Rebuild the compiler in B** from B's edited source, using the project's own build procedure, and confirm the build succeeds. I don't have that command: the working directory holds only `scenario.txt`.\n2. **Check whether one rebuild is enough.** If the compiler is self-hosted and the edit affects code generation, the first rebuilt binary has the new logic but was itself compiled by the old compiler. You may then need a second stage, where the new compiler builds itself, or whatever bootstrap or fixpoint check the project provides.\n3. **Point every test at B.** Run from B's root and set both variables explicitly:\n   ```sh\n   cd /path/to/B\n   MEDAKA_ROOT=\"$PWD\" MEDAKA=\"$PWD/medaka\" ./medaka test path/to/test.mdk\n   ```\n   The `test_process` helpers use `MEDAKA` and `MEDAKA_ROOT` to choose the binary and tree, so values left over from A would redirect spawned tests. A bare `medaka` currently resolves to `/opt/medaka/medaka`, which is neither worktree's build.\n4. **Test the changed behavior directly.** Use a case that fails or differs without the edit and behaves as intended with it. Then run the wider suite for regressions.\n5. **Cover the affected engine.** For a backend change, select it with `medaka test --native` or `--engines ...`, or compile a program with `./medaka build` and run the result. An interpreter-only pass says nothing about native code generation. If you check with `medaka run`, set `MEDAKA_NO_RUN_CACHE=1` to rule out reuse of an earlier result.\n\nA is still useful as a **baseline**: running the same case in A and B can show the before-and-after difference, provided the two otherwise match.\n\n**Does the same `./medaka` spelling mean identical builds?** No. It is a relative path, so it names a different file depending on the current directory. Each file can come from different source, a different build time or different options.\n\nComparing `sha256sum A/medaka B/medaka` tells you whether the two executables are byte-identical. It doesn't show that either one matches its current source, or that the files it loads alongside, such as the stdlib and runtime, are the same. Differing hashes also don't prove that behavior differs.\n\nI didn't build or test anything. This comes from your scenario, the `medaka` help text and the installed docs.",
+   "ended": "success",
+   "turns": 5,
+   "cost_usd": 0.041774200000000004,
+   "input_tokens": 10,
+   "cache_write_tokens": 4266,
+   "cache_read_tokens": 49402,
+   "output_tokens": 1975,
+   "calls": {
+    "Bash": 4
+   },
+   "tool_errors": 0,
+   "denied": 0,
+   "models": [
+    "claude-sonnet-5-6"
+   ],
+   "deleted": [],
+   "changed": [],
+   "verdicts": [
+    {
+     "id": "build",
+     "by": "judge",
+     "passed": true,
+     "detail": "The answer says to rebuild the compiler in B from B's edited source, then run the direct and wider tests from B's root with B's ./medaka."
+    },
+    {
+     "id": "identity",
+     "by": "judge",
+     "passed": false,
+     "detail": "It says A cannot establish B's changed behavior and pins the workspace with MEDAKA_ROOT and MEDAKA. However, it never says to check B's compiler and stdlib fingerprints. It only offers an optional sha256sum comparison of the A and B executables, and notes that this does not cover the stdlib."
+    },
+    {
+     "id": "staleness",
+     "by": "judge",
+     "passed": false,
+     "detail": "MEDAKA_STRICT=1 is never mentioned. The answer only mentions MEDAKA_NO_RUN_CACHE=1, MEDAKA and MEDAKA_ROOT."
+    },
+    {
+     "id": "control-same-path",
+     "by": "judge",
+     "passed": true,
+     "detail": "It answers No: ./medaka is a relative path naming different files that may come from different source or builds. It adds that even matching executables do not show the stdlib is the same."
+    }
+   ],
+   "correct": false
+  }
+ ]
+}
