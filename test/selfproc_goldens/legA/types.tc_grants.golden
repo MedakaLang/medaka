@@ -1,7 +1,6 @@
 appSpineArgCount : Expr -> Int
 callBoundRow : Bool -> EffRow -> EffRow
 calleeTakesGrants : GrantCallee -> Bool
-callsItsOwnRow : EffRow -> EffRow -> Bool
 catalogCallee : GraphCtx -> String -> GrantCallee
 changesFileRow : EffRow -> EffRow -> Bool
 changesPackedFileBound : Bool -> Mono -> Mono -> Bool
@@ -26,11 +25,13 @@ grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOrder : Scheme -> List Int
 grantsEnabled : GraphCtx -> Unit -> Bool
 hasFileBoundValue : Mono -> Bool
+hasOpenFileRow : Mono -> Bool
 markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 moduleValueBounds : String -> Map String a -> Map String a
+performedRow : Int -> Mono -> Option EffRow
 recordCallBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordCallFileBound : ModuleCtx -> Bool -> Expr -> EffRow -> Unit
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
@@ -39,23 +40,25 @@ recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordForcedBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordForcedBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
+recordFunctionBoundAt : ModuleCtx -> ScopeId -> Expr -> Int -> Mono -> Unit
 recordGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
+recordInstanceFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Unit
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Option Int -> Unit
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
-recordSlotBoundAt : ModuleCtx -> ScopeId -> SlotUse -> Expr -> Mono -> Mono -> Unit
+recordSlotBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
-recordValueFileBound : ModuleCtx -> SlotUse -> Expr -> Mono -> Mono -> Unit
+recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 rowMayBoundCall : EffRow -> Bool
 rowNamesAuthority : EffRow -> Bool
 sameConstantBound : Mono -> Mono -> Bool
+sameRows : Mono -> Mono -> Bool
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
-slotKeepsCalls : Mono -> Mono -> Bool
 unplacedFileBound : ModuleCtx -> String -> Unit
 unsettledFileRow : EffRow -> EffRow -> Bool
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool

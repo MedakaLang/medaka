@@ -87,6 +87,7 @@ escapedRemedy : List String -> String
 escapedSigVarsMsg : String -> List String -> String
 exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
+existentialFieldReadMsg : String -> String -> String
 existentialScopeMsg : Option String -> String
 ffiArrowNote : Int -> Int -> String
 fieldDeclDescr : (String, RecordInfo) -> String
@@ -140,8 +141,6 @@ localCyclicValueMsg : String -> List String -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
 missingArgNames : List String
-missingConstraintMsg : String -> String -> String -> String
-missingConstraintVecMsg : String -> String -> List String -> String
 missingFieldMsg : String -> String -> String
 missingImplMethodMsg : String -> List Ty -> String -> String
 msgAtKey : String -> Option Loc -> String
@@ -222,7 +221,7 @@ u64RangeText : String
 unannotatedGradedParamMsg : String -> String -> List Kind -> String
 unannotatedRowParamMsg : String -> String -> String
 unboundVarMsg : String -> String
-undeclaredConstraintMsg : String -> Ty -> String -> String -> String
+uncoveredGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> IfaceRef -> List Mono -> String
 undeclaredFieldMsg : String -> Option String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String

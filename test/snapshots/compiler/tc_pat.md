@@ -622,7 +622,7 @@ closeExistentialScope mctx (ExistentialScope opened level) t loc =
 -- A record's params and authorities freshened together; the constructor's
 -- existentials are OPENED (rigid cells, parked at the pattern site) rather
 -- than freshened flexible — the record-pattern twin of `instantiateCtorPattern`.
--- A record CREATE goes through `instantiateRecordShared`, which freshens every
+-- A record CREATE goes through `instantiateRecordPacking`, which freshens every
 -- authority flexible, since packing takes the value's own index.
 instantiateRecordOpening : ModuleCtx ->
   RecordInfo ->

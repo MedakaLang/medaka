@@ -1,5 +1,5 @@
 # META
-source_lines=2245
+source_lines=2281
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_elab: dict-passing elaboration (`dictPass`), the grant rewrite (`grantWholeDomain`),
@@ -881,10 +881,8 @@ grantExprInner gctx pe (e@(EApp _ _))
   | boundCalleeOutrunsArgument gctx e = grantSpineInOrder gctx pe e
   | calleeIsBound gctx e = mapChildExprs (grantExpr gctx pe) e
   | otherwise = grantApp gctx pe e
--- `x |> f a` is the application `f a x` (`lowerBinop`, compiler/ir/core_ir_lower.mdk).
-grantExprInner gctx pe (EBinOp "|>" x f _)
-  | boundCalleeOutrunsArgument gctx (EApp f x) =
-    grantSpineInOrder gctx pe (EApp f x)
+grantExprInner gctx pe (e@(EBinOp "|>" _ _ _))
+  | boundCalleeOutrunsArgument gctx e = grantSpineInOrder gctx pe e
 grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
 grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
@@ -963,9 +961,10 @@ calleeIsBound gctx e
   | Map.isEmpty gctx.graphRun.grants.gsPassingValueBounds.value = False
   | otherwise = go e
   where
-    go (ELoc _ inner) = go inner
-    go (EApp callee _) = hasValueBound gctx callee || go callee
-    go _ = False
+    go e = match spineNode e
+      Wrapped inner => go inner
+      Applied callee _ => hasValueBound gctx callee || go callee
+      Head => False
 
 -- An application evaluates every argument of its spine before it applies the head
 -- (EFFECTS-SEMANTICS §2.3: a bound changes no value).  A bound placed on `f a` in
@@ -976,24 +975,42 @@ boundCalleeOutrunsArgument gctx e
   | Map.isEmpty gctx.graphRun.grants.gsPassingValueBounds.value = False
   | otherwise = go False e
   where
-    -- Only an application's own spine is read: any other expression ends it.
-    -- lint-disable-next-line rule-walker-wildcard
-    go computes (ELoc _ inner) =
-      computes && isSpine inner && hasValueBound gctx inner || go computes inner
-    go computes (EApp callee arg) =
-      let later = computes || not (isEvaluated arg)
-      later && isSpine callee && hasValueBound gctx callee || go later callee
-    go _ _ = False
+    go computes e = match spineNode e
+      Wrapped inner =>
+        computes && isSpine inner && hasValueBound gctx inner
+          || go computes inner
+      Applied callee arg =>
+        let later = computes || not (isEvaluated arg)
+        later && isSpine callee && hasValueBound gctx callee || go later callee
+      Head => False
+
+-- A node of an application's spine as `lower` (compiler/ir/core_ir_lower.mdk) reads
+-- one: an annotation and a source location are the expression they wrap, and
+-- `x |> f a` is the application `f a x` (`lowerBinop`).
+data SpineNode = Wrapped Expr | Applied Expr Expr | Head
+
+spineNode : Expr -> SpineNode
+spineNode (ELoc _ e) = Wrapped e
+spineNode (EAnnot e _) = Wrapped e
+spineNode (EHeadAnnot e _) = Wrapped e
+spineNode (EDoOrigin _ e) = Wrapped e
+spineNode (EApp callee arg) = Applied callee arg
+spineNode (EBinOp "|>" arg callee _) = Applied callee arg
+-- Any other expression ends the spine: it is the head.
+-- lint-disable-next-line rule-walker-wildcard
+spineNode _ = Head
 
 isSpine : Expr -> Bool
-isSpine (ELoc _ e) = isSpine e
-isSpine (EApp _ _) = True
-isSpine _ = False
+isSpine e = match spineNode e
+  Wrapped inner => isSpine inner
+  Applied _ _ => True
+  Head => False
 
--- Evaluating [e] computes nothing.
+-- Evaluating [e] computes nothing.  An integer literal can: at a program's own `Num`
+-- type it is a call to that type's `fromInt`.
 isEvaluated : Expr -> Bool
 isEvaluated (ELoc _ e) = isEvaluated e
-isEvaluated (EVar _ | ERef _ _ | ELit _ | ENumLit _ _ _ | ELam _ _) = True
+isEvaluated (EVar _ | ERef _ _ | ELit _ | ELam _ _) = True
 isEvaluated _ = False
 
 -- The spine [e] with its head and arguments bound first, in the order the program
@@ -1015,24 +1032,43 @@ boundSpine gctx pe spine = go spine
         ELoc l inner =>
           let (binds, applied) = go inner
           (binds, ELoc l (placeValueBounds gctx inner applied))
-        EApp callee arg =>
-          let (binds, applied) = go callee
-          let (more, x) = nameArgument gctx.graphRun.grants arg
-          (more ++ binds, EApp (placeValueBounds gctx callee applied) x)
-        _ => ([], grantExprInner gctx pe e)
+        EAnnot inner ty =>
+          let (binds, applied) = go inner
+          (binds, EAnnot (placeValueBounds gctx inner applied) ty)
+        EHeadAnnot inner ty =>
+          let (binds, applied) = go inner
+          (binds, EHeadAnnot (placeValueBounds gctx inner applied) ty)
+        EDoOrigin l inner =>
+          let (binds, applied) = go inner
+          (binds, EDoOrigin l (placeValueBounds gctx inner applied))
+        _ => match spineNode e
+          Applied callee arg =>
+            let (binds, applied) = go callee
+            let (more, x) = nameArgument gctx.graphRun.grants arg
+            (more ++ binds, EApp (placeValueBounds gctx callee applied) x)
+          Wrapped _ | Head => ([], grantExprInner gctx pe e)
 
 -- The spine [e], no application of which is bounded, over names for its arguments.
 nameArguments : GrantState -> Expr -> (List (String, Expr), Expr)
 nameArguments st (ELoc l e) =
   let (binds, renamed) = nameArguments st e
   (binds, ELoc l renamed)
-nameArguments st (EApp f arg) =
-  let (binds, renamed) = nameArguments st f
-  let (more, x) = nameArgument st arg
-  (more ++ binds, EApp renamed x)
-nameArguments st head
-  | isReference head || isEvaluated head = ([], head)
-  | otherwise = nameArgument st head
+nameArguments st (EAnnot e ty) =
+  let (binds, renamed) = nameArguments st e
+  (binds, EAnnot renamed ty)
+nameArguments st (EHeadAnnot e ty) =
+  let (binds, renamed) = nameArguments st e
+  (binds, EHeadAnnot renamed ty)
+nameArguments st (EDoOrigin l e) =
+  let (binds, renamed) = nameArguments st e
+  (binds, EDoOrigin l renamed)
+nameArguments st e = match spineNode e
+  Applied f arg =>
+    let (binds, renamed) = nameArguments st f
+    let (more, x) = nameArgument st arg
+    (more ++ binds, EApp renamed x)
+  Wrapped _ | Head =>
+    if isReference e || isEvaluated e then ([], e) else nameArgument st e
 
 -- A name whose occurrence takes evidence or grants, which the walk reads off it.
 isReference : Expr -> Bool
@@ -2398,7 +2434,7 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "grantExprInner" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EApp (EVar "grantBody") (EVar "gctx")) (EVar "pe")) (EVar "body"))))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PAs "e" (PCon "EApp" PWild PWild))) (EIf (EApp (EApp (EVar "boundCalleeOutrunsArgument") (EVar "gctx")) (EVar "e")) (EApp (EApp (EApp (EVar "grantSpineInOrder") (EVar "gctx")) (EVar "pe")) (EVar "e")) (EIf (EApp (EApp (EVar "calleeIsBound") (EVar "gctx")) (EVar "e")) (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "grantApp") (EVar "gctx")) (EVar "pe")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "EBinOp" (PLit (LString "|>")) (PVar "x") (PVar "f") PWild)) (EIf (EApp (EApp (EVar "boundCalleeOutrunsArgument") (EVar "gctx")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EApp (EApp (EApp (EVar "grantSpineInOrder") (EVar "gctx")) (EVar "pe")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PAs "e" (PCon "EBinOp" (PLit (LString "|>")) PWild PWild PWild))) (EIf (EApp (EApp (EVar "boundCalleeOutrunsArgument") (EVar "gctx")) (EVar "e")) (EApp (EApp (EApp (EVar "grantSpineInOrder") (EVar "gctx")) (EVar "pe")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "grantExprInner" ((PVar "gctx") PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EApp (EVar "grantUse") (EVar "gctx")) (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EMatch (EApp (EApp (EApp (EApp (EVar "methodGrantUse") (EVar "gctx")) (EVar "pe")) (EVar "n")) (EVar "ev")) (arm (PCon "MethodGrants" (PVar "arity") (PVar "grants")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev"))) (EVar "arity")) (EVar "grants")) (EListLit))) (arm (PCon "NoGrants") () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "ELet" (PVar "m") (PVar "r") (PCon "PVar" (PVar "x") (PVar "xloc") (PVar "bid")) (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "xloc")) (EVar "bid"))) (EApp (EApp (EApp (EVar "grantLocalRhs") (EVar "gctx")) (EVar "x")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e1")))) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e2"))))
@@ -2417,25 +2453,34 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "grantApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantApp" ((PVar "gctx") (PVar "pe") (PVar "e")) (EMatch (EApp (EApp (EVar "grantSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev")) (PVar "args")) () (EMatch (EApp (EApp (EVar "grantOccOf") (EVar "gctx")) (EVar "ev")) (arm (PCon "Some" (PVar "occ")) () (EMatch (EFieldAccess (EVar "occ") "goTrailing") (arm (PCon "Some" (PVar "arity")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "r"))) (EVar "arity")) (EApp (EApp (EVar "grantTerms") (EVar "gctx")) (EVar "occ"))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "args")))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e"))))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e"))))) (arm (PTuple (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev")) (PVar "args")) () (EMatch (EApp (EApp (EApp (EApp (EVar "methodGrantUse") (EVar "gctx")) (EVar "pe")) (EVar "n")) (EVar "ev")) (arm (PCon "MethodGrants" (PVar "arity") (PVar "grants")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev"))) (EVar "arity")) (EVar "grants")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "args")))) (arm (PCon "NoGrants") () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e"))))) (arm PWild () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e")))))
 (DTypeSig false "calleeIsBound" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "calleeIsBound" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "EApp" (PVar "callee") PWild)) (EBinOp "||" (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee")) (EApp (EVar "go") (EVar "callee")))) (clause (PWild) (EVar "False")))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "calleeIsBound" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Wrapped" (PVar "inner")) () (EApp (EVar "go") (EVar "inner"))) (arm (PCon "Applied" (PVar "callee") PWild) () (EBinOp "||" (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee")) (EApp (EVar "go") (EVar "callee")))) (arm (PCon "Head") () (EVar "False")))))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "boundCalleeOutrunsArgument" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "boundCalleeOutrunsArgument" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "computes") (PCon "ELoc" PWild (PVar "inner"))) (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "computes") (EApp (EVar "isSpine") (EVar "inner"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "inner"))) (EApp (EApp (EVar "go") (EVar "computes")) (EVar "inner")))) (clause ((PVar "computes") (PCon "EApp" (PVar "callee") (PVar "arg"))) (EBlock (DoLet false false (PVar "later") (EBinOp "||" (EVar "computes") (EApp (EVar "not") (EApp (EVar "isEvaluated") (EVar "arg"))))) (DoExpr (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "later") (EApp (EVar "isSpine") (EVar "callee"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee"))) (EApp (EApp (EVar "go") (EVar "later")) (EVar "callee")))))) (clause (PWild PWild) (EVar "False")))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "False")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "boundCalleeOutrunsArgument" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "computes") (PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Wrapped" (PVar "inner")) () (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "computes") (EApp (EVar "isSpine") (EVar "inner"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "inner"))) (EApp (EApp (EVar "go") (EVar "computes")) (EVar "inner")))) (arm (PCon "Applied" (PVar "callee") (PVar "arg")) () (EBlock (DoLet false false (PVar "later") (EBinOp "||" (EVar "computes") (EApp (EVar "not") (EApp (EVar "isEvaluated") (EVar "arg"))))) (DoExpr (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "later") (EApp (EVar "isSpine") (EVar "callee"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee"))) (EApp (EApp (EVar "go") (EVar "later")) (EVar "callee")))))) (arm (PCon "Head") () (EVar "False")))))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "False")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Private "SpineNode" () ((variant "Wrapped" (ConPos (TyCon "Expr"))) (variant "Applied" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "Head" (ConPos))) ())
+(DTypeSig false "spineNode" (TyFun (TyCon "Expr") (TyCon "SpineNode")))
+(DFunDef false "spineNode" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EApp" (PVar "callee") (PVar "arg"))) (EApp (EApp (EVar "Applied") (EVar "callee")) (EVar "arg")))
+(DFunDef false "spineNode" ((PCon "EBinOp" (PLit (LString "|>")) (PVar "arg") (PVar "callee") PWild)) (EApp (EApp (EVar "Applied") (EVar "callee")) (EVar "arg")))
+(DFunDef false "spineNode" (PWild) (EVar "Head"))
 (DTypeSig false "isSpine" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isSpine" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isSpine") (EVar "e")))
-(DFunDef false "isSpine" ((PCon "EApp" PWild PWild)) (EVar "True"))
-(DFunDef false "isSpine" (PWild) (EVar "False"))
+(DFunDef false "isSpine" ((PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Wrapped" (PVar "inner")) () (EApp (EVar "isSpine") (EVar "inner"))) (arm (PCon "Applied" PWild PWild) () (EVar "True")) (arm (PCon "Head") () (EVar "False"))))
 (DTypeSig false "isEvaluated" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isEvaluated" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isEvaluated") (EVar "e")))
-(DFunDef false "isEvaluated" ((POr (PCon "EVar" PWild) (PCon "ERef" PWild PWild) (PCon "ELit" PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "ELam" PWild PWild))) (EVar "True"))
+(DFunDef false "isEvaluated" ((POr (PCon "EVar" PWild) (PCon "ERef" PWild PWild) (PCon "ELit" PWild) (PCon "ELam" PWild PWild))) (EVar "True"))
 (DFunDef false "isEvaluated" (PWild) (EVar "False"))
 (DTypeSig false "grantSpineInOrder" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantSpineInOrder" ((PVar "gctx") (PVar "pe") (PVar "e")) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EApp (EApp (EVar "boundSpine") (EVar "gctx")) (EVar "pe")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "body") (PTuple (PVar "x") (PVar "rhs"))) (EApp (EApp (EApp (EVar "letFirst") (EVar "x")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "rhs"))) (EVar "body")))) (EVar "applied")) (EVar "binds")))))
 (DTypeSig false "boundSpine" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Expr"))) (TyCon "Expr"))))))
-(DFunDef false "boundSpine" ((PVar "gctx") (PVar "pe") (PVar "spine")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "calleeIsBound") (EVar "gctx")) (EVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "renamed"))))) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") (PVar "inner")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))))))) (arm (PCon "EApp" (PVar "callee") (PVar "arg")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "callee"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "callee")) (EVar "applied"))) (EVar "x")))))) (arm PWild () (ETuple (EListLit) (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "e"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "spine"))))
+(DFunDef false "boundSpine" ((PVar "gctx") (PVar "pe") (PVar "spine")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "calleeIsBound") (EVar "gctx")) (EVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "renamed"))))) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") (PVar "inner")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))))))) (arm (PCon "EAnnot" (PVar "inner") (PVar "ty")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))) (EVar "ty")))))) (arm (PCon "EHeadAnnot" (PVar "inner") (PVar "ty")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))) (EVar "ty")))))) (arm (PCon "EDoOrigin" (PVar "l") (PVar "inner")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))))))) (arm PWild () (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Applied" (PVar "callee") (PVar "arg")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "callee"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "callee")) (EVar "applied"))) (EVar "x")))))) (arm (POr (PCon "Wrapped" PWild) (PCon "Head")) () (ETuple (EListLit) (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "e"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "spine"))))
 (DTypeSig false "nameArguments" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Expr"))) (TyCon "Expr")))))
 (DFunDef false "nameArguments" ((PVar "st") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "ELoc") (EVar "l")) (EVar "renamed"))))))
-(DFunDef false "nameArguments" ((PVar "st") (PCon "EApp" (PVar "f") (PVar "arg"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "f"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EVar "renamed")) (EVar "x"))))))
-(DFunDef false "nameArguments" ((PVar "st") (PVar "head")) (EIf (EBinOp "||" (EApp (EVar "isReference") (EVar "head")) (EApp (EVar "isEvaluated") (EVar "head"))) (ETuple (EListLit) (EVar "head")) (EIf (EVar "otherwise") (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "head")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "nameArguments" ((PVar "st") (PCon "EAnnot" (PVar "e") (PVar "ty"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EAnnot") (EVar "renamed")) (EVar "ty"))))))
+(DFunDef false "nameArguments" ((PVar "st") (PCon "EHeadAnnot" (PVar "e") (PVar "ty"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EHeadAnnot") (EVar "renamed")) (EVar "ty"))))))
+(DFunDef false "nameArguments" ((PVar "st") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "renamed"))))))
+(DFunDef false "nameArguments" ((PVar "st") (PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Applied" (PVar "f") (PVar "arg")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "f"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EVar "renamed")) (EVar "x")))))) (arm (POr (PCon "Wrapped" PWild) (PCon "Head")) () (EIf (EBinOp "||" (EApp (EVar "isReference") (EVar "e")) (EApp (EVar "isEvaluated") (EVar "e"))) (ETuple (EListLit) (EVar "e")) (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "e"))))))
 (DTypeSig false "isReference" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isReference" ((POr (PCon "EDictAt" PWild PWild PWild) (PCon "EMethodAt" PWild PWild PWild))) (EVar "True"))
 (DFunDef false "isReference" (PWild) (EVar "False"))
@@ -2812,7 +2857,7 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "grantExprInner" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EVar "ELam") (EVar "pats")) (EApp (EApp (EApp (EVar "grantBody") (EVar "gctx")) (EVar "pe")) (EVar "body"))))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PAs "e" (PCon "EApp" PWild PWild))) (EIf (EApp (EApp (EVar "boundCalleeOutrunsArgument") (EVar "gctx")) (EVar "e")) (EApp (EApp (EApp (EVar "grantSpineInOrder") (EVar "gctx")) (EVar "pe")) (EVar "e")) (EIf (EApp (EApp (EVar "calleeIsBound") (EVar "gctx")) (EVar "e")) (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "grantApp") (EVar "gctx")) (EVar "pe")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "EBinOp" (PLit (LString "|>")) (PVar "x") (PVar "f") PWild)) (EIf (EApp (EApp (EVar "boundCalleeOutrunsArgument") (EVar "gctx")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EApp (EApp (EApp (EVar "grantSpineInOrder") (EVar "gctx")) (EVar "pe")) (EApp (EApp (EVar "EApp") (EVar "f")) (EVar "x"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PAs "e" (PCon "EBinOp" (PLit (LString "|>")) PWild PWild PWild))) (EIf (EApp (EApp (EVar "boundCalleeOutrunsArgument") (EVar "gctx")) (EVar "e")) (EApp (EApp (EApp (EVar "grantSpineInOrder") (EVar "gctx")) (EVar "pe")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "grantExprInner" ((PVar "gctx") PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EApp (EVar "grantUse") (EVar "gctx")) (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EMatch (EApp (EApp (EApp (EApp (EVar "methodGrantUse") (EVar "gctx")) (EVar "pe")) (EVar "n")) (EVar "ev")) (arm (PCon "MethodGrants" (PVar "arity") (PVar "grants")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev"))) (EVar "arity")) (EVar "grants")) (EListLit))) (arm (PCon "NoGrants") () (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))))
 (DFunDef false "grantExprInner" ((PVar "gctx") (PVar "pe") (PCon "ELet" (PVar "m") (PVar "r") (PCon "PVar" (PVar "x") (PVar "xloc") (PVar "bid")) (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EApp (EApp (EApp (EVar "PVar") (EVar "x")) (EVar "xloc")) (EVar "bid"))) (EApp (EApp (EApp (EVar "grantLocalRhs") (EVar "gctx")) (EVar "x")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e1")))) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "e2"))))
@@ -2831,25 +2876,34 @@ sigPredicateSlot (iface, _) =
 (DTypeSig false "grantApp" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantApp" ((PVar "gctx") (PVar "pe") (PVar "e")) (EMatch (EApp (EApp (EVar "grantSpine") (EVar "e")) (EListLit)) (arm (PTuple (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev")) (PVar "args")) () (EMatch (EApp (EApp (EVar "grantOccOf") (EVar "gctx")) (EVar "ev")) (arm (PCon "Some" (PVar "occ")) () (EMatch (EFieldAccess (EVar "occ") "goTrailing") (arm (PCon "Some" (PVar "arity")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "r"))) (EVar "arity")) (EApp (EApp (EVar "grantTerms") (EVar "gctx")) (EVar "occ"))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "args")))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e"))))) (arm (PCon "None") () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e"))))) (arm (PTuple (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev")) (PVar "args")) () (EMatch (EApp (EApp (EApp (EApp (EVar "methodGrantUse") (EVar "gctx")) (EVar "pe")) (EVar "n")) (EVar "ev")) (arm (PCon "MethodGrants" (PVar "arity") (PVar "grants")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateGrants") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev"))) (EVar "arity")) (EVar "grants")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "args")))) (arm (PCon "NoGrants") () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e"))))) (arm PWild () (EApp (EApp (EVar "mapChildExprs") (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe"))) (EVar "e")))))
 (DTypeSig false "calleeIsBound" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "calleeIsBound" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "go") (EVar "inner"))) (clause ((PCon "EApp" (PVar "callee") PWild)) (EBinOp "||" (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee")) (EApp (EVar "go") (EVar "callee")))) (clause (PWild) (EVar "False")))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "calleeIsBound" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Wrapped" (PVar "inner")) () (EApp (EVar "go") (EVar "inner"))) (arm (PCon "Applied" (PVar "callee") PWild) () (EBinOp "||" (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee")) (EApp (EVar "go") (EVar "callee")))) (arm (PCon "Head") () (EVar "False")))))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "boundCalleeOutrunsArgument" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "boundCalleeOutrunsArgument" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "computes") (PCon "ELoc" PWild (PVar "inner"))) (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "computes") (EApp (EVar "isSpine") (EVar "inner"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "inner"))) (EApp (EApp (EVar "go") (EVar "computes")) (EVar "inner")))) (clause ((PVar "computes") (PCon "EApp" (PVar "callee") (PVar "arg"))) (EBlock (DoLet false false (PVar "later") (EBinOp "||" (EVar "computes") (EApp (EVar "not") (EApp (EVar "isEvaluated") (EVar "arg"))))) (DoExpr (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "later") (EApp (EVar "isSpine") (EVar "callee"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee"))) (EApp (EApp (EVar "go") (EVar "later")) (EVar "callee")))))) (clause (PWild PWild) (EVar "False")))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "False")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "boundCalleeOutrunsArgument" ((PVar "gctx") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "computes") (PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Wrapped" (PVar "inner")) () (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "computes") (EApp (EVar "isSpine") (EVar "inner"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "inner"))) (EApp (EApp (EVar "go") (EVar "computes")) (EVar "inner")))) (arm (PCon "Applied" (PVar "callee") (PVar "arg")) () (EBlock (DoLet false false (PVar "later") (EBinOp "||" (EVar "computes") (EApp (EVar "not") (EApp (EVar "isEvaluated") (EVar "arg"))))) (DoExpr (EBinOp "||" (EBinOp "&&" (EBinOp "&&" (EVar "later") (EApp (EVar "isSpine") (EVar "callee"))) (EApp (EApp (EVar "hasValueBound") (EVar "gctx")) (EVar "callee"))) (EApp (EApp (EVar "go") (EVar "later")) (EVar "callee")))))) (arm (PCon "Head") () (EVar "False")))))) (EIf (EApp (EVar "Map.isEmpty") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants") "gsPassingValueBounds") "value")) (EVar "False") (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EVar "False")) (EVar "e")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DData Private "SpineNode" () ((variant "Wrapped" (ConPos (TyCon "Expr"))) (variant "Applied" (ConPos (TyCon "Expr") (TyCon "Expr"))) (variant "Head" (ConPos))) ())
+(DTypeSig false "spineNode" (TyFun (TyCon "Expr") (TyCon "SpineNode")))
+(DFunDef false "spineNode" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "Wrapped") (EVar "e")))
+(DFunDef false "spineNode" ((PCon "EApp" (PVar "callee") (PVar "arg"))) (EApp (EApp (EVar "Applied") (EVar "callee")) (EVar "arg")))
+(DFunDef false "spineNode" ((PCon "EBinOp" (PLit (LString "|>")) (PVar "arg") (PVar "callee") PWild)) (EApp (EApp (EVar "Applied") (EVar "callee")) (EVar "arg")))
+(DFunDef false "spineNode" (PWild) (EVar "Head"))
 (DTypeSig false "isSpine" (TyFun (TyCon "Expr") (TyCon "Bool")))
-(DFunDef false "isSpine" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isSpine") (EVar "e")))
-(DFunDef false "isSpine" ((PCon "EApp" PWild PWild)) (EVar "True"))
-(DFunDef false "isSpine" (PWild) (EVar "False"))
+(DFunDef false "isSpine" ((PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Wrapped" (PVar "inner")) () (EApp (EVar "isSpine") (EVar "inner"))) (arm (PCon "Applied" PWild PWild) () (EVar "True")) (arm (PCon "Head") () (EVar "False"))))
 (DTypeSig false "isEvaluated" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isEvaluated" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isEvaluated") (EVar "e")))
-(DFunDef false "isEvaluated" ((POr (PCon "EVar" PWild) (PCon "ERef" PWild PWild) (PCon "ELit" PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "ELam" PWild PWild))) (EVar "True"))
+(DFunDef false "isEvaluated" ((POr (PCon "EVar" PWild) (PCon "ERef" PWild PWild) (PCon "ELit" PWild) (PCon "ELam" PWild PWild))) (EVar "True"))
 (DFunDef false "isEvaluated" (PWild) (EVar "False"))
 (DTypeSig false "grantSpineInOrder" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "grantSpineInOrder" ((PVar "gctx") (PVar "pe") (PVar "e")) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EApp (EApp (EVar "boundSpine") (EVar "gctx")) (EVar "pe")) (EVar "e"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "body") (PTuple (PVar "x") (PVar "rhs"))) (EApp (EApp (EApp (EVar "letFirst") (EVar "x")) (EApp (EApp (EApp (EVar "grantExpr") (EVar "gctx")) (EVar "pe")) (EVar "rhs"))) (EVar "body")))) (EVar "applied")) (EVar "binds")))))
 (DTypeSig false "boundSpine" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PassEvidence") (TyFun (TyCon "Expr") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Expr"))) (TyCon "Expr"))))))
-(DFunDef false "boundSpine" ((PVar "gctx") (PVar "pe") (PVar "spine")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "calleeIsBound") (EVar "gctx")) (EVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "renamed"))))) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") (PVar "inner")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))))))) (arm (PCon "EApp" (PVar "callee") (PVar "arg")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "callee"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "callee")) (EVar "applied"))) (EVar "x")))))) (arm PWild () (ETuple (EListLit) (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "e"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "spine"))))
+(DFunDef false "boundSpine" ((PVar "gctx") (PVar "pe") (PVar "spine")) (ELetGroup ((lgb "go" (clause ((PVar "e")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "calleeIsBound") (EVar "gctx")) (EVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "renamed"))))) (EIf (EVar "otherwise") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") (PVar "inner")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))))))) (arm (PCon "EAnnot" (PVar "inner") (PVar "ty")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EAnnot") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))) (EVar "ty")))))) (arm (PCon "EHeadAnnot" (PVar "inner") (PVar "ty")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EHeadAnnot") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))) (EVar "ty")))))) (arm (PCon "EDoOrigin" (PVar "l") (PVar "inner")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "inner"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "inner")) (EVar "applied"))))))) (arm PWild () (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Applied" (PVar "callee") (PVar "arg")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "applied")) (EApp (EVar "go") (EVar "callee"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "grants")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EApp (EApp (EApp (EVar "placeValueBounds") (EVar "gctx")) (EVar "callee")) (EVar "applied"))) (EVar "x")))))) (arm (POr (PCon "Wrapped" PWild) (PCon "Head")) () (ETuple (EListLit) (EApp (EApp (EApp (EVar "grantExprInner") (EVar "gctx")) (EVar "pe")) (EVar "e"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "spine"))))
 (DTypeSig false "nameArguments" (TyFun (TyCon "GrantState") (TyFun (TyCon "Expr") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Expr"))) (TyCon "Expr")))))
 (DFunDef false "nameArguments" ((PVar "st") (PCon "ELoc" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "ELoc") (EVar "l")) (EVar "renamed"))))))
-(DFunDef false "nameArguments" ((PVar "st") (PCon "EApp" (PVar "f") (PVar "arg"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "f"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EVar "renamed")) (EVar "x"))))))
-(DFunDef false "nameArguments" ((PVar "st") (PVar "head")) (EIf (EBinOp "||" (EApp (EVar "isReference") (EVar "head")) (EApp (EVar "isEvaluated") (EVar "head"))) (ETuple (EListLit) (EVar "head")) (EIf (EVar "otherwise") (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "head")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "nameArguments" ((PVar "st") (PCon "EAnnot" (PVar "e") (PVar "ty"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EAnnot") (EVar "renamed")) (EVar "ty"))))))
+(DFunDef false "nameArguments" ((PVar "st") (PCon "EHeadAnnot" (PVar "e") (PVar "ty"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EHeadAnnot") (EVar "renamed")) (EVar "ty"))))))
+(DFunDef false "nameArguments" ((PVar "st") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "e"))) (DoExpr (ETuple (EVar "binds") (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "renamed"))))))
+(DFunDef false "nameArguments" ((PVar "st") (PVar "e")) (EMatch (EApp (EVar "spineNode") (EVar "e")) (arm (PCon "Applied" (PVar "f") (PVar "arg")) () (EBlock (DoLet false false (PTuple (PVar "binds") (PVar "renamed")) (EApp (EApp (EVar "nameArguments") (EVar "st")) (EVar "f"))) (DoLet false false (PTuple (PVar "more") (PVar "x")) (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "arg"))) (DoExpr (ETuple (EBinOp "++" (EVar "more") (EVar "binds")) (EApp (EApp (EVar "EApp") (EVar "renamed")) (EVar "x")))))) (arm (POr (PCon "Wrapped" PWild) (PCon "Head")) () (EIf (EBinOp "||" (EApp (EVar "isReference") (EVar "e")) (EApp (EVar "isEvaluated") (EVar "e"))) (ETuple (EListLit) (EVar "e")) (EApp (EApp (EVar "nameArgument") (EVar "st")) (EVar "e"))))))
 (DTypeSig false "isReference" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isReference" ((POr (PCon "EDictAt" PWild PWild PWild) (PCon "EMethodAt" PWild PWild PWild))) (EVar "True"))
 (DFunDef false "isReference" (PWild) (EVar "False"))

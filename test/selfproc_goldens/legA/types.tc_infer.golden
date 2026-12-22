@@ -17,6 +17,7 @@ binopSpanLoc : Expr -> Expr -> Option Loc
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
 boolOp : DynCtx -> Mono -> Mono -> Mono
+boundClause : TcEnv -> Int -> Mono -> Expr -> Mono -> Unit
 buildTupleCallHint : String -> List Expr -> Expr -> Expr -> (String, Option (Loc, String))
 callMeantHelp : TcEnv -> List Pat -> Option String
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
@@ -116,6 +117,7 @@ inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
 inferVariantUpdate : TcEnv -> String -> TyConOrigin -> Expr -> List FieldAssign -> Mono
+instantiateOccurrence : TcEnv -> String -> Int -> Scheme -> Mono
 isBinderArms : List Arm -> Bool
 isConPat : Pat -> Bool
 isDoBindMethod : String -> Bool
@@ -123,7 +125,6 @@ isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
 isExemptInPlaceSetIndex : Mono -> Expr -> Bool
 isOmittedElse : Expr -> Bool
-isPassedOn : TcEnv -> Expr -> Bool
 isTestExpectation : Mono -> Bool
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
@@ -157,7 +158,6 @@ reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
-slotUse : TcEnv -> Mono -> Expr -> SlotUse
 sourceBindingArity : Expr -> Int
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc

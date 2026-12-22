@@ -45,6 +45,7 @@ import types.repr.{
   normalize,
   normalizeLink,
   ppGo,
+  standInName,
   tupleHeadTagTc,
   tupleSpine,
 }
@@ -2056,9 +2057,8 @@ cohApply subst m = match cohResolve subst m
   TQual a q => TQual (cohApply subst a) q
   other@(TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _) => other
 
--- A name no type or type variable can spell, standing in for a signature variable.
 sigStandIn : Ref Tyvar -> String
-sigStandIn cell = "%sig\{intToString (tyvarId cell)}"
+sigStandIn cell = standInName (tyvarId cell)
 
 export
 sigCellsOf : OrdMap Unit -> List (Ref Tyvar) -> List (Ref Tyvar)
@@ -2441,7 +2441,7 @@ implDeclWithReqs _ = []
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
@@ -2987,7 +2987,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "cohApply" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "cohApply" ((PVar "subst") (PVar "m")) (EMatch (EApp (EApp (EVar "cohResolve") (EVar "subst")) (EVar "m")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "TApp") (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "a"))) (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "a"))) (EVar "eff")) (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "b")))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "a"))) (EVar "q"))) (arm (PAs "other" (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild))) () (EVar "other"))))
 (DTypeSig false "sigStandIn" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "String")))
-(DFunDef false "sigStandIn" ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "%sig")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "cell"))))) (ELit (LString ""))))
+(DFunDef false "sigStandIn" ((PVar "cell")) (EApp (EVar "standInName") (EApp (EVar "tyvarId") (EVar "cell"))))
 (DTypeSig true "sigCellsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))))))
 (DFunDef false "sigCellsOf" ((PVar "sigIds") (PVar "cells")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "c")))) (EVar "sigIds")))) (EVar "cells")))
 (DTypeSig true "sigRigidBindings" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))
@@ -3080,7 +3080,7 @@ implDeclWithReqs _ = []
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "Ident" true) (mem "Lit" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Require" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "patBoundNames" false) (mem "propParamName" false) (mem "sameTyConHead" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "standInName" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false) (mem "renderAuthorityWith" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
@@ -3626,7 +3626,7 @@ implDeclWithReqs _ = []
 (DTypeSig true "cohApply" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyCon "Mono") (TyCon "Mono"))))
 (DFunDef false "cohApply" ((PVar "subst") (PVar "m")) (EMatch (EApp (EApp (EVar "cohResolve") (EVar "subst")) (EVar "m")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "TApp") (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "a"))) (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "b")))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EApp (EVar "TFun") (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "a"))) (EVar "eff")) (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "b")))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EVar "TQual") (EApp (EApp (EVar "cohApply") (EVar "subst")) (EVar "a"))) (EVar "q"))) (arm (PAs "other" (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild))) () (EVar "other"))))
 (DTypeSig false "sigStandIn" (TyFun (TyApp (TyCon "Ref") (TyCon "Tyvar")) (TyCon "String")))
-(DFunDef false "sigStandIn" ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "%sig")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "cell"))))) (ELit (LString ""))))
+(DFunDef false "sigStandIn" ((PVar "cell")) (EApp (EVar "standInName") (EApp (EVar "tyvarId") (EVar "cell"))))
 (DTypeSig true "sigCellsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))))))
 (DFunDef false "sigCellsOf" ((PVar "sigIds") (PVar "cells")) (EApp (EApp (EVar "filterList") (ELam ((PVar "c")) (EApp (EApp (EVar "omHasKey") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "c")))) (EVar "sigIds")))) (EVar "cells")))
 (DTypeSig true "sigRigidBindings" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Tyvar"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))

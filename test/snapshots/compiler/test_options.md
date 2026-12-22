@@ -1,5 +1,5 @@
 # META
-source_lines=293
+source_lines=295
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_options.mdk — what a caller asks one `medaka test` run to
@@ -17,7 +17,8 @@ import tools.run_policy.{readPolicy}
 import support.util.{filterList, joinWith, anyList}
 import support.path.{hostTextAt}
 import args.{
-  ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
+  ArgSpec, Args, spec, switch, value, internal, flag, flagValue, flagValues,
+  withStrictDash
 }
 import string.{trimAscii, split}
 import list.{unique}
@@ -199,9 +200,10 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
 -- here, so a policy that cannot be read fails a run that builds no probe too.
 export
 adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
-adoptTestPolicy a engines = match flagValue "--policy" a
-  None => Ok ()
-  Some path =>
+adoptTestPolicy a engines = match flagValues "--policy" a
+  [] => Ok ()
+  _ :: _ :: _ => Err "`--policy` is given more than once; give one policy file"
+  [path] =>
     if not (onlyVm engines) then
       Err
         "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
@@ -303,7 +305,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false) (mem "anyList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -324,7 +326,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DTypeSig true "parseTestEngines" (TyFun (TyCon "Args") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
 (DFunDef false "parseTestEngines" ((PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flagValue") (ELit (LString "--engines"))) (EVar "a")) (EApp (EApp (EVar "flag") (ELit (LString "--native"))) (EVar "a"))) (arm (PTuple (PCon "Some" PWild) (PCon "True")) () (EApp (EVar "Err") (ELit (LString "--native and --engines are mutually exclusive; --native is shorthand for --engines native")))) (arm (PTuple (PCon "Some" (PVar "spec")) (PCon "False")) () (EApp (EVar "parseEngineList") (EVar "spec"))) (arm (PTuple (PCon "None") (PCon "True")) () (EApp (EVar "Ok") (EListLit (EVar "EngNative")))) (arm (PTuple (PCon "None") (PCon "False")) () (EApp (EVar "Ok") (EListLit (EVar "EngNative"))))))
 (DTypeSig true "adoptTestPolicy" (TyFun (TyCon "Args") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "adoptTestPolicy" ((PVar "a") (PVar "engines")) (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--policy"))) (EVar "a")) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "path")) () (EIf (EApp (EVar "not") (EApp (EVar "onlyVm") (EVar "engines"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--policy holds a run on the vm engine only, and this run's engines are ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "engineName")) (EVar "engines"))))) (ELit (LString "; pass `--engines vm` with it")))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "readPolicy") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "testPolicyRef")) (EApp (EVar "Some") (EVar "path")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit))))))))))))
+(DFunDef false "adoptTestPolicy" ((PVar "a") (PVar "engines")) (EMatch (EApp (EApp (EVar "flagValues") (ELit (LString "--policy"))) (EVar "a")) (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons PWild (PCons PWild PWild)) () (EApp (EVar "Err") (ELit (LString "`--policy` is given more than once; give one policy file")))) (arm (PList (PVar "path")) () (EIf (EApp (EVar "not") (EApp (EVar "onlyVm") (EVar "engines"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--policy holds a run on the vm engine only, and this run's engines are ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "engineName")) (EVar "engines"))))) (ELit (LString "; pass `--engines vm` with it")))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "readPolicy") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "testPolicyRef")) (EApp (EVar "Some") (EVar "path")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit))))))))))))
 (DTypeSig false "onlyVm" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
 (DFunDef false "onlyVm" ((PList (PCon "EngVm"))) (EVar "True"))
 (DFunDef false "onlyVm" (PWild) (EVar "False"))
@@ -362,7 +364,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DUse false (UseGroup ("tools" "run_policy") ((mem "readPolicy" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "joinWith" false) (mem "anyList" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
-(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "withStrictDash" false))))
+(DUse false (UseGroup ("args") ((mem "ArgSpec" false) (mem "Args" false) (mem "spec" false) (mem "switch" false) (mem "value" false) (mem "internal" false) (mem "flag" false) (mem "flagValue" false) (mem "flagValues" false) (mem "withStrictDash" false))))
 (DUse false (UseGroup ("string") ((mem "trimAscii" false) (mem "split" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -383,7 +385,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DTypeSig true "parseTestEngines" (TyFun (TyCon "Args") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
 (DFunDef false "parseTestEngines" ((PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flagValue") (ELit (LString "--engines"))) (EVar "a")) (EApp (EApp (EVar "flag") (ELit (LString "--native"))) (EVar "a"))) (arm (PTuple (PCon "Some" PWild) (PCon "True")) () (EApp (EVar "Err") (ELit (LString "--native and --engines are mutually exclusive; --native is shorthand for --engines native")))) (arm (PTuple (PCon "Some" (PVar "spec")) (PCon "False")) () (EApp (EVar "parseEngineList") (EVar "spec"))) (arm (PTuple (PCon "None") (PCon "True")) () (EApp (EVar "Ok") (EListLit (EVar "EngNative")))) (arm (PTuple (PCon "None") (PCon "False")) () (EApp (EVar "Ok") (EListLit (EVar "EngNative"))))))
 (DTypeSig true "adoptTestPolicy" (TyFun (TyCon "Args") (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "adoptTestPolicy" ((PVar "a") (PVar "engines")) (EMatch (EApp (EApp (EVar "flagValue") (ELit (LString "--policy"))) (EVar "a")) (arm (PCon "None") () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Some" (PVar "path")) () (EIf (EApp (EVar "not") (EApp (EVar "onlyVm") (EVar "engines"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--policy holds a run on the vm engine only, and this run's engines are ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "engineName")) (EVar "engines"))))) (ELit (LString "; pass `--engines vm` with it")))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "readPolicy") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "testPolicyRef")) (EApp (EVar "Some") (EVar "path")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit))))))))))))
+(DFunDef false "adoptTestPolicy" ((PVar "a") (PVar "engines")) (EMatch (EApp (EApp (EVar "flagValues") (ELit (LString "--policy"))) (EVar "a")) (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons PWild (PCons PWild PWild)) () (EApp (EVar "Err") (ELit (LString "`--policy` is given more than once; give one policy file")))) (arm (PList (PVar "path")) () (EIf (EApp (EVar "not") (EApp (EVar "onlyVm") (EVar "engines"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--policy holds a run on the vm engine only, and this run's engines are ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "engineName")) (EVar "engines"))))) (ELit (LString "; pass `--engines vm` with it")))) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "cannot read the policy ")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "path")) (EVar "reason")))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "text")) () (EMatch (EApp (EApp (EVar "readPolicy") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "reason")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the policy ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "testPolicyRef")) (EApp (EVar "Some") (EVar "path")))) (DoExpr (EApp (EVar "Ok") (ELit LUnit))))))))))))
 (DTypeSig false "onlyVm" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
 (DFunDef false "onlyVm" ((PList (PCon "EngVm"))) (EVar "True"))
 (DFunDef false "onlyVm" (PWild) (EVar "False"))

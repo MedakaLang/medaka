@@ -1,5 +1,5 @@
 # META
-source_lines=2561
+source_lines=2286
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -44,7 +44,6 @@ import types.tc_types.{
   ReqStep(..),
 }
 import types.tc_mono.{
-  abstractSlotIds,
   boundTyvarIds,
   cohApply,
   containsI,
@@ -74,13 +73,10 @@ import types.tc_diag_text.{
   groundedSigVarMsg,
   letRecNonFunctionMsg,
   localCyclicValueMsg,
-  missingConstraintMsg,
-  missingConstraintVecMsg,
   escapedSigVarsMsg,
   sigOverExpansiveMsg,
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
-  varNameForId,
 }
 import types.tc_state.{mctxAtIfSome}
 import types.tc_env.{
@@ -100,11 +96,8 @@ import types.tc_env.{
   implMethodNameTc,
   lookupCtor,
   namesToSet,
-  oblIfaceKey,
   originMethodName,
-  sameIfaceDecl,
   seedAlphaLets,
-  superLookup,
 }
 import types.tc_diag.{
   boundaryOwnsOpen, pushTypeError, pushTypeErrorAt, pushTypeErrorOnceAt
@@ -152,8 +145,6 @@ import types.tc_solve.{
 }
 import types.tc_solve_check.{
   callPredOf,
-  ifaceForInferredId,
-  inferredConstraintIds,
   oblPredOf,
   predsLeftOver,
   residualBoundPreds,
@@ -210,11 +201,10 @@ import support.ordmap.{
   omSize, OrdMap
 }
 import types.effect_solver.{ScopeRoles(..)}
-import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
+import types.superclass.{SuperNode(..)}
 import support.util.{
   allList,
   anyList,
-  contains,
   dedup,
   dedupBy,
   filterList,
@@ -226,7 +216,7 @@ import support.util.{
   lookupAssoc,
 }
 import frontend.desugar.{exprSpanLoc}
-import types.registry.{regKeyOfTab, regKeyRender}
+import types.registry.{regKeyOfTab}
 import support.scc.{tarjanSCCs}
 import map as IdMap
 
@@ -422,7 +412,7 @@ refIsValue env goals e =
 
 -- A goal over the binding's own variables alone, which no instance answers: nothing is
 -- evaluated at one.  The binding abstracts the goal, or its signature leaves the
--- constraint out and `checkSigConstraintCoverage` rejects it for that.  An instance
+-- constraint out and `checkWrittenContext` rejects it for that.  An instance
 -- answers such a goal only where a boundary's determination committed the goal to it.
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalIsOpen mctx iface args =
@@ -666,7 +656,7 @@ calleeIsValue env name ref
     Some (ALet rhs) =>
       isNonexpansive env rhs
         && not (anyList takesEvidence (valueReferences rhs))
-    Some (AParam | AArgument) => True
+    Some AParam => True
     _ => False
   | otherwise = match ref
     Global i => identIsValue env.teDyn.dcModule omEmpty i
@@ -1957,13 +1947,13 @@ fixedSibling id ((i, sibling) :: rest)
 --   • SIGNED binding   → obligations come SOLELY from the declared `=>` context
 --       (declaredSchemeOblsFor).  The body's inferred obligations
 --       (schemeObligationsOf / forwardedVecObls) are NOT merged in — they are
---       CHECKED as entailed by the declared context (checkSigConstraintCoverage);
+--       CHECKED as entailed by the declared context (checkWrittenContext);
 --       a body that genuinely needs MORE than the signature declares is a def-site
 --       type error (T-MISSING-CONSTRAINT), not a silent widening.
 --   • UNSIGNED binding → no declared context exists, so the inferred principal
 --       context stands: direct body dispatch (schemeObligationsOf) plus any
 --       constraint forwarded from a constrained callee (forwardedVecObls).  Its
---       inferred constraints are promoted, not checked (see checkSigConstraintOne).
+--       inferred constraints are promoted, not checked (see checkWrittenContext).
 -- #610 stays satisfied: a declared constraint the body never dispatches on
 -- (`sz2 : Sz a => a -> Int; sz2 x = 9`) is still sourced from declaredSchemeOblsFor,
 -- so the scheme keeps `Sz a` and every caller discharges it.  #619 additionally drops
@@ -2169,14 +2159,6 @@ vecOblKey : VecObl -> String
 vecOblKey o =
   "\{lenKey o.voIface.irName}\{joinWith "," (map intToString o.voIds)}|\{joinWith "," (map oblArgKey o.voArgs)}"
 
--- membership of ONE vector in the DECLARED set (reportUncoveredVec) — not a
--- dedup, and the declared set is a handful of entries, so it stays a scan.
-containsVecObl : VecObl -> List VecObl -> Bool
-containsVecObl _ [] = False
-containsVecObl o (o2 :: rest) =
-  sameIfaceDecl o.voIface o2.voIface && o.voIds == o2.voIds
-    || containsVecObl o rest
-
 -- the (iface, var-id VECTOR) entries of the obligations whose discriminating monos are
 -- all quantified ids of this scheme.  Deduped on (iface, ids).
 schemeObligationsOf : ModuleCtx ->
@@ -2261,7 +2243,7 @@ residualVecObls mctx generalizing boundIds iface ds loc =
 -- `voArgs` is the ids-only `[]` for an all-bare residual and the whole vector for a
 -- mixed one: the same split `declaredOblOne` makes between its own arm and
 -- `declaredOblMixed`, so the OBLIGATION channel's readers (`substVecOblArgs`,
--- `dedupVecObls`, `reportUncoveredVec`) see, for each shape, precisely the shape they
+-- `dedupVecObls`) see, for each shape, precisely the shape they
 -- have always seen from the declared channel.  Every residual that reached a `VecObl`
 -- before this change is all-bare by construction (it came through `boundTyvarIds`), so
 -- its entry is byte-identical; the mixed entries are the ones #1905 adds.
@@ -2282,263 +2264,6 @@ residualOblArgs : List Int -> List Mono -> List Mono
 residualOblArgs ids args
   | allList isBareTyvarMono args && listLen ids == listLen args = []
   | otherwise = args
-
--- shatter vector obligations into (interface declaration, id) pairs — the currency of the
--- coverage subset test.  See checkSigConstraintCoverage's header.
--- A signed body's inferred predicate is covered only by the same interface declaration;
--- same spelling from a foreign module is not evidence.
-pairsOfVecObls : List VecObl -> List (IfaceRef, Int)
-pairsOfVecObls [] = []
-pairsOfVecObls (o :: rest) =
-  map (id => (o.voIface, id)) o.voIds ++ pairsOfVecObls rest
-
--- ── signature-constraint soundness check ─────────────────────────────────────
--- For each SIGNED member, the interface constraints its body INFERS on the
--- member's own quantified vars must be covered by the DECLARED `=>` context,
--- closed under the interface `requires` (superclass) graph.  An uncovered
--- inferred constraint ⇒ def-site type_error (the constraint analogue of
--- checkEffectEscape).  Under #619 DECLARED-ONLY this is the SOLE enforcement of the
--- body's inferred obligations: registerSchemeObligations does not merge them into
--- the scheme, so a body needing more than its signature declares is caught HERE or
--- silently severed.  The inferred obligations are the UNION of the flat-path
--- (schemeObligationsOf over addedObls), the FORWARDED path (forwardedVecObls over the
--- constrained-callee call delta — #619: a signed forwarder that under-declares is not
--- backstopped by the union, so it must be checked here), and the marked-path
--- (inferredConstraintIds + ifaceForInferredId) sources — a return-position-method
--- constraint lands only in the last.
--- #607: the PAIR test runs in (iface, var-id) currency on both sides — a multi-param
--- predicate is shattered per argument before the subset test (pairsOfVecObls /
--- declaredPairsFor).  Shattering both sides is sound for a COVERAGE (subset) question
--- — declared `Ix a i` covers inferred `Ix a` and `Ix i` — and it makes the reject
--- direction live at n>=2.  On its own it UNDER-rejects the exotic cross-pairing
--- (declared `Ix a b, Ix c d` vs inferred `Ix a d`: all four pairs a,b,c,d are declared,
--- so pair coverage passes though the JOINT `Ix a d` is undeclared).
--- #619/#607 item 4: reportUncoveredVec closes that gap — an inferred JOINT vector
--- (arity >= 2) whose EXACT argument vector is not among the declared vectors
--- (vector-valued superclass closure, censusSuperCloseVec) is
--- uncovered, and is reported when the pair test did not already flag one of its args.
-export
-checkSigConstraintCoverage : ModuleCtx ->
-  List ConstraintReg ->
-  List (String, Ty) ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
-  List (String, Scheme) ->
-  Unit
-checkSigConstraintCoverage mctx regs sigs tvMaps callObls added xs0 = go xs0
-  where
-    go [] = ()
-    go ((m, sch) :: rest) =
-      checkSigConstraintOne mctx regs sigs tvMaps callObls added m sch
-      go rest
-
-checkSigConstraintOne : ModuleCtx ->
-  List ConstraintReg ->
-  List (String, Ty) ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
-  String ->
-  Scheme ->
-  Unit
-checkSigConstraintOne mctx regs _sigs sigTvMaps callObls addedObls m sch =
-  match omLookup m mctx.mcCells.sigTyMapRef.value
-    None => ()  -- unsigned member: its inferred constraints are promoted, not checked
-    Some _ =>
-      let declaredPairs =
-        censusSuperClose mctx.mcGraph (declaredPairsFor m regs)
-      let boundIds = schemeIds sch
-      let bodyVecs =
-        quantifiedVecObls
-          boundIds
-          (schemeObligationsOf mctx False boundIds addedObls)
-      let fwdVecs =
-        quantifiedVecObls
-          boundIds
-          (forwardedVecObls mctx False boundIds callObls)
-      let inferredB = inferredIfacePairs mctx m boundIds
-      let inferred =
-        dedupIfacePairs
-          (pairsOfVecObls bodyVecs ++ pairsOfVecObls fwdVecs ++ inferredB)
-      reportUncovered mctx m sigTvMaps declaredPairs inferred
-      let declaredVecs =
-        censusSuperCloseVec
-          mctx.mcGraph
-          (declaredSchemeOblsFor mctx regs sigTvMaps m boundIds)
-      reportUncoveredVec
-        mctx
-        m
-        sigTvMaps
-        declaredPairs
-        declaredVecs
-        (bodyVecs ++ fwdVecs)
-
--- The vectors over [boundIds] alone.  A signature can declare no predicate on a
--- variable it does not quantify, so a residual that mentions one is never this
--- check's to cover: its verdict is the undetermined goal's, or `checkSigVarGoals`'.
-quantifiedVecObls : List Int -> List VecObl -> List VecObl
-quantifiedVecObls boundIds vecs =
-  filterList
-    (o =>
-      allList (id => containsI id boundIds) (flatMap monoUnboundIds o.voArgs))
-    vecs
-
--- inferred (iface, id) pairs from the marked path: each inferred constraint var id
--- paired with its recovered iface (skip an id whose iface can't be recovered).
-inferredIfacePairs : ModuleCtx -> String -> List Int -> List (IfaceRef, Int)
-inferredIfacePairs mctx m boundIds =
-  flatMap (pairIface mctx m) (inferredConstraintIds mctx m boundIds)
-
-pairIface : ModuleCtx -> String -> Int -> List (IfaceRef, Int)
-pairIface mctx m id =
-  let ir = ifaceForInferredId mctx m id
-  match ir.irName
-    "" => []
-    _ => [(ir, id)]
-
--- the declared (iface, id) constraint pairs of member m: each declared constraint
--- mono normalized to its surviving tyvar id (single-param shape; concrete-grounded
--- constraints — no tyvar — carry no dict slot and are skipped).
-declaredPairsFor : String -> List ConstraintReg -> List (IfaceRef, Int)
-declaredPairsFor m regs = flatMap declaredPairOne (regIfaceMonosFor m regs)
-
--- #1161 (F-3a-ii): a reg is a triple, so its (iface, mono) component needs a named
--- accessor (`snd`/`lookupAssoc` do not apply).  Both spellings — first-match by name,
--- and the whole-list projection — are what the two consumers need.
-regIfaceMonosFor : String -> List ConstraintReg -> List (IfaceRef, List Mono)
-regIfaceMonosFor _ [] = []
-regIfaceMonosFor m (reg :: rest)
-  | m == reg.crName = reg.crIfaceMonos
-  | otherwise = regIfaceMonosFor m rest
-
-declaredPairOne : (IfaceRef, List Mono) -> List (IfaceRef, Int)
-declaredPairOne (iface, monos) = map (id => (iface, id)) (abstractSlotIds monos)
-
--- Superclass closure over declared (iface, id) slots, so prelude super chains
--- (Applicative requires Mappable, Thenable requires Applicative, …) are included.  It
--- only feeds the read-only subset test; no dict slot comes from it.
-censusSuperClose : GraphCtx -> List (IfaceRef, Int) -> List (IfaceRef, Int)
-censusSuperClose gctx declared =
-  map
-    (n => (n.superIface, n.superPayload))
-    (superClosure
-      (superLookup gctx)
-      censusSuperStep
-      (iface id => ifacePairKey (iface, id))
-      declared)
-
--- A super shares the sub-predicate's lead id (0 for a nullary super) when every one of
--- its parameters is one of the sub's type parameters.
-censusSuperStep : List String -> Int -> Super -> Option Int
-censusSuperStep typarams id (Super { superParams = params, ... })
-  | not (all (p => contains p typarams) params) = None
-  | isEmptyL params = Some 0
-  | otherwise = Some id
-
--- #619/#607 item 4: VECTOR-valued superclass closure over declared constraint vectors.
--- Unlike censusSuperClose (which collapses each predicate to per-arg pairs), this
--- preserves the whole argument vector, so an inferred JOINT predicate can be tested for
--- membership as a unit — the exotic cross-pairing `Ix a d` is NOT a member of
--- {`Ix a b`, `Ix c d`} even though every one of its args appears in some declared
--- predicate.  Ungated, like censusSuperClose.  The interface's type parameters map
--- POSITIONALLY onto a predicate's ids, so a multi-param super carries the right per-arg
--- ids; a super's ground argument positions are not recovered.
-censusSuperCloseVec : GraphCtx -> List VecObl -> List VecObl
-censusSuperCloseVec gctx declared =
-  map
-    vecOblOfNode
-    (superClosure
-      (superLookup gctx)
-      censusVecSuperStep
-      (iface payload =>
-        vecOblKey
-          (vecOblOfNode SuperNode {
-            superPath = [],
-            superIface = iface,
-            superPayload = payload,
-          }))
-      (map (o => (o.voIface, (o.voIds, o.voArgs))) declared))
-
-censusVecSuperStep : List String ->
-  (List Int, List Mono) ->
-  Super ->
-  Option (List Int, List Mono)
-censusVecSuperStep typarams (ids, _) (Super { superParams = params, ... }) =
-  map (mapped => (mapped, [])) (mapAll (p => lookupPos p typarams ids) params)
-
-vecOblOfNode : SuperNode (List Int, List Mono) -> VecObl
-vecOblOfNode n =
-  let (ids, args) = n.superPayload
-  VecObl { voIface = n.superIface, voIds = ids, voArgs = args }
-
--- one type_error per inferred JOINT vector (arity >= 2) whose exact vector the declared
--- (super-closed) set does not contain.  Skipped when the pair test already flagged one
--- of the vector's args (allPairsIn False) — so a genuinely absent constraint reports
--- ONCE, via reportUncovered, and only the cross-pairing (all args present, joint
--- vector absent) reports here.  Arity < 2 is fully handled by the pair test.
-reportUncoveredVec : ModuleCtx ->
-  String ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, Int) ->
-  List VecObl ->
-  List VecObl ->
-  Unit
-reportUncoveredVec mctx m sigTvMaps declaredPairs declaredVecs xs0 = go xs0
-  where
-    go [] = ()
-    go (o :: rest) =
-      if listLen o.voIds < 2 then
-        ()
-      else if containsVecObl o declaredVecs then
-        ()
-      else if not (allPairsIn o.voIface o.voIds declaredPairs) then
-        ()
-      else
-        pushTypeError
-          mctx
-          TMissingConstraint
-          (missingConstraintVecMsg
-            m
-            o.voIface.irName
-            (map (varNameForId sigTvMaps m) o.voIds))
-      go rest
-
-allPairsIn : IfaceRef -> List Int -> List (IfaceRef, Int) -> Bool
-allPairsIn iface ids declaredPairs =
-  allList (id => containsIfacePair (iface, id) declaredPairs) ids
-
--- one type_error per inferred (iface, id) not covered by the declared-closed set.
-reportUncovered : ModuleCtx ->
-  String ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, Int) ->
-  List (IfaceRef, Int) ->
-  Unit
-reportUncovered mctx m sigTvMaps declared xs0 = go xs0
-  where
-    go [] = ()
-    go ((iface, id) :: rest) =
-      if containsIfacePair (iface, id) declared then
-        ()
-      else
-        pushTypeError
-          mctx
-          TMissingConstraint
-          (missingConstraintMsg m iface.irName (varNameForId sigTvMaps m id))
-      go rest
-
-containsIfacePair : (IfaceRef, Int) -> List (IfaceRef, Int) -> Bool
-containsIfacePair _ [] = False
-containsIfacePair (i, d) ((i2, d2) :: rest) =
-  sameIfaceDecl i i2 && d == d2 || containsIfacePair (i, d) rest
-
-dedupIfacePairs : List (IfaceRef, Int) -> List (IfaceRef, Int)
-dedupIfacePairs xs = dedupBy ifacePairKey xs
-
-ifacePairKey : (IfaceRef, Int) -> String
-ifacePairKey (iface, id) =
-  regKeyRender (regKeyOfTab (oblIfaceKey iface)) ++ intToString id
 
 -- The names a declaration's bodies read that no binder inside the declaration
 -- binds: a clause's, impl method's or `prop`'s own parameters, and every `where`,
@@ -2568,10 +2293,10 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "OblProjection" true) (mem "GoalReach" true) (mem "BindingRole" true) (mem "BuiltinClass" true) (mem "Predicate" true) (mem "UObligation" true) (mem "ConstraintReg" false) (mem "DeclEnvModule" false) (mem "DynCtx" false) (mem "GoalPayload" true) (mem "GraphCtx" false) (mem "ImplRow" true) (mem "InstRef" true) (mem "ModuleCtx" false) (mem "Obligation" false) (mem "ReqWalk" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "SiteKind" true) (mem "siteFor" false) (mem "TcEnv" false) (mem "ReqStep" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "abstractSlotIds" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "missingConstraintMsg" false) (mem "missingConstraintVecMsg" false) (mem "escapedSigVarsMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false) (mem "varNameForId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "escapedSigVarsMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "oblIfaceKey" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "seedAlphaLets" false) (mem "superLookup" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
@@ -2580,7 +2305,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "determinedGoalInstance" false) (mem "freshRowHeadsTvs" false) (mem "goalCandidates" false) (mem "goalIsProjection" false) (mem "goalReach" false) (mem "goalRows" false) (mem "occurrenceParamMonos" false) (mem "rowHeadMatches" false) (mem "selectedRowReqMatch" false) (mem "reqWalkEnter" false) (mem "reqWalkMemo" false) (mem "reqWalkSeed" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalVarsAllHeld" false) (mem "goalsSince" false) (mem "isLocalAbsName" false) (mem "localSourceName" false) (mem "methodReturnArgs" false) (mem "reqToObligation" false) (mem "uOblArgs" false) (mem "noteWalkGoalFollowed" false) (mem "solvedCleanly" false) (mem "walkGoalFollowed" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callPredOf" false) (mem "ifaceForInferredId" false) (mem "inferredConstraintIds" false) (mem "oblPredOf" false) (mem "predsLeftOver" false) (mem "residualBoundPreds" false) (mem "undeterminedGoalExempt" false) (mem "prerequisiteOnWalk" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callPredOf" false) (mem "oblPredOf" false) (mem "predsLeftOver" false) (mem "residualBoundPreds" false) (mem "undeterminedGoalExempt" false) (mem "prerequisiteOnWalk" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false) (mem "evOrdinal" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
@@ -2593,10 +2318,10 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
-(DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false) (mem "regKeyRender" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig false "idSetInsertAll" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
@@ -2695,7 +2420,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "dictGoalIsValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyFun (TyCon "Obligation") (TyCon "Bool"))))))
 (DFunDef false "dictGoalIsValue" ((PVar "env") (PVar "name") (PVar "ref") (PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPDictApp" (PVar "app")) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isEmptyL") (EFieldAccess (EVar "app") "pdaMonos")) (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "app") "pdaIfaces")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "args"))) (EApp (EApp (EApp (EVar "goalIsOpen") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "app") "pdaIfaces")) (EFieldAccess (EVar "app") "pdaArgVecs"))))) (EApp (EApp (EVar "quantifiesNothing") (EVar "mctx")) (EFieldAccess (EVar "app") "pdaOccurrence"))) (EApp (EApp (EApp (EVar "calleeIsValue") (EVar "env")) (EVar "name")) (EVar "ref")))))) (arm PWild () (EVar "True"))))
 (DTypeSig false "calleeIsValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Bool")))))
-(DFunDef false "calleeIsValue" ((PVar "env") (PVar "name") (PVar "ref")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EApp (EVar "envAlphaLets") (EVar "env"))) (arm (PCon "Some" (PCon "ALet" (PVar "rhs"))) () (EBinOp "&&" (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "takesEvidence")) (EApp (EVar "valueReferences") (EVar "rhs")))))) (arm (PCon "Some" (POr (PCon "AParam") (PCon "AArgument"))) () (EVar "True")) (arm PWild () (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EVar "ref") (arm (PCon "Global" (PVar "i")) () (EApp (EApp (EApp (EVar "identIsValue") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "omEmpty")) (EVar "i"))) (arm (PCon "Local" PWild) () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "calleeIsValue" ((PVar "env") (PVar "name") (PVar "ref")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EApp (EVar "envAlphaLets") (EVar "env"))) (arm (PCon "Some" (PCon "ALet" (PVar "rhs"))) () (EBinOp "&&" (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "takesEvidence")) (EApp (EVar "valueReferences") (EVar "rhs")))))) (arm (PCon "Some" (PCon "AParam")) () (EVar "True")) (arm PWild () (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EVar "ref") (arm (PCon "Global" (PVar "i")) () (EApp (EApp (EApp (EVar "identIsValue") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "omEmpty")) (EVar "i"))) (arm (PCon "Local" PWild) () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
 (DFunDef false "genBindingRestricted" ((PVar "dyn") (PVar "declared") (PVar "residual") (PVar "isValue") (PVar "force") (PVar "t")) (EIf (EVar "isValue") (EApp (EApp (EApp (EApp (EApp (EVar "generalizeBindingDeclared") (EVar "dyn")) (EVar "declared")) (EVar "residual")) (EVar "force")) (EVar "t")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "keepOneType") (EVar "dyn")) (EVar "force")) (EVar "t"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EBlock (DoExpr (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arLower"))) (DoExpr (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arUpper"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))))) (EVar "residual"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "force")) (EVar "t")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "keepOneType" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Unit")))))
@@ -3053,9 +2778,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "dedupVecObls" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "vecOblKey")) (EVar "xs")))
 (DTypeSig false "vecOblKey" (TyFun (TyCon "VecObl") (TyCon "String")))
 (DFunDef false "vecOblKey" ((PVar "o")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EFieldAccess (EVar "o") "voIface") "irName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "intToString")) (EFieldAccess (EVar "o") "voIds"))))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EVar "map") (EVar "oblArgKey")) (EFieldAccess (EVar "o") "voArgs"))))) (ELit (LString ""))))
-(DTypeSig false "containsVecObl" (TyFun (TyCon "VecObl") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Bool"))))
-(DFunDef false "containsVecObl" (PWild (PList)) (EVar "False"))
-(DFunDef false "containsVecObl" ((PVar "o") (PCons (PVar "o2") (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "o") "voIface")) (EFieldAccess (EVar "o2") "voIface")) (EBinOp "==" (EFieldAccess (EVar "o") "voIds") (EFieldAccess (EVar "o2") "voIds"))) (EApp (EApp (EVar "containsVecObl") (EVar "o")) (EVar "rest"))))
 (DTypeSig false "schemeObligationsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyApp (TyCon "List") (TyCon "VecObl")))))))
 (DFunDef false "schemeObligationsOf" ((PVar "mctx") (PVar "generalizing") (PVar "boundIds") (PVar "obls")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "vecOblOfPred") (EVar "mctx")) (EVar "generalizing")) (EVar "boundIds"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "oblPredOf") (EFieldAccess (EVar "mctx") "mcGraph"))) (EVar "obls"))))
 (DTypeSig false "vecOblOfPred" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "VecObl")))))))
@@ -3066,49 +2788,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "keepBoundResidual" ((PTuple (PVar "iface") (PVar "ids") (PVar "args"))) (ERecordCreate "VecObl" ((fa "voIface" (EVar "iface")) (fa "voIds" (EVar "ids")) (fa "voArgs" (EApp (EApp (EVar "residualOblArgs") (EVar "ids")) (EVar "args"))))))
 (DTypeSig false "residualOblArgs" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "residualOblArgs" ((PVar "ids") (PVar "args")) (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "isBareTyvarMono")) (EVar "args")) (EBinOp "==" (EApp (EVar "listLen") (EVar "ids")) (EApp (EVar "listLen") (EVar "args")))) (EListLit) (EIf (EVar "otherwise") (EVar "args") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "pairsOfVecObls" (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))
-(DFunDef false "pairsOfVecObls" ((PList)) (EListLit))
-(DFunDef false "pairsOfVecObls" ((PCons (PVar "o") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EFieldAccess (EVar "o") "voIface") (EVar "id")))) (EFieldAccess (EVar "o") "voIds")) (EApp (EVar "pairsOfVecObls") (EVar "rest"))))
-(DTypeSig true "checkSigConstraintCoverage" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "Unit")))))))))
-(DFunDef false "checkSigConstraintCoverage" ((PVar "mctx") (PVar "regs") (PVar "sigs") (PVar "tvMaps") (PVar "callObls") (PVar "added") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "sch")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkSigConstraintOne") (EVar "mctx")) (EVar "regs")) (EVar "sigs")) (EVar "tvMaps")) (EVar "callObls")) (EVar "added")) (EVar "m")) (EVar "sch"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "checkSigConstraintOne" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Unit"))))))))))
-(DFunDef false "checkSigConstraintOne" ((PVar "mctx") (PVar "regs") (PVar "_sigs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "m") (PVar "sch")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "declaredPairs") (EApp (EApp (EVar "censusSuperClose") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "declaredPairsFor") (EVar "m")) (EVar "regs")))) (DoLet false false (PVar "boundIds") (EApp (EVar "schemeIds") (EVar "sch"))) (DoLet false false (PVar "bodyVecs") (EApp (EApp (EVar "quantifiedVecObls") (EVar "boundIds")) (EApp (EApp (EApp (EApp (EVar "schemeObligationsOf") (EVar "mctx")) (EVar "False")) (EVar "boundIds")) (EVar "addedObls")))) (DoLet false false (PVar "fwdVecs") (EApp (EApp (EVar "quantifiedVecObls") (EVar "boundIds")) (EApp (EApp (EApp (EApp (EVar "forwardedVecObls") (EVar "mctx")) (EVar "False")) (EVar "boundIds")) (EVar "callObls")))) (DoLet false false (PVar "inferredB") (EApp (EApp (EApp (EVar "inferredIfacePairs") (EVar "mctx")) (EVar "m")) (EVar "boundIds"))) (DoLet false false (PVar "inferred") (EApp (EVar "dedupIfacePairs") (EBinOp "++" (EBinOp "++" (EApp (EVar "pairsOfVecObls") (EVar "bodyVecs")) (EApp (EVar "pairsOfVecObls") (EVar "fwdVecs"))) (EVar "inferredB")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportUncovered") (EVar "mctx")) (EVar "m")) (EVar "sigTvMaps")) (EVar "declaredPairs")) (EVar "inferred"))) (DoLet false false (PVar "declaredVecs") (EApp (EApp (EVar "censusSuperCloseVec") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EApp (EApp (EApp (EVar "declaredSchemeOblsFor") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "m")) (EVar "boundIds")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportUncoveredVec") (EVar "mctx")) (EVar "m")) (EVar "sigTvMaps")) (EVar "declaredPairs")) (EVar "declaredVecs")) (EBinOp "++" (EVar "bodyVecs") (EVar "fwdVecs"))))))))
-(DTypeSig false "quantifiedVecObls" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "VecObl")))))
-(DFunDef false "quantifiedVecObls" ((PVar "boundIds") (PVar "vecs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EApp (EVar "allList") (ELam ((PVar "id")) (EApp (EApp (EVar "containsI") (EVar "id")) (EVar "boundIds")))) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EVar "o") "voArgs"))))) (EVar "vecs")))
-(DTypeSig false "inferredIfacePairs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))))
-(DFunDef false "inferredIfacePairs" ((PVar "mctx") (PVar "m") (PVar "boundIds")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "pairIface") (EVar "mctx")) (EVar "m"))) (EApp (EApp (EApp (EVar "inferredConstraintIds") (EVar "mctx")) (EVar "m")) (EVar "boundIds"))))
-(DTypeSig false "pairIface" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))))
-(DFunDef false "pairIface" ((PVar "mctx") (PVar "m") (PVar "id")) (EBlock (DoLet false false (PVar "ir") (EApp (EApp (EApp (EVar "ifaceForInferredId") (EVar "mctx")) (EVar "m")) (EVar "id"))) (DoExpr (EMatch (EFieldAccess (EVar "ir") "irName") (arm (PLit (LString "")) () (EListLit)) (arm PWild () (EListLit (ETuple (EVar "ir") (EVar "id"))))))))
-(DTypeSig false "declaredPairsFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))))))
-(DFunDef false "declaredPairsFor" ((PVar "m") (PVar "regs")) (EApp (EApp (EVar "flatMap") (EVar "declaredPairOne")) (EApp (EApp (EVar "regIfaceMonosFor") (EVar "m")) (EVar "regs"))))
-(DTypeSig false "regIfaceMonosFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "regIfaceMonosFor" (PWild (PList)) (EListLit))
-(DFunDef false "regIfaceMonosFor" ((PVar "m") (PCons (PVar "reg") (PVar "rest"))) (EIf (EBinOp "==" (EVar "m") (EFieldAccess (EVar "reg") "crName")) (EFieldAccess (EVar "reg") "crIfaceMonos") (EIf (EVar "otherwise") (EApp (EApp (EVar "regIfaceMonosFor") (EVar "m")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "declaredPairOne" (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))
-(DFunDef false "declaredPairOne" ((PTuple (PVar "iface") (PVar "monos"))) (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "iface") (EVar "id")))) (EApp (EVar "abstractSlotIds") (EVar "monos"))))
-(DTypeSig false "censusSuperClose" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))))))
-(DFunDef false "censusSuperClose" ((PVar "gctx") (PVar "declared")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EFieldAccess (EVar "n") "superIface") (EFieldAccess (EVar "n") "superPayload")))) (EApp (EApp (EApp (EApp (EVar "superClosure") (EApp (EVar "superLookup") (EVar "gctx"))) (EVar "censusSuperStep")) (ELam ((PVar "iface") (PVar "id")) (EApp (EVar "ifacePairKey") (ETuple (EVar "iface") (EVar "id"))))) (EVar "declared"))))
-(DTypeSig false "censusSuperStep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "censusSuperStep" ((PVar "typarams") (PVar "id") (PRec "Super" ((rf "superParams" (PVar "params"))) true)) (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (ELam ((PVar "p")) (EApp (EApp (EVar "contains") (EVar "p")) (EVar "typarams")))) (EVar "params"))) (EVar "None") (EIf (EApp (EVar "isEmptyL") (EVar "params")) (EApp (EVar "Some") (ELit (LInt 0))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "censusSuperCloseVec" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "VecObl")))))
-(DFunDef false "censusSuperCloseVec" ((PVar "gctx") (PVar "declared")) (EApp (EApp (EVar "map") (EVar "vecOblOfNode")) (EApp (EApp (EApp (EApp (EVar "superClosure") (EApp (EVar "superLookup") (EVar "gctx"))) (EVar "censusVecSuperStep")) (ELam ((PVar "iface") (PVar "payload")) (EApp (EVar "vecOblKey") (EApp (EVar "vecOblOfNode") (ERecordCreate "SuperNode" ((fa "superPath" (EListLit)) (fa "superIface" (EVar "iface")) (fa "superPayload" (EVar "payload")))))))) (EApp (EApp (EVar "map") (ELam ((PVar "o")) (ETuple (EFieldAccess (EVar "o") "voIface") (ETuple (EFieldAccess (EVar "o") "voIds") (EFieldAccess (EVar "o") "voArgs"))))) (EVar "declared")))))
-(DTypeSig false "censusVecSuperStep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Mono"))) (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "censusVecSuperStep" ((PVar "typarams") (PTuple (PVar "ids") PWild) (PRec "Super" ((rf "superParams" (PVar "params"))) true)) (EApp (EApp (EVar "map") (ELam ((PVar "mapped")) (ETuple (EVar "mapped") (EListLit)))) (EApp (EApp (EVar "mapAll") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "lookupPos") (EVar "p")) (EVar "typarams")) (EVar "ids")))) (EVar "params"))))
-(DTypeSig false "vecOblOfNode" (TyFun (TyApp (TyCon "SuperNode") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Mono")))) (TyCon "VecObl")))
-(DFunDef false "vecOblOfNode" ((PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ids") (PVar "args")) (EFieldAccess (EVar "n") "superPayload")) (DoExpr (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "n") "superIface")) (fa "voIds" (EVar "ids")) (fa "voArgs" (EVar "args")))))))
-(DTypeSig false "reportUncoveredVec" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit"))))))))
-(DFunDef false "reportUncoveredVec" ((PVar "mctx") (PVar "m") (PVar "sigTvMaps") (PVar "declaredPairs") (PVar "declaredVecs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "<" (EApp (EVar "listLen") (EFieldAccess (EVar "o") "voIds")) (ELit (LInt 2))) (ELit LUnit) (EIf (EApp (EApp (EVar "containsVecObl") (EVar "o")) (EVar "declaredVecs")) (ELit LUnit) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "allPairsIn") (EFieldAccess (EVar "o") "voIface")) (EFieldAccess (EVar "o") "voIds")) (EVar "declaredPairs"))) (ELit LUnit) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TMissingConstraint")) (EApp (EApp (EApp (EVar "missingConstraintVecMsg") (EVar "m")) (EFieldAccess (EFieldAccess (EVar "o") "voIface") "irName")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "varNameForId") (EVar "sigTvMaps")) (EVar "m"))) (EFieldAccess (EVar "o") "voIds")))))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "allPairsIn" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyCon "Bool")))))
-(DFunDef false "allPairsIn" ((PVar "iface") (PVar "ids") (PVar "declaredPairs")) (EApp (EApp (EVar "allList") (ELam ((PVar "id")) (EApp (EApp (EVar "containsIfacePair") (ETuple (EVar "iface") (EVar "id"))) (EVar "declaredPairs")))) (EVar "ids")))
-(DTypeSig false "reportUncovered" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyCon "Unit")))))))
-(DFunDef false "reportUncovered" ((PVar "mctx") (PVar "m") (PVar "sigTvMaps") (PVar "declared") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "iface") (PVar "id")) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "containsIfacePair") (ETuple (EVar "iface") (EVar "id"))) (EVar "declared")) (ELit LUnit) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TMissingConstraint")) (EApp (EApp (EApp (EVar "missingConstraintMsg") (EVar "m")) (EFieldAccess (EVar "iface") "irName")) (EApp (EApp (EApp (EVar "varNameForId") (EVar "sigTvMaps")) (EVar "m")) (EVar "id")))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "containsIfacePair" (TyFun (TyTuple (TyCon "IfaceRef") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyCon "Bool"))))
-(DFunDef false "containsIfacePair" (PWild (PList)) (EVar "False"))
-(DFunDef false "containsIfacePair" ((PTuple (PVar "i") (PVar "d")) (PCons (PTuple (PVar "i2") (PVar "d2")) (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EVar "i")) (EVar "i2")) (EBinOp "==" (EVar "d") (EVar "d2"))) (EApp (EApp (EVar "containsIfacePair") (ETuple (EVar "i") (EVar "d"))) (EVar "rest"))))
-(DTypeSig false "dedupIfacePairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))
-(DFunDef false "dedupIfacePairs" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "ifacePairKey")) (EVar "xs")))
-(DTypeSig false "ifacePairKey" (TyFun (TyTuple (TyCon "IfaceRef") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "ifacePairKey" ((PTuple (PVar "iface") (PVar "id"))) (EBinOp "++" (EApp (EVar "regKeyRender") (EApp (EVar "regKeyOfTab") (EApp (EVar "oblIfaceKey") (EVar "iface")))) (EApp (EVar "intToString") (EVar "id"))))
 (DTypeSig true "declRefNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declRefNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declRefNames") (EVar "d")))
 (DFunDef false "declRefNames" ((PCon "DFunDef" PWild PWild (PVar "ps") (PVar "body") PWild PWild)) (EApp (EApp (EVar "clauseRefsUnder") (EVar "omEmpty")) (ETuple (EVar "ps") (EVar "body"))))
@@ -3127,10 +2806,10 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "sortBy" false) (mem "zip" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "OblProjection" true) (mem "GoalReach" true) (mem "BindingRole" true) (mem "BuiltinClass" true) (mem "Predicate" true) (mem "UObligation" true) (mem "ConstraintReg" false) (mem "DeclEnvModule" false) (mem "DynCtx" false) (mem "GoalPayload" true) (mem "GraphCtx" false) (mem "ImplRow" true) (mem "InstRef" true) (mem "ModuleCtx" false) (mem "Obligation" false) (mem "ReqWalk" false) (mem "ScopedMember" false) (mem "SigVars" false) (mem "SiteKind" true) (mem "siteFor" false) (mem "TcEnv" false) (mem "ReqStep" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "abstractSlotIds" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "missingConstraintMsg" false) (mem "missingConstraintVecMsg" false) (mem "escapedSigVarsMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false) (mem "varNameForId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "escapedSigVarsMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "oblIfaceKey" false) (mem "originMethodName" false) (mem "sameIfaceDecl" false) (mem "seedAlphaLets" false) (mem "superLookup" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceRowOrd" false) (mem "envAlphaLets" false) (mem "extendLocalVar" false) (mem "funClausePair" false) (mem "funDefs" false) (mem "ieRowIface" false) (mem "ieRowInst" false) (mem "ieRowOrd" false) (mem "ieRowTys" false) (mem "ieRowsOwnedBy" false) (mem "ifaceTabKey" false) (mem "implMethodNameTc" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "originMethodName" false) (mem "seedAlphaLets" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
 (DUse false (UseGroup ("types" "tc_unify") ((mem "escapedVariables" false) (mem "freeGenVars" false) (mem "generalizeBindingDeclared" false) (mem "lowerAuthLevels" false) (mem "lowerRowLevels" false) (mem "lowerToCurrent" false) (mem "quantifiesNothing" false) (mem "unifyInto" false) (mem "wantAuthorityWith" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false) (mem "sigConstraintsOf" false))))
@@ -3139,7 +2818,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodIfaceHere" false))))
 (DUse false (UseGroup ("types" "tc_solve_entail") ((mem "determinedGoalInstance" false) (mem "freshRowHeadsTvs" false) (mem "goalCandidates" false) (mem "goalIsProjection" false) (mem "goalReach" false) (mem "goalRows" false) (mem "occurrenceParamMonos" false) (mem "rowHeadMatches" false) (mem "selectedRowReqMatch" false) (mem "reqWalkEnter" false) (mem "reqWalkMemo" false) (mem "reqWalkSeed" false))))
 (DUse false (UseGroup ("types" "tc_solve") ((mem "goalVarsAllHeld" false) (mem "goalsSince" false) (mem "isLocalAbsName" false) (mem "localSourceName" false) (mem "methodReturnArgs" false) (mem "reqToObligation" false) (mem "uOblArgs" false) (mem "noteWalkGoalFollowed" false) (mem "solvedCleanly" false) (mem "walkGoalFollowed" false))))
-(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callPredOf" false) (mem "ifaceForInferredId" false) (mem "inferredConstraintIds" false) (mem "oblPredOf" false) (mem "predsLeftOver" false) (mem "residualBoundPreds" false) (mem "undeterminedGoalExempt" false) (mem "prerequisiteOnWalk" false))))
+(DUse false (UseGroup ("types" "tc_solve_check") ((mem "callPredOf" false) (mem "oblPredOf" false) (mem "predsLeftOver" false) (mem "residualBoundPreds" false) (mem "undeterminedGoalExempt" false) (mem "prerequisiteOnWalk" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false) (mem "evOrdinal" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
@@ -3152,10 +2831,10 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
-(DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
+(DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "exprSpanLoc" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false) (mem "regKeyRender" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DTypeSig false "idSetInsertAll" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))))
@@ -3254,7 +2933,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "dictGoalIsValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyFun (TyCon "Obligation") (TyCon "Bool"))))))
 (DFunDef false "dictGoalIsValue" ((PVar "env") (PVar "name") (PVar "ref") (PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPDictApp" (PVar "app")) () (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EApp (EVar "isEmptyL") (EFieldAccess (EVar "app") "pdaMonos")) (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "app") "pdaIfaces")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "args"))) (EApp (EApp (EApp (EVar "goalIsOpen") (EVar "mctx")) (EVar "iface")) (EVar "args")))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "app") "pdaIfaces")) (EFieldAccess (EVar "app") "pdaArgVecs"))))) (EApp (EApp (EVar "quantifiesNothing") (EVar "mctx")) (EFieldAccess (EVar "app") "pdaOccurrence"))) (EApp (EApp (EApp (EVar "calleeIsValue") (EVar "env")) (EVar "name")) (EVar "ref")))))) (arm PWild () (EVar "True"))))
 (DTypeSig false "calleeIsValue" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Bool")))))
-(DFunDef false "calleeIsValue" ((PVar "env") (PVar "name") (PVar "ref")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EApp (EVar "envAlphaLets") (EVar "env"))) (arm (PCon "Some" (PCon "ALet" (PVar "rhs"))) () (EBinOp "&&" (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "takesEvidence")) (EApp (EVar "valueReferences") (EVar "rhs")))))) (arm (PCon "Some" (POr (PCon "AParam") (PCon "AArgument"))) () (EVar "True")) (arm PWild () (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EVar "ref") (arm (PCon "Global" (PVar "i")) () (EApp (EApp (EApp (EVar "identIsValue") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "omEmpty")) (EVar "i"))) (arm (PCon "Local" PWild) () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "calleeIsValue" ((PVar "env") (PVar "name") (PVar "ref")) (EIf (EApp (EVar "isLocalAbsName") (EVar "name")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EApp (EVar "envAlphaLets") (EVar "env"))) (arm (PCon "Some" (PCon "ALet" (PVar "rhs"))) () (EBinOp "&&" (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "takesEvidence")) (EApp (EVar "valueReferences") (EVar "rhs")))))) (arm (PCon "Some" (PCon "AParam")) () (EVar "True")) (arm PWild () (EVar "False"))) (EIf (EVar "otherwise") (EMatch (EVar "ref") (arm (PCon "Global" (PVar "i")) () (EApp (EApp (EApp (EVar "identIsValue") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "omEmpty")) (EVar "i"))) (arm (PCon "Local" PWild) () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
 (DFunDef false "genBindingRestricted" ((PVar "dyn") (PVar "declared") (PVar "residual") (PVar "isValue") (PVar "force") (PVar "t")) (EIf (EVar "isValue") (EApp (EApp (EApp (EApp (EApp (EVar "generalizeBindingDeclared") (EVar "dyn")) (EVar "declared")) (EVar "residual")) (EVar "force")) (EVar "t")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "keepOneType") (EVar "dyn")) (EVar "force")) (EVar "t"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "r")) (EBlock (DoExpr (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arLower"))) (DoExpr (EApp (EApp (EVar "lowerAuthLevels") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "currentLevel") "value")) (EFieldAccess (EVar "r") "arUpper"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "wantAuthorityWith") (EFieldAccess (EVar "dyn") "dcModule")) (EFieldAccess (EVar "r") "arExact")) (EFieldAccess (EVar "r") "arLower")) (EFieldAccess (EVar "r") "arUpper")))))) (EVar "residual"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Forall") (EListLit)) (EListLit)) (EListLit)) (EListLit)) (EVar "force")) (EVar "t")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "keepOneType" (TyFun (TyCon "DynCtx") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Unit")))))
@@ -3612,9 +3291,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "dedupVecObls" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "vecOblKey")) (EVar "xs")))
 (DTypeSig false "vecOblKey" (TyFun (TyCon "VecObl") (TyCon "String")))
 (DFunDef false "vecOblKey" ((PVar "o")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EFieldAccess (EFieldAccess (EVar "o") "voIface") "irName")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EFieldAccess (EVar "o") "voIds"))))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EApp (EMethodRef "map") (EVar "oblArgKey")) (EFieldAccess (EVar "o") "voArgs"))))) (ELit (LString ""))))
-(DTypeSig false "containsVecObl" (TyFun (TyCon "VecObl") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Bool"))))
-(DFunDef false "containsVecObl" (PWild (PList)) (EVar "False"))
-(DFunDef false "containsVecObl" ((PVar "o") (PCons (PVar "o2") (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "o") "voIface")) (EFieldAccess (EVar "o2") "voIface")) (EBinOp "==" (EFieldAccess (EVar "o") "voIds") (EFieldAccess (EVar "o2") "voIds"))) (EApp (EApp (EVar "containsVecObl") (EVar "o")) (EVar "rest"))))
 (DTypeSig false "schemeObligationsOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyApp (TyCon "List") (TyCon "VecObl")))))))
 (DFunDef false "schemeObligationsOf" ((PVar "mctx") (PVar "generalizing") (PVar "boundIds") (PVar "obls")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "vecOblOfPred") (EVar "mctx")) (EVar "generalizing")) (EVar "boundIds"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "oblPredOf") (EFieldAccess (EVar "mctx") "mcGraph"))) (EVar "obls"))))
 (DTypeSig false "vecOblOfPred" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc"))) (TyApp (TyCon "List") (TyCon "VecObl")))))))
@@ -3625,49 +3301,6 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "keepBoundResidual" ((PTuple (PVar "iface") (PVar "ids") (PVar "args"))) (ERecordCreate "VecObl" ((fa "voIface" (EVar "iface")) (fa "voIds" (EVar "ids")) (fa "voArgs" (EApp (EApp (EVar "residualOblArgs") (EVar "ids")) (EVar "args"))))))
 (DTypeSig false "residualOblArgs" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "residualOblArgs" ((PVar "ids") (PVar "args")) (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "isBareTyvarMono")) (EVar "args")) (EBinOp "==" (EApp (EVar "listLen") (EVar "ids")) (EApp (EVar "listLen") (EVar "args")))) (EListLit) (EIf (EVar "otherwise") (EVar "args") (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "pairsOfVecObls" (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))
-(DFunDef false "pairsOfVecObls" ((PList)) (EListLit))
-(DFunDef false "pairsOfVecObls" ((PCons (PVar "o") (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EFieldAccess (EVar "o") "voIface") (EVar "id")))) (EFieldAccess (EVar "o") "voIds")) (EApp (EVar "pairsOfVecObls") (EVar "rest"))))
-(DTypeSig true "checkSigConstraintCoverage" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "Unit")))))))))
-(DFunDef false "checkSigConstraintCoverage" ((PVar "mctx") (PVar "regs") (PVar "sigs") (PVar "tvMaps") (PVar "callObls") (PVar "added") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "sch")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkSigConstraintOne") (EVar "mctx")) (EVar "regs")) (EVar "sigs")) (EVar "tvMaps")) (EVar "callObls")) (EVar "added")) (EVar "m")) (EVar "sch"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "checkSigConstraintOne" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Unit"))))))))))
-(DFunDef false "checkSigConstraintOne" ((PVar "mctx") (PVar "regs") (PVar "_sigs") (PVar "sigTvMaps") (PVar "callObls") (PVar "addedObls") (PVar "m") (PVar "sch")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "declaredPairs") (EApp (EApp (EVar "censusSuperClose") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "declaredPairsFor") (EVar "m")) (EVar "regs")))) (DoLet false false (PVar "boundIds") (EApp (EVar "schemeIds") (EVar "sch"))) (DoLet false false (PVar "bodyVecs") (EApp (EApp (EVar "quantifiedVecObls") (EVar "boundIds")) (EApp (EApp (EApp (EApp (EVar "schemeObligationsOf") (EVar "mctx")) (EVar "False")) (EVar "boundIds")) (EVar "addedObls")))) (DoLet false false (PVar "fwdVecs") (EApp (EApp (EVar "quantifiedVecObls") (EVar "boundIds")) (EApp (EApp (EApp (EApp (EVar "forwardedVecObls") (EVar "mctx")) (EVar "False")) (EVar "boundIds")) (EVar "callObls")))) (DoLet false false (PVar "inferredB") (EApp (EApp (EApp (EVar "inferredIfacePairs") (EVar "mctx")) (EVar "m")) (EVar "boundIds"))) (DoLet false false (PVar "inferred") (EApp (EVar "dedupIfacePairs") (EBinOp "++" (EBinOp "++" (EApp (EVar "pairsOfVecObls") (EVar "bodyVecs")) (EApp (EVar "pairsOfVecObls") (EVar "fwdVecs"))) (EVar "inferredB")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportUncovered") (EVar "mctx")) (EVar "m")) (EVar "sigTvMaps")) (EVar "declaredPairs")) (EVar "inferred"))) (DoLet false false (PVar "declaredVecs") (EApp (EApp (EVar "censusSuperCloseVec") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EApp (EApp (EApp (EVar "declaredSchemeOblsFor") (EVar "mctx")) (EVar "regs")) (EVar "sigTvMaps")) (EVar "m")) (EVar "boundIds")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportUncoveredVec") (EVar "mctx")) (EVar "m")) (EVar "sigTvMaps")) (EVar "declaredPairs")) (EVar "declaredVecs")) (EBinOp "++" (EVar "bodyVecs") (EVar "fwdVecs"))))))))
-(DTypeSig false "quantifiedVecObls" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "VecObl")))))
-(DFunDef false "quantifiedVecObls" ((PVar "boundIds") (PVar "vecs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "o")) (EApp (EApp (EVar "allList") (ELam ((PVar "id")) (EApp (EApp (EVar "containsI") (EVar "id")) (EVar "boundIds")))) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EFieldAccess (EVar "o") "voArgs"))))) (EVar "vecs")))
-(DTypeSig false "inferredIfacePairs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))))
-(DFunDef false "inferredIfacePairs" ((PVar "mctx") (PVar "m") (PVar "boundIds")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "pairIface") (EVar "mctx")) (EVar "m"))) (EApp (EApp (EApp (EVar "inferredConstraintIds") (EVar "mctx")) (EVar "m")) (EVar "boundIds"))))
-(DTypeSig false "pairIface" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))))
-(DFunDef false "pairIface" ((PVar "mctx") (PVar "m") (PVar "id")) (EBlock (DoLet false false (PVar "ir") (EApp (EApp (EApp (EVar "ifaceForInferredId") (EVar "mctx")) (EVar "m")) (EVar "id"))) (DoExpr (EMatch (EFieldAccess (EVar "ir") "irName") (arm (PLit (LString "")) () (EListLit)) (arm PWild () (EListLit (ETuple (EVar "ir") (EVar "id"))))))))
-(DTypeSig false "declaredPairsFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))))))
-(DFunDef false "declaredPairsFor" ((PVar "m") (PVar "regs")) (EApp (EApp (EDictApp "flatMap") (EVar "declaredPairOne")) (EApp (EApp (EVar "regIfaceMonosFor") (EVar "m")) (EVar "regs"))))
-(DTypeSig false "regIfaceMonosFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ConstraintReg")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "regIfaceMonosFor" (PWild (PList)) (EListLit))
-(DFunDef false "regIfaceMonosFor" ((PVar "m") (PCons (PVar "reg") (PVar "rest"))) (EIf (EBinOp "==" (EVar "m") (EFieldAccess (EVar "reg") "crName")) (EFieldAccess (EVar "reg") "crIfaceMonos") (EIf (EVar "otherwise") (EApp (EApp (EVar "regIfaceMonosFor") (EVar "m")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "declaredPairOne" (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))
-(DFunDef false "declaredPairOne" ((PTuple (PVar "iface") (PVar "monos"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "iface") (EVar "id")))) (EApp (EVar "abstractSlotIds") (EVar "monos"))))
-(DTypeSig false "censusSuperClose" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))))))
-(DFunDef false "censusSuperClose" ((PVar "gctx") (PVar "declared")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EFieldAccess (EVar "n") "superIface") (EFieldAccess (EVar "n") "superPayload")))) (EApp (EApp (EApp (EApp (EVar "superClosure") (EApp (EVar "superLookup") (EVar "gctx"))) (EVar "censusSuperStep")) (ELam ((PVar "iface") (PVar "id")) (EApp (EVar "ifacePairKey") (ETuple (EVar "iface") (EVar "id"))))) (EVar "declared"))))
-(DTypeSig false "censusSuperStep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "censusSuperStep" ((PVar "typarams") (PVar "id") (PRec "Super" ((rf "superParams" (PVar "params"))) true)) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (ELam ((PVar "p")) (EApp (EApp (EVar "contains") (EVar "p")) (EVar "typarams")))) (EVar "params"))) (EVar "None") (EIf (EApp (EVar "isEmptyL") (EVar "params")) (EApp (EVar "Some") (ELit (LInt 0))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EVar "id")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "censusSuperCloseVec" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyApp (TyCon "List") (TyCon "VecObl")))))
-(DFunDef false "censusSuperCloseVec" ((PVar "gctx") (PVar "declared")) (EApp (EApp (EMethodRef "map") (EVar "vecOblOfNode")) (EApp (EApp (EApp (EApp (EVar "superClosure") (EApp (EVar "superLookup") (EVar "gctx"))) (EVar "censusVecSuperStep")) (ELam ((PVar "iface") (PVar "payload")) (EApp (EVar "vecOblKey") (EApp (EVar "vecOblOfNode") (ERecordCreate "SuperNode" ((fa "superPath" (EListLit)) (fa "superIface" (EVar "iface")) (fa "superPayload" (EVar "payload")))))))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (ETuple (EFieldAccess (EVar "o") "voIface") (ETuple (EFieldAccess (EVar "o") "voIds") (EFieldAccess (EVar "o") "voArgs"))))) (EVar "declared")))))
-(DTypeSig false "censusVecSuperStep" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Mono"))) (TyFun (TyCon "Super") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "censusVecSuperStep" ((PVar "typarams") (PTuple (PVar "ids") PWild) (PRec "Super" ((rf "superParams" (PVar "params"))) true)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "mapped")) (ETuple (EVar "mapped") (EListLit)))) (EApp (EApp (EVar "mapAll") (ELam ((PVar "p")) (EApp (EApp (EApp (EVar "lookupPos") (EVar "p")) (EVar "typarams")) (EVar "ids")))) (EVar "params"))))
-(DTypeSig false "vecOblOfNode" (TyFun (TyApp (TyCon "SuperNode") (TyTuple (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Mono")))) (TyCon "VecObl")))
-(DFunDef false "vecOblOfNode" ((PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ids") (PVar "args")) (EFieldAccess (EVar "n") "superPayload")) (DoExpr (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "n") "superIface")) (fa "voIds" (EVar "ids")) (fa "voArgs" (EVar "args")))))))
-(DTypeSig false "reportUncoveredVec" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyCon "Unit"))))))))
-(DFunDef false "reportUncoveredVec" ((PVar "mctx") (PVar "m") (PVar "sigTvMaps") (PVar "declaredPairs") (PVar "declaredVecs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "<" (EApp (EVar "listLen") (EFieldAccess (EVar "o") "voIds")) (ELit (LInt 2))) (ELit LUnit) (EIf (EApp (EApp (EVar "containsVecObl") (EVar "o")) (EVar "declaredVecs")) (ELit LUnit) (EIf (EApp (EVar "not") (EApp (EApp (EApp (EVar "allPairsIn") (EFieldAccess (EVar "o") "voIface")) (EFieldAccess (EVar "o") "voIds")) (EVar "declaredPairs"))) (ELit LUnit) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TMissingConstraint")) (EApp (EApp (EApp (EVar "missingConstraintVecMsg") (EVar "m")) (EFieldAccess (EFieldAccess (EVar "o") "voIface") "irName")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "varNameForId") (EVar "sigTvMaps")) (EVar "m"))) (EFieldAccess (EVar "o") "voIds")))))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "allPairsIn" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyCon "Bool")))))
-(DFunDef false "allPairsIn" ((PVar "iface") (PVar "ids") (PVar "declaredPairs")) (EApp (EApp (EVar "allList") (ELam ((PVar "id")) (EApp (EApp (EVar "containsIfacePair") (ETuple (EVar "iface") (EVar "id"))) (EVar "declaredPairs")))) (EVar "ids")))
-(DTypeSig false "reportUncovered" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyCon "Unit")))))))
-(DFunDef false "reportUncovered" ((PVar "mctx") (PVar "m") (PVar "sigTvMaps") (PVar "declared") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "iface") (PVar "id")) (PVar "rest"))) (EBlock (DoExpr (EIf (EApp (EApp (EVar "containsIfacePair") (ETuple (EVar "iface") (EVar "id"))) (EVar "declared")) (ELit LUnit) (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TMissingConstraint")) (EApp (EApp (EApp (EVar "missingConstraintMsg") (EVar "m")) (EFieldAccess (EVar "iface") "irName")) (EApp (EApp (EApp (EVar "varNameForId") (EVar "sigTvMaps")) (EVar "m")) (EVar "id")))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "containsIfacePair" (TyFun (TyTuple (TyCon "IfaceRef") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyCon "Bool"))))
-(DFunDef false "containsIfacePair" (PWild (PList)) (EVar "False"))
-(DFunDef false "containsIfacePair" ((PTuple (PVar "i") (PVar "d")) (PCons (PTuple (PVar "i2") (PVar "d2")) (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EVar "i")) (EVar "i2")) (EBinOp "==" (EVar "d") (EVar "d2"))) (EApp (EApp (EVar "containsIfacePair") (ETuple (EVar "i") (EVar "d"))) (EVar "rest"))))
-(DTypeSig false "dedupIfacePairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyCon "Int")))))
-(DFunDef false "dedupIfacePairs" ((PVar "xs")) (EApp (EApp (EVar "dedupBy") (EVar "ifacePairKey")) (EVar "xs")))
-(DTypeSig false "ifacePairKey" (TyFun (TyTuple (TyCon "IfaceRef") (TyCon "Int")) (TyCon "String")))
-(DFunDef false "ifacePairKey" ((PTuple (PVar "iface") (PVar "id"))) (EBinOp "++" (EApp (EVar "regKeyRender") (EApp (EVar "regKeyOfTab") (EApp (EVar "oblIfaceKey") (EVar "iface")))) (EApp (EVar "intToString") (EVar "id"))))
 (DTypeSig true "declRefNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declRefNames" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declRefNames") (EVar "d")))
 (DFunDef false "declRefNames" ((PCon "DFunDef" PWild PWild (PVar "ps") (PVar "body") PWild PWild)) (EApp (EApp (EVar "clauseRefsUnder") (EVar "omEmpty")) (ETuple (EVar "ps") (EVar "body"))))
