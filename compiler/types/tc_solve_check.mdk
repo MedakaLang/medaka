@@ -1476,14 +1476,30 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- note above requires: the two halves ask different questions, and only the
     -- presence half is what #1539 owns.
     ()
-  else if not (allConcreteHeads args) then
+  else match givenVectorAt mctx.mcGraph iface args scope
+    -- A given precedes instance selection (DICT-SEMANTICS §3), whatever the goal's shape
+    -- and the instances in scope.  A goal that one answers must match the given's own
+    -- vector, and only a given is evidence at a row that the binder's caller chooses.
+    Some given =>
+      reportGivenQualifiers { siteFor mctx | sxSite = loc } iface given args
+    None => checkUngivenCall mctx deferNonGround univ iface args loc scope
+
+-- [checkOneCallObligation] for a goal no given answers.
+checkUngivenCall : ModuleCtx ->
+  Bool ->
+  ImplUniverse ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+checkUngivenCall mctx deferNonGround univ iface args loc scope =
+  if not (allConcreteHeads args) then
     -- The ONE per-channel branch (the call and impl channels differ only here).  IMPL channel
     -- (deferNonGround) defers a non-ground obligation unconditionally; the signed-body
     -- coverage census below verifies that its complete predicate is declared.  CALL
-    -- channel gives the goal the undetermined-goal verdict.  Either way a given that
-    -- answers the goal holds it.
+    -- channel gives the goal the undetermined-goal verdict.
 
-    reportGivenAnswer (siteFor mctx) iface args loc scope
     if not deferNonGround then
       checkUndeterminedObligations mctx iface args loc scope
   else match oblCallVerdict mctx univ iface args
@@ -1535,24 +1551,11 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- requires Display a, Display b`) so an unsatisfied element constraint surfaces
     -- (`main = (Red, 5)` → `No impl of Display for Color`) instead of the head-only
     -- match silently accepting (→ null element dict → SIGSEGV at runtime).
-    -- A goal a given in scope answers is not reduced through an instance: a
-    -- given strictly precedes instance selection (DICT-SEMANTICS §3), and it
-    -- is the only evidence for a goal at a row the binder's caller chooses.
-    Some True => match givenVectorAt mctx.mcGraph iface args scope
-      Some given =>
-        reportGivenQualifiers { siteFor mctx | sxSite = loc } iface given args
-      None =>
-        checkNestedReqs
-          (siteFor mctx)
-          univ
-          (reqWalkStart ())
-          iface
-          args
-          loc
-          scope
+    Some True =>
+      checkNestedReqs (siteFor mctx) univ (reqWalkStart ()) iface args loc scope
     Some False => checkOneCallObligationNoImpl mctx iface args loc scope
 
--- the no-impl tail of `checkOneCallObligation` — reached when the goal is neither a
+-- the no-impl tail of `checkUngivenCall` — reached when the goal is neither a
 -- truncation nor matched by any impl.  Extracted verbatim so `oblCallVerdict`'s three
 -- verdicts can be a `match` without duplicating it; the two arms below are unchanged.
 checkOneCallObligationNoImpl : ModuleCtx ->

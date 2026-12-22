@@ -1,0 +1,15 @@
+-- A given whose head is constructed answers a goal at its own type, and a caller's
+-- instance is the one the body runs.
+-- Expected value from the source: `[OTHER]`.
+data Wrap a = Wrap a
+
+interface Conv a b where
+  conv : a -> b
+
+impl Conv (Wrap Int) (List String) where
+  conv _ = ["OTHER"]
+
+same : Conv (Wrap a) (List String) => Wrap a -> List String
+same w = conv w
+
+main = println (same (Wrap 1))

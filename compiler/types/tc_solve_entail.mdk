@@ -148,7 +148,7 @@ import types.tc_solve_givens.{
   activeFunDictPredOf,
   activeFunDictPredOfResidual,
   assumAnswerRoute,
-  contextVectorAt,
+  contextVectorsAt,
   enclDictVarOf,
   implReqDictVarOf,
   noteAssumption,
@@ -1282,7 +1282,9 @@ reportGivenQualifiers sx iface given goals =
 -- the scope chose (an allowance above the value's authority), and the evidence
 -- holds only at its own type: so the allowance rises to the top where an
 -- instance head writes a type, and to the given's qualifier where a given
--- answers.  That is the forgetting a function over the unqualified type does
+-- answers.  Where the context holds the predicate at several authorities, the
+-- value's own is what picks between them, so the least solution is left to stand.
+-- That is the forgetting a function over the unqualified type does
 -- to its argument, and a result of the method then carries no qualifier.
 -- Nothing is selected and nothing reported here: a debt over a written or
 -- rigid authority is the checker's to judge (`reportHeadQualifiers`).
@@ -1299,12 +1301,13 @@ settleQualifiersWithin : SiteCtx ->
   Unit
 settleQualifiersWithin sx scope depth iface goals
   | depth <= 0 || not (anyList monoHasAuthority goals) = ()
-  | otherwise = match contextVectorAt sx.sxModule iface goals scope
-    Some given => wantQualifierDebts sx (qualifierDebtsOf given goals)
-    None =>
+  | otherwise = match contextVectorsAt sx.sxModule iface goals scope
+    [] =>
       each
         (settleRowQualifiers sx scope depth goals)
         (goalRows sx.sxModule iface goals)
+    [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
+    _ => ()
 
 -- One instance the goal can still come to select.  A goal is settled while
 -- some of its variables are open (a numeric literal is defaulted after its

@@ -40,7 +40,7 @@ import types.tc_solve_givens.{
   pushGiven,
   assumAnswerBinder,
   assumAnswerEvidence,
-  contextVectorAt,
+  contextVectorsAt,
   stateContext,
 }
 import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
@@ -341,11 +341,12 @@ test "a stated context is read inside its scope before its givens are registered
   let m = fresh ()
   let (Scopes3 outer inner other) = threeScopes m.mcGraph
   stateContext m outer [slotOf "A" [intM] []]
-  let at scope = map (map ppMono) (contextVectorAt m (ifaceOf "A") [intM] scope)
+  let at scope =
+    map (map ppMono) (contextVectorsAt m (ifaceOf "A") [intM] scope)
   expectAll [
-    expectEqual (Some ["Int"]) (at outer),
-    expectEqual (Some ["Int"]) (at inner),
-    expectEqual None (at other),
+    expectEqual [["Int"]] (at outer),
+    expectEqual [["Int"]] (at inner),
+    expectEqual [] (at other),
     expectFalse (goalGivenAt m.mcGraph (ifaceOf "A") [intM] outer),
   ]
 

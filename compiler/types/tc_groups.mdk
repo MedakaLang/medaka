@@ -117,7 +117,7 @@ import types.tc_unify.{
   wantAuthorityWith,
 }
 import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
-import types.tc_decls.{constraintNameMonos}
+import types.tc_decls.{constraintArgVarNames, constraintNameMonos}
 import types.tc_solve_givens.{goalGivenAt}
 import types.tc_scope.{methodIfaceHere}
 import types.tc_solve_entail.{
@@ -384,13 +384,12 @@ memberAbstracts : ModuleCtx -> GoalMarks -> ScopedMember -> Bool
 memberAbstracts mctx marks member
   | member.smSigned.value =
     any
-      (ty => anyList constraintOverVariable (sigConstraintsOf ty))
+      (ty => anyList constrainsVariable (sigConstraintsOf ty))
       (declaredTypeOf mctx member.smName)
   | otherwise = abstractsOverOwn mctx marks member.smMono
 
-constraintOverVariable : Constraint -> Bool
-constraintOverVariable c =
-  anyList (arg => isSome (constraintArgVarName arg)) c.constraintArgs
+constrainsVariable : Constraint -> Bool
+constrainsVariable c = isNonEmptyL (constraintArgVarNames c)
 
 -- The goals recorded since [mark], under the ordinal of the node each was posed for.
 goalsByNodeSince : ModuleCtx -> Int -> Map Int (List Obligation)
@@ -663,7 +662,7 @@ calleeIsValue env name ref
     Some (ALet rhs) =>
       isNonexpansive env rhs
         && not (anyList takesEvidence (valueReferences rhs))
-    Some AParam => True
+    Some (AParam | AArgument) => True
     _ => False
   | otherwise = match ref
     Global i => identIsValue env.teDyn.dcModule omEmpty i

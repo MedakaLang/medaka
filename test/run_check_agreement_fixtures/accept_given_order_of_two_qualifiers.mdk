@@ -1,0 +1,22 @@
+-- A context that writes one interface at two authorities answers a goal by the value's
+-- own, whichever the context lists first: the argument's bound is not raised to the
+-- first one before the other is asked.
+-- Expected value from the source: `I1` twice.
+interface Cv a b where
+  cv : a -> b -> String
+
+impl Cv Int b where
+  cv n _ = "I\{n}"
+
+other : String @({"OTHER"})
+other = "OTHER"
+
+homeFirst : (Cv a (String @({"HOME"})), Cv a (String @({"OTHER"}))) => a -> String
+homeFirst x = cv x other
+
+otherFirst : (Cv a (String @({"OTHER"})), Cv a (String @({"HOME"}))) => a -> String
+otherFirst x = cv x other
+
+main =
+  println (homeFirst 1)
+  println (otherFirst 1)

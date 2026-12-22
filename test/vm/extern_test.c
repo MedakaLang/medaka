@@ -359,7 +359,7 @@ static int denied_plain(mdk_vm_word value) {
 static int denied_stream(mdk_vm_word value) {
   mdk_vm_word *cell = mdk_vm_cell(value, 2), *pair;
   return cell && cell[0] == MDK_TAG_ERR && (pair = mdk_vm_cell(cell[1], 3)) &&
-    pair[1] == 2 * 2 + 1 && denied_text(pair[2]);
+    pair[1] == 9 * 2 + 1 && denied_text(pair[2]);
 }
 static int same_text(mdk_vm_word a, mdk_vm_word b) {
   mdk_vm_word *x = mdk_vm_cell(a, 3), *y = mdk_vm_cell(b, 3);

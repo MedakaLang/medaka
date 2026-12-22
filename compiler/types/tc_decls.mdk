@@ -838,6 +838,7 @@ constraintVarNamesTy (TyConstrained cs t) =
 constraintVarNamesTy (TyEffect _ _ t) = constraintVarNamesTy t
 constraintVarNamesTy _ = []
 
+export
 constraintArgVarNames : Constraint -> List String
 constraintArgVarNames (Constraint { constraintArgs = tys }) =
   flatMap tyVarNames tys

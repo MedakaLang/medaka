@@ -57,7 +57,7 @@ import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..), lookupAssocI, normalize}
 import support.ordmap.{omInsert, omLookup}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
-import support.util.{allList, listLen, lookupAssoc, orElseOpt}
+import support.util.{allList, dedupBy, listLen, lookupAssoc, orElseOpt}
 import list.{drop, elemIndex}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
@@ -582,27 +582,25 @@ bestGivenVector : IfaceRef ->
   Option (List Mono)
 bestGivenVector iface args chain givens =
   let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
-  nearestEvidence args givens (g =>
-    if givenInScope GSPredicateOnly g
-      && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-      && predicateRequestMatchesSlot request g.geSlot then
-      Some (predicateSlotKnownArgs g.geSlot.psArgs)
-    else
-      None)
-
--- The first of [xs] whose vector ([vectorOf]) holds at the goal vector [args], or with
--- none that holds, the first that has one.
-nearestEvidence : List Mono ->
-  List a ->
-  (a -> Option (List Mono)) ->
-  Option (List Mono)
-nearestEvidence args xs0 vectorOf = go None xs0
+  go request None givens
   where
-    go nearest [] = nearest
-    go nearest (x :: rest) = match vectorOf x
-      None => go nearest rest
+    go _ nearest [] = nearest
+    go request nearest (g :: rest) = match givenEntryVector request chain g
+      None => go request nearest rest
       Some vector if evidenceHolds vector args => Some vector
-      found => go (orElseOpt nearest found) rest
+      found => go request (orElseOpt nearest found) rest
+
+givenEntryVector : PredicateRequest ->
+  List Int ->
+  GivenEntry ->
+  Option (List Mono)
+givenEntryVector request chain g =
+  if givenInScope GSPredicateOnly g
+    && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
+    && predicateRequestMatchesSlot request g.geSlot then
+    Some (predicateSlotKnownArgs g.geSlot.psArgs)
+  else
+    None
 
 -- The context a binder's declaration writes, noted when its body is about to be
 -- inferred.  The givens proper are registered once the body is, when the binder's
@@ -619,28 +617,35 @@ stateContext mctx scope slots =
       slots
       mctx.mcCells.statedContextRef.value
 
--- [givenVectorAt] over the contexts stated on [scope]'s chain and their supers, then
--- over the givens registered so far.
+-- The vectors that answer the goal [iface args], one per type: those of the contexts
+-- stated on [scope]'s chain and their supers, then those of the givens registered so
+-- far.
 export
-contextVectorAt : ModuleCtx ->
+contextVectorsAt : ModuleCtx ->
   IfaceRef ->
   List Mono ->
   ScopeId ->
-  Option (List Mono)
-contextVectorAt mctx iface args scope =
+  List (List Mono)
+contextVectorsAt mctx iface args scope =
   let stated = mctx.mcCells.statedContextRef.value
   let chain = Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope
   let slots = flatMap (i => optionOr [] (Map.get i stated)) chain
   let withSupers =
     flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
   let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
-  orElseOpt
-    (nearestEvidence args withSupers (s =>
-      if predicateRequestMatchesSlot request s then
-        Some (predicateSlotKnownArgs s.psArgs)
-      else
-        None))
-    (givenVectorAt mctx.mcGraph iface args scope)
+  let stateds =
+    filterMap
+      (s =>
+        if predicateRequestMatchesSlot request s then
+          Some (predicateSlotKnownArgs s.psArgs)
+        else
+          None)
+      withSupers
+  let registered =
+    filterMap
+      (givenEntryVector request chain)
+      (givensForScope mctx.mcGraph scope)
+  dedupBy (map oblArgKey >> stringConcat) (stateds ++ registered)
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
