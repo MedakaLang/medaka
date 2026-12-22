@@ -408,7 +408,7 @@ recommended option of a short proposal:**
   authority from any atom that named a binder, because the resolver had
   refused every unbound name. With index slots admitting a bare name to the
   left, the resolver's rule became "written to the left" and the kind moved
-  to the typechecker: `sigVarsFor` binds a name only as a `String` named
+  to the typechecker: `sigVarsForWith` binds a name only as a `String` named
   argument or an index-slot occupant (`authorityBinderBound`), and a name
   nothing binds is `T-AUTHORITY-KIND`, never a silent top.
 - *An existential's scope is a match arm or a function clause, not a `let`.*

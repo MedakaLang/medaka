@@ -41,7 +41,7 @@ admitted at no position. A clause with parameters is a value (it is a lambda). E
 else is *expansive* and stays monomorphic: its free variables are lowered to the enclosing
 level and no later use may instantiate them differently.
 
-Three clauses make the rule total, each the site of a measured defect:
+Five clauses make the rule total, each the site of a measured defect:
 
 1. **The decision is per binding, and membership in a binding group grants no exemption.**
    Binding groups (SCCs of the dependency graph, `DICT-SEMANTICS.md` §6.2 T1) schedule
@@ -68,8 +68,8 @@ Three clauses make the rule total, each the site of a measured defect:
    set, taken there, with a fixture that discriminates it.
 
 4. **A declared polymorphic signature over an expansive body is a definition-site
-   error, never a silent narrowing.** If a binding's signature quantifies a type
-   variable (with or without a context) and its bound expression is expansive, the
+   error, never a silent narrowing.** If a binding's signature quantifies a type,
+   row or authority variable (with or without a context) and its bound expression is expansive, the
    binding cannot generalize to what it declares; the implementation rejects it there
    (`T-SIG-OVER-EXPANSIVE`), naming the remedy: give the binding a parameter, or write
    the monomorphic type. It must not accept the signature and then narrow the binding
@@ -87,11 +87,23 @@ Three clauses make the rule total, each the site of a measured defect:
    every verb; the predicate must see through the marking or the same program is a
    value under `check` and expansive under `build`.
 
+5. **A declared variable stays out of older monomorphic bindings.** A binding clause 1
+   keeps monomorphic has one type for the whole program. A body checked under a
+   contract (a signature, a method declaration or default, an impl head) may not solve
+   that type to a type, row or authority variable the contract leaves to its caller:
+   `bus = run 1; send : Handler e -> <e> Unit; send h = bus h` is rejected at `send`.
+   Solving a variable lowers what it is solved to, to its own level, for all three
+   sorts, so the escape shows as a declared variable at or below the enclosing level.
+   Publishing `send` at every `e` would let two uses exchange a value through `bus` at
+   two types.
+
 **Where it is enforced.** `sccSchemes` (`grep -n 'sccSchemes :' compiler/types/tc_groups.mdk`)
 gates each member on `memberClauseIsValue` → `isNonexpansive` and nothing else; local
 `let`/`where` bindings go through `genRestricted` with the same predicate (G2). Pinned by
 `test/typecheck_error_fixtures/value_restriction.mdk`, `value_restriction_scc.mdk` and
-`value_restriction_sig_pointfree.mdk`, `value_restriction_sig_expansive.mdk` (clause 4) and
+`value_restriction_sig_pointfree.mdk`, `value_restriction_sig_expansive.mdk`,
+`value_restriction_sig_row.mdk` (clause 4), `value_restriction_sig_row_escapes.mdk`,
+`value_restriction_method_escapes.mdk` (clause 5, `escapedVariables` in `tc_unify.mdk`) and
 `value_restriction_sig_variable_ok.mdk` (the positive control: a bare variable under a
 constrained signature generalizes), gate `test/diff_compiler_fmt_test.mdk`'s
 `typecheckErrorFailures`; the

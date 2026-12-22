@@ -155,16 +155,18 @@ vocabulary:
 | `Signal` | `pdsSignalStart`, `pdsSignalRequested` |
 | `FFI` | any `extern` you declare yourself |
 
-`IO` is not on the list because it is their abbreviation: `<IO>` is the join of the
-twelve labels above `FFI`. A bound of `<IO>` admits all twelve, so a row that performs
-`<Stdout>` fits `<IO>`, and a function that performs `<IO>` fits a bound that spells
-the twelve labels out (a bound that names only eleven refuses it, naming the missing
-label). Two things it does not cover: `FFI`, which has to be named explicitly
+`IO` is not on the list because it is not a label: it is shorthand. Writing `<IO>`
+is writing the twelve labels above `FFI`, and the compiler reads the row that way,
+so a row that performs `<Stdout>` fits `<IO>`, and an `<IO>` function fits a bound
+that spells the twelve labels out (a bound that names only eleven refuses it,
+naming the missing label). A message prints a row that holds all twelve as `IO`.
+Two things the shorthand does not cover: `FFI`, which has to be named explicitly
 because it leaves the language, and any label you declare yourself
 ([chapter 3](effects-3-labels.md)). That is `IO` with no target selected; under
-`--target`, or a `[target] profile` in `medaka.toml`, `IO` joins only the labels
-that target grants, so on `wasmgc/node` an `<IO>` function that runs a command
-is refused where it calls `runCommand`.
+`--target`, or a `[target] profile` in `medaka.toml`, `IO` stands for only the
+labels that target grants, so on `wasmgc/node` an `<IO>` function that runs a
+command is refused where it calls `runCommand`. A manifest and a policy never
+say `IO`: they list labels, and a policy that names `IO` is refused.
 
 Some runtime externs perform no label at all. `args` reads a command line that
 was fixed when the process started, and `buildCommit`, `buildDate` and

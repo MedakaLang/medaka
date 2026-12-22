@@ -156,7 +156,9 @@ rigidOrConName : Mono -> String
 rigidSigPairs : GraphCtx -> Map String Unit -> List (Mono, Mono) -> List (Mono, Mono)
 rootIdOf : Mono -> Int
 rootVarId : Mono -> Int
+rowAtomKey : Atom -> String
 rowAuthIds : EffRow -> Map Int Unit -> Map Int Unit
+rowKey : EffRow -> String
 rowMintedBefore : Int -> EffRow -> Bool
 rowOfMembers : GraphCtx -> List Atom -> List (Ref Effvar) -> EffRow
 rowSame : EffRow -> EffRow -> Bool

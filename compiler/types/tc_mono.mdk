@@ -53,6 +53,7 @@ import types.effect_authority.{
   authSub,
   authvarId,
   authVars,
+  renderAuthorityWith,
 }
 import types.effect_rows.{
   Atom(..),
@@ -95,7 +96,7 @@ import types.registry.{HeadKey(..), headKeyIdent, headKeyOfCon, headKeyTag}
 import types.route_key.{funHeadTag}
 import types.invocation_basis.{authorityParamSubst}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
-import list.{take}
+import list.{sort, take}
 
 export
 effectCells : Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
@@ -2307,14 +2308,19 @@ declaredOblArgOk isBound m = match normalize m
 --   * `TApp`/`TFun` recurse structurally, so the key sees the SPINE, not just the head —
 --     `Ix (Pair a b) (Pair c d)` and `Ix (Pair a c) (Pair b d)` are now distinct, where a
 --     head-name-plus-flattened-ids encoding (`xmodOblArgId`'s shape) would tie.
---   * `TEff` and `TAuth` (the remaining arms) key as the constant "*", realising
---     `monoSameGiven`'s erasure: it equates any two effect rows, and any two authorities.
+--   * A row, on an arrow or in an `Effect` slot, keys on its atoms with their
+--     authorities and on its tail variables (`rowKey`), as `matchEqRow` compares them.
+--     Two predicates that differ only in a row are two predicates: the evidence for one
+--     is not evidence for the other (EFFECTS-SEMANTICS §6.9).
+--   * `TAuth` keys as the constant "*", realising `monoSameGiven`'s erasure of an
+--     authority index.
 -- One deliberate residual under-split: TYCON ORIGIN is dropped (name only, as
 -- `headTyconNameMono` always did).  It cannot be folded into a key string at all:
 -- `sameTyConHead`'s absent-origin arm is non-transitive, so no string equivalence can
 -- realise it.
 -- Injectivity: each arm emits a self-delimiting tag — "v"+digits+"." , "c"+`lenKey`, and
--- the fixed-arity "a"/"f" — so a preorder walk parses back uniquely and the joined vector
+-- the fixed-arity "a"/"f"/"e", a row being length-prefixed — so a preorder walk parses
+-- back uniquely and the joined vector
 -- key is injective over the vector.
 -- Raw tyvar ids in A KEY STRING: safe HERE, and not by an "ids are unique" claim.
 -- `cslotKey` already folds the raw lead `csId` into this same key, and the non-lead ids
@@ -2331,9 +2337,25 @@ oblArgKey m = match normalize m
   TCon name _ => "c\{lenKey name}"
   TRigid name => "c\{lenKey name}"
   TApp a b => "a\{oblArgKey a}\{oblArgKey b}"
-  TFun a _ b => "f\{oblArgKey a}\{oblArgKey b}"
+  TFun a row b => "f\{oblArgKey a}\{rowKey row}\{oblArgKey b}"
   TQual a _ => oblArgKey a
-  TEff _ | TAuth _ => "*"
+  TEff row => "e\{rowKey row}"
+  TAuth _ => "*"
+
+rowKey : EffRow -> String
+rowKey row =
+  let (atoms, tails) = rowFlat row
+  let written = map rowAtomKey (atomsNorm atoms)
+  let open = map intToString (sort (map effvarId tails))
+  lenKey "\{joinWith "," written}|\{joinWith "," open}"
+
+rowAtomKey : Atom -> String
+rowAtomKey atom =
+  let term =
+    renderAuthorityWith
+      (cell => "#\{intToString (authvarId cell)}")
+      (atomAuth atom)
+  "\{lenKey (atomKey atom)}\{lenKey term}"
 
 -- test-only observation: declarations whose only callers are tests and probes.
 

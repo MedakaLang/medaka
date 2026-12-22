@@ -36,14 +36,14 @@ inferNumLitMethod : ModuleCtx -> EvId -> MethodSchemeRow -> Ref Route -> Mono
 inferNumLitVar : TcEnv -> EvId -> Int -> Ref (Option Float) -> Ref Route -> Mono
 inferWideLit : TcEnv -> Int -> Int -> EvId -> String -> Mono
 instantiateMethodPredicateArgument : GraphCtx -> MethodInstantiationSubst -> Option Mono -> Option Mono
-instantiateMethodPredicateSlot : GraphCtx -> MethodPredicateSlot -> List (Int, Mono) -> Option PredicateSlot
-instantiateMethodPredicateSlots : GraphCtx -> List MethodPredicateSlot -> List (Int, Mono) -> List PredicateSlot
+instantiateMethodPredicateSlot : GraphCtx -> MethodPredicateSlot -> MethodInstantiationSubst -> Option PredicateSlot
+instantiateMethodPredicateSlots : GraphCtx -> List MethodPredicateSlot -> MethodInstantiationSubst -> List PredicateSlot
 instantiateMethodPredicateTemplate : GraphCtx -> MethodPredicateTemplate -> MethodInstantiationSubst -> MethodPredicateTemplate
 instantiateStandaloneOccurrence : TcEnv -> String -> String -> Option Loc -> ValueScheme -> SelectedValueOccurrence
 instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
 instantiateVarTrackedWithSubst : TcEnv -> String -> Int -> Scheme -> MethodTrackedInstantiation
-instantiatedMethodPredicate : GraphCtx -> MethodPredicateSlot -> List (Int, Mono) -> List (Int, Mono) -> PredicateSlot
-instantiatedMethodPredicateArgs : GraphCtx -> PredicateSlotArgs -> List (Int, Mono) -> PredicateSlotArgs
+instantiatedMethodPredicate : GraphCtx -> MethodPredicateSlot -> MethodInstantiationSubst -> List (Int, Mono) -> PredicateSlot
+instantiatedMethodPredicateArgs : GraphCtx -> PredicateSlotArgs -> List (Int, Mono) -> List (Int, Ref Effvar) -> List (Int, Authority) -> PredicateSlotArgs
 isGrantOnlyEv : GraphCtx -> EvId -> Bool
 mangledCtorShaped : Array Char -> Int -> Int -> Bool
 markNumlitOpTaint : ModuleCtx -> Mono -> Unit
@@ -51,7 +51,6 @@ maybeStandaloneValueMono : TcEnv -> String -> Option Mono
 methodConstraintNameOf : List String -> IfaceMethod -> List String
 methodConstraintNames : List Decl -> List String
 methodConstraintNamesOfDecl : Decl -> List String
-methodLevelConstraintSlots : List String -> Ty -> List Constraint
 methodOmittedVars : ModuleCtx -> String -> List (String, Mono)
 methodReturnProbeCodes : ModuleCtx -> MethodSchemeRow -> List Decl -> (List String, ModuleCtx)
 methodReturnProbeRequest : ModuleCtx -> MethodSchemeRow -> MethodReturnRequest
@@ -84,18 +83,16 @@ recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono)
 recordDeclaredBindingCall : ModuleCtx -> CDeclared -> List (Int, Mono) -> Unit
 recordExactMethodObligation : ModuleCtx -> MethodReturnRequest -> Mono
 recordIfaceObligation : ModuleCtx -> BuiltinClass -> Mono -> Unit
-recordImplObligation : ModuleCtx -> String -> Mono -> List (String, Mono) -> Mono
+recordImplObligation : ModuleCtx -> String -> Mono -> MethodInstantiationSubst -> List (String, Mono) -> Mono
 recordInstantiatedMethodLevelSlots : ModuleCtx -> List PredicateSlot -> Option Loc -> ScopeId -> Unit
-recordMethodDicts : ModuleCtx -> EvId -> String -> Ref (List Route) -> Ref Inner -> List (Int, Mono) -> Unit
-recordMethodDictsFromSlots : ModuleCtx -> EvId -> List MethodPredicateSlot -> Ref (List Route) -> Ref Inner -> List (Int, Mono) -> Unit
-recordMethodLevelObls : ModuleCtx -> List String -> Ty -> Mono -> Unit
-recordMethodLevelSlotObls : ModuleCtx -> List Constraint -> List (String, Mono) -> Unit
-recordMethodLevelSlotsOwned : ModuleCtx -> MethodSchemeRow -> List (Int, Mono) -> Option Loc -> ScopeId -> Unit
-recordMethodObligationGuarded : TcEnv -> String -> Scheme -> Mono -> List (String, Mono) -> Mono
+recordMethodDicts : ModuleCtx -> EvId -> String -> Ref (List Route) -> Ref Inner -> MethodInstantiationSubst -> Unit
+recordMethodDictsFromSlots : ModuleCtx -> EvId -> List MethodPredicateSlot -> Ref (List Route) -> Ref Inner -> MethodInstantiationSubst -> Unit
+recordMethodLevelSlotsOwned : ModuleCtx -> MethodSchemeRow -> MethodInstantiationSubst -> Option Loc -> ScopeId -> Unit
+recordMethodObligationGuarded : TcEnv -> String -> Scheme -> Mono -> MethodInstantiationSubst -> List (String, Mono) -> Mono
 recordMethodObligationOwned : TcEnv -> String -> Scheme -> Mono -> MethodInstantiationSubst -> Option EvId -> Mono
 recordNegatedLitRange : ModuleCtx -> Mono -> Expr -> Unit
-recordNumLitImplObligation : ModuleCtx -> MethodSchemeRow -> ClassPredicate -> Mono -> Option Loc -> ScopeId -> Mono
-recordNumLitObligationGuarded : ModuleCtx -> MethodSchemeRow -> ClassPredicate -> Mono -> Option Loc -> ScopeId -> Mono
+recordNumLitImplObligation : ModuleCtx -> MethodSchemeRow -> ClassPredicate -> Mono -> MethodInstantiationSubst -> Option Loc -> ScopeId -> Mono
+recordNumLitObligationGuarded : ModuleCtx -> MethodSchemeRow -> ClassPredicate -> Mono -> MethodInstantiationSubst -> Option Loc -> ScopeId -> Mono
 recordNumLitSite : ModuleCtx -> EvId -> ClassPredicate -> Ref Route -> Mono -> Option Loc -> ScopeId -> Mono
 recordNumlitLoc : ModuleCtx -> Mono -> Unit
 recordNumlitRange : ModuleCtx -> Mono -> Int -> Unit
@@ -107,7 +104,6 @@ siteFloatCell : GraphCtx -> EvId -> Ref (Option Float)
 siteHeadCell : GraphCtx -> EvId -> Ref String
 siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
-stripLeadingMethodConstraints : Ty -> Ty
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
 unboundVarFresh : ModuleCtx -> String -> Mono
 unopMethod : String -> Option String

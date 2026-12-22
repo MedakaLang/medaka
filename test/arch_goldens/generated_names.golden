@@ -254,7 +254,6 @@ tools.repl replWrapPrefix "__repl__ () = " unspellable	1
 tools.repl_session resultName "$replValue" unspellable	1
 tools.repl_vm expressionPrefix "main = " unspellable	1
 tools.snapshot tmpPrefix "/medaka_build_" unspellable	1
-tools.target_check withheldName "any host label for `IO` to join" unspellable	1
 tools.test_json cliPrimaryEngineName "unknown" spellable	1
 tools.test_pins pinKindName "property" spellable	1
 tools.test_pins pinKindName "test" spellable	1

@@ -1231,6 +1231,7 @@ braceOf name kind build fit items =
 
 itemField : KvItem -> Option FieldAssign
 itemField (KvField n e) = Some (FieldAssign n e)
+-- A pun's value keeps the element's span: it is the expression the field holds.
 itemField (KvElem e) = map (n => FieldAssign n e) (punName e)
 itemField (KvKV _ _) = None
 
@@ -1296,13 +1297,13 @@ data PathAssign = PathAssign {
 -- (a dotted-path update field).
 recordFieldExpr : Parser PathAssign
 recordFieldExpr = defer
-  ctx <- contextP
   start <- getPos
   field <- identNameP
-  end <- getPos
   inner <- many innerFieldName
+  stop <- getPos
+  loc <- spanLoc start stop
   t <- peekP
-  value <- recordFieldValue (locOfSpan ctx start end) field inner t
+  value <- recordFieldValue loc field inner t
   deferPure PathAssign {
     start = start,
     written = joinWith "." (field :: inner),
@@ -1316,6 +1317,7 @@ innerFieldName = defer
   expectTok TDot
   identNameP
 
+-- [loc] spans the path: a pun's value is the name written there.
 recordFieldValue : Loc -> String -> List String -> Token -> Parser Expr
 recordFieldValue _ _ _ TEqual = defer
   advance

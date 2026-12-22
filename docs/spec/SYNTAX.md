@@ -1576,7 +1576,7 @@ they are the effect vocabulary rather than foreign declarations. That is why the
 below are legal without an `FFI` label: both names are catalog rows.
 
 ```medaka
-extern putStrLn : String -> <IO> Unit
+extern putStrLn : String -> <Stdout, Stderr> Unit
 extern pi : Float
 ```
 
@@ -1586,9 +1586,11 @@ that, the redeclaration must not **narrow** what the builtin performs
 (`T-FFI-CATALOG-NARROW`, #2163): `extern writeFile : String -> String -> <> Result
 Unit String` used to typecheck its callers as pure while the emitter still wrote
 to disk. A row that COVERS the catalog's own is accepted, and it may be wider —
-`extern putStrLn : String -> <IO> Unit` above is legal against the catalog's
-narrower `<Stdout>`, because over-declaring what a caller must permit is the safe
-direction.
+`extern putStrLn : String -> <Stdout, Stderr> Unit` above is legal against the
+catalog's narrower `<Stdout>`, because over-declaring what a caller must permit is
+the safe direction. An `extern` spells its labels out: `IO` is shorthand for what
+a target grants, and an extern's row is the same on every target
+(`T-FFI-IO-ROW`).
 
 ### Extern types
 

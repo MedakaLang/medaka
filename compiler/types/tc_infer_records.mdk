@@ -53,7 +53,8 @@ import types.tc_diag_text.{
 import types.tc_env.{lookupRecordByName, recordCandInfo}
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt}
 import types.tc_unify.{
-  freshInferenceAuthvar, freshSubst, freshVar, poisonMismatchVars, unifyIn
+  freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
+  poisonMismatchVars, unifyIn
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authTop, authvarDomain, authvarId
@@ -1240,10 +1241,11 @@ export
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared mctx (RecordInfo paramIds authIds result fields _) =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
   let asub =
     map (id => (id, sharedAuthority mctx id (IdMap.get id cells))) authIds
-  (RecordSubst subst asub, substMono mctx.mcGraph subst [] asub result)
+  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 -- An update repacks a field under an existential binder only where it
 -- replaces every field that mentions the binder: the value's index is then
@@ -1259,6 +1261,7 @@ instantiateRecordUpdate : ModuleCtx ->
   (RecordSubst, Mono)
 instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _) assigned =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
   let asub =
     map
@@ -1267,7 +1270,7 @@ instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _)
         updateAuthority mctx rname fields assigned id (IdMap.get id cells),
       ))
       authIds
-  (RecordSubst subst asub, substMono mctx.mcGraph subst [] asub result)
+  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 updateAuthority : ModuleCtx ->
   String ->
@@ -1308,8 +1311,8 @@ sharedAuthority mctx id source
 
 export
 substRecordField : GraphCtx -> RecordSubst -> Mono -> Mono
-substRecordField gctx (RecordSubst subst asub) fm =
-  substMono gctx subst [] asub fm
+substRecordField gctx (RecordSubst subst esub asub) fm =
+  substMono gctx subst esub asub fm
 
 export
 recordFieldMap : RecordInfo -> OrdMap Mono

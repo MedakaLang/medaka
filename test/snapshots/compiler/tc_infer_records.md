@@ -1,5 +1,5 @@
 # META
-source_lines=1320
+source_lines=1323
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -57,7 +57,8 @@ import types.tc_diag_text.{
 import types.tc_env.{lookupRecordByName, recordCandInfo}
 import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt}
 import types.tc_unify.{
-  freshInferenceAuthvar, freshSubst, freshVar, poisonMismatchVars, unifyIn
+  freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
+  poisonMismatchVars, unifyIn
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authTop, authvarDomain, authvarId
@@ -1244,10 +1245,11 @@ export
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared mctx (RecordInfo paramIds authIds result fields _) =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
   let asub =
     map (id => (id, sharedAuthority mctx id (IdMap.get id cells))) authIds
-  (RecordSubst subst asub, substMono mctx.mcGraph subst [] asub result)
+  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 -- An update repacks a field under an existential binder only where it
 -- replaces every field that mentions the binder: the value's index is then
@@ -1263,6 +1265,7 @@ instantiateRecordUpdate : ModuleCtx ->
   (RecordSubst, Mono)
 instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _) assigned =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
   let asub =
     map
@@ -1271,7 +1274,7 @@ instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _)
         updateAuthority mctx rname fields assigned id (IdMap.get id cells),
       ))
       authIds
-  (RecordSubst subst asub, substMono mctx.mcGraph subst [] asub result)
+  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 updateAuthority : ModuleCtx ->
   String ->
@@ -1312,8 +1315,8 @@ sharedAuthority mctx id source
 
 export
 substRecordField : GraphCtx -> RecordSubst -> Mono -> Mono
-substRecordField gctx (RecordSubst subst asub) fm =
-  substMono gctx subst [] asub fm
+substRecordField gctx (RecordSubst subst esub asub) fm =
+  substMono gctx subst esub asub fm
 
 export
 recordFieldMap : RecordInfo -> OrdMap Mono
@@ -1330,7 +1333,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true))))
@@ -1502,15 +1505,15 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "firstFieldName" ((PList)) (EVar "None"))
 (DFunDef false "firstFieldName" ((PCons (PCon "FieldAssign" (PVar "fn") PWild) PWild)) (EApp (EVar "Some") (EVar "fn")))
 (DTypeSig true "instantiateRecordShared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
-(DFunDef false "instantiateRecordShared" ((PVar "mctx") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild)) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EVar "sharedAuthority") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EListLit)) (EVar "asub")) (EVar "result"))))))
+(DFunDef false "instantiateRecordShared" ((PVar "mctx") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild)) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "esub") (EApp (EApp (EVar "freshRecordRows") (EVar "mctx")) (EVar "result"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EVar "sharedAuthority") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "esub")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "result"))))))
 (DTypeSig true "instantiateRecordUpdate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))))
-(DFunDef false "instantiateRecordUpdate" ((PVar "mctx") (PVar "rname") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild) (PVar "assigned")) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "updateAuthority") (EVar "mctx")) (EVar "rname")) (EVar "fields")) (EVar "assigned")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EListLit)) (EVar "asub")) (EVar "result"))))))
+(DFunDef false "instantiateRecordUpdate" ((PVar "mctx") (PVar "rname") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild) (PVar "assigned")) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "esub") (EApp (EApp (EVar "freshRecordRows") (EVar "mctx")) (EVar "result"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "updateAuthority") (EVar "mctx")) (EVar "rname")) (EVar "fields")) (EVar "assigned")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "esub")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "result"))))))
 (DTypeSig false "updateAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Authority"))))))))
 (DFunDef false "updateAuthority" ((PVar "mctx") (PVar "rname") (PVar "fields") (PVar "assigned") (PVar "id") (PVar "source")) (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value")) (EBlock (DoLet false false (PVar "mentioning") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EApp (EApp (EVar "authCellsIn") (EApp (EVar "snd") (EVar "f"))) (EVar "Map.empty"))))) (EVar "fields")))) (DoLet false false (PVar "replaced") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "assigned")))) (EVar "mentioning"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "replaced")) (EApp (EApp (EApp (EVar "sharedAuthority") (EVar "mctx")) (EVar "id")) (EVar "source")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "replaced")) (EApp (EVar "listLen") (EVar "mentioning"))) (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityExistentialScope")) (EApp (EApp (EVar "partialExistentialUpdateMsg") (EVar "rname")) (EVar "mentioning")))) (DoExpr (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))))))))) (EIf (EVar "otherwise") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "sharedAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Authority")))))
 (DFunDef false "sharedAuthority" ((PVar "mctx") (PVar "id") (PVar "source")) (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value")) (EMatch (EVar "source") (arm (PCon "Some" (PVar "cell")) () (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell")))) (arm (PCon "None") () (EApp (EVar "authTop") (EVar "PUnit")))) (EIf (EVar "otherwise") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "substRecordField" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "RecordSubst") (TyFun (TyCon "Mono") (TyCon "Mono")))))
-(DFunDef false "substRecordField" ((PVar "gctx") (PCon "RecordSubst" (PVar "subst") (PVar "asub")) (PVar "fm")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EListLit)) (EVar "asub")) (EVar "fm")))
+(DFunDef false "substRecordField" ((PVar "gctx") (PCon "RecordSubst" (PVar "subst") (PVar "esub") (PVar "asub")) (PVar "fm")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "fm")))
 (DTypeSig true "recordFieldMap" (TyFun (TyCon "RecordInfo") (TyApp (TyCon "OrdMap") (TyCon "Mono"))))
 (DFunDef false "recordFieldMap" ((PCon "RecordInfo" PWild PWild PWild PWild (PVar "idx"))) (EVar "idx"))
 (DTypeSig true "recordFieldNames" (TyFun (TyCon "RecordInfo") (TyApp (TyCon "List") (TyCon "String"))))
@@ -1523,7 +1526,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "ambiguousFieldDeclsMsg" false) (mem "ambiguousFieldMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorHelpFixAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "FieldAssign" true) (mem "Ident" true) (mem "TabKey" true))))
@@ -1695,15 +1698,15 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "firstFieldName" ((PList)) (EVar "None"))
 (DFunDef false "firstFieldName" ((PCons (PCon "FieldAssign" (PVar "fn") PWild) PWild)) (EApp (EVar "Some") (EVar "fn")))
 (DTypeSig true "instantiateRecordShared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
-(DFunDef false "instantiateRecordShared" ((PVar "mctx") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild)) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EVar "sharedAuthority") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EListLit)) (EVar "asub")) (EVar "result"))))))
+(DFunDef false "instantiateRecordShared" ((PVar "mctx") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild)) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "esub") (EApp (EApp (EVar "freshRecordRows") (EVar "mctx")) (EVar "result"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EVar "sharedAuthority") (EVar "mctx")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "esub")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "result"))))))
 (DTypeSig true "instantiateRecordUpdate" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "RecordInfo") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))))
-(DFunDef false "instantiateRecordUpdate" ((PVar "mctx") (PVar "rname") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild) (PVar "assigned")) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "updateAuthority") (EVar "mctx")) (EVar "rname")) (EVar "fields")) (EVar "assigned")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EListLit)) (EVar "asub")) (EVar "result"))))))
+(DFunDef false "instantiateRecordUpdate" ((PVar "mctx") (PVar "rname") (PCon "RecordInfo" (PVar "paramIds") (PVar "authIds") (PVar "result") (PVar "fields") PWild) (PVar "assigned")) (EBlock (DoLet false false (PVar "subst") (EApp (EApp (EVar "freshSubst") (EVar "mctx")) (EVar "paramIds"))) (DoLet false false (PVar "esub") (EApp (EApp (EVar "freshRecordRows") (EVar "mctx")) (EVar "result"))) (DoLet false false (PVar "cells") (EApp (EApp (EApp (EVar "recordAuthCells") (EVar "authIds")) (EVar "result")) (EVar "fields"))) (DoLet false false (PVar "asub") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "updateAuthority") (EVar "mctx")) (EVar "rname")) (EVar "fields")) (EVar "assigned")) (EVar "id")) (EApp (EApp (EVar "IdMap.get") (EVar "id")) (EVar "cells")))))) (EVar "authIds"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "RecordSubst") (EVar "subst")) (EVar "esub")) (EVar "asub")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "result"))))))
 (DTypeSig false "updateAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Authority"))))))))
 (DFunDef false "updateAuthority" ((PVar "mctx") (PVar "rname") (PVar "fields") (PVar "assigned") (PVar "id") (PVar "source")) (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value")) (EBlock (DoLet false false (PVar "mentioning") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EApp (EApp (EVar "authCellsIn") (EApp (EVar "snd") (EVar "f"))) (EVar "Map.empty"))))) (EVar "fields")))) (DoLet false false (PVar "replaced") (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "contains") (EVar "n")) (EVar "assigned")))) (EVar "mentioning"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "replaced")) (EApp (EApp (EApp (EVar "sharedAuthority") (EVar "mctx")) (EVar "id")) (EVar "source")) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "replaced")) (EApp (EVar "listLen") (EVar "mentioning"))) (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushTypeError") (EVar "mctx")) (EVar "TAuthorityExistentialScope")) (EApp (EApp (EVar "partialExistentialUpdateMsg") (EVar "rname")) (EVar "mentioning")))) (DoExpr (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))))))))) (EIf (EVar "otherwise") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "sharedAuthority" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Authority")))))
 (DFunDef false "sharedAuthority" ((PVar "mctx") (PVar "id") (PVar "source")) (EIf (EApp (EApp (EVar "IdMap.has") (EVar "id")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "graphRun") "ctorExistentialsRef") "value")) (EMatch (EVar "source") (arm (PCon "Some" (PVar "cell")) () (EApp (EVar "authTop") (EApp (EVar "authvarDomain") (EVar "cell")))) (arm (PCon "None") () (EApp (EVar "authTop") (EVar "PUnit")))) (EIf (EVar "otherwise") (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "substRecordField" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "RecordSubst") (TyFun (TyCon "Mono") (TyCon "Mono")))))
-(DFunDef false "substRecordField" ((PVar "gctx") (PCon "RecordSubst" (PVar "subst") (PVar "asub")) (PVar "fm")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EListLit)) (EVar "asub")) (EVar "fm")))
+(DFunDef false "substRecordField" ((PVar "gctx") (PCon "RecordSubst" (PVar "subst") (PVar "esub") (PVar "asub")) (PVar "fm")) (EApp (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EVar "subst")) (EVar "esub")) (EVar "asub")) (EVar "fm")))
 (DTypeSig true "recordFieldMap" (TyFun (TyCon "RecordInfo") (TyApp (TyCon "OrdMap") (TyCon "Mono"))))
 (DFunDef false "recordFieldMap" ((PCon "RecordInfo" PWild PWild PWild PWild (PVar "idx"))) (EVar "idx"))
 (DTypeSig true "recordFieldNames" (TyFun (TyCon "RecordInfo") (TyApp (TyCon "List") (TyCon "String"))))

@@ -47,6 +47,33 @@ placed leaf hooks =
   A.setInPlace 0 (through leaf) hooks
   hooks
 
+data Hooked = Hooked { hook : Hook, name : String }
+
+-- a field written as a pun holds the function its name is bound to
+punned : String -> Hooked
+punned leaf =
+  let hook = through leaf
+  Hooked { hook, name = "punned" }
+
+allPunned : String -> Hooked
+allPunned leaf =
+  let hook = through leaf
+  let name = "all punned"
+  Hooked { hook, name }
+
+repunned : String -> Hooked -> Hooked
+repunned leaf held =
+  let hook = through leaf
+  { held | hook }
+
+-- a record that begins with a field read from another record is a record:
+-- the bound of that field's value is not the record's
+copied : Hooked -> Hooked
+copied held = Hooked { hook = held.hook, name = "copied" }
+
+call : Hook -> <FileRead "cfg/*"> Result String String
+call hook = hook ()
+
 report : String -> Result String a -> <Stdout> Unit
 report tag result = match result
   Ok _ => println (tag ++ ": Ok")
@@ -83,4 +110,10 @@ main =
   ran "slotted" (match slotted False "a.txt"
     Slot hook => Some hook)
   ran "placed" (A.get 0 (placed "a.txt" [|inside|]))
+  ran "punned" (Some (punned "a.txt").hook)
+  ran "all punned" (Some (allPunned "a.txt").hook)
+  ran "repunned" (Some (repunned "a.txt" (Hooked { hook = inside, name = "held" })).hook)
+  println (copied (punned "a.txt")).name
+  report "sectioned" ((|> call) inside)
+  report "annotated" (((hook : Hook) => hook ()) inside)
   ran "inside" (first [inside])

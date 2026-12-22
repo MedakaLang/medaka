@@ -4,7 +4,7 @@
 -- A row's tail is a DAG of cells; a join retains every member's atoms, since
 -- compressing it to only its unbound leaves would erase effects.
 
-import support.util.{reverseL, joinWith}
+import support.util.{anyList, filterList, joinWith, listLen, reverseL}
 import support.opcount.{opBump}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys}
 import types.effect_domain.{Param}
@@ -124,12 +124,60 @@ renderAtomWith name a = match authNorm (atomAuth a)
 
 export
 renderAtoms : List Atom -> String
-renderAtoms atoms = joinWith ", " (map renderAtom (atomsNorm atoms))
+renderAtoms atoms = renderAtomsWith authvarDefaultName atoms
 
+-- The twelve host labels: the labels a written `IO` stands for where the
+-- target grants them all.  `FFI` is not one of them: `<IO>` must not cover an
+-- `<FFI>`-performing body, because FFI crosses a trust boundary the shorthand
+-- is not meant to paper over (#2071).
+export
+hostLabels : List String
+hostLabels = [
+  "Stdout",
+  "Stderr",
+  "Stdin",
+  "Clock",
+  "Env",
+  "Exec",
+  "Rand",
+  "FileRead",
+  "FileWrite",
+  "FileLink",
+  "Net",
+  "Signal",
+]
+
+-- The row label by label, never as `IO`.
+export
+renderAtomsListed : List Atom -> String
+renderAtomsListed atoms =
+  joinWith ", " (map (renderAtomWith authvarDefaultName) (atomsNorm atoms))
+
+-- A row that holds every host label over its whole domain prints them as the
+-- shorthand that writes them, `IO`, in the place a label of that name would
+-- take among whatever else the row holds.  Fewer than all of them print one by
+-- one: `IO` on a target that grants fewer is not what a reader of `IO` expects.
 export
 renderAtomsWith : (Ref Authvar -> String) -> List Atom -> String
 renderAtomsWith name atoms =
-  joinWith ", " (map (renderAtomWith name) (atomsNorm atoms))
+  let normal = atomsNorm atoms
+  let every = listLen hostLabels
+  if listLen normal >= every
+    && listLen (filterList wholeHostAtom normal) == every then
+    let rest = filterList (a => not (wholeHostAtom a)) normal
+    joinWith
+      ", "
+      (map (renderAtomWith name) (filterList (a => atomKey a < "IO") rest)
+        ++ ["IO"]
+        ++ map (renderAtomWith name) (filterList (a => atomKey a >= "IO") rest))
+  else
+    joinWith ", " (map (renderAtomWith name) normal)
+
+wholeHostAtom : Atom -> Bool
+wholeHostAtom atom = match atomLabelOf atom
+  EffLabel label OriginBuiltin =>
+    authIsTop (atomAuth atom) && anyList (== label) hostLabels
+  _ => False
 
 export
 atomInsert : Atom -> List Atom -> List Atom

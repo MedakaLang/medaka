@@ -1,8 +1,8 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/io_exec.mdk:5:28: performs <Exec "ls"> where only <IO> is allowed; `IO` on `wasmgc/node` is <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>
+error: <fixtures>/io_exec.mdk:5:28: performs <Exec "ls"> where only <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout> is allowed; `IO` on `wasmgc/node` is <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>
   |
 5 | listDir _ = runCommand "ls" []
   |                             ^
-  help: `listDir`'s signature declares <IO>, and a signature names every effect its body performs
+  help: `listDir`'s signature declares <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>, and a signature names every effect its body performs
