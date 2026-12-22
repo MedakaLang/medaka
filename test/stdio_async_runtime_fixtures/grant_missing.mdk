@@ -1,12 +1,14 @@
 import async.{Async}
 import bytes.{Bytes}
-import process_async.{CancelToken, Deadline, WriteResult}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import process_async.{WriteResult}
 import stdio_async.{Stdio, StdioError, writeUntil}
 
 export
 send : Stdio ->
   Bytes ->
-  Deadline <Clock> ->
+  Deadline ->
   CancelToken ->
   Async <Clock> (Result (StdioError, Int) WriteResult)
 send channel bytes deadline token = writeUntil channel bytes deadline token

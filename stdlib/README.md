@@ -235,7 +235,11 @@ reasoning and the counter-example each rule exists to protect: PR #2429
     container. Mutation carries no effect label, so the name is the
     reader's only signal. There is no exception for a container whose whole
     purpose is mutation: `mut_bytes.fillInPlace` and `mut_bytes.blitInPlace`
-    follow the rule.
+    follow the rule. The rule covers functions that mutate when called. A
+    function whose result is an `Async` step mutates nothing until the step
+    runs, and the `Async` in its type is the signal, so it takes a bare
+    name: `async.cancel_token.cancel`, `async.channel.send`,
+    `async.withPermit`.
 11. **`repeat` and `replicate` are a ratified same-English-word exception,
     not drift.** `string.repeat` (concatenation) and `<container>.replicate`
     (element repetition into a container) are different operations that

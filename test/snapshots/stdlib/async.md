@@ -1,5 +1,5 @@
 # META
-source_lines=708
+source_lines=712
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -24,7 +24,9 @@ stages=DESUGAR,MARK
    finished, and performs the program's own row `e` and nothing wider. A
    program with a `main : Async e Unit` is run through `runMain`
    automatically. The `net_async`, `process_async` and `stdio_async`
-   modules do input and output on top of this one. -}
+   modules do input and output on top of this one, and `async.deadline`,
+   `async.cancel_token` and `async.channel` hold time limits, cancellation
+   and channels between tasks. -}
 
 -- async.mdk — Medaka's cooperative-concurrency layer: the `Async` type, its
 -- deferred instances, and the scheduler that drives them.
@@ -53,10 +55,11 @@ import array.{fromList}
 import deque as D
 import list.{partition, replicate, reverse}
 import time.duration.{Duration, millis, toMillis}
+import time.instant.{Instant}
 
 -- Reading "now" and sleeping for a number of milliseconds, both performed in
 -- the row of the code that built the deadline.
-data Timer (e : Effect) = Timer (Unit -> <e> Float) (Int -> <e> Unit)
+data Timer (e : Effect) = Timer (Unit -> <e> Instant) (Int -> <e> Unit)
 
 -- Waiting for readiness over a set of descriptors, performed in the row of the
 -- code that built the descriptor wait.
@@ -69,17 +72,17 @@ data Poller (e : Effect) =
 -- never through an extern the scheduler names itself.
 
 {- | Something a parked task waits for: a descriptor becoming readable or
-   writable, a deadline passing, or a flag being set.
+   writable, a moment passing, or a flag being set.
 
-   Build one with `waitRead`, `waitWrite`, `deadlineAfter` or `waitFlag`,
-   and park on a list of them with `awaitAny`. The row `e` holds the
-   effects the wait itself needs, which is `Clock` for a descriptor or a
-   deadline and nothing for a flag. -}
+   Build one with `waitRead`, `waitWrite`, `waitAt`, `waitFlag` or
+   `waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
+   holds the effects the wait itself needs, which is `Clock` for a
+   descriptor or a moment and nothing for a flag. -}
 export data Wait (e : Effect) =
   | WaitRead Int (Poller e)
   | WaitWrite Int (Poller e)
-  | WaitUntil Float (Timer e)
-  | WaitFlag (Ref Bool)
+  | WaitUntil Instant (Timer e)
+  | WaitFlags (List (Ref Bool))
 
 {- | A task: work that produces an `a` and performs `<e>` when it is run.
 
@@ -138,12 +141,10 @@ yield = Suspend (_ => Done ())
    It reads the clock, so the task's row includes `Clock`. -}
 export
 sleep : Duration -> Async <Clock | e> Unit
-sleep d = Suspend (u => sleepFrom (monotonicSec ()) d)
+sleep d = Suspend (u => sleepFrom (Instant.now ()) d)
 
-sleepFrom : Float -> Duration -> Async <Clock | e> Unit
-sleepFrom now d =
-  let deadline = now + intToFloat (toMillis d) / 1000.0
-  Await [systemDeadline deadline] (u => Done ())
+sleepFrom : Instant -> Duration -> Async <Clock | e> Unit
+sleepFrom now d = Await [waitAt (Instant.shift d now)] (u => Done ())
 
 {- | Starts `child` as a task of its own and continues at once.
 
@@ -205,44 +206,47 @@ systemPoller = Poller (fds interests timeout => ioPoll fds interests timeout)
    of its own, so it fits any row. -}
 export
 waitFlag : Ref Bool -> Wait e
-waitFlag flag = WaitFlag flag
+waitFlag flag = WaitFlags [flag]
 
-{- | A wait for the moment `d` from now, for `awaitAny`.
+{- | A wait for any one of `flags` to become `True`, for `awaitAny`.
 
-   It reads the clock, so its row includes `Clock`. -}
+   With no flags the wait is never satisfied. -}
 export
-deadlineAfter : Duration -> Async <Clock | e> (Wait <Clock | e>)
-deadlineAfter d = Suspend (u =>
-  Done (systemDeadline (monotonicSec () + intToFloat (toMillis d) / 1000.0)))
+waitAnyFlag : List (Ref Bool) -> Wait e
+waitAnyFlag flags = WaitFlags flags
 
-systemDeadline : Float -> Wait <Clock | e>
-systemDeadline t = WaitUntil t (Timer (u => monotonicSec ()) (ms => sleepMs ms))
+{- | A wait for the clock to reach `instant`, for `awaitAny`.
 
-{- | Whether a deadline from `deadlineAfter` has passed.
-
-   `False` for any other kind of wait. -}
+   It reads the clock, so its row includes `Clock`. A moment that has
+   already passed is satisfied at once. -}
 export
-expired : Wait e -> Async e Bool
-expired w = Suspend (u => Done (expiredNow w))
-
-{- | Whether a deadline from `deadlineAfter` has passed, checked at once
-   rather than as a step of a task.
-
-   `False` for any other kind of wait. -}
-export
-expiredNow : Wait e -> <e> Bool
-expiredNow (WaitUntil t (Timer now _)) = t <= now ()
-expiredNow _ = False
+waitAt : Instant -> Wait <Clock | e>
+waitAt instant =
+  WaitUntil instant (Timer (u => Instant.now ()) (ms => sleepMs ms))
 
 {- | The value of a spawned task, parking until the task has finished.
 
    Awaiting a task that has already finished continues at once. -}
 export
 await : Task a -> Async e a
-await t = Await [WaitFlag (taskDone t)] (u => awaitResume t)
+await t = Await [waitFlag (taskDone t)] (u => awaitResume t)
 
 taskDone : Task a -> Ref Bool
 taskDone (Task done _) = done
+
+{- | A wait for a spawned task to finish, for `awaitAny`.
+
+   Use it to wait for a task together with something else, and read the
+   value afterwards with `finished`. -}
+export
+waitTask : Task a -> Wait e
+waitTask t = waitFlag (taskDone t)
+
+{- | The value of a spawned task that has finished, or `None` while it is
+   still running. It does not park. -}
+export
+finished : Task a -> Option a
+finished (Task _ cell) = !cell
 
 awaitResume : Task a -> Async e a
 awaitResume (Task done cell) = match !cell
@@ -400,7 +404,7 @@ takePermit (Semaphore free waiting) =
 
 awaitFlag : Ref Bool -> Async e Unit
 awaitFlag flag =
-  Await [WaitFlag flag] (u => if !flag then Done () else awaitFlag flag)
+  Await [waitFlag flag] (u => if !flag then Done () else awaitFlag flag)
 
 releasePermit : Semaphore -> a -> Async e a
 releasePermit (Semaphore free waiting) a = match D.popFront !waiting
@@ -547,13 +551,13 @@ wakeParked back parked block =
             requeue back woke
 
 -- The clock a parked deadline carries is the scheduler's only source of "now".
-readNow : Option (Float, Timer e) -> <e> Option Float
+readNow : Option (Instant, Timer e) -> <e> Option Instant
 readNow None = None
 readNow (Some (_, Timer now _)) = Some (now ())
 
 -- Nothing is runnable and no descriptor is being watched: sleep through the
 -- nearest deadline, or report the deadlock when there is no deadline either.
-sleepThrough : Option Float -> Option (Float, Timer e) -> <e> Unit
+sleepThrough : Option Instant -> Option (Instant, Timer e) -> <e> Unit
 sleepThrough (Some now) (Some (t, Timer _ sleepFor)) =
   sleepFor (millisUntil now t)
 sleepThrough _ _ =
@@ -562,13 +566,13 @@ sleepThrough _ _ =
 
 -- A zero timeout while something is still runnable; otherwise wait for the
 -- nearest deadline, or indefinitely when nothing parked is waiting on time.
-pollTimeout : Bool -> Option Float -> Option (Float, Timer e) -> Int
+pollTimeout : Bool -> Option Instant -> Option (Instant, Timer e) -> Int
 pollTimeout False _ _ = 0
 pollTimeout True (Some now) (Some (t, _)) = millisUntil now t
 pollTimeout True _ _ = -1
 
-millisUntil : Float -> Float -> Int
-millisUntil now t = max 0 (floatToInt ((t - now) * 1000.0) + 1)
+millisUntil : Instant -> Instant -> Int
+millisUntil now t = max 0 (toMillis (Instant.durationBetween now t) + 1)
 
 -- `parked` holds newest first; requeue oldest first so waking is FIFO.
 requeue : Ref (List (Async e Unit)) ->
@@ -584,12 +588,12 @@ requeueOldestFirst back ((_, k) :: rest) =
   pushBack back (Suspend k)
   requeueOldestFirst back rest
 
-isReady : Option Float -> (List (Wait e), Unit -> <e> Async e Unit) -> Bool
+isReady : Option Instant -> (List (Wait e), Unit -> <e> Async e Unit) -> Bool
 isReady now (ws, _) = any (w => waitReady now w) ws
 
-waitReady : Option Float -> Wait e -> Bool
+waitReady : Option Instant -> Wait e -> Bool
 waitReady (Some now) (WaitUntil t _) = t <= now
-waitReady _ (WaitFlag r) = !r
+waitReady _ (WaitFlags flags) = any (flag => !flag) flags
 waitReady _ _ = False
 
 isFdWait : Wait e -> Bool
@@ -600,20 +604,20 @@ isFdWait _ = False
 -- The nearest deadline across the park table, with the clock that very wait
 -- carries — so the reader of "now" is a capability the program already has.
 earliestDeadline : List (List (Wait e), Unit -> <e> Async e Unit) ->
-  Option (Float, Timer e)
+  Option (Instant, Timer e)
 earliestDeadline [] = None
 earliestDeadline ((ws, _) :: rest) =
   minDeadline (deadlinesOf ws) (earliestDeadline rest)
 
-deadlinesOf : List (Wait e) -> Option (Float, Timer e)
+deadlinesOf : List (Wait e) -> Option (Instant, Timer e)
 deadlinesOf [] = None
 deadlinesOf ((WaitUntil t c) :: rest) =
   minDeadline (Some (t, c)) (deadlinesOf rest)
 deadlinesOf (_ :: rest) = deadlinesOf rest
 
-minDeadline : Option (Float, Timer e) ->
-  Option (Float, Timer e) ->
-  Option (Float, Timer e)
+minDeadline : Option (Instant, Timer e) ->
+  Option (Instant, Timer e) ->
+  Option (Instant, Timer e)
 minDeadline None b = b
 minDeadline a None = a
 minDeadline (Some (x, cx)) (Some (y, cy)) =
@@ -715,9 +719,11 @@ isWriteOf _ _ = False
 (DUse false (UseAlias ("deque") "D"))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
-(DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Float"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
+(DUse false (UseGroup ("time" "instant") ((mem "Instant" false))))
+(DUse false (UseAlias ("time" "instant") "Instant"))
+(DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Instant"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Private "Poller" ("e") ((variant "Poller" (ConPos (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int")))))))))) ())
-(DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlag" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
+(DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlags" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Abstract "Async" ("e" "a") ((variant "Done" (ConPos (TyVar "a"))) (variant "Suspend" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Await" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Spawn" (ConPos (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))))) ())
 (DData Abstract "Task" ("a") ((variant "Task" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a")))))) ())
 (DImpl true "DeferredMappable" ((TyCon "Async")) () ((im "deferMap" ((PVar "f") (PCon "Done" (PVar "a"))) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "f") (EVar "a")))))) (im "deferMap" ((PVar "f") (PCon "Suspend" (PVar "t"))) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "deferMap") (EVar "f")) (EApp (EVar "t") (EVar "u")))))) (im "deferMap" ((PVar "f") (PCon "Await" (PVar "ws") (PVar "t"))) (EApp (EApp (EVar "Await") (EVar "ws")) (ELam ((PVar "u")) (EApp (EApp (EVar "deferMap") (EVar "f")) (EApp (EVar "t") (EVar "u")))))) (im "deferMap" ((PVar "f") (PCon "Spawn" (PVar "c") (PVar "t"))) (EApp (EApp (EVar "Spawn") (EVar "c")) (ELam ((PVar "u")) (EApp (EApp (EVar "deferMap") (EVar "f")) (EApp (EVar "t") (EVar "u"))))))))
@@ -728,9 +734,9 @@ isWriteOf _ _ = False
 (DTypeSig true "yield" (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))
 (DFunDef false "yield" () (EApp (EVar "Suspend") (ELam (PWild) (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "sleep" (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))
-(DFunDef false "sleep" ((PVar "d")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "sleepFrom") (EApp (EVar "monotonicSec") (ELit LUnit))) (EVar "d")))))
-(DTypeSig false "sleepFrom" (TyFun (TyCon "Float") (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
-(DFunDef false "sleepFrom" ((PVar "now") (PVar "d")) (EBlock (DoLet false false (PVar "deadline") (EBinOp "+" (EVar "now") (EBinOp "/" (EApp (EVar "intToFloat") (EApp (EVar "toMillis") (EVar "d"))) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "systemDeadline") (EVar "deadline")))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))))
+(DFunDef false "sleep" ((PVar "d")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "sleepFrom") (EApp (EVar "Instant.now") (ELit LUnit))) (EVar "d")))))
+(DTypeSig false "sleepFrom" (TyFun (TyCon "Instant") (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
+(DFunDef false "sleepFrom" ((PVar "now") (PVar "d")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitAt") (EApp (EApp (EVar "Instant.shift") (EVar "d")) (EVar "now"))))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "spawn" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "spawn" ((PVar "child")) (EApp (EApp (EVar "Spawn") (EVar "child")) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "spawnTask" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a")))))
@@ -748,20 +754,19 @@ isWriteOf _ _ = False
 (DTypeSig false "systemPoller" (TyApp (TyCon "Poller") (TyRow ("Clock") (Some "e"))))
 (DFunDef false "systemPoller" () (EApp (EVar "Poller") (ELam ((PVar "fds") (PVar "interests") (PVar "timeout")) (EApp (EApp (EApp (EVar "ioPoll") (EVar "fds")) (EVar "interests")) (EVar "timeout")))))
 (DTypeSig true "waitFlag" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Wait") (TyVar "e"))))
-(DFunDef false "waitFlag" ((PVar "flag")) (EApp (EVar "WaitFlag") (EVar "flag")))
-(DTypeSig true "deadlineAfter" (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e"))))))
-(DFunDef false "deadlineAfter" ((PVar "d")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "systemDeadline") (EBinOp "+" (EApp (EVar "monotonicSec") (ELit LUnit)) (EBinOp "/" (EApp (EVar "intToFloat") (EApp (EVar "toMillis") (EVar "d"))) (ELit (LFloat 1000.0)))))))))
-(DTypeSig false "systemDeadline" (TyFun (TyCon "Float") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
-(DFunDef false "systemDeadline" ((PVar "t")) (EApp (EApp (EVar "WaitUntil") (EVar "t")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "monotonicSec") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
-(DTypeSig true "expired" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "expired" ((PVar "w")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "expiredNow") (EVar "w"))))))
-(DTypeSig true "expiredNow" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Bool"))))
-(DFunDef false "expiredNow" ((PCon "WaitUntil" (PVar "t") (PCon "Timer" (PVar "now") PWild))) (EBinOp "<=" (EVar "t") (EApp (EVar "now") (ELit LUnit))))
-(DFunDef false "expiredNow" (PWild) (EVar "False"))
+(DFunDef false "waitFlag" ((PVar "flag")) (EApp (EVar "WaitFlags") (EListLit (EVar "flag"))))
+(DTypeSig true "waitAnyFlag" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool"))) (TyApp (TyCon "Wait") (TyVar "e"))))
+(DFunDef false "waitAnyFlag" ((PVar "flags")) (EApp (EVar "WaitFlags") (EVar "flags")))
+(DTypeSig true "waitAt" (TyFun (TyCon "Instant") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
+(DFunDef false "waitAt" ((PVar "instant")) (EApp (EApp (EVar "WaitUntil") (EVar "instant")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "Instant.now") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
 (DTypeSig true "await" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
-(DFunDef false "await" ((PVar "t")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitFlag") (EApp (EVar "taskDone") (EVar "t"))))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EVar "t")))))
+(DFunDef false "await" ((PVar "t")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitFlag") (EApp (EVar "taskDone") (EVar "t"))))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EVar "t")))))
 (DTypeSig false "taskDone" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Ref") (TyCon "Bool"))))
 (DFunDef false "taskDone" ((PCon "Task" (PVar "done") PWild)) (EVar "done"))
+(DTypeSig true "waitTask" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Wait") (TyVar "e"))))
+(DFunDef false "waitTask" ((PVar "t")) (EApp (EVar "waitFlag") (EApp (EVar "taskDone") (EVar "t"))))
+(DTypeSig true "finished" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
+(DFunDef false "finished" ((PCon "Task" PWild (PVar "cell"))) (EUnOp "!" (EVar "cell")))
 (DTypeSig false "awaitResume" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EApp (EVar "await") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))
 (DTypeSig true "concurrent" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -801,7 +806,7 @@ isWriteOf _ _ = False
 (DTypeSig false "takePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "takePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting"))) (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "flag") (EApp (EVar "Ref") (EVar "False"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "flag")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EVar "awaitFlag") (EVar "flag"))))))
 (DTypeSig false "awaitFlag" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "awaitFlag" ((PVar "flag")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitFlag") (EVar "flag")))) (ELam ((PVar "u")) (EIf (EUnOp "!" (EVar "flag")) (EApp (EVar "Done") (ELit LUnit)) (EApp (EVar "awaitFlag") (EVar "flag"))))))
+(DFunDef false "awaitFlag" ((PVar "flag")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitFlag") (EVar "flag")))) (ELam ((PVar "u")) (EIf (EUnOp "!" (EVar "flag")) (EApp (EVar "Done") (ELit LUnit)) (EApp (EVar "awaitFlag") (EVar "flag"))))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "releasePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting")) (PVar "a")) (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (EVar "a"))))) (arm (PCon "Some" (PTuple (PVar "flag") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "flag")) (EVar "True"))) (DoExpr (EApp (EVar "Done") (EVar "a")))))))
 (DTypeSig true "run" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))
@@ -828,41 +833,41 @@ isWriteOf _ _ = False
 (DFunDef false "dispatch" ((PVar "back") PWild (PCon "Spawn" (PVar "child") (PVar "k"))) (EBlock (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EVar "child"))) (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EApp (EVar "Suspend") (EVar "k"))))))
 (DTypeSig false "wakeParked" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))) (TyFun (TyCon "Bool") (TyEffect () (Some "e") (TyCon "Unit"))))))
 (DFunDef false "wakeParked" ((PVar "back") (PVar "parked") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "earliestDeadline") (EUnOp "!" (EVar "parked")))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PTuple (PVar "ready") (PVar "waiting")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))) (DoExpr (EMatch (EVar "ready") (arm (PCons PWild PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "ready"))))) (arm (PList) () (EMatch (EApp (EVar "fdWaitsOf") (EVar "waiting")) (arm (PCon "None") () (EIf (EApp (EVar "not") (EVar "block")) (ELit LUnit) (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")))) (arm (PCon "Some" (PTuple (PCon "Poller" (PVar "poll")) (PVar "fdWaits"))) () (EMatch (EApp (EApp (EApp (EVar "poll") (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "pollFd")) (EVar "fdWaits")))) (EApp (EVar "fromList") (EApp (EApp (EVar "map") (EVar "pollInterest")) (EVar "fdWaits")))) (EApp (EApp (EApp (EVar "pollTimeout") (EVar "block")) (EVar "now")) (EVar "soonest"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "async: poll failed: ")) (EVar "e")))) (arm (PCon "Ok" (PVar "readiness")) () (EBlock (DoLet false false (PVar "satisfied") (EApp (EApp (EVar "satisfiedWaits") (EVar "fdWaits")) (EApp (EVar "toList") (EVar "readiness")))) (DoLet false false (PTuple (PVar "woke") (PVar "still")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "any") (ELam ((PVar "w")) (EApp (EApp (EVar "waitSatisfied") (EVar "satisfied")) (EVar "w")))) (EApp (EVar "fst") (EVar "p"))))) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "still"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "woke")))))))))))))
-(DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Float")))))
+(DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Instant")))))
 (DFunDef false "readNow" ((PCon "None")) (EVar "None"))
 (DFunDef false "readNow" ((PCon "Some" (PTuple PWild (PCon "Timer" (PVar "now") PWild)))) (EApp (EVar "Some") (EApp (EVar "now") (ELit LUnit))))
-(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit")))))
+(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "sleepThrough" ((PCon "Some" (PVar "now")) (PCon "Some" (PTuple (PVar "t") (PCon "Timer" PWild (PVar "sleepFor"))))) (EApp (EVar "sleepFor") (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t"))))
 (DFunDef false "sleepThrough" (PWild PWild) (EApp (EVar "panic") (ELit (LString "async: every remaining task is waiting on a task that can never finish (deadlock)"))))
-(DTypeSig false "pollTimeout" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyCon "Int")))))
+(DTypeSig false "pollTimeout" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyCon "Int")))))
 (DFunDef false "pollTimeout" ((PCon "False") PWild PWild) (ELit (LInt 0)))
 (DFunDef false "pollTimeout" ((PCon "True") (PCon "Some" (PVar "now")) (PCon "Some" (PTuple (PVar "t") PWild))) (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t")))
 (DFunDef false "pollTimeout" ((PCon "True") PWild PWild) (EUnOp "-" (ELit (LInt 1))))
-(DTypeSig false "millisUntil" (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyCon "Int"))))
-(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EVar "t") (EVar "now")) (ELit (LFloat 1000.0)))) (ELit (LInt 1)))))
+(DTypeSig false "millisUntil" (TyFun (TyCon "Instant") (TyFun (TyCon "Instant") (TyCon "Int"))))
+(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "toMillis") (EApp (EApp (EVar "Instant.durationBetween") (EVar "now")) (EVar "t"))) (ELit (LInt 1)))))
 (DTypeSig false "requeue" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
 (DFunDef false "requeue" ((PVar "back") (PVar "ready")) (EApp (EApp (EVar "requeueOldestFirst") (EVar "back")) (EApp (EVar "reverse") (EVar "ready"))))
 (DTypeSig false "requeueOldestFirst" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
 (DFunDef false "requeueOldestFirst" (PWild (PList)) (ELit LUnit))
 (DFunDef false "requeueOldestFirst" ((PVar "back") (PCons (PTuple PWild (PVar "k")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EApp (EVar "Suspend") (EVar "k")))) (DoExpr (EApp (EApp (EVar "requeueOldestFirst") (EVar "back")) (EVar "rest")))))
-(DTypeSig false "isReady" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))) (TyCon "Bool"))))
+(DTypeSig false "isReady" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))) (TyCon "Bool"))))
 (DFunDef false "isReady" ((PVar "now") (PTuple (PVar "ws") PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "w")) (EApp (EApp (EVar "waitReady") (EVar "now")) (EVar "w")))) (EVar "ws")))
-(DTypeSig false "waitReady" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
+(DTypeSig false "waitReady" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
 (DFunDef false "waitReady" ((PCon "Some" (PVar "now")) (PCon "WaitUntil" (PVar "t") PWild)) (EBinOp "<=" (EVar "t") (EVar "now")))
-(DFunDef false "waitReady" (PWild (PCon "WaitFlag" (PVar "r"))) (EUnOp "!" (EVar "r")))
+(DFunDef false "waitReady" (PWild (PCon "WaitFlags" (PVar "flags"))) (EApp (EApp (EVar "any") (ELam ((PVar "flag")) (EUnOp "!" (EVar "flag")))) (EVar "flags")))
 (DFunDef false "waitReady" (PWild PWild) (EVar "False"))
 (DTypeSig false "isFdWait" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "isFdWait" ((PCon "WaitRead" PWild PWild)) (EVar "True"))
 (DFunDef false "isFdWait" ((PCon "WaitWrite" PWild PWild)) (EVar "True"))
 (DFunDef false "isFdWait" (PWild) (EVar "False"))
-(DTypeSig false "earliestDeadline" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e"))))))
+(DTypeSig false "earliestDeadline" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e"))))))
 (DFunDef false "earliestDeadline" ((PList)) (EVar "None"))
 (DFunDef false "earliestDeadline" ((PCons (PTuple (PVar "ws") PWild) (PVar "rest"))) (EApp (EApp (EVar "minDeadline") (EApp (EVar "deadlinesOf") (EVar "ws"))) (EApp (EVar "earliestDeadline") (EVar "rest"))))
-(DTypeSig false "deadlinesOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e"))))))
+(DTypeSig false "deadlinesOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e"))))))
 (DFunDef false "deadlinesOf" ((PList)) (EVar "None"))
 (DFunDef false "deadlinesOf" ((PCons (PCon "WaitUntil" (PVar "t") (PVar "c")) (PVar "rest"))) (EApp (EApp (EVar "minDeadline") (EApp (EVar "Some") (ETuple (EVar "t") (EVar "c")))) (EApp (EVar "deadlinesOf") (EVar "rest"))))
 (DFunDef false "deadlinesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "deadlinesOf") (EVar "rest")))
-(DTypeSig false "minDeadline" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))))))
+(DTypeSig false "minDeadline" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))))))
 (DFunDef false "minDeadline" ((PCon "None") (PVar "b")) (EVar "b"))
 (DFunDef false "minDeadline" ((PVar "a") (PCon "None")) (EVar "a"))
 (DFunDef false "minDeadline" ((PCon "Some" (PTuple (PVar "x") (PVar "cx"))) (PCon "Some" (PTuple (PVar "y") (PVar "cy")))) (EIf (EBinOp "<=" (EVar "x") (EVar "y")) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "cx"))) (EApp (EVar "Some") (ETuple (EVar "y") (EVar "cy")))))
@@ -902,9 +907,11 @@ isWriteOf _ _ = False
 (DUse false (UseAlias ("deque") "D"))
 (DUse false (UseGroup ("list") ((mem "partition" false) (mem "replicate" false) (mem "reverse" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "millis" false) (mem "toMillis" false))))
-(DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Float"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
+(DUse false (UseGroup ("time" "instant") ((mem "Instant" false))))
+(DUse false (UseAlias ("time" "instant") "Instant"))
+(DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Instant"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Private "Poller" ("e") ((variant "Poller" (ConPos (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int")))))))))) ())
-(DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlag" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
+(DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlags" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DData Abstract "Async" ("e" "a") ((variant "Done" (ConPos (TyVar "a"))) (variant "Suspend" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Await" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Spawn" (ConPos (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))))) ())
 (DData Abstract "Task" ("a") ((variant "Task" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a")))))) ())
 (DImpl true "DeferredMappable" ((TyCon "Async")) () ((im "deferMap" ((PVar "f") (PCon "Done" (PVar "a"))) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "f") (EVar "a")))))) (im "deferMap" ((PVar "f") (PCon "Suspend" (PVar "t"))) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EMethodRef "deferMap") (EVar "f")) (EApp (EVar "t") (EVar "u")))))) (im "deferMap" ((PVar "f") (PCon "Await" (PVar "ws") (PVar "t"))) (EApp (EApp (EVar "Await") (EVar "ws")) (ELam ((PVar "u")) (EApp (EApp (EMethodRef "deferMap") (EVar "f")) (EApp (EVar "t") (EVar "u")))))) (im "deferMap" ((PVar "f") (PCon "Spawn" (PVar "c") (PVar "t"))) (EApp (EApp (EVar "Spawn") (EVar "c")) (ELam ((PVar "u")) (EApp (EApp (EMethodRef "deferMap") (EVar "f")) (EApp (EVar "t") (EVar "u"))))))))
@@ -915,9 +922,9 @@ isWriteOf _ _ = False
 (DTypeSig true "yield" (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))
 (DFunDef false "yield" () (EApp (EVar "Suspend") (ELam (PWild) (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "sleep" (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))
-(DFunDef false "sleep" ((PVar "d")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "sleepFrom") (EApp (EVar "monotonicSec") (ELit LUnit))) (EVar "d")))))
-(DTypeSig false "sleepFrom" (TyFun (TyCon "Float") (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
-(DFunDef false "sleepFrom" ((PVar "now") (PVar "d")) (EBlock (DoLet false false (PVar "deadline") (EBinOp "+" (EVar "now") (EBinOp "/" (EApp (EVar "intToFloat") (EApp (EVar "toMillis") (EVar "d"))) (ELit (LFloat 1000.0))))) (DoExpr (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "systemDeadline") (EVar "deadline")))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))))
+(DFunDef false "sleep" ((PVar "d")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "sleepFrom") (EApp (EVar "Instant.now") (ELit LUnit))) (EVar "d")))))
+(DTypeSig false "sleepFrom" (TyFun (TyCon "Instant") (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
+(DFunDef false "sleepFrom" ((PVar "now") (PVar "d")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitAt") (EApp (EApp (EVar "Instant.shift") (EVar "d")) (EVar "now"))))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "spawn" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "spawn" ((PVar "child")) (EApp (EApp (EVar "Spawn") (EVar "child")) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "spawnTask" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a")))))
@@ -935,20 +942,19 @@ isWriteOf _ _ = False
 (DTypeSig false "systemPoller" (TyApp (TyCon "Poller") (TyRow ("Clock") (Some "e"))))
 (DFunDef false "systemPoller" () (EApp (EVar "Poller") (ELam ((PVar "fds") (PVar "interests") (PVar "timeout")) (EApp (EApp (EApp (EVar "ioPoll") (EVar "fds")) (EVar "interests")) (EVar "timeout")))))
 (DTypeSig true "waitFlag" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Wait") (TyVar "e"))))
-(DFunDef false "waitFlag" ((PVar "flag")) (EApp (EVar "WaitFlag") (EVar "flag")))
-(DTypeSig true "deadlineAfter" (TyFun (TyCon "Duration") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e"))))))
-(DFunDef false "deadlineAfter" ((PVar "d")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "systemDeadline") (EBinOp "+" (EApp (EVar "monotonicSec") (ELit LUnit)) (EBinOp "/" (EApp (EVar "intToFloat") (EApp (EVar "toMillis") (EVar "d"))) (ELit (LFloat 1000.0)))))))))
-(DTypeSig false "systemDeadline" (TyFun (TyCon "Float") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
-(DFunDef false "systemDeadline" ((PVar "t")) (EApp (EApp (EVar "WaitUntil") (EVar "t")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "monotonicSec") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
-(DTypeSig true "expired" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Bool"))))
-(DFunDef false "expired" ((PVar "w")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "expiredNow") (EVar "w"))))))
-(DTypeSig true "expiredNow" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyEffect () (Some "e") (TyCon "Bool"))))
-(DFunDef false "expiredNow" ((PCon "WaitUntil" (PVar "t") (PCon "Timer" (PVar "now") PWild))) (EBinOp "<=" (EVar "t") (EApp (EVar "now") (ELit LUnit))))
-(DFunDef false "expiredNow" (PWild) (EVar "False"))
+(DFunDef false "waitFlag" ((PVar "flag")) (EApp (EVar "WaitFlags") (EListLit (EVar "flag"))))
+(DTypeSig true "waitAnyFlag" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool"))) (TyApp (TyCon "Wait") (TyVar "e"))))
+(DFunDef false "waitAnyFlag" ((PVar "flags")) (EApp (EVar "WaitFlags") (EVar "flags")))
+(DTypeSig true "waitAt" (TyFun (TyCon "Instant") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
+(DFunDef false "waitAt" ((PVar "instant")) (EApp (EApp (EVar "WaitUntil") (EVar "instant")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "Instant.now") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
 (DTypeSig true "await" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
-(DFunDef false "await" ((PVar "t")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitFlag") (EApp (EVar "taskDone") (EVar "t"))))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EVar "t")))))
+(DFunDef false "await" ((PVar "t")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitFlag") (EApp (EVar "taskDone") (EVar "t"))))) (ELam ((PVar "u")) (EApp (EVar "awaitResume") (EVar "t")))))
 (DTypeSig false "taskDone" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Ref") (TyCon "Bool"))))
 (DFunDef false "taskDone" ((PCon "Task" (PVar "done") PWild)) (EVar "done"))
+(DTypeSig true "waitTask" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Wait") (TyVar "e"))))
+(DFunDef false "waitTask" ((PVar "t")) (EApp (EVar "waitFlag") (EApp (EVar "taskDone") (EVar "t"))))
+(DTypeSig true "finished" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a"))))
+(DFunDef false "finished" ((PCon "Task" PWild (PVar "cell"))) (EUnOp "!" (EVar "cell")))
 (DTypeSig false "awaitResume" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EApp (EVar "await") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))
 (DTypeSig true "concurrent" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -988,7 +994,7 @@ isWriteOf _ _ = False
 (DTypeSig false "takePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "takePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting"))) (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "flag") (EApp (EVar "Ref") (EVar "False"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "flag")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EVar "awaitFlag") (EVar "flag"))))))
 (DTypeSig false "awaitFlag" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "awaitFlag" ((PVar "flag")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "WaitFlag") (EVar "flag")))) (ELam ((PVar "u")) (EIf (EUnOp "!" (EVar "flag")) (EApp (EVar "Done") (ELit LUnit)) (EApp (EVar "awaitFlag") (EVar "flag"))))))
+(DFunDef false "awaitFlag" ((PVar "flag")) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitFlag") (EVar "flag")))) (ELam ((PVar "u")) (EIf (EUnOp "!" (EVar "flag")) (EApp (EVar "Done") (ELit LUnit)) (EApp (EVar "awaitFlag") (EVar "flag"))))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "releasePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting")) (PVar "a")) (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (EVar "a"))))) (arm (PCon "Some" (PTuple (PVar "flag") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "flag")) (EVar "True"))) (DoExpr (EApp (EVar "Done") (EVar "a")))))))
 (DTypeSig true "run" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyVar "a"))))
@@ -1015,41 +1021,41 @@ isWriteOf _ _ = False
 (DFunDef false "dispatch" ((PVar "back") PWild (PCon "Spawn" (PVar "child") (PVar "k"))) (EBlock (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EVar "child"))) (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EApp (EVar "Suspend") (EVar "k"))))))
 (DTypeSig false "wakeParked" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))) (TyFun (TyCon "Bool") (TyEffect () (Some "e") (TyCon "Unit"))))))
 (DFunDef false "wakeParked" ((PVar "back") (PVar "parked") (PVar "block")) (EBlock (DoLet false false (PVar "soonest") (EApp (EVar "earliestDeadline") (EUnOp "!" (EVar "parked")))) (DoLet false false (PVar "now") (EApp (EVar "readNow") (EVar "soonest"))) (DoLet false false (PTuple (PVar "ready") (PVar "waiting")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EVar "isReady") (EVar "now")) (EVar "p")))) (EUnOp "!" (EVar "parked")))) (DoExpr (EMatch (EVar "ready") (arm (PCons PWild PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "ready"))))) (arm (PList) () (EMatch (EApp (EVar "fdWaitsOf") (EVar "waiting")) (arm (PCon "None") () (EIf (EApp (EVar "not") (EVar "block")) (ELit LUnit) (EApp (EApp (EVar "sleepThrough") (EVar "now")) (EVar "soonest")))) (arm (PCon "Some" (PTuple (PCon "Poller" (PVar "poll")) (PVar "fdWaits"))) () (EMatch (EApp (EApp (EApp (EVar "poll") (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "pollFd")) (EVar "fdWaits")))) (EApp (EVar "fromList") (EApp (EApp (EMethodRef "map") (EVar "pollInterest")) (EVar "fdWaits")))) (EApp (EApp (EApp (EVar "pollTimeout") (EVar "block")) (EVar "now")) (EVar "soonest"))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "async: poll failed: ")) (EVar "e")))) (arm (PCon "Ok" (PVar "readiness")) () (EBlock (DoLet false false (PVar "satisfied") (EApp (EApp (EVar "satisfiedWaits") (EVar "fdWaits")) (EApp (EMethodRef "toList") (EVar "readiness")))) (DoLet false false (PTuple (PVar "woke") (PVar "still")) (EApp (EApp (EVar "partition") (ELam ((PVar "p")) (EApp (EApp (EDictApp "any") (ELam ((PVar "w")) (EApp (EApp (EVar "waitSatisfied") (EVar "satisfied")) (EVar "w")))) (EApp (EVar "fst") (EVar "p"))))) (EVar "waiting"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "parked")) (EVar "still"))) (DoExpr (EApp (EApp (EVar "requeue") (EVar "back")) (EVar "woke")))))))))))))
-(DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Float")))))
+(DTypeSig false "readNow" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "Instant")))))
 (DFunDef false "readNow" ((PCon "None")) (EVar "None"))
 (DFunDef false "readNow" ((PCon "Some" (PTuple PWild (PCon "Timer" (PVar "now") PWild)))) (EApp (EVar "Some") (EApp (EVar "now") (ELit LUnit))))
-(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit")))))
+(DTypeSig false "sleepThrough" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyEffect () (Some "e") (TyCon "Unit")))))
 (DFunDef false "sleepThrough" ((PCon "Some" (PVar "now")) (PCon "Some" (PTuple (PVar "t") (PCon "Timer" PWild (PVar "sleepFor"))))) (EApp (EVar "sleepFor") (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t"))))
 (DFunDef false "sleepThrough" (PWild PWild) (EApp (EVar "panic") (ELit (LString "async: every remaining task is waiting on a task that can never finish (deadlock)"))))
-(DTypeSig false "pollTimeout" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyCon "Int")))))
+(DTypeSig false "pollTimeout" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyCon "Int")))))
 (DFunDef false "pollTimeout" ((PCon "False") PWild PWild) (ELit (LInt 0)))
 (DFunDef false "pollTimeout" ((PCon "True") (PCon "Some" (PVar "now")) (PCon "Some" (PTuple (PVar "t") PWild))) (EApp (EApp (EVar "millisUntil") (EVar "now")) (EVar "t")))
 (DFunDef false "pollTimeout" ((PCon "True") PWild PWild) (EUnOp "-" (ELit (LInt 1))))
-(DTypeSig false "millisUntil" (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyCon "Int"))))
-(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "floatToInt") (EBinOp "*" (EBinOp "-" (EVar "t") (EVar "now")) (ELit (LFloat 1000.0)))) (ELit (LInt 1)))))
+(DTypeSig false "millisUntil" (TyFun (TyCon "Instant") (TyFun (TyCon "Instant") (TyCon "Int"))))
+(DFunDef false "millisUntil" ((PVar "now") (PVar "t")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "+" (EApp (EVar "toMillis") (EApp (EApp (EVar "Instant.durationBetween") (EVar "now")) (EVar "t"))) (ELit (LInt 1)))))
 (DTypeSig false "requeue" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
 (DFunDef false "requeue" ((PVar "back") (PVar "ready")) (EApp (EApp (EVar "requeueOldestFirst") (EVar "back")) (EApp (EVar "reverse") (EVar "ready"))))
 (DTypeSig false "requeueOldestFirst" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyCon "Unit"))))
 (DFunDef false "requeueOldestFirst" (PWild (PList)) (ELit LUnit))
 (DFunDef false "requeueOldestFirst" ((PVar "back") (PCons (PTuple PWild (PVar "k")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "pushBack") (EVar "back")) (EApp (EVar "Suspend") (EVar "k")))) (DoExpr (EApp (EApp (EVar "requeueOldestFirst") (EVar "back")) (EVar "rest")))))
-(DTypeSig false "isReady" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))) (TyCon "Bool"))))
+(DTypeSig false "isReady" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))) (TyCon "Bool"))))
 (DFunDef false "isReady" ((PVar "now") (PTuple (PVar "ws") PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "w")) (EApp (EApp (EVar "waitReady") (EVar "now")) (EVar "w")))) (EVar "ws")))
-(DTypeSig false "waitReady" (TyFun (TyApp (TyCon "Option") (TyCon "Float")) (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
+(DTypeSig false "waitReady" (TyFun (TyApp (TyCon "Option") (TyCon "Instant")) (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool"))))
 (DFunDef false "waitReady" ((PCon "Some" (PVar "now")) (PCon "WaitUntil" (PVar "t") PWild)) (EBinOp "<=" (EVar "t") (EVar "now")))
-(DFunDef false "waitReady" (PWild (PCon "WaitFlag" (PVar "r"))) (EUnOp "!" (EVar "r")))
+(DFunDef false "waitReady" (PWild (PCon "WaitFlags" (PVar "flags"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "flag")) (EUnOp "!" (EVar "flag")))) (EVar "flags")))
 (DFunDef false "waitReady" (PWild PWild) (EVar "False"))
 (DTypeSig false "isFdWait" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "isFdWait" ((PCon "WaitRead" PWild PWild)) (EVar "True"))
 (DFunDef false "isFdWait" ((PCon "WaitWrite" PWild PWild)) (EVar "True"))
 (DFunDef false "isFdWait" (PWild) (EVar "False"))
-(DTypeSig false "earliestDeadline" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e"))))))
+(DTypeSig false "earliestDeadline" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))) (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e"))))))
 (DFunDef false "earliestDeadline" ((PList)) (EVar "None"))
 (DFunDef false "earliestDeadline" ((PCons (PTuple (PVar "ws") PWild) (PVar "rest"))) (EApp (EApp (EVar "minDeadline") (EApp (EVar "deadlinesOf") (EVar "ws"))) (EApp (EVar "earliestDeadline") (EVar "rest"))))
-(DTypeSig false "deadlinesOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e"))))))
+(DTypeSig false "deadlinesOf" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e"))))))
 (DFunDef false "deadlinesOf" ((PList)) (EVar "None"))
 (DFunDef false "deadlinesOf" ((PCons (PCon "WaitUntil" (PVar "t") (PVar "c")) (PVar "rest"))) (EApp (EApp (EVar "minDeadline") (EApp (EVar "Some") (ETuple (EVar "t") (EVar "c")))) (EApp (EVar "deadlinesOf") (EVar "rest"))))
 (DFunDef false "deadlinesOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "deadlinesOf") (EVar "rest")))
-(DTypeSig false "minDeadline" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Float") (TyApp (TyCon "Timer") (TyVar "e")))))))
+(DTypeSig false "minDeadline" (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (TyApp (TyCon "Option") (TyTuple (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))))))
 (DFunDef false "minDeadline" ((PCon "None") (PVar "b")) (EVar "b"))
 (DFunDef false "minDeadline" ((PVar "a") (PCon "None")) (EVar "a"))
 (DFunDef false "minDeadline" ((PCon "Some" (PTuple (PVar "x") (PVar "cx"))) (PCon "Some" (PTuple (PVar "y") (PVar "cy")))) (EIf (EBinOp "<=" (EVar "x") (EVar "y")) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "cx"))) (EApp (EVar "Some") (ETuple (EVar "y") (EVar "cy")))))

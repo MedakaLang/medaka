@@ -15,7 +15,8 @@ A largest-first queue is a `Heap (Down a)`, with `list.Down`. To order by
 a comparison chosen at run time, build the heap with `fromListBy` or
 `emptyBy`; `push` and `pop` keep the order the heap was built with.
 `empty` and `append` come from `Monoid` and `Semigroup`: the empty heap
-and `merge`.
+and `merge`. A heap cannot find an element to change or remove it: when
+an entry's priority changes while it waits, use the `keyed_heap` module.
 
 ## `Heap`
 

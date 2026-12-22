@@ -112,10 +112,11 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`waitRead`](async.md#waitread): `Int -> Wait <Clock | e>`
 - [`waitWrite`](async.md#waitwrite): `Int -> Wait <Clock | e>`
 - [`waitFlag`](async.md#waitflag): `Ref Bool -> Wait e`
-- [`deadlineAfter`](async.md#deadlineafter): `Duration -> Async <Clock | e> (Wait <Clock | e>)`
-- [`expired`](async.md#expired): `Wait e -> Async e Bool`
-- [`expiredNow`](async.md#expirednow): `Wait e -> <e> Bool`
+- [`waitAnyFlag`](async.md#waitanyflag): `List (Ref Bool) -> Wait e`
+- [`waitAt`](async.md#waitat): `Instant -> Wait <Clock | e>`
 - [`await`](async.md#await): `Task a -> Async e a`
+- [`waitTask`](async.md#waittask): `Task a -> Wait e`
+- [`finished`](async.md#finished): `Task a -> Option a`
 - [`concurrent`](async.md#concurrent): `List (Async e a) -> Async e (List a)`
 - [`concurrentAtMost`](async.md#concurrentatmost): `Int -> List (Async e a) -> Async e (List a)`
 - [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
@@ -123,6 +124,54 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
 - [`run`](async.md#run): `Async e a -> <e> a`
 - [`runMain`](async.md#runmain): `Async e Unit -> <e> Unit`
+
+## [`async.cancel_token`](async.cancel_token.md)
+
+Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
+
+- [`CancelToken`](async.cancel_token.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
+- [`new`](async.cancel_token.md#new): `Unit -> Async e CancelToken`
+- [`never`](async.cancel_token.md#never): `CancelToken`
+- [`child`](async.cancel_token.md#child): `CancelToken -> Async e CancelToken`
+- [`cancel`](async.cancel_token.md#cancel): `CancelToken -> Async e Unit`
+- [`isCancelled`](async.cancel_token.md#iscancelled): `CancelToken -> Async e Bool`
+- [`isCancelledNow`](async.cancel_token.md#iscancellednow): `CancelToken -> Bool`
+- [`wait`](async.cancel_token.md#wait): `CancelToken -> Wait e`
+
+## [`async.channel`](async.channel.md)
+
+Channels between tasks: a `Channel` is a bounded first-in first-out queue that one task sends values into and another receives them from.
+
+- [`Channel`](async.channel.md#channel): `data Channel a  -- abstract: the constructors are not exported`
+- [`ChannelClosed`](async.channel.md#channelclosed): `data ChannelClosed`
+- [`SendResult`](async.channel.md#sendresult): `data SendResult`
+- [`RecvResult`](async.channel.md#recvresult): `data RecvResult a`
+- [`new`](async.channel.md#new): `Int -> Async e (Channel a)`
+- [`send`](async.channel.md#send): `Channel a -> a -> Async e (Result ChannelClosed Unit)`
+- [`recv`](async.channel.md#recv): `Channel a -> Async e (Option a)`
+- [`sendUntil`](async.channel.md#senduntil): `Channel a -> a -> Deadline -> CancelToken -> Async <Clock | e> SendResult`
+- [`recvUntil`](async.channel.md#recvuntil): `Channel a -> Deadline -> CancelToken -> Async <Clock | e> (RecvResult a)`
+- [`close`](async.channel.md#close): `Channel a -> Async e Unit`
+
+## [`async.deadline`](async.deadline.md)
+
+Time limits for tasks: a `Deadline` is a moment after which an operation gives up.
+
+- [`Deadline`](async.deadline.md#deadline): `data Deadline  -- abstract: the constructors are not exported`
+- [`after`](async.deadline.md#after): `Duration -> Async <Clock | e> Deadline`
+- [`at`](async.deadline.md#at): `Instant -> Deadline`
+- [`never`](async.deadline.md#never): `Deadline`
+- [`wait`](async.deadline.md#wait): `Deadline -> Wait <Clock | e>`
+- [`expired`](async.deadline.md#expired): `Deadline -> Async <Clock | e> Bool`
+- [`expiredNow`](async.deadline.md#expirednow): `Deadline -> <Clock> Bool`
+- [`remaining`](async.deadline.md#remaining): `Deadline -> <Clock> Option Duration`
+
+## [`async.task`](async.task.md)
+
+Waiting for a spawned task with a limit.
+
+- [`AwaitResult`](async.task.md#awaitresult): `data AwaitResult a`
+- [`awaitUntil`](async.task.md#awaituntil): `Task a -> Deadline -> CancelToken -> Async <Clock | e> (AwaitResult a)`
 
 ## [`base32`](base32.md)
 
@@ -988,6 +1037,27 @@ Builders that turn application values into JSON values.
 - [`optionalField`](json.encoder.md#optionalfield): `String -> (a -> <e> Json) -> Option a -> <e> Member`
 - [`object`](json.encoder.md#object): `List Member -> Json`
 
+## [`keyed_heap`](keyed_heap.md)
+
+A persistent priority queue in which every entry has a key.
+
+- [`KeyedHeap`](keyed_heap.md#keyedheap): `data KeyedHeap k p v  -- abstract: the constructors are not exported`
+- [`empty`](keyed_heap.md#empty): `KeyedHeap k p v`
+- [`singleton`](keyed_heap.md#singleton): `k -> p -> v -> KeyedHeap k p v`
+- [`fromList`](keyed_heap.md#fromlist): `(Ord k, Ord p) => List (k, p, v) -> KeyedHeap k p v`
+- [`size`](keyed_heap.md#size): `KeyedHeap k p v -> Int`
+- [`get`](keyed_heap.md#get): `(Ord k, Ord p) => k -> KeyedHeap k p v -> Option (p, v)`
+- [`has`](keyed_heap.md#has): `Ord k => k -> KeyedHeap k p v -> Bool`
+- [`getMin`](keyed_heap.md#getmin): `KeyedHeap k p v -> Option (k, p, v)`
+- [`entries`](keyed_heap.md#entries): `KeyedHeap k p v -> List (k, p, v)`
+- [`insert`](keyed_heap.md#insert): `(Ord k, Ord p) => k -> p -> v -> KeyedHeap k p v -> KeyedHeap k p v`
+- [`insertIfLower`](keyed_heap.md#insertiflower): `(Ord k, Ord p) => k -> p -> v -> KeyedHeap k p v -> KeyedHeap k p v`
+- [`delete`](keyed_heap.md#delete): `(Ord k, Ord p) => k -> KeyedHeap k p v -> KeyedHeap k p v`
+- [`alter`](keyed_heap.md#alter): `(Ord k, Ord p) => (Option (p, v) -> <e> Option (p, v)) -> k -> KeyedHeap k p v -> <e> KeyedHeap k p v`
+- [`minView`](keyed_heap.md#minview): `Ord k => KeyedHeap k p v -> Option (k, p, v, KeyedHeap k p v)`
+- [`deleteMin`](keyed_heap.md#deletemin): `Ord k => KeyedHeap k p v -> KeyedHeap k p v`
+- [`atMostView`](keyed_heap.md#atmostview): `(Ord k, Ord p) => p -> KeyedHeap k p v -> (List (k, p, v), KeyedHeap k p v)`
+
 ## [`list`](list.md)
 
 Operations on `List a`.
@@ -1086,6 +1156,31 @@ Operations on `List a`.
 - [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
 - [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`
 - [`unzip3`](list.md#unzip3): `List (a, b, c) -> (List a, List b, List c)`
+
+## [`log`](log.md)
+
+Structured logging through a logger that the caller passes in as a value.
+
+- [`Level`](log.md#level): `data Level`
+- [`parseLevel`](log.md#parselevel): `String -> Option Level`
+- [`Record`](log.md#record): `data Record`
+- [`Handler`](log.md#handler): `type Handler (e : Effect) = Record -> <e> Unit`
+- [`Logger`](log.md#logger): `data Logger (e : Effect)  -- abstract: the constructors are not exported`
+- [`fromHandler`](log.md#fromhandler): `Handler e -> Logger e`
+- [`stderr`](log.md#stderr): `Logger <Stderr>`
+- [`stderrJson`](log.md#stderrjson): `Logger <Stderr>`
+- [`silent`](log.md#silent): `Logger e`
+- [`atLevel`](log.md#atlevel): `Level -> Logger e -> Logger e`
+- [`withFields`](log.md#withfields): `List (String, Json) -> Logger e -> Logger e`
+- [`timed`](log.md#timed): `Logger e -> Logger <Clock | e>`
+- [`enabled`](log.md#enabled): `Level -> Logger e -> Bool`
+- [`emit`](log.md#emit): `Level -> Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`debug`](log.md#debug): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`info`](log.md#info): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`warn`](log.md#warn): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`error`](log.md#error): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`textLine`](log.md#textline): `Record -> String`
+- [`jsonLine`](log.md#jsonline): `Record -> String`
 
 ## [`map`](map.md)
 
@@ -1207,12 +1302,15 @@ TCP under the async scheduler: the `net` operations in a form that parks the tas
 
 - [`connect`](net_async.md#connect): `(host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
 - [`connectWithin`](net_async.md#connectwithin): `Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
+- [`connectUntil`](net_async.md#connectuntil): `Deadline -> CancelToken -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
 - [`accept`](net_async.md#accept): `Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))`
 - [`recv`](net_async.md#recv): `Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
 - [`recvWithin`](net_async.md#recvwithin): `Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
+- [`recvUntil`](net_async.md#recvuntil): `Deadline -> CancelToken -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
 - [`send`](net_async.md#send): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)`
 - [`sendAll`](net_async.md#sendall): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`sendAllWithin`](net_async.md#sendallwithin): `Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
+- [`sendAllUntil`](net_async.md#sendalluntil): `Deadline -> CancelToken -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`sendString`](net_async.md#sendstring): `Connection h -> String -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result IoError Unit)`
 - [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result IoError Unit)`
@@ -1314,27 +1412,19 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 
 Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
 
-- [`Deadline`](process_async.md#deadline): `data Deadline (e : Effect)  -- abstract: the constructors are not exported`
-- [`CancelToken`](process_async.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
 - [`ReadResult`](process_async.md#readresult): `data ReadResult`
 - [`DrainResult`](process_async.md#drainresult): `data DrainResult`
 - [`WriteResult`](process_async.md#writeresult): `data WriteResult`
 - [`WaitResult`](process_async.md#waitresult): `data WaitResult`
-- [`newCancelToken`](process_async.md#newcanceltoken): `Unit -> CancelToken`
-- [`cancel`](process_async.md#cancel): `CancelToken -> Unit`
-- [`cancelled`](process_async.md#cancelled): `CancelToken -> Bool`
-- [`cancelWait`](process_async.md#cancelwait): `CancelToken -> Wait e`
-- [`after`](process_async.md#after): `Duration -> Async <Clock | e> (Deadline <Clock | e>)`
-- [`deadlineWait`](process_async.md#deadlinewait): `Deadline e -> Wait e`
-- [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
-- [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
-- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
-- [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
+- [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
+- [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
+- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
+- [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
 - [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket`
 - [`StartResult`](process_async.md#startresult): `data StartResult process ticket`
-- [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline <Clock, Exec program | e> -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
+- [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
 - [`StopResult`](process_async.md#stopresult): `data StopResult`
-- [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
+- [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
 
 ## [`random`](random.md)
 
@@ -1665,8 +1755,8 @@ The program's own standard input and output as a byte channel, for the async sch
 - [`StdioError`](stdio_async.md#stdioerror): `data StdioError`
 - [`open`](stdio_async.md#open): `Unit -> <Stdin, Stdout> Result StdioError Stdio`
 - [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
-- [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline <Clock, Stdin | e> -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
-- [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline <Clock, Stdout | e> -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
+- [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
+- [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
 
 ## [`string`](string.md)
 
