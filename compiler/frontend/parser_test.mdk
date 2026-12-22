@@ -158,9 +158,9 @@ shape (ELoc _ e) = shape e
 shape (EBinOp op l r _) = "(\{shape l} \{op} \{shape r})"
 shape (EApp f a) = "(\{shape f} \{shape a})"
 shape (EUnOp op e _) = "(\{op}\{shape e})"
-shape (ESection (SecBare op)) = "(bare \{op})"
-shape (ESection (SecRight op e)) = "(right \{op} \{shape e})"
-shape (ESection (SecLeft e op)) = "(left \{shape e} \{op})"
+shape (ESection (SecBare op _)) = "(bare \{op})"
+shape (ESection (SecRight op e _)) = "(right \{op} \{shape e})"
+shape (ESection (SecLeft e op _)) = "(left \{shape e} \{op})"
 shape (EVar v) = v
 shape (ENumLit _ _ lx) = lx
 -- Bound: a test renderer for the operator skeleton only; every other expression prints `?`, so a wrong parse shows in the expected string, and naming the other expression constructors would add nothing the expectations read.

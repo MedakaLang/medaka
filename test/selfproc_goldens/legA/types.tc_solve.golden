@@ -108,7 +108,7 @@ predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
 prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
 pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit
-pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Unit
+pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Option Loc -> Unit
 recDictAppEntry : Obligation -> List RecDictApp
 recPredicateArgs : GraphCtx -> Mono -> PredicateSlot -> Option (List Mono)
 recRoute : SiteCtx -> String -> ScopeId -> Mono -> PredicateSlot -> Route

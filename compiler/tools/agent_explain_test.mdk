@@ -8,7 +8,8 @@ import tools.agent_explain.{
 }
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), Goal(..), ImplFacts(..), InstanceFacts(..),
-  InterfaceId(..), NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
+  InterfaceId(..), NoEvidenceReason(..), Owner(..), Premise(..), SitePlace(..),
+  SiteUse(..)
 }
 import frontend.ast.{ImplSource(..)}
 
@@ -19,12 +20,12 @@ goal arg = Goal {
   goalOpen = False,
 }
 
--- A use of [name] over columns [from] to [to] of the second line.
+-- A use of [name] at the token from column [from] to [to] of the second line.
 useAt : String -> Option (Int, Int) -> DispatchSite
 useAt name span = DispatchSite {
   dsModule = "m",
   dsNode = 0,
-  dsSpan = map ((from, to) => Loc "" 2 from 2 to) span,
+  dsPlace = option Unplaced ((from, to) => AtToken (Loc "" 2 from 2 to)) span,
   dsOwner = InModule,
   dsUse = CallConstraint name 0,
   dsGoal = Some (goal "Int"),
@@ -43,31 +44,48 @@ names : Answer -> (String, List String, List String)
 names (Dispatches here named) =
   ("dispatches", map nameOf here, map nameOf named)
 names NoDispatch = ("none", [], [])
-names (MayBeUnplaced count) = ("may be one of \{count}", [], [])
+names (NotKnown beside count) =
+  ("may be one of \{count}", map nameOf beside, [])
 names ErrorsHide = ("errors", [], [])
 names NotObserved = ("not observed", [], [])
 
 nameOf : Finding -> String
 nameOf (Finding site _) = match site.dsUse
-  CallConstraint name _ => name
+  CallConstraint name _ | MethodUse name => name
   _ => "?"
 
-test "a place selects every span around it, the innermost first, and unplaced uses of its token" =
+test "a place selects the uses written at its token, and only without one those of its name with no position" =
   let sites = [
-    useAt "whole" (Some (0, 20)),
     useAt "f" (Some (4, 5)),
+    { useAt "f" (Some (4, 5)) | dsUse = CallConstraint "f2" 1 },
     useAt "f" None,
     useAt "g" None,
     useAt "after" (Some (5, 9)),
-    useAt "part" (Some (0, 9)),
   ]
   expectAll [
     expectEqual
-      ("dispatches", ["f", "part", "whole"], ["f"])
+      ("dispatches", ["f", "f2"], [])
       (names (explainAt (seen 0 sites) (place 4 "f"))),
     expectEqual
-      ("dispatches", ["whole"], [])
+      ("dispatches", [], ["f"])
+      (names (explainAt (seen 0 sites) (place 12 "f"))),
+    expectEqual
+      ("none", [], [])
       (names (explainAt (seen 0 sites) (place 12 "x"))),
+  ]
+
+test "a use a notation stands for is offered at the notation's token, never as certain, and nowhere else" =
+  let from line name = { useAt "" None |
+    dsPlace = InNotation (Some (Loc "" line 7 line 9)),
+    dsUse = MethodUse name,
+  }
+  let sites = [from 2 "andThen", from 5 "andThen", from 2 "index"]
+  let at token = names (explainAt (seen 0 sites) (place 4 token))
+  expectAll [
+    expectEqual ("may be one of 2", ["andThen"], []) (at "<-"),
+    expectEqual ("may be one of 1", ["index"], []) (at "["),
+    expectEqual ("none", [], []) (at "+"),
+    expectEqual ("none", [], []) (at "andThen"),
   ]
 
 test "no dispatch is claimed only of a module the check reached in a program with no errors" = expectAll

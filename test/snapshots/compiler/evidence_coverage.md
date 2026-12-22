@@ -1,5 +1,5 @@
 # META
-source_lines=281
+source_lines=283
 stages=DESUGAR,MARK
 # SOURCE
 -- Evidence coverage: does a published evidence table answer every site its
@@ -17,6 +17,7 @@ stages=DESUGAR,MARK
 -- needs no entry.  `dictPass` rewrites every literal away, so a dict-passed tree
 -- holds no `ENumLit` or `EWideLit`.
 import frontend.ast.{
+  OpPlace(..),
   Decl(..),
   Expr(..),
   Arm(..),
@@ -182,9 +183,9 @@ foldExprSites visit (EMatch e0 arms) acc =
   foldArmsSites visit arms (foldExprSites visit e0 acc)
 foldExprSites visit (EIf c t el) acc =
   foldExprSites visit el (foldExprSites visit t (foldExprSites visit c acc))
-foldExprSites visit (EBinOp _ a b ev) acc =
+foldExprSites visit (EBinOp _ a b (OpPlace _ ev)) acc =
   visit ev ShapeOne "" (foldExprSites visit b (foldExprSites visit a acc))
-foldExprSites visit (EUnOp _ a ev) acc =
+foldExprSites visit (EUnOp _ a (OpPlace _ ev)) acc =
   visit ev ShapeOne "" (foldExprSites visit a acc)
 foldExprSites visit (EInfix _ a b) acc =
   foldExprSites visit b (foldExprSites visit a acc)
@@ -201,9 +202,10 @@ foldExprSites visit (ESlice e0 lo hi _) acc =
   foldExprSites visit hi (foldExprSites visit lo (foldExprSites visit e0 acc))
 foldExprSites visit (ELetGroup bs e2) acc =
   foldExprSites visit e2 (foldLetBindsSites visit bs acc)
-foldExprSites _ (ESection (SecBare _)) acc = acc
-foldExprSites visit (ESection (SecRight _ e0)) acc = foldExprSites visit e0 acc
-foldExprSites visit (ESection (SecLeft e0 _)) acc = foldExprSites visit e0 acc
+foldExprSites _ (ESection (SecBare _ _)) acc = acc
+foldExprSites visit (ESection (SecRight _ e0 _)) acc =
+  foldExprSites visit e0 acc
+foldExprSites visit (ESection (SecLeft e0 _ _)) acc = foldExprSites visit e0 acc
 foldExprSites visit (EIndex e0 i) acc =
   foldExprSites visit i (foldExprSites visit e0 acc)
 foldExprSites visit (EAnnot e0 _) acc = foldExprSites visit e0 acc
@@ -285,7 +287,7 @@ foldKvsSites visit ((k, v) :: rest) acc =
   foldKvsSites visit rest (foldExprSites visit v (foldExprSites visit k acc))
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "GuardArm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Decl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "GuardArm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "EvIndex" false) (mem "evidenceLookup" false) (mem "entriesAboveSegment" false) (mem "emptyIndexFor" false) (mem "claimSlot" false))))
 (DData Public "EvShape" () ((variant "ShapeOne" (ConPos)) (variant "ShapeMany" (ConPos)) (variant "ShapeMethod" (ConPos)) (variant "ShapeLit" (ConPos)) (variant "ShapeHead" (ConPos))) ())
@@ -339,8 +341,8 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e2")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e1")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EMatch" (PVar "e0") (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldArmsSites") (EVar "visit")) (EVar "arms")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EIf" (PVar "c") (PVar "t") (PVar "el")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "el")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "t")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "c")) (EVar "acc")))))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EBinOp" PWild (PVar "a") (PVar "b") (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "b")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc")))))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EUnOp" PWild (PVar "a") (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc"))))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EBinOp" PWild (PVar "a") (PVar "b") (PCon "OpPlace" PWild (PVar "ev"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "b")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc")))))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EUnOp" PWild (PVar "a") (PCon "OpPlace" PWild (PVar "ev"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EInfix" PWild (PVar "a") (PVar "b")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "b")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EFieldAccess" (PVar "e0") PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeHead")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ETuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprsSites") (EVar "visit")) (EVar "es")) (EVar "acc")))
@@ -350,9 +352,9 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "hi")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "lo")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "hi")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "lo")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ELetGroup" (PVar "bs") (PVar "e2")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e2")) (EApp (EApp (EApp (EVar "foldLetBindsSites") (EVar "visit")) (EVar "bs")) (EVar "acc"))))
-(DFunDef false "foldExprSites" (PWild (PCon "ESection" (PCon "SecBare" PWild)) (PVar "acc")) (EVar "acc"))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecRight" PWild (PVar "e0"))) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild)) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
+(DFunDef false "foldExprSites" (PWild (PCon "ESection" (PCon "SecBare" PWild PWild)) (PVar "acc")) (EVar "acc"))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild)) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild)) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EIndex" (PVar "e0") (PVar "i")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "i")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EHeadAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
@@ -408,7 +410,7 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldKvsSites" ((PVar "visit") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldKvsSites") (EVar "visit")) (EVar "rest")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "v")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "k")) (EVar "acc")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "GuardArm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "Decl" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "GuardArm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "EvId" true) (mem "isUnminted" false) (mem "EvVal" true) (mem "EvEntry" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "EvIndex" false) (mem "evidenceLookup" false) (mem "entriesAboveSegment" false) (mem "emptyIndexFor" false) (mem "claimSlot" false))))
 (DData Public "EvShape" () ((variant "ShapeOne" (ConPos)) (variant "ShapeMany" (ConPos)) (variant "ShapeMethod" (ConPos)) (variant "ShapeLit" (ConPos)) (variant "ShapeHead" (ConPos))) ())
@@ -462,8 +464,8 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e2")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e1")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EMatch" (PVar "e0") (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldArmsSites") (EVar "visit")) (EVar "arms")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EIf" (PVar "c") (PVar "t") (PVar "el")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "el")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "t")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "c")) (EVar "acc")))))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EBinOp" PWild (PVar "a") (PVar "b") (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "b")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc")))))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EUnOp" PWild (PVar "a") (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc"))))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EBinOp" PWild (PVar "a") (PVar "b") (PCon "OpPlace" PWild (PVar "ev"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "b")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc")))))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "EUnOp" PWild (PVar "a") (PCon "OpPlace" PWild (PVar "ev"))) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeOne")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EInfix" PWild (PVar "a") (PVar "b")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "b")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "a")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EFieldAccess" (PVar "e0") PWild (PVar "ev")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "visit") (EVar "ev")) (EVar "ShapeHead")) (ELit (LString ""))) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ETuple" (PVar "es")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprsSites") (EVar "visit")) (EVar "es")) (EVar "acc")))
@@ -473,9 +475,9 @@ foldKvsSites visit ((k, v) :: rest) acc =
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "hi")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "lo")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "hi")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "lo")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "ELetGroup" (PVar "bs") (PVar "e2")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e2")) (EApp (EApp (EApp (EVar "foldLetBindsSites") (EVar "visit")) (EVar "bs")) (EVar "acc"))))
-(DFunDef false "foldExprSites" (PWild (PCon "ESection" (PCon "SecBare" PWild)) (PVar "acc")) (EVar "acc"))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecRight" PWild (PVar "e0"))) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
-(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild)) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
+(DFunDef false "foldExprSites" (PWild (PCon "ESection" (PCon "SecBare" PWild PWild)) (PVar "acc")) (EVar "acc"))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild)) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
+(DFunDef false "foldExprSites" ((PVar "visit") (PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild)) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EIndex" (PVar "e0") (PVar "i")) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "i")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc"))))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))
 (DFunDef false "foldExprSites" ((PVar "visit") (PCon "EHeadAnnot" (PVar "e0") PWild) (PVar "acc")) (EApp (EApp (EApp (EVar "foldExprSites") (EVar "visit")) (EVar "e0")) (EVar "acc")))

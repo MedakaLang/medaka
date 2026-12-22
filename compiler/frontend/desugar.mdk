@@ -11,6 +11,8 @@
 import support.stage_count.{stageBump}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  OpPlace(..),
+  unwrittenOp,
   ImplSource(..),
   TyConOrigin(..),
   patHasOr,
@@ -23,7 +25,6 @@ import frontend.ast.{
   mapFunClause,
   mapFieldAssign,
   unminted,
-  EvId,
   BinderId(..),
   KindAnn(..),
   Lit(..),
@@ -79,7 +80,7 @@ import support.util.{
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omHasKey}
 import frontend.ast_walk.{DeclBody(..), childExprs, declBodies, mapDeclBodies}
-import string.{startsWith, stripPrefix}
+import string.{endsWith, startsWith, stripPrefix}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
 -- `mapExpr f e` rewrites every subexpression of `e` with `f`, post-order: the
@@ -159,8 +160,8 @@ mapChildren g (EDo d stmts) = EDo d (map (mapDoStmt g) stmts)
 mapChildren g (EAnnot e0 t) = EAnnot (g e0) t
 mapChildren g (EStringInterp parts) = EStringInterp (map (mapInterp g) parts)
 mapChildren g (EGuards arms) = EGuards (map (mapGuardArm g) arms)
-mapChildren g (ESection (SecRight op e0)) = ESection (SecRight op (g e0))
-mapChildren g (ESection (SecLeft e0 op)) = ESection (SecLeft (g e0) op)
+mapChildren g (ESection (SecRight op e0 at)) = ESection (SecRight op (g e0) at)
+mapChildren g (ESection (SecLeft e0 op at)) = ESection (SecLeft (g e0) op at)
 mapChildren g (EMapLit n kvs) = EMapLit n (map (mapKv g) kvs)
 mapChildren g (ESetLit n es) = ESetLit n (map g es)
 mapChildren g (EHeadAnnot e0 t) = EHeadAnnot (g e0) t
@@ -234,8 +235,13 @@ callPrelude : String -> Expr -> Expr -> Expr
 callPrelude fn a b = EApp (EApp (preludeRef fn) a) b
 
 -- binary operator, not yet resolved: `a <op> b`
+-- An operator no operator token of the source spells.
 binOp : String -> Expr -> Expr -> Expr
-binOp op a b = EBinOp op a b unminted
+binOp op a b = EBinOp op a b unwrittenOp
+
+-- The operator of a section, whose token is at [at].
+sectionOp : Loc -> String -> Expr -> Expr -> Expr
+sectionOp at op a b = EBinOp op a b (OpPlace at unminted)
 
 -- an integer literal in EXPRESSION position.  `ENumLit`, never `ELit (LInt)` —
 -- that is the shape the parser emits and the only one dictPass rewrites away.
@@ -303,7 +309,7 @@ rewriteAssignIndex (EBinOp ":=" lhs v r) =
   assignIndexLhs (stripLocE lhs) lhs v r
 rewriteAssignIndex e = e
 
-assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
+assignIndexLhs : Expr -> Expr -> Expr -> OpPlace -> Expr
 assignIndexLhs (EIndex a i) _ v _ = EApp (callPrelude "setIndex" a i) v
 assignIndexLhs _ lhs v r = EBinOp ":=" lhs v r
 
@@ -584,15 +590,17 @@ annotGuard checks = GBool (annotChecks checks (ELit (LBool True)))
 
 -- operator sections → lambdas
 sectionToCore : Section -> Expr
-sectionToCore (SecBare op) =
+sectionToCore (SecBare op at) =
   ELam
     [
       genPVar secA,
       genPVar secB,
     ]
-    (binOp op (EVar secA) (EVar secB))
-sectionToCore (SecRight op e) = ELam [genPVar secS] (binOp op (EVar secS) e)
-sectionToCore (SecLeft e op) = ELam [genPVar secS] (binOp op e (EVar secS))
+    (sectionOp at op (EVar secA) (EVar secB))
+sectionToCore (SecRight op e at) =
+  ELam [genPVar secS] (sectionOp at op (EVar secS) e)
+sectionToCore (SecLeft e op at) =
+  ELam [genPVar secS] (sectionOp at op e (EVar secS))
 
 -- `"a\{e}b"` → `"a" ++ display e ++ "b"` (left-associated `++`)
 interpToCore : List InterpPart -> Expr
@@ -622,6 +630,27 @@ concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
 rewriteDo : Expr -> Expr
 rewriteDo (EDo deferred stmts) = wrapDoOrigin stmts (lowerDo deferred stmts)
 rewriteDo e = e
+
+-- The prelude methods the lowerings here call for a notation, by a token that writes it.
+-- Those calls carry the span of an expression beside the token, so a tool asked about the
+-- token can say what may belong to it and no more.
+export
+notationMethods : String -> List String
+notationMethods "<-" = ["andThen", "deferThen"]
+notationMethods "do" = ["andThen", "pure"]
+notationMethods "defer" = ["deferThen", "deferPure"]
+notationMethods "[" = ["index", "setIndex", "slice"]
+notationMethods "]" = ["index", "setIndex", "slice"]
+notationMethods ".." = ["slice"]
+notationMethods "..=" = ["slice"]
+notationMethods ":=" = ["setIndex"]
+notationMethods "{" = ["fromEntries"]
+notationMethods "}" = ["fromEntries"]
+notationMethods token
+  -- the pieces of an interpolated string; a whole literal ends at its own quote
+  | endsWith "\\{" token || token == "\"" || token == "\"\"\"" =
+    ["display", "append"]
+  | otherwise = []
 
 -- the bind and return-position method names for a do- vs defer-block
 bindMethodName : Bool -> String

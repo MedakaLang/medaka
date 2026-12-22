@@ -35,6 +35,7 @@ import frontend.parse_diagnostic.{
 import support.source_index.{SourceIndex, indexSource}
 import support.stage_count.{stageBump}
 import frontend.ast.{
+  OpPlace(..),
   TyConOrigin(..),
   noBinderId,
   unminted,
@@ -221,9 +222,17 @@ assignTail lhs = located (assignTailRaw lhs)
 -- `parseAssign` did not; that matches every other RHS position.)
 assignTailRaw : Expr -> Parser Expr
 assignTailRaw lhs = defer
+  op <- operatorPlace
   expectTok TColonEq
   rhs <- parseRhsExpr
-  deferPure (EBinOp ":=" lhs rhs unminted)
+  deferPure (EBinOp ":=" lhs rhs op)
+
+-- The place of the operator that is the next token.
+operatorPlace : Parser OpPlace
+operatorPlace = ParserE (ctx pos => POk (placeOfToken ctx pos) pos)
+
+placeOfToken : ParseContext -> Int -> OpPlace
+placeOfToken ctx pos = OpPlace (locOfSpan ctx pos (pos + 1)) unminted
 
 -- Each optional tail is taken only when its introducing token is next.  Any
 -- other next token makes the tail fail without consuming (at this same pos), so
@@ -386,7 +395,7 @@ exprToPat (EBinOp "::" a b _) = map2 PCons (exprToPat a) (exprToPat b)
 -- `(x :: _)` in a binding LHS: the `_` was eaten by the left-section rewrite
 -- (parenResult/leftSectionOrExpr); recover it as a cons pattern (mirrors the
 -- reference expr_to_pat's `SecLeft (a, "::")` case).
-exprToPat (ESection (SecLeft a "::")) = map (p => PCons p PWild) (exprToPat a)
+exprToPat (ESection (SecLeft a "::" _)) = map (p => PCons p PWild) (exprToPat a)
 exprToPat (EAsPat x sub) =
   map (PAs x (Loc "" 0 0 0 0) noBinderId) (exprToPat sub)
 exprToPat (EOrPat es) = map orPatOf (traverse exprToPat es)
@@ -612,8 +621,8 @@ binRhs : ParseMark ->
   Token ->
   PR Expr ->
   PR Expr
-binRhs _ lvl ctx x _ t (POk y q) =
-  binNext lvl ctx (POk (EBinOp (binOpName t) x y unminted) q)
+binRhs _ lvl ctx x pos t (POk y q) =
+  binNext lvl ctx (POk (EBinOp (binOpName t) x y (placeOfToken ctx pos)) q)
 binRhs saved _ ctx _ pos _ (PErr _ q)
   | q == pos + 1
     && (isLineEndTok (peekTok (contextTokens ctx) q)
@@ -698,9 +707,10 @@ unaryFor : Token -> Parser Expr
 unaryFor TMinus = negUnary
 unaryFor TMinusTight = negUnary
 unaryFor TBang = defer
+  op <- operatorPlace
   advance
   e <- parseUnary
-  deferPure (EUnOp "!" e unminted)
+  deferPure (EUnOp "!" e op)
 unaryFor _ = parseInfix
 
 -- `-` in operand position.  A directly-following 2^62 literal is FUSED into a
@@ -721,9 +731,10 @@ negUnaryFor (TInt n lx)
     advance
     deferPure (ENumLit n unminted ("-" ++ lx)))
 negUnaryFor _ = located (defer
+  op <- operatorPlace
   advance
   e <- parseUnary
-  deferPure (EUnOp "-" e unminted))
+  deferPure (EUnOp "-" e op))
 
 -- backtick infix application (``a `div` b``) has been removed.  The lexer still
 -- produces `TBacktickIdent` as a sentinel; a pre-grammar scan surfaces a located
@@ -803,9 +814,10 @@ derefArg = defer
 
 derefArgFor : Token -> Parser Expr
 derefArgFor TBang = defer
+  op <- operatorPlace
   advance
   e <- parseAspat
-  deferPure (EUnOp "!" e unminted)
+  deferPure (EUnOp "!" e op)
 derefArgFor _ = failP "not a tight deref argument"
 
 -- The numeric-head test (`headIsNumeric`) walks the head's ELoc chain, so it runs
@@ -834,9 +846,10 @@ negLitArgFor TMinusTight (TInt n lx) = defer
   advance
   deferPure (ENumLit (negateLiteral n) unminted ("-" ++ lx))
 negLitArgFor TMinusTight (TWideInt hi lo lx) = located (defer
+  op <- operatorPlace
   advance
   advance
-  deferPure (EUnOp "-" (EWideLit hi lo unminted lx) unminted))
+  deferPure (EUnOp "-" (EWideLit hi lo unminted lx) op))
 negLitArgFor TMinusTight (TFloat f) = defer
   advance
   advance
@@ -1368,9 +1381,10 @@ parenSectionOr t = match sectionOpStr t
 -- through). MINUS is excluded from the SecRight form, matching the grammar.
 bareMinusSection : Parser Expr
 bareMinusSection = defer
+  op <- operatorPlace
   expectMinus
   expectTok TRParen
-  deferPure (ESection (SecBare "-"))
+  deferPure (ESection (SecBare "-" (operatorToken op)))
 
 -- Accept either spacing of bare minus (TMinus or the asymmetric-spaced
 -- TMinusTight) wherever a `-` operator token is required.
@@ -1386,18 +1400,22 @@ expectMinusGo _ = failP "expected `-`"
 
 parseSectionOp : String -> Parser Expr
 parseSectionOp op = defer
+  place <- operatorPlace
   advance
   t <- peekP
-  sectionTail op t
+  sectionTail op (operatorToken place) t
 
-sectionTail : String -> Token -> Parser Expr
-sectionTail op TRParen = defer
+operatorToken : OpPlace -> Loc
+operatorToken (OpPlace at _) = at
+
+sectionTail : String -> Loc -> Token -> Parser Expr
+sectionTail op at TRParen = defer
   advance
-  deferPure (ESection (SecBare op))
-sectionTail op _ = defer
+  deferPure (ESection (SecBare op at))
+sectionTail op at _ = defer
   e <- parseExpr
   expectTok TRParen
-  deferPure (ESection (SecRight op e))
+  deferPure (ESection (SecRight op e at))
 
 parseParenExpr : Parser Expr
 parseParenExpr = ParserE (ctx pos =>
@@ -1447,13 +1465,13 @@ leftSectionOrExpr : Expr -> Expr
 leftSectionOrExpr e = leftSectionGo e (stripLoc1 e)
 
 leftSectionGo : Expr -> Expr -> Expr
-leftSectionGo orig (EBinOp op lhs rhs _) =
-  leftSectionRhs orig op lhs (stripLoc1 rhs)
+leftSectionGo orig (EBinOp op lhs rhs place) =
+  leftSectionRhs orig op lhs (operatorToken place) (stripLoc1 rhs)
 leftSectionGo orig _ = orig
 
-leftSectionRhs : Expr -> String -> Expr -> Expr -> Expr
-leftSectionRhs _ op lhs (EVar "_") = ESection (SecLeft lhs op)
-leftSectionRhs orig _ _ _ = orig
+leftSectionRhs : Expr -> String -> Expr -> Loc -> Expr -> Expr
+leftSectionRhs _ op lhs at (EVar "_") = ESection (SecLeft lhs op at)
+leftSectionRhs orig _ _ _ _ = orig
 
 -- section_op (no MINUS): tokens that can head an operator section
 sectionOpStr : Token -> Option String

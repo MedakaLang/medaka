@@ -794,9 +794,9 @@ walkFields w scope curLoc xs0 = go xs0
       go rest
 
 walkSection : W -> List (List (String, String)) -> Loc -> Section -> Unit
-walkSection _ _ _ (SecBare _) = ()
-walkSection w scope curLoc (SecRight _ e) = walkExpr w scope curLoc e
-walkSection w scope curLoc (SecLeft e _) = walkExpr w scope curLoc e
+walkSection _ _ _ (SecBare _ _) = ()
+walkSection w scope curLoc (SecRight _ e _) = walkExpr w scope curLoc e
+walkSection w scope curLoc (SecLeft e _ _) = walkExpr w scope curLoc e
 
 walkInterp : W -> List (List (String, String)) -> Loc -> List InterpPart -> Unit
 walkInterp w scope curLoc xs0 = go xs0

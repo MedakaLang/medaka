@@ -196,9 +196,9 @@ letBindExprs : LetBind -> List Expr
 letBindExprs (LetBind _ clauses _ _) = map ((FunClause _ body) => body) clauses
 
 sectionExprs : Section -> List Expr
-sectionExprs (SecBare _) = []
-sectionExprs (SecRight _ e) = [e]
-sectionExprs (SecLeft e _) = [e]
+sectionExprs (SecBare _ _) = []
+sectionExprs (SecRight _ e _) = [e]
+sectionExprs (SecLeft e _ _) = [e]
 
 interpPartExprs : InterpPart -> List Expr
 interpPartExprs (InterpStr _) = []
@@ -280,9 +280,9 @@ mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
 
 mapSection : (Expr -> Expr) -> Section -> Section
-mapSection _ (SecBare op) = SecBare op
-mapSection g (SecRight op e) = SecRight op (g e)
-mapSection g (SecLeft e op) = SecLeft (g e) op
+mapSection _ (SecBare op at) = SecBare op at
+mapSection g (SecRight op e at) = SecRight op (g e) at
+mapSection g (SecLeft e op at) = SecLeft (g e) op at
 
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapDoStmt g (DoExpr e) = DoExpr (g e)

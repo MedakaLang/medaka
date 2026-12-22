@@ -742,7 +742,7 @@ siteRoutes unrouted sites i ev
   | i >= arrayLength sites = None
   | otherwise = match arrayGetUnsafe i sites
     Some (siteId, cell) if sameEvId siteId ev => match cell
-      OpSite r => Some (siteDictionaries unrouted r.value)
+      OpSite r _ => Some (siteDictionaries unrouted r.value)
       LitSite f r => match f.value
         Some _ => Some []
         None => Some [r.value]

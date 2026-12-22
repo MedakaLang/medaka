@@ -9,20 +9,27 @@
 -- Closure rule: no module of the typechecker imports this one; a drive reaches it only
 -- through the sink its caller built.
 
-import frontend.ast.{EvId(..), Loc, Require(..), Route(..), TyConOrigin(..)}
-import list.{drop, findMap, get, indexed, reverse, zip}
-import string.{join}
+import frontend.ast.{
+  EvId(..), ImplSource(..), Loc, Require(..), Route(..), Ty, TyConOrigin(..),
+  preludeQualified
+}
+import list.{drop, findMap, get, indexed, reverse, sortBy, uniqueBy, zip}
+import map as IntMap
+import map.{Map}
+import string.{join, stripPrefix}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omInsert, omLookup, OrdMap
 }
 import support.util.{contains, isNonEmptyL}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
-  InstanceFacts(..), InterfaceId(..), MethodBody(..), ModuleDispatches(..),
-  NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..)
+  ImplHead(..), InstanceFacts(..), InterfaceId(..), MethodBody(..),
+  ModuleDispatches(..), NoEvidenceReason(..), Owner(..), Premise(..),
+  SitePlace(..), SiteUse(..)
 }
-import types.evidence.{ScopeId}
-import types.repr.{IfaceRef(..), Mono, ppGo, ppTyAtom}
+import types.evidence.{EvidenceBinderId(..), ScopeId}
+import types.expr_loc.{isNoLoc}
+import types.repr.{IfaceRef(..), Mono(..), normalize, ppGo, ppTyAtom}
 import types.route_key.{ifaceWordOf}
 import types.runtime_ops.{arithmeticTag}
 import types.scopes as Scopes
@@ -30,7 +37,8 @@ import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
 import types.tc_elab.{builtinClassOfMethod}
 import types.tc_env.{builtinIfaceRef, ieRowsAll, originMethodName}
-import types.tc_mono.{monoUnboundIds, monoVecSameGiven, oblArgKey}
+import types.tc_mono.{monoUnboundIds, monoVecSameGiven, oblArgKey, tyvarId}
+import types.tc_occurrence.{siteCellOf}
 import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
 import types.tc_shadow.{methodCellOf}
 import types.tc_solve.{
@@ -41,25 +49,31 @@ import types.tc_solve_entail.{
   selectedRowReqMatch
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
-import types.tc_state.{currentScopeStore, renderEvidenceBinder}
+import types.tc_state.{
+  currentScopeStore, defaultReceiverOrdinal, renderEvidenceBinder
+}
 import types.tc_types.{
-  DispatchRecorder, DispatchTrace(..), TraceSink(..), EvCell(..), EvDest(..),
-  GoalKind(..), GoalPayload(..), GivenEntry(..), GivenProvenance(..),
-  GraphCtx(..), GraphRun(..), ImplRow(..), InstRef(..), MethodReturnRequest(..),
-  MethodReturnResolution(..), ModuleCells(..), ModuleCtx(..), Obligation(..),
-  PendingDictApp(..), PendingMethodDict(..), PredicateSlot(..),
-  PredicateSlotArgs(..), RecDictApp(..), SelectionNote(..), SiteKind(..)
+  DeclarationNote(..), DispatchRecorder, DispatchTrace(..), TraceSink(..),
+  EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..), GivenEntry(..),
+  GivenProvenance(..), GraphCtx(..), GraphRun(..), ImplRow(..), InstRef(..),
+  MethodReturnRequest(..), MethodReturnResolution(..), ModuleCells(..),
+  ModuleCtx(..), Obligation(..), PendingDictApp(..), PendingMethodDict(..),
+  PredicateSlot(..), PredicateSlotArgs(..), RecDictApp(..), SelectionNote(..),
+  SiteCell(..), SiteKind(..)
 }
 
 -- What a module's records are built from: its record, its visible impls by route word, its
 -- givens by the dictionary parameter that holds them, its bindings whose constraints were
--- inferred, and the selections made in it by their goal (`goalKey`).
+-- inferred, the selections made in it by their goal (`goalKey`), and by scope what the
+-- source calls each declaration and the givens it holds, in the order of their places.
 data Recorder = Recorder {
   rcModule : ModuleCtx,
   rcRows : OrdMap ImplRow,
   rcGivens : OrdMap (List GivenEntry),
   rcInferred : OrdMap Unit,
   rcSelections : OrdMap (List SelectionNote),
+  rcDeclarations : Map Int DeclarationNote,
+  rcScopeGivens : Map Int (List GivenEntry),
 }
 
 -- The type-variable names of one site's record, shared by every goal it renders.
@@ -79,7 +93,7 @@ data PosedGoal = PosedGoal IfaceRef (List Mono)
 -- that answers it, and the built-in operation that would leave no route.
 data SolvedUse = SolvedUse {
   suUse : SiteUse,
-  suSpan : Option Loc,
+  suPlace : SitePlace,
   suGoal : Option PosedGoal,
   suRoute : Route,
   suBuiltin : Option String,
@@ -91,29 +105,37 @@ data SolvedUse = SolvedUse {
 -- module first, and records nothing else.
 export
 dispatchTrace : Ref (List ModuleDispatches) -> TraceSink
-dispatchTrace record = TraceSink {
-  tsAssumptionEnabled = False,
-  tsAssumptionEntries = Ref [],
-  tsNumericPredicateEnabled = False,
-  tsNumericPredicateEntries = Ref [],
-  tsMethodReturnEnabled = False,
-  tsMethodReturnEntries = Ref [],
-  tsDispatch = Some DispatchTrace {
-    dtRecorder = dispatchRecorder record,
-    dtSelections = Ref omEmpty,
-  },
-}
+dispatchTrace record =
+  let declarations = Ref IntMap.empty
+  TraceSink {
+    tsAssumptionEnabled = False,
+    tsAssumptionEntries = Ref [],
+    tsNumericPredicateEnabled = False,
+    tsNumericPredicateEntries = Ref [],
+    tsMethodReturnEnabled = False,
+    tsMethodReturnEntries = Ref [],
+    tsDispatch = Some DispatchTrace {
+      dtRecorder = dispatchRecorder record declarations,
+      dtSelections = Ref omEmpty,
+      dtDeclarations = declarations,
+    },
+  }
 
 -- The recorder that adds each module's dispatches to [record], a module's in the order
 -- their goals were recorded.
-dispatchRecorder : Ref (List ModuleDispatches) -> DispatchRecorder
-dispatchRecorder record mctx selections goals =
+dispatchRecorder : Ref (List ModuleDispatches) ->
+  Ref (Map Int DeclarationNote) ->
+  DispatchRecorder
+dispatchRecorder record declarations mctx selections goals =
+  let givens = directGivens mctx
   let rc = Recorder {
     rcModule = mctx,
     rcRows = rowsByWord mctx,
-    rcGivens = givensByName mctx,
+    rcGivens = givensByName mctx givens,
     rcInferred = omFromNames mctx.mcCells.promotedRef.value omEmpty,
     rcSelections = selectionsByGoal selections,
+    rcDeclarations = !declarations,
+    rcScopeGivens = givensByScope givens,
   }
   let here = ModuleDispatches {
     mdModule = mctx.mcCells.currentModuleRef.value,
@@ -130,22 +152,40 @@ rowsByWord mctx =
     (reverse (ieRowsAll mctx.mcCells.bodyImplEnvRef.value))
 
 -- The givens a predicate of the source states or inference abstracted over; a given's
--- superinterfaces are read through it, never listed beside it.  A name is the parameter's
--- in the elaborated code, so two impls' methods of one name share it: the scope of a use
--- tells them apart (`givenAt`).
-givensByName : ModuleCtx -> OrdMap (List GivenEntry)
-givensByName mctx =
-  let gctx = mctx.mcGraph
-  let entries =
-    optionOr
-      []
-      (omLookup mctx.mcCells.currentModuleRef.value gctx.graphRun.gGiven.value)
+-- superinterfaces are read through it, never listed beside it.
+directGivens : ModuleCtx -> List GivenEntry
+directGivens mctx =
+  let given = mctx.mcGraph.graphRun.gGiven.value
+  filter
+    (entry => entry.geProvenance == DirectGiven)
+    (optionOr [] (omLookup mctx.mcCells.currentModuleRef.value given))
+
+-- A name is the parameter's in the elaborated code, so two impls' methods of one name share
+-- it: the scope of a use tells them apart (`givenAt`).
+givensByName : ModuleCtx -> List GivenEntry -> OrdMap (List GivenEntry)
+givensByName mctx entries =
   fold
     (acc entry =>
-      let name = renderEvidenceBinder gctx entry.geBinder
+      let name = renderEvidenceBinder mctx.mcGraph entry.geBinder
       omInsert name (entry :: optionOr [] (omLookup name acc)) acc)
     omEmpty
-    (filter (entry => entry.geProvenance == DirectGiven) entries)
+    entries
+
+givensByScope : List GivenEntry -> Map Int (List GivenEntry)
+givensByScope entries =
+  let scopeOf entry = Scopes.scopeOrdinal (Scopes.binderScope entry.geBinder)
+  fold
+    (acc entry =>
+      let scope = scopeOf entry
+      IntMap.insert scope (entry :: optionOr [] (IntMap.get scope acc)) acc)
+    IntMap.empty
+    (sortBy
+      (a b => compare (binderPosition b.geBinder) (binderPosition a.geBinder))
+      entries)
+
+-- A given's place among its owner's dictionary parameters.
+binderPosition : EvidenceBinderId -> Int
+binderPosition (EvidenceBinderId _ position) = position
 
 -- Latest first within a key: a goal selected on again after inference bound more of it is
 -- read as it was last decided.
@@ -174,20 +214,50 @@ sitesOf rc o = map (siteOf rc o) (solvedUses rc.rcModule o)
 siteOf : Recorder -> Obligation -> SolvedUse -> DispatchSite
 siteOf rc o use =
   let (EvId mid node) = o.oNode
-  let names = VarNames (Ref []) (Ref 0)
+  let chain =
+    Scopes.visibleChain (currentScopeStore rc.rcModule.mcGraph ()) o.oScope
+  let notes = filterMap (scope => IntMap.get scope rc.rcDeclarations) chain
+  let names = declaredNames rc chain notes
   let rd = Reader { rdRecorder = rc, rdScope = o.oScope, rdNames = names }
   let goal = map (renderGoal names) use.suGoal
   let evidence = evidenceAt rd use
   DispatchSite {
     dsModule = mid,
     dsNode = node,
-    dsSpan = use.suSpan,
-    dsOwner = ownerAt rc.rcModule.mcGraph o.oScope,
+    dsPlace =
+      option use.suPlace (at => option Unplaced AtToken at) (derivedFrom notes),
+    dsOwner = ownerAt rc o.oScope,
     dsUse = use.suUse,
     dsGoal = goal,
     dsEvidence = evidence,
     dsBody = andThen use.suMethod (bodyIn rc evidence),
   }
+
+-- The names a site's record starts from: the declared type variables of the scopes on
+-- [chain], innermost first, then letters for the others those scopes' givens mention, in
+-- the order of their places.  A name two of the scopes declare is the inner one's.  So one
+-- variable has one name in every record of a declaration, and two of its constraints never
+-- read alike.
+declaredNames : Recorder -> List Int -> List DeclarationNote -> VarNames
+declaredNames rc chain notes =
+  let named = flatMap (note => filterMap variableName note.dnVars) notes
+  let names = VarNames (Ref (uniqueBy (a b => snd a == snd b) named)) (Ref 0)
+  let givens =
+    flatMap (scope => optionOr [] (IntMap.get scope rc.rcScopeGivens)) chain
+  let _ = map (entry => renderGoal names (givenGoal entry.geSlot)) givens
+  names
+
+variableName : (String, Mono) -> Option (Int, String)
+variableName (name, var) = match normalize var
+  TVar cell => Some (tyvarId cell, name)
+  _ => None
+
+-- The span of the `deriving` name that wrote the code of a scope; `None` for code the
+-- source writes out.
+derivedFrom : List DeclarationNote -> Option (Option Loc)
+derivedFrom = findMap (note => match note.dnImpl
+  Some (_, DerivedImpl at) => Some at
+  Some (_, WrittenImpl _) | None => None)
 
 -- Whether the instance chosen supplies [method] or leaves it to the interface's default;
 -- `None` where no instance was chosen here.
@@ -212,13 +282,21 @@ solvedUses mctx o = match o.oPayload
     [methodUse mctx o (Some (exactReturnGoal mctx name m request))]
   GPSite name _ (SKAdmittedReturn iface _ full) =>
     [methodUse mctx o (admittedGoal mctx name iface.value full)]
-  GPSite name _ (SKNumReturn predicate _) =>
-    [siteUse o LiteralUse (Some name) (Some (predicateGoal predicate)) None]
+  GPSite name _ (SKNumReturn predicate _) => [
+    siteUse
+      o
+      (option Unplaced AtToken o.oLoc)
+      LiteralUse
+      (Some name)
+      (Some (predicateGoal predicate))
+      None,
+  ]
   GPSite method m (site@(SKPredicateOp _ predicate)) =>
     let builtin = builtinOperandHead (isBinopGoal o.oKind) site method m
     [
       siteUse
         o
+        (operatorPlace mctx o)
         (OperatorUse method)
         (Some method)
         (Some (predicateGoal predicate))
@@ -230,6 +308,7 @@ solvedUses mctx o = match o.oPayload
     [
       siteUse
         o
+        (operatorPlace mctx o)
         (OperatorUse method)
         (Some method)
         (map (i => PosedGoal i [m]) iface)
@@ -237,17 +316,18 @@ solvedUses mctx o = match o.oPayload
     ]
   -- Arithmetic checked without the prelude's `Num` names no method: a scalar operation,
   -- or no answer at all.
-  GPArith m => [siteUse o ArithmeticUse None None (arithmeticTag m)]
+  GPArith m =>
+    [siteUse o (operatorPlace mctx o) ArithmeticUse None None (arithmeticTag m)]
   GPDictApp app =>
     slotUses
-      o.oLoc
-      (CallConstraint app.pdaCallee)
+      (placeOfName app.pdaCallee app.pdaAt)
+      (CallConstraint (writtenName app.pdaCallee))
       (dictAppGoals app.pdaMonos app.pdaIfaces app.pdaArgVecs)
       (solvedRoutes o.oDest)
   GPRecDictApp (RecDictApp _ callee _ mono _ _) =>
     slotUses
-      o.oLoc
-      (CallConstraint callee)
+      Unplaced
+      (CallConstraint (writtenName callee))
       (map
         (recursiveCallGoal mctx mono)
         (optionOr
@@ -261,8 +341,8 @@ solvedUses mctx o = match o.oPayload
     slots =>
       let cell = methodCellOf mctx.mcGraph o.oNode
       slotUses
-        cell.ecLoc.value
-        (MethodConstraint cell.ecName.value)
+        (placeOfName cell.ecName.value cell.ecLoc.value)
+        (MethodConstraint (writtenName cell.ecName.value))
         (map slotGoal slots)
         (solvedRoutes o.oDest)
 
@@ -288,8 +368,8 @@ methodUse : ModuleCtx -> Obligation -> Option PosedGoal -> SolvedUse
 methodUse mctx o goal =
   let cell = methodCellOf mctx.mcGraph o.oNode
   SolvedUse {
-    suUse = MethodUse cell.ecName.value,
-    suSpan = cell.ecLoc.value,
+    suUse = MethodUse (writtenName cell.ecName.value),
+    suPlace = placeOfName cell.ecName.value cell.ecLoc.value,
     suGoal = goal,
     suRoute = match cell.ecTag.value
       RKey word reqs sups => RKey word (reqs ++ cell.ecImpl.value) sups
@@ -298,16 +378,37 @@ methodUse mctx o goal =
     suMethod = Some cell.ecName.value,
   }
 
+-- The name of an occurrence as the source would write it: desugaring reaches the prelude
+-- through an alias no source can spell.
+writtenName : String -> String
+writtenName name = optionOr name (stripPrefix (preludeQualified "") name)
+
+-- An occurrence of a name at its own token, unless desugaring made it.
+placeOfName : String -> Option Loc -> SitePlace
+placeOfName name at =
+  if isSome (stripPrefix (preludeQualified "") name) then
+    InNotation at
+  else
+    option Unplaced AtToken at
+
+-- An operator is at its own token; one with none is desugaring's.  [oLoc] is the place a
+-- check reports at, the operands'.
+operatorPlace : ModuleCtx -> Obligation -> SitePlace
+operatorPlace mctx o = match siteCellOf mctx.mcGraph o.oNode
+  OpSite _ at if not (isNoLoc at) => AtToken at
+  _ => InNotation o.oLoc
+
 -- An operator or a literal: its one route cell, dispatching to [method].
 siteUse : Obligation ->
+  SitePlace ->
   SiteUse ->
   Option String ->
   Option PosedGoal ->
   Option String ->
   SolvedUse
-siteUse o use method goal builtin = SolvedUse {
+siteUse o place use method goal builtin = SolvedUse {
   suUse = use,
-  suSpan = o.oLoc,
+  suPlace = place,
   suGoal = goal,
   suRoute = match o.oDest
     EvRoute r => r.value
@@ -317,16 +418,16 @@ siteUse o use method goal builtin = SolvedUse {
 }
 
 -- One use per dictionary a call passes, [goals] and [routes] by slot.
-slotUses : Option Loc ->
+slotUses : SitePlace ->
   (Int -> SiteUse) ->
   List (Option PosedGoal) ->
   List Route ->
   List SolvedUse
-slotUses span useAt goals routes =
+slotUses place useAt goals routes =
   map
     ((slot, (goal, route)) => SolvedUse {
       suUse = useAt slot,
-      suSpan = span,
+      suPlace = place,
       suGoal = goal,
       suRoute = route,
       suBuiltin = None,
@@ -509,10 +610,13 @@ superPath mctx (PosedGoal iface args) (step :: path) = do
 givenFacts : Reader -> GivenEntry -> PosedGoal -> GivenFacts
 givenFacts rd entry predicate =
   let rc = rd.rdRecorder
-  let owner = ownerAt rc.rcModule.mcGraph (Scopes.binderScope entry.geBinder)
+  let owner = ownerAt rc (Scopes.binderScope entry.geBinder)
+  let position = binderPosition entry.geBinder
   GivenFacts {
     givenOwner = owner,
     givenPredicate = renderGoal rd.rdNames predicate,
+    givenPosition =
+      if position == defaultReceiverOrdinal then None else Some position,
     givenDeclared = declaredBy rc owner,
   }
 
@@ -580,23 +684,44 @@ implFacts : ImplRow -> ImplFacts
 implFacts (row@(ImplRow _ (InstRef mid _ _) iface heads reqs _ source)) = ImplFacts {
   implId = rowRouteKey row,
   implModule = mid,
-  implHead = "\{iface.irName} \{join " " (map ppTyAtom heads)}",
+  implHead = headOf iface heads,
   implRequires = map requireText reqs,
   implSource = source,
 }
+
+headOf : IfaceRef -> List Ty -> String
+headOf iface heads = "\{iface.irName} \{join " " (map ppTyAtom heads)}"
 
 requireText : Require -> String
 requireText (Require { requireHead = name, requireArgs = args, ... }) =
   "\{name} \{join " " (map ppTyAtom args)}"
 
-ownerAt : GraphCtx -> ScopeId -> Owner
-ownerAt gctx scope =
-  match (Scopes.scopeFrame (currentScopeStore gctx ()) scope).sfOwner
+ownerAt : Recorder -> ScopeId -> Owner
+ownerAt rc scope =
+  match ((Scopes.scopeFrame
+    (currentScopeStore rc.rcModule.mcGraph ())
+    scope).sfOwner)
     ModuleOwner => InModule
     BindingOwner name => InBinding name
-    ImplMethodOwner iface name => InImplMethod (interfaceId iface) name
+    ImplMethodOwner iface name => InImplMethod (implHeadAt rc scope iface) name
     LocalBindingOwner name => InLocal (localSourceName name)
     DefaultBodyOwner owner =>
       InDefaultBody (interfaceId owner.dbiIface) owner.dbiMethod
     PropOwner name => InProp name
     TestOwner name => InTest name
+
+-- The impl whose method [scope] is the body of; its interface alone where the drive took
+-- the body's check from an earlier one.
+implHeadAt : Recorder -> ScopeId -> IfaceRef -> ImplHead
+implHeadAt rc scope iface =
+  let written = do
+    note <- IntMap.get (Scopes.scopeOrdinal scope) rc.rcDeclarations
+    note.dnImpl
+  let (text, source) = match written
+    Some (heads, source) => (headOf iface heads, source)
+    None => (iface.irName, WrittenImpl None)
+  ImplHead {
+    headInterface = interfaceId iface,
+    headText = text,
+    headSource = source,
+  }

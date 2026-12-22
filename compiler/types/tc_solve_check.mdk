@@ -385,7 +385,9 @@ registerLocalAbs mctx name lscope sch oblN0 callN0 =
         laParams = localAbsParams mctx.mcGraph lscope 0 slots,
       }
       st.lasBinders := omInsert name (Some la) st.lasBinders.value
-      each (occ => pushLocalDictApp mctx name (fst occ) la [] (snd occ)) recOccs
+      each
+        ((ev, scope, at) => pushLocalDictApp mctx name ev la [] scope at)
+        recOccs
 
 localAbsSlots : ModuleCtx ->
   String ->
