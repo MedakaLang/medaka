@@ -2023,24 +2023,19 @@ public export data GivenProvenance =
   | ProjectedGiven EvidenceBinderId (List Int)
   deriving (Eq)
 
--- May this given answer a goal on predicate identity alone, or only when the asker also
--- witnesses that the goal's dispatch variable is one the slot binds?
+-- May every rung read this given, or only the impl-`requires` rung?
 --
--- The distinction is the ARGUMENT VECTOR's precision.  `monoVecSameGiven` is an identity
--- test on a vector with a structured position, but on an ALL-BARE vector it degenerates
--- to raw tyvar-id equality at every position — so two `requires` slots of the same
--- interface over different parameters (`requires Debug e, Debug a`) are indistinguishable
--- to a predicate-only reader, and one answers for the other.  `containsI target
--- psBoundIds` is the missing discriminator, which is why the id-witnessed rung may read
--- these and the predicate-only rungs may not.
+-- A request that states its argument vector identifies its given either way: the vector
+-- comparison (`monoVecSameGiven`) tells `requires Debug e` from `requires Debug a` by
+-- the variables' ids.  A request with no vector matches any slot of its interface, so it
+-- must also name a variable the slot binds (`firstPredForEnclAt`).
 public export data GivenMatch =
   -- The vector carries a structured position (`registerPredGiven`'s all-bare guard) or
   -- the given is a declared signature slot / one of its transitive supers
   -- (`registerFunPredGiven`).  Matchable by predicate alone.
   | GMPredicate
-  -- Every position is a bare tyvar: an impl `requires` slot, which `registerPredGiven`
-  -- deliberately refuses to register at all.  Readable only through a scan that supplies
-  -- a tyvar-id witness.
+  -- An impl `requires` slot as declared, its vector bare or structured.  Read only by
+  -- the impl-`requires` rung (`implReqDictVarOf`).
   | GMIdWitnessed
 
 -- #2705 (M2 phase 2): the solver's working cells for ONE `EMethodAt` node, keyed by
@@ -2220,11 +2215,10 @@ public export data PendingBinder =
 -- What a rung declares it can soundly read out of the one environment.  This is the
 -- eligibility half of `GivenMatch`, and the only place the two interact.
 public export data GivenScope =
-  -- The rung matches on predicate identity alone, so an all-bare `requires` vector would
-  -- answer for a sibling slot of the same interface.  Skip those.
+  -- The rung reads signature slots, structured `requires` slots and transitive supers.
+  -- A bare `requires` slot is the impl-`requires` rung's to answer.
   | GSPredicateOnly
-  -- The rung is the impl-`requires` rung: it is keyed on the `requires` slots and
-  -- supplies `containsI target psBoundIds` as the discriminator the bare vector lacks.
+  -- The rung is the impl-`requires` rung: it answers from the `requires` slots.
   --
   -- It reads GMIdWitnessed givens ONLY.  Widening it to the signature-channel givens
   -- as well — which looks free, because `enclDictVarOf` runs ahead of it in

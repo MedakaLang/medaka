@@ -1,0 +1,56 @@
+-- An impl's `requires` answers a return-position goal at its own variable wherever
+-- that variable sits in the method's result (`Option a`, a `List` or function of it).
+-- The goal is `Parse a`, so §3 `assum` discharges it with the matching `requires`
+-- dictionary. Hand-derived: `Parse Int` gives 3 and `Parse Bool` gives True on "abc".
+interface Parse a where
+  parseIt : String -> Option a
+
+impl Parse Int where
+  parseIt s = Some (stringLength s)
+
+impl Parse Bool where
+  parseIt s = Some (s == "abc")
+
+impl Parse (List a) requires Parse a where
+  parseIt s = map (x => [x]) (parseIt s)
+
+data Two a b = Two a b
+
+-- Two `requires` of one interface: each call reads its own variable's slot, in the
+-- reverse of declaration order.
+impl Parse (Two a b) requires Parse b, Parse a where
+  parseIt s = match (parseIt s, parseIt s)
+    (Some x, Some y) => Some (Two x y)
+    _ => None
+
+interface Gen a where
+  gen : Option (Int -> a)
+
+impl Gen Int where
+  gen = Some (+ 1)
+
+impl Gen (List a) requires Gen a where
+  gen = map (f => n => [f n]) gen
+
+-- The enclosing method takes the head as an argument; its body still calls a
+-- result-selected method of the required interface.
+interface Fill a where
+  fill : a -> a
+
+impl Fill (List a) requires Parse a where
+  fill xs = match parseIt "abc"
+    Some x => x :: xs
+    None => xs
+
+main =
+  let nested : Option (List (List Int)) = parseIt "abc"
+  println (debug nested)
+  let two : Option (Two Int Bool) = parseIt "abc"
+  match two
+    Some (Two a b) => println "\{debug a} \{debug b}"
+    None => println "none"
+  let g : Option (Int -> List Int) = gen
+  match g
+    Some f => println (debug (f 3))
+    None => println "none"
+  println (debug (fill [False]))

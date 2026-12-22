@@ -2418,7 +2418,7 @@ test "unresolved interface givens resolve as a direct predicate" =
     ([context ATDirectPredicate "resolved_given" "binding:h"], 0)
     (withoutBinderIds resolved.rvTrace, resolved.rvErrors)
 
-test "id-witnessed impl givens remain legacy" =
+test "a bare impl `requires` given resolves as a direct predicate" =
   let source = joinNl [
     "interface D t where",
     "  d : t -> Int",
@@ -2428,9 +2428,9 @@ test "id-witnessed impl givens remain legacy" =
     "impl C (Box a) requires D a where",
     "  foo (Box x) = d x",
   ]
-  let observed = runObserved "id_assisted" source
+  let observed = runObserved "bare_requires" source
   expectEqual
-    ([context ATLegacyPredicate "id_assisted" "binding:foo"], 0)
+    ([context ATDirectPredicate "bare_requires" "binding:foo"], 0)
     (withoutBinderIds observed.rvTrace, observed.rvErrors)
 
 binderOrdinal : EvidenceBinderId -> Int
