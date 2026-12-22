@@ -34,11 +34,12 @@ import types.evidence_coverage.{EvShape(..), evShapeOf}
 import types.runtime_types.{binderOrdinal, emptyBinderTypes}
 import map.{values}
 import types.tc_types.{DriveOutputs(..), InvocationView(..)}
+import types.tc_state.{tcConfigOf}
 import types.typecheck.{
   checkModules, checkModulesAllLines, checkModulesChainReportFor,
   checkModulesDiagsChain, checkModulesPartialK, checkOneReportK,
   checkOneSchemeFullK, defaultDriveInputs, driveInputsFor,
-  elaborateModulesReport, elaborateModulesWithReport, tcCode, tcConfigOf, tcMsg
+  elaborateModulesReport, elaborateModulesWithReport, tcCode, tcMsg
 }
 import types.tc_solve_test_support.{
   drive, rendered, linkCount, numericPreludeSource, accRenderChecked

@@ -53,6 +53,7 @@ reserveModuleEvidence : Int -> Int -> Int
 sameSpan : Option Loc -> Option Loc -> Bool
 seedCheckRun : List Decl -> CheckRunSeed
 seedCheckRunOver : OracleAcc -> List Decl -> CheckRunSeed
+tcConfigOf : List Atom -> DriveInputs -> TcConfig
 wAll : Windowed a -> List a
 wMark : Windowed a -> Int
 wNew : Unit -> Windowed a
