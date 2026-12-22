@@ -258,10 +258,11 @@ policyRefusal terms analysis = do
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let domains = analysis.tiOutputs.doEffectDomains
-      let entries =
-        policyEntries domains manifest.atoms policy
-          ++ harnessGrants terms.asker policy manifest.atoms
-      match manifestAllowed domains manifest entries
+      let entries = policyEntries domains manifest.atoms policy
+      let held = { manifest |
+        atoms = filter (isHeld terms.asker policy) manifest.atoms,
+      }
+      match manifestAllowed domains held entries
         PolicyAdmitted => None
         PolicyRefused labels lines =>
           Some
@@ -271,6 +272,7 @@ policyRefusal terms analysis = do
               entries
               analysis
               manifest.atoms
+              (filter (a => contains a.label labels) held.atoms)
               (dedup labels)
               lines)
     _ =>
@@ -299,21 +301,15 @@ testPolicyLines analysis =
       dedup (map snd (capabilityGrants manifest.atoms wanted))
     _ => []
 
--- What a run is granted besides its policy.  A probe of `medaka test` writes
+-- Whether the policy judges [atom].  A probe of `medaka test` writes
 -- the report to standard output, marks on standard error where each test
 -- starts, and draws the cases of a property, which are the verb's doing and
 -- not a test's.  A label the policy grants itself is held to that grant, and a
 -- label of the program's own is no effect of the verb's.
-harnessGrants : RunAsker ->
-  RunPolicy ->
-  List FrozenAtom ->
-  List (String, EffParamTy)
-harnessGrants RunVerb _ _ = []
-harnessGrants TestVerb policy atoms =
-  let granted = map fst policy.grants
-  map
-    (a => (a.label, EPTop))
-    (filter (a => isHarnessAtom a && not (contains a.label granted)) atoms)
+isHeld : RunAsker -> RunPolicy -> FrozenAtom -> Bool
+isHeld RunVerb _ _ = True
+isHeld TestVerb policy atom =
+  not (isHarnessAtom atom) || contains atom.label (map fst policy.grants)
 
 isHarnessAtom : FrozenAtom -> Bool
 isHarnessAtom a =
@@ -329,10 +325,11 @@ policyDiag : RunAsker ->
   List (String, EffParamTy) ->
   TargetInputs ->
   List FrozenAtom ->
+  List FrozenAtom ->
   List String ->
   List String ->
   Diag
-policyDiag TestVerb policy entries analysis atoms labels lines =
+policyDiag TestVerb policy entries analysis atoms refused labels lines =
   let chain =
     ownSteps
       (viaChain
@@ -340,7 +337,6 @@ policyDiag TestVerb policy entries analysis atoms labels lines =
         (fnEffectsTable analysis.tiSchemes)
         "main"
         (firstOr "" labels))
-  let refused = filter (a => contains a.label labels) atoms
   let route = match chain
     [] => ""
     _ => " via `\{joinWith " → " chain}`"
@@ -352,14 +348,13 @@ policyDiag TestVerb policy entries analysis atoms labels lines =
       runPolicyCode
       "a test performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, which the policy `\{policy.file}` does not grant; \{grantedText entries labels}\{declaredText policy entries labels}\{detail}"
       None)
-policyDiag RunVerb policy entries analysis atoms labels lines =
+policyDiag RunVerb policy entries analysis atoms refused labels lines =
   let chain =
     viaChain
       (buildCallGraph analysis.tiEntryDecls)
       (fnEffectsTable analysis.tiSchemes)
       "main"
       (firstOr "" labels)
-  let refused = filter (a => contains a.label labels) atoms
   let route = match chain
     _ :: _ :: _ => " via `\{joinWith " → " chain}`"
     _ => ""

@@ -2606,6 +2606,55 @@ test "a label of the file's own is no effect of the runner's, so its policy must
         withSpawn (under "read_only.toml") refused,
       ])
 
+-- The runner writes its report to standard output under the builtin label of this name.
+ownStdoutSrc : String
+ownStdoutSrc =
+  """import test.{expectEqual}
+
+effect Stdout
+
+act : Unit -> <Stdout> Int
+act _ = 1
+
+test "acts" = expectEqual 1 (act ())
+"""
+
+test "the runner's own output admits no label of the file's own spelled Stdout" =
+  withFixtures
+    [
+      ("stdout_test.mdk", ownStdoutSrc),
+      ("read_only.toml", readOnlyPolicySrc),
+    ]
+    (dir => withSpawn (seededTest (Some 7) [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/read_only.toml",
+      "\{dir}/stdout_test.mdk",
+    ]) ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTrue (contains "a test performs <Stdout> via `act`, which" out),
+    ]))
+
+test "a second policy is refused, not ignored" =
+  withPolicyRun
+    (dir => [
+      "--engines",
+      "vm",
+      "--policy",
+      "\{dir}/exec.toml",
+      "--policy",
+      "\{dir}/read_only.toml",
+    ])
+    ((code, out, err) => expectAll [
+      expectEqual 1 code,
+      expectEqual "" out,
+      expectTrue
+        (contains
+          "`--policy` is given more than once; give one policy file"
+          err),
+    ])
+
 test "a refusal every property of a file shares is printed under the first only" =
   withFixtures
     [

@@ -13,7 +13,8 @@ import tools.run_policy.{readPolicy}
 import support.util.{filterList, joinWith, anyList}
 import support.path.{hostTextAt}
 import args.{
-  ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
+  ArgSpec, Args, spec, switch, value, internal, flag, flagValue, flagValues,
+  withStrictDash
 }
 import string.{trimAscii, split}
 import list.{unique}
@@ -195,9 +196,10 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
 -- here, so a policy that cannot be read fails a run that builds no probe too.
 export
 adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
-adoptTestPolicy a engines = match flagValue "--policy" a
-  None => Ok ()
-  Some path =>
+adoptTestPolicy a engines = match flagValues "--policy" a
+  [] => Ok ()
+  _ :: _ :: _ => Err "`--policy` is given more than once; give one policy file"
+  [path] =>
     if not (onlyVm engines) then
       Err
         "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
