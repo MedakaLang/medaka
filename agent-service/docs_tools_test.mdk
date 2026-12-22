@@ -1,0 +1,388 @@
+import docs_tools.{Library, ResultForm(..), newLibrary, searchDocs, showDocs}
+import fs.{makeDirAll, writeFile}
+import io_error.{IoError}
+import json.{Json(..), asArray, asString, get, jObject, parse}
+import list.{head, unique}
+import path.{dirname, join}
+import string as Str
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectSome,
+  expectTextContainsAll, expectTrue, fail
+}
+import test_process.{underRoot, withScratchDir}
+
+-- # The documents of this checkout
+
+ask : Library -> List (String, String) -> <FileRead> Json
+ask library arguments =
+  searchDocs
+    library
+    Structured
+    (jObject (map ((k, v) => (k, JString v)) arguments))
+
+here : Unit -> <Env> Library
+here () = newLibrary (underRoot "no-such-documents") (underRoot "")
+
+structured : Json -> Option Json
+structured = get "structuredContent"
+
+member : String -> Json -> Option String
+member key value = andThen (get key value) asString
+
+-- The text of a result.
+textOf : Json -> String
+textOf answered =
+  let texts = option [] toList (andThen (get "content" answered) asArray)
+  Str.concat (filterMap (member "text") texts)
+
+state : Json -> Option String
+state answered = andThen (structured answered) (member "state")
+
+hits : Json -> List Json
+hits answered =
+  option
+    []
+    toList
+    (andThen (andThen (structured answered) (get "hits")) asArray)
+
+-- The id, import and reason of each hit.
+briefly : Json -> List (String, String, String)
+briefly answered =
+  let part key hit = optionOr "" (member key hit)
+  map
+    (hit => (part "id" hit, part "import" hit, part "matched" hit))
+    (hits answered)
+
+-- Those of [wanted] that are not among [found].
+without : Eq a => List a -> List a -> List a
+without found wanted = filter (x => not (elem x found)) wanted
+
+prelude : String
+prelude = "in the prelude: no import needed"
+
+test "a search says what each thing is, and how to import it" =
+  let library = here ()
+  let first query = head (briefly (ask library [("query", query)]))
+  let filters = briefly (ask library [("query", "filter")])
+  let orElses = briefly (ask library [("query", "orElse")])
+  expectAll [
+    expectEqual (Some ("core.filter", prelude, "exact")) (head filters),
+    expectEqual
+      []
+      (without filters [
+        ("list.filter", "import list.{filter}", "exact"),
+        ("set.filter", "import set.{filter}", "exact"),
+        ("seq.filter", "import seq.{filter}", "exact"),
+        ("hash_set.filter", "import hash_set.{filter}", "exact"),
+      ]),
+    expectEqual
+      []
+      (without orElses [
+        ("core.orElse", prelude, "exact"),
+        ("byte_parser.orElse", "import byte_parser.{orElse}", "exact"),
+      ]),
+    expectEqual
+      (Some ("list.unique", "import list.{unique}", "foreign name `nub`"))
+      (first "nub"),
+    expectEqual (Some ("T-NO-IMPL", "", "exact")) (first "T-NO-IMPL"),
+    expectEqual (Some ("E-CYCLIC-VALUE", "", "exact")) (first "E-CYCLIC-VALUE"),
+    expectEqual (Some ("removed/let-mut", "", "exact")) (first "let mut"),
+  ]
+
+-- # Two sets of documents
+
+-- Writes a file, with the directories above it.
+place : String -> (String, String) -> <FileRead, FileWrite> Result IoError Unit
+place root (file, text) = do
+  makeDirAll (dirname (join root file))
+  writeFile (join root file) text
+
+-- The documents of a release whose one library function is [name], in [docs]
+-- under a root.
+documents : String -> String -> List (String, String)
+documents docs name = [
+  (
+    "\{docs}stdlib/inventory.json",
+    "[{\"module\":\"m\",\"name\":\"\{name}\",\"kind\":\"value\",\"signature\":\"\{name} : Int\",\"page\":\"m.md\",\"anchor\":\"\{name}\"}]",
+  ),
+  ("\{docs}stdlib/m.md", "# m\n\n### `\{name}`\n"),
+  (
+    "\{docs}spec/SYNTAX.md",
+    "# Syntax\n\n## Lambda\n\nA function.\n\n## Removed\n\n| form | instead |\n|---|---|\n| `old` | new |\n",
+  ),
+  ("\{docs}guide/01.md", "# Start\n\nHere.\n"),
+  ("\{docs}advanced/more.md", "# More\n\nThere.\n"),
+]
+
+registry : String
+registry =
+  "## Codes\n<!-- registry:begin -->\n| Code | Status | Meaning |\n|---|---|---|\n| `E-A` | live | a |\n<!-- registry:end -->\n"
+
+-- An installation with `older` and a compiler checkout with `newer`.
+twoReleases : String -> <FileRead, FileWrite> Result IoError Unit
+twoReleases dir = do
+  forEach
+    (place (join dir "installed"))
+    (documents "" "older"
+      ++ [
+        ("diagnostic-codes.md", registry),
+        ("release.json", "{\"version\":\"1.0.0\",\"build\":\"abc\"}"),
+      ])
+  forEach
+    (place (join dir "checkout"))
+    (documents "docs/" "newer"
+      ++ [
+        (".git/HEAD", ""),
+        ("stdlib/core.mdk", ""),
+        ("compiler/medaka.toml", ""),
+        ("compiler/DIAGNOSTIC-CODES-DESIGN.md", registry),
+        ("compiler/driver/version.mdk", "medakaVersion = \"2.0.0\"\n"),
+      ])
+
+onBoth : (String -> Library -> <FileRead, FileWrite> Expectation) ->
+  <FileRead, FileWrite> Expectation
+onBoth check = withScratchDir (dir => match twoReleases dir
+  Err why => fail (display why)
+  Ok _ => check dir (newLibrary (join dir "installed") (join dir "checkout")))
+
+-- Which documents answered: their source, root and version.
+answeredFrom : Json -> Option (String, String, String)
+answeredFrom answered = do
+  docs <- andThen (structured answered) (get "docs")
+  source <- member "source" docs
+  root <- member "root" docs
+  version <- member "version" docs
+  Some (source, root, version)
+
+idsFor : Library -> String -> String -> <FileRead> List String
+idsFor library toolchain query =
+  map
+    (hit => optionOr "" (member "id" hit))
+    (hits (ask library [("query", query), ("toolchain", toolchain)]))
+
+test "each toolchain answers from its own documents" = onBoth
+  (dir library => expectAll [
+    expectEqual ["m.newer"] (idsFor library "own" "newer"),
+    expectEqual [] (idsFor library "own" "older"),
+    expectEqual ["m.older"] (idsFor library "installed" "older"),
+    expectEqual [] (idsFor library "installed" "newer"),
+    expectEqual
+      (Some ("checkout", join dir "checkout", "2.0.0"))
+      (answeredFrom (ask library [("query", "newer")])),
+    expectEqual
+      (Some ("installed", join dir "installed", "1.0.0"))
+      (answeredFrom
+        (ask library [("query", "newer"), ("toolchain", "installed")])),
+  ])
+
+test "a project that is not the compiler is told of the installed release's" = onBoth
+  (dir library => match place dir ("app/.git/HEAD", "")
+    Err why => fail (display why)
+    Ok _ =>
+      let app = [("query", "older"), ("workspace", join dir "app")]
+      expectAll [
+        expectEqual
+          (Some ("installed", join dir "installed", "1.0.0"))
+          (answeredFrom (ask library app)),
+        expectEqual
+          (Some "unavailable")
+          (state (ask library (("toolchain", "own") :: app))),
+      ])
+
+test "nothing found is an answer, and documents not found are not" = onBoth
+  (dir library =>
+    let none = ask library [("query", "zzqx")]
+    let nowhere = newLibrary (join dir "no-such-documents") dir
+    let absent = ask nowhere [("query", "newer"), ("toolchain", "installed")]
+    expectAll [
+      expectEqual (Some "ready") (state none),
+      expectEqual [] (hits none),
+      expectEqual (Some "unavailable") (state absent),
+      expectEqual (Some (JBool True)) (get "isError" absent),
+      expectNone (andThen (structured absent) (get "hits")),
+    ])
+
+test "an older client gets the whole answer as JSON in the text" = onBoth
+  (_ library =>
+    let query = jObject [("query", JString "newer m"), ("limit", JInt 1)]
+    let older = searchDocs library JsonText query
+    let newer = searchDocs library Structured query
+    let next = andThen (structured newer) (member "next")
+    expectAll [
+      expectNone (structured older),
+      expectEqual (structured newer) (toOption (parse (textOf older))),
+      expectSome next,
+      expectTextContainsAll
+        [
+          "m.newer [value]",
+          "import m.{newer}",
+          "docs/stdlib/m.md:3",
+          "after: \"\{optionOr "" next}\"",
+          "[docs of the checkout ",
+        ]
+        (textOf newer),
+    ])
+
+test "a sentence is answered, and told what to ask instead" = onBoth
+  (_ library =>
+    let sentence =
+      ask library [("query", "please show me what a function would do here")]
+    expectAll [
+      expectSome (andThen (structured sentence) (get "remarks")),
+      expectTextContainsAll ["Search again with a name"] (textOf sentence),
+      expectNone
+        (andThen
+          (structured (ask library [("query", "newer")]))
+          (get "remarks")),
+    ])
+
+test "a page of documents that have changed does not continue" = onBoth
+  (dir library =>
+    let page after =
+      searchDocs
+        library
+        Structured
+        (jObject
+          ([("query", JString "function start"), ("limit", JInt 1)] ++ after))
+    let next = andThen (structured (page [])) (member "next")
+    let again = map (token => [("after", JString token)]) next
+    let before = andThen again (after => state (page after))
+    let edited = place (join dir "checkout") (
+      "docs/guide/01.md",
+      "# Start\n\nSomething else.\n",
+    )
+    expectAll [
+      expectSome next,
+      expectEqual (Some "ready") before,
+      expectTrue (isOk edited),
+      expectEqual (Some "refused") (andThen again (after => state (page after))),
+    ])
+
+refusal : Option Json -> Option String
+refusal answered = andThen answered (member "reason")
+
+test "a continuation is good only for its own entry, and only as it was given" = onBoth
+  (dir library =>
+    let long = Str.repeat 2000 "Lorem ipsum. "
+    let written = do
+      place (join dir "checkout") ("docs/guide/01.md", "# Start\n\n\{long}\n")
+      place (join dir "checkout") (
+        "docs/advanced/more.md",
+        "# More\n\n\{long}\n",
+      )
+    let shown id after =
+      structured
+        (showDocs
+          library
+          Structured
+          (jObject [("id", JString id), ("after", JString after)]))
+    let start = "guide/01#start"
+    let first =
+      structured (showDocs library Structured (jObject [("id", JString start)]))
+    let next = optionOr "" (andThen first (member "next"))
+    let moved offset = Str.replaceAll "-12000" "-\{offset}" next
+    let foreign id = Some "`after` is not a continuation of `\{id}`"
+    expectAll [
+      expectTrue (isOk written),
+      expectTrue (Str.endsWith "-12000" next),
+      expectEqual (Some "ready") (andThen (shown start next) (member "state")),
+      expectEqual
+        (foreign "guide/more#more")
+        (refusal (shown "guide/more#more" next)),
+      expectEqual (foreign "m.newer") (refusal (shown "m.newer" next)),
+      expectEqual (foreign start) (refusal (shown start (moved "12001"))),
+      expectEqual (foreign start) (refusal (shown start (moved "0"))),
+      expectEqual (foreign start) (refusal (shown start (moved "36000"))),
+      expectEqual (foreign start) (refusal (shown start "12000")),
+    ])
+
+test "a module is named as in an import or by its qualifier" =
+  let library = here ()
+  let narrowed name = ask library [("query", "get"), ("module", name)]
+  let modulesFor name =
+    unique (filterMap (member "module") (hits (narrowed name)))
+  let reason name = optionOr "" (refusal (structured (narrowed name)))
+  expectAll [
+    expectEqual ["list"] (modulesFor "list"),
+    expectEqual ["list"] (modulesFor "List"),
+    expectEqual ["hash_map"] (modulesFor "HashMap"),
+    expectEqual
+      ["crypto.sha256"]
+      (unique
+        (filterMap
+          (member "module")
+          (hits (ask library [("query", "digest"), ("module", "Sha256")])))),
+    expectEqual (Some "refused") (state (narrowed "hashmap")),
+    expectTextContainsAll
+      ["no library module `hashmap`", "`hash_map`"]
+      (reason "hashmap"),
+    expectTextContainsAll ["near it are", "`string`"] (reason "strng"),
+    expectTextContainsAll
+      ["no library module `qqqqqqqq`; leave `module` out"]
+      (reason "qqqqqqqq"),
+  ]
+
+-- A file of a checkout, what it holds instead, and what is then said of it.
+damage : List (String, String, String)
+damage = [
+  ("docs/stdlib/m.md", "# m\n", "no heading `#newer`"),
+  ("docs/stdlib/m.md", "# m\n\n### `newest`\n", "no heading `#newer`"),
+  ("docs/stdlib/m.md", "", "no headings"),
+  ("docs/stdlib/inventory.json", "[]", "lists nothing"),
+  ("docs/spec/SYNTAX.md", "", "no headings"),
+  (
+    "docs/spec/SYNTAX.md",
+    "# Syntax\n\n## Lambda\n",
+    "no table of removed forms",
+  ),
+  ("docs/guide/01.md", "", "no headings"),
+  (
+    "compiler/DIAGNOSTIC-CODES-DESIGN.md",
+    Str.replaceAll "<!-- registry:end -->\n" "" registry,
+    "is cut off",
+  ),
+]
+
+test "damaged documents are unavailable, and the damaged file is named" =
+  expectEach
+    (map
+      ((file, text, why) => (
+        "\{file}: \{why}",
+        onBoth (dir library =>
+          let sound = state (ask library [("query", "newer")])
+          let written = place (join dir "checkout") (file, text)
+          let answered = ask library [("query", "newer")]
+          expectAll [
+            expectEqual (Some "ready") sound,
+            expectTrue (isOk written),
+            expectEqual (Some "unavailable") (state answered),
+            expectTextContainsAll
+              [join dir "checkout/\{file}", why]
+              (optionOr "" (refusal (structured answered))),
+          ]),
+      ))
+      damage)
+
+test "a long entry is shown in parts" = onBoth (dir library =>
+  let long = Str.repeat 2000 "Lorem ipsum. "
+  let written =
+    place (join dir "checkout") ("docs/guide/01.md", "# Start\n\n\{long}\n")
+  let shown after =
+    structured
+      (showDocs
+        library
+        Structured
+        (jObject (("id", JString "guide/01#start") :: after)))
+  let first = shown []
+  let next = andThen first (member "next")
+  let second = andThen next (token => shown [("after", JString token)])
+  expectAll [
+    expectTrue (isOk written),
+    expectEqual (Some 12000) (map Str.length (andThen first (member "text"))),
+    expectSome next,
+    expectSome (andThen second (member "text")),
+    expectNone
+      (structured
+          (showDocs library Structured (jObject [("id", JString "no-such")]))
+        |> (s => andThen s (member "text"))),
+  ])

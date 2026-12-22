@@ -230,6 +230,11 @@ __attribute__((weak)) const long long mdk_gc_initial_heap_bytes = 0;
  * libgc whatever headers it was compiled with. */
 __attribute__((weak)) void mdk_gc_configure(void) {}
 
+/* Called with the command line before readLineOpt reads, when a line may be long
+ * in coming. runtime/medaka_cli_gc.c overrides it for ./medaka, whose servers give
+ * memory back here; every other link keeps this no-op. */
+__attribute__((weak)) void mdk_awaiting_line(int argc, char **argv) { (void)argc; (void)argv; }
+
 /* Initialize Boehm once before main().  This runtime owns `int main` (bottom of
  * this file); the emitted IR's entry is `mdk_program_main`, which we run on a
  * GC_pthread_create'd large-stack worker thread.  A constructor runs first, near
@@ -5836,6 +5841,7 @@ long long mdk_read_line_opt(long long u) {
   (void)u;
   mdk_stdout_sync();
   mdk_stdin_legacy_read = 1;
+  mdk_awaiting_line(mdk_argc, mdk_argv);
   char *line = 0; size_t cap = 0; ssize_t n = getline(&line, &cap, stdin);
   if (n < 0) { mdk_stdin_check(); free(line); return mdk_none(); }
   if (n > 0 && line[n-1] == '\n') n--;

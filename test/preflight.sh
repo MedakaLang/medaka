@@ -1229,7 +1229,7 @@ while IFS= read -r f; do
     # find it (check_fingerprint_parity.sh names the path literally), but that scan
     # runs only for demo//playground/ paths in the catch-all below — every other
     # unmatched path goes straight to note_unmapped.
-    test/emitter_source_set.awk)   add 'check_fingerprint_parity' ;;
+    test/emitter_source_set.awk|test/lib/emitter_fingerprint.sh) add 'check_fingerprint_parity' ;;
     test/IMPORT-ORDER-LEDGER.txt)  add 'diff_compiler_import_order' ;;
     # Same argument again: the sidecar emitter-verdict ledger is also a loose file
     # under test/ that `_fixture_dir_for` cannot see, and it feeds the SAME gate

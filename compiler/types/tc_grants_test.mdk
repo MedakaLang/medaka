@@ -14,8 +14,10 @@ import frontend.ast.{
   FieldAssign(..),
   Lit(..),
   Loc(..),
+  OpPlace(..),
   Pat(..),
   TyConOrigin(..),
+  noDeclLoc,
 }
 import map.{get}
 import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
@@ -218,7 +220,7 @@ test "a file-bound site names its module's length and id, then the span" = expec
 test "a value's key names its module, its first span, the depth of that span and its own form" =
   let located = ELoc here (EVar "f")
   let call = EApp located (EVar "x")
-  let piped = EBinOp "|>" located (EVar "f") (EvId "m" 1)
+  let piped = EBinOp "|>" located (EVar "f") (OpPlace noDeclLoc (EvId "m" 1))
   expectAll [
     expectEqual None (fileValueKey "m" (EVar "x")),
     expectEqual (Some "1:m:m.mdk:3:1:3:9:0:loc") (fileValueKey "m" located),
@@ -233,7 +235,9 @@ test "a value's key names its module, its first span, the depth of that span and
     expectEqual (Some "1:m:m.mdk:3:1:3:9:1:op") (fileValueKey "m" piped),
     expectEqual
       (Some "1:m:m.mdk:3:1:3:9:2:op")
-      (fileValueKey "m" (EBinOp "|>" piped (EVar "g") (EvId "m" 2))),
+      (fileValueKey
+        "m"
+        (EBinOp "|>" piped (EVar "g") (OpPlace noDeclLoc (EvId "m" 2)))),
   ]
 
 -- A `do` bind with a pattern lowers to a call and, inside its continuation, a

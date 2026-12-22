@@ -140,7 +140,7 @@ cellKindOf : ModuleCtx -> EvId -> String
 cellKindOf m (EvId _ n) =
   let g = m.mcGraph.graphRun
   match arrayGetUnsafe (n - g.evBase) g.siteCells.value
-    Some (_, OpSite _) => "op"
+    Some (_, OpSite _ _) => "op"
     Some (_, LitSite _ _) => "lit"
     Some (_, HeadSite _) => "head"
     None => "unminted"

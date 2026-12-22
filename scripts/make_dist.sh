@@ -64,7 +64,7 @@ esac
 
 ARTIFACT="medaka-${VERSION}-${OS_NAME}-${ARCH_NAME}"
 
-for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc" "$REPO_ROOT/agent-service/main.mdk" "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT/docs/stdlib/index.md"; do
+for f in "$REPO_ROOT/medaka" "$REPO_ROOT/medaka_emitter" "$REPO_ROOT/stdlib" "$REPO_ROOT/runtime/medaka_rt.c" "$REPO_ROOT/runtime/medaka_process.c" "$REPO_ROOT/runtime/medaka_process.h" "$REPO_ROOT/runtime/medaka_stdio.c" "$REPO_ROOT/runtime/medaka_stdio.h" "$REPO_ROOT/runtime/medaka_runtime.h" "$REPO_ROOT/runtime/medaka_abi.h" "$REPO_ROOT/runtime/vm/enter.c" "$REPO_ROOT/runtime/vm/externs_table.h" "$REPO_ROOT/LICENSE" "$REPO_ROOT/LICENSE-bdwgc" "$REPO_ROOT/agent-service/main.mdk" "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT/docs/guide" "$REPO_ROOT/docs/advanced" "$REPO_ROOT/compiler/DIAGNOSTIC-CODES-DESIGN.md"; do
   if [ ! -e "$f" ]; then
     echo "make_dist.sh: missing $f — run 'make medaka' first" >&2
     exit 1
@@ -90,10 +90,24 @@ cp "$REPO_ROOT/LICENSE-bdwgc" "$TREE/LICENSE-bdwgc"
 
 # stdout is this script's result, the tarball's path, so the build's goes to stderr.
 AGENT="$TREE/agent-service"
-mkdir -p "$AGENT/docs"
+mkdir -p "$AGENT/docs/spec" "$AGENT/docs/guide" "$AGENT/docs/advanced"
 env -u MEDAKA_ROOT MEDAKA_STRICT=1 "$REPO_ROOT/medaka" build "$REPO_ROOT/agent-service/main.mdk" -o "$AGENT/supervisor" >&2
 cp "$REPO_ROOT/agent-service/install.sh" "$REPO_ROOT/agent-service/describe.mdk" "$AGENT/"
-cp "$REPO_ROOT/docs/spec/SYNTAX.md" "$REPO_ROOT"/docs/stdlib/*.md "$AGENT/docs/"
+
+# The documents the supervisor searches, laid out as agent-service/docs_catalog.mdk
+# reads them. The library's pages are made here by the packed compiler from the
+# packed library, so they cannot be of another version.
+env -u MEDAKA_ROOT "$TREE/medaka" doc --out "$AGENT/docs/stdlib" "$TREE"/stdlib/*.mdk "$TREE"/stdlib/*/*.mdk >&2
+cp "$REPO_ROOT/docs/spec/SYNTAX.md" "$AGENT/docs/spec/"
+cp "$REPO_ROOT"/docs/guide/*.md "$AGENT/docs/guide/"
+cp "$REPO_ROOT"/docs/advanced/*.md "$AGENT/docs/advanced/"
+rm -f "$AGENT/docs/guide/OUTLINE.md"
+{
+  printf '# Diagnostic codes\n\n'
+  sed -n '/<!-- registry:begin -->/,/<!-- registry:end -->/p' "$REPO_ROOT/compiler/DIAGNOSTIC-CODES-DESIGN.md"
+} > "$AGENT/docs/diagnostic-codes.md"
+env -u MEDAKA_ROOT "$TREE/medaka" --version |
+  sed -n 's/^medaka \([^ ]*\) *(\(.*\))$/{"version":"\1","build":"\2"}/p' > "$AGENT/docs/release.json"
 
 # Test scaffolding, not an install artifact — the repo's own golden fixtures,
 # irrelevant once shipped (764 KB of the 8.6 MB tree, #2514 review F-7).

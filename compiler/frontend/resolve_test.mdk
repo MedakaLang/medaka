@@ -21,6 +21,9 @@
 -- engine and succeeds under `medaka test --native`.
 
 import support.diag_codes.{codeText}
+import support.foreign_names.{
+  foreignValueAliases, haskellValueAliases, interfaceAliases, libraryRenames
+}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectNone,
   expectTrue, fail
@@ -58,10 +61,6 @@ import frontend.resolve.{
   firstExprLoc,
   hintableUnboundNames,
   withStdlibExports,
-  haskellValueAliases,
-  foreignValueAliases,
-  interfaceAliases,
-  libraryRenames,
   mapOriginsInDecl,
   importNamesIn,
   ownModuleOrigin,

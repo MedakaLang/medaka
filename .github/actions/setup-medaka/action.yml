@@ -310,10 +310,10 @@ runs:
         # non-executable ./medaka surfaces as a baffling "not found"-shaped failure
         # deep inside a gate rather than here.
         chmod +x ./medaka ./medaka_emitter
-        sed -n '/^hash_stream() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p' \
+        source test/lib/emitter_fingerprint.sh
+        sed -n '/^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p' \
           test/build_native_medaka.sh > "$RUNNER_TEMP/toolchain-provenance.sh"
         source "$RUNNER_TEMP/toolchain-provenance.sh"
-        HASH_KIND=sha256sum
         PCG_BIN="$MEDAKA_LLVM_BINDIR"
         PCG_NEED_LLD=1
         FP_TOOLCHAIN="$(toolchain_fingerprint)"
@@ -334,7 +334,7 @@ runs:
 
         # ...and the EMITTER's provenance stamp must equal what stage A would compute
         # from THIS tree. Mirrors src_fingerprint_full() in
-        # test/build_native_medaka.sh: the emitter's own import closure (walked by
+        # test/lib/emitter_fingerprint.sh: the emitter's own import closure (walked by
         # test/emitter_source_set.awk — the SAME file the build script runs, not a
         # transcription of it) + stdlib/**.mdk + runtime/*.c, excluding *_test.mdk
         # siblings (AGENTS.md [P-TEST-SIBLING]), names AND contents, repo-relative,
@@ -348,10 +348,10 @@ runs:
         # emitter that predates a parser change, or was copied in from elsewhere)
         # hasn't.
         stamped="$(cat .medaka_emitter.srcstamp)"
-        fp_entry="$(sed -n 's/^FP_ENTRY="\(.*\)"$/\1/p' test/build_native_medaka.sh)"
-        fp_roots="$(sed -n 's/^FP_ROOTS="\(.*\)"$/\1/p' test/build_native_medaka.sh)"
+        fp_entry="$(sed -n 's/^FP_ENTRY="\(.*\)"$/\1/p' test/lib/emitter_fingerprint.sh)"
+        fp_roots="$(sed -n 's/^FP_ROOTS="\(.*\)"$/\1/p' test/lib/emitter_fingerprint.sh)"
         if [ -z "$fp_entry" ] || [ -z "$fp_roots" ]; then
-          echo "::error::could not read FP_ENTRY/FP_ROOTS from test/build_native_medaka.sh."
+          echo "::error::could not read FP_ENTRY/FP_ROOTS from test/lib/emitter_fingerprint.sh."
           exit 1
         fi
         # The walker is skipped outright — not merely on failure — when

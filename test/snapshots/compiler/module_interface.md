@@ -627,7 +627,7 @@ siteCellEntriesFrom arr lo i0 acc0 = go i0 acc0
         Some (ev, c) => go (i - 1) (EvEntry ev (siteCellValue c) :: acc)
 
 siteCellValue : SiteCell -> EvVal
-siteCellValue (OpSite r) = EvOne r.value
+siteCellValue (OpSite r _) = EvOne r.value
 siteCellValue (LitSite f r) = EvLit f.value r.value
 siteCellValue (HeadSite h) = EvHead h.value
 
@@ -898,7 +898,7 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DTypeSig false "siteCellEntriesFrom" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyTuple (TyCon "EvId") (TyCon "SiteCell")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "EvTable") (TyCon "EvTable"))))))
 (DFunDef false "siteCellEntriesFrom" ((PVar "arr") (PVar "lo") (PVar "i0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "acc"))) (arm (PCon "Some" (PTuple (PVar "ev") (PVar "c"))) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "EvEntry") (EVar "ev")) (EApp (EVar "siteCellValue") (EVar "c"))) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "siteCellValue" (TyFun (TyCon "SiteCell") (TyCon "EvVal")))
-(DFunDef false "siteCellValue" ((PCon "OpSite" (PVar "r"))) (EApp (EVar "EvOne") (EFieldAccess (EVar "r") "value")))
+(DFunDef false "siteCellValue" ((PCon "OpSite" (PVar "r") PWild)) (EApp (EVar "EvOne") (EFieldAccess (EVar "r") "value")))
 (DFunDef false "siteCellValue" ((PCon "LitSite" (PVar "f") (PVar "r"))) (EApp (EApp (EVar "EvLit") (EFieldAccess (EVar "f") "value")) (EFieldAccess (EVar "r") "value")))
 (DFunDef false "siteCellValue" ((PCon "HeadSite" (PVar "h"))) (EApp (EVar "EvHead") (EFieldAccess (EVar "h") "value")))
 (DTypeSig true "setServedArity" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyFun (TyCon "Int") (TyCon "Unit")))))
@@ -1016,7 +1016,7 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DTypeSig false "siteCellEntriesFrom" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyTuple (TyCon "EvId") (TyCon "SiteCell")))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "EvTable") (TyCon "EvTable"))))))
 (DFunDef false "siteCellEntriesFrom" ((PVar "arr") (PVar "lo") (PVar "i0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EVar "acc") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "acc"))) (arm (PCon "Some" (PTuple (PVar "ev") (PVar "c"))) () (EApp (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "EvEntry") (EVar "ev")) (EApp (EVar "siteCellValue") (EVar "c"))) (EVar "acc"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "siteCellValue" (TyFun (TyCon "SiteCell") (TyCon "EvVal")))
-(DFunDef false "siteCellValue" ((PCon "OpSite" (PVar "r"))) (EApp (EVar "EvOne") (EFieldAccess (EVar "r") "value")))
+(DFunDef false "siteCellValue" ((PCon "OpSite" (PVar "r") PWild)) (EApp (EVar "EvOne") (EFieldAccess (EVar "r") "value")))
 (DFunDef false "siteCellValue" ((PCon "LitSite" (PVar "f") (PVar "r"))) (EApp (EApp (EVar "EvLit") (EFieldAccess (EVar "f") "value")) (EFieldAccess (EVar "r") "value")))
 (DFunDef false "siteCellValue" ((PCon "HeadSite" (PVar "h"))) (EApp (EVar "EvHead") (EFieldAccess (EVar "h") "value")))
 (DTypeSig true "setServedArity" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyFun (TyCon "Int") (TyCon "Unit")))))

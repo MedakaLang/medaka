@@ -11,6 +11,9 @@
 import support.stage_count.{stageBump}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  OpPlace(..),
+  unwrittenOp,
+  ImplSource(..),
   TyConOrigin(..),
   patHasOr,
   patBoundNames,
@@ -22,7 +25,6 @@ import frontend.ast.{
   stripLocE,
   noBinderId,
   unminted,
-  EvId,
   BinderId(..),
   KindAnn(..),
   Lit(..),
@@ -63,7 +65,6 @@ import frontend.ast.{
   Attr(..),
   Decl(..),
   DeriveRef(..),
-  deriveRefName,
   Route(..),
 }
 import support.util.{
@@ -85,7 +86,7 @@ import frontend.ast_walk.{
   mapChildExprs,
   mapDeclBodies,
 }
-import string.{startsWith, stripPrefix}
+import string.{endsWith, startsWith, stripPrefix}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
 -- `mapExpr f e` rewrites every subexpression of `e` with `f`, post-order: the
@@ -126,8 +127,13 @@ callPrelude : String -> Expr -> Expr -> Expr
 callPrelude fn a b = EApp (EApp (preludeRef fn) a) b
 
 -- binary operator, not yet resolved: `a <op> b`
+-- An operator no operator token of the source spells.
 binOp : String -> Expr -> Expr -> Expr
-binOp op a b = EBinOp op a b unminted
+binOp op a b = EBinOp op a b unwrittenOp
+
+-- The operator of a section, whose token is at [at].
+sectionOp : Loc -> String -> Expr -> Expr -> Expr
+sectionOp at op a b = EBinOp op a b (OpPlace at unminted)
 
 -- an integer literal in EXPRESSION position.  `ENumLit`, never `ELit (LInt)` —
 -- that is the shape the parser emits and the only one dictPass rewrites away.
@@ -138,7 +144,15 @@ intLit n = ENumLit n unminted ""
 -- applyDeriveParams rewrites tys + reqs afterwards for the type's params.
 derivedImpl : String -> String -> List ImplMethod -> Decl
 derivedImpl iface tyName methods =
-  dImplUnresolved True iface [tyConUnresolved tyName None] [] methods
+  derivedAt
+    None
+    (dImplUnresolved True iface [tyConUnresolved tyName None] [] methods)
+
+-- The generated impl [d] as the one the name at [loc] in a `deriving` clause asks for.
+derivedAt : Option Loc -> Decl -> Decl
+derivedAt loc (d@(DImpl { implOrigin = _ })) =
+  DImpl { d | implSource = DerivedImpl loc }
+derivedAt _ d = d
 
 -- two-parameter impl method: `m a b = body`
 binMethod : String -> String -> String -> Expr -> ImplMethod
@@ -193,7 +207,7 @@ rewriteAssignIndex (EBinOp ":=" lhs v r) =
   assignIndexLhs (stripLocE lhs) lhs v r
 rewriteAssignIndex e = e
 
-assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
+assignIndexLhs : Expr -> Expr -> Expr -> OpPlace -> Expr
 assignIndexLhs (EIndex a i) _ v _ = EApp (callPrelude "setIndex" a i) v
 assignIndexLhs _ lhs v r = EBinOp ":=" lhs v r
 
@@ -478,20 +492,25 @@ annotGuard checks = GBool (annotChecks checks (ELit (LBool True)))
 -- lambda's parameter; its use takes the empty span at an end of the section's
 -- [site], a span no written expression has.
 sectionToCore : Option Loc -> Section -> Expr
-sectionToCore site (SecBare op) =
+sectionToCore site (SecBare op at) =
   ELam
     [
       genPVar secA,
       genPVar secB,
     ]
-    (binOp
+    (sectionOp
+      at
       op
       (locatedAt (map startOf site) (EVar secA))
       (locatedAt (map endOf site) (EVar secB)))
-sectionToCore site (SecRight op e) =
-  ELam [genPVar secS] (binOp op (locatedAt (map startOf site) (EVar secS)) e)
-sectionToCore site (SecLeft e op) =
-  ELam [genPVar secS] (binOp op e (locatedAt (map endOf site) (EVar secS)))
+sectionToCore site (SecRight op e at) =
+  ELam
+    [genPVar secS]
+    (sectionOp at op (locatedAt (map startOf site) (EVar secS)) e)
+sectionToCore site (SecLeft e op at) =
+  ELam
+    [genPVar secS]
+    (sectionOp at op e (locatedAt (map endOf site) (EVar secS)))
 
 -- The empty span where [loc] starts, and where it ends.
 startOf : Loc -> Loc
@@ -528,6 +547,27 @@ concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
 rewriteDo : Expr -> Expr
 rewriteDo (EDo deferred stmts) = wrapDoOrigin stmts (lowerDo deferred stmts)
 rewriteDo e = e
+
+-- The prelude methods the lowerings here call for a notation, by a token that writes it.
+-- Those calls carry the span of an expression beside the token, so a tool asked about the
+-- token can say what may belong to it and no more.
+export
+notationMethods : String -> List String
+notationMethods "<-" = ["andThen", "deferThen"]
+notationMethods "do" = ["andThen", "pure"]
+notationMethods "defer" = ["deferThen", "deferPure"]
+notationMethods "[" = ["index", "setIndex", "slice"]
+notationMethods "]" = ["index", "setIndex", "slice"]
+notationMethods ".." = ["slice"]
+notationMethods "..=" = ["slice"]
+notationMethods ":=" = ["setIndex"]
+notationMethods "{" = ["fromEntries"]
+notationMethods "}" = ["fromEntries"]
+notationMethods token
+  -- the pieces of an interpolated string; a whole literal ends at its own quote
+  | endsWith "\\{" token || token == "\"" || token == "\"\"\"" =
+    ["display", "append"]
+  | otherwise = []
 
 -- the bind and return-position method names for a do- vs defer-block
 bindMethodName : Bool -> String
@@ -705,8 +745,8 @@ expandDecl d = [d]
 
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
 deriveImpls _ [] = []
-deriveImpls f (d :: ds) = match f (deriveRefName d)
-  Some gen => gen :: deriveImpls f ds
+deriveImpls f ((DeriveRef name loc) :: ds) = match f name
+  Some gen => derivedAt loc gen :: deriveImpls f ds
   None => deriveImpls f ds
 
 -- Every `data` deriver, keyed by the name that selects it in `deriving (…)`.

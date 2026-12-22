@@ -45,6 +45,11 @@ public export data Lit =
 -- native and WasmGC emitters print it.
 public export data Loc = Loc String Int Int Int Int deriving (Eq)
 
+-- The line a location starts on, counted from 1.
+export
+locLine : Loc -> Int
+locLine (Loc _ line _ _ _) = line
+
 -- The site a synthesized `DFunDef`, `DoLet` or `ELet` carries: the zero-width
 -- 1:0 span the unlocated `parse` path gives every token, which the evaluator's
 -- trap-site tracking reads as "no location".
@@ -1589,6 +1594,17 @@ export
 isUnminted : EvId -> Bool
 isUnminted (EvId _ n) = n < 0
 
+-- The trailing field of an operator node: the operator's own token, and its evidence
+-- site.  The token names the operator to a tool; a check reports at the operands, so no
+-- diagnostic reads it.  A node desugaring makes for some other notation (the `++` of an
+-- interpolated string) carries `noDeclLoc`, the operator of a section its own token.
+public export data OpPlace = OpPlace Loc EvId
+
+-- An operator the source does not write, not yet marked.
+export
+unwrittenOp : OpPlace
+unwrittenOp = OpPlace noDeclLoc unminted
+
 -- ── binder identity ───────────────────────────────────────────────────────────
 -- The key under which the typechecker publishes what a source binder holds at run
 -- time (`compiler/types/runtime_types.mdk`).  A binder's `Loc` cannot be that key:
@@ -1734,11 +1750,12 @@ public export data GuardArm = GuardArm (List Guard) Expr
 -- a record field assignment: `field = expr`
 public export data FieldAssign = FieldAssign String Expr
 
--- an operator section: `(op)` / `(op e)` / `(e op _)`
+-- an operator section: `(op)` / `(op e)` / `(e op _)`.  The Loc is the operator's token
+-- (`OpPlace`).
 public export data Section =
-  | SecBare String
-  | SecRight String Expr
-  | SecLeft Expr String
+  | SecBare String Loc
+  | SecRight String Expr Loc
+  | SecLeft Expr String Loc
 
 -- one clause of a `where`/let-group binding: parameter patterns + body
 public export data FunClause = FunClause (List Pat) Expr
@@ -1762,7 +1779,7 @@ public export data Expr =
   | ELet Loc Bool Pat Expr Expr
   | EMatch Expr (List Arm)
   | EIf Expr Expr Expr
-  -- A binary operator.  The trailing `EvId` names the operator's site: the parser
+  -- A binary operator.  The `EvId` of its place names the operator's site: the parser
   -- and every node built after inference carry `unminted`, and the typechecker's
   -- mark pass mints it.  The route the solver decides for the site is published
   -- under that id and read back with `evSiteRouteIn` (`types/route_key.mdk`).  A
@@ -1770,15 +1787,15 @@ public export data Expr =
   -- non-primitive type gets a dispatch route, and dictPass rewrites the node into
   -- the method application (==→eq, /=→not(eq …), <→lt, +→add, …); a primitive
   -- operand gets `RNone` or a scalar tag, and the node stays the builtin operator.
-  -- An `unminted` site answers `RNone`.  sexp/astdump ignore the id.
-  | EBinOp String Expr Expr EvId
-  -- A unary operator.  The trailing `EvId` names the operator's site, minted as
+  -- An `unminted` site answers `RNone`.  sexp/astdump ignore the place.
+  | EBinOp String Expr Expr OpPlace
+  -- A unary operator.  The `EvId` of its place names the operator's site, minted as
   -- for `EBinOp`.  For `-` (Num's `negate`) whose operand grounds to a non-primitive
   -- Num type the solver publishes a dispatch route under that id, and dictPass
   -- rewrites the node into `EMethodAt "negate"`; a primitive operand answers `RNone`
   -- or a scalar tag and the node stays the builtin operator.  `!` never routes
-  -- (`unopMethod "!"` = None).  sexp/astdump ignore the id.
-  | EUnOp String Expr EvId
+  -- (`unopMethod "!"` = None).  sexp/astdump ignore the place.
+  | EUnOp String Expr OpPlace
   | EInfix String Expr Expr
   -- field access `r.f`.  The trailing `EvId` names the access's site: the parser
   -- carries `unminted` and the typechecker's mark pass mints it.  Inference
@@ -2098,6 +2115,22 @@ public export data Attr =
   | AttrMustUse
   | AttrNoInline
 
+-- What wrote an impl.  [WrittenImpl]: an `impl` block, at the span of the interface name in
+-- it.  [DerivedImpl]: a `deriving` clause, at the span of the name in that clause.  A span
+-- is absent on a parse that records none and for an impl a tool synthesises.
+-- Two ways to declare an impl, neither a failure of the other.
+-- lint-disable-next-line rule-clone-type
+public export data ImplSource =
+  | WrittenImpl (Option Loc)
+  | DerivedImpl (Option Loc)
+  deriving (Eq)
+
+-- The span of the interface name an `impl` block writes; a derived impl has none.
+export
+implIfaceLoc : ImplSource -> Option Loc
+implIfaceLoc (WrittenImpl loc) = loc
+implIfaceLoc (DerivedImpl _) = None
+
 -- One name inside a `deriving (…)` clause, carrying the span of the NAME itself
 -- so desugar can point a "cannot derive" diagnostic at the offending name rather
 -- than at the decl.  The loc is `Some` only on the `parseLocated` path (the same
@@ -2333,7 +2366,7 @@ public export data Decl =
     reqs : List Require,
     methods : List ImplMethod,
     implOrigin : TyConOrigin,
-    implIfaceLoc : Option Loc,
+    implSource : ImplSource,
   }
   -- `tyAliasRhs` is the expansion; `tyAliasOrigin` is #1110 decl identity.
   | DTypeAlias {
@@ -2535,7 +2568,7 @@ dImplUnresolved pub iface tys reqs methods = DImpl {
   reqs = reqs,
   methods = methods,
   implOrigin = OriginUnresolved,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 export
@@ -2574,7 +2607,7 @@ setDeclNameLoc l (d@(DInterface { ifaceOrigin = _ })) =
   DInterface { d | ifaceNameLoc = Some l }
 -- An `impl`'s "name" is the interface it names: the span of that token.
 setDeclNameLoc l (d@(DImpl { implOrigin = _ })) =
-  DImpl { d | implIfaceLoc = Some l }
+  DImpl { d | implSource = WrittenImpl (Some l) }
 setDeclNameLoc _ d = d
 
 -- The span of a declaration's name where the declaration records one.
@@ -2904,13 +2937,13 @@ mapTyInExpr f (ELetGroup binds e2) =
   let (bs2, c1) = mapLetBindsB f binds
   let (e2b, c2) = mapTyInExpr f e2
   (ELetGroup bs2 e2b, c1 || c2)
-mapTyInExpr _ (ESection (SecBare op)) = (ESection (SecBare op), False)
-mapTyInExpr f (ESection (SecRight op e0)) =
+mapTyInExpr _ (ESection (SecBare op at)) = (ESection (SecBare op at), False)
+mapTyInExpr f (ESection (SecRight op e0 at)) =
   let (e0b, c) = mapTyInExpr f e0
-  (ESection (SecRight op e0b), c)
-mapTyInExpr f (ESection (SecLeft e0 op)) =
+  (ESection (SecRight op e0b at), c)
+mapTyInExpr f (ESection (SecLeft e0 op at)) =
   let (e0b, c) = mapTyInExpr f e0
-  (ESection (SecLeft e0b op), c)
+  (ESection (SecLeft e0b op at), c)
 mapTyInExpr f (EIndex e0 i) =
   let (e0b, c1) = mapTyInExpr f e0
   let (i2, c2) = mapTyInExpr f i

@@ -36,8 +36,14 @@ set of entries (#4141).
 | `doc.mdk` | `medaka doc`: doc-comment extraction and Markdown rendering, single file or library | `runDoc`, `renderModulePage` |
 | `lsp.mdk` | The language server: hover, completion, references, rename | LSP server |
 | `lsp_harness.mdk` | A native harness driving the `medaka lsp` binary over JSON-RPC | test harness |
+| `agent_explain.mdk` | What may be said of the interface dispatches at a source position, from the typechecker's record | `explainAt` |
+| `mcp_dispatch.mdk` | The MCP tool `medaka_explain_dispatch`: its schema, the traced check, and its answer as JSON and as text | `explainReply` |
 | `mcp.mdk` | `medaka mcp`: the MCP server over stdio and its tool registry | tool registry |
+| `mcp_schema.mdk` | The JSON Schema of an MCP tool's arguments | — |
+| `mcp_navigation.mdk` | The MCP navigation tools' schemas, argument decoding and JSON | — |
 | `refindex.mdk` | The whole-project binder-keyed reference index under references and rename | reference index |
+| `packed_index.mdk` | A reference index packed into flat arrays, for a server to hold between calls | packed index |
+| `agent_symbols.mdk` | Snapshots of a project's sources, and search, definition, references and implementations over their reference index; matches a position by its token and resolves no name itself | snapshot, symbol handle |
 | `run_cmd.mdk` | Loads and checks the program for `run`, applies the target profile and hands the checked entry to the selected engine | `runRunCmd`, `runHelpText` |
 | `run_args.mdk` | Run prefix flags, bytecode by default or the explicit tree evaluator, and the program argument boundary | `runEngine`, `runArgvFilter`, `runTargetFlag`, `runFlagGiven` |
 | `run_drive.mdk` | Selects the interface files required by the run engine and elaborates the entry with the keys loaded for its graph | `runDriveFor`, `seedRun`, `elaborateRun` |

@@ -317,11 +317,11 @@ allCtors = [
   "DataVis.VisAbstract", "DataVis.VisPublic", "Field.Field",
   "ConPayload.ConPos", "ConPayload.ConNamed", "Variant.Variant",
   "Attr.AttrDeprecated", "Attr.AttrInline", "Attr.AttrMustUse",
-  "Attr.AttrNoInline", "DeriveRef.DeriveRef", "ExternDecl.ExternDecl",
-  "ExternBind.ExternBind", "Decl.DTypeSig", "Decl.DExtern", "Decl.DFunDef",
-  "Decl.DData", "Decl.DUse", "Decl.DEffect", "Decl.DProp", "Decl.DTest",
-  "Decl.DInterface", "Decl.DImpl", "Decl.DTypeAlias", "Decl.DNewtype",
-  "Decl.DLetGroup", "Decl.DAttrib"
+  "Attr.AttrNoInline", "ImplSource.WrittenImpl", "ImplSource.DerivedImpl",
+  "DeriveRef.DeriveRef", "ExternDecl.ExternDecl", "ExternBind.ExternBind",
+  "Decl.DTypeSig", "Decl.DExtern", "Decl.DFunDef", "Decl.DData", "Decl.DUse",
+  "Decl.DEffect", "Decl.DProp", "Decl.DTest", "Decl.DInterface", "Decl.DImpl",
+  "Decl.DTypeAlias", "Decl.DNewtype", "Decl.DLetGroup", "Decl.DAttrib"
 ]
 
 -- Syntax the fixture directories do not happen to spell, parsed and desugared.
@@ -338,6 +338,7 @@ cornerSource = stringJoin "\n" [
   "h = (x : Int) => x",
   "m = Map { 1 => 2 }",
   "s = Set { 1, 2 }",
+  "data Mark = Mark deriving (Eq)",
 ]
 
 cornerSamples : List Sample
@@ -627,6 +628,9 @@ dumpLoc (Loc f a b c d) =
 dumpEvId : EvId -> SExp
 dumpEvId (EvId m n) = SList [SAtom m, dumpInt n]
 
+dumpOpPlace : OpPlace -> SExp
+dumpOpPlace (OpPlace at ev) = SList [dumpLoc at, dumpEvId ev]
+
 dumpNameRef : NameRef -> SExp
 dumpNameRef (Local b) = SList [SAtom "ctor:NameRef.Local", dumpBinderId b]
 dumpNameRef (Global (Ident ns o n)) = SList [
@@ -867,11 +871,12 @@ dumpFieldAssign (FieldAssign a0 a1) =
   SList [SAtom "ctor:FieldAssign.FieldAssign", dumpString a0, dumpExpr a1]
 
 dumpSection : Section -> SExp
-dumpSection (SecBare a0) = SList [SAtom "ctor:Section.SecBare", dumpString a0]
-dumpSection (SecRight a0 a1) =
-  SList [SAtom "ctor:Section.SecRight", dumpString a0, dumpExpr a1]
-dumpSection (SecLeft a0 a1) =
-  SList [SAtom "ctor:Section.SecLeft", dumpExpr a0, dumpString a1]
+dumpSection (SecBare a0 a1) =
+  SList [SAtom "ctor:Section.SecBare", dumpString a0, dumpLoc a1]
+dumpSection (SecRight a0 a1 a2) =
+  SList [SAtom "ctor:Section.SecRight", dumpString a0, dumpExpr a1, dumpLoc a2]
+dumpSection (SecLeft a0 a1 a2) =
+  SList [SAtom "ctor:Section.SecLeft", dumpExpr a0, dumpString a1, dumpLoc a2]
 
 dumpFunClause : FunClause -> SExp
 dumpFunClause (FunClause a0 a1) =
@@ -909,10 +914,10 @@ dumpExpr (EBinOp a0 a1 a2 a3) = SList [
   dumpString a0,
   dumpExpr a1,
   dumpExpr a2,
-  dumpEvId a3,
+  dumpOpPlace a3,
 ]
 dumpExpr (EUnOp a0 a1 a2) =
-  SList [SAtom "ctor:Expr.EUnOp", dumpString a0, dumpExpr a1, dumpEvId a2]
+  SList [SAtom "ctor:Expr.EUnOp", dumpString a0, dumpExpr a1, dumpOpPlace a2]
 dumpExpr (EInfix a0 a1 a2) =
   SList [SAtom "ctor:Expr.EInfix", dumpString a0, dumpExpr a1, dumpExpr a2]
 dumpExpr (EFieldAccess a0 a1 a2) = SList [
@@ -1105,6 +1110,12 @@ dumpAttr AttrInline = SList [SAtom "ctor:Attr.AttrInline"]
 dumpAttr AttrMustUse = SList [SAtom "ctor:Attr.AttrMustUse"]
 dumpAttr AttrNoInline = SList [SAtom "ctor:Attr.AttrNoInline"]
 
+dumpImplSource : ImplSource -> SExp
+dumpImplSource (WrittenImpl a0) =
+  SList [SAtom "ctor:ImplSource.WrittenImpl", dumpOpt dumpLoc a0]
+dumpImplSource (DerivedImpl a0) =
+  SList [SAtom "ctor:ImplSource.DerivedImpl", dumpOpt dumpLoc a0]
+
 dumpDeriveRef : DeriveRef -> SExp
 dumpDeriveRef (DeriveRef a0 a1) =
   SList [SAtom "ctor:DeriveRef.DeriveRef", dumpString a0, dumpOpt dumpLoc a1]
@@ -1193,7 +1204,7 @@ dumpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKind
     dumpTyConOrigin a7,
     dumpOpt dumpLoc a8,
   ]
-dumpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implIfaceLoc = a6 }) = SList
+dumpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implSource = a6 }) = SList
   [
     SAtom "ctor:Decl.DImpl",
     dumpBool a0,
@@ -1202,7 +1213,7 @@ dumpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implO
     dumpList dumpRequire a3,
     dumpList dumpImplMethod a4,
     dumpTyConOrigin a5,
-    dumpOpt dumpLoc a6,
+    dumpImplSource a6,
   ]
 dumpDecl (DTypeAlias { tyAliasPub = a0, tyAliasName = a1, tyAliasParams = a2, tyAliasParamKinds = a3, tyAliasRhs = a4, tyAliasOrigin = a5, tyAliasNameLoc = a6 }) = SList
   [

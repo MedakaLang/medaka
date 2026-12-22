@@ -51,6 +51,7 @@ identOriginOf : TyConOrigin -> Option IdentOrigin
 ifaceIdMatches : String -> String -> Bool
 ifaceIdentity : TyConOrigin -> String -> String
 ifaceMethodName : IfaceMethod -> String
+implIfaceLoc : ImplSource -> Option Loc
 implMethodName : ImplMethod -> String
 injectIntoLast : List Decl -> List (String, List Decl) -> List (String, List Decl)
 intMinLiteralHelp : String
@@ -70,6 +71,7 @@ kindAnnArg : KindAnn -> String
 kindAnnSource : KindAnn -> String
 kindAuthorityUnstamped : String -> Bool -> Option Loc -> KindAnn
 letBindName : LetBind -> String
+locLine : Loc -> Int
 lookupTab : TabKey -> List (TabKey, a) -> Option a
 mapAnnotsInFields : (Ty -> (Ty, Bool)) -> List RecPatField -> (List RecPatField, Bool)
 mapAnnotsInPat : (Ty -> (Ty, Bool)) -> Pat -> (Pat, Bool)
@@ -159,6 +161,7 @@ tyConUnresolved : String -> Option Loc -> Ty
 tyParamSource : String -> Option KindAnn -> String
 tyParamSources : List String -> List (Option KindAnn) -> List String
 unminted : EvId
+unwrittenOp : OpPlace
 useMemberAlias : UseMember -> Option String
 useMemberLoc : UseMember -> Loc
 useMemberLocal : UseMember -> String

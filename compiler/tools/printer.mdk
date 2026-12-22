@@ -1539,13 +1539,13 @@ printExprRaw _ (EIndex e i) =
     (Cat (text "[") (Cat (printExpr precTop i) (text "]")))
 printExprRaw _ (EMatch sc arms) = printMatch sc arms
 printExprRaw _ (EGuards arms) = printGuardArms arms
-printExprRaw _ (ESection (SecBare op)) =
+printExprRaw _ (ESection (SecBare op _)) =
   Cat (text "(") (Cat (text op) (text ")"))
-printExprRaw _ (ESection (SecRight op e)) =
+printExprRaw _ (ESection (SecRight op e _)) =
   Cat
     (text "(")
     (Cat (text op) (Cat (text " ") (Cat (printExpr precTop e) (text ")"))))
-printExprRaw _ (ESection (SecLeft e op)) =
+printExprRaw _ (ESection (SecLeft e op _)) =
   Cat
     (text "(")
     (Cat (printExpr precTop e) (Cat (text " ") (Cat (text op) (text " _)"))))

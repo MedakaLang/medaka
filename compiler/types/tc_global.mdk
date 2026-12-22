@@ -242,11 +242,13 @@ import types.tc_effects.{
   performSiteIn,
 }
 import types.tc_grants.{markSourceless, methodGrantOf, recordClauseFileBound}
-import types.tc_occurrence.{mkMethodOccObl}
+import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
 import types.tc_infer.{appArgLoc, inferBindingChecked, valueSpanLoc}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
+  implIfaceLoc,
+  ImplSource(..),
   Constraint(..),
   Decl(..),
   Expr(..),
@@ -350,13 +352,13 @@ checkGradedImplHeadDecl : ModuleCtx ->
 checkGradedImplHeadDecl mctx sc ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
-    go (DImpl { iface, tys, reqs, implOrigin = o, implIfaceLoc = loc, ... }) =
+    go (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
       checkGradedImplTys mctx ce cur o iface 0 tys
       reportWrittenKinds
         mctx
         sc
         []
-        loc
+        (implIfaceLoc implSource)
         (implSlotKinds ce cur o iface 0 tys
           ++ flatMap (requireSlotKinds sc) reqs)
     go _ = ()
@@ -1091,8 +1093,7 @@ checkSuperImpls mctx userDecls ce ie cur =
 -- whether its head is concrete or parametric.  Direct supers suffice because every
 -- impl is checked, the super's own impl included.
 --
--- A parsed `impl` always records its interface token's span; a derived one records
--- none, so it is reported at the `data`/`newtype` declaration that produced it, and
+-- A finding is at the interface name of a written `impl`; a derived one is reported at the `data`/`newtype` declaration that produced it, and
 -- its remedies are a `deriving` clause or a hand-written impl, since a `deriving`
 -- clause takes no `requires`.
 checkImplSuperContexts : ModuleCtx ->
@@ -1108,9 +1109,10 @@ checkImplSuperContexts : ModuleCtx ->
 -- lint-disable-next-line rule-threaded-invariant
 checkImplSuperContexts mctx decls ce cur rows (DAttrib _ d) =
   checkImplSuperContexts mctx decls ce cur rows d
-checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOrigin = o, implIfaceLoc = ifaceLoc, ... }) =
-  let derived = isNone ifaceLoc
-  let loc = if derived then derivedImplDeclLoc decls tys else ifaceLoc
+checkImplSuperContexts mctx decls ce cur rows (DImpl { iface, tys, reqs, implOrigin = o, implSource, ... }) =
+  let (derived, loc) = match implSource
+    WrittenImpl at => (False, at)
+    DerivedImpl _ => (True, derivedImplDeclLoc decls tys)
   match ceLookupAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
     Some r if listLen (ceRowTyparams r) == listLen tys =>
       let (implTvMap, headSig, headMonos) = implHeadMonos mctx tys
@@ -1350,13 +1352,14 @@ implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implCompletenessMsgsOfMap ce cur x0 = go x0
   where
     go (DAttrib _ d) = go d
-    go (DImpl { iface, tys, methods, implOrigin = o, implIfaceLoc = ifaceLoc, ... }) =
+    go (DImpl { iface, tys, methods, implOrigin = o, implSource, ... }) =
       match ceRequiredAt (regKeyOfTab (ifaceTabKey o iface)) cur ce
         None => []  -- unknown interface (reported elsewhere) → skip
         Some required =>
           let defined = map implMethodName methods
           -- An impl with no method body of its own is located at its interface name.
-          let loc = orElseLoc (firstImplMethodLoc methods) ifaceLoc
+          let loc =
+            orElseLoc (firstImplMethodLoc methods) (implIfaceLoc implSource)
           map
             (m => (loc, missingImplMethodMsg iface tys m))
             (filter (m => not (contains m defined)) required)
@@ -1770,7 +1773,7 @@ derivingTypeLoc _ = None
 export
 implDeclLoc : Decl -> Option (Option Loc)
 implDeclLoc (DAttrib _ d) = implDeclLoc d
-implDeclLoc (DImpl { implIfaceLoc, ... }) = Some implIfaceLoc
+implDeclLoc (DImpl { implSource, ... }) = Some (implIfaceLoc implSource)
 implDeclLoc _ = None
 
 inferOneImpl : TcEnv -> List String -> ClassEnv -> Int -> Decl -> Unit
@@ -1782,11 +1785,12 @@ inferOneImpl env rpNames ce cur x0 = go x0
     -- declaring an interface spelled `Speak` cannot attribute one module's impl body
     -- to the other's declared method type.  DICT-SEMANTICS §8 I4: an interface is a
     -- (module, name) pair.  Same construction as `implDeclFact`, from the same two fields.
-    go (DImpl { iface, tys, reqs, methods, implOrigin, ... }) =
+    go (DImpl { iface, tys, reqs, methods, implOrigin, implSource, ... }) =
       let iref = IfaceRef { irName = iface, irOrigin = implOrigin }
       match reqs
-        [] => inferPlainImpl env ce cur iref tys methods
-        _ => inferRequiresImpl env rpNames ce cur iref tys reqs methods
+        [] => inferPlainImpl env ce cur iref tys methods implSource
+        _ =>
+          inferRequiresImpl env rpNames ce cur iref tys reqs methods implSource
     go _ = ()
 
 -- D3a: a NON-`requires` impl body, inferred on every path (single elaboration mode)
@@ -1800,27 +1804,36 @@ inferPlainImpl : TcEnv ->
   IfaceRef ->
   List Ty ->
   List ImplMethod ->
+  ImplSource ->
   Unit
-inferPlainImpl env ce cur iface tys methods =
+inferPlainImpl env ce cur iface tys methods source =
   -- The head's variables live at a level of their own, below the module's
   -- bindings and above each body, so one that leaves the impl shows it.
   enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
-  inferImplMethods
-    env
-    ce
-    cur
-    iface
-    implTvMap
-    headSig
-    headMonos
-    []
-    (scopeImplMethods
+  let scopedMethods =
+    scopeImplMethods
       env.teDyn.dcModule
+      iface
       (captureScope env.teDyn.dcModule ())
-      methods)
+      methods
+  noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
+  inferImplMethods env ce cur iface implTvMap headSig headMonos [] scopedMethods
   exitLevel env.teDyn.dcModule ()
   checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
+
+-- Says of each method's scope what the impl's head calls it (`noteDeclaration`).
+noteImplMethods : ModuleCtx ->
+  List (String, Mono) ->
+  List Ty ->
+  ImplSource ->
+  List ScopedImplMethod ->
+  Unit
+noteImplMethods mctx implTvMap tys source methods =
+  each
+    (scoped =>
+      noteDeclaration mctx scoped.simScope implTvMap (Some (tys, source)))
+    methods
 
 -- one impl `impl Iface (List a) requires Iface a where …`: build ONE tyvar map
 -- shared between the head (`List a`) and the requires (`Iface a`) so the body's
@@ -1835,15 +1848,18 @@ inferRequiresImpl : TcEnv ->
   List Ty ->
   List Require ->
   List ImplMethod ->
+  ImplSource ->
   Unit
-inferRequiresImpl env rpNames ce cur iface tys reqs methods =
+inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
   enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   let scopedMethods =
     scopeImplMethods
       env.teDyn.dcModule
+      iface
       (captureScope env.teDyn.dcModule ())
       methods
+  noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
   inferImplMethods
     env
     ce
@@ -1868,10 +1884,11 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods =
   checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
 
 scopeImplMethods : ModuleCtx ->
+  IfaceRef ->
   ScopeId ->
   List ImplMethod ->
   List ScopedImplMethod
-scopeImplMethods mctx parent methods = go methods
+scopeImplMethods mctx iface parent methods = go methods
   where
     go [] = []
     go (method :: rest) =
@@ -1884,7 +1901,7 @@ scopeImplMethods mctx parent methods = go methods
           (Scopes.scopeFrame
             (currentScopeStore mctx.mcGraph ())
             parent).sfModuleId
-          (BindingOwner name)
+          (ImplMethodOwner iface name)
       ScopedImplMethod { simMethod = method, simScope = scope } :: go rest
 
 inferImplMethods : TcEnv ->
@@ -2245,7 +2262,8 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     bodyScope
   match kind
     ImplBody _ => env.teDyn.dcModule.mcCells.currentImplBody := False
-    DefaultBody => ()
+    DefaultBody =>
+      noteDeclaration env.teDyn.dcModule bodyScope inst.mbiNamedVars None
   let restoredFn = match kind
     ImplBody _ => ""
     DefaultBody => savedCurrentFn

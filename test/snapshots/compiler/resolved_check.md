@@ -1,5 +1,5 @@
 # META
-source_lines=583
+source_lines=584
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -36,6 +36,7 @@ stages=DESUGAR,MARK
 --     checks the ones a declaration writes outside its bodies.
 
 import frontend.ast.{
+  implIfaceLoc,
   Arm(..),
   BinderId(..),
   Constraint,
@@ -540,13 +541,13 @@ declTyOrigins (DInterface { typaramKinds, supers, methods }) acc =
       None
       (map ((IfaceMethod _ t _ _) => t) methods)
       (supersOrigins supers acc))
-declTyOrigins (DImpl { iface, tys, reqs, implOrigin, implIfaceLoc }) acc =
+declTyOrigins (DImpl { iface, tys, reqs, implOrigin, implSource }) acc =
   requiresOrigins
     reqs
     (tysOrigins
       None
       tys
-      (originFault "interface" iface implOrigin implIfaceLoc acc))
+      (originFault "interface" iface implOrigin (implIfaceLoc implSource) acc))
 declTyOrigins (DTypeAlias { tyAliasParamKinds, tyAliasRhs }) acc =
   optKindsOrigins tyAliasParamKinds (tyOrigins None tyAliasRhs acc)
 declTyOrigins (DNewtype { newtypeParamKinds, newtypeCtorBinders, newtypeFieldTy }) acc =
@@ -587,7 +588,7 @@ optKindsOrigins : List (Option KindAnn) -> List RefFault -> List RefFault
 optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
@@ -756,7 +757,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "declTyOrigins" ((PCon "DExtern" (PVar "d")) (PVar "acc")) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "None")) (EFieldAccess (EVar "d") "edTy")) (EVar "acc")))
 (DFunDef false "declTyOrigins" ((PRec "DData" ((rf "dataParamKinds" None) (rf "dataCtors" None) (rf "dataCtorBinders" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "dataParamKinds")) (EApp (EApp (EVar "kindsOrigins") (EApp (EApp (EVar "flatMap") (ELam ((PVar "bs")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "bs")))) (EVar "dataCtorBinders"))) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EVar "flatMap") (EVar "variantFieldTys")) (EVar "dataCtors"))) (EVar "acc")))))
 (DFunDef false "declTyOrigins" ((PRec "DInterface" ((rf "typaramKinds" None) (rf "supers" None) (rf "methods" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "typaramKinds")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EVar "map") (ELam ((PCon "IfaceMethod" PWild (PVar "t") PWild PWild)) (EVar "t"))) (EVar "methods"))) (EApp (EApp (EVar "supersOrigins") (EVar "supers")) (EVar "acc")))))
-(DFunDef false "declTyOrigins" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" None) (rf "implIfaceLoc" None)) false) (PVar "acc")) (EApp (EApp (EVar "requiresOrigins") (EVar "reqs")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EVar "tys")) (EApp (EApp (EApp (EApp (EApp (EVar "originFault") (ELit (LString "interface"))) (EVar "iface")) (EVar "implOrigin")) (EVar "implIfaceLoc")) (EVar "acc")))))
+(DFunDef false "declTyOrigins" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" None) (rf "implSource" None)) false) (PVar "acc")) (EApp (EApp (EVar "requiresOrigins") (EVar "reqs")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EVar "tys")) (EApp (EApp (EApp (EApp (EApp (EVar "originFault") (ELit (LString "interface"))) (EVar "iface")) (EVar "implOrigin")) (EApp (EVar "implIfaceLoc") (EVar "implSource"))) (EVar "acc")))))
 (DFunDef false "declTyOrigins" ((PRec "DTypeAlias" ((rf "tyAliasParamKinds" None) (rf "tyAliasRhs" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "tyAliasParamKinds")) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "None")) (EVar "tyAliasRhs")) (EVar "acc"))))
 (DFunDef false "declTyOrigins" ((PRec "DNewtype" ((rf "newtypeParamKinds" None) (rf "newtypeCtorBinders" None) (rf "newtypeFieldTy" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "newtypeParamKinds")) (EApp (EApp (EVar "kindsOrigins") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "newtypeCtorBinders"))) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "None")) (EVar "newtypeFieldTy")) (EVar "acc")))))
 (DFunDef false "declTyOrigins" ((PCon "DAttrib" PWild (PVar "d")) (PVar "acc")) (EApp (EApp (EVar "declTyOrigins") (EVar "d")) (EVar "acc")))
@@ -774,7 +775,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "optKindsOrigins" ((PVar "ks") (PVar "acc")) (EApp (EApp (EVar "kindsOrigins") (EApp (EApp (EVar "filterMap") (ELam ((PVar "k")) (EVar "k"))) (EVar "ks"))) (EVar "acc")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "implIfaceLoc" false) (mem "Arm" true) (mem "BinderId" true) (mem "Constraint" false) (mem "Decl" true) (mem "DoStmt" true) (mem "EffAtomTy" false) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true) (mem "Require" false) (mem "Super" false) (mem "Ty" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "patBinders" false) (mem "variantFieldTys" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UndeclaredGlobal" (ConPos (TyCon "String") (TyCon "Ident") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedName" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnresolvedOrigin" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
@@ -943,7 +944,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DFunDef false "declTyOrigins" ((PCon "DExtern" (PVar "d")) (PVar "acc")) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "None")) (EFieldAccess (EVar "d") "edTy")) (EVar "acc")))
 (DFunDef false "declTyOrigins" ((PRec "DData" ((rf "dataParamKinds" None) (rf "dataCtors" None) (rf "dataCtorBinders" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "dataParamKinds")) (EApp (EApp (EVar "kindsOrigins") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "bs")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "bs")))) (EVar "dataCtorBinders"))) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldTys")) (EVar "dataCtors"))) (EVar "acc")))))
 (DFunDef false "declTyOrigins" ((PRec "DInterface" ((rf "typaramKinds" None) (rf "supers" None) (rf "methods" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "typaramKinds")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EApp (EApp (EMethodRef "map") (ELam ((PCon "IfaceMethod" PWild (PVar "t") PWild PWild)) (EVar "t"))) (EVar "methods"))) (EApp (EApp (EVar "supersOrigins") (EVar "supers")) (EVar "acc")))))
-(DFunDef false "declTyOrigins" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" None) (rf "implIfaceLoc" None)) false) (PVar "acc")) (EApp (EApp (EVar "requiresOrigins") (EVar "reqs")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EVar "tys")) (EApp (EApp (EApp (EApp (EApp (EVar "originFault") (ELit (LString "interface"))) (EVar "iface")) (EVar "implOrigin")) (EVar "implIfaceLoc")) (EVar "acc")))))
+(DFunDef false "declTyOrigins" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "implOrigin" None) (rf "implSource" None)) false) (PVar "acc")) (EApp (EApp (EVar "requiresOrigins") (EVar "reqs")) (EApp (EApp (EApp (EVar "tysOrigins") (EVar "None")) (EVar "tys")) (EApp (EApp (EApp (EApp (EApp (EVar "originFault") (ELit (LString "interface"))) (EVar "iface")) (EVar "implOrigin")) (EApp (EVar "implIfaceLoc") (EVar "implSource"))) (EVar "acc")))))
 (DFunDef false "declTyOrigins" ((PRec "DTypeAlias" ((rf "tyAliasParamKinds" None) (rf "tyAliasRhs" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "tyAliasParamKinds")) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "None")) (EVar "tyAliasRhs")) (EVar "acc"))))
 (DFunDef false "declTyOrigins" ((PRec "DNewtype" ((rf "newtypeParamKinds" None) (rf "newtypeCtorBinders" None) (rf "newtypeFieldTy" None)) false) (PVar "acc")) (EApp (EApp (EVar "optKindsOrigins") (EVar "newtypeParamKinds")) (EApp (EApp (EVar "kindsOrigins") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "newtypeCtorBinders"))) (EApp (EApp (EApp (EVar "tyOrigins") (EVar "None")) (EVar "newtypeFieldTy")) (EVar "acc")))))
 (DFunDef false "declTyOrigins" ((PCon "DAttrib" PWild (PVar "d")) (PVar "acc")) (EApp (EApp (EVar "declTyOrigins") (EVar "d")) (EVar "acc")))

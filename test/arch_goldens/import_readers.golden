@@ -1,6 +1,6 @@
 driver.diagnostics DUse	2
 driver.diagnostics UseMember	6
-driver.loader DUse	11
+driver.loader DUse	14
 driver.main_autoprint DUse	2
 driver.main_autoprint UseMember	2
 entries.entry_support DUse	2
@@ -30,8 +30,8 @@ tools.lsp DUse	2
 tools.printer DUse	1
 tools.printer UseMember	3
 tools.prop_helpers DUse	1
-tools.refindex DUse	6
-tools.refindex UseMember	7
+tools.refindex DUse	7
+tools.refindex UseMember	8
 tools.repl_session DUse	18
 tools.repl_session UseMember	13
 tools.repl_vm DUse	1

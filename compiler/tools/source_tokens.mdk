@@ -1,0 +1,158 @@
+-- compiler/tools/source_tokens.mdk — the names and operators a source writes, by the
+-- lexer, with what stands beside each.
+
+import array.{partitionPoint}
+import frontend.ast.{Loc(..)}
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import list.{reverse, zip}
+
+-- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
+-- [tkAfterDot] one a `.` is before, and [tkLabel] one a `:` follows; [tkAfterEqual] and [tkBeforeEqual] one beside an `=`.
+-- [tkBraced] says the innermost open bracket is a `{`, and [tkInBrace] that some one is.
+-- [tkPath] marks a segment of an import's path; the last of `a.b` may be a module or a
+-- name of module `a`.
+public export data Tok = Tok {
+  tkText : String,
+  tkLoc : Loc,
+  tkQualifier : Bool,
+  tkAfterDot : Bool,
+  tkLabel : Bool,
+  tkAfterEqual : Bool,
+  tkBeforeEqual : Bool,
+  tkBraced : Bool,
+  tkInBrace : Bool,
+  tkPath : Bool,
+}
+
+-- The identifiers of a source, in order.  A comment or a string holds none; the
+-- expression in a `\{…}` hole does.
+export
+identifierTokens : String -> List Tok
+identifierTokens src =
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  identifiersAmong src tokens offsets
+
+-- `identifierTokens` of a source already read: [tokens] and [offsets] are
+-- `tokenizeWithOffsetPairs src`.
+export
+identifiersAmong : String -> List Token -> List (Int, Int) -> List Tok
+identifiersAmong src tokens offsets =
+  let starts = lineStarts (stringToChars src)
+  go starts [] TEof False [] tokens offsets
+  where
+    -- [open] holds the brackets still open, innermost first, True for a brace.
+    -- [path] says the last token was in an import's path, or the `import`.  Each step
+    -- is a full call, so the loop runs in place over a file of any length.
+    go starts open before path names (t :: ts) ((start, end) :: os) =
+      let inPath = isImport t || path && isPathToken before t
+      let tok =
+        text upper => Tok {
+          tkText = text,
+          tkLoc = nameLoc starts start end,
+          tkQualifier = upper && nextIs isDot ts,
+          tkAfterDot = isDot before,
+          tkLabel = nextIs isColon ts,
+          tkAfterEqual = isEqual before,
+          tkBeforeEqual = nextIs isEqual ts,
+          tkBraced = innermost open,
+          tkInBrace = any identity open,
+          tkPath = inPath,
+        }
+      match t
+        TIdent x => go starts open t inPath (tok x False :: names) ts os
+        TUpper x => go starts open t inPath (tok x True :: names) ts os
+        _ => go starts (bracketed open t) t inPath names ts os
+    go _ _ _ _ names _ _ = reverse names
+    nextIs p (t :: _) = p t
+    nextIs _ [] = False
+    innermost (b :: _) = b
+    innermost [] = False
+
+isImport : Token -> Bool
+isImport TImport = True
+isImport _ = False
+
+-- Whether [t] goes on with a path that [before] is the last token of.  A segment may
+-- be spelled as a keyword (`import test.support`).
+isPathToken : Token -> Token -> Bool
+isPathToken before t = isImport before || isDot before || isDot t
+
+isDot : Token -> Bool
+isDot TDot = True
+isDot _ = False
+
+isColon : Token -> Bool
+isColon TColon = True
+isColon _ = False
+
+isEqual : Token -> Bool
+isEqual TEqual = True
+isEqual _ = False
+
+bracketed : List Bool -> Token -> List Bool
+bracketed open (TLBrace | TDotLBrace) = True :: open
+bracketed open (TLParen | TLBracket | TLBracketTight | TLArray | TInterpOpen _) =
+  False :: open
+bracketed (_ :: open) (TRBrace | TRParen | TRBracket | TRArray | TInterpEnd _) =
+  open
+bracketed open _ = open
+
+-- The operators of a source, as they are written, and their places in order.  Some are
+-- no application: the `*` of an import, the `<` of an effect row.
+export
+operatorTokens : String -> List (String, Loc)
+operatorTokens src =
+  let starts = lineStarts (stringToChars src)
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  filterMap
+    ((t, (start, end)) =>
+      map (op => (op, nameLoc starts start end)) (operatorText t))
+    (zip tokens offsets)
+
+operatorText : Token -> Option String
+operatorText TPipeRight = Some "|>"
+operatorText TRCompose = Some ">>"
+operatorText TLCompose = Some "<<"
+operatorText TOr = Some "||"
+operatorText TAnd = Some "&&"
+operatorText TEqEq = Some "=="
+operatorText TNeq = Some "/="
+operatorText TLt = Some "<"
+operatorText TGt = Some ">"
+operatorText TLeq = Some "<="
+operatorText TGeq = Some ">="
+operatorText TCons = Some "::"
+operatorText TPlusPlus = Some "++"
+operatorText TStar = Some "*"
+operatorText TSlash = Some "/"
+operatorText TMod = Some "%"
+operatorText TPlus = Some "+"
+operatorText (TMinus | TMinusTight) = Some "-"
+operatorText _ = None
+
+-- The offset each line starts at.
+lineStarts : Array Char -> Array Int
+lineStarts chars = arrayFromList (reverse (startsFrom chars 0 [0]))
+
+startsFrom : Array Char -> Int -> List Int -> List Int
+startsFrom chars i starts =
+  if i >= arrayLength chars then
+    starts
+  else if endsLine chars i then
+    startsFrom chars (i + 1) (i + 1 :: starts)
+  else
+    startsFrom chars (i + 1) starts
+
+-- A carriage return before a line feed ends nothing by itself.
+endsLine : Array Char -> Int -> Bool
+endsLine chars i = match arrayGetUnsafe i chars
+  '\n' => True
+  '\r' => i + 1 >= arrayLength chars || arrayGetUnsafe (i + 1) chars /= '\n'
+  _ => False
+
+-- The place of a name between two offsets, which is on one line.
+nameLoc : Array Int -> Int -> Int -> Loc
+nameLoc starts start end =
+  let line = partitionPoint (<= start) starts
+  let col = start - arrayGetUnsafe (line - 1) starts
+  Loc "" line col line (col + end - start)

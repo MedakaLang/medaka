@@ -116,12 +116,34 @@ judge Own first identity unchanged = match andThen identity sourcesState
   Some "stale" => Stale
   _ => Unproven
 
+{- | The verdict on an answer that could rest on natively compiled code, from
+   `verdict` on the compiler and what `identity` says of the medaka_emitter
+   processes the call ran.
+
+   A second program did that work, so the answer matches only when both do.
+   A call that ran none, such as one about a file with a type error, is the
+   compiler's alone. -}
+export
+judgeNative : Match -> Option Json -> Match
+judgeNative Matching identity = match andThen identity emitterState
+  Some "matching" | Some "unused" => Matching
+  Some "stale" => Stale
+  _ => Unproven
+judgeNative verdict _ = verdict
+
 {- | How a worker's identity says its build compares with the sources. -}
 export
 sourcesState : Json -> Option String
-sourcesState identity = do
-  sources <- get "sources" identity
-  state <- get "state" sources
+sourcesState = stateOf "sources"
+
+-- The same of the emitters the call ran; "unused" when it ran none.
+emitterState : Json -> Option String
+emitterState = stateOf "emitter"
+
+stateOf : String -> Json -> Option String
+stateOf part identity = do
+  about <- get part identity
+  state <- get "state" about
   asString state
 
 {- | The word a client reads for a verdict. -}

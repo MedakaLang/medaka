@@ -448,7 +448,7 @@ jobs:
             case "$f" in
               test/must_fail_fixtures/*|test/MUST-FAIL-NOT-PINNABLE.txt) soundness_corpora=true ;;
               test/diff_compiler_must_fail.sh|test/check_fingerprint_parity.sh) soundness_corpora=true ;;
-              test/emitter_source_set.awk) soundness_corpora=true ;;
+              test/emitter_source_set.awk|test/lib/emitter_fingerprint.sh) soundness_corpora=true ;;
               test/typecheck_compiler_source.sh|test/registry_keying_ratchet.sh) soundness_corpora=true ;;
               test/arch_ratchet.sh|test/arch_goldens/*) soundness_corpora=true ;;
               test/build_oracles.sh) soundness_corpora=true ;;

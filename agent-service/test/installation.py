@@ -81,7 +81,8 @@ def fresh_install(bench):
     install = bench.installed()
     assert install.parent == bench.prefix.resolve() / 'versions', install
     assert {p.name for p in install.iterdir()} == {'supervisor', 'toolchain', 'manifest.json', 'tools.json', 'docs'}
-    assert {'SYNTAX.md', 'index.md', 'list.md'} <= {p.name for p in (install / 'docs').iterdir()}
+    assert {p.name for p in (install / 'docs').iterdir()} == {
+        'release.json', 'diagnostic-codes.md', 'spec', 'stdlib', 'guide', 'advanced'}
     assert not [p for p in install.rglob('*') if p.suffix == '.py' or p.is_symlink()]
     compiler = install / 'toolchain/medaka'
     manifest = json.loads((install / 'manifest.json').read_text())
@@ -91,6 +92,9 @@ def fresh_install(bench):
     assert hello['serverInfo'] == {'name': 'medaka-supervisor', 'version': manifest['version']}, hello
     assert executable(client.process.pid) == install / 'supervisor'
     assert said_by(client.tool('medaka_check', source='main = 1')) == 'installed'
+    found = client.tool('medaka_search', query='nub')['structuredContent']
+    assert found['hits'][0]['id'] == 'list.unique', found
+    assert (found['docs']['source'], found['docs']['version']) == ('installed', manifest['version']), found['docs']
     client.finish()
 
 
@@ -132,6 +136,8 @@ def failed_install(bench):
             ('medaka_emitter', None, 'it has no medaka_emitter'),
             ('medaka', '#!/bin/sh\nexit 1\n', 'does not run'),
             ('agent-service/supervisor', '#!/bin/sh\necho broken >&2\n', 'did not answer a test question'),
+            ('agent-service/docs/release.json', None, 'it has no agent-service/docs/release.json'),
+            ('agent-service/docs/stdlib/inventory.json', '[{', 'did not answer a test question'),
             ('agent-service/describe.mdk', 'main = panic "no"\n', 'could not be described')):
         unchanged(*bench.install(bundle=bench.broken(part, content)), why)
     process = bench.installer(bundle=bench.broken('agent-service/supervisor', '#!/bin/sh\nexec sleep 300\n'))

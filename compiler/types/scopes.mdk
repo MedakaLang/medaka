@@ -14,6 +14,7 @@ public export data DefaultBodyIdentity = DefaultBodyIdentity {
 public export data ScopeOwner =
   | ModuleOwner
   | BindingOwner String
+  | ImplMethodOwner IfaceRef String
   | LocalBindingOwner String
   | DefaultBodyOwner DefaultBodyIdentity
   | PropOwner String
@@ -46,6 +47,7 @@ freshScopeStore _ = ScopeStore {
   ssNext = Ref 0,
 }
 
+export
 scopeOrdinal : ScopeId -> Int
 scopeOrdinal (ScopeId i) = i
 
@@ -168,7 +170,8 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
 
 scopeOwnerLabel : ScopeOwner -> String
 scopeOwnerLabel ModuleOwner = "module"
-scopeOwnerLabel (BindingOwner name) = "binding:" ++ name
+scopeOwnerLabel (BindingOwner name | ImplMethodOwner _ name) =
+  "binding:" ++ name
 -- A local binder's owner name is its renamed binder (`f$m$3$lb`); the label shows the
 -- name it was written with.
 scopeOwnerLabel (LocalBindingOwner name) = match splitOnChar '$' name

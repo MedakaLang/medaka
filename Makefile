@@ -227,7 +227,7 @@ inlang-support-util-test:
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
-	./medaka test compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk
+	./medaka test compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk
 
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
@@ -420,7 +420,7 @@ inlang-tools-native-probe-tco-test-o2: | inlang-tools-native-probe-tco-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test compiler/tools/native_probe_tco_test.mdk
 
 inlang-driver-build-cmd-test:
-	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk
+	./medaka test compiler/driver/build_cmd_test.mdk compiler/driver/interface_files_test.mdk compiler/driver/build_vm_runtime_test.mdk compiler/driver/vm_probe_test.mdk compiler/driver/source_stamp_test.mdk compiler/driver/emitter_stamp_test.mdk
 	./medaka test --native compiler/tools/run_cache_test.mdk
 	./medaka test compiler/tools/run_args_test.mdk compiler/tools/run_policy_test.mdk compiler/tools/package_build_test.mdk compiler/tools/stdlib_fingerprint_test.mdk compiler/tools/vm_run_test.mdk compiler/tools/run_finish_test.mdk compiler/tools/vm_report_test.mdk
 	./medaka test compiler/backend/llvm_emit_sitefiles_test.mdk

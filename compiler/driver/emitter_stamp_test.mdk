@@ -1,0 +1,63 @@
+-- compiler/driver/emitter_stamp_test.mdk: sibling test for emitter_stamp.mdk.
+--
+-- The emitters here are `sh` scripts; `agent-service/test/supervise.py` has the
+-- real one.
+-- Runs native: `medaka test compiler/driver/emitter_stamp_test.mdk`.
+
+import list.{replicate}
+import test.{expectAll, expectEqual}
+import test_process.{withScratchDir}
+import driver.emitter_stamp.{
+  compareStamps, emitterSources, emittersHeard, hearingEmitter,
+  listenForEmitters
+}
+import driver.source_stamp.{BuildSources(..)}
+
+digest : String -> String
+digest letter = stringConcat (replicate 64 letter)
+
+-- Runs [body] as an emitter in [dir].
+emitting : String -> String -> <IO> Unit
+emitting dir body =
+  bestEffort
+    "the case reads what the script wrote"
+    (hearingEmitter dir (stampSet => runCommand "env" [
+      stampSet, "sh", "-c", body
+    ]))
+
+test "each run is heard on its own, and a silent one says nothing" = withScratchDir
+  (dir =>
+    listenForEmitters ()
+    emitting dir "printf one > \"$MEDAKA_EMITTER_STAMP\""
+    emitting dir ":"
+    emitting dir "printf three > \"$MEDAKA_EMITTER_STAMP\""
+    expectAll [
+      expectEqual ["three", "", "one"] (emittersHeard ()),
+      expectEqual [] (emittersHeard ()),
+    ])
+
+test "an emitter is asked for nothing while nobody listens" = withScratchDir
+  (dir =>
+    emitting dir "printf \"[$MEDAKA_EMITTER_STAMP]\" > '\{dir}/asked'"
+    expectAll [
+      expectEqual (Ok "[]") (mapErr display (readFile "\{dir}/asked")),
+      expectEqual [] (emittersHeard ()),
+    ])
+
+test "only emitters that all carry the live stamp match" =
+  let live = digest "a"
+  let old = digest "b"
+  let verdict = compareStamps "c" live
+  expectAll [
+    expectEqual MatchingSources (verdict [live, live]),
+    expectEqual (StaleSources "c") (verdict [live, old]),
+    expectEqual (StaleSources "c") (verdict ["", old]),
+    expectEqual UnknownSources (verdict [live, ""]),
+    expectEqual UnknownSources (verdict ["not a digest"]),
+  ]
+
+test "a root that cannot be fingerprinted proves nothing" = withScratchDir
+  (dir => expectAll [
+    expectEqual (Some UnknownSources) (emitterSources dir [digest "a"]),
+    expectEqual None (emitterSources dir []),
+  ])

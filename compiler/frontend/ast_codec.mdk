@@ -115,6 +115,9 @@ sexpEvId : EvId -> SExp
 sexpEvId (EvId "" n) = sexpInt n
 sexpEvId (EvId m n) = SList [SAtom m, sexpInt n]
 
+sexpOpPlace : OpPlace -> SExp
+sexpOpPlace (OpPlace at ev) = SList [sexpLoc at, sexpEvId ev]
+
 export
 sexpBinderId : BinderId -> SExp
 sexpBinderId (BinderId "" n) = sexpInt n
@@ -241,6 +244,14 @@ readEvId cur =
     EvId m n
   else
     EvId "" (readInt cur)
+
+readOpPlace : SexpCursor -> OpPlace
+readOpPlace cur =
+  cursorOpen cur
+  let at = readLoc cur
+  let ev = readEvId cur
+  cursorClose cur
+  OpPlace at ev
 
 export
 readBinderId : SexpCursor -> BinderId
@@ -590,6 +601,12 @@ tagAttrMustUse () = 2
 tagAttrNoInline : Unit -> Int
 tagAttrNoInline () = 3
 
+-- ImplSource
+tagWrittenImpl : Unit -> Int
+tagWrittenImpl () = 0
+tagDerivedImpl : Unit -> Int
+tagDerivedImpl () = 1
+
 -- Decl
 tagDTypeSig : Unit -> Int
 tagDTypeSig () = 0
@@ -830,11 +847,12 @@ sexpFieldAssign : FieldAssign -> SExp
 sexpFieldAssign (FieldAssign a0 a1) = SList [sexpString a0, sexpExpr a1]
 
 sexpSection : Section -> SExp
-sexpSection (SecBare a0) = SList [tagAtom (tagSecBare ()), sexpString a0]
-sexpSection (SecRight a0 a1) =
-  SList [tagAtom (tagSecRight ()), sexpString a0, sexpExpr a1]
-sexpSection (SecLeft a0 a1) =
-  SList [tagAtom (tagSecLeft ()), sexpExpr a0, sexpString a1]
+sexpSection (SecBare a0 a1) =
+  SList [tagAtom (tagSecBare ()), sexpString a0, sexpLoc a1]
+sexpSection (SecRight a0 a1 a2) =
+  SList [tagAtom (tagSecRight ()), sexpString a0, sexpExpr a1, sexpLoc a2]
+sexpSection (SecLeft a0 a1 a2) =
+  SList [tagAtom (tagSecLeft ()), sexpExpr a0, sexpString a1, sexpLoc a2]
 
 sexpFunClause : FunClause -> SExp
 sexpFunClause (FunClause a0 a1) = SList [sexpList sexpPat a0, sexpExpr a1]
@@ -866,10 +884,10 @@ sexpExpr (EBinOp a0 a1 a2 a3) = SList [
   sexpString a0,
   sexpExpr a1,
   sexpExpr a2,
-  sexpEvId a3,
+  sexpOpPlace a3,
 ]
 sexpExpr (EUnOp a0 a1 a2) =
-  SList [tagAtom (tagEUnOp ()), sexpString a0, sexpExpr a1, sexpEvId a2]
+  SList [tagAtom (tagEUnOp ()), sexpString a0, sexpExpr a1, sexpOpPlace a2]
 sexpExpr (EInfix a0 a1 a2) =
   SList [tagAtom (tagEInfix ()), sexpString a0, sexpExpr a1, sexpExpr a2]
 sexpExpr (EFieldAccess a0 a1 a2) =
@@ -1023,6 +1041,12 @@ sexpAttr AttrInline = tagAtom (tagAttrInline ())
 sexpAttr AttrMustUse = tagAtom (tagAttrMustUse ())
 sexpAttr AttrNoInline = tagAtom (tagAttrNoInline ())
 
+sexpImplSource : ImplSource -> SExp
+sexpImplSource (WrittenImpl a0) =
+  SList [tagAtom (tagWrittenImpl ()), sexpOpt sexpLoc a0]
+sexpImplSource (DerivedImpl a0) =
+  SList [tagAtom (tagDerivedImpl ()), sexpOpt sexpLoc a0]
+
 sexpDeriveRef : DeriveRef -> SExp
 sexpDeriveRef (DeriveRef a0 a1) = SList [sexpString a0, sexpOpt sexpLoc a1]
 
@@ -1105,7 +1129,7 @@ sexpDecl (DInterface { pub = a0, def = a1, name = a2, typarams = a3, typaramKind
     sexpTyConOrigin a7,
     sexpOpt sexpLoc a8,
   ]
-sexpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implIfaceLoc = a6 }) = SList
+sexpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implOrigin = a5, implSource = a6 }) = SList
   [
     tagAtom (tagDImpl ()),
     sexpBool a0,
@@ -1114,7 +1138,7 @@ sexpDecl (DImpl { pub = a0, iface = a1, tys = a2, reqs = a3, methods = a4, implO
     sexpList sexpRequire a3,
     sexpList sexpImplMethod a4,
     sexpTyConOrigin a5,
-    sexpOpt sexpLoc a6,
+    sexpImplSource a6,
   ]
 sexpDecl (DTypeAlias { tyAliasPub = a0, tyAliasName = a1, tyAliasParams = a2, tyAliasParamKinds = a3, tyAliasRhs = a4, tyAliasOrigin = a5, tyAliasNameLoc = a6 }) = SList
   [
@@ -1194,7 +1218,7 @@ dfltInterpPart : InterpPart
 dfltInterpPart = InterpStr ""
 
 dfltSection : Section
-dfltSection = SecBare ""
+dfltSection = SecBare "" noDeclLoc
 
 dfltExpr : Expr
 dfltExpr = ELit dfltLit
@@ -1210,6 +1234,9 @@ dfltConPayload = ConPos []
 
 dfltAttr : Attr
 dfltAttr = AttrInline
+
+dfltImplSource : ImplSource
+dfltImplSource = WrittenImpl None
 
 dfltDecl : Decl
 dfltDecl = DTypeSig False "" dfltTy dfltLoc
@@ -1644,15 +1671,18 @@ readSectionTagged : Int -> SexpCursor -> Section
 readSectionTagged t cur
   | t == tagSecBare () =
     let a0 = readString cur
-    SecBare a0
+    let a1 = readLoc cur
+    SecBare a0 a1
   | t == tagSecRight () =
     let a0 = readString cur
     let a1 = readExpr cur
-    SecRight a0 a1
+    let a2 = readLoc cur
+    SecRight a0 a1 a2
   | t == tagSecLeft () =
     let a0 = readExpr cur
     let a1 = readString cur
-    SecLeft a0 a1
+    let a2 = readLoc cur
+    SecLeft a0 a1 a2
   | otherwise = cursorFail cur dfltSection
 
 readFunClause : SexpCursor -> FunClause
@@ -1719,12 +1749,12 @@ readExprTagged t cur
     let a0 = readString cur
     let a1 = readExpr cur
     let a2 = readExpr cur
-    let a3 = readEvId cur
+    let a3 = readOpPlace cur
     EBinOp a0 a1 a2 a3
   | t == tagEUnOp () =
     let a0 = readString cur
     let a1 = readExpr cur
-    let a2 = readEvId cur
+    let a2 = readOpPlace cur
     EUnOp a0 a1 a2
   | t == tagEInfix () =
     let a0 = readString cur
@@ -2011,6 +2041,19 @@ readAttrTagged t cur
     AttrDeprecated a0
   | otherwise = cursorFail cur dfltAttr
 
+readImplSource : SexpCursor -> ImplSource
+readImplSource cur = readTagged readImplSourceTagged (refuse dfltImplSource) cur
+
+readImplSourceTagged : Int -> SexpCursor -> ImplSource
+readImplSourceTagged t cur
+  | t == tagWrittenImpl () =
+    let a0 = readOpt readLoc cur
+    WrittenImpl a0
+  | t == tagDerivedImpl () =
+    let a0 = readOpt readLoc cur
+    DerivedImpl a0
+  | otherwise = cursorFail cur dfltImplSource
+
 readDeriveRef : SexpCursor -> DeriveRef
 readDeriveRef cur =
   cursorOpen cur
@@ -2136,7 +2179,7 @@ readDeclTagged t cur
     let a3 = cursorList readRequire cur
     let a4 = cursorList readImplMethod cur
     let a5 = readTyConOrigin cur
-    let a6 = readOpt readLoc cur
+    let a6 = readImplSource cur
     DImpl {
       pub = a0,
       iface = a1,
@@ -2144,7 +2187,7 @@ readDeclTagged t cur
       reqs = a3,
       methods = a4,
       implOrigin = a5,
-      implIfaceLoc = a6,
+      implSource = a6,
     }
   | t == tagDTypeAlias () =
     let a0 = readBool cur

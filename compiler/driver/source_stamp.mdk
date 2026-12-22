@@ -24,7 +24,7 @@ public export data BuildSources =
   | UnknownSources
   | MatchingSources
   | StaleSources String
-  deriving (Eq)
+  deriving (Eq, Debug)
 
 -- The rows a walk has gathered, one per source, and the newest modification
 -- time among them.

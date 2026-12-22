@@ -1,0 +1,228 @@
+import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
+import docs_search.{
+  Hit(..), Index, Matched(..), Page(..), Query(..), SearchError(..), newIndex,
+  search
+}
+import list.{head, reverse}
+import string as Str
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectTrue,
+  fail
+}
+import test_process.{underRoot}
+import workspace.{Toolchain(..)}
+
+entry : DocKind -> String -> String -> String -> String -> DocEntry
+entry kind module_ name summary body = DocEntry {
+  id = "\{module_}.\{name}",
+  kind = kind,
+  name = name,
+  module_ = Some module_,
+  parent = None,
+  signature = Some "\{name} : Int",
+  summary = summary,
+  body = body,
+  aliases = [],
+  file = "\{module_}.md",
+  anchor = name,
+  line = 1,
+}
+
+value : String -> String -> String -> DocEntry
+value module_ name summary = entry StdlibValue module_ name summary ""
+
+catalogOf : List DocEntry -> Catalog
+catalogOf entries = Catalog {
+  source = Installed,
+  root = "/docs",
+  version = "1",
+  build = None,
+  digest = "d1",
+  entries = entries,
+}
+
+small : List DocEntry
+small = [
+  value "core" "filter" "Keep the elements that satisfy a predicate.",
+  value "set" "filter" "Keep the elements that satisfy a predicate.",
+  value "runtime" "stringToUpper" "Upper case.",
+  value "string" "toUpper" "Upper case.",
+  DocEntry { value "list" "unique" "Remove duplicates." | aliases = ["nub"] },
+  value "hash_map" "getOr" "The value at a key, or a default.",
+  entry
+    StdlibValue
+    "list"
+    "reduce"
+    "Fold without a start."
+    "Like filter |> not.",
+]
+
+ask : String -> Query
+ask text =
+  Query { text = text, kinds = [], module_ = None, limit = 8, after = None }
+
+-- The ids and reasons of what [entries] answers a query with.
+answers : List DocEntry -> String -> Result SearchError (List (String, Matched))
+answers entries text =
+  map
+    (page => map (h => (h.entry.id, h.matched)) page.hits)
+    (search (newIndex (catalogOf entries)) (ask text))
+
+test "a better kind of match comes first, whatever else matches" = expectAll [
+  expectEqual
+    (Ok [
+      ("core.filter", Exact),
+      ("set.filter", Exact),
+      ("list.reduce", InText),
+    ])
+    (answers small "filter"),
+  expectEqual
+    (Ok (Some ("set.filter", Exact)))
+    (map head (answers small "set.filter")),
+  expectEqual (Ok [("hash_map.getOr", Exact)]) (answers small "HashMap.getOr"),
+  expectEqual (Ok [("list.unique", ForeignName "nub")]) (answers small "nub"),
+  expectEqual
+    (Ok [("list.unique", ForeignName "nub")])
+    (answers small "List.nub"),
+  expectEqual
+    (Ok [("list.unique", InSummary)])
+    (answers small "removing duplicate"),
+]
+
+test "a library function comes before the primitive it wraps" =
+  expectEqual
+    (Ok [("string.toUpper", InName), ("runtime.stringToUpper", InName)])
+    (answers small "to upper")
+
+test "an operator is looked for as it is written" =
+  expectEqual (Ok [("list.reduce", InText)]) (answers small "|>")
+
+test "an unknown word finds nothing, and an empty query is refused" = expectAll
+  [
+    expectEqual (Ok []) (answers small "zzqx"),
+    expectEqual (Err EmptyQuery) (answers small " `` "),
+  ]
+
+test "the order of the catalog does not change the answer" =
+  expectEqual
+    (answers small "predicate filter upper")
+    (answers (reverse small) "predicate filter upper")
+
+test "a search can be narrowed to a kind or a module" =
+  let index = newIndex (catalogOf small)
+  let ids query =
+    map (page => map (h => h.entry.id) page.hits) (search index query)
+  expectAll [
+    expectEqual
+      (Ok ["set.filter"])
+      (ids { ask "filter" | module_ = Some "set" }),
+    expectEqual (Ok []) (ids { ask "filter" | kinds = [DiagnosticCode] }),
+  ]
+
+many : List DocEntry
+many = map (n => value "m" "item\{intToString n}" "An item.") [10..60]
+
+-- Every page of a query, one after another.
+paged : Index -> Query -> Result SearchError (List String)
+paged index query = do
+  page <- search index query
+  let ids = map (h => h.entry.id) page.hits
+  match page.next
+    None => Ok ids
+    Some after => map (ids ++ _) (paged index { query | after = Some after })
+
+test "pages put together are the whole answer" =
+  let index = newIndex (catalogOf many)
+  let whole = paged index { ask "item" | limit = 50 }
+  expectAll [
+    expectEqual (Ok 50) (map length whole),
+    expectEqual whole (paged index { ask "item" | limit = 7 }),
+  ]
+
+test "a continuation answers only its own query over its own documentation" =
+  let index = newIndex (catalogOf many)
+  let rebuilt = newIndex Catalog { catalogOf many | digest = "d2" }
+  let first = search index { ask "item" | limit = 7 }
+  let after = andThen (toOption first) (page => page.next)
+  let refusal r = match r
+    Err why => Some why
+    Ok _ => None
+  expectAll [
+    expectTrue (isSome after),
+    expectEqual
+      (Some StaleContinuation)
+      (refusal (search rebuilt { ask "item" | after = after })),
+    expectEqual
+      (Some ForeignContinuation)
+      (refusal (search index { ask "an item" | after = after })),
+    expectEqual
+      (Some ForeignContinuation)
+      (refusal (search index { ask "item" | after = Some "7" })),
+    expectEqual
+      (Some LimitOutOfRange)
+      (refusal (search index { ask "item" | limit = 51 })),
+  ]
+
+-- # The documents of this checkout
+
+firstHits : Int -> Index -> String -> List Hit
+firstHits n index text =
+  option
+    []
+    (page => page.hits)
+    (toOption (search index { ask text | limit = n }))
+
+-- Everything has a name no other thing has, and is found by it.
+foundByOwnId : Catalog -> Index -> Expectation
+foundByOwnId catalog index =
+  let missed e = map (h => h.entry.id) (firstHits 1 index e.id) /= [e.id]
+  expectEqual [] (map (e => e.id) (filter missed catalog.entries))
+
+-- A bare foreign name can also be a name of the library's own, as `size` is,
+-- and those that have it come first. Written with its module it is one entry's.
+foundByForeignName : Catalog -> Index -> Expectation
+foundByForeignName catalog index =
+  let rows = flatMap (e => map (name => (name, e)) e.aliases) catalog.entries
+  let missed (name, e) =
+    let asked = "\{optionOr "" e.module_}.\{name}"
+    not (elem e.id (map (h => h.entry.id) (firstHits 3 index asked)))
+  expectAll [
+    expectAtLeast 200 (length rows),
+    expectEqual [] (map ((name, e) => (name, e.id)) (filter missed rows)),
+  ]
+
+broughtFromElsewhere : Index -> Expectation
+broughtFromElsewhere index =
+  let kindsFor text = map (h => h.entry.kind) (firstHits 8 index text)
+  let firstFor text =
+    map (h => (h.entry.id, h.matched)) (head (firstHits 1 index text))
+  expectAll [
+    expectEqual (Some ("list.unique", ForeignName "nub")) (firstFor "nub"),
+    expectEqual (Some ("removed/let-mut", Exact)) (firstFor "let mut"),
+    expectEqual (Some ("T-NO-IMPL", Exact)) (firstFor "T-NO-IMPL"),
+    expectEqual [] (firstHits 8 index "zzqx"),
+    expectTrue
+      (any
+        (k => elem k [SyntaxSection, GuideSection, Idiom])
+        (kindsFor "for loop")),
+  ]
+
+-- One test, because reading the documents costs more than searching them.
+test "the documents of this checkout" = match loadCheckout (underRoot "")
+  Err why => fail why
+  Ok catalog =>
+    let index = newIndex catalog
+    expectEach [
+      (
+        "every entry is the first answer to its own id",
+        foundByOwnId catalog index,
+      ),
+      (
+        "a foreign name finds what it stands for",
+        foundByForeignName catalog index,
+      ),
+      (
+        "the names an agent brings from elsewhere lead somewhere",
+        broughtFromElsewhere index,
+      ),
+    ]

@@ -1,0 +1,169 @@
+-- dispatch_evidence: what the typechecker decided at one interface dispatch, as data a tool
+-- can render: the goal the site posed, and the evidence that answers it (an instance with the
+-- evidence of its own premises, a given, a built-in operation, or the reason there is none).
+-- Every type is rendered and every identity a name or a route word, so a value outlives the
+-- drive that produced it.  `types.tc_dispatch_evidence` is the producer.
+--
+-- Spec: DICT section 2 (what a dictionary carries), section 3 (the rules a derivation is
+-- built from), section 6 C1 (at most one most specific instance).
+-- Closure rule: imports `frontend.ast` and the stdlib alone.
+
+import frontend.ast.{ImplSource, Loc}
+import string.{join}
+
+-- An interface by its declaration: the module that declares it, absent for one the
+-- compiler provides or an occurrence no declaration was resolved for.
+public export data InterfaceId = InterfaceId {
+  interfaceModule : Option String,
+  interfaceName : String,
+} deriving (Eq, Debug)
+
+-- What the program wrote at a site.  One node may be several uses: a method call with a
+-- method-level constraint is a `MethodUse` and a `MethodConstraint` per constraint.
+public export data SiteUse =
+  | MethodUse String
+  -- the method an operator is sugar for: `eq` for both `==` and `/=`
+  | OperatorUse String
+  -- an arithmetic operator in a program whose prelude declares no `Num`
+  | ArithmeticUse
+  | LiteralUse
+  -- a callee's constraint, by position in its dictionary parameters
+  | CallConstraint String Int
+  | MethodConstraint String Int
+  deriving (Eq, Debug)
+
+-- An interface applied to rendered types.  A type variable of the declaration around the
+-- site has the name its signature or impl head writes.  Any other has a letter, the same in
+-- every record of one declaration that it reaches through a given, and otherwise in one
+-- site's record alone.  [goalArgs] is empty where the arguments could not be read off
+-- the site.  [goalOpen]: some argument mentions a type variable.
+public export data Goal = Goal {
+  goalInterface : InterfaceId,
+  goalArgs : List String,
+  goalOpen : Bool,
+} deriving (Eq, Debug)
+
+-- A goal as a constraint is written: the interface, then its arguments.
+export
+goalText : Goal -> String
+goalText goal = join " " (goal.goalInterface.interfaceName :: goal.goalArgs)
+
+-- An impl as declared.  [implId] is its route word, the key every other table of the
+-- compiler names it by.
+public export data ImplFacts = ImplFacts {
+  implId : String,
+  implModule : String,
+  implHead : String,
+  implRequires : List String,
+  implSource : ImplSource,
+} deriving (Eq)
+
+-- The impl a method body is written in: its head, and what wrote it.
+public export data ImplHead = ImplHead {
+  headInterface : InterfaceId,
+  headText : String,
+  headSource : ImplSource,
+} deriving (Eq)
+
+-- The scope a site or a given belongs to, innermost only.
+public export data Owner =
+  | InModule
+  | InBinding String
+  | InLocal String
+  | InImplMethod ImplHead String
+  | InDefaultBody InterfaceId String
+  | InProp String
+  | InTest String
+  deriving (Eq)
+
+-- A predicate in scope that the code inside [givenOwner] may assume.  [givenDeclared]: a
+-- signature, an impl's `requires` clause or an interface states it; otherwise it was
+-- inferred for a binding with no signature.  [givenPosition] is its place, from 0, among the
+-- constraints of [givenOwner], an impl method's own before its impl's `requires`: the index
+-- a `CallConstraint` of the owner has.  It is absent for the interface a default body
+-- belongs to.
+public export data GivenFacts = GivenFacts {
+  givenOwner : Owner,
+  givenPredicate : Goal,
+  givenPosition : Option Int,
+  givenDeclared : Bool,
+} deriving (Eq)
+
+public export data Evidence =
+  | FromInstance InstanceFacts
+  -- a dictionary its owner's caller supplies, then the superinterface taken at each step
+  -- from the given's predicate to the goal
+  | FromGiven GivenFacts (List InterfaceId)
+  -- an operation of the target on this type head: no impl is called
+  | BuiltIn String
+  | NoEvidence NoEvidenceReason
+  deriving (Eq)
+
+-- An impl chosen for a goal.  [insCandidates] are the impls whose heads match the goal, the
+-- chosen one among them, in declaration order: heads alone decide the choice.  It is
+-- absent where the goal was met without comparing impls.  [insRequires] is the evidence
+-- of the impl's `requires` clause and [insSupers] that of the interface's direct
+-- superinterfaces, each in declaration order.
+public export data InstanceFacts = InstanceFacts {
+  insImpl : ImplFacts,
+  insCandidates : Option (List ImplFacts),
+  insRequires : List Premise,
+  insSupers : List Premise,
+} deriving (Eq)
+
+public export data Premise = Premise Goal Evidence deriving (Eq)
+
+public export data NoEvidenceReason =
+  -- no impl in scope matches the goal
+  | NoInstance
+  -- these impls match and none is the most specific, so none is chosen
+  | AmbiguousInstances (List ImplFacts)
+  -- the goal's interface is unknown: several declare the method's name and nothing decided
+  -- between them, or an arithmetic operator has no `Num` to name
+  | UndecidedInterface
+  -- the typechecker recorded no answer, as it does for a goal its binding's caller owes
+  -- and no dictionary carries
+  | NoRoute
+  -- the dictionary built here does not hold this premise, which says nothing about
+  -- whether the premise is true
+  | NotCarried
+  -- the site has a route, and no instance or given the module sees is the one it names
+  | Unexplained
+  deriving (Eq)
+
+-- Where the code that runs is written: in the chosen impl, or the interface's default.
+public export data MethodBody = SuppliedBody | DefaultBody deriving (Eq, Debug)
+
+-- The dispatches of one module of a check.  A module a check did not reach has none of
+-- these; one that writes no dispatch has an empty one.
+public export data ModuleDispatches = ModuleDispatches {
+  mdModule : String,
+  mdSites : List DispatchSite,
+}
+
+-- Where the source writes a use.
+public export data SitePlace =
+  -- the token that dispatches; for a derived impl's body, the interface's name in the
+  -- `deriving` clause
+  | AtToken Loc
+  -- no token names the method: the source writes a notation for it (`x <- e`, `a[i]`, an
+  -- interpolated string).  The span is that of an expression near the notation, not the
+  -- notation's own.
+  | InNotation (Option Loc)
+  -- a recursive call inside a binding group, whose span is not recorded
+  | Unplaced
+  deriving (Eq)
+
+-- One dispatch.  [dsNode] is the ordinal of the tree node in the drive that recorded it,
+-- the key of that drive's published evidence.  [dsGoal] is absent where the occurrence's
+-- interface was not decided.
+public export data DispatchSite = DispatchSite {
+  dsModule : String,
+  dsNode : Int,
+  dsPlace : SitePlace,
+  dsOwner : Owner,
+  dsUse : SiteUse,
+  dsGoal : Option Goal,
+  dsEvidence : Evidence,
+  dsBody : Option MethodBody,
+} deriving (Eq)

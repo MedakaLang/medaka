@@ -1,0 +1,238 @@
+import docs_catalog.{
+  Catalog(..), DocEntry(..), DocKind(..), Section(..), codeEntries,
+  firstSentence, guideEntries, loadCheckout, loadInstalled, sectionsOf,
+  syntaxEntries
+}
+import fs.{makeDirAll, readFile, writeFile}
+import list.{get, sort, unique}
+import map as M
+import regex.{Regex, compileOrPanic, isMatch}
+import string as Str
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEqual, expectErrContains, fail
+}
+import test_process.{underRoot, withScratchDir}
+
+test "a section runs to the next heading, and a fenced # is no heading" =
+  expectEqual
+    [
+      ("Title", 1, "title", 1, ["intro"]),
+      (
+        "Run it: a | b",
+        2,
+        "run-it-a--b",
+        3,
+        ["```sh", "# a comment", "```", ""],
+      ),
+      ("Same", 2, "same", 8, []),
+      ("Same", 3, "same-1", 9, ["~~~", "```", "## no", "~~~", ""]),
+    ]
+    (map
+      (s => (s.title, s.level, s.anchor, s.line, map snd s.lines))
+      (sectionsOf
+        """
+        # Title
+        intro
+        ## Run it: `a | b`
+        ```sh
+        # a comment
+        ```
+
+        ## Same
+        ### Same
+        ~~~
+        ```
+        ## no
+        ~~~
+        """))
+
+test "a summary is the first sentence of the prose" = expectAll [
+  expectEqual
+    "Reads `a.b` and more."
+    (firstSentence
+      "```\nx. y\n```\n\n| a |\n\nReads `a.b`\nand more. Then\nstops."),
+  expectEqual "No full stop" (firstSentence "No full stop\n\nAnother."),
+  expectEqual "" (firstSentence "```\ncode\n```"),
+]
+
+test "each removed form is an entry on its own line" =
+  expectEqual
+    (Ok [
+      (SyntaxSection, "syntax/ranges", 2, "Half-open."),
+      (SyntaxSection, "syntax/removed--do-not-use", 4, "Gone."),
+      (
+        RemovedSyntax,
+        "removed/let-mut",
+        8,
+        "Removed from the language. Write instead: a `Ref`, as in `{ v | x = e }`",
+      ),
+    ])
+    (map
+      (map (e => (e.kind, e.id, e.line, e.body)))
+      (syntaxEntries
+        "SYNTAX.md"
+        """
+        # SYNTAX.md
+        ## Ranges
+        Half-open.
+        ## Removed — do not use
+        Gone.
+        | removed | replacement |
+        |---|---|
+        | `let mut` | a `Ref`, as in `{ v \\| x = e }` |
+        """))
+
+test "each idiom is an entry, and its row is not in the section's text" =
+  expectEqual
+    [
+      (GuideSection, "guide/11-scripts#idioms", "The table."),
+      (Idiom, "idiom/a--b", "In Medaka: `x |> f`"),
+    ]
+    (map
+      (e => (e.kind, e.id, e.body))
+      (guideEntries
+        "docs/guide/11-scripts.md"
+        """
+        # Idioms
+        The table.
+        | Python or shell | scripts | Medaka |
+        |---|---:|---|
+        | `a \\| b` | 5,872 | `x \\|> f` |
+        """))
+
+registry : List String -> String
+registry rows =
+  Str.join
+    "\n"
+    ([
+        "## Codes", "<!-- registry:begin -->", "| Code | Status | Meaning |",
+        "|---|---|---|"
+      ]
+      ++ rows
+      ++ ["<!-- registry:end -->", "| `X-NOT` | live | outside |"])
+
+test "a code no longer reported says so" =
+  expectEqual
+    (Ok [
+      ("E-A", 5, "a thing"),
+      ("E-B", 6, "Retired, so this release never reports it: old"),
+    ])
+    (map
+      (map (e => (e.id, e.line, e.summary)))
+      (codeEntries
+        "codes.md"
+        (registry ["| `E-A` | live | a thing |", "| `E-B` | retired | old |"])))
+
+test "a registry that cannot be read is refused, not skipped" = expectAll [
+  expectErrContains
+    "no registry"
+    (codeEntries "codes.md" "## Codes\n| `E-A` | live | x |"),
+  expectErrContains "is empty" (codeEntries "codes.md" (registry [])),
+  expectErrContains
+    "unknown status `gone`"
+    (codeEntries "codes.md" (registry ["| `E-A` | gone | x |"])),
+  expectErrContains
+    "line 5 is not a code"
+    (codeEntries "codes.md" (registry ["| `E-A` | live |"])),
+]
+
+-- # The documents of this checkout
+
+onCheckout : (Catalog -> <Env, FileRead> Expectation) ->
+  <Env, FileRead> Expectation
+onCheckout check = match loadCheckout (underRoot "")
+  Err why => fail why
+  Ok catalog => check catalog
+
+ofKind : DocKind -> Catalog -> List DocEntry
+ofKind kind catalog = filter (e => e.kind == kind) catalog.entries
+
+test "no two entries have one id" = onCheckout (catalog =>
+  let ids = map (e => e.id) catalog.entries
+  expectAll [
+    expectAtLeast 2000 (length ids),
+    expectEqual (length ids) (length (unique ids)),
+  ])
+
+-- The names of the live codes, read from the module that defines them.
+liveCode : Regex
+liveCode = compileOrPanic "^codeText [A-Za-z0-9]+ = \"[A-Z]-"
+
+test "there is an entry for each live code the compiler defines" = onCheckout
+  (catalog => match readFile (underRoot "compiler/support/diag_codes.mdk")
+    Err why => fail (display why)
+    Ok source =>
+      let defined =
+        map
+          (line => optionOr "" (get 1 (Str.split "\"" line)))
+          (filter (isMatch liveCode) (Str.lines source))
+      let listed =
+        filter
+          (e =>
+            not
+              (Str.startsWith "Retired" e.summary
+                || Str.startsWith "Reserved" e.summary
+                || Str.startsWith "Reported by a running" e.summary))
+          (ofKind DiagnosticCode catalog)
+      expectAll [
+        expectAtLeast 200 (length defined),
+        expectEqual (sort defined) (sort (map (e => e.name) listed)),
+      ])
+
+-- What the cited line of an entry has to hold: the heading of its page or
+-- section, or the row of its table.
+citedText : DocEntry -> String
+citedText e = match e.kind
+  StdlibMethod => "`\{optionOr "" e.parent}`"
+  StdlibModule | SyntaxSection | GuideSection => "# "
+  StdlibValue | StdlibType | StdlibInterface | StdlibInstance => "`\{e.name}`"
+  RemovedSyntax | DiagnosticCode | Idiom => "| "
+
+test "every cited line holds what it is cited for" = onCheckout (catalog =>
+  let files = unique (map (e => e.file) catalog.entries)
+  let read =
+    map
+      (file =>
+        (file, map (Str.lines >> arrayFromList) (readFile (underRoot file))))
+      files
+  let pages =
+    M.fromList
+      (filterMap ((file, r) => map (ls => (file, ls)) (toOption r)) read)
+  let wrong e =
+    let bare = Str.replaceAll "`" ""
+    let line = andThen (M.get e.file pages) (ls =>
+      if e.line >= 1 && e.line <= arrayLength ls then
+        Some ls[e.line - 1]
+      else
+        None)
+    match line
+      None => True
+      Some found =>
+        not (Str.contains (citedText e) found)
+          || e.kind /= StdlibMethod
+            && not (Str.contains e.name (Str.replaceAll "\\|" "|" (bare found)))
+  expectEqual
+    []
+    (map
+      (e => "\{e.id} \{e.file}:\{debug e.line}")
+      (filter wrong catalog.entries)))
+
+-- # Documents that are missing
+
+test "documents that are absent or damaged are refused with a reason" = withScratchDir
+  (dir => expectAll [
+    expectErrContains
+      "\{dir}/release.json: it cannot be read"
+      (map (c => c.digest) (loadInstalled dir)),
+    match (do
+      writeFile "\{dir}/release.json" "{\"version\":\"1.2.3\"}"
+      makeDirAll "\{dir}/stdlib"
+      writeFile
+        "\{dir}/stdlib/inventory.json"
+        "[{\"module\":\"m\",\"name\":\"n\",\"signature\":\"n : Int\"}]")
+      Err why => fail (display why)
+      Ok _ =>
+        expectErrContains
+          "generated by an older `medaka doc`"
+          (map (c => c.digest) (loadInstalled dir)),
+  ])

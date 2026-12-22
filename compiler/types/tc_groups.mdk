@@ -821,9 +821,9 @@ guardArmEVars (GuardArm guards body) =
   flatMap guardEVars guards ++ allEVars body
 
 sectionEVars : Section -> List String
-sectionEVars (SecBare op) = [op]
-sectionEVars (SecRight op e) = op :: allEVars e
-sectionEVars (SecLeft e op) = op :: allEVars e
+sectionEVars (SecBare op _) = [op]
+sectionEVars (SecRight op e _) = op :: allEVars e
+sectionEVars (SecLeft e op _) = op :: allEVars e
 
 letBindEVars : LetBind -> List String
 letBindEVars (LetBind _ clauses _ _) = flatMap funClauseEVars clauses
@@ -906,10 +906,10 @@ freeEVars bound (ESetLit _ es) = flatMap (freeEVars bound) es
 freeEVars bound (EDo _ stmts) = freeStmtsEVars bound stmts
 freeEVars bound (EStringInterp parts) = flatMap (freeInterpEVars bound) parts
 freeEVars bound (EGuards arms) = flatMap (freeGuardArmEVars bound) arms
-freeEVars bound (ESection (SecBare op)) = freeName bound op
-freeEVars bound (ESection (SecRight op e)) =
+freeEVars bound (ESection (SecBare op _)) = freeName bound op
+freeEVars bound (ESection (SecRight op e _)) =
   freeName bound op ++ freeEVars bound e
-freeEVars bound (ESection (SecLeft e op)) =
+freeEVars bound (ESection (SecLeft e op _)) =
   freeName bound op ++ freeEVars bound e
 -- Leaves.  `EMethodRef` and `EVarAt` never reach the dependency graph (see
 -- `allEVars`'s catch-all), and are not counted there either.

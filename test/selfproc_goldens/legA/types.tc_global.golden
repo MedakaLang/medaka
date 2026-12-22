@@ -88,8 +88,8 @@ inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -
 inferMethodBody : TcEnv -> IfaceRef -> MethodBodyKind -> (List String, Ty, List (String, List Kind)) -> String -> List Pat -> Expr -> Unit
 inferOneIfaceDefaults : TcEnv -> Decl -> Unit
 inferOneImpl : TcEnv -> List String -> ClassEnv -> Int -> Decl -> Unit
-inferPlainImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List ImplMethod -> Unit
-inferRequiresImpl : TcEnv -> List String -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> Unit
+inferPlainImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List ImplMethod -> ImplSource -> Unit
+inferRequiresImpl : TcEnv -> List String -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> ImplSource -> Unit
 inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
@@ -99,6 +99,7 @@ methodBodyOwnTyparams : MethodBodyKind -> List String -> List String
 methodConstraintSlotIds : List String -> Ty -> List (String, Mono) -> List Int
 methodLevelConstraintMonos : List String -> Ty -> List (String, Mono) -> List Mono
 narrowedImplHead : String -> ImplBodySite -> String
+noteImplMethods : ModuleCtx -> List (String, Mono) -> List Ty -> ImplSource -> List ScopedImplMethod -> Unit
 numCallObls : GraphCtx -> List UObligation -> List UObligation
 numChannelRootSet : List UObligation -> List Mono -> Map String Unit
 numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
@@ -115,7 +116,7 @@ reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (If
 requireArgsAreRoot : Int -> List (String, Mono) -> List Ty -> Bool
 requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
-scopeImplMethods : ModuleCtx -> ScopeId -> List ImplMethod -> List ScopedImplMethod
+scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod
 slotKindsFor : List Kind -> List Ty -> List (Option Kind, Ty)
 substParams : List String -> List (String, Ty) -> List Ty
 superHeadCovers : List Ty -> List Ty -> Bool

@@ -19,8 +19,9 @@ import test_process.{
 
 unitTests : List String
 unitTests = [
-  "framing_test.mdk", "supervisor_test.mdk", "worker_test.mdk",
-  "workspace_test.mdk"
+  "docs_catalog_test.mdk", "docs_ranking_test.mdk", "docs_search_test.mdk",
+  "docs_tools_test.mdk", "framing_test.mdk", "supervisor_test.mdk",
+  "worker_test.mdk", "workspace_test.mdk"
 ]
 
 test "every unit test file of the project is run here" =

@@ -38,6 +38,8 @@ import types.tc_state.{
   emptyMethodEnv,
 }
 import frontend.ast.{
+  ImplSource,
+  implIfaceLoc,
   Constraint(..),
   DataVis(..),
   Decl(..),
@@ -804,9 +806,10 @@ export
 ieRowMethodNames : ImplRow -> List String
 ieRowMethodNames (ImplRow _ _ _ _ _ ms _) = ms
 
+-- The span of the interface name the impl writes: none for a derived impl.
 export
 ieRowLoc : ImplRow -> Option Loc
-ieRowLoc (ImplRow _ _ _ _ _ _ l) = l
+ieRowLoc (ImplRow _ _ _ _ _ _ source) = implIfaceLoc source
 
 emptyImplAcc : ImplAcc
 emptyImplAcc = ImplAcc {
@@ -849,19 +852,19 @@ buildImplEnvGo (m :: rest) ia =
 -- (`stampGraphDecls`); normalising here as well would give the engines, which
 -- read the same `DImpl`, a different head from the one selection chose.
 implDeclFacts : List Decl ->
-  List (IfaceRef, List Ty, List Require, List String, Option Loc)
+  List (IfaceRef, List Ty, List Require, List String, ImplSource)
 implDeclFacts prog = flatMap implDeclFact prog
 
 implDeclFact : Decl ->
-  List (IfaceRef, List Ty, List Require, List String, Option Loc)
+  List (IfaceRef, List Ty, List Require, List String, ImplSource)
 implDeclFact (DAttrib _ d) = implDeclFact d
-implDeclFact (DImpl { iface, tys, reqs, methods, implOrigin, implIfaceLoc, ... }) = [
+implDeclFact (DImpl { iface, tys, reqs, methods, implOrigin, implSource, ... }) = [
   (
     IfaceRef { irName = iface, irOrigin = implOrigin },
     tys,
     reqs,
     map implMethodNameTc methods,
-    implIfaceLoc,
+    implSource,
   ),
 ]
 implDeclFact _ = []
@@ -869,13 +872,13 @@ implDeclFact _ = []
 implRowsOf : String ->
   Int ->
   Int ->
-  List (IfaceRef, List Ty, List Require, List String, Option Loc) ->
+  List (IfaceRef, List Ty, List Require, List String, ImplSource) ->
   List ImplRow
 implRowsOf mid ord seq0 xs0 = go seq0 xs0
   where
     go _ [] = []
-    go seq ((iface, tys, reqs, ms, loc) :: rest) =
-      ImplRow ord (InstRef mid ord seq) iface tys reqs ms loc
+    go seq ((iface, tys, reqs, ms, source) :: rest) =
+      ImplRow ord (InstRef mid ord seq) iface tys reqs ms source
         :: go (seq + 1) rest
 
 -- Files each row in `ieRows` and the three index buckets.  `ieRows` is left newest

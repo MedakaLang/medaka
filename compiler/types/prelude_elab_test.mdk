@@ -8,12 +8,13 @@
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail, labelFail}
 import test_process.{underRoot}
 import frontend.ast.{
-  Addr(..), Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..),
-  EvVal(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  Lit(..), MethodDefault(..), Pat(..), RecPatField(..), Section(..),
-  TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
-  noBinderId, noDeclLoc, PropParam(..), DataVis(..), ExternDecl(..)
+  OpPlace(..), ImplSource(..), Addr(..), Arm(..), BinderId(..), Decl(..),
+  DoStmt(..), EvEntry(..), EvId(..), EvVal(..), Expr(..), FieldAssign(..),
+  FunClause(..), Guard(..), GuardArm(..), NameRef(..), IfaceMethod(..),
+  ImplMethod(..), InterpPart(..), LetBind(..), Lit(..), MethodDefault(..),
+  Pat(..), RecPatField(..), Section(..), TyConOrigin(..), Ty(..), UsePath(..),
+  Ident(..), Ns(..), identOriginBuiltin, noBinderId, noDeclLoc, PropParam(..),
+  DataVis(..), ExternDecl(..)
 }
 import frontend.ast_codec.{declsSExp}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -495,7 +496,7 @@ declRows = [
       reqs = [],
       methods = [ImplMethod "m" [boundVar] var],
       implOrigin = OriginUnresolved,
-      implIfaceLoc = None,
+      implSource = WrittenImpl None,
     },
   ),
   ("DProp", DProp False "p" [] binding),
@@ -550,8 +551,8 @@ exprRows =
       ("EDoOrigin", EDoOrigin noDeclLoc binding),
       ("EApp", EApp var binding),
       ("EIf", EIf var var binding),
-      ("EBinOp", EBinOp "+" var binding ev),
-      ("EUnOp", EUnOp "-" binding ev),
+      ("EBinOp", EBinOp "+" var binding (OpPlace noDeclLoc ev)),
+      ("EUnOp", EUnOp "-" binding (OpPlace noDeclLoc ev)),
       ("EInfix", EInfix "+" var binding),
       ("EFieldAccess", EFieldAccess binding "f" ev),
       (
@@ -570,8 +571,8 @@ exprRows =
       ("EAnnot", EAnnot binding (TyVar "a")),
       ("EHeadAnnot", EHeadAnnot binding (TyVar "a")),
       ("EStringInterp", EStringInterp [InterpStr "s", InterpExpr binding]),
-      ("ESection right", ESection (SecRight "+" binding)),
-      ("ESection left", ESection (SecLeft binding "+")),
+      ("ESection right", ESection (SecRight "+" binding noDeclLoc)),
+      ("ESection left", ESection (SecLeft binding "+" noDeclLoc)),
       ("EMapLit", EMapLit "M" [(var, binding)]),
       ("ESetLit", ESetLit "S" [binding]),
       ("EAsPat", EAsPat "x" binding),
@@ -587,7 +588,7 @@ leafRows =
       [
         ("ELit", ELit (LInt 1)),
         ("EVar", var),
-        ("ESection bare", ESection (SecBare "+")),
+        ("ESection bare", ESection (SecBare "+" noDeclLoc)),
         ("EMethodRef", EMethodRef "m"),
         ("EDictApp", EDictApp "d"),
         ("EVarAt", EVarAt "x" AGlobal),
@@ -795,7 +796,7 @@ everyKind = [
     reqs = [],
     methods = [ImplMethod "m" [siteVar "x" 6] var],
     implOrigin = OriginUnresolved,
-    implIfaceLoc = None,
+    implSource = WrittenImpl None,
   },
   DTypeAlias {
     tyAliasPub = False,

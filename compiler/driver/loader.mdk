@@ -2089,6 +2089,29 @@ rewrittenPath (EdgeTo { written, id }) path =
   if key == written then path else rewriteUsePath key path
 rewrittenPath (EdgeMissing _ _ _) path = path
 
+-- [prog] with each import naming the key [keyOf] answers for the module it reads, by
+-- the rules `importEdges` and `rewriteDecls` apply in a load: `import a.b` reads the
+-- module `a.b` when there is one.  An import [keyOf] has no answer for is left as
+-- written.  A tool that indexes files outside a load keys their imports with this.
+export
+rekeyImports : (String -> <IO> Option String) -> List Decl -> <IO> List Decl
+rekeyImports keyOf prog = map rekeyed prog
+  where
+    rekeyed (DUse exported path loc) =
+      let m = useModId path
+      if m == "core" then
+        DUse exported path loc
+      else
+        DUse exported (rekeyedPath (importSpelling m path) path) loc
+    rekeyed d = d
+    rekeyedPath (ReadsModule m) path = rewrittenTo (keyOf m) m path
+    rekeyedPath (ModuleElseName whole m) path = match keyOf whole
+      Some key => UseName [key]
+      None => rewrittenTo (keyOf m) m path
+    rewrittenTo None _ path = path
+    rewrittenTo (Some key) m path =
+      if key == m then path else rewriteUsePath key path
+
 -- ── DFS topological sort (dependency-first; leaves before roots) ──
 --
 -- threads (visited, acc): visited = modules fully processed (Done); the stack

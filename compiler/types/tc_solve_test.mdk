@@ -13,7 +13,7 @@
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFalse, expectTrue
 }
-import frontend.ast.{Loc(..), Route(..)}
+import frontend.ast.{ImplSource(..), Loc(..), Route(..)}
 import frontend.parser.{parse}
 import types.effect_rows.{EffRow(..), pureRow}
 import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
@@ -370,7 +370,8 @@ test "the arguments of a projected obligation are the ones it was built over" =
 
 -- A commit's instance row; the tests tell commits apart by the goal arguments filed with it.
 commitRow : ImplRow
-commitRow = ImplRow 0 (InstRef "probe" 0 0) (ifaceOf "A") [] [] [] None
+commitRow =
+  ImplRow 0 (InstRef "probe" 0 0) (ifaceOf "A") [] [] [] (WrittenImpl None)
 
 -- The variable ids the table of determined rows is keyed by, ascending.
 filedUnder : ModuleCtx -> List Int

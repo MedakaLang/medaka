@@ -22,6 +22,7 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{
+  OpPlace(..),
   Decl(..),
   EvId(..),
   Expr(..),
@@ -288,8 +289,8 @@ bodiesOf name grouped = map snd (clausesOf name grouped)
 -- word for its kind.
 export
 nodesOf : Expr -> List (String, EvId)
-nodesOf (EBinOp _ l r ev) = minted "op" ev ++ nodesOf l ++ nodesOf r
-nodesOf (EUnOp _ x ev) = minted "op" ev ++ nodesOf x
+nodesOf (EBinOp _ l r (OpPlace _ ev)) = minted "op" ev ++ nodesOf l ++ nodesOf r
+nodesOf (EUnOp _ x (OpPlace _ ev)) = minted "op" ev ++ nodesOf x
 nodesOf (EFieldAccess e _ ev) = minted "head" ev ++ nodesOf e
 nodesOf (ENumLit _ ev _) = minted "lit" ev
 nodesOf (EMethodAt _ _ ev) = minted "method" ev
@@ -354,6 +355,7 @@ aliasingOf m dest inner =
     m.mcGraph
     GKArgStamp
     inner
+    (EvId "m" 0)
     (PendingEntry
       "f"
       dest
@@ -487,19 +489,19 @@ test "the arithmetic, comparison and unary operators name their interface method
 
 test "arithmetic without a prelude Num records one scalar arithmetic goal" =
   let m = scoped ()
-  recordBinopGoals m "+" (Ref RNone) intM
+  recordBinopGoals m (EvId "m" 0) "+" (Ref RNone) intM
   expectEqual ["GKArithSite"] (goalKinds m)
 
 test "a comparison records a binop site goal and an operator that is neither records nothing" =
   let m = scoped ()
-  recordBinopGoals m "==" (Ref RNone) intM
-  recordBinopGoals m "&&" (Ref RNone) boolM
+  recordBinopGoals m (EvId "m" 0) "==" (Ref RNone) intM
+  recordBinopGoals m (EvId "m" 0) "&&" (Ref RNone) boolM
   expectEqual ["GKBinopSite"] (goalKinds m)
 
 test "unary minus records an unop site goal and bang records nothing" =
   let m = scoped ()
-  recordUnopSite m "-" (Ref RNone) intM
-  recordUnopSite m "!" (Ref RNone) boolM
+  recordUnopSite m (EvId "m" 0) "-" (Ref RNone) intM
+  recordUnopSite m (EvId "m" 0) "!" (Ref RNone) boolM
   expectEqual ["GKUnopSite"] (goalKinds m)
 
 test "an operator obligation is recorded only where the prelude's class is present" =
@@ -1012,6 +1014,7 @@ methodReturnProbeSlotCase prev ownedRow foreignRow retainOwner =
   let _ =
     recordSite
       env
+      (EvId "m" 0)
       "make"
       ownedRow.msrScheme
       (Ref "")

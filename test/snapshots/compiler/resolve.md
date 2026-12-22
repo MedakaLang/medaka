@@ -1,5 +1,5 @@
 # META
-source_lines=7088
+source_lines=6799
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -24,6 +24,11 @@ stages=DESUGAR,MARK
 import support.diag_codes.{DiagCode(..)}
 import string as S
 import char as Char
+import support.foreign_names.{
+  exportAliases, foreignCtorAliases, foreignTypeAliases, foreignValueAliases,
+  haskellCtorAliases, haskellTypeAliases, haskellValueAliases, interfaceAliases,
+  libraryRenames
+}
 import support.stage_count.{stageBump}
 import frontend.ast.{
   patBindings,
@@ -979,6 +984,7 @@ checkAuthorityName : List String -> Option Loc -> String -> List ResError
 checkAuthorityName bound cur n =
   if contains n bound then [] else [UnboundAuthority n cur]
 
+export
 builtInEffects : List String
 builtInEffects = [
   "IO", "Rand", "Stdout", "Stderr", "Stdin", "Clock", "Env", "Exec", "Net",
@@ -1814,206 +1820,6 @@ layerKeys own prelude = omKeys (omFromNames (omKeys own) prelude)
 localBinding : Env -> Scope -> String -> Bool
 localBinding env scope n = scopeMem n scope || omHasKey n env.localValues
 
--- "did you mean" for an unbound name: the nearest in-scope value name by
--- Levenshtein distance (ERROR-QUALITY §4.1).  Suggest only when the distance is
--- small absolutely (≤ 2) AND small relative to the name length (≤ max(1, len/3)).
--- Names shorter than 3 chars never suggest: a 1-2 char name sits within edit
--- distance 1 of many unrelated short names (`x` → `e`), which is pure noise.
--- Ties break lexicographically.  Local (`scope`) names are tried first so a
--- mistyped local outranks an equidistant prelude name (a local typo most likely
--- meant a local).
--- ── Curated Haskell→Medaka alias tables (ERROR-QUALITY F-dimension) ───────
--- LLMs are trained heavily on Haskell and reflexively reach for Haskell names
--- that Medaka deliberately renamed.  When an unbound/unknown name EXACTLY
--- matches one of these, the `suggest*` functions below surface the Medaka
--- equivalent with priority over the generic edit-distance did-you-mean: an
--- exact foreign-name match is higher-confidence than a fuzzy same-language
--- one (and often wins where edit distance wouldn't even fire — `fmap`→`map`
--- is edit-distance 2 on a 4-char word).  One table per namespace, kept
--- together here rather than scattered by call site.
-haskellTypeAliases : List (String, String)
-haskellTypeAliases = [
-  ("Functor", "Mappable"),
-  ("Monad", "Thenable"),
-  ("Maybe", "Option"),
-  ("Either", "Result"),
-]
-
-haskellValueAliases : List (String, String)
-haskellValueAliases = [
-  ("fmap", "map"),
-  ("return", "pure"),
-  ("show", "debug"),
-  ("mappend", "append"),
-  ("mempty", "empty"),
-  ("foldr", "foldRight"),
-  ("foldl", "fold"),
-  ("concatMap", "flatMap"),
-  ("concat", "flat"),
-  ("mapM_", "each"),
-  ("forM_", "each"),
-  ("traverse_", "each"),
-  ("fromMaybe", "optionOr"),
-  ("isJust", "isSome"),
-  ("isNothing", "isNone"),
-  ("print", "println"),
-  ("error", "panic"),
-  ("undefined", "panic"),
-  ("id", "identity"),
-  ("null", "isEmpty"),
-  ("maybe", "option"),
-  ("either", "result"),
-  ("isLeft", "isErr"),
-  ("isRight", "isOk"),
-  ("fromJust", "optionOrPanic"),
-  ("mapM", "traverse"),
-  ("forM", "traverse"),
-  ("even", "isEven"),
-  ("odd", "isOdd"),
-  ("ord", "charCode"),
-  ("chr", "charFromCode"),
-  ("fromIntegral", "intToFloat"),
-  ("ceiling", "ceil"),
-  ("exitWith", "exit"),
-  ("getLine", "readLine"),
-  ("getContents", "readAll"),
-  ("getArgs", "args"),
-]
-
--- A prelude value as Python, JavaScript, Rust, Scala, Elm or the shell names
--- it, or under the name `validation` gives its own conversion of that shape.
--- The answer is the bare did-you-mean: no one language owns these names.
-foreignValueAliases : List (String, String)
-foreignValueAliases = [
-  ("len", "length"),
-  ("strlen", "stringLength"),
-  ("str", "display"),
-  ("toString", "display"),
-  ("input", "readLine"),
-  ("puts", "println"),
-  ("echo", "println"),
-  ("die", "panic"),
-  ("environ", "environment"),
-  ("flatten", "flat"),
-  ("foldLeft", "fold"),
-  ("unwrap", "optionOrPanic"),
-  ("unwrapOr", "optionOr"),
-  ("unwrap_or", "optionOr"),
-  ("getOrElse", "optionOr"),
-  ("withDefault", "optionOr"),
-  ("toResult", "okOr"),
-  ("fromResult", "toOption"),
-  ("true", "True"),
-  ("false", "False"),
-]
-
--- The same for a type of the prelude.
-foreignTypeAliases : List (String, String)
-foreignTypeAliases = [
-  ("Integer", "Int"),
-  ("Double", "Float"),
-  ("Boolean", "Bool"),
-  ("Str", "String"),
-  ("Text", "String"),
-]
-
--- An interface of the prelude under the name another language gives it.
-export
-interfaceAliases : List (String, String)
-interfaceAliases = [
-  ("Show", "Debug"),
-  ("Functor", "Mappable"),
-  ("Monad", "Thenable"),
-  ("PartialEq", "Eq"),
-  ("PartialOrd", "Ord"),
-  ("Hash", "Hashable"),
-]
-
--- A value another language's library has under one name and this one has under
--- another, in a module rather than the prelude: the name written, the library's
--- name, and the modules it is meant in.  A row answers only where one of those
--- modules exports the library's name, and the answer names that module: a
--- module that exports the same name for another type (`parse` of `json`) is not
--- what the writer of `parseInt` was after.
-libraryRenames : List (String, (String, List String))
-libraryRenames = [
-  ("isAlpha", ("isAlphaAscii", ["char"])),
-  ("isalpha", ("isAlphaAscii", ["char"])),
-  ("isLetter", ("isAlphaAscii", ["char"])),
-  ("isAlphabetic", ("isAlphaAscii", ["char"])),
-  ("isAlphaNum", ("isAlphaNumAscii", ["char"])),
-  ("isAlnum", ("isAlphaNumAscii", ["char"])),
-  ("isalnum", ("isAlphaNumAscii", ["char"])),
-  ("isAlphanumeric", ("isAlphaNumAscii", ["char"])),
-  ("isAlphaNumeric", ("isAlphaNumAscii", ["char"])),
-  ("isLetterOrDigit", ("isAlphaNumAscii", ["char"])),
-  ("isNumeric", ("isDigit", ["char"])),
-  ("isWhitespace", ("isSpace", ["char"])),
-  ("isUpper", ("isUpperAscii", ["char"])),
-  ("isupper", ("isUpperAscii", ["char"])),
-  ("isLower", ("isLowerAscii", ["char"])),
-  ("islower", ("isLowerAscii", ["char"])),
-  ("isPunctuation", ("isPunctAscii", ["char"])),
-  ("isPunct", ("isPunctAscii", ["char"])),
-  ("isdigit", ("isDigit", ["char"])),
-  ("isspace", ("isSpace", ["char"])),
-  ("upper", ("toUpper", ["string"])),
-  ("toUpperCase", ("toUpper", ["string"])),
-  ("lower", ("toLower", ["string"])),
-  ("toLowerCase", ("toLower", ["string"])),
-  ("strip", ("trim", ["string"])),
-  ("lstrip", ("trimLeft", ["string"])),
-  ("trimStart", ("trimLeft", ["string"])),
-  ("rstrip", ("trimRight", ["string"])),
-  ("trimEnd", ("trimRight", ["string"])),
-  ("startswith", ("startsWith", ["string"])),
-  ("isPrefixOf", ("startsWith", ["list", "string"])),
-  ("endswith", ("endsWith", ["string"])),
-  ("isSuffixOf", ("endsWith", ["list", "string"])),
-  ("isInfixOf", ("contains", ["string"])),
-  ("includes", ("contains", ["string"])),
-  ("substring", ("sliceClamped", ["string"])),
-  ("substr", ("sliceClamped", ["string"])),
-  ("splitOn", ("split", ["list", "string"])),
-  ("splitlines", ("lines", ["string"])),
-  ("parseInt", ("parse", ["int"])),
-  ("parseFloat", ("parse", ["float"])),
-  ("enumerate", ("indexed", ["list"])),
-  ("zipWithIndex", ("indexed", ["list"])),
-  ("imap", ("mapWithIndex", ["array", "list"])),
-  ("sorted", ("sort", ["array", "list"])),
-  ("reversed", ("reverse", ["array", "list", "string"])),
-  ("uniq", ("unique", ["list"])),
-  ("nub", ("unique", ["list"])),
-  ("nubBy", ("uniqueBy", ["list"])),
-  ("distinct", ("unique", ["list"])),
-  ("dedup", ("unique", ["list"])),
-  ("catMaybes", ("somes", ["list"])),
-  ("mapMaybe", ("filterMap", ["list"])),
-  ("lefts", ("errs", ["list"])),
-  ("rights", ("oks", ["list"])),
-  ("scanl", ("scan", ["list", "seq"])),
-  ("scanLeft", ("scan", ["list", "seq"])),
-  ("mapAccumL", ("mapAccum", ["list"])),
-  ("mapAccumR", ("mapAccumRight", ["list"])),
-  ("foldlWithKey", ("foldWithKey", ["map"])),
-  ("foldrWithKey", ("foldRightWithKey", ["map"])),
-  ("scanr", ("scanRight", ["list"])),
-  ("chunksOf", ("chunks", ["list"])),
-  ("mod", ("floorMod", ["int"])),
-]
-
-haskellCtorAliases : List (String, String)
-haskellCtorAliases = [
-  ("Just", "Some"),
-  ("Nothing", "None"),
-  ("Left", "Err"),
-  ("Right", "Ok"),
-  ("LT", "Lt"),
-  ("EQ", "Eq"),
-  ("GT", "Gt"),
-]
-
 -- Added to the import answer for a name that another language also gives to a
 -- prelude value: the modules that export the name may not hold the function
 -- the writer has in mind.
@@ -2024,12 +1830,8 @@ preludeNameNote n =
       "; or write `\{sug}`, the prelude's name for what other languages call `\{n}`"
     None => ""
 
--- A constructor as a language other than Haskell names it.
-foreignCtorAliases : List (String, String)
-foreignCtorAliases = [("Less", "Lt"), ("Equal", "Eq"), ("Greater", "Gt")]
-
--- Was `sug` produced by looking `bad` up in one of the three alias tables
--- above (as opposed to falling out of generic edit-distance search)?  Used by
+-- Was `sug` produced by looking `bad` up in one of the Haskell alias
+-- tables (as opposed to falling out of generic edit-distance search)?  Used by
 -- `resErrorHelp` to decide whether to append the "(… is Haskell …)" note.
 isHaskellAliasPair : String -> String -> Bool
 isHaskellAliasPair bad sug =
@@ -2042,7 +1844,7 @@ optStrEq (Some x) sug = x == sug
 optStrEq None _ = False
 
 -- The CLI-text parenthetical appended after a did-you-mean hint when it came
--- from a curated alias, e.g. " (Haskell's `fmap` is `map` in Medaka)".  A
+-- from a curated alias, naming the Haskell spelling and the Medaka one.  A
 -- Rust `Ordering` spelling names the type, since `Eq` alone reads as the
 -- interface.  Empty string (no-op append) when the hint is a plain
 -- edit-distance suggestion.
@@ -2121,106 +1923,14 @@ suggestExportName exp n =
 -- meant in.
 aliasAmong : String -> List String -> String -> Option String
 aliasAmong mid names n =
-  let aliases =
-    haskellValueAliases
-      ++ haskellCtorAliases
-      ++ foreignCtorAliases
-      ++ haskellTypeAliases
-      ++ memberAliases
-      ++ renamesMeantIn mid
   let answers alias = fst alias == n && contains (snd alias) names
-  map snd (find answers aliases)
-
--- The rows of `libraryRenames` meant in module [mid], as (name written, the
--- library's name).
-renamesMeantIn : String -> List (String, String)
-renamesMeantIn mid = flatMap (renameMeantIn mid) libraryRenames
-
-renameMeantIn : String ->
-  (String, (String, List String)) ->
-  List (String, String)
-renameMeantIn mid (written, (sug, homes)) =
-  if contains mid homes then [(written, sug)] else []
+  map snd (find answers (exportAliases mid))
 
 -- The nearest of [names] to [n] by edit distance; a name shorter than three
 -- characters is too short to guess from.
 nearestAmong : List String -> String -> Option String
 nearestAmong names n =
   if stringLength n < 3 then None else bestOfNames (sugQueryOf n) names
-
--- What other languages call a container's operations, beside what this
--- library calls them.  A row answers only for a module that exports its
--- right-hand name, so one foreign name can have a row per spelling the
--- library uses: `len` is `size` where a module has `size`, and `length` where
--- it has that.
-memberAliases : List (String, String)
-memberAliases = [
-  ("put", "insert"),
-  ("add", "insert"),
-  ("set", "insert"),
-  ("lookup", "get"),
-  ("find", "get"),
-  ("findWithDefault", "getOr"),
-  ("member", "has"),
-  ("contains", "has"),
-  ("containsKey", "has"),
-  ("remove", "delete"),
-  ("erase", "delete"),
-  ("toList", "entries"),
-  ("items", "entries"),
-  ("assocs", "entries"),
-  ("elems", "values"),
-  ("length", "size"),
-  ("len", "size"),
-  ("len", "length"),
-  ("size", "length"),
-  ("size", "fileSize"),
-  ("nth", "get"),
-  ("at", "get"),
-  ("elemAt", "get"),
-  ("indexOf", "elemIndex"),
-  ("merge", "union"),
-  ("getOrElse", "getOr"),
-  ("getOrDefault", "getOr"),
-  ("set", "setInPlace"),
-  ("fromString", "encodeUtf8"),
-  ("encode", "encodeUtf8"),
-  ("toString", "decodeUtf8"),
-  ("decode", "decodeUtf8"),
-  ("loads", "parse"),
-  ("fromString", "parse"),
-  ("decode", "parse"),
-  ("dumps", "render"),
-  ("stringify", "render"),
-  ("toString", "render"),
-  ("encode", "render"),
-  ("prettyPrint", "pretty"),
-  ("field", "get"),
-  ("mkdir", "makeDirAll"),
-  ("mkdirs", "makeDirAll"),
-  ("makedirs", "makeDirAll"),
-  ("copy", "copyFile"),
-  ("cp", "copyFile"),
-  ("walk", "walkFiles"),
-  ("rmtree", "removeTree"),
-  ("tempDir", "withTempDir"),
-  ("mktemp", "withTempDir"),
-  ("exec", "run"),
-  ("system", "run"),
-  ("call", "run"),
-  ("output", "run"),
-  ("check_output", "run"),
-  ("shell", "run"),
-  ("spawn", "start"),
-  ("popen", "start"),
-  ("kill", "signal"),
-  ("ext", "extname"),
-  ("isabs", "isAbsolute"),
-  ("parent", "dirname"),
-  ("name", "basename"),
-  ("replace", "replaceFirst"),
-  ("mustCompile", "compileOrPanic"),
-]
 
 -- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
 -- match takes priority; otherwise same policy as `suggestName` (nearest by
@@ -2825,9 +2535,9 @@ fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
   _ => []
 
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
-checkSection _ _ _ (SecBare _) = []
-checkSection cur env scope (SecRight _ e) = checkExpr cur env scope e
-checkSection cur env scope (SecLeft e _) = checkExpr cur env scope e
+checkSection _ _ _ (SecBare _ _) = []
+checkSection cur env scope (SecRight _ e _) = checkExpr cur env scope e
+checkSection cur env scope (SecLeft e _ _) = checkExpr cur env scope e
 
 -- ── check_decl ────────────────────────────────────────────────────────────
 -- Decl-level entry: `cur` starts at `None` (no enclosing expr span yet); the body's `ELoc`
@@ -3025,6 +2735,7 @@ builtinNames = BuiltinNames {
   bnLabels = builtInEffects,
 }
 
+export
 primitiveTypes : List String
 primitiveTypes = [
   "Int", "Float", "String", "Char", "Bool", "Unit", "List", "Ref", "Array",
@@ -6106,9 +5817,9 @@ stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
 stampKv env (k, v) = (stampExpr env k, stampExpr env v)
 
 stampSection : StampEnv -> Section -> Section
-stampSection _ (sec@(SecBare _)) = sec
-stampSection env (SecRight op e) = SecRight op (stampExpr env e)
-stampSection env (SecLeft e op) = SecLeft (stampExpr env e) op
+stampSection _ (sec@(SecBare _ _)) = sec
+stampSection env (SecRight op e at) = SecRight op (stampExpr env e) at
+stampSection env (SecLeft e op at) = SecLeft (stampExpr env e) op at
 
 -- ── decl-level walk ─────────────────────────────────────────────────────────
 -- Each top-level fn's params shadow-insert (id 0) over `top`; sibling top-level
@@ -6737,9 +6448,9 @@ unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
 unqualKv ctx (k, v) = (unqualExpr ctx k, unqualExpr ctx v)
 
 unqualSection : AliasCtx -> Section -> Section
-unqualSection _ (SecBare op) = SecBare op
-unqualSection ctx (SecRight op e) = SecRight op (unqualExpr ctx e)
-unqualSection ctx (SecLeft e op) = SecLeft (unqualExpr ctx e) op
+unqualSection _ (SecBare op at) = SecBare op at
+unqualSection ctx (SecRight op e at) = SecRight op (unqualExpr ctx e) at
+unqualSection ctx (SecLeft e op at) = SecLeft (unqualExpr ctx e) op at
 
 -- ── the DECLARATION layer (#1110) ───────────────────────────────────────────
 -- The walk above stamps OCCURRENCES — every `TyCon` head written in a signature.
@@ -7095,6 +6806,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("char") "Char"))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "interfaceAliases" false) (mem "libraryRenames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
@@ -7268,7 +6980,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkEffAtoms" ((PVar "bound") (PVar "cur") (PVar "env") (PVar "atoms")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EBinOp "++" (EApp (EApp (EApp (EVar "checkEffect") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur"))) (EVar "env")) (EFieldAccess (EVar "a") "eatLabel")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkAuthorityName") (EVar "bound")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur")))) (EApp (EVar "effParamNames") (EFieldAccess (EVar "a") "eatParam")))))) (EVar "atoms")))
 (DTypeSig false "checkAuthorityName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkAuthorityName" ((PVar "bound") (PVar "cur") (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "bound")) (EListLit) (EListLit (EApp (EApp (EVar "UnboundAuthority") (EVar "n")) (EVar "cur")))))
-(DTypeSig false "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "builtInEffects" () (EListLit (ELit (LString "IO")) (ELit (LString "Rand")) (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Net")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Signal")) (ELit (LString "FFI"))))
 (DTypeSig false "checkEffect" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkEffect" ((PVar "cur") (PVar "env") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "ambiguousSpaceImporters") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsEffect")) (EVar "e")) (arm (PCon "Some" (PVar "mods")) () (EListLit (EApp (EApp (EApp (EVar "AmbiguousEffect") (EVar "e")) (EVar "mods")) (EVar "cur")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "e")) (EVar "builtInEffects")) (EApp (EApp (EVar "contains") (EVar "e")) (EFieldAccess (EVar "env") "effects"))) (EListLit) (EListLit (EApp (EApp (EVar "UnknownEffect") (EVar "e")) (EVar "cur")))))))
@@ -7486,24 +7198,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "layerKeys" ((PVar "own") (PVar "prelude")) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EVar "omKeys") (EVar "own"))) (EVar "prelude"))))
 (DTypeSig false "localBinding" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
-(DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellTypeAliases" () (EListLit (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "Maybe")) (ELit (LString "Option"))) (ETuple (ELit (LString "Either")) (ELit (LString "Result")))))
-(DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "concat")) (ELit (LString "flat"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty"))) (ETuple (ELit (LString "maybe")) (ELit (LString "option"))) (ETuple (ELit (LString "either")) (ELit (LString "result"))) (ETuple (ELit (LString "isLeft")) (ELit (LString "isErr"))) (ETuple (ELit (LString "isRight")) (ELit (LString "isOk"))) (ETuple (ELit (LString "fromJust")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "mapM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "forM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "even")) (ELit (LString "isEven"))) (ETuple (ELit (LString "odd")) (ELit (LString "isOdd"))) (ETuple (ELit (LString "ord")) (ELit (LString "charCode"))) (ETuple (ELit (LString "chr")) (ELit (LString "charFromCode"))) (ETuple (ELit (LString "fromIntegral")) (ELit (LString "intToFloat"))) (ETuple (ELit (LString "ceiling")) (ELit (LString "ceil"))) (ETuple (ELit (LString "exitWith")) (ELit (LString "exit"))) (ETuple (ELit (LString "getLine")) (ELit (LString "readLine"))) (ETuple (ELit (LString "getContents")) (ELit (LString "readAll"))) (ETuple (ELit (LString "getArgs")) (ELit (LString "args")))))
-(DTypeSig false "foreignValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignValueAliases" () (EListLit (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "strlen")) (ELit (LString "stringLength"))) (ETuple (ELit (LString "str")) (ELit (LString "display"))) (ETuple (ELit (LString "toString")) (ELit (LString "display"))) (ETuple (ELit (LString "input")) (ELit (LString "readLine"))) (ETuple (ELit (LString "puts")) (ELit (LString "println"))) (ETuple (ELit (LString "echo")) (ELit (LString "println"))) (ETuple (ELit (LString "die")) (ELit (LString "panic"))) (ETuple (ELit (LString "environ")) (ELit (LString "environment"))) (ETuple (ELit (LString "flatten")) (ELit (LString "flat"))) (ETuple (ELit (LString "foldLeft")) (ELit (LString "fold"))) (ETuple (ELit (LString "unwrap")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "unwrapOr")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "unwrap_or")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "withDefault")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "toResult")) (ELit (LString "okOr"))) (ETuple (ELit (LString "fromResult")) (ELit (LString "toOption"))) (ETuple (ELit (LString "true")) (ELit (LString "True"))) (ETuple (ELit (LString "false")) (ELit (LString "False")))))
-(DTypeSig false "foreignTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignTypeAliases" () (EListLit (ETuple (ELit (LString "Integer")) (ELit (LString "Int"))) (ETuple (ELit (LString "Double")) (ELit (LString "Float"))) (ETuple (ELit (LString "Boolean")) (ELit (LString "Bool"))) (ETuple (ELit (LString "Str")) (ELit (LString "String"))) (ETuple (ELit (LString "Text")) (ELit (LString "String")))))
-(DTypeSig true "interfaceAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "interfaceAliases" () (EListLit (ETuple (ELit (LString "Show")) (ELit (LString "Debug"))) (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "PartialEq")) (ELit (LString "Eq"))) (ETuple (ELit (LString "PartialOrd")) (ELit (LString "Ord"))) (ETuple (ELit (LString "Hash")) (ELit (LString "Hashable")))))
-(DTypeSig false "libraryRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "libraryRenames" () (EListLit (ETuple (ELit (LString "isAlpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isalpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isLetter")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphabetic")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphaNum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isalnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphanumeric")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphaNumeric")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isLetterOrDigit")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isNumeric")) (ETuple (ELit (LString "isDigit")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isWhitespace")) (ETuple (ELit (LString "isSpace")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isUpper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isupper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isLower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "islower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isPunctuation")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isPunct")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isdigit")) (ETuple (ELit (LString "isDigit")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isspace")) (ETuple (ELit (LString "isSpace")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "upper")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toUpperCase")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lower")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toLowerCase")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "strip")) (ETuple (ELit (LString "trim")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lstrip")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimStart")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "rstrip")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimEnd")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "startswith")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPrefixOf")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "endswith")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isSuffixOf")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "isInfixOf")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "includes")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substring")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substr")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "splitOn")) (ETuple (ELit (LString "split")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "splitlines")) (ETuple (ELit (LString "lines")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "parseInt")) (ETuple (ELit (LString "parse")) (EListLit (ELit (LString "int"))))) (ETuple (ELit (LString "parseFloat")) (ETuple (ELit (LString "parse")) (EListLit (ELit (LString "float"))))) (ETuple (ELit (LString "enumerate")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "zipWithIndex")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "imap")) (ETuple (ELit (LString "mapWithIndex")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "sorted")) (ETuple (ELit (LString "sort")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "reversed")) (ETuple (ELit (LString "reverse")) (EListLit (ELit (LString "array")) (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "uniq")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "nub")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "nubBy")) (ETuple (ELit (LString "uniqueBy")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "distinct")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "dedup")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "catMaybes")) (ETuple (ELit (LString "somes")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mapMaybe")) (ETuple (ELit (LString "filterMap")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "lefts")) (ETuple (ELit (LString "errs")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "rights")) (ETuple (ELit (LString "oks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "scanl")) (ETuple (ELit (LString "scan")) (EListLit (ELit (LString "list")) (ELit (LString "seq"))))) (ETuple (ELit (LString "scanLeft")) (ETuple (ELit (LString "scan")) (EListLit (ELit (LString "list")) (ELit (LString "seq"))))) (ETuple (ELit (LString "mapAccumL")) (ETuple (ELit (LString "mapAccum")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mapAccumR")) (ETuple (ELit (LString "mapAccumRight")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "foldlWithKey")) (ETuple (ELit (LString "foldWithKey")) (EListLit (ELit (LString "map"))))) (ETuple (ELit (LString "foldrWithKey")) (ETuple (ELit (LString "foldRightWithKey")) (EListLit (ELit (LString "map"))))) (ETuple (ELit (LString "scanr")) (ETuple (ELit (LString "scanRight")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "chunksOf")) (ETuple (ELit (LString "chunks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mod")) (ETuple (ELit (LString "floorMod")) (EListLit (ELit (LString "int")))))))
-(DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "preludeNameNote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeNameNote" ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases"))) (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; or write `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`, the prelude's name for what other languages call `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig false "foreignCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignCtorAliases" () (EListLit (ETuple (ELit (LString "Less")) (ELit (LString "Lt"))) (ETuple (ELit (LString "Equal")) (ELit (LString "Eq"))) (ETuple (ELit (LString "Greater")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isHaskellAliasPair" ((PVar "bad") (PVar "sug")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellTypeAliases"))) (EVar "sug")) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellValueAliases"))) (EVar "sug"))) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellCtorAliases"))) (EVar "sug"))))
 (DTypeSig false "optStrEq" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -7522,15 +7218,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
 (DTypeSig false "aliasAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases")) (EApp (EVar "renamesMeantIn") (EVar "mid")))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "find") (EVar "answers")) (EVar "aliases"))))))
-(DTypeSig false "renamesMeantIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "renamesMeantIn" ((PVar "mid")) (EApp (EApp (EVar "flatMap") (EApp (EVar "renameMeantIn") (EVar "mid"))) (EVar "libraryRenames")))
-(DTypeSig false "renameMeantIn" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "renameMeantIn" ((PVar "mid") (PTuple (PVar "written") (PTuple (PVar "sug") (PVar "homes")))) (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "homes")) (EListLit (ETuple (EVar "written") (EVar "sug"))) (EListLit)))
+(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "find") (EVar "answers")) (EApp (EVar "exportAliases") (EVar "mid")))))))
 (DTypeSig false "nearestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
-(DTypeSig false "memberAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "put")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "set")) (ELit (LString "insert"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "fileSize"))) (ETuple (ELit (LString "nth")) (ELit (LString "get"))) (ETuple (ELit (LString "at")) (ELit (LString "get"))) (ETuple (ELit (LString "elemAt")) (ELit (LString "get"))) (ETuple (ELit (LString "indexOf")) (ELit (LString "elemIndex"))) (ETuple (ELit (LString "merge")) (ELit (LString "union"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "getOr"))) (ETuple (ELit (LString "getOrDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "set")) (ELit (LString "setInPlace"))) (ETuple (ELit (LString "fromString")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "encode")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "toString")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "decode")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "loads")) (ELit (LString "parse"))) (ETuple (ELit (LString "fromString")) (ELit (LString "parse"))) (ETuple (ELit (LString "decode")) (ELit (LString "parse"))) (ETuple (ELit (LString "dumps")) (ELit (LString "render"))) (ETuple (ELit (LString "stringify")) (ELit (LString "render"))) (ETuple (ELit (LString "toString")) (ELit (LString "render"))) (ETuple (ELit (LString "encode")) (ELit (LString "render"))) (ETuple (ELit (LString "prettyPrint")) (ELit (LString "pretty"))) (ETuple (ELit (LString "field")) (ELit (LString "get"))) (ETuple (ELit (LString "mkdir")) (ELit (LString "makeDirAll"))) (ETuple (ELit (LString "mkdirs")) (ELit (LString "makeDirAll"))) (ETuple (ELit (LString "makedirs")) (ELit (LString "makeDirAll"))) (ETuple (ELit (LString "copy")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "cp")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "walk")) (ELit (LString "walkFiles"))) (ETuple (ELit (LString "rmtree")) (ELit (LString "removeTree"))) (ETuple (ELit (LString "tempDir")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "mktemp")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "exec")) (ELit (LString "run"))) (ETuple (ELit (LString "system")) (ELit (LString "run"))) (ETuple (ELit (LString "call")) (ELit (LString "run"))) (ETuple (ELit (LString "output")) (ELit (LString "run"))) (ETuple (ELit (LString "check_output")) (ELit (LString "run"))) (ETuple (ELit (LString "shell")) (ELit (LString "run"))) (ETuple (ELit (LString "spawn")) (ELit (LString "start"))) (ETuple (ELit (LString "popen")) (ELit (LString "start"))) (ETuple (ELit (LString "kill")) (ELit (LString "signal"))) (ETuple (ELit (LString "ext")) (ELit (LString "extname"))) (ETuple (ELit (LString "isabs")) (ELit (LString "isAbsolute"))) (ETuple (ELit (LString "parent")) (ELit (LString "dirname"))) (ETuple (ELit (LString "name")) (ELit (LString "basename"))) (ETuple (ELit (LString "replace")) (ELit (LString "replaceFirst"))) (ETuple (ELit (LString "mustCompile")) (ELit (LString "compileOrPanic")))))
 (DTypeSig false "unknownTypeErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownTypeErrors" ((PVar "env") (PVar "n") (PVar "loc")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingType") (EVar "env")) (EVar "n"))) (arm (PList) () (EListLit (EApp (EApp (EApp (EVar "UnknownType") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "suggestType") (EVar "env")) (EVar "n"))))) (arm (PVar "mods") () (EListLit (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EVar "mods")) (EVar "loc"))))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -7650,9 +7340,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "fieldKnownErr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "fieldKnownErr" ((PVar "cur") (PVar "env") (PVar "fname")) (EMatch (EApp (EApp (EVar "ownersOf") (EVar "fname")) (EFieldAccess (EVar "env") "fieldOwnersIdx")) (arm (PList) () (EListLit (EApp (EApp (EVar "UnknownField") (EVar "fname")) (EVar "cur")))) (arm PWild () (EListLit))))
 (DTypeSig false "checkSection" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "checkSection" (PWild PWild PWild (PCon "SecBare" PWild)) (EListLit))
-(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecRight" PWild (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
-(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecLeft" (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
+(DFunDef false "checkSection" (PWild PWild PWild (PCon "SecBare" PWild PWild)) (EListLit))
+(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecRight" PWild (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
+(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecLeft" (PVar "e") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
 (DTypeSig false "checkDecl" (TyFun (TyCon "Env") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "checkDecl" ((PVar "env") (PCon "DFunDef" PWild PWild (PVar "pats") (PVar "body") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EApp (EVar "firstExprLoc") (EVar "body"))) (ELit (LString "parameter list"))) (EVar "pats"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
 (DFunDef false "checkDecl" ((PVar "env") (PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "binds"))))) (EVar "binds")))
@@ -7711,7 +7401,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "tupleCtorTyNames" () (EListLit (ELit (LString "__tuple2__")) (ELit (LString "__tuple3__")) (ELit (LString "__tuple4__")) (ELit (LString "__tuple5__"))))
 (DTypeSig false "builtinNames" (TyCon "BuiltinNames"))
 (DFunDef false "builtinNames" () (ERecordCreate "BuiltinNames" ((fa "bnCtors" (EVar "primitiveConstructors")) (fa "bnTypes" (EBinOp "++" (EVar "primitiveTypes") (EVar "tupleCtorTyNames"))) (fa "bnLabels" (EVar "builtInEffects")))))
-(DTypeSig false "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveTypes" () (EListLit (ELit (LString "Int")) (ELit (LString "Float")) (ELit (LString "String")) (ELit (LString "Char")) (ELit (LString "Bool")) (ELit (LString "Unit")) (ELit (LString "List")) (ELit (LString "Ref")) (ELit (LString "Array")) (ELit (LString "ByteBlock")) (ELit (LString "U8")) (ELit (LString "U16")) (ELit (LString "U32")) (ELit (LString "U64")) (ELit (LString "I32")) (ELit (LString "I64"))))
 (DTypeSig true "primitiveConstructors" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveConstructors" () (EListLit (ELit (LString "True")) (ELit (LString "False"))))
@@ -8550,9 +8240,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "stampKv" (TyFun (TyCon "StampEnv") (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "stampKv" ((PVar "env") (PTuple (PVar "k") (PVar "v"))) (ETuple (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "k")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "v"))))
 (DTypeSig false "stampSection" (TyFun (TyCon "StampEnv") (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "stampSection" (PWild (PAs "sec" (PCon "SecBare" PWild))) (EVar "sec"))
-(DFunDef false "stampSection" ((PVar "env") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))))
-(DFunDef false "stampSection" ((PVar "env") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EVar "op")))
+(DFunDef false "stampSection" (PWild (PAs "sec" (PCon "SecBare" PWild PWild))) (EVar "sec"))
+(DFunDef false "stampSection" ((PVar "env") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EVar "at")))
+(DFunDef false "stampSection" ((PVar "env") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig false "stampDecl" (TyFun (TyCon "StampEnv") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "stampDecl" ((PVar "top") (PCon "DFunDef" (PVar "p") (PVar "n") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "p")) (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "stampPat") (EVar "top"))) (EVar "pats"))) (EApp (EApp (EApp (EVar "stampBody") (EVar "top")) (EVar "pats")) (EVar "body"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "stampDecl" ((PVar "top") (PCon "DProp" (PVar "p") (PVar "n") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "p")) (EVar "n")) (EVar "params")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertBinders") (EApp (EApp (EVar "map") (EVar "propParamBinder")) (EVar "params"))) (EVar "top"))) (EVar "body"))))
@@ -8742,9 +8432,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "unqualKv" (TyFun (TyCon "AliasCtx") (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "unqualKv" ((PVar "ctx") (PTuple (PVar "k") (PVar "v"))) (ETuple (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "k")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "v"))))
 (DTypeSig false "unqualSection" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "unqualSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
-(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
-(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "op")))
+(DFunDef false "unqualSection" (PWild (PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "SecBare") (EVar "op")) (EVar "at")))
+(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "at")))
+(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig true "stampDeclOrigins" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "stampDeclOrigins" ((PVar "mid") (PVar "decls")) (EApp (EApp (EVar "map") (EApp (EVar "stampDeclOrigin") (EVar "mid"))) (EVar "decls")))
 (DTypeSig false "stampDeclOrigin" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -8788,6 +8478,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseAlias ("string") "S"))
 (DUse false (UseAlias ("char") "Char"))
+(DUse false (UseGroup ("support" "foreign_names") ((mem "exportAliases" false) (mem "foreignCtorAliases" false) (mem "foreignTypeAliases" false) (mem "foreignValueAliases" false) (mem "haskellCtorAliases" false) (mem "haskellTypeAliases" false) (mem "haskellValueAliases" false) (mem "interfaceAliases" false) (mem "libraryRenames" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patBindings" false) (mem "patBinders" false) (mem "NameRef" true) (mem "BinderId" false) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "mkIdent" false) (mem "variantFieldTys" false) (mem "letBindName" false) (mem "declBinderNames" false) (mem "propParamName" false) (mem "Loc" true) (mem "declNameLoc" false) (mem "orElseLoc" false) (mem "Lit" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "KindAnn" true) (mem "mapTyInDecl" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "Constraint" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "implMethodName" false) (mem "noDeclLoc" false) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "useMemberLocal" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "programIsCore" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "ExternDecl" true) (mem "authTermNames" false) (mem "effParamNames" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omMapValues" false))))
@@ -8961,7 +8652,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkEffAtoms" ((PVar "bound") (PVar "cur") (PVar "env") (PVar "atoms")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EBinOp "++" (EApp (EApp (EApp (EVar "checkEffect") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur"))) (EVar "env")) (EFieldAccess (EVar "a") "eatLabel")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkAuthorityName") (EVar "bound")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur")))) (EApp (EVar "effParamNames") (EFieldAccess (EVar "a") "eatParam")))))) (EVar "atoms")))
 (DTypeSig false "checkAuthorityName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkAuthorityName" ((PVar "bound") (PVar "cur") (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "bound")) (EListLit) (EListLit (EApp (EApp (EVar "UnboundAuthority") (EVar "n")) (EVar "cur")))))
-(DTypeSig false "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "builtInEffects" () (EListLit (ELit (LString "IO")) (ELit (LString "Rand")) (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Net")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Signal")) (ELit (LString "FFI"))))
 (DTypeSig false "checkEffect" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkEffect" ((PVar "cur") (PVar "env") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "ambiguousSpaceImporters") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsEffect")) (EVar "e")) (arm (PCon "Some" (PVar "mods")) () (EListLit (EApp (EApp (EApp (EVar "AmbiguousEffect") (EVar "e")) (EVar "mods")) (EVar "cur")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "e")) (EVar "builtInEffects")) (EApp (EApp (EVar "contains") (EVar "e")) (EFieldAccess (EVar "env") "effects"))) (EListLit) (EListLit (EApp (EApp (EVar "UnknownEffect") (EVar "e")) (EVar "cur")))))))
@@ -9179,24 +8870,8 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "layerKeys" ((PVar "own") (PVar "prelude")) (EApp (EVar "omKeys") (EApp (EApp (EVar "omFromNames") (EApp (EVar "omKeys") (EVar "own"))) (EVar "prelude"))))
 (DTypeSig false "localBinding" (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "localBinding" ((PVar "env") (PVar "scope") (PVar "n")) (EBinOp "||" (EApp (EApp (EVar "scopeMem") (EVar "n")) (EVar "scope")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "env") "localValues"))))
-(DTypeSig false "haskellTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellTypeAliases" () (EListLit (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "Maybe")) (ELit (LString "Option"))) (ETuple (ELit (LString "Either")) (ELit (LString "Result")))))
-(DTypeSig false "haskellValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellValueAliases" () (EListLit (ETuple (ELit (LString "fmap")) (ELit (LString "map"))) (ETuple (ELit (LString "return")) (ELit (LString "pure"))) (ETuple (ELit (LString "show")) (ELit (LString "debug"))) (ETuple (ELit (LString "mappend")) (ELit (LString "append"))) (ETuple (ELit (LString "mempty")) (ELit (LString "empty"))) (ETuple (ELit (LString "foldr")) (ELit (LString "foldRight"))) (ETuple (ELit (LString "foldl")) (ELit (LString "fold"))) (ETuple (ELit (LString "concatMap")) (ELit (LString "flatMap"))) (ETuple (ELit (LString "concat")) (ELit (LString "flat"))) (ETuple (ELit (LString "mapM_")) (ELit (LString "each"))) (ETuple (ELit (LString "forM_")) (ELit (LString "each"))) (ETuple (ELit (LString "traverse_")) (ELit (LString "each"))) (ETuple (ELit (LString "fromMaybe")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "isJust")) (ELit (LString "isSome"))) (ETuple (ELit (LString "isNothing")) (ELit (LString "isNone"))) (ETuple (ELit (LString "print")) (ELit (LString "println"))) (ETuple (ELit (LString "error")) (ELit (LString "panic"))) (ETuple (ELit (LString "undefined")) (ELit (LString "panic"))) (ETuple (ELit (LString "id")) (ELit (LString "identity"))) (ETuple (ELit (LString "null")) (ELit (LString "isEmpty"))) (ETuple (ELit (LString "maybe")) (ELit (LString "option"))) (ETuple (ELit (LString "either")) (ELit (LString "result"))) (ETuple (ELit (LString "isLeft")) (ELit (LString "isErr"))) (ETuple (ELit (LString "isRight")) (ELit (LString "isOk"))) (ETuple (ELit (LString "fromJust")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "mapM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "forM")) (ELit (LString "traverse"))) (ETuple (ELit (LString "even")) (ELit (LString "isEven"))) (ETuple (ELit (LString "odd")) (ELit (LString "isOdd"))) (ETuple (ELit (LString "ord")) (ELit (LString "charCode"))) (ETuple (ELit (LString "chr")) (ELit (LString "charFromCode"))) (ETuple (ELit (LString "fromIntegral")) (ELit (LString "intToFloat"))) (ETuple (ELit (LString "ceiling")) (ELit (LString "ceil"))) (ETuple (ELit (LString "exitWith")) (ELit (LString "exit"))) (ETuple (ELit (LString "getLine")) (ELit (LString "readLine"))) (ETuple (ELit (LString "getContents")) (ELit (LString "readAll"))) (ETuple (ELit (LString "getArgs")) (ELit (LString "args")))))
-(DTypeSig false "foreignValueAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignValueAliases" () (EListLit (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "strlen")) (ELit (LString "stringLength"))) (ETuple (ELit (LString "str")) (ELit (LString "display"))) (ETuple (ELit (LString "toString")) (ELit (LString "display"))) (ETuple (ELit (LString "input")) (ELit (LString "readLine"))) (ETuple (ELit (LString "puts")) (ELit (LString "println"))) (ETuple (ELit (LString "echo")) (ELit (LString "println"))) (ETuple (ELit (LString "die")) (ELit (LString "panic"))) (ETuple (ELit (LString "environ")) (ELit (LString "environment"))) (ETuple (ELit (LString "flatten")) (ELit (LString "flat"))) (ETuple (ELit (LString "foldLeft")) (ELit (LString "fold"))) (ETuple (ELit (LString "unwrap")) (ELit (LString "optionOrPanic"))) (ETuple (ELit (LString "unwrapOr")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "unwrap_or")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "withDefault")) (ELit (LString "optionOr"))) (ETuple (ELit (LString "toResult")) (ELit (LString "okOr"))) (ETuple (ELit (LString "fromResult")) (ELit (LString "toOption"))) (ETuple (ELit (LString "true")) (ELit (LString "True"))) (ETuple (ELit (LString "false")) (ELit (LString "False")))))
-(DTypeSig false "foreignTypeAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignTypeAliases" () (EListLit (ETuple (ELit (LString "Integer")) (ELit (LString "Int"))) (ETuple (ELit (LString "Double")) (ELit (LString "Float"))) (ETuple (ELit (LString "Boolean")) (ELit (LString "Bool"))) (ETuple (ELit (LString "Str")) (ELit (LString "String"))) (ETuple (ELit (LString "Text")) (ELit (LString "String")))))
-(DTypeSig true "interfaceAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "interfaceAliases" () (EListLit (ETuple (ELit (LString "Show")) (ELit (LString "Debug"))) (ETuple (ELit (LString "Functor")) (ELit (LString "Mappable"))) (ETuple (ELit (LString "Monad")) (ELit (LString "Thenable"))) (ETuple (ELit (LString "PartialEq")) (ELit (LString "Eq"))) (ETuple (ELit (LString "PartialOrd")) (ELit (LString "Ord"))) (ETuple (ELit (LString "Hash")) (ELit (LString "Hashable")))))
-(DTypeSig false "libraryRenames" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "libraryRenames" () (EListLit (ETuple (ELit (LString "isAlpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isalpha")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isLetter")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphabetic")) (ETuple (ELit (LString "isAlphaAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphaNum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isalnum")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphanumeric")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isAlphaNumeric")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isLetterOrDigit")) (ETuple (ELit (LString "isAlphaNumAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isNumeric")) (ETuple (ELit (LString "isDigit")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isWhitespace")) (ETuple (ELit (LString "isSpace")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isUpper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isupper")) (ETuple (ELit (LString "isUpperAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isLower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "islower")) (ETuple (ELit (LString "isLowerAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isPunctuation")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isPunct")) (ETuple (ELit (LString "isPunctAscii")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isdigit")) (ETuple (ELit (LString "isDigit")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "isspace")) (ETuple (ELit (LString "isSpace")) (EListLit (ELit (LString "char"))))) (ETuple (ELit (LString "upper")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toUpperCase")) (ETuple (ELit (LString "toUpper")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lower")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "toLowerCase")) (ETuple (ELit (LString "toLower")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "strip")) (ETuple (ELit (LString "trim")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "lstrip")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimStart")) (ETuple (ELit (LString "trimLeft")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "rstrip")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "trimEnd")) (ETuple (ELit (LString "trimRight")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "startswith")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isPrefixOf")) (ETuple (ELit (LString "startsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "endswith")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "isSuffixOf")) (ETuple (ELit (LString "endsWith")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "isInfixOf")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "includes")) (ETuple (ELit (LString "contains")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substring")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "substr")) (ETuple (ELit (LString "sliceClamped")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "splitOn")) (ETuple (ELit (LString "split")) (EListLit (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "splitlines")) (ETuple (ELit (LString "lines")) (EListLit (ELit (LString "string"))))) (ETuple (ELit (LString "parseInt")) (ETuple (ELit (LString "parse")) (EListLit (ELit (LString "int"))))) (ETuple (ELit (LString "parseFloat")) (ETuple (ELit (LString "parse")) (EListLit (ELit (LString "float"))))) (ETuple (ELit (LString "enumerate")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "zipWithIndex")) (ETuple (ELit (LString "indexed")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "imap")) (ETuple (ELit (LString "mapWithIndex")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "sorted")) (ETuple (ELit (LString "sort")) (EListLit (ELit (LString "array")) (ELit (LString "list"))))) (ETuple (ELit (LString "reversed")) (ETuple (ELit (LString "reverse")) (EListLit (ELit (LString "array")) (ELit (LString "list")) (ELit (LString "string"))))) (ETuple (ELit (LString "uniq")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "nub")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "nubBy")) (ETuple (ELit (LString "uniqueBy")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "distinct")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "dedup")) (ETuple (ELit (LString "unique")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "catMaybes")) (ETuple (ELit (LString "somes")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mapMaybe")) (ETuple (ELit (LString "filterMap")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "lefts")) (ETuple (ELit (LString "errs")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "rights")) (ETuple (ELit (LString "oks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "scanl")) (ETuple (ELit (LString "scan")) (EListLit (ELit (LString "list")) (ELit (LString "seq"))))) (ETuple (ELit (LString "scanLeft")) (ETuple (ELit (LString "scan")) (EListLit (ELit (LString "list")) (ELit (LString "seq"))))) (ETuple (ELit (LString "mapAccumL")) (ETuple (ELit (LString "mapAccum")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mapAccumR")) (ETuple (ELit (LString "mapAccumRight")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "foldlWithKey")) (ETuple (ELit (LString "foldWithKey")) (EListLit (ELit (LString "map"))))) (ETuple (ELit (LString "foldrWithKey")) (ETuple (ELit (LString "foldRightWithKey")) (EListLit (ELit (LString "map"))))) (ETuple (ELit (LString "scanr")) (ETuple (ELit (LString "scanRight")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "chunksOf")) (ETuple (ELit (LString "chunks")) (EListLit (ELit (LString "list"))))) (ETuple (ELit (LString "mod")) (ETuple (ELit (LString "floorMod")) (EListLit (ELit (LString "int")))))))
-(DTypeSig false "haskellCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "haskellCtorAliases" () (EListLit (ETuple (ELit (LString "Just")) (ELit (LString "Some"))) (ETuple (ELit (LString "Nothing")) (ELit (LString "None"))) (ETuple (ELit (LString "Left")) (ELit (LString "Err"))) (ETuple (ELit (LString "Right")) (ELit (LString "Ok"))) (ETuple (ELit (LString "LT")) (ELit (LString "Lt"))) (ETuple (ELit (LString "EQ")) (ELit (LString "Eq"))) (ETuple (ELit (LString "GT")) (ELit (LString "Gt")))))
 (DTypeSig false "preludeNameNote" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "preludeNameNote" ((PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EBinOp "++" (EVar "haskellValueAliases") (EVar "foreignValueAliases"))) (arm (PCon "Some" (PVar "sug")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; or write `")) (EApp (EVar "$core.display") (EVar "sug"))) (ELit (LString "`, the prelude's name for what other languages call `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`")))) (arm (PCon "None") () (ELit (LString "")))))
-(DTypeSig false "foreignCtorAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "foreignCtorAliases" () (EListLit (ETuple (ELit (LString "Less")) (ELit (LString "Lt"))) (ETuple (ELit (LString "Equal")) (ELit (LString "Eq"))) (ETuple (ELit (LString "Greater")) (ELit (LString "Gt")))))
 (DTypeSig false "isHaskellAliasPair" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isHaskellAliasPair" ((PVar "bad") (PVar "sug")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellTypeAliases"))) (EVar "sug")) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellValueAliases"))) (EVar "sug"))) (EApp (EApp (EVar "optStrEq") (EApp (EApp (EVar "lookupAssoc") (EVar "bad")) (EVar "haskellCtorAliases"))) (EVar "sug"))))
 (DTypeSig false "optStrEq" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -9215,15 +8890,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "suggestExportName" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "suggestExportName" ((PVar "exp") (PVar "n")) (EBlock (DoLet false false (PVar "names") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EFieldAccess (EVar "exp") "expValues") (EFieldAccess (EVar "exp") "expTypes")) (EFieldAccess (EVar "exp") "expCtors")) (EFieldAccess (EVar "exp") "expInterfaces")) (EFieldAccess (EVar "exp") "expEffects"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "aliasAmong") (EFieldAccess (EVar "exp") "modId")) (EVar "names")) (EVar "n")) (arm (PCon "Some" (PVar "sug")) () (EApp (EVar "Some") (EVar "sug"))) (arm (PCon "None") () (EApp (EApp (EVar "nearestAmong") (EVar "names")) (EVar "n")))))))
 (DTypeSig false "aliasAmong" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false false (PVar "aliases") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EVar "haskellValueAliases") (EVar "haskellCtorAliases")) (EVar "foreignCtorAliases")) (EVar "haskellTypeAliases")) (EVar "memberAliases")) (EApp (EVar "renamesMeantIn") (EVar "mid")))) (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EDictApp "find") (EVar "answers")) (EVar "aliases"))))))
-(DTypeSig false "renamesMeantIn" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "renamesMeantIn" ((PVar "mid")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "renameMeantIn") (EVar "mid"))) (EVar "libraryRenames")))
-(DTypeSig false "renameMeantIn" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "renameMeantIn" ((PVar "mid") (PTuple (PVar "written") (PTuple (PVar "sug") (PVar "homes")))) (EIf (EApp (EApp (EVar "contains") (EVar "mid")) (EVar "homes")) (EListLit (ETuple (EVar "written") (EVar "sug"))) (EListLit)))
+(DFunDef false "aliasAmong" ((PVar "mid") (PVar "names") (PVar "n")) (EBlock (DoLet false true (PVar "answers") (ELam ((PVar "alias")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "fst") (EVar "alias")) (EVar "n")) (EApp (EApp (EVar "contains") (EApp (EVar "snd") (EVar "alias"))) (EVar "names"))))) (DoExpr (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EDictApp "find") (EVar "answers")) (EApp (EVar "exportAliases") (EVar "mid")))))))
 (DTypeSig false "nearestAmong" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nearestAmong" ((PVar "names") (PVar "n")) (EIf (EBinOp "<" (EApp (EVar "stringLength") (EVar "n")) (ELit (LInt 3))) (EVar "None") (EApp (EApp (EVar "bestOfNames") (EApp (EVar "sugQueryOf") (EVar "n"))) (EVar "names"))))
-(DTypeSig false "memberAliases" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
-(DFunDef false "memberAliases" () (EListLit (ETuple (ELit (LString "put")) (ELit (LString "insert"))) (ETuple (ELit (LString "add")) (ELit (LString "insert"))) (ETuple (ELit (LString "set")) (ELit (LString "insert"))) (ETuple (ELit (LString "lookup")) (ELit (LString "get"))) (ETuple (ELit (LString "find")) (ELit (LString "get"))) (ETuple (ELit (LString "findWithDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "member")) (ELit (LString "has"))) (ETuple (ELit (LString "contains")) (ELit (LString "has"))) (ETuple (ELit (LString "containsKey")) (ELit (LString "has"))) (ETuple (ELit (LString "remove")) (ELit (LString "delete"))) (ETuple (ELit (LString "erase")) (ELit (LString "delete"))) (ETuple (ELit (LString "toList")) (ELit (LString "entries"))) (ETuple (ELit (LString "items")) (ELit (LString "entries"))) (ETuple (ELit (LString "assocs")) (ELit (LString "entries"))) (ETuple (ELit (LString "elems")) (ELit (LString "values"))) (ETuple (ELit (LString "length")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "size"))) (ETuple (ELit (LString "len")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "length"))) (ETuple (ELit (LString "size")) (ELit (LString "fileSize"))) (ETuple (ELit (LString "nth")) (ELit (LString "get"))) (ETuple (ELit (LString "at")) (ELit (LString "get"))) (ETuple (ELit (LString "elemAt")) (ELit (LString "get"))) (ETuple (ELit (LString "indexOf")) (ELit (LString "elemIndex"))) (ETuple (ELit (LString "merge")) (ELit (LString "union"))) (ETuple (ELit (LString "getOrElse")) (ELit (LString "getOr"))) (ETuple (ELit (LString "getOrDefault")) (ELit (LString "getOr"))) (ETuple (ELit (LString "set")) (ELit (LString "setInPlace"))) (ETuple (ELit (LString "fromString")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "encode")) (ELit (LString "encodeUtf8"))) (ETuple (ELit (LString "toString")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "decode")) (ELit (LString "decodeUtf8"))) (ETuple (ELit (LString "loads")) (ELit (LString "parse"))) (ETuple (ELit (LString "fromString")) (ELit (LString "parse"))) (ETuple (ELit (LString "decode")) (ELit (LString "parse"))) (ETuple (ELit (LString "dumps")) (ELit (LString "render"))) (ETuple (ELit (LString "stringify")) (ELit (LString "render"))) (ETuple (ELit (LString "toString")) (ELit (LString "render"))) (ETuple (ELit (LString "encode")) (ELit (LString "render"))) (ETuple (ELit (LString "prettyPrint")) (ELit (LString "pretty"))) (ETuple (ELit (LString "field")) (ELit (LString "get"))) (ETuple (ELit (LString "mkdir")) (ELit (LString "makeDirAll"))) (ETuple (ELit (LString "mkdirs")) (ELit (LString "makeDirAll"))) (ETuple (ELit (LString "makedirs")) (ELit (LString "makeDirAll"))) (ETuple (ELit (LString "copy")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "cp")) (ELit (LString "copyFile"))) (ETuple (ELit (LString "walk")) (ELit (LString "walkFiles"))) (ETuple (ELit (LString "rmtree")) (ELit (LString "removeTree"))) (ETuple (ELit (LString "tempDir")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "mktemp")) (ELit (LString "withTempDir"))) (ETuple (ELit (LString "exec")) (ELit (LString "run"))) (ETuple (ELit (LString "system")) (ELit (LString "run"))) (ETuple (ELit (LString "call")) (ELit (LString "run"))) (ETuple (ELit (LString "output")) (ELit (LString "run"))) (ETuple (ELit (LString "check_output")) (ELit (LString "run"))) (ETuple (ELit (LString "shell")) (ELit (LString "run"))) (ETuple (ELit (LString "spawn")) (ELit (LString "start"))) (ETuple (ELit (LString "popen")) (ELit (LString "start"))) (ETuple (ELit (LString "kill")) (ELit (LString "signal"))) (ETuple (ELit (LString "ext")) (ELit (LString "extname"))) (ETuple (ELit (LString "isabs")) (ELit (LString "isAbsolute"))) (ETuple (ELit (LString "parent")) (ELit (LString "dirname"))) (ETuple (ELit (LString "name")) (ELit (LString "basename"))) (ETuple (ELit (LString "replace")) (ELit (LString "replaceFirst"))) (ETuple (ELit (LString "mustCompile")) (ELit (LString "compileOrPanic")))))
 (DTypeSig false "unknownTypeErrors" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "unknownTypeErrors" ((PVar "env") (PVar "n") (PVar "loc")) (EMatch (EApp (EVar "dedup") (EApp (EApp (EVar "modulesExportingType") (EVar "env")) (EVar "n"))) (arm (PList) () (EListLit (EApp (EApp (EApp (EVar "UnknownType") (EVar "n")) (EVar "loc")) (EApp (EApp (EVar "suggestType") (EVar "env")) (EVar "n"))))) (arm (PVar "mods") () (EListLit (EApp (EApp (EApp (EVar "UnknownTypeExported") (EVar "n")) (EVar "mods")) (EVar "loc"))))))
 (DTypeSig false "modulesExportingType" (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
@@ -9343,9 +9012,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "fieldKnownErr" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "fieldKnownErr" ((PVar "cur") (PVar "env") (PVar "fname")) (EMatch (EApp (EApp (EVar "ownersOf") (EVar "fname")) (EFieldAccess (EVar "env") "fieldOwnersIdx")) (arm (PList) () (EListLit (EApp (EApp (EVar "UnknownField") (EVar "fname")) (EVar "cur")))) (arm PWild () (EListLit))))
 (DTypeSig false "checkSection" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "ResError")))))))
-(DFunDef false "checkSection" (PWild PWild PWild (PCon "SecBare" PWild)) (EListLit))
-(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecRight" PWild (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
-(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecLeft" (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
+(DFunDef false "checkSection" (PWild PWild PWild (PCon "SecBare" PWild PWild)) (EListLit))
+(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecRight" PWild (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
+(DFunDef false "checkSection" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "SecLeft" (PVar "e") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope")) (EVar "e")))
 (DTypeSig false "checkDecl" (TyFun (TyCon "Env") (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "ResError")))))
 (DFunDef false "checkDecl" ((PVar "env") (PCon "DFunDef" PWild PWild (PVar "pats") (PVar "body") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkPat") (EApp (EVar "firstExprLoc") (EVar "body"))) (EVar "env"))) (EVar "pats")) (EApp (EApp (EApp (EVar "patGroupDupErrors") (EApp (EVar "firstExprLoc") (EVar "body"))) (ELit (LString "parameter list"))) (EVar "pats"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EVar "patsBindings") (EVar "pats")))) (EVar "body"))))
 (DFunDef false "checkDecl" ((PVar "env") (PCon "DLetGroup" PWild (PVar "binds"))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "None")) (EVar "env")) (EApp (EVar "mkScope") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "binds"))))) (EVar "binds")))
@@ -9404,7 +9073,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "tupleCtorTyNames" () (EListLit (ELit (LString "__tuple2__")) (ELit (LString "__tuple3__")) (ELit (LString "__tuple4__")) (ELit (LString "__tuple5__"))))
 (DTypeSig false "builtinNames" (TyCon "BuiltinNames"))
 (DFunDef false "builtinNames" () (ERecordCreate "BuiltinNames" ((fa "bnCtors" (EVar "primitiveConstructors")) (fa "bnTypes" (EBinOp "++" (EVar "primitiveTypes") (EVar "tupleCtorTyNames"))) (fa "bnLabels" (EVar "builtInEffects")))))
-(DTypeSig false "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveTypes" () (EListLit (ELit (LString "Int")) (ELit (LString "Float")) (ELit (LString "String")) (ELit (LString "Char")) (ELit (LString "Bool")) (ELit (LString "Unit")) (ELit (LString "List")) (ELit (LString "Ref")) (ELit (LString "Array")) (ELit (LString "ByteBlock")) (ELit (LString "U8")) (ELit (LString "U16")) (ELit (LString "U32")) (ELit (LString "U64")) (ELit (LString "I32")) (ELit (LString "I64"))))
 (DTypeSig true "primitiveConstructors" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveConstructors" () (EListLit (ELit (LString "True")) (ELit (LString "False"))))
@@ -10243,9 +9912,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "stampKv" (TyFun (TyCon "StampEnv") (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "stampKv" ((PVar "env") (PTuple (PVar "k") (PVar "v"))) (ETuple (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "k")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "v"))))
 (DTypeSig false "stampSection" (TyFun (TyCon "StampEnv") (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "stampSection" (PWild (PAs "sec" (PCon "SecBare" PWild))) (EVar "sec"))
-(DFunDef false "stampSection" ((PVar "env") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))))
-(DFunDef false "stampSection" ((PVar "env") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EVar "op")))
+(DFunDef false "stampSection" (PWild (PAs "sec" (PCon "SecBare" PWild PWild))) (EVar "sec"))
+(DFunDef false "stampSection" ((PVar "env") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EVar "at")))
+(DFunDef false "stampSection" ((PVar "env") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "stampExpr") (EVar "env")) (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig false "stampDecl" (TyFun (TyCon "StampEnv") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "stampDecl" ((PVar "top") (PCon "DFunDef" (PVar "p") (PVar "n") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "p")) (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampPat") (EVar "top"))) (EVar "pats"))) (EApp (EApp (EApp (EVar "stampBody") (EVar "top")) (EVar "pats")) (EVar "body"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "stampDecl" ((PVar "top") (PCon "DProp" (PVar "p") (PVar "n") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "p")) (EVar "n")) (EVar "params")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertBinders") (EApp (EApp (EMethodRef "map") (EVar "propParamBinder")) (EVar "params"))) (EVar "top"))) (EVar "body"))))
@@ -10435,9 +10104,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DTypeSig false "unqualKv" (TyFun (TyCon "AliasCtx") (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "unqualKv" ((PVar "ctx") (PTuple (PVar "k") (PVar "v"))) (ETuple (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "k")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "v"))))
 (DTypeSig false "unqualSection" (TyFun (TyCon "AliasCtx") (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "unqualSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
-(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))))
-(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "op")))
+(DFunDef false "unqualSection" (PWild (PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "SecBare") (EVar "op")) (EVar "at")))
+(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "at")))
+(DFunDef false "unqualSection" ((PVar "ctx") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "unqualExpr") (EVar "ctx")) (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig true "stampDeclOrigins" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "stampDeclOrigins" ((PVar "mid") (PVar "decls")) (EApp (EApp (EMethodRef "map") (EApp (EVar "stampDeclOrigin") (EVar "mid"))) (EVar "decls")))
 (DTypeSig false "stampDeclOrigin" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyCon "Decl"))))

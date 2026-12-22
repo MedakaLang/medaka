@@ -94,7 +94,7 @@ if [ -f "$root/compiler/medaka.toml" ]; then
   tar -xzf "$work"/medaka-*.tar.gz -C "$work/bundle"
   mv "$work"/bundle/medaka-* "$new/toolchain"
 else
-  for part in medaka medaka_emitter stdlib runtime agent-service/supervisor agent-service/docs; do
+  for part in medaka medaka_emitter stdlib runtime agent-service/supervisor agent-service/docs/release.json; do
     [ -e "$root/$part" ] || die "$root is neither a Medaka checkout nor a complete release: it has no $part"
   done
   cp -R "$root" "$new/toolchain"
@@ -115,28 +115,34 @@ printf '%s\n' \
 what=$(MEDAKA_NO_RUN_CACHE=1 "$compiler" run "$work/agent-service/describe.mdk" "$work/replies" "$compiler" "$new") ||
   die "the compiler being installed could not be described"
 
-# Ask the new installation one question before anything is switched to it. Its
-# input stays open until it has answered: closing it cancels the call.
+# Ask the new installation's compiler and its documents a question each before
+# anything is switched to it. Its input stays open until both have answered:
+# closing it cancels a call.
 mkfifo "$work/in"
 CLAUDE_PROJECT_DIR=/ "$new/supervisor" < "$work/in" > "$work/out" 2> "$work/log" &
 pid=$!
 exec 3> "$work/in"
 (printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"medaka_check","arguments":{"source":"main = 1 + 2","toolchain":"installed"}}}' >&3) 2>/dev/null || :
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"medaka_check","arguments":{"source":"main = 1 + 2","toolchain":"installed"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"medaka_search","arguments":{"query":"filter","toolchain":"installed"}}}' >&3) 2>/dev/null || :
 tries=0
-while [ $tries -lt 600 ] && kill -0 "$pid" 2>/dev/null && ! grep '"id":2' "$work/out" >/dev/null; do
+while [ $tries -lt 600 ] && kill -0 "$pid" 2>/dev/null && [ "$(grep -c '"id":[23]' "$work/out")" -lt 2 ]; do
   sleep 0.1
   tries=$((tries + 1))
 done
 exec 3>&-
-answer=$(grep '"id":2' "$work/out" || :)
-case $answer in
-  *'"isError":false'*) wait "$pid" || : ; pid= ;;
-  *)
-    cat "$work/log" >&2
-    die "the new supervisor did not answer a test question on $(uname -s): ${answer:-no answer}" ;;
-esac
+for id in 2 3; do
+  answer=$(grep "\"id\":$id" "$work/out" || :)
+  case $answer in
+    *'"isError":false'*) ;;
+    *)
+      cat "$work/log" >&2
+      die "the new supervisor did not answer a test question on $(uname -s): ${answer:-no answer}" ;;
+  esac
+done
+wait "$pid" || :
+pid=
 
 rm -rf -- "$work"
 chmod 755 "$new"

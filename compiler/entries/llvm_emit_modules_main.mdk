@@ -55,6 +55,7 @@ import backend.llvm_emit.{
 }
 import ir.dce.{dceFilter}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
+import driver.emitter_stamp.{sayEmitterStamp}
 import entries.entry_support.{
   driveEmitLocated,
   failWith,
@@ -223,6 +224,7 @@ packageMain () = match args ()
 main : <IO, FileRead> Unit
 main =
   stageCountInit ()
+  sayEmitterStamp ()
   match getEnv "MEDAKA_EMIT_HALF"
     Some "package" => packageMain ()
     _ => oracleMain ()

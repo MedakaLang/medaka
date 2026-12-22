@@ -1,5 +1,5 @@
--- #1026: interface `requires` supers and `C a =>` constraint mentions are not
--- recorded as uses in the reference index (beyond #1014's plain `impl` case).
+-- An interface's uses include a `requires` super, a `C a =>` constraint and an
+-- `impl` head: a query on `Base` returns all three with its declaration.
 interface Base a where
   base : a -> Int
 

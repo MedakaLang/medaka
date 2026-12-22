@@ -13,7 +13,6 @@ enqueueStampCtx : ModuleCtx -> String -> List Decl -> Option ((EvId -> Option (L
 enterBelow : List String -> List (String, TcDiag) -> List (String, TcDiag) -> List (String, TcDiag)
 evEntriesOf : List Obligation -> List EvEntry
 evValueOf : EvDest -> EvVal
-evidenceObservationEntries : Obligation -> List Route -> List (Option Mono) -> List EvidenceObservationEntry
 holeDiags : String -> Option Loc -> Inner -> EvidenceRow -> List (String, TcDiag)
 holeKey : (String, TcDiag) -> String
 isInterfaceDecl : Decl -> Bool
@@ -27,21 +26,14 @@ liveLocsOf : ModuleCtx -> List Obligation -> List String
 materializeBinder : (String -> TyConOrigin -> Bool) -> PendingBinder -> BinderRow
 materializeBinderTypes : GraphCtx -> Unit -> Unit
 moduleStampOrder : List StampStep
-noteEvidenceObservation : GraphCtx -> Obligation -> Unit
+noteDispatchSites : ModuleCtx -> List Obligation -> Unit
 numlitSince : GraphCtx -> Int -> List (Mono, Ref (Option Float), Int, Ref Route)
-obligationPredicateMonos : Obligation -> List (Option Mono)
-obligationRoutes : Obligation -> List Route
 placeInitVerdicts : List String -> List DrainFinding -> List (String, TcDiag) -> List (String, TcDiag)
 prependInterfaces : List Decl -> List Decl -> List Decl
 recordEvidence : GraphCtx -> List Obligation -> Unit
-renderRouteIdentity : Route -> String
 resolveArithSites : List (Ref Route, Mono) -> Unit
 resolveOpSites : SiteCtx -> Bool -> List PendingEntry -> Unit
 resolveSites : SiteCtx -> Map String Unit -> List PendingEntry -> Unit
-routeGivenBinder : Route -> Option String
-routeInstanceKey : Route -> Option String
-routeOutcomeKind : Route -> EvidenceOutcomeKind
-routePrerequisiteRoutes : Route -> List Route
 runInitStep : ModuleCtx -> StampCtx -> List DrainFinding
 runStampCtx : ModuleCtx -> StampCtx -> (List DrainFinding, List DrainFinding)
 runStampCtxs : ModuleCtx -> List StampCtx -> (List DrainFinding, List DrainFinding)
