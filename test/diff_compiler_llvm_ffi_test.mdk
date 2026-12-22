@@ -1131,6 +1131,21 @@ cell19 w obj = graded (bindBuildIr
   (boundedVerb "\{w}/ffi_prelude_name.bin" [])) (got =>
   expectEqualText "42" (trimRight got)))
 
+-- Imported by name, the same extern still hides the prelude function.
+cell19Imported : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+cell19Imported w obj = graded (writeFile
+  "\{w}/ffi_prelude_lib.mdk"
+  "export\nextern maximum : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n") (_ => graded
+  (bindBuildIr
+    w
+    "ffi_prelude_import"
+    "import ffi_prelude_lib.{maximum}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (maximum 40 2)\n"
+    obj)
+  (_ => graded (okOutput
+    "run ffi_prelude_import.bin"
+    (boundedVerb "\{w}/ffi_prelude_import.bin" [])) (got =>
+    expectEqualText "42" (trimRight got))))
+
 test "diff_compiler_llvm_ffi cells 17-19: a bind clause names the linked symbol, shared symbols agree, an extern takes a prelude function's name" = withScratchDir
   (w => graded (buildCombined w) (combined => graded (buildBindStub
     w
@@ -1139,6 +1154,7 @@ test "diff_compiler_llvm_ffi cells 17-19: a bind clause names the linked symbol,
     ("cell 18 ffi_bind_same_symbol", cell18Same w obj),
     ("cell 18 ffi_bind_symbol_collision", cell18Diff w obj),
     ("cell 19 ffi_prelude_name", cell19 w obj),
+    ("cell 19 ffi_prelude_import", cell19Imported w obj),
   ])))
 
 constantControls : List (String, String, String)

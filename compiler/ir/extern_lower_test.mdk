@@ -161,6 +161,17 @@ test "a local that shadows an extern name is not saturated" =
     "let bitAnd = \\2(?) in bitAnd(1)"
     (mainShape (lowered "main = let bitAnd = (x y => x + y) in bitAnd 1"))
 
+test "Ref and setRef used as values become lambdas over their arguments" = expectAll
+  [
+    expectEqual
+      "\\1($extern$r3:Ref($sat_m0))"
+      (mainShape (lowered "main = Ref")),
+    expectEqual "$extern$r3:Ref(1)" (mainShape (lowered "main = Ref 1")),
+    expectEqual
+      "\\2($extern$r6:setRef($sat_m0,$sat_m1))"
+      (mainShape (lowered "main = setRef")),
+  ]
+
 -- A head already rewritten to an extern symbol (a user `extern` is, once it has
 -- been resolved) is as much an extern as the bare source name.
 test "a call whose head is already an extern symbol is saturated too" =

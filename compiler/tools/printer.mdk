@@ -36,6 +36,7 @@
 
 import frontend.ast.{
   stripLocE,
+  isPathThrough,
   firstTyLoc,
   EffAtomTy(..),
   qualifierSource,
@@ -1514,11 +1515,11 @@ printExprRaw loc (ERecordCreate n _ fs) =
 printExprRaw loc (ERecordUpdate e fs _) =
   let baseD = noClaimDoc (_ => printExpr precTop e)
   let headD = Cat (text "{ ") (Cat baseD (text " |"))
-  bracedPieces (renderFlat headD) (literalForced loc) (map fieldAssignPiece fs)
+  updatePieces headD loc e fs
 printExprRaw loc (EVariantUpdate c _ e fs) =
   let baseD = noClaimDoc (_ => printExpr precTop e)
   let headD = Cat (text c) (Cat (text " { ") (Cat baseD (text " |")))
-  bracedPieces (renderFlat headD) (literalForced loc) (map fieldAssignPiece fs)
+  updatePieces headD loc e fs
 printExprRaw loc (EArrayLit es) = collectionDoc "[|" "|]" loc es
 printExprRaw loc (EListLit es) = collectionDoc "[" "]" loc es
 printExprRaw loc (EMapLit n kvs) =
@@ -1603,6 +1604,24 @@ printExprRaw _ (ELoc l e) = printExprRaw (Some l) e
 -- Desugar's `do` marker: a native property body is printed after desugaring,
 -- so the marker is met here and prints as the lowered expression it wraps.
 printExprRaw loc (EDoOrigin _ e) = printExprRaw loc e
+
+updatePieces : Doc -> Option Loc -> Expr -> List FieldAssign -> Doc
+updatePieces headD loc base fs =
+  bracedPieces
+    (renderFlat headD)
+    (literalForced loc)
+    (map fieldAssignPiece (dottedAssigns base fs))
+
+-- An update's assignments, a dotted path under the name it was written with.
+dottedAssigns : Expr -> List FieldAssign -> List FieldAssign
+dottedAssigns base fs = flatMap dotted fs
+  where
+    dotted (f@(FieldAssign k v)) = match v
+      ERecordUpdate access inner _ if isPathThrough base f =>
+        map
+          ((FieldAssign step x) => FieldAssign "\{k}.\{step}" x)
+          (dottedAssigns access inner)
+      _ => [f]
 
 fieldAssignPiece : FieldAssign -> Piece
 fieldAssignPiece (FieldAssign k v) = match exprSpan v

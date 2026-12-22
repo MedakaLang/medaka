@@ -1,5 +1,5 @@
 # META
-source_lines=1750
+source_lines=1810
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -27,6 +27,7 @@ import frontend.ast.{
   bareDecl,
   declAttrs,
   stripLocE,
+  isPathThrough,
   noBinderId,
   unminted,
   BinderId(..),
@@ -204,7 +205,66 @@ lowerSugar (ELoc l (written@(ESection _))) =
   match mapChildExprs lowerSugar written
     ESection s => ELoc l (sectionToCore (Some l) s)
     other => ELoc l (rewriteSugar other)
-lowerSugar e = rewriteSugar (mapChildExprs lowerSugar (rewriteAssignIndex e))
+lowerSugar e =
+  rewriteSugar
+    (mapChildExprs lowerSugar (shareUpdateBase (rewriteAssignIndex e)))
+
+-- ── Pass: a dotted record update evaluates its base once ─────────────────
+-- The parser expands `{ e | a.b = v }` to `{ e | a = { e.a | b = v } }`, which
+-- copies `e`.  A base that is more than a name is bound first, and every copy
+-- reads the binding.  A copy is told from an equal expression the user wrote by
+-- its source position.
+shareUpdateBase : Expr -> Expr
+shareUpdateBase (e@(ERecordUpdate base fields r)) =
+  if copiesBase base fields then
+    let name = updateBaseVar base
+    letBase base (ERecordUpdate name (map (rebaseField base name) fields) r)
+  else
+    e
+shareUpdateBase (e@(EVariantUpdate c org base fields)) =
+  if copiesBase base fields then
+    let name = updateBaseVar base
+    letBase
+      base
+      (EVariantUpdate c org name (map (rebaseField base name) fields))
+  else
+    e
+shareUpdateBase e = e
+
+letBase : Expr -> Expr -> Expr
+letBase base body =
+  ELet noDeclLoc False (PVar updateBaseName noDeclLoc noBinderId) base body
+
+updateBaseName : String
+updateBaseName = genName "upd" "base"
+
+-- The binding read at the base's own position, where a message points.
+updateBaseVar : Expr -> Expr
+updateBaseVar (ELoc loc _) = ELoc loc (EVar updateBaseName)
+updateBaseVar _ = EVar updateBaseName
+
+copiesBase : Expr -> List FieldAssign -> Bool
+copiesBase base fields =
+  not (isNamePath base) && any (isPathThrough base) fields
+
+isNamePath : Expr -> Bool
+isNamePath e = match stripLocE e
+  EVar _ => True
+  EFieldAccess inner _ _ => isNamePath inner
+  _ => False
+
+-- Every copy of `base` on the path, at each depth, becomes `name`.
+rebaseField : Expr -> Expr -> FieldAssign -> FieldAssign
+rebaseField base name field =
+  if isPathThrough base field then rebasePath name field else field
+
+rebasePath : Expr -> FieldAssign -> FieldAssign
+rebasePath name (FieldAssign f (ERecordUpdate (access@(EFieldAccess _ step ev)) inner r)) =
+  let access2 = EFieldAccess name step ev
+  FieldAssign
+    f
+    (ERecordUpdate access2 (map (rebaseField access access2) inner) r)
+rebasePath _ field = field
 
 rewriteAssignIndex : Expr -> Expr
 rewriteAssignIndex (EBinOp ":=" lhs v r) =
@@ -1756,7 +1816,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
@@ -1798,7 +1858,27 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "rewriteSugar" ((PVar "e")) (EVar "e"))
 (DTypeSig false "lowerSugar" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "lowerSugar" ((PCon "ELoc" (PVar "l") (PAs "written" (PCon "ESection" PWild)))) (EMatch (EApp (EApp (EVar "mapChildExprs") (EVar "lowerSugar")) (EVar "written")) (arm (PCon "ESection" (PVar "s")) () (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EVar "sectionToCore") (EApp (EVar "Some") (EVar "l"))) (EVar "s")))) (arm (PVar "other") () (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "rewriteSugar") (EVar "other"))))))
-(DFunDef false "lowerSugar" ((PVar "e")) (EApp (EVar "rewriteSugar") (EApp (EApp (EVar "mapChildExprs") (EVar "lowerSugar")) (EApp (EVar "rewriteAssignIndex") (EVar "e")))))
+(DFunDef false "lowerSugar" ((PVar "e")) (EApp (EVar "rewriteSugar") (EApp (EApp (EVar "mapChildExprs") (EVar "lowerSugar")) (EApp (EVar "shareUpdateBase") (EApp (EVar "rewriteAssignIndex") (EVar "e"))))))
+(DTypeSig false "shareUpdateBase" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "shareUpdateBase" ((PAs "e" (PCon "ERecordUpdate" (PVar "base") (PVar "fields") (PVar "r")))) (EIf (EApp (EApp (EVar "copiesBase") (EVar "base")) (EVar "fields")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "updateBaseVar") (EVar "base"))) (DoExpr (EApp (EApp (EVar "letBase") (EVar "base")) (EApp (EApp (EApp (EVar "ERecordUpdate") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "rebaseField") (EVar "base")) (EVar "name"))) (EVar "fields"))) (EVar "r"))))) (EVar "e")))
+(DFunDef false "shareUpdateBase" ((PAs "e" (PCon "EVariantUpdate" (PVar "c") (PVar "org") (PVar "base") (PVar "fields")))) (EIf (EApp (EApp (EVar "copiesBase") (EVar "base")) (EVar "fields")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "updateBaseVar") (EVar "base"))) (DoExpr (EApp (EApp (EVar "letBase") (EVar "base")) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EVar "org")) (EVar "name")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "rebaseField") (EVar "base")) (EVar "name"))) (EVar "fields")))))) (EVar "e")))
+(DFunDef false "shareUpdateBase" ((PVar "e")) (EVar "e"))
+(DTypeSig false "letBase" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "letBase" ((PVar "base") (PVar "body")) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "updateBaseName")) (EVar "noDeclLoc")) (EVar "noBinderId"))) (EVar "base")) (EVar "body")))
+(DTypeSig false "updateBaseName" (TyCon "String"))
+(DFunDef false "updateBaseName" () (EApp (EApp (EVar "genName") (ELit (LString "upd"))) (ELit (LString "base"))))
+(DTypeSig false "updateBaseVar" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "updateBaseVar" ((PCon "ELoc" (PVar "loc") PWild)) (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EVar "EVar") (EVar "updateBaseName"))))
+(DFunDef false "updateBaseVar" (PWild) (EApp (EVar "EVar") (EVar "updateBaseName")))
+(DTypeSig false "copiesBase" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Bool"))))
+(DFunDef false "copiesBase" ((PVar "base") (PVar "fields")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isNamePath") (EVar "base"))) (EApp (EApp (EVar "any") (EApp (EVar "isPathThrough") (EVar "base"))) (EVar "fields"))))
+(DTypeSig false "isNamePath" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isNamePath" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm (PCon "EFieldAccess" (PVar "inner") PWild PWild) () (EApp (EVar "isNamePath") (EVar "inner"))) (arm PWild () (EVar "False"))))
+(DTypeSig false "rebaseField" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign")))))
+(DFunDef false "rebaseField" ((PVar "base") (PVar "name") (PVar "field")) (EIf (EApp (EApp (EVar "isPathThrough") (EVar "base")) (EVar "field")) (EApp (EApp (EVar "rebasePath") (EVar "name")) (EVar "field")) (EVar "field")))
+(DTypeSig false "rebasePath" (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
+(DFunDef false "rebasePath" ((PVar "name") (PCon "FieldAssign" (PVar "f") (PCon "ERecordUpdate" (PAs "access" (PCon "EFieldAccess" PWild (PVar "step") (PVar "ev"))) (PVar "inner") (PVar "r")))) (EBlock (DoLet false false (PVar "access2") (EApp (EApp (EApp (EVar "EFieldAccess") (EVar "name")) (EVar "step")) (EVar "ev"))) (DoExpr (EApp (EApp (EVar "FieldAssign") (EVar "f")) (EApp (EApp (EApp (EVar "ERecordUpdate") (EVar "access2")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "rebaseField") (EVar "access")) (EVar "access2"))) (EVar "inner"))) (EVar "r"))))))
+(DFunDef false "rebasePath" (PWild (PVar "field")) (EVar "field"))
 (DTypeSig false "rewriteAssignIndex" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteAssignIndex" ((PCon "EBinOp" (PLit (LString ":=")) (PVar "lhs") (PVar "v") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "assignIndexLhs") (EApp (EVar "stripLocE") (EVar "lhs"))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DFunDef false "rewriteAssignIndex" ((PVar "e")) (EVar "e"))
@@ -2375,7 +2455,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
@@ -2417,7 +2497,27 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "rewriteSugar" ((PVar "e")) (EVar "e"))
 (DTypeSig false "lowerSugar" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "lowerSugar" ((PCon "ELoc" (PVar "l") (PAs "written" (PCon "ESection" PWild)))) (EMatch (EApp (EApp (EVar "mapChildExprs") (EVar "lowerSugar")) (EVar "written")) (arm (PCon "ESection" (PVar "s")) () (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EApp (EVar "sectionToCore") (EApp (EVar "Some") (EVar "l"))) (EVar "s")))) (arm (PVar "other") () (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "rewriteSugar") (EVar "other"))))))
-(DFunDef false "lowerSugar" ((PVar "e")) (EApp (EVar "rewriteSugar") (EApp (EApp (EVar "mapChildExprs") (EVar "lowerSugar")) (EApp (EVar "rewriteAssignIndex") (EVar "e")))))
+(DFunDef false "lowerSugar" ((PVar "e")) (EApp (EVar "rewriteSugar") (EApp (EApp (EVar "mapChildExprs") (EVar "lowerSugar")) (EApp (EVar "shareUpdateBase") (EApp (EVar "rewriteAssignIndex") (EVar "e"))))))
+(DTypeSig false "shareUpdateBase" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "shareUpdateBase" ((PAs "e" (PCon "ERecordUpdate" (PVar "base") (PVar "fields") (PVar "r")))) (EIf (EApp (EApp (EVar "copiesBase") (EVar "base")) (EVar "fields")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "updateBaseVar") (EVar "base"))) (DoExpr (EApp (EApp (EVar "letBase") (EVar "base")) (EApp (EApp (EApp (EVar "ERecordUpdate") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "rebaseField") (EVar "base")) (EVar "name"))) (EVar "fields"))) (EVar "r"))))) (EVar "e")))
+(DFunDef false "shareUpdateBase" ((PAs "e" (PCon "EVariantUpdate" (PVar "c") (PVar "org") (PVar "base") (PVar "fields")))) (EIf (EApp (EApp (EVar "copiesBase") (EVar "base")) (EVar "fields")) (EBlock (DoLet false false (PVar "name") (EApp (EVar "updateBaseVar") (EVar "base"))) (DoExpr (EApp (EApp (EVar "letBase") (EVar "base")) (EApp (EApp (EApp (EApp (EVar "EVariantUpdate") (EVar "c")) (EVar "org")) (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "rebaseField") (EVar "base")) (EVar "name"))) (EVar "fields")))))) (EVar "e")))
+(DFunDef false "shareUpdateBase" ((PVar "e")) (EVar "e"))
+(DTypeSig false "letBase" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))
+(DFunDef false "letBase" ((PVar "base") (PVar "body")) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "updateBaseName")) (EVar "noDeclLoc")) (EVar "noBinderId"))) (EVar "base")) (EVar "body")))
+(DTypeSig false "updateBaseName" (TyCon "String"))
+(DFunDef false "updateBaseName" () (EApp (EApp (EVar "genName") (ELit (LString "upd"))) (ELit (LString "base"))))
+(DTypeSig false "updateBaseVar" (TyFun (TyCon "Expr") (TyCon "Expr")))
+(DFunDef false "updateBaseVar" ((PCon "ELoc" (PVar "loc") PWild)) (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EVar "EVar") (EVar "updateBaseName"))))
+(DFunDef false "updateBaseVar" (PWild) (EApp (EVar "EVar") (EVar "updateBaseName")))
+(DTypeSig false "copiesBase" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Bool"))))
+(DFunDef false "copiesBase" ((PVar "base") (PVar "fields")) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isNamePath") (EVar "base"))) (EApp (EApp (EDictApp "any") (EApp (EVar "isPathThrough") (EVar "base"))) (EVar "fields"))))
+(DTypeSig false "isNamePath" (TyFun (TyCon "Expr") (TyCon "Bool")))
+(DFunDef false "isNamePath" ((PVar "e")) (EMatch (EApp (EVar "stripLocE") (EVar "e")) (arm (PCon "EVar" PWild) () (EVar "True")) (arm (PCon "EFieldAccess" (PVar "inner") PWild PWild) () (EApp (EVar "isNamePath") (EVar "inner"))) (arm PWild () (EVar "False"))))
+(DTypeSig false "rebaseField" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign")))))
+(DFunDef false "rebaseField" ((PVar "base") (PVar "name") (PVar "field")) (EIf (EApp (EApp (EVar "isPathThrough") (EVar "base")) (EVar "field")) (EApp (EApp (EVar "rebasePath") (EVar "name")) (EVar "field")) (EVar "field")))
+(DTypeSig false "rebasePath" (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "FieldAssign"))))
+(DFunDef false "rebasePath" ((PVar "name") (PCon "FieldAssign" (PVar "f") (PCon "ERecordUpdate" (PAs "access" (PCon "EFieldAccess" PWild (PVar "step") (PVar "ev"))) (PVar "inner") (PVar "r")))) (EBlock (DoLet false false (PVar "access2") (EApp (EApp (EApp (EVar "EFieldAccess") (EVar "name")) (EVar "step")) (EVar "ev"))) (DoExpr (EApp (EApp (EVar "FieldAssign") (EVar "f")) (EApp (EApp (EApp (EVar "ERecordUpdate") (EVar "access2")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "rebaseField") (EVar "access")) (EVar "access2"))) (EVar "inner"))) (EVar "r"))))))
+(DFunDef false "rebasePath" (PWild (PVar "field")) (EVar "field"))
 (DTypeSig false "rewriteAssignIndex" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteAssignIndex" ((PCon "EBinOp" (PLit (LString ":=")) (PVar "lhs") (PVar "v") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "assignIndexLhs") (EApp (EVar "stripLocE") (EVar "lhs"))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DFunDef false "rewriteAssignIndex" ((PVar "e")) (EVar "e"))

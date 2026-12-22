@@ -4,7 +4,7 @@ import ir.core_walk.{bindPats, patBinders, rewriteProgramScoped}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite,
   CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
-  MethodEvidence(..), DeclFacts(..)
+  MethodEvidence(..), DeclFacts(..), undecidedCall
 }
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{
@@ -18,7 +18,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omFromNames, omHasKey, omInsert, omLookup,
   omKeys
 }
-import support.util.{listLen, fallthroughName}
+import support.util.{listLen, contains, fallthroughName}
 import list.{range, reverse, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
@@ -310,6 +310,25 @@ externFactIndex =
         omInsert fact.symbol fact index)
     omEmpty
 
+-- `Ref` and `setRef` have no closure of their own in either emitter, so one used
+-- as a value becomes a lambda over its arguments.
+expandCellValues : (OrdMap Unit -> Int -> String -> ExternHead) ->
+  CProgram ->
+  CProgram
+expandCellValues pick prog =
+  walkExternVars
+    (scope supplied name addr => match headFact (pick scope supplied name)
+      Some fact if supplied < 0
+        && contains fact.declaredName cellExterns => match fact.callableShape
+        Some shape =>
+          saturateCall name addr [] shape.loweredCoreArity undecidedCall
+        None => CVar name addr
+      _ => CVar name addr)
+    prog
+
+cellExterns : List String
+cellExterns = ["Ref", "setRef"]
+
 -- An extern applied to fewer arguments than its lowered arity becomes a lambda
 -- over the missing ones, each supplied argument that is not plain let-bound first
 -- so it is evaluated once, at the partial application (the shape
@@ -335,7 +354,7 @@ saturateExternCalls input decls prog =
             None => e
           None => e
       _ => e)
-    prog
+    (expandCellValues pick prog)
 
 -- Only a literal or a variable is passed as is; any other argument (a call, a
 -- lambda, a method) is let-bound so it is evaluated once.

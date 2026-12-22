@@ -8955,14 +8955,14 @@ emitLamDefine : Prog ->
 emitLamDefine prog lamName pats captured capEnv body =
   let arity = listLen pats
   -- each param i: load $args[i] into a synthetic local `$__lp<i>`, then bind its
-  -- (possibly-destructuring) pattern against that local via bindPatRef (the same
-  -- field-extraction machinery match-arm leaves / destructuring-lets use).
+  -- (possibly-destructuring) pattern against that local, as a clause head does.
   let synthPs = synthWParams arity
   let w7Outer = w7ScopeOpen (progEmit prog)
   let capPrologue = flatMap capLoadAt (zipIdx captured 0)
   let argLoads = flatMap argLoadPosition (range 0 arity)
-  let (paramBinds, bodyEnv0) = bindParamPats prog capEnv (zipPatsP pats synthPs)
-  let bodyEnv = bodyEnv0
+  let missLabel = labelName WN.WClause 0
+  let (paramTests, paramBinds, bodyEnv) =
+    clausePatCodeEnv prog capEnv pats synthPs missLabel
   let patBoundVars = flatMap patBinders pats
   let bodyLocals =
     filterList
@@ -8988,29 +8988,23 @@ emitLamDefine prog lamName pats captured capEnv body =
   -- and without clearing it the lambda body's tail leaves would emit `$__tmc_*` /
   -- `$tmcloop` references that this lambda never declares as locals → invalid wasm.
   let bodyLines = emitRefTail (progInFn prog) bodyEnv arity body
+  -- A parameter pattern that can miss is tested ahead of its bindings.
+  let paramsAndBody =
+    if isEmpty paramTests then
+      paramBinds ++ bodyLines
+    else
+      ["block " ++ missLabel]
+        ++ indent (paramTests ++ paramBinds ++ bodyLines)
+        ++ ["end"]
+        ++ wasmNonexhTrap (progEmit prog) 0
   let w7Decls =
     w7LocalDecls (w7ScopeClose (progEmit prog) w7Outer) (maxRefDepth body)
   [
       "  (func \{lamName} (type $codety) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq)) (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr)) (result (ref eq))",
     ]
     ++ map ("  " ++ _) (localLines ++ w7Decls)
-    ++ indent (setup ++ capPrologue ++ argLoads ++ paramBinds ++ bodyLines)
+    ++ indent (setup ++ capPrologue ++ argLoads ++ paramsAndBody)
     ++ ["  )"]
-
--- bind a list of (pattern, synthetic-local-name) lambda params: for each, run
--- bindPatRef against `local.get $<synth>` (the pattern is irrefutable — the type
--- proves the shape, like a destructuring let).  Threads the env left-to-right.
-bindParamPats : Prog -> Env -> List (Pat, WParam) -> (List String, Env)
-bindParamPats _ env [] = ([], env)
-bindParamPats prog env ((p, a) :: rest) =
-  let (binds, env2) = bindPatRef prog env p ["local.get $" ++ wParamId a]
-  let (more, env3) = bindParamPats prog env2 rest
-  (binds ++ more, env3)
-
--- zip patterns to synthetic param names (peer of zipPats but for synthetic params).
-zipPatsP : List Pat -> List WParam -> List (Pat, WParam)
-zipPatsP (p :: ps) (a :: bs) = (p, a) :: zipPatsP ps bs
-zipPatsP _ _ = []
 
 -- load captured var i: $s.selfclosure.0.$env[i] → its local.
 capLoadAt : (String, Int) -> List String
