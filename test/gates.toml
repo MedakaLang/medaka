@@ -4564,6 +4564,25 @@ toolchain = []
 prepare = []
 link = "production"
 
+# The same property over IR the real emitter writes: one-line edits to the fixture
+# project may change only the edited module's partitions.
+[[gate]]
+name = "diff_compiler_partition_edits"
+area = "infra"
+shard = "gates_4"
+project = "compiler"
+tiers = ["merge"]
+cost = "cheap"
+kind = "exec"
+migration = "shell:trust-anchor"
+run = "test/diff_compiler_partition_edits.sh"
+oracles = []
+sources = ["compiler/backend/llvm_emit.mdk", "compiler/ir/*", "compiler/types/symbol_origins.mdk", "test/lib/pcg_partition.sh", "test/diff_compiler_partition_edits.sh"]
+corpus = ["test/partition_edit_fixtures"]
+toolchain = []
+prepare = []
+link = "production"
+
 [[gate]]
 name = "arch_boundaries"
 area = "types"
