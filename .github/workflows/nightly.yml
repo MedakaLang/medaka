@@ -47,7 +47,8 @@ name: Nightly
 #   compiler_breadth           the compiler gates whose merge-tier neighbours already
 #                              check the same path more narrowly: the edge corpus, the
 #                              VM split, the object fast paths, the whole interface
-#                              on/off sweep and the whole Core IR round-trip corpus.
+#                              on/off sweep, the whole Core IR round-trip corpus and
+#                              the bootstrap driver's self-compile fixpoint.
 #                              PLAIN pass/fail.
 #
 #   macos_smoke                the one job here NOT on ubuntu-latest (#2533): a cold
@@ -837,6 +838,9 @@ jobs:
   #   compiler/ir/core_ir_sexp_test.mdk  (`make test`, not a registry gate) a sample that
   #       carries every construct the engine fixtures' dumps do at merge; every engine
   #       fixture here, with the check that the sample still drops no construct.
+  #   selfcompile_fixpoint (nightly only)  selfcompile_build_fixpoint holds the same
+  #       property at merge over the driver `medaka build` runs. The two drivers' module
+  #       graphs differ in their entry modules alone.
   # Every step runs even when an earlier one failed. PLAIN pass/fail.
   compiler-breadth:
     name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
@@ -896,6 +900,22 @@ jobs:
         env:
           CORE_SEXP_DEEP: "1"
         run: ./medaka test compiler/ir/core_ir_sexp_test.mdk
+
+      # The verdict lines decide, not the exit code: C3b (the compiled compiler
+      # reproduces its own output) must hold, while a C3a failure only says the
+      # checked-in seed is older than the emitter.
+      - name: Self-compile fixpoint, bootstrap driver
+        if: success() || failure()
+        run: |
+          bash test/selfcompile_fixpoint.sh > /tmp/fp.log 2>&1 || true
+          cat /tmp/fp.log
+          if ! grep -q 'C3b PASS' /tmp/fp.log; then
+            echo "::error::NO FIXPOINT (or the gate skipped): the compiled compiler does not reproduce its own output (C3b)."
+            exit 1
+          fi
+          if grep -q 'C3a FAIL' /tmp/fp.log; then
+            echo "::warning::The seed has drifted from current emission. Re-mint at the next checkpoint: sh test/refresh_seed.sh"
+          fi
 
       - name: File or update the known-red issue on failure
         if: failure() || cancelled()

@@ -443,10 +443,13 @@ carries a comment naming the clause(s) it claims.
   sample at `merge` and the whole corpus at `nightly/ONOFF_TIER=full`.
 - **NEVER — the soundness floor.** A gate whose failure means a wrong answer
   shipped with no error (typecheck, the must-fail *gate* as opposed to its
-  *census*, the self-compile fixpoint) stays tier 2 regardless of cost, breadth, or
+  *census*, the self-compile fixpoint of the driver `medaka build` runs) stays tier 2 regardless of cost, breadth, or
   tooling — there is no clause that licenses moving it. Cost pressure on a
   soundness-class gate is a shard-rebalance problem ([W-SHARD-DERIVED]), never a
-  tier-3 candidate.
+  tier-3 candidate. A second run of the same check over a near-identical program is
+  not the floor: `selfcompile_build_fixpoint` holds the fixpoint at tier 2, and
+  `selfcompile_fixpoint`, whose bootstrap driver differs from it only in the entry
+  module, is tier 3 under N1 (Val, 2026-12-22).
 
 **What "revert to green" means here.** A tier-3 job going red files (or updates) one
 `known-red`-labeled issue naming the gate, the failing run's URL, and the commit range
@@ -479,8 +482,8 @@ CURRENT red set, never a historical log of every past occurrence.
 - Fail-open bias everywhere: a wrongly-included gate costs minutes (free on a public
   repo); a wrongly-excluded gate is a bug that reaches the queue.
 - Zero-approval, checks-are-the-gate merging; agents self-merge on green.
-- The soundness job's role (typecheck + fixpoint + must-fail) and seed-health's
-  trust-anchor role.
+- The soundness job's role (typecheck + must-fail), the build driver's fixpoint on a
+  `gates` row, and seed-health's trust-anchor role.
 - Oracle staleness and coverage guarantees ([G-STALE-ORACLE], project enrolment)
   carry over into registry form — subsumed, never dropped.
 

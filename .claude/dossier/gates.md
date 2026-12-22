@@ -17,7 +17,7 @@ an error.
 
 ## [L-FOREGROUND-CEILING] The 10-minute foreground ceiling
 
-`make preflight` on a `compiler/backend/*` diff forces the self-compile fixpoint; the loop can
+`make preflight` on a `compiler/backend/*` diff derives the self-compile fixpoint; the loop can
 exceed the 10-minute foreground tool ceiling and gets killed at 600s with `exit 143` (SIGTERM).
 That is the harness's ceiling firing, not the change hanging — don't debug a phantom.
 
@@ -33,9 +33,8 @@ restores the full nightly scope); `ENGINE_JOBS=<n>` (throttle fan-out on a share
 
 `PREFLIGHT_DRY=1` and its sibling `PREFLIGHT_CHANGED_FILE=<path>` (hands preflight a changed-file
 list directly instead of deriving one from `git diff`) are the recommended first step before
-committing to a long run. Caveat (#520, #540): `PREFLIGHT_DRY` does NOT surface a forced
-fixpoint — that decision fires *after* the DRY exit — so a short dry-run gate list does not by
-itself mean the real run will finish inside the ceiling.
+committing to a long run. The fixpoint is on that
+list for a backend diff: one short line, several minutes.
 
 ## [L-SHARED-BOX] Shared-box cost
 
@@ -93,9 +92,7 @@ this whole suite exists to prevent.
 ## [L-NO-FULL-NOT-FIXPOINT] PREFLIGHT_NO_FULL doesn't reach the fixpoint case
 
 `PREFLIGHT_NO_FULL` only guards `full_suite` (L-BLAST-RADIUS). A `compiler/backend/*` diff
-instead sets a separate `need_fixpoint` flag (`grep -n need_fixpoint test/preflight.sh`), which
-prints no banner and has no opt-out — the fixpoint runs unconditionally regardless of
-`PREFLIGHT_NO_FULL`. If the 10-minute ceiling is what you're trying to dodge, background the
+derives `selfcompile_build_fixpoint` as an ordinary gate, with no opt-out. If the 10-minute ceiling is what you're trying to dodge, background the
 run; `PREFLIGHT_NO_FULL` will not skip the fixpoint for you (#520, #545).
 
 ## [L-PHANTOM-SKIP] Phantom skip is not a regression
@@ -139,9 +136,9 @@ there ungraded; moved into a differential gate it starts executing.
 `test/preflight.sh` does not map `soundness` at all (`grep -n must_fail test/preflight.sh`
 returns nothing), so neither `make preflight` nor `PREFLIGHT_DRY=1` will tell you a pin is about
 to flip — it surfaces only in CI. When the must-fail step fails, the steps AFTER it in that job
-are `skipped`, including `typecheck_compiler_source.sh` and the C3b fixpoint — i.e. the two
-checks that catch an ill-typed compiler and a broken emitter. A red `soundness` "explained" as a
-licensed drain is therefore also a `soundness` that ran neither of them.
+are `skipped`, including `typecheck_compiler_source.sh`, the check that catches an ill-typed
+compiler. A red `soundness` "explained" as a licensed drain is therefore also a `soundness` that
+never ran it.
 
 ## [G-STALE-ORACLE] Stale-oracle guard in run_gates.sh
 
@@ -217,7 +214,7 @@ into the expensive path. Derive: `grep -n '"--for"' test/build_oracles.sh`.
 `test/diff_compiler_perf_scaling.sh`, `test/lib_engines_differential.sh`: can exceed the 10-min
 foreground ceiling — `exit 143` at 600s is the ceiling, not a hang. Knobs: `PERF_N=<n>`/
 `PERF_DEEP=1`, `ENGINE_JOBS=<n>`, `ONLY=<glob>` (#723). Remedy: background + poll. Check first:
-`PREFLIGHT_DRY=1`, `PREFLIGHT_CHANGED_FILE=<path>` (does not surface a forced fixpoint, #520,#540).
+`PREFLIGHT_DRY=1`, `PREFLIGHT_CHANGED_FILE=<path>`.
 
 **[L-SHARED-BOX]** Box is shared — never run full suite/oracle build locally; bare
 `FORCE=1 build_oracles.sh` can outlive your turn. Use targeted forms.
@@ -237,13 +234,12 @@ preflight` IS the full gate suite — don't trust a count in this file, derive i
 **NOTHING** by design. Prefer: push, let CI run it.
 
 ⚠️ **[L-NO-FULL-NOT-FIXPOINT]** `PREFLIGHT_NO_FULL` does NOT skip L-FOREGROUND-CEILING's
-fixpoint — run it detached from the ceiling instead (#520,#545): `grep -n need_fixpoint
-test/preflight.sh`. ⚠️ **If you are a SUBAGENT, "background it" means a script or poll loop
+fixpoint — run it detached from the ceiling instead (#520,#545). ⚠️ **If you are a SUBAGENT, "background it" means a script or poll loop
 that you wait on within the turn** — a background task's completion notification goes to
 the session that dispatched you, not to you, so ending your turn to await one stalls
 indefinitely (seven recorded dispatches, one stalled four times).
 
-**Full local run justified when:** `compiler/backend/*` changed (`selfcompile_fixpoint.sh`);
+**Full local run justified when:** `compiler/backend/*` changed (`selfcompile_build_fixpoint.sh`);
 `compiler/support/*`/`stdlib/core.mdk` changed; merging branches on the same subsystem; CI shows
 something unreproducible. Else: push, let CI answer.
 
