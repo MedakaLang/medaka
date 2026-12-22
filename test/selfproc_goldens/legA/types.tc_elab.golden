@@ -9,7 +9,6 @@ bottomGrant : Expr
 boundAnswers : (Expr -> Expr) -> (Expr -> Expr) -> Expr -> Expr
 boundCalleeOutrunsArgument : GraphCtx -> Expr -> Bool
 boundSpine : GraphCtx -> PassEvidence -> Expr -> (List (String, Expr), Expr)
-builtinClassOfMethod : String -> Option BuiltinClass
 builtinMethodIfaceWord : GraphCtx -> String -> String
 builtinMethodRef : GraphCtx -> String -> NameRef
 calleeIsBound : GraphCtx -> Expr -> Bool
@@ -107,8 +106,8 @@ resolveDictApps : SiteCtx -> List PendingDictApp -> Unit
 resolveExactReturnSite : SiteCtx -> Map String Unit -> String -> Ref Route -> Ref (List Route) -> Mono -> MethodReturnRequest -> String -> Option Loc -> ScopeId -> Unit
 resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 resolveNumLitSite : SiteCtx -> Map String Unit -> String -> Ref Route -> Mono -> Mono -> ClassPredicate -> String -> Option Loc -> ScopeId -> Unit
-resolveOpSite : SiteCtx -> Bool -> String -> Ref Route -> Mono -> Bool -> String -> ScopeId -> Unit
-resolvePredicateOpSite : SiteCtx -> Bool -> String -> Ref Route -> Mono -> Bool -> ClassPredicate -> String -> ScopeId -> Unit
+resolveOpSite : SiteCtx -> Bool -> String -> Ref Route -> Mono -> String -> ScopeId -> Unit
+resolvePredicateOpSite : SiteCtx -> Bool -> String -> Ref Route -> Mono -> ClassPredicate -> String -> ScopeId -> Unit
 resolveSite : SiteCtx -> Map String Unit -> String -> Ref Route -> Ref (List Route) -> Mono -> Mono -> String -> Option Loc -> ScopeId -> Unit
 rewriteBinopExpr : ModuleCtx -> PassEvidence -> Expr -> Expr
 rewriteLocalDictExpr : GraphCtx -> Expr -> Expr

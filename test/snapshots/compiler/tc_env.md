@@ -1,5 +1,5 @@
 # META
-source_lines=4334
+source_lines=4349
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -3145,27 +3145,32 @@ ieRowInheritsDefault gctx r name =
 -- the fast path costs one call and one match, not a bucket copy.
 export
 ieCandidatesForIface : ImplEnv ->
-  HeadKey ->
+  Option HeadKey ->
   IfaceRef ->
   List Mono ->
   List KeyEntry
-ieCandidatesForIface env hk iface goals =
-  mergeByDeclIdx
-    (ieEntriesForIface (ieHeadRows (Some hk) env) iface goals)
-    (ieEntriesForIface (ieHeadRows None env) iface goals)
+ieCandidatesForIface env hd iface goals =
+  candidatesUnder hd (h => ieEntriesForIface (ieHeadRows h env) iface goals)
+
+-- The matching entries filed under the head [hd] and those filed under none, in
+-- declaration order; for a goal with no head, the latter alone.
+candidatesUnder : Option HeadKey ->
+  (Option HeadKey -> List KeyEntry) ->
+  List KeyEntry
+candidatesUnder None entriesUnder = entriesUnder None
+candidatesUnder hd entriesUnder =
+  mergeByDeclIdx (entriesUnder hd) (entriesUnder None)
 
 export
 ieCandidatesForMethod : GraphCtx ->
   ImplEnv ->
-  HeadKey ->
+  Option HeadKey ->
   String ->
   Option (List IfaceRef) ->
   List Mono ->
   List KeyEntry
-ieCandidatesForMethod gctx env hk name admitted goals =
-  mergeByDeclIdx
-    (ieEntriesForMethod gctx (ieHeadRows (Some hk) env) name admitted goals)
-    (ieEntriesForMethod gctx (ieHeadRows None env) name admitted goals)
+ieCandidatesForMethod gctx env hd name admitted goals = candidatesUnder hd (h =>
+  ieEntriesForMethod gctx (ieHeadRows h env) name admitted goals)
 
 -- The inverse of `keyEntryOfRow`, and it is EXACT rather than heuristic: the
 -- winner's `idx` IS its row's `instRefSeq`, a whole-graph counter unique within one
@@ -3369,8 +3374,7 @@ ieRowTys : ImplRow -> List Ty
 ieRowTys (ImplRow _ _ _ tys _ _ _) = tys
 
 -- the dispatch var name of each method-level constraint (constraintSlotDispatchVar),
--- in declaration order — the name-returning mirror of methodConstraintSlotIds (which
--- returns the ids).  One name per constraint slot.
+-- in declaration order.  One name per constraint slot.
 export
 methodLevelConstraintVarNames : List String -> Ty -> List String
 methodLevelConstraintVarNames typarams (TyConstrained cs t) =
@@ -4120,6 +4124,17 @@ builtinClassName BNum = "Num"
 builtinClassName BEq = "Eq"
 builtinClassName BOrd = "Ord"
 builtinClassName BSemigroup = "Semigroup"
+
+-- The built-in class a method an operator or literal denotes belongs to.
+export
+builtinClassOfMethod : String -> Option BuiltinClass
+builtinClassOfMethod "eq" = Some BEq
+builtinClassOfMethod "append" = Some BSemigroup
+builtinClassOfMethod m
+  | contains m ["compare", "lt", "gt", "lte", "gte"] = Some BOrd
+  | contains m ["add", "sub", "mul", "div", "rem", "negate", "fromInt"] =
+    Some BNum
+  | otherwise = None
 
 export
 builtinClassOrigin : GraphCtx -> BuiltinClass -> TyConOrigin
@@ -4960,10 +4975,13 @@ methodRowSameNameView rows =
 (DFunDef false "ieRowAnswersMethod" ((PVar "gctx") (PVar "r") (PVar "ms") (PVar "name") (PCon "Some" PWild)) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ms")) (EApp (EApp (EApp (EVar "ieRowInheritsDefault") (EVar "gctx")) (EVar "r")) (EVar "name"))))
 (DTypeSig false "ieRowInheritsDefault" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplRow") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "ieRowInheritsDefault" ((PVar "gctx") (PVar "r") (PVar "name")) (EBlock (DoLet false false (PTuple (PVar "iface") PWild PWild) (EApp (EVar "ieRowTriple") (EVar "r"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "ceLookupAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EApp (EVar "ieRowOrd") (EVar "r"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deIfaces")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "ceRow")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowMethodNames") (EVar "ceRow"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowRequired") (EVar "ceRow"))))))))))
-(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyCon "HeadKey") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))
-(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hk") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EApp (EApp (EVar "ieEntriesForIface") (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env"))) (EVar "iface")) (EVar "goals"))) (EApp (EApp (EApp (EVar "ieEntriesForIface") (EApp (EApp (EVar "ieHeadRows") (EVar "None")) (EVar "env"))) (EVar "iface")) (EVar "goals"))))
-(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))))
-(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hk") (PVar "name") (PVar "admitted") (PVar "goals")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env"))) (EVar "name")) (EVar "admitted")) (EVar "goals"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EApp (EVar "ieHeadRows") (EVar "None")) (EVar "env"))) (EVar "name")) (EVar "admitted")) (EVar "goals"))))
+(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))
+(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hd") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "ieEntriesForIface") (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env"))) (EVar "iface")) (EVar "goals")))))
+(DTypeSig false "candidatesUnder" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyCon "KeyEntry"))) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
+(DFunDef false "candidatesUnder" ((PCon "None") (PVar "entriesUnder")) (EApp (EVar "entriesUnder") (EVar "None")))
+(DFunDef false "candidatesUnder" ((PVar "hd") (PVar "entriesUnder")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EVar "entriesUnder") (EVar "hd"))) (EApp (EVar "entriesUnder") (EVar "None"))))
+(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))))
+(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hd") (PVar "name") (PVar "admitted") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env"))) (EVar "name")) (EVar "admitted")) (EVar "goals")))))
 (DTypeSig true "ieRowOfEntry" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "KeyEntry")) (TyApp (TyCon "Option") (TyCon "ImplRow")))))
 (DFunDef false "ieRowOfEntry" (PWild (PCon "None")) (EVar "None"))
 (DFunDef false "ieRowOfEntry" ((PVar "env") (PCon "Some" (PCon "KeyEntry" PWild (PVar "hd") PWild PWild PWild PWild PWild (PVar "idx")))) (EApp (EApp (EVar "ieRowWithSeq") (EApp (EApp (EVar "ieHeadRows") (EVar "hd")) (EVar "env"))) (EVar "idx")))
@@ -5144,6 +5162,10 @@ methodRowSameNameView rows =
 (DFunDef false "builtinClassName" ((PCon "BEq")) (ELit (LString "Eq")))
 (DFunDef false "builtinClassName" ((PCon "BOrd")) (ELit (LString "Ord")))
 (DFunDef false "builtinClassName" ((PCon "BSemigroup")) (ELit (LString "Semigroup")))
+(DTypeSig true "builtinClassOfMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BuiltinClass"))))
+(DFunDef false "builtinClassOfMethod" ((PLit (LString "eq"))) (EApp (EVar "Some") (EVar "BEq")))
+(DFunDef false "builtinClassOfMethod" ((PLit (LString "append"))) (EApp (EVar "Some") (EVar "BSemigroup")))
+(DFunDef false "builtinClassOfMethod" ((PVar "m")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "compare")) (ELit (LString "lt")) (ELit (LString "gt")) (ELit (LString "lte")) (ELit (LString "gte")))) (EApp (EVar "Some") (EVar "BOrd")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "add")) (ELit (LString "sub")) (ELit (LString "mul")) (ELit (LString "div")) (ELit (LString "rem")) (ELit (LString "negate")) (ELit (LString "fromInt")))) (EApp (EVar "Some") (EVar "BNum")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "builtinClassOrigin" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "TyConOrigin"))))
 (DFunDef false "builtinClassOrigin" ((PVar "gctx") (PCon "BNum")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "builtinClassesRef") "value") "bcNum"))
 (DFunDef false "builtinClassOrigin" ((PVar "gctx") (PCon "BEq")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "builtinClassesRef") "value") "bcEq"))
@@ -5800,10 +5822,13 @@ methodRowSameNameView rows =
 (DFunDef false "ieRowAnswersMethod" ((PVar "gctx") (PVar "r") (PVar "ms") (PVar "name") (PCon "Some" PWild)) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ms")) (EApp (EApp (EApp (EVar "ieRowInheritsDefault") (EVar "gctx")) (EVar "r")) (EVar "name"))))
 (DTypeSig false "ieRowInheritsDefault" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplRow") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "ieRowInheritsDefault" ((PVar "gctx") (PVar "r") (PVar "name")) (EBlock (DoLet false false (PTuple (PVar "iface") PWild PWild) (EApp (EVar "ieRowTriple") (EVar "r"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "ceLookupAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EApp (EVar "ieRowOrd") (EVar "r"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deIfaces")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "ceRow")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowMethodNames") (EVar "ceRow"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowRequired") (EVar "ceRow"))))))))))
-(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyCon "HeadKey") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))
-(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hk") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EApp (EApp (EVar "ieEntriesForIface") (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env"))) (EVar "iface")) (EVar "goals"))) (EApp (EApp (EApp (EVar "ieEntriesForIface") (EApp (EApp (EVar "ieHeadRows") (EVar "None")) (EVar "env"))) (EVar "iface")) (EVar "goals"))))
-(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "HeadKey") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))))
-(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hk") (PVar "name") (PVar "admitted") (PVar "goals")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env"))) (EVar "name")) (EVar "admitted")) (EVar "goals"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EApp (EVar "ieHeadRows") (EVar "None")) (EVar "env"))) (EVar "name")) (EVar "admitted")) (EVar "goals"))))
+(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))
+(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hd") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "ieEntriesForIface") (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env"))) (EVar "iface")) (EVar "goals")))))
+(DTypeSig false "candidatesUnder" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyCon "KeyEntry"))) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
+(DFunDef false "candidatesUnder" ((PCon "None") (PVar "entriesUnder")) (EApp (EVar "entriesUnder") (EVar "None")))
+(DFunDef false "candidatesUnder" ((PVar "hd") (PVar "entriesUnder")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EVar "entriesUnder") (EVar "hd"))) (EApp (EVar "entriesUnder") (EVar "None"))))
+(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))))
+(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hd") (PVar "name") (PVar "admitted") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env"))) (EVar "name")) (EVar "admitted")) (EVar "goals")))))
 (DTypeSig true "ieRowOfEntry" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "KeyEntry")) (TyApp (TyCon "Option") (TyCon "ImplRow")))))
 (DFunDef false "ieRowOfEntry" (PWild (PCon "None")) (EVar "None"))
 (DFunDef false "ieRowOfEntry" ((PVar "env") (PCon "Some" (PCon "KeyEntry" PWild (PVar "hd") PWild PWild PWild PWild PWild (PVar "idx")))) (EApp (EApp (EVar "ieRowWithSeq") (EApp (EApp (EVar "ieHeadRows") (EVar "hd")) (EVar "env"))) (EVar "idx")))
@@ -5984,6 +6009,10 @@ methodRowSameNameView rows =
 (DFunDef false "builtinClassName" ((PCon "BEq")) (ELit (LString "Eq")))
 (DFunDef false "builtinClassName" ((PCon "BOrd")) (ELit (LString "Ord")))
 (DFunDef false "builtinClassName" ((PCon "BSemigroup")) (ELit (LString "Semigroup")))
+(DTypeSig true "builtinClassOfMethod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "BuiltinClass"))))
+(DFunDef false "builtinClassOfMethod" ((PLit (LString "eq"))) (EApp (EVar "Some") (EVar "BEq")))
+(DFunDef false "builtinClassOfMethod" ((PLit (LString "append"))) (EApp (EVar "Some") (EVar "BSemigroup")))
+(DFunDef false "builtinClassOfMethod" ((PVar "m")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "compare")) (ELit (LString "lt")) (ELit (LString "gt")) (ELit (LString "lte")) (ELit (LString "gte")))) (EApp (EVar "Some") (EVar "BOrd")) (EIf (EApp (EApp (EVar "contains") (EVar "m")) (EListLit (ELit (LString "add")) (ELit (LString "sub")) (ELit (LString "mul")) (ELit (LString "div")) (ELit (LString "rem")) (ELit (LString "negate")) (ELit (LString "fromInt")))) (EApp (EVar "Some") (EVar "BNum")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "builtinClassOrigin" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "TyConOrigin"))))
 (DFunDef false "builtinClassOrigin" ((PVar "gctx") (PCon "BNum")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "builtinClassesRef") "value") "bcNum"))
 (DFunDef false "builtinClassOrigin" ((PVar "gctx") (PCon "BEq")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "builtinClassesRef") "value") "bcEq"))
