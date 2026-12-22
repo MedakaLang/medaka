@@ -1,5 +1,5 @@
 # META
-source_lines=4024
+source_lines=4039
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -2050,51 +2050,67 @@ charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
    module header reads as a spawn site that was never written. String
    literals are kept, so a flag like `"--json"` is not mistaken for the start
    of a line comment; `\{…}` interpolation is blanked down to its contents,
-   which is what leaves `\{intToString code}` still matchable. -}
+   which is what leaves `\{intToString code}` still matchable. A line that
+   starts inside a triple-quoted string is indented, so a program held in one
+   never puts a declaration of its own at column 0. -}
 stripComments : String -> List String
-stripComments src = stripLines (splitNl src) 0
+stripComments src = stripLines (splitNl src) 0 Code
 
-stripLines : List String -> Int -> List String
-stripLines [] _ = []
-stripLines (l :: ls) depth =
+-- Where the scan stands outside a block comment.
+data ScanMode = Code | InString | InTripleString deriving (Eq)
+
+stripLines : List String -> Int -> ScanMode -> List String
+stripLines [] _ _ = []
+stripLines (l :: ls) depth mode =
   let cs = stringToChars l
-  match stripLine cs (arrayLength cs) 0 depth False
-    (kept, depth2) => fromChars kept :: stripLines ls depth2
+  let indent = if mode == InTripleString then "  " else ""
+  match stripLine cs (arrayLength cs) depth mode
+    (kept, depth2, mode2) =>
+      "\{indent}\{fromChars kept}" :: stripLines ls depth2 mode2
 
-stripLine : Array Char -> Int -> Int -> Int -> Bool -> (List Char, Int)
-stripLine cs n i0 depth0 inStr0 = go i0 depth0 inStr0
+-- Only a triple-quoted string is still open at the end of a line.
+stripLine : Array Char -> Int -> Int -> ScanMode -> (List Char, Int, ScanMode)
+stripLine cs n depth0 mode0 = go 0 depth0 mode0
   where
-    go i depth inStr
-      | i >= n = ([], depth)
+    go i depth mode
+      | i >= n =
+        ([], depth, if mode == InTripleString then InTripleString else Code)
       | otherwise =
         let c = arrayGetUnsafe i cs
         let d = charAtOr cs n (i + 1)
+        let tripleQuote = c == '"' && d == '"' && charAtOr cs n (i + 2) == '"'
         if depth > 0 then
           if c == '{' && d == '-' then
-            go (i + 2) (depth + 1) False
+            go (i + 2) (depth + 1) Code
           else if c == '-' && d == '}' then
-            go (i + 2) (depth - 1) False
+            go (i + 2) (depth - 1) Code
           else
-            go (i + 1) depth False
-        else if inStr then
-          if c == '\\' then
-            blankTwo (go (i + 2) depth True)
-          else
-            keepChar c (go (i + 1) depth (c /= '"'))
+            go (i + 1) depth Code
+        else if mode /= Code && c == '\\' then
+          keepChars [' ', ' '] (go (i + 2) depth mode)
+        else if mode /= InString && tripleQuote then
+          keepChars
+            ['"', '"', '"']
+            (go (i + 3) depth (if mode == Code then InTripleString else Code))
+        else if mode == InTripleString then
+          keepChars [c] (go (i + 1) depth InTripleString)
         else if c == '"' then
-          keepChar c (go (i + 1) depth True)
+          keepChars
+            [c]
+            (go (i + 1) depth (if mode == Code then InString else Code))
+        else if mode == InString then
+          keepChars [c] (go (i + 1) depth InString)
         else if c == '-' && d == '-' then
-          ([], depth)
+          ([], depth, Code)
         else if c == '{' && d == '-' then
-          go (i + 2) (depth + 1) False
+          go (i + 2) (depth + 1) Code
         else
-          keepChar c (go (i + 1) depth False)
+          keepChars [c] (go (i + 1) depth Code)
 
-keepChar : Char -> (List Char, Int) -> (List Char, Int)
-keepChar c (cs, depth) = (c :: cs, depth)
-
-blankTwo : (List Char, Int) -> (List Char, Int)
-blankTwo (cs, depth) = (' ' :: ' ' :: cs, depth)
+keepChars : List Char ->
+  (List Char, Int, ScanMode) ->
+  (List Char, Int, ScanMode)
+keepChars kept (cs, depth, mode) = (kept ++ cs, depth, mode)
 
 startsChunk : String -> Bool
 startsChunk l =
@@ -2411,13 +2427,12 @@ export data ImportTarget = Followed String String | Elsewhere | Unresolvable
 
 {- | The module ids a source file imports, in source order.
 
-   Reads the raw text rather than the chunk list: an import line is a chunk
-   too, but folding and comment-stripping are irrelevant here and a module id
-   is a prefix of the line. `import m.{a, b}`, `import m.*` and `import m as
+   Reads lines rather than the chunk list: an import line is a chunk too, but
+   folding is irrelevant here and a module id is a prefix of the line. `import m.{a, b}`, `import m.*` and `import m as
    A` all name `m`; a dotted `import test.oracle_support.{…}` names
    `test.oracle_support`, because the trailing `.{`/`.*` is what ends the id. -}
 importedModules : String -> List String
-importedModules src = importedGo (splitNl src)
+importedModules src = importedGo (stripComments src)
 
 importedGo : List String -> List String
 importedGo [] = []
@@ -4421,16 +4436,16 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "charAtOr" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Char")))))
 (DFunDef false "charAtOr" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar " "))))
 (DTypeSig false "stripComments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stripComments" ((PVar "src")) (EApp (EApp (EVar "stripLines") (EApp (EVar "splitNl") (EVar "src"))) (ELit (LInt 0))))
-(DTypeSig false "stripLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "stripLines" ((PList) PWild) (EListLit))
-(DFunDef false "stripLines" ((PCons (PVar "l") (PVar "ls")) (PVar "depth")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "stripLine") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))) (EVar "depth")) (EVar "False")) (arm (PTuple (PVar "kept") (PVar "depth2")) () (EBinOp "::" (EApp (EVar "fromChars") (EVar "kept")) (EApp (EApp (EVar "stripLines") (EVar "ls")) (EVar "depth2"))))))))
-(DTypeSig false "stripLine" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int"))))))))
-(DFunDef false "stripLine" ((PVar "cs") (PVar "n") (PVar "i0") (PVar "depth0") (PVar "inStr0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth") (PVar "inStr")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EListLit) (EVar "depth")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "}")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))) (EIf (EVar "inStr") (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "blankTwo") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EVar "True"))) (EApp (EApp (EVar "keepChar") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EBinOp "/=" (EVar "c") (ELit (LChar "\"")))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "keepChar") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "True"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (ETuple (EListLit) (EVar "depth")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EApp (EApp (EVar "keepChar") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "depth0")) (EVar "inStr0"))))
-(DTypeSig false "keepChar" (TyFun (TyCon "Char") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int")))))
-(DFunDef false "keepChar" ((PVar "c") (PTuple (PVar "cs") (PVar "depth"))) (ETuple (EBinOp "::" (EVar "c") (EVar "cs")) (EVar "depth")))
-(DTypeSig false "blankTwo" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int"))))
-(DFunDef false "blankTwo" ((PTuple (PVar "cs") (PVar "depth"))) (ETuple (EBinOp "::" (ELit (LChar " ")) (EBinOp "::" (ELit (LChar " ")) (EVar "cs"))) (EVar "depth")))
+(DFunDef false "stripComments" ((PVar "src")) (EApp (EApp (EApp (EVar "stripLines") (EApp (EVar "splitNl") (EVar "src"))) (ELit (LInt 0))) (EVar "Code")))
+(DData Private "ScanMode" () ((variant "Code" (ConPos)) (variant "InString" (ConPos)) (variant "InTripleString" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ScanMode")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Code") (PCon "Code")) () (EVar "True")) (arm (PTuple (PCon "InString") (PCon "InString")) () (EVar "True")) (arm (PTuple (PCon "InTripleString") (PCon "InTripleString")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "stripLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "stripLines" ((PList) PWild PWild) (EListLit))
+(DFunDef false "stripLines" ((PCons (PVar "l") (PVar "ls")) (PVar "depth") (PVar "mode")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoLet false false (PVar "indent") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (ELit (LString "  ")) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "stripLine") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "depth")) (EVar "mode")) (arm (PTuple (PVar "kept") (PVar "depth2") (PVar "mode2")) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "indent"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "fromChars") (EVar "kept")))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "stripLines") (EVar "ls")) (EVar "depth2")) (EVar "mode2"))))))))
+(DTypeSig false "stripLine" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))))
+(DFunDef false "stripLine" ((PVar "cs") (PVar "n") (PVar "depth0") (PVar "mode0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth") (PVar "mode")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EListLit) (EVar "depth") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EVar "InTripleString") (EVar "Code"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoLet false false (PVar "tripleQuote") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "d") (ELit (LChar "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (ELit (LChar "\""))))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "}")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code")))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "Code")) (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar " ")) (ELit (LChar " ")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EVar "mode"))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "InString")) (EVar "tripleQuote")) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar "\"")) (ELit (LChar "\"")) (ELit (LChar "\"")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InTripleString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InTripleString"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InString"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (ETuple (EListLit) (EVar "depth") (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code"))))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "depth0")) (EVar "mode0"))))
+(DTypeSig false "keepChars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))
+(DFunDef false "keepChars" ((PVar "kept") (PTuple (PVar "cs") (PVar "depth") (PVar "mode"))) (ETuple (EBinOp "++" (EVar "kept") (EVar "cs")) (EVar "depth") (EVar "mode")))
 (DTypeSig false "startsChunk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsChunk" ((PVar "l")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EApp (EVar "isAlphaAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))
 (DTypeSig false "identPrefix" (TyFun (TyCon "String") (TyCon "String")))
@@ -4501,7 +4516,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"))))
 (DData Abstract "ImportTarget" () ((variant "Followed" (ConPos (TyCon "String") (TyCon "String"))) (variant "Elsewhere" (ConPos)) (variant "Unresolvable" (ConPos))) ())
 (DTypeSig false "importedModules" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedModules" ((PVar "src")) (EApp (EVar "importedGo") (EApp (EVar "splitNl") (EVar "src"))))
+(DFunDef false "importedModules" ((PVar "src")) (EApp (EVar "importedGo") (EApp (EVar "stripComments") (EVar "src"))))
 (DTypeSig false "importedGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importedGo" ((PList)) (EListLit))
 (DFunDef false "importedGo" ((PCons (PVar "l") (PVar "ls"))) (EMatch (EApp (EVar "importModuleId") (EVar "l")) (arm (PCon "Some" (PVar "m")) () (EBinOp "::" (EVar "m") (EApp (EVar "importedGo") (EVar "ls")))) (arm (PCon "None") () (EApp (EVar "importedGo") (EVar "ls")))))
@@ -5213,16 +5228,16 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "charAtOr" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Char")))))
 (DFunDef false "charAtOr" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "n")) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar " "))))
 (DTypeSig false "stripComments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "stripComments" ((PVar "src")) (EApp (EApp (EVar "stripLines") (EApp (EVar "splitNl") (EVar "src"))) (ELit (LInt 0))))
-(DTypeSig false "stripLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "stripLines" ((PList) PWild) (EListLit))
-(DFunDef false "stripLines" ((PCons (PVar "l") (PVar "ls")) (PVar "depth")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "stripLine") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))) (EVar "depth")) (EVar "False")) (arm (PTuple (PVar "kept") (PVar "depth2")) () (EBinOp "::" (EApp (EVar "fromChars") (EVar "kept")) (EApp (EApp (EVar "stripLines") (EVar "ls")) (EVar "depth2"))))))))
-(DTypeSig false "stripLine" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int"))))))))
-(DFunDef false "stripLine" ((PVar "cs") (PVar "n") (PVar "i0") (PVar "depth0") (PVar "inStr0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth") (PVar "inStr")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EListLit) (EVar "depth")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "}")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))) (EIf (EVar "inStr") (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EApp (EVar "blankTwo") (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EVar "True"))) (EApp (EApp (EVar "keepChar") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EBinOp "/=" (EVar "c") (ELit (LChar "\"")))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "keepChar") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "True"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (ETuple (EListLit) (EVar "depth")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "False")) (EApp (EApp (EVar "keepChar") (EVar "c")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "False")))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "depth0")) (EVar "inStr0"))))
-(DTypeSig false "keepChar" (TyFun (TyCon "Char") (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int")))))
-(DFunDef false "keepChar" ((PVar "c") (PTuple (PVar "cs") (PVar "depth"))) (ETuple (EBinOp "::" (EVar "c") (EVar "cs")) (EVar "depth")))
-(DTypeSig false "blankTwo" (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int"))))
-(DFunDef false "blankTwo" ((PTuple (PVar "cs") (PVar "depth"))) (ETuple (EBinOp "::" (ELit (LChar " ")) (EBinOp "::" (ELit (LChar " ")) (EVar "cs"))) (EVar "depth")))
+(DFunDef false "stripComments" ((PVar "src")) (EApp (EApp (EApp (EVar "stripLines") (EApp (EVar "splitNl") (EVar "src"))) (ELit (LInt 0))) (EVar "Code")))
+(DData Private "ScanMode" () ((variant "Code" (ConPos)) (variant "InString" (ConPos)) (variant "InTripleString" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "ScanMode")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Code") (PCon "Code")) () (EVar "True")) (arm (PTuple (PCon "InString") (PCon "InString")) () (EVar "True")) (arm (PTuple (PCon "InTripleString") (PCon "InTripleString")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "stripLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "stripLines" ((PList) PWild PWild) (EListLit))
+(DFunDef false "stripLines" ((PCons (PVar "l") (PVar "ls")) (PVar "depth") (PVar "mode")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoLet false false (PVar "indent") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (ELit (LString "  ")) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "stripLine") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "depth")) (EVar "mode")) (arm (PTuple (PVar "kept") (PVar "depth2") (PVar "mode2")) () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "indent"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "fromChars") (EVar "kept")))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "stripLines") (EVar "ls")) (EVar "depth2")) (EVar "mode2"))))))))
+(DTypeSig false "stripLine" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "ScanMode") (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))))
+(DFunDef false "stripLine" ((PVar "cs") (PVar "n") (PVar "depth0") (PVar "mode0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "depth") (PVar "mode")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (ETuple (EListLit) (EVar "depth") (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EVar "InTripleString") (EVar "Code"))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (DoLet false false (PVar "d") (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoLet false false (PVar "tripleQuote") (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EBinOp "==" (EVar "d") (ELit (LChar "\"")))) (EBinOp "==" (EApp (EApp (EApp (EVar "charAtOr") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (ELit (LChar "\""))))) (DoExpr (EIf (EBinOp ">" (EVar "depth") (ELit (LInt 0))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "}")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code")))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "Code")) (EBinOp "==" (EVar "c") (ELit (LChar "\\")))) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar " ")) (ELit (LChar " ")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "depth")) (EVar "mode"))) (EIf (EBinOp "&&" (EBinOp "/=" (EVar "mode") (EVar "InString")) (EVar "tripleQuote")) (EApp (EApp (EVar "keepChars") (EListLit (ELit (LChar "\"")) (ELit (LChar "\"")) (ELit (LChar "\"")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 3)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InTripleString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InTripleString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InTripleString"))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "\""))) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EIf (EBinOp "==" (EVar "mode") (EVar "Code")) (EVar "InString") (EVar "Code")))) (EIf (EBinOp "==" (EVar "mode") (EVar "InString")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "InString"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "-"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (ETuple (EListLit) (EVar "depth") (EVar "Code")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "c") (ELit (LChar "{"))) (EBinOp "==" (EVar "d") (ELit (LChar "-")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "+" (EVar "depth") (ELit (LInt 1)))) (EVar "Code")) (EApp (EApp (EVar "keepChars") (EListLit (EVar "c"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "depth")) (EVar "Code"))))))))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "depth0")) (EVar "mode0"))))
+(DTypeSig false "keepChars" (TyFun (TyApp (TyCon "List") (TyCon "Char")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")) (TyTuple (TyApp (TyCon "List") (TyCon "Char")) (TyCon "Int") (TyCon "ScanMode")))))
+(DFunDef false "keepChars" ((PVar "kept") (PTuple (PVar "cs") (PVar "depth") (PVar "mode"))) (ETuple (EBinOp "++" (EVar "kept") (EVar "cs")) (EVar "depth") (EVar "mode")))
 (DTypeSig false "startsChunk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsChunk" ((PVar "l")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EApp (EVar "isAlphaAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))
 (DTypeSig false "identPrefix" (TyFun (TyCon "String") (TyCon "String")))
@@ -5293,7 +5308,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "siteError" ((PVar "name") (PVar "c")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "file"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "c") "line")))) (ELit (LString ": `"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "c") "name"))) (ELit (LString "` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"))))
 (DData Abstract "ImportTarget" () ((variant "Followed" (ConPos (TyCon "String") (TyCon "String"))) (variant "Elsewhere" (ConPos)) (variant "Unresolvable" (ConPos))) ())
 (DTypeSig false "importedModules" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedModules" ((PVar "src")) (EApp (EVar "importedGo") (EApp (EVar "splitNl") (EVar "src"))))
+(DFunDef false "importedModules" ((PVar "src")) (EApp (EVar "importedGo") (EApp (EVar "stripComments") (EVar "src"))))
 (DTypeSig false "importedGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "importedGo" ((PList)) (EListLit))
 (DFunDef false "importedGo" ((PCons (PVar "l") (PVar "ls"))) (EMatch (EApp (EVar "importModuleId") (EVar "l")) (arm (PCon "Some" (PVar "m")) () (EBinOp "::" (EVar "m") (EApp (EVar "importedGo") (EVar "ls")))) (arm (PCon "None") () (EApp (EVar "importedGo") (EVar "ls")))))
