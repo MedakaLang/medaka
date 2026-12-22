@@ -93,6 +93,12 @@ scheduler integration remain tracked by #4854.
 `medaka_stdio.c` owns the single process-wide stdio byte channel (pinned fd 0/1,
 non-blocking reads and writes); `medaka_stdio.h` documents its error kinds.
 
+`medaka_rt.c` owns signals: one handler and one block decide what SIGHUP, SIGINT,
+SIGTERM, SIGUSR1, SIGUSR2 and SIGWINCH do, for the watches of the `signal` module
+and for the stdio channel. The comment above that block states the order in which
+they get a signal and the races it closes. SIGINT during an input of a VM session
+is `vm/budget.c`'s, which opens no watch.
+
 `vm/` owns the bytecode loader, explicit VM stack and dispatch loop. Its typed
 native-extern adapters are generated from the same call-conversion plan used by
 the LLVM emitter. See [vm/README.md](vm/README.md) for the current execution scope,

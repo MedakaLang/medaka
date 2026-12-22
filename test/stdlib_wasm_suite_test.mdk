@@ -185,8 +185,15 @@ roster = [
   ("diff", Runs 7),
   ("diff_stack_test", Runs 4),
   ("diff_test", Runs 18),
-  ("env", Runs 2),
+  ("env", Runs 3),
   ("env_host", NoAssertions),
+  (
+    "env_system_test",
+    Refused
+      0
+      (externs ["runCommand", "processIdRaw", "hostNameRaw", "cpuCountRaw"]),
+  ),
+  ("env_test", Runs 5),
   ("file", Runs 1),
   ("file_mode", Runs 3),
   (
@@ -304,12 +311,19 @@ roster = [
   ("seq_test", Runs 13),
   ("set", Runs 69),
   ("set_test", Runs 13),
+  ("signal", NoAssertions),
+  ("signal_test", Refused 0 (externs ["runCommand", "signalWatchRaw"])),
   ("stdio_async", NoAssertions),
   ("string", Runs 119),
   ("string_stack_test", Runs 1),
   ("string_test", Runs 273),
   ("temp", Runs 7),
   ("temp_test", Runs 7),
+  ("term", NoAssertions),
+  ("term/style", Runs 2),
+  ("term/style_test", Runs 18),
+  ("term_system_test", Refused 0 (externs ["runCommand"])),
+  ("term_test", Runs 6),
   (
     "test",
     Ledgered 76 [

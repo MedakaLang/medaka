@@ -1,0 +1,55 @@
+-- What `stdlib/env.mdk` says of the process and the machine, compared with what
+-- the system's own tools say. Native only: the tools are other programs.
+
+import env.{Arch(..), Os(..), arch, cpuCount, hostName, os, pid}
+import int as Int
+import string.{trim}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectAtMost, expectEqual, fail, pass
+}
+
+-- Grades the trimmed output of a program. One that is missing or fails grades
+-- nothing: not every system has each of them.
+withOutput : (program : String) ->
+  List String ->
+  (String -> <e> Expectation) ->
+  <Exec program | e> Expectation
+withOutput program arguments grade = match runCommand program arguments
+  Ok (0, out, _) => grade (trim out)
+  _ => pass
+
+test "pid is the parent process id of a child" =
+  withOutput
+    "sh"
+    ["-c", "echo $PPID"]
+    (out => expectEqual (Some (pid ())) (Int.parse out))
+
+test "hostName is what uname -n prints" =
+  withOutput "uname" ["-n"] (out => expectEqual out (hostName ()))
+
+-- `nproc` may count fewer: some versions also apply a container's CPU quota.
+test "cpuCount is between what nproc prints and the machine's processors" = expectAll
+  [
+    expectAtLeast 1 (cpuCount ()),
+    withOutput "nproc" [] (out =>
+      expectAtLeast (optionOr 0 (Int.parse out)) (cpuCount ())),
+    withOutput
+      "nproc"
+      ["--all"]
+      (out => expectAtMost (optionOr 0 (Int.parse out)) (cpuCount ())),
+  ]
+
+test "os and arch are what uname prints" = expectAll [
+  withOutput
+    "uname"
+    ["-s"]
+    (out => match (out, os)
+      ("Linux", Linux) | ("Darwin", MacOs) => pass
+      _ => fail "uname -s prints \{out} and os is \{debug os}"),
+  withOutput
+    "uname"
+    ["-m"]
+    (out => match (out, arch)
+      ("x86_64", X86_64) | ("aarch64", Arm64) | ("arm64", Arm64) => pass
+      _ => fail "uname -m prints \{out} and arch is \{debug arch}"),
+]

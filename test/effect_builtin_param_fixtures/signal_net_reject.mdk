@@ -1,7 +1,12 @@
--- A signal reaches no endpoint, so `Net` does not cover it: a `<Net>` bound
--- refuses a body that performs `Signal`, naming it.
-stopping : Unit -> <Net> Bool
-stopping _ = pdsSignalRequested ()
+-- A signal reaches no endpoint, so `Net` does not cover it: a bound of `Net`
+-- and the `Clock` a watch also needs refuses a body that performs `Signal`,
+-- naming it.
+import async
+import signal.{Signal(..)}
+
+opened : Unit -> <Clock, Net> Bool
+opened _ =
+  isOk (Async.run (Signal.withWatch [Terminate] (_ => deferPure (Ok ()))))
 
 main : <IO> Unit
 main = println "signal net reject"

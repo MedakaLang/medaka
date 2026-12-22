@@ -47,6 +47,7 @@ import async.{
   waitRead,
   yield,
 }
+import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import lib.accesslog.{
   AccessEvent(..),
@@ -1910,17 +1911,22 @@ readBufferLive (ReadBuffer b _) =
    by the connection's retirement, and both of those already hold this. The
    egress budget joins them for the proxied-call census's reason: only the
    outbound path charges it. The derivation census joins them on the same
-   argument: only the login path charges it, and it already holds this. -}
+   argument: only the login path charges it, and it already holds this.
+
+   The token is cancelled when the server is asked to end. The accept loop, the
+   connections and the background loops all stop by it, so one cancellation
+   ends the whole run. -}
 export data Serving =
-  Serving TrustedProxy (Option Egress) ProxyCensus BufferCensus EgressCensus DerivationCensus (Ref Bool) ServiceSigner
+  Serving TrustedProxy (Option Egress) ProxyCensus BufferCensus EgressCensus DerivationCensus CancelToken ServiceSigner
 
 export
 makeServing : TrustedProxy ->
   Option Egress ->
   ServiceSigner ->
+  CancelToken ->
   Ref Int ->
   Serving
-makeServing trustedProxy egress signer inFlight =
+makeServing trustedProxy egress signer stop inFlight =
   Serving
     trustedProxy
     egress
@@ -1928,12 +1934,12 @@ makeServing trustedProxy egress signer inFlight =
     (newBufferCensus ())
     (newEgressCensus ())
     (DerivationCensus (Ref 0) (Ref Map.empty))
-    (Ref False)
+    stop
     signer
 
 export
-servingStopping : Serving -> Ref Bool
-servingStopping (Serving _ _ _ _ _ _ stopping _) = stopping
+servingStop : Serving -> CancelToken
+servingStop (Serving _ _ _ _ _ _ stop _) = stop
 
 export
 servingTrustedProxy : Serving -> TrustedProxy
@@ -2012,23 +2018,24 @@ statsLoop : DataDir d ->
   Ref Int ->
   Ref Int ->
   Duration ->
-  Ref Bool ->
+  CancelToken ->
   Async <Clock, FileRead d, Stdout | e> Unit
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
-statsLoop dir storeRef active unframed subs interval stopping = defer
-  if !stopping then
+statsLoop dir storeRef active unframed subs interval stop = defer
+  if CancelToken.isCancelledNow stop then
     deferPure ()
   else defer
     () <- liftIO (u => emitStats dir storeRef active unframed subs)
     deadline <- Deadline.after interval
-    () <- awaitAny [Deadline.wait deadline, waitFlag stopping]
-    statsLoop dir storeRef active unframed subs interval stopping
+    () <- awaitAny [Deadline.wait deadline, CancelToken.wait stop]
+    statsLoop dir storeRef active unframed subs interval stop
 
 -- ── the accept and connection loops ─────────────────────────────────────────
 
--- | Accept connections until the listener fails or is closed, running each on
--- its own task, never more than `maxConcurrentConnections` at a time.
+-- | Accept connections until the listener fails or the token in `serving` is
+-- cancelled, running each on its own task, never more than
+-- `maxConcurrentConnections` at a time.
 -- `statsInterval` is `pds/serve.mdk`'s `--stats-interval-ms`, or
 -- `defaultStatsInterval` when the flag is absent.
 export
@@ -2038,9 +2045,8 @@ runServer : Server e ->
   Listener h ->
   Serving ->
   Duration ->
-  Int ->
   Serve h d e (Result String Unit)
-runServer server dir storeRef lis serving statsInterval signalFd = defer
+runServer server dir storeRef lis serving statsInterval = defer
   active <- liftIO (u => Ref 0)
   unframed <- liftIO (u => Ref 0)
   subscriptions <- liftIO (u => Ref 0)
@@ -2053,7 +2059,7 @@ runServer server dir storeRef lis serving statsInterval signalFd = defer
       unframed
       subscriptions
       statsInterval
-      (servingStopping serving))
+      (servingStop serving))
   outcome <- acceptLoop
     server
     dir
@@ -2064,7 +2070,6 @@ runServer server dir storeRef lis serving statsInterval signalFd = defer
     limiterRef
     (SubscriptionCensus subscriptions)
     serving
-    signalFd
   match outcome
     Err message => deferPure (Err message)
     Ok () => defer
@@ -2103,15 +2108,16 @@ drainPending active until = defer
     drainConnections active until
 
 -- Closing the listening fd from another task would not reliably wake poll(2).
--- The signal pipe and listener share the same scheduler poller and wait set.
-acceptOrSignal : Listener h ->
-  Int ->
-  Wire h <Signal | e> (Result String (Option (Connection h)))
+-- The token and the listener are parked on in one wait set, so a server that no
+-- client is calling wakes too.
+acceptOrStop : Listener h ->
+  CancelToken ->
+  Wire h e (Result String (Option (Connection h)))
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
-acceptOrSignal lis signalFd = defer
-  requested <- liftIO (u => pdsSignalRequested ())
-  if requested then
+acceptOrStop lis stop = defer
+  stopping <- CancelToken.isCancelled stop
+  if stopping then
     deferPure (Ok None)
   else defer
     attempt <- liftIO (u => do
@@ -2120,8 +2126,8 @@ acceptOrSignal lis signalFd = defer
     match attempt
       Err message => deferPure (Err message)
       Ok (Some conn) => defer
-        requestedNow <- liftIO (u => pdsSignalRequested ())
-        if requestedNow then defer
+        stoppingNow <- CancelToken.isCancelled stop
+        if stoppingNow then defer
           _ <- liftIO (u => netClose conn)
           deferPure (Ok None)
         else defer
@@ -2132,8 +2138,8 @@ acceptOrSignal lis signalFd = defer
               deferPure (Err message)
             Ok () => deferPure (Ok (Some conn))
       Ok None => defer
-        () <- awaitAny [waitRead (listenSocketFd lis), waitRead signalFd]
-        acceptOrSignal lis signalFd
+        () <- awaitAny [waitRead (listenSocketFd lis), CancelToken.wait stop]
+        acceptOrStop lis stop
 
 acceptLoop : Server e ->
   DataDir d ->
@@ -2144,11 +2150,10 @@ acceptLoop : Server e ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
-  Int ->
   Serve h d e (Result String Unit)
-acceptLoop server dir storeRef lis active unframed limiterRef census serving signalFd =
+acceptLoop server dir storeRef lis active unframed limiterRef census serving =
   defer
-    accepted <- acceptOrSignal lis signalFd
+    accepted <- acceptOrStop lis (servingStop serving)
     acceptStep
       server
       dir
@@ -2159,7 +2164,6 @@ acceptLoop server dir storeRef lis active unframed limiterRef census serving sig
       limiterRef
       census
       serving
-      signalFd
       accepted
 
 acceptStep : Server e ->
@@ -2171,12 +2175,10 @@ acceptStep : Server e ->
   Ref RateLimitState ->
   SubscriptionCensus ->
   Serving ->
-  Int ->
   Result String (Option (Connection h)) ->
   Serve h d e (Result String Unit)
-acceptStep _ _ _ _ _ _ _ _ _ _ (Err message) = deferPure (Err message)
-acceptStep _ _ _ lis _ _ _ _ serving _ (Ok None) = defer
-  _ <- liftIO (u => servingStopping serving := True)
+acceptStep _ _ _ _ _ _ _ _ _ (Err message) = deferPure (Err message)
+acceptStep _ _ _ lis _ _ _ _ _ (Ok None) = defer
   _ <- liftIO (u => netCloseListener lis)
   _ <- liftIO (u =>
     let () =
@@ -2184,7 +2186,7 @@ acceptStep _ _ _ lis _ _ _ _ serving _ (Ok None) = defer
         "serve: SIGTERM received; admission stopped; draining connections"
     flushStdout ())
   deferPure (Ok ())
-acceptStep server dir storeRef lis active unframed limiterRef census serving signalFd (Ok (Some conn)) =
+acceptStep server dir storeRef lis active unframed limiterRef census serving (Ok (Some conn)) =
   -- Both ceilings close the connection the same way, without a read:
   -- answering it would need the very socket work either ceiling exists to
   -- bound. A connection is charged to the un-framed census here, before it
@@ -2192,17 +2194,7 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving sig
   if !active >= maxConcurrentConnections
     || !unframed >= maxUnframedConnections then defer
     _ <- A.close conn
-    acceptLoop
-      server
-      dir
-      storeRef
-      lis
-      active
-      unframed
-      limiterRef
-      census
-      serving
-      signalFd
+    acceptLoop server dir storeRef lis active unframed limiterRef census serving
   else
     let () = active := !active + 1
     let () = unframed := !unframed + 1
@@ -2228,7 +2220,6 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving sig
         limiterRef
         census
         serving
-        signalFd
 
 -- Both counters are decremented on every exit path because the close and the
 -- decrement are the continuation of the loop, not something inside it. The
@@ -2294,7 +2285,7 @@ connectionLoop : Server e ->
   Serve h d e (Result String Unit)
 connectionLoop server dir storeRef limiterRef census serving conn slot pending firstRequest =
   defer
-    stopping <- liftIO (u => pdsSignalRequested ())
+    stopping <- CancelToken.isCancelled (servingStop serving)
     if stopping then
       deferPure (Ok ())
     else defer
@@ -3494,6 +3485,7 @@ admitSubscription server dir storeRef limiterRef census serving conn slot rest t
         (B.length (handshakeResponseBytes admission.accept)))
     outcome <- runSubscription
       dir
+      (servingStop serving)
       writeTimeout
       conn
       admission.accept

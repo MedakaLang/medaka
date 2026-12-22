@@ -119,6 +119,9 @@ test "real process owner and launch tickets retain resources through failures" =
 test "stdio channel pins, repoints and restores descriptors and refuses misuse" =
   withScratchDir (dir => fixture dir "stdio_channel" [None])
 
+test "one owner hands each signal to the watches, the stdio channel or its default effect" =
+  withScratchDir (dir => fixture dir "signal_owner" [None])
+
 test "typed stdio channel externs build natively and explicitly refuse eval and wasm" = withScratchDir
   (dir =>
     let source = underRoot "test/process_runtime_fixtures/stdio_typed.mdk"

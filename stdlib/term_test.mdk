@@ -1,0 +1,117 @@
+-- Tests for the questions and the color default in `stdlib/term.mdk`. What a
+-- stream answers when it is known to be a terminal, or known not to be one, is
+-- tested by `stdlib/term_system_test.mdk`, which makes both. So is `colorEnabled`:
+-- it reads the environment, which `medaka test` does not give a file it runs in
+-- the tree evaluator.
+
+import term.{
+  Settings(..),
+  Size(..),
+  Stream,
+  colorDefault,
+  connected,
+  size,
+  sizeOf,
+  stderr,
+  stdin,
+  stdout,
+}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectFalse,
+  expectNone,
+  expectTrue,
+  pass,
+}
+
+-- # The color default
+
+unset : Settings
+unset = Settings { noColor = None, forceColor = None, terminalType = None }
+
+-- The values below cover each variable: unset, empty, the values a rule names,
+-- and an ordinary one. The `Bool` says whether the variable's rule applies.
+noColorValues : List (Option String, Bool)
+noColorValues =
+  [(None, False), (Some "", False), (Some "0", True), (Some "1", True)]
+
+forceColorValues : List (Option String, Bool)
+forceColorValues = [
+  (None, False),
+  (Some "", False),
+  (Some "0", False),
+  (Some "false", False),
+  (Some "1", True),
+  (Some "true", True),
+]
+
+terminalTypeValues : List (Option String, Bool)
+terminalTypeValues =
+  [(None, False), (Some "", False), (Some "dumb", True), (Some "xterm", False)]
+
+everyCombination : List (String, Expectation)
+everyCombination = do
+  (noColor, refused) <- noColorValues
+  (forceColor, forced) <- forceColorValues
+  (terminalType, dumb) <- terminalTypeValues
+  onTerminal <- [True, False]
+  let settings = Settings { noColor, forceColor, terminalType }
+  let expected =
+    if refused then False else if forced then True else onTerminal && not dumb
+  pure (
+    "\{debug (noColor, forceColor, terminalType)}, terminal: \{debug onTerminal}",
+    expectEqual expected (colorDefault settings onTerminal),
+  )
+
+test "the first rule that applies decides, for every combination of values" =
+  expectEach everyCombination
+
+test "with no variable set, color follows the terminal" = expectAll [
+  expectTrue (colorDefault unset True),
+  expectFalse (colorDefault unset False),
+]
+
+test "NO_COLOR wins over FORCE_COLOR, and FORCE_COLOR over a dumb terminal" = expectAll
+  [
+    expectFalse
+      (colorDefault { unset | noColor = Some "1", forceColor = Some "1" } True),
+    expectTrue
+      (colorDefault
+        { unset | forceColor = Some "1", terminalType = Some "dumb" }
+        False),
+  ]
+
+test "an empty NO_COLOR and a FORCE_COLOR of 0 or false count as unset" = expectAll
+  [
+    expectTrue (colorDefault { unset | noColor = Some "" } True),
+    expectFalse (colorDefault { unset | forceColor = Some "0" } False),
+    expectFalse (colorDefault { unset | forceColor = Some "false" } False),
+    expectTrue (colorDefault { unset | forceColor = Some "0" } True),
+  ]
+
+-- # Size
+
+test "a size needs both dimensions to be known" = expectAll [
+  expectEqual (Some Size { width = 80, height = 24 }) (sizeOf 80 24),
+  expectEqual (Some Size { width = 1, height = 1 }) (sizeOf 1 1),
+  expectNone (sizeOf 0 0),
+  expectNone (sizeOf 80 0),
+  expectNone (sizeOf 0 24),
+]
+
+-- # The standard streams
+
+-- Whether a stream of the test run is a terminal depends on who runs it, so
+-- this holds one answer against the other.
+unsizedUnlessConnected : Stream e -> <e> Expectation
+unsizedUnlessConnected stream =
+  if connected stream then pass else expectNone (size stream)
+
+test "a stream that is not a terminal has no size" = expectEach [
+  ("stdin", unsizedUnlessConnected stdin),
+  ("stdout", unsizedUnlessConnected stdout),
+  ("stderr", unsizedUnlessConnected stderr),
+]

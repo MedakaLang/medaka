@@ -147,12 +147,12 @@ vocabulary:
 | `FileRead` | `readFile`, `readFileBytes`, `fileExists`, `listDir`, `statFile`, `canonicalizePath`, … |
 | `FileWrite` | `writeFile`, `appendFile`, `makeDir`, `removeFile`, `rename`, `fsync`, … |
 | `FileLink` | `createSymlink`, `renameLink` |
-| `Env` | `getEnv`, `executablePath` |
+| `Env` | `getEnv`, `environment`, `executablePath`, `currentDir`, and the primitives behind `env.pid`, `env.hostName` and `env.cpuCount` |
 | `Exec` | `runCommand` |
 | `Net` | `netResolve`, `netTcpConnect`, `netTcpListen`, `netSend`, `netRecv`, … |
 | `Clock` | `wallTimeSec`, `monotonicSec`, `sleepMs` |
 | `Rand` | `randomInt`, `randomBool`, `randomFloat`, `randomChar`, `setSeed`, `randomState`, `restoreRandomState`, `osEntropyBytes` |
-| `Signal` | `pdsSignalStart`, `pdsSignalRequested` |
+| `Signal` | the primitives behind the `signal` module |
 | `FFI` | any `extern` you declare yourself |
 
 `IO` is not on the list because it is not a label: it is shorthand. Writing `<IO>`
@@ -169,9 +169,9 @@ command is refused where it calls `runCommand`. A manifest and a policy never
 say `IO`: they list labels, and a policy that names `IO` is refused.
 
 Some runtime externs perform no label at all. `args` reads a command line that
-was fixed when the process started, and `buildCommit`, `buildDate` and
-`buildFingerprint` read constants linked into the binary. Neither is something a
-host grants or refuses, so all four are pure.
+was fixed when the process started, and `buildCommit`, `buildDate`,
+`buildFingerprint` and `buildTarget` read constants of the binary. Neither is
+something a host grants or refuses, so all five are pure.
 
 Narrow labels let a signature say which part of the world a function touches:
 

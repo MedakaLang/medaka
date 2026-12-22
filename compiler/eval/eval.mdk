@@ -3665,6 +3665,13 @@ externBindings _ = [
   ("sleepMs", prim1M pSleepMs),
   ("allocBytes", prim1M pAllocBytes),
   ("flushStdout", prim1M pFlushStdout),
+  ("buildTarget", prim1M pBuildTarget),
+  ("processIdRaw", prim1M (_ => VInt 1)),
+  ("hostNameRaw", prim1M (_ => VString "localhost")),
+  ("cpuCountRaw", prim1M (_ => VInt 1)),
+  ("isTerminalFd", prim1M (_ => VBool False)),
+  ("terminalWidthFd", prim1M (_ => VInt 0)),
+  ("terminalHeightFd", prim1M (_ => VInt 0)),
   ("intToString", prim1 pIntToString),
   ("bitAnd", prim2 pBitAnd),
   ("bitOr", prim2 pBitOr),
@@ -5677,6 +5684,30 @@ pEnvironment : Value e -> <Env | e> Value e
 pEnvironment _ =
   VList (map ((n, v) => VTuple [VString n, VString v]) (environment ()))
 
+pBuildTarget : Value e -> Value e
+pBuildTarget _ = VString (buildTarget ())
+
+pProcessId : Value e -> <Env | e> Value e
+pProcessId _ = VInt (processIdRaw ())
+
+pHostName : Value e -> <Env | e> Value e
+pHostName _ = VString (hostNameRaw ())
+
+pCpuCount : Value e -> <Env | e> Value e
+pCpuCount _ = VInt (cpuCountRaw ())
+
+pIsTerminalFd : Value e -> <e> Value e
+pIsTerminalFd (VInt fd) = VBool (isTerminalFd fd)
+pIsTerminalFd _ = panic "isTerminalFd: expected Int"
+
+pTerminalWidthFd : Value e -> <e> Value e
+pTerminalWidthFd (VInt fd) = VInt (terminalWidthFd fd)
+pTerminalWidthFd _ = panic "terminalWidthFd: expected Int"
+
+pTerminalHeightFd : Value e -> <e> Value e
+pTerminalHeightFd (VInt fd) = VInt (terminalHeightFd fd)
+pTerminalHeightFd _ = panic "terminalHeightFd: expected Int"
+
 pBuildFingerprint : Value e -> Value e
 pBuildFingerprint _ = VString (buildFingerprint ())
 
@@ -5865,6 +5896,12 @@ ioHostExterns _ = [
   ("executablePath", prim1M pExecutablePath),
   ("currentDir", prim1M pCurrentDir),
   ("environment", prim1M pEnvironment),
+  ("processIdRaw", prim1M pProcessId),
+  ("hostNameRaw", prim1M pHostName),
+  ("cpuCountRaw", prim1M pCpuCount),
+  ("isTerminalFd", prim1M pIsTerminalFd),
+  ("terminalWidthFd", prim1M pTerminalWidthFd),
+  ("terminalHeightFd", prim1M pTerminalHeightFd),
   -- Stdin
   ("readLine", prim1M pReadLine),
   ("readLineOpt", prim1M pReadLineOpt),

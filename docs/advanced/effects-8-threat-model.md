@@ -192,6 +192,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   `exit`, reading the command line, and reading the constants a build stamps
   into its binary carry no label. None of them reaches outside the process
   except by ending it.
+- **Asking about a terminal.** The primitives that say whether a descriptor is a
+  terminal, and of what size, carry no label. Only the standard library can call
+  them, and `term` performs the label of the stream it asks about.
 - **Temporary files the runtime makes for itself.** Copying a file stages its
   bytes in an unnamed temporary file, and `makeTempDir` puts its directory
   where `TMPDIR` says. Neither path is one the program chooses, but the path

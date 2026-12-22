@@ -1,7 +1,11 @@
 -- `Signal` is a member of the `IO` join, so an `<IO>` bound admits a body
 -- that performs it.
-stopping : Unit -> <IO> Bool
-stopping _ = pdsSignalRequested ()
+import async
+import signal.{Signal(..)}
+
+opened : Unit -> <IO> Bool
+opened _ =
+  isOk (Async.run (Signal.withWatch [Terminate] (_ => deferPure (Ok ()))))
 
 main : <IO> Unit
 main = println "signal io accept"

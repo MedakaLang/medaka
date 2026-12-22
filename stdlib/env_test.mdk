@@ -1,0 +1,45 @@
+-- Tests for `stdlib/env.mdk` that need nothing outside the program. What the
+-- system answers is compared with its own tools in `env_system_test.mdk`.
+
+import env.{Arch(..), Os(..), arch, nonEmpty, os, override}
+import list.{lookup, reverse, unique}
+import test.{expectAll, expectEqual, expectNotEqual}
+
+names : List (String, String) -> List String
+names variables = map fst variables
+
+-- Few enough names that a list repeats some and two lists share some.
+variables : List Int -> List (String, String)
+variables numbers = map (n => ("V\{bitAnd n 7}", "\{shiftRight n 3}")) numbers
+
+prop "override names each variable once" (cs : List Int) (bs : List Int) =
+  let result = names (override (variables cs) (variables bs))
+  unique result == result
+
+prop "override applies the last value of every change" (cs : List Int) (bs : List Int) =
+  let changes = variables cs
+  let result = override changes (variables bs)
+  all
+    (name => lookup name result == lookup name (reverse changes))
+    (names changes)
+
+prop "override keeps the order of base and what is not changed" (cs : List Int) (bs : List Int) =
+  let (changes, base) = (variables cs, variables bs)
+  let kept =
+    filter (name => elem name (names base)) (names (override changes base))
+  let untouched = filter (name => not (elem name (names changes))) (names base)
+  kept == unique (names base)
+    && all
+      (name => lookup name (override changes base) == lookup name base)
+      untouched
+
+test "a variable set to the empty text counts as unset" = expectAll [
+  expectEqual (Some "/srv") (nonEmpty (Some "/srv")),
+  expectEqual None (nonEmpty (Some "")),
+  expectEqual None (nonEmpty None),
+]
+
+test "the platform is one the runtime names" = expectAll [
+  expectNotEqual (OtherOs "unknown") os,
+  expectNotEqual (OtherArch "unknown") arch,
+]

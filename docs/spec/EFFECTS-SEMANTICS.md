@@ -1636,11 +1636,20 @@ may dial or bind; a socket accepted through a bound endpoint is exercised at
 that endpoint's authority, and waiting for a descriptor to become ready is a
 timed wait (`Clock`), not an operation on an endpoint. Observing a process
 signal reaches no endpoint either: the runtime's signal externs
-(`pdsSignalStart`, `pdsSignalRequested`) perform `Signal`, an atomic label that
-`IO` includes and `Net` does not. Reading the command line (`args`) and the
-build stamps (`buildCommit`, `buildDate`, `buildFingerprint`) performs no label:
-the command line is fixed when the process starts and the stamps are constants
-in the binary, so there is nothing for a host to grant or refuse.
+(`signalWatchRaw`, `signalPendingRaw` and `signalUnwatchRaw`, which the `signal`
+module wraps) perform `Signal`, an atomic label that `IO` includes and `Net`
+does not. It covers observing the signals sent to the process and delaying
+their effect, never sending one. The
+process's own id, the machine's name and the number of processors
+(`processIdRaw`, `hostNameRaw`, `cpuCountRaw`) are `Env`, as the working
+directory is. Reading the command line (`args`), the build stamps
+(`buildCommit`, `buildDate`, `buildFingerprint`) and the platform (`buildTarget`)
+performs no label: the command line is fixed when the process starts and the
+others are constants in the binary, so there is nothing for a host to grant or
+refuse. Asking whether a descriptor is a terminal, and of what size
+(`isTerminalFd`, `terminalWidthFd`, `terminalHeightFd`), has no label of its own
+either; only the standard library can name those externs, and `term` charges the
+label of the stream it asks about.
 
 **The invocation summary.** The host forces the entry, calls it, and may invoke
 any function value the entry hands back; a function value the host supplies is

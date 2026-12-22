@@ -1,0 +1,15 @@
+-- The primitives that ask about the platform and the terminal, where the answer
+-- is the same on every engine: the platform is two names around a "-", and a
+-- descriptor that is not open is no terminal and has no size.
+import env as Env
+import string.{splitOnce}
+
+main = println (
+  match splitOnce "-" (buildTarget ())
+    Some (processor, system) => processor /= "" && system /= ""
+    None => False,
+  (isTerminalFd (-1), terminalWidthFd (-1), terminalHeightFd (-1)),
+  Env.override
+    [("LANG", "C"), ("HOME", "/srv")]
+    [("HOME", "/root"), ("PATH", "/bin")],
+)

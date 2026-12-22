@@ -63,6 +63,13 @@ nativeCallSpecs =
       nativeSpec "executablePath" [PassWord] ReturnWord,
       nativeSpec "currentDir" [PassWord] ReturnWord,
       nativeSpec "environment" [PassWord] ReturnWord,
+      nativeSpec "buildTarget" [PassWord] ReturnWord,
+      nativeSpec "processIdRaw" [PassWord] ReturnWord,
+      nativeSpec "hostNameRaw" [PassWord] ReturnWord,
+      nativeSpec "cpuCountRaw" [PassWord] ReturnWord,
+      nativeSpec "isTerminalFd" [PassWord] ReturnWord,
+      nativeSpec "terminalWidthFd" [PassWord] ReturnWord,
+      nativeSpec "terminalHeightFd" [PassWord] ReturnWord,
       nativeSpec "wallTimeSec" [PassWord] ReturnWord,
       nativeSpec "monotonicSec" [PassWord] ReturnWord,
       nativeSpec "sleepMs" [PassWord] ReturnUnit,
@@ -99,8 +106,9 @@ nativeCallSpecs =
       nativeSpec "processStreamFdRaw" [PassWord, PassWord] ReturnWord,
       nativeSpec "processPidRaw" [PassWord] ReturnWord,
       nativeSpec "ioPoll" [IntArray, IntArray, PassWord] ReturnWord,
-      nativeSpec "pdsSignalStart" [PassWord] ReturnWord,
-      nativeSpec "pdsSignalRequested" [PassWord] ReturnWord,
+      nativeSpec "signalWatchRaw" [PassWord] ReturnWord,
+      nativeSpec "signalPendingRaw" [PassWord, PassWord] ReturnWord,
+      nativeSpec "signalUnwatchRaw" [PassWord] ReturnUnit,
       nativeSpec "panic" [PassWord] ReturnNever,
       nativeSpec "panicAt" [IgnoreSite, PassWord] ReturnNever,
       nativeSpec "indexError" [PassWord] ReturnNever,
@@ -335,7 +343,7 @@ emitterLeaves = map (spec => (spec : NativeCallSpec).key) emitterCallSpecs
 
 -- Leaves of the socket family the VM binds: the owned-child operations, whose
 -- handle the adapter asks the process runtime to recognise, the readiness
--- wait and the termination signal's two.  The sockets themselves are not
+-- wait and the signal watches.  The sockets themselves are not
 -- among them.
 hostLeaves : List String
 hostLeaves = [
@@ -343,7 +351,8 @@ hostLeaves = [
   "processCheckStartRaw", "processAbortStartRaw", "processPollExitRaw",
   "processCloseStdinRaw", "processDisposeRaw", "processSignalRaw",
   "processTryReadRaw", "processTryWriteRaw", "processStreamFdRaw",
-  "processPidRaw", "ioPoll", "pdsSignalStart", "pdsSignalRequested"
+  "processPidRaw", "ioPoll", "signalWatchRaw", "signalPendingRaw",
+  "signalUnwatchRaw"
 ]
 
 -- Calls the VM binds but never forwards to the runtime, as the evaluator binds

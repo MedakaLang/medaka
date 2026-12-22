@@ -111,6 +111,13 @@ getEnv	EXACT	<Env name>	Reads one environment variable. A name holding a NUL is 
 executablePath	EXACT	<Env>	Reads the path of the running executable.
 currentDir	EXACT	<Env>	Reads the working directory.
 environment	EXACT	<Env>	Reads every environment variable.
+buildTarget	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
+processIdRaw	EXACT	<Env>	Reads the process's own id.
+hostNameRaw	EXACT	<Env>	Reads the name the system reports for the machine.
+cpuCountRaw	EXACT	<Env>	Reads the process's processor mask on Linux, and the number of processors online elsewhere or when the mask cannot be read.
+isTerminalFd	LISTED	-	(internal) Asks whether a descriptor is a terminal and changes nothing. It carries no label because it is given a number, not a stream: its stdlib caller, `term`, performs the label of the stream it asks about.
+terminalWidthFd	LISTED	-	(internal) isTerminalFd for the width, which can change while the program runs.
+terminalHeightFd	LISTED	-	(internal) isTerminalFd for the height, which can change while the program runs.
 buildFingerprint	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
 buildCommit	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
 buildDate	UNTRACKED	-	A constant of the binary (EFFECTS-SEMANTICS, "The invocation summary").
@@ -188,8 +195,9 @@ netTrySendBytesFrom	PENDING	<Net h>	#3592 The handle is the descriptor's number 
 fetchText	PENDING	<Net url>	#3592 Only the wasm host implements it, through the embedding host's fetch, which follows a redirect to another origin.
 
 # Signals, readiness and the clock
-pdsSignalStart	EXACT	<Signal>	Installs a SIGTERM handler and answers the read end of the pipe it writes to.
-pdsSignalRequested	EXACT	<Signal>	Reads the flag the SIGTERM handler sets.
+signalWatchRaw	EXACT	<Signal>	(internal) Installs the runtime's handler for those of the signals that have their default effect, and answers the read end of the pipe it writes to. It sends no signal, and leaves an ignored one ignored.
+signalPendingRaw	EXACT	<Signal>	(internal) Reads the set of signals a watch holds, and empties it and its pipe when asked. A descriptor that is no open watch's answers the empty set.
+signalUnwatchRaw	EXACT	<Signal>	(internal) Ends a watch and gives its signals their default effect back. A descriptor that is no open watch's is ignored.
 ioPoll	LISTED	<Clock>	Waits until a descriptor is ready or the time is up, which is a timed wait (EFFECTS-SEMANTICS, the paragraph before "The invocation summary"). It takes descriptors as numbers and does not check the caller holds them, so a program with Clock alone can learn which numbers are open and whether stdin or another descriptor is ready, though not read one.
 wallTimeSec	EXACT	<Clock>	Reads the wall clock.
 monotonicSec	EXACT	<Clock>	Reads the monotonic clock.

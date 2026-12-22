@@ -109,6 +109,7 @@ stdlib_random desugar,mark dir:stdlib/random
 stdlib_async desugar,mark dir:stdlib/async
 stdlib_net desugar,mark dir:stdlib/net
 stdlib_checksum desugar,mark dir:stdlib/checksum
+stdlib_term desugar,mark dir:stdlib/term
 prelude types file:stdlib/core.mdk
 compiler desugar,mark compiler
 EOF
