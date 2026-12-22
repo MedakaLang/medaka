@@ -17,7 +17,6 @@ import types.tc_types.{
   AdmittedAnswer(..),
   EntailKind(..),
   GrantBinder(..),
-  MethodGrantUse(..),
   MethodReturnTraceStage(..),
   PendingDictApp(..),
   PredicateSlot(..),
@@ -723,8 +722,10 @@ grantDecl gctx pe mid decl0 = go decl0
     go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
--- A method that takes grants declares them among its value arguments
--- (`grantPosition`), so the arity every backend reads off the declaration counts them.
+-- A method that takes grants declares them ahead of its value arguments, so the arity
+-- and the argument positions every backend reads off the declaration count them.  Ahead,
+-- because a body may use them in a function it returns, and it runs as soon as it has
+-- the parameters its clause is written with.
 grantIfaceMethod : GraphCtx ->
   PassEvidence ->
   String ->
@@ -745,7 +746,7 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
     Some mg =>
       IfaceMethod
         n
-        (insertGrantArrows mg.mgAfter (listLen mg.mgNames) ty)
+        (insertGrantArrows (listLen mg.mgNames) ty)
         (map
           (d => match d
             MethodDefault cs =>
@@ -753,9 +754,9 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
                 (map
                   (c => match c
                     FunClause ps e =>
-                      let (ps2, e2) =
-                        grantMethodParams gctx mg n ps (grantBody gctx pe e)
-                      FunClause ps2 e2)
+                      FunClause
+                        (grantMethodParams mg n ps)
+                        (grantBody gctx pe e))
                   cs))
           def)
         mloc
@@ -764,41 +765,17 @@ grantImplMethod : GraphCtx -> PassEvidence -> String -> ImplMethod -> ImplMethod
 grantImplMethod gctx pe word (ImplMethod n ps e) =
   match methodGrantOf gctx word n
     None => ImplMethod n ps (grantBody gctx pe e)
-    Some mg =>
-      let (ps2, e2) = grantMethodParams gctx mg n ps (grantBody gctx pe e)
-      ImplMethod n ps2 e2
+    Some mg => ImplMethod n (grantMethodParams mg n ps) (grantBody gctx pe e)
 
--- A method clause's grant parameters, at the method's grant position; a clause
--- written with fewer parameters than that takes the missing ones first and applies
--- its body to them.  Such a body performs nothing, so it is under no file bound.
-grantMethodParams : GraphCtx ->
-  MethodGrant ->
-  String ->
-  List Pat ->
-  Expr ->
-  (List Pat, Expr)
-grantMethodParams gctx mg n ps body =
-  let grants = grantParamPats mg.mgNames n
-  let given = listLen ps
-  if given >= mg.mgAfter then
-    (take mg.mgAfter ps ++ grants ++ drop mg.mgAfter ps, body)
-  else
-    let missing =
-      map (_ => freshGrantName gctx.graphRun.grants ()) (range given mg.mgAfter)
-    (
-      ps ++ map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing ++ grants,
-      applyExprs body (map EVar missing),
-    )
+-- A method clause's parameters: its grants, then the ones it was written with.
+grantMethodParams : MethodGrant -> String -> List Pat -> List Pat
+grantMethodParams mg n ps = grantParamPats mg.mgNames n ++ ps
 
--- [g] `List String` arguments after the first [k] arrows of a method's type.
-insertGrantArrows : Int -> Int -> Ty -> Ty
-insertGrantArrows k g (TyConstrained cs t) =
-  TyConstrained cs (insertGrantArrows k g t)
-insertGrantArrows k g (TyEffect effs tails t)
-  | k > 0 = TyEffect effs tails (insertGrantArrows k g t)
-insertGrantArrows k g (TyFun a b)
-  | k > 0 = TyFun a (insertGrantArrows (k - 1) g b)
-insertGrantArrows _ g t = grantArrows g t
+-- [g] `List String` arguments ahead of a method's own.
+insertGrantArrows : Int -> Ty -> Ty
+insertGrantArrows g (TyConstrained cs t) =
+  TyConstrained cs (insertGrantArrows g t)
+insertGrantArrows g t = grantArrows g t
 
 grantArrows : Int -> Ty -> Ty
 grantArrows g t
@@ -869,10 +846,8 @@ grantExprInner gctx pe (e@(EApp _ _))
 grantExprInner gctx pe (e@(EBinOp "|>" _ _ _))
   | boundCalleeOutrunsArgument gctx e = grantSpineInOrder gctx pe e
 grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
-grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
-  MethodGrants arity grants =>
-    saturateGrants gctx.graphRun.grants (EMethodAt n r ev) arity grants []
-  NoGrants => EMethodAt n r ev
+grantExprInner gctx pe (EMethodAt n r ev) =
+  applyExprs (EMethodAt n r ev) (methodGrantTerms gctx pe n ev)
 grantExprInner gctx pe (ELet m r (PVar x xloc bid) e1 e2) =
   ELet
     m
@@ -928,15 +903,6 @@ grantApp gctx pe e = match grantSpine e []
           (map (grantExpr gctx pe) args)
       None => mapChildExprs (grantExpr gctx pe) e
     None => mapChildExprs (grantExpr gctx pe) e
-  (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
-    MethodGrants arity grants =>
-      saturateGrants
-        gctx.graphRun.grants
-        (EMethodAt n r ev)
-        arity
-        grants
-        (map (grantExpr gctx pe) args)
-    NoGrants => mapChildExprs (grantExpr gctx pe) e
   _ => mapChildExprs (grantExpr gctx pe) e
 
 -- A function applied somewhere in the spine [e] has a bound of its own to be
@@ -1123,16 +1089,15 @@ grantUse gctx n r ev =
           []
       None => applyExprs head (grantTerms gctx occ)
 
--- A method occurrence's grants.  One that dispatches passes the method's, at the
--- method's grant position; a use that inference did not record
+-- The grants a method occurrence takes ahead of its arguments.  A use that inference did not record
 -- (its denotation was settled by a path that instantiates no method scheme) passes
 -- the empty authority, so the method's arity still agrees with every body and the
 -- use is refused rather than admitted.  The occurrence's
 -- published arity counts the grants, as the backends read it; the published table
 -- is read out of the cells after the pass, so that count is written to the
 -- occurrence's cell (`setOccurrenceArity`).
-methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
-methodGrantUse gctx pe n ev =
+methodGrantTerms : GraphCtx -> PassEvidence -> String -> EvId -> List Expr
+methodGrantTerms gctx pe n ev =
   let (PassMethod iface _ _) = passMethodOf pe ev
   let recorded = grantOccOf gctx ev
   -- The table is keyed by the method's declared name, and a use can spell it
@@ -1142,13 +1107,13 @@ methodGrantUse gctx pe n ev =
     Some occ => occ.goCallee
     None => n
   match methodGrantOf gctx iface declared
-    None => NoGrants
+    None => []
     Some mg =>
       let grants = match recorded
         Some occ => methodTerms gctx n mg occ
         None => map (_ => bottomGrant) mg.mgNames
       setOccurrenceArity gctx pe ev (mg.mgArity + listLen grants)
-      MethodGrants mg.mgAfter grants
+      grants
 
 -- An occurrence in a module the drive served has no cell in this lineage: its
 -- entry in the index takes the count (`setServedArity`).
@@ -1768,11 +1733,12 @@ methodDictArityAtOrigin mctx (OriginModule mid) key =
     None => methodDictArityOf mctx key
 methodDictArityAtOrigin mctx _ key = methodDictArityOf mctx key
 
+-- The names a site's own route holds.  The `requires` dictionaries of the instance it
+-- selects are in the site's route lists, and those of the instance's supers in the
+-- route alone.
 siteRDictName : Route -> List String
-siteRDictName (RDict d) = [d]
-siteRDictName (RDictFwd d) = [d]
-siteRDictName (RProj inner _) = routeRDictName inner
-siteRDictName _ = []
+siteRDictName (RKey _ _ sups) = flatMap routeRDictName sups
+siteRDictName r = routeRDictName r
 
 siteRDictNamesL : List Route -> List String
 siteRDictNamesL rs = flatMap routeRDictName rs
@@ -1939,7 +1905,7 @@ dictPassModulesIfEnabled : ModuleCtx ->
 dictPassModulesIfEnabled mctx dictNames corePassed core2 modules2 =
   -- Index this sweep's solved evidence before anything reads a route
   -- out of it.  Here because `dictPass` is itself a reader (`collectDictSites`,
-  -- `methodGrantUse`), and this is the Module arm's one funnel into it.
+  -- `methodGrantTerms`), and this is the Module arm's one funnel into it.
   let idx = evIndexOf (drivenEvidence mctx.mcGraph ())
   let promotedQ =
     mctx.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef.value

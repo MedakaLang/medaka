@@ -7,9 +7,7 @@
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
 -- fixtures shared with the effect tests are read from `tc_effects_test`.
 
-import test.{
-  expectAll, expectEach, expectEqual, expectFalse, expectTrue, fail, pass
-}
+import test.{expectAll, expectEqual, expectFalse, expectTrue, fail, pass}
 import frontend.ast.{
   EvId(..),
   Expr(..),
@@ -496,28 +494,6 @@ test "a method whose scheme quantifies authorities records its arity and paramet
     readRow "read : a -> Int -> Int" (twoGrantScheme [1, 2]),
   ]
   expectEqual (Some (2, ["p2", "p1"])) (readGrants gctx)
-
-test "a method's grants follow the argument its first performing arrow takes" =
-  expectEach
-    (map
-      ((src, after) =>
-        let gctx = probeGraphCtx ()
-        recordMethodGrants gctx [readRow src (twoGrantScheme [1, 2])]
-        (
-          src,
-          expectEqual
-            (Some after)
-            (map
-              (g => g.mgAfter)
-              (omLookup "probe::Cap#read" gctx.graphRun.grants.gsMethods.value)),
-        ))
-      [
-        ("read : a -> Int -> Int", 2),
-        ("read : a -> <Stdout> Int -> Int", 1),
-        ("read : a -> Int -> <Stdout> Int -> Int -> Int", 2),
-        ("read : a -> <e> Int -> <Stdout> Int", 1),
-        ("read : a -> Int -> <Stdout> Int", 2),
-      ])
 
 test "a method that no longer quantifies an authority loses its recorded grants" =
   let gctx = probeGraphCtx ()

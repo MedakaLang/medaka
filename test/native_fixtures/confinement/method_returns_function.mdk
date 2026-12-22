@@ -1,5 +1,5 @@
--- A method takes its grants with the argument its effect waits for, so the effect
--- runs when that argument arrives and not when the function it returns is applied.
+-- A method's effect runs when the argument it waits for arrives, and not when the
+-- function the method returns is applied.
 type Sized = Int -> Int
 
 interface Source s where

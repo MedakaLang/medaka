@@ -2260,8 +2260,6 @@ public export data ModuleCells = ModuleCells {
   methodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot)),
   methodPredicateSlotsMemoRef : Ref (OrdMap (Option (List MethodPredicateSlot))),  -- first-match lookups over methodPredicateSlotsRef; written only through setMethodPredicateSlots, tc_decls.setMethodPredicateSlotEntry and methodPredicateSlotsFor
   currentFn : Ref String,
-  methodSiteFns : Ref (OrdMap (List Mono)),
-  dictAppFns : Ref (OrdMap (List (List Mono))),
   residualUnivRef : Ref ImplUniverse,
   promotedRef : Ref (List String),
   fieldOwnerModulesRef : Ref (OrdMap (List String)),  -- #1597: field-owner KEY → declaring module ids, graph-global — see fieldOwnerReachable
@@ -2598,7 +2596,7 @@ public export data GrantBinder =
 
 -- One recorded use: its callee, the authority cells it instantiated (in grant
 -- order), or, for a use inside the callee's own recursive group, the callee's
--- own quantified ids; the value arity after which a file extern or a method
+-- own quantified ids; the value arity after which a file extern
 -- takes its grants; and the binders enclosing the use, innermost first.
 public export data GrantOcc = GrantOcc {
   goCallee : String,
@@ -2609,11 +2607,9 @@ public export data GrantOcc = GrantOcc {
 }
 
 -- An interface method whose type quantifies authorities: the value arity its
--- written type spells, how many of those arguments its grants follow
--- (`grantPosition`), and the binder names of its authorities in grant order.
+-- written type spells, and the binder names of its authorities in grant order.
 public export data MethodGrant = MethodGrant {
   mgArity : Int,
-  mgAfter : Int,
   mgNames : List String,
 }
 
@@ -3083,11 +3079,6 @@ public export data EntailKind =
   -- Selection and assumption lookup use this identity and its complete args;
   -- the method name remains separate for the route-word ABI.
   | EKPredicateOp Bool ClassPredicate
-
--- How a method occurrence takes grants: after the method's value arguments, or not
--- at all.
--- A method use's grants, and how many value arguments they follow.
-public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 
 -- ── Error-path B4: missing-impl dispatch-obligation check ──────────────────
 -- The `No impl of … for …` reject.  For each recorded interface-method occurrence, recover the types the

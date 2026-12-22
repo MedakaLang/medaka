@@ -210,8 +210,8 @@ recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
     FileExternCallee =>
       recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
--- A method candidate's use: its grants follow its value arguments.  [name] is
--- the method's declared name, which `methodGrantUse` looks its grants up by.
+-- A method candidate's use: its grants lead its value arguments.  [name] is
+-- the method's declared name, which `methodGrantTerms` looks its grants up by.
 export
 recordMethodGrantOcc : ModuleCtx ->
   String ->
@@ -266,22 +266,6 @@ recordMethodGrants gctx rows =
       st.gsMethods.value
       rows
 
--- How many value arguments a method's grants follow: those up to the first arrow that
--- performs something, or all of them where none does.  An application that far performs
--- the arrow's row, so a body can neither run before it holds its grants nor wait for
--- arguments that follow.
-grantPosition : Ty -> Int
-grantPosition ty = optionOrElse (_ => tyArrowCount ty) (go 1 ty)
-  where
-    go n (TyConstrained _ t) = go n t
-    go n (TyEffect _ _ t) = go n t
-    go n (TyFun _ b)
-      | performs b = Some n
-      | otherwise = go (n + 1) b
-    go _ _ = None
-    performs (TyEffect atoms tails _) = isNonEmptyL atoms || isNonEmptyL tails
-    performs _ = False
-
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 methodGrantOfRow row = match row.msrScheme
   Forall _ _ _ _ force body => match grantOrder row.msrScheme
@@ -290,7 +274,6 @@ methodGrantOfRow row = match row.msrScheme
       let cells = authCellsIn body (authRowCells force Map.empty)
       Some MethodGrant {
         mgArity = tyArrowCount row.msrType,
-        mgAfter = grantPosition row.msrType,
         mgNames =
           map
             (i => match IdMap.get i cells
