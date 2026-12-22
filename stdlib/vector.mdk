@@ -228,18 +228,20 @@ export impl IndexMut (Vector a) Int a where
 
 {- | Exchanges the elements at indices `i` and `j`.
 
-   Both indices must be in range.
+   Panics when either is out of range.
 
    > let v = fromList [1, 2, 3] in let _ = swapInPlace 0 2 v in toList v
    [3, 2, 1] -}
 export
 swapInPlace : Int -> Int -> Vector a -> Unit
-swapInPlace i j (Vector backing _) =
-  let arr = !backing
-  let xi = arrayGetUnsafe i arr
-  let xj = arrayGetUnsafe j arr
-  arraySetUnsafe i xj arr
-  arraySetUnsafe j xi arr
+swapInPlace i j (Vector backing len)
+  | i < 0 || i >= !len = indexErrorAt i
+  | j < 0 || j >= !len = indexErrorAt j
+  | otherwise =
+    let arr = !backing
+    let xi = arrayGetUnsafe i arr
+    arraySetUnsafe i (arrayGetUnsafe j arr) arr
+    arraySetUnsafe j xi arr
 
 {- | Removes every element.
 

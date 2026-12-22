@@ -1,0 +1,11 @@
+-- The vector has room for a fourth element, which was popped: the length bounds an
+-- index, not the storage.
+import vector.{fromList, popInPlace, pushInPlace, swapInPlace}
+
+main : <Stdout> Unit
+main =
+  let v = fromList [1, 2, 3]
+  pushInPlace 4 v
+  let _ = popInPlace v
+  swapInPlace 0 3 v
+  println (debug (toList v))
