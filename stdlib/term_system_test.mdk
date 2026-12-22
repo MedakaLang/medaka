@@ -20,8 +20,9 @@ main =
     "stderr \\{debug (Term.connected Term.stderr)} \\{debug (Term.size Term.stderr)} \\{debug (Term.colorEnabled Term.stderr)}"
 """
 
--- Asks about `stdout` before, during and after an open byte channel, which moves the
--- process's descriptor 1 onto standard error.
+-- Asks about `stdout` during and after an open byte channel, which moves the process's
+-- descriptor 1 onto standard error. A channel opens only when standard error is another
+-- file than standard input and output.
 channelSource : String
 channelSource =
   """
@@ -182,7 +183,7 @@ test "standard output is asked about where an open byte channel keeps it" = with
   channelSource
   (program =>
     answers
-      program
-      OnlyStdoutOnTerminal
+      "\{program} 2>/dev/null"
+      OnTerminal
       ["TERM=xterm"]
       ["(True, \{terminalSize}) True"])

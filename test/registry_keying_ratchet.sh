@@ -1212,7 +1212,6 @@ dataParamRowAtomsRef W -- assoc list keyed by TabKey, identity-bearing; seeded f
 declaredSigVarIds W -- OrdMap Unit keyed by variable id; ids are run-unique
 deferrableVarIds W -- Map keyed by variable id; ids are run-unique
 determinedRowsRef W -- Map keyed by variable id; ids are run-unique
-dictAppFns W -- OrdMap keyed by function name inside this module`s own record
 displayHiddenBindersRef - -- Map keyed by authority-variable id; ids are run-unique
 effectSitesRef W -- OrdMap keyed `fn\tlabelKey`: a binding name inside this module`s own record, never across modules
 effectSummaries - -- binding-scope summary solver; keyed by scope ids of this run, which are run-unique
@@ -1251,7 +1250,6 @@ methodPredicateSlotsRef W -- assoc list keyed by the method slot key (interface 
 methodPredicateSlotsMemoRef W -- first-match memo over methodPredicateSlotsRef, same key and scope; emptied by every whole-table write
 methodScopeCtxRef W -- one Option of (decls, ordinal); not keyed
 methodScopeMemoRef W -- OrdMap keyed by the spellings this module has read; per module
-methodSiteFns W -- OrdMap keyed by function name inside this module`s own record
 numLitFromIntAnchorRef W -- one Option row, not a table
 numlitCtxTags W -- list; not keyed
 numlitOpLocs W -- list; not keyed
