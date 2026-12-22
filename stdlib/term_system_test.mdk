@@ -20,6 +20,23 @@ main =
     "stderr \\{debug (Term.connected Term.stderr)} \\{debug (Term.size Term.stderr)} \\{debug (Term.colorEnabled Term.stderr)}"
 """
 
+-- Asks about `stdout` before, during and after an open byte channel, which moves the
+-- process's descriptor 1 onto standard error.
+channelSource : String
+channelSource =
+  """
+import stdio_async.{open, release}
+import term as Term
+
+main = match open ()
+  Err _ => println "open failed"
+  Ok channel =>
+    let during = (Term.connected Term.stdout, Term.size Term.stdout)
+    match release channel
+      Err _ => println "release failed"
+      Ok () => println "\\{debug during} \\{debug (Term.connected Term.stdout)}"
+"""
+
 -- The Linux and macOS forms of script take the command differently. Its input
 -- is a pipe because a form may refuse an input such as /dev/null, whose
 -- terminal settings it cannot read. It may also echo an end-of-input mark into
@@ -134,20 +151,38 @@ expectAnswers program = expectEach [
   ),
 ]
 
-withProbe : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
-withProbe body = withScratchDir (dir =>
+withProbe : String ->
+  (String -> <e> Expectation) ->
+  <FileRead, FileWrite | e> Expectation
+withProbe text body = withScratchDir (dir =>
   let source = "\{dir}/probe.mdk"
-  match writeFile source probeSource
+  match writeFile source text
     Err e => fail "could not write \{source}: \{e}"
     Ok _ => body source)
 
+-- [check] on the command that runs the program built from [text].
+withCompiled : String ->
+  (String -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withCompiled text check = withProbe text (source =>
+  let binary = "\{source}.out"
+  match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+    Ok (0, _, _) => check "'\{binary}'"
+    Ok (_, out, err) => fail "could not build the probe: \{out}\{err}"
+    Err e => fail "could not start the build: \{e}")
+
 test "a program under `medaka run` sees which of its streams are a terminal" = withProbe
+  probeSource
   (source => expectAnswers "'\{medakaBin ()}' run --engine vm '\{source}'")
 
-test "a compiled program sees which of its streams are a terminal" = withProbe
-  (source =>
-    let binary = "\{source}.out"
-    match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
-      Ok (0, _, _) => expectAnswers "'\{binary}'"
-      Ok (_, out, err) => fail "could not build the probe: \{out}\{err}"
-      Err e => fail "could not start the build: \{e}")
+test "a compiled program sees which of its streams are a terminal" =
+  withCompiled probeSource expectAnswers
+
+test "standard output is asked about where an open byte channel keeps it" = withCompiled
+  channelSource
+  (program =>
+    answers
+      program
+      OnlyStdoutOnTerminal
+      ["TERM=xterm"]
+      ["(True, \{terminalSize}) True"])

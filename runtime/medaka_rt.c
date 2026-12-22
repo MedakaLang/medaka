@@ -5859,14 +5859,19 @@ long long mdk_cpu_count(long long unit_ignored) {
 
 /* isTerminalFd : Int -> Bool; terminalWidthFd, terminalHeightFd : Int -> Int,
  * the size in character cells, or 0 when the descriptor is no terminal or the
- * terminal does not know its size. */
+ * terminal does not know its size. Descriptor 1 asks about standard output,
+ * which an open byte channel keeps elsewhere (`mdk_stdout_fd`). */
+static int mdk_terminal_fd(long long fd_tagged) {
+  int fd = (int)(fd_tagged >> 1);
+  return fd == STDOUT_FILENO ? mdk_stdout_fd : fd;
+}
 long long mdk_is_terminal_fd(long long fd_tagged) {
-  return isatty((int)(fd_tagged >> 1)) ? 3 : 1;
+  return isatty(mdk_terminal_fd(fd_tagged)) ? 3 : 1;
 }
 static struct winsize mdk_terminal_size(long long fd_tagged) {
   struct winsize size;
   memset(&size, 0, sizeof size);
-  if (ioctl((int)(fd_tagged >> 1), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
+  if (ioctl(mdk_terminal_fd(fd_tagged), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
   return size;
 }
 long long mdk_terminal_width_fd(long long fd_tagged) {
