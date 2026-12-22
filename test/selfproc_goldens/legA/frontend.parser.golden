@@ -491,7 +491,7 @@ rangeHi : ParserE <> Expr
 rangeHiFor : Token -> ParserE <> Expr
 recPatFieldOf : String -> Expr -> Option RecPatField
 recordFieldExpr : ParserE <> PathAssign
-recordFieldValue : String -> List String -> Token -> ParserE <> Expr
+recordFieldValue : Loc -> String -> List String -> Token -> ParserE <> Expr
 recordPat : String -> ParserE <> Pat
 recordPatField : ParserE <> RecPatField
 recordPatFieldRest : String -> Loc -> Token -> ParserE <> RecPatField

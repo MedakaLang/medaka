@@ -1,5 +1,5 @@
 # META
-source_lines=837
+source_lines=845
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -164,8 +164,16 @@ prepareExpression : ReplSession ->
   Result (List ResError) ReplInput
 prepareExpression state source site body =
   let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+  -- The entry's body takes the input's span: the run's file bound is placed
+  -- by it.
   let enter =
-    DFunDef True "main" [] (EApp (EVar resultName) (ELit LUnit)) site noBinderId
+    DFunDef
+      True
+      "main"
+      []
+      (ELoc site (EApp (EVar resultName) (ELit LUnit)))
+      site
+      noBinderId
   prepare True state source [compute, enter]
 
 -- The expression wrapped as `prepareExpression` wraps it, under an entry that
@@ -873,7 +881,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
 (DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "resultName"))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
+(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "resultName"))) (EApp (EVar "ELit") (EVar "LUnit"))))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
 (DFunDef false "prepareQuery" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig false "prepare" (TyFun (TyCon "Bool") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
@@ -1043,7 +1051,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
 (DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "resultName"))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
+(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "resultName"))) (EApp (EVar "ELit") (EVar "LUnit"))))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
 (DFunDef false "prepareQuery" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig false "prepare" (TyFun (TyCon "Bool") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))

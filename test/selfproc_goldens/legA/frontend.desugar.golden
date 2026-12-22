@@ -57,6 +57,7 @@ dropAnnots : Pat -> Pat
 dropBinders : Pat -> Pat
 dropFieldAnnots : RecPatField -> RecPatField
 dropFieldBinders : RecPatField -> RecPatField
+endOf : Loc -> Loc
 eqArms : List Variant -> List Arm
 eqBody : Int -> List String -> List String -> Expr
 eqSameConArm : Variant -> Arm
@@ -137,6 +138,7 @@ preludePrefix : String
 preludeRef : String -> Expr
 punField : Expr -> FieldAssign
 punImportedRecords : List String -> List Decl -> List Decl
+punName : Expr -> Option String
 punOfLoweredSet : List String -> Expr -> Option Expr
 pureMethodName : Bool -> String
 qualifiedAt : Expr -> String -> Expr -> Expr
@@ -156,7 +158,7 @@ scopePreludeRefs : Bool -> List Decl -> List Decl
 secA : String
 secB : String
 secS : String
-sectionToCore : Section -> Expr
+sectionToCore : Option Loc -> Section -> Expr
 sharedBinderId : (String -> BinderId) -> List (String, BinderId) -> String -> BinderId
 showArm : String -> Variant -> Arm
 showBody : String -> String -> ConPayload -> List String -> Expr
@@ -181,6 +183,7 @@ stampPatBy : (String -> BinderId) -> Pat -> Pat
 stampPropParam : String -> PropParam -> PropParam
 stampRecFieldBy : (String -> BinderId) -> RecPatField -> RecPatField
 stampStmt : String -> DoStmt -> DoStmt
+startOf : Loc -> Loc
 typeKindedParams : List String -> List (Option KindAnn) -> List String
 unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
 unwrapAttributes : Decl -> Decl

@@ -1566,7 +1566,7 @@ The host primitives.
 - [`monotonicSec`](runtime.md#monotonicsec): `Unit -> <Clock> Float`
 - [`sleepMs`](runtime.md#sleepms): `Int -> <Clock> Unit`
 - [`fetchText`](runtime.md#fetchtext): `(url : String) -> <Net url> Result String String`
-- [`allocBytes`](runtime.md#allocbytes): `Unit -> <IO> Float`
+- [`allocBytes`](runtime.md#allocbytes): `Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float`
 - [`randomInt`](runtime.md#randomint): `Int -> Int -> <Rand> Int`
 - [`randomBool`](runtime.md#randombool): `Unit -> <Rand> Bool`
 - [`randomFloat`](runtime.md#randomfloat): `Unit -> <Rand> Float`

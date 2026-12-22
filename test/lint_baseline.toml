@@ -359,7 +359,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-emoji"
-count = 35
+count = 34
 
 [[entry]]
 file = "compiler/frontend/resolve.mdk"

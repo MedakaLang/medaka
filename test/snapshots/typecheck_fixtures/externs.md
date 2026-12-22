@@ -1,6 +1,7 @@
 # META
 source_lines=23
 stages=TYPES
+diagnostics=TYPES
 # SOURCE
 -- extern declarations become top-level schemes; pure externs used freely,
 -- effectful externs used through a signature that declares the effect
@@ -18,7 +19,7 @@ stages=TYPES
 -- what remains is the monomorphic half plus the multi-argument spine.
 extern strLen : String -> <FFI "c"> Int
 extern charAt : String -> Int -> <FFI "c"> Char
-extern emit : String -> <FFI "c", IO> Unit
+extern emit : String -> <FFI "c", Stdout> Unit
 extern rng : Unit -> <FFI "c", Rand> Int
 useLen s = strLen s
 firstOf s = charAt s 0
@@ -28,7 +29,7 @@ shout s = emit s
 # TYPES
 strLen : String -> <FFI "c"> Int
 charAt : String -> Int -> <FFI "c"> Char
-emit : String -> <FFI "c", IO> Unit
+emit : String -> <FFI "c", Stdout> Unit
 rng : Unit -> <FFI "c", Rand> Int
 useLen : String -> <FFI "c"> Int
 firstOf : String -> <FFI "c"> Char
