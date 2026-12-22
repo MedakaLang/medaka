@@ -1500,12 +1500,12 @@ leafEdges : PlanEnv ->
   OrdMap Unit ->
   List (GenPlan, Bool) ->
   List (String, Bool)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-leafEdges _ _ [] = []
-leafEdges env truth ((GNominal key args, crossed) :: rest) =
-  (stateWord env truth key args, crossed) :: leafEdges env truth rest
-leafEdges env truth (_ :: rest) = leafEdges env truth rest
+leafEdges env truth xs0 = go xs0
+  where
+    go [] = []
+    go ((GNominal key args, crossed) :: rest) =
+      (stateWord env truth key args, crossed) :: go rest
+    go (_ :: rest) = go rest
 
 anyStateReturns : OrdMap (List (String, Bool)) -> List String -> Bool
 anyStateReturns _ [] = False

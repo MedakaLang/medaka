@@ -326,13 +326,13 @@ semanticData idn frames = do
       _ => None
 
 jIntArrayToList : Array Json -> Int -> Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-jIntArrayToList a i n
-  | i >= n = []
-  | otherwise = match asInt (arrayGetUnsafe i a)
-    Some k => k :: jIntArrayToList a (i + 1) n
-    None => jIntArrayToList a (i + 1) n
+jIntArrayToList a i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = match asInt (arrayGetUnsafe i a)
+        Some k => k :: go (i + 1)
+        None => go (i + 1)
 
 -- A decoded absolute token: line, char, length, tokenType.
 public export data DecTok = DecTok Int Int Int Int
@@ -544,7 +544,7 @@ summary total =
 (DTypeSig true "semanticData" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "semanticData" ((PVar "idn") (PVar "frames")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "responseById") (EVar "idn")) (EVar "frames"))) (ELam ((PVar "j")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "result"))) (EVar "j"))) (ELam ((PVar "res")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "data"))) (EVar "res")) (arm (PCon "Some" (PCon "JArray" (PVar "a"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "jIntArrayToList") (EVar "a")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "a"))))) (arm PWild () (EVar "None"))))))))
 (DTypeSig false "jIntArrayToList" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "jIntArrayToList" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "asInt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (arm (PCon "Some" (PVar "k")) () (EBinOp "::" (EVar "k") (EApp (EApp (EApp (EVar "jIntArrayToList") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "jIntArrayToList") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "jIntArrayToList" ((PVar "a") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "asInt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (arm (PCon "Some" (PVar "k")) () (EBinOp "::" (EVar "k") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DData Public "DecTok" () ((variant "DecTok" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
 (DTypeSig true "decodeSemToks" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "DecTok"))))
 (DFunDef false "decodeSemToks" ((PVar "ints")) (EApp (EApp (EApp (EVar "decodeGo") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "ints")))
@@ -656,7 +656,7 @@ summary total =
 (DTypeSig true "semanticData" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Frame")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "semanticData" ((PVar "idn") (PVar "frames")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "responseById") (EVar "idn")) (EVar "frames"))) (ELam ((PVar "j")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (ELit (LString "result"))) (EVar "j"))) (ELam ((PVar "res")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "data"))) (EVar "res")) (arm (PCon "Some" (PCon "JArray" (PVar "a"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "jIntArrayToList") (EVar "a")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "a"))))) (arm PWild () (EVar "None"))))))))
 (DTypeSig false "jIntArrayToList" (TyFun (TyApp (TyCon "Array") (TyCon "Json")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "jIntArrayToList" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "asInt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (arm (PCon "Some" (PVar "k")) () (EBinOp "::" (EVar "k") (EApp (EApp (EApp (EVar "jIntArrayToList") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "jIntArrayToList") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "jIntArrayToList" ((PVar "a") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "asInt") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (arm (PCon "Some" (PVar "k")) () (EBinOp "::" (EVar "k") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DData Public "DecTok" () ((variant "DecTok" (ConPos (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
 (DTypeSig true "decodeSemToks" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "DecTok"))))
 (DFunDef false "decodeSemToks" ((PVar "ints")) (EApp (EApp (EApp (EVar "decodeGo") (ELit (LInt 0))) (ELit (LInt 0))) (EVar "ints")))

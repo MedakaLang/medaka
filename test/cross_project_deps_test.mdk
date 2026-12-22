@@ -1249,7 +1249,11 @@ test "extent: a package nested in a dependency, named like a directory of the ro
             """,
           ),
         ]
-        _ <- putFiles "\{dir}/app/foo" [("z.mdk", "export\nzv : Int\nzv = 1\n")]
+        _ <- putFiles "\{dir}/app/foo" [("z.mdk", """
+          export
+          zv : Int
+          zv = 1
+          """)]
         _ <- putFiles "\{dir}/d" [
           ("medaka.toml", "[package]\nname = \"d\"\n"),
           (
@@ -1331,11 +1335,19 @@ test "extent: a nested package named like a key the root's manifest declares is 
         ]
         _ <- putFiles "\{dir}/other" [
           ("medaka.toml", "[package]\nname = \"foo\"\n"),
-          ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
+          ("y.mdk", """
+            export
+            val : String
+            val = "OTHER-y"
+            """),
         ]
         putFiles "\{dir}/app/sub/foo" [
           ("medaka.toml", "[package]\nname = \"foo\"\n"),
-          ("y.mdk", "export\nval : String\nval = \"FOO-y\"\n"),
+          ("y.mdk", """
+            export
+            val : String
+            val = "FOO-y"
+            """),
         ])
       (_ =>
         let entry = "\{dir}/app/main.mdk"
@@ -1405,11 +1417,19 @@ test "extent: a nested package named like a key a dependency's manifest declares
         ]
         _ <- putFiles "\{dir}/d/other" [
           ("medaka.toml", "[package]\nname = \"foo\"\n"),
-          ("y.mdk", "export\nval : String\nval = \"OTHER-y\"\n"),
+          ("y.mdk", """
+            export
+            val : String
+            val = "OTHER-y"
+            """),
         ]
         putFiles "\{dir}/d/sub/foo" [
           ("medaka.toml", "[package]\nname = \"foo\"\n"),
-          ("y.mdk", "export\nval : String\nval = \"FOO-y\"\n"),
+          ("y.mdk", """
+            export
+            val : String
+            val = "FOO-y"
+            """),
         ])
       (_ =>
         let entry = "\{dir}/app/main.mdk"
@@ -2110,7 +2130,11 @@ formProjectOf dir manifest local = do
   _ <- localJson5 dir local
   _ <- putFiles "\{dir}/app" [
     ("medaka.toml", manifest),
-    ("main.mdk", "import json5.core as J\n\nmain = println J.hello\n"),
+    ("main.mdk", """
+      import json5.core as J
+
+      main = println J.hello
+      """),
   ]
   Ok "\{dir}/app/main.mdk"
 
@@ -2982,14 +3006,24 @@ docKeyTwoNames : String -> <Exec, IO> Result String Unit
 docKeyTwoNames dir = do
   _ <- putFiles "\{dir}/shared" [
     ("medaka.toml", "[package]\nname = \"shared\"\n"),
-    ("core.mdk", "export\ng : Int\ng = 7\n"),
+    ("core.mdk", """
+      export
+      g : Int
+      g = 7
+      """),
   ]
   _ <- putFiles "\{dir}/mid" [
     (
       "medaka.toml",
       "[package]\nname = \"mid\"\n\n[dependencies]\ncore2 = \"../shared\"\n",
     ),
-    ("helper.mdk", "import core2.core as C\n\nexport\nh : Int\nh = C.g\n"),
+    ("helper.mdk", """
+      import core2.core as C
+
+      export
+      h : Int
+      h = C.g
+      """),
   ]
   _ <- keyApp dir "sh" "sh = \"../shared\"\nmid = \"../mid\"\n"
   Ok ()
@@ -3006,7 +3040,11 @@ docKeyGit key name dir manifest = do
   let entry = "\{dir}/cache/pkg/\{name}/\{commit}"
   _ <- putFiles
     entry
-    (("core.mdk", "export\ng : Int\ng = 7\n") :: manifestFiles manifest)
+    (("core.mdk", """
+      export
+      g : Int
+      g = 7
+      """) :: manifestFiles manifest)
   _ <- keyApp
     dir
     key
@@ -3241,7 +3279,11 @@ lspStream project =
   svOpenStream
     project
     "\{project}/main.mdk"
-    "import json5.core as J\n\nmain = println J.hello\n"
+    """
+      import json5.core as J
+
+      main = println J.hello
+      """
 
 lspFrame : String -> String
 lspFrame body =
@@ -3798,14 +3840,22 @@ test "server pins: the language server publishes the [target] fault on the manif
 -- The entry of the dependency tree: it imports `dep`, whose manifest is the
 -- one under test.
 svDepMain : String
-svDepMain = "import dep.m.{two}\n\nmain = println (debug two)\n"
+svDepMain = """
+  import dep.m.{two}
+
+  main = println (debug two)
+  """
 
 svDepManifest : String
 svDepManifest = "[package]\nname = \"app\"\n[dependencies]\ndep = \"../dep\"\n"
 
 -- The module `dep` exports, as a file of its directory.
 svDepModule : (String, String)
-svDepModule = ("m.mdk", "export\ntwo : Int\ntwo = 2\n")
+svDepModule = ("m.mdk", """
+  export
+  two : Int
+  two = 2
+  """)
 
 -- The project `app` at [dir]/app, depending on `dep` at [dir]/dep, whose
 -- manifest holds [manifest] and exports `two`; the project's directory.
@@ -4200,7 +4250,11 @@ writeApp : String -> List String -> <Exec, IO> Result String String
 writeApp dir deps = do
   _ <- putFiles "\{dir}/app" [
     ("medaka.toml", "[package]\nname = \"app\"\n" ++ depsSection deps),
-    ("main.mdk", "import json5.core as J\n\nmain = println J.hello\n"),
+    ("main.mdk", """
+      import json5.core as J
+
+      main = println J.hello
+      """),
   ]
   Ok "\{dir}/app/main.mdk"
 
@@ -4788,7 +4842,13 @@ test "fetch: the note about a replaced line that names nothing quotes the line" 
       ),
       (
         "api.mdk",
-        "import json5.core as J\n\nexport\nv : String\nv = J.hello\n",
+        """
+          import json5.core as J
+
+          export
+          v : String
+          v = J.hello
+          """,
       ),
     ]) (_ => needs (putFiles "\{dir}/app" [
       (
@@ -4796,7 +4856,11 @@ test "fetch: the note about a replaced line that names nothing quotes the line" 
         "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n"
           ++ gitLine "json5" "\{dir}/json5" c,
       ),
-      ("main.mdk", "import alpha.api as A\n\nmain = println A.v\n"),
+      ("main.mdk", """
+        import alpha.api as A
+
+        main = println A.v
+        """),
     ]) (_ =>
       let entry = "\{dir}/app/main.mdk"
       thenAll (fetchGrades
@@ -7034,10 +7098,18 @@ depDanglingTree dir = do
       "medaka.toml",
       "[package]\nname = \"app\"\n[dependencies]\ndep = \"../dep\"\n",
     ),
-    ("main.mdk", "import dep.m.{two}\n\nmain = println (intToString two)\n"),
+    ("main.mdk", """
+      import dep.m.{two}
+
+      main = println (intToString two)
+      """),
     ("t_test.mdk", depOneTest),
   ]
-  _ <- putFiles "\{dir}/dep" [("m.mdk", "export\ntwo : Int\ntwo = 2\n")]
+  _ <- putFiles "\{dir}/dep" [("m.mdk", """
+    export
+    two : Int
+    two = 2
+    """)]
   spawnOut "ln" ["-s", "nowhere.toml", "\{dir}/dep/medaka.toml"]
 
 -- `shared/real.toml` grants internal primitives; `app/medaka.toml` links to it.
@@ -7215,7 +7287,11 @@ test "manifest: the repl stops at start on a manifest it cannot judge, as check 
 keyGamma : String -> String -> <Exec, IO> Result String Unit
 keyGamma dir name = putFiles "\{dir}/gamma" [
   ("medaka.toml", "[package]\nname = \"\{name}\"\n"),
-  ("core.mdk", "export\ng : Int\ng = 7\n"),
+  ("core.mdk", """
+    export
+    g : Int
+    g = 7
+    """),
 ]
 
 -- The entry of a project that imports `core` of the dependency [key].
@@ -7395,7 +7471,13 @@ keyAlpha dir = do
       "medaka.toml",
       "[package]\nname = \"alpha\"\n\n[dependencies]\ng = \"../gamma\"\n",
     ),
-    ("a.mdk", "import g.core as C\n\nexport\nx : Int\nx = C.g\n"),
+    ("a.mdk", """
+      import g.core as C
+
+      export
+      x : Int
+      x = C.g
+      """),
   ]
 
 -- `app` declares `alpha`, whose own manifest declares the package `gamma` as `g`.
@@ -7403,7 +7485,11 @@ test "key rule: a wrong key in a dependency's manifest is refused at that manife
   (dir => needs (keyAlpha dir) (_ => needs (svApp
     dir
     "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\n"
-    "import alpha.a as A\n\nmain = println (intToString A.x)\n") (app =>
+    """
+      import alpha.a as A
+
+      main = println (intToString A.x)
+      """) (app =>
     keyRefused
       app
       "\{app}/../alpha/medaka.toml"
@@ -7436,12 +7522,20 @@ keyReplaced dir = do
   _ <- keyAlpha dir
   _ <- putFiles "\{dir}/g2" [
     ("medaka.toml", "[package]\nname = \"g\"\n"),
-    ("core.mdk", "export\ng : Int\ng = 8\n"),
+    ("core.mdk", """
+      export
+      g : Int
+      g = 8
+      """),
   ]
   svApp
     dir
     "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\ng = \"../g2\"\n"
-    "import alpha.a as A\n\nmain = println (intToString A.x)\n"
+    """
+      import alpha.a as A
+
+      main = println (intToString A.x)
+      """
 
 -- A git line under another key than its package's name: the entry is fetched,
 -- and the fault is printed once it is read.
@@ -7471,7 +7565,11 @@ test "key rule: a git line under another name than its package's is refused, and
 keyPackage : String -> String -> String -> <Exec, IO> Result String Unit
 keyPackage dir sub name = putFiles "\{dir}/\{sub}" [
   ("medaka.toml", "[package]\nname = \"\{name}\"\n"),
-  ("core.mdk", "export\ng : Int\ng = 7\n"),
+  ("core.mdk", """
+    export
+    g : Int
+    g = 7
+    """),
 ]
 
 -- `alpha` and `beta` declare the packages `g1` and `g2`, both named `gamma`,
@@ -7496,7 +7594,11 @@ keyDeclarer dir name key target = putFiles "\{dir}/\{name}" [
     "medaka.toml",
     "[package]\nname = \"\{name}\"\n\n[dependencies]\n\{key} = \"../\{target}\"\n",
   ),
-  ("core.mdk", "export\ng : Int\ng = 1\n"),
+  ("core.mdk", """
+    export
+    g : Int
+    g = 1
+    """),
 ]
 
 -- `check` of the entry of [app] exits 1 and says [said].
@@ -7580,11 +7682,19 @@ keyCopy dir sha line manifest = do
       "medaka.toml",
       "[package]\nname = \"json5\"\n\n[dependencies]\n\{line}\n",
     ),
-    ("core.mdk", "export\ng : Int\ng = 7\n"),
+    ("core.mdk", """
+      export
+      g : Int
+      g = 7
+      """),
   ]
   _ <- putFiles
     "\{entry}/util"
-    (("core.mdk", "export\ng : Int\ng = 7\n") :: manifestFiles manifest)
+    (("core.mdk", """
+      export
+      g : Int
+      g = 7
+      """) :: manifestFiles manifest)
   keyApp
     dir
     "json5"
@@ -7740,7 +7850,11 @@ keyTwoNames dir a b alphaExtra = do
       "medaka.toml",
       "[package]\nname = \"alpha\"\n\n[dependencies]\nj = \"../g1\"\n\{alphaExtra}",
     ),
-    ("core.mdk", "export\ng : Int\ng = 1\n"),
+    ("core.mdk", """
+      export
+      g : Int
+      g = 1
+      """),
   ]
   _ <- keyDeclarer dir "beta" "j" "g2"
   keyApp dir "alpha" "alpha = \"../alpha\"\nbeta = \"../beta\"\n"
@@ -7850,7 +7964,11 @@ test "key rule: a holder that names no package is not renamed, and the steps off
           dir
           "gamma"
           "gamma") (_ => needs (putFiles "\{dir}/other" [
-          ("core.mdk", "export\ng : Int\ng = 7\n"),
+          ("core.mdk", """
+            export
+            g : Int
+            g = 7
+            """),
         ]) (_ => needs (keyApp
           dir
           "g"
@@ -8120,10 +8238,20 @@ test "key rule: a fault of a manifest another root replaces stays stated by the 
                 if who == "app" then
                   (
                     "\{app}/main.mdk",
-                    "import alpha.a as A\n\nmain = println (intToString A.x)\n",
+                    """
+                      import alpha.a as A
+
+                      main = println (intToString A.x)
+                      """,
                   )
                 else
-                  (a, "import g.core as C\n\nexport\nx : Int\nx = C.g\n")
+                  (a, """
+                    import g.core as C
+
+                    export
+                    x : Int
+                    x = C.g
+                    """)
             let opens =
               map
                 (who => svOpenEvent (fst (source who)) (snd (source who)))
@@ -8136,7 +8264,12 @@ test "key rule: a fault of a manifest another root replaces stays stated by the 
                     svCloseEvent a,
                     svChangeEvent
                       main
-                      "import alpha.a as A\n\nmain = println (intToString A.x)\n\n",
+                      """
+                        import alpha.a as A
+
+                        main = println (intToString A.x)
+
+                        """,
                   ])
             svServe app stream (objs =>
               labelFail
@@ -8162,7 +8295,11 @@ test "key rule: a fault of a manifest another root replaces stays stated by the 
 -- manifest at all when it is `None`; it exports `g`.
 bareGamma : String -> Option String -> <Exec, IO> Result String Unit
 bareGamma dir manifest =
-  let core = ("core.mdk", "export\ng : Int\ng = 7\n")
+  let core = ("core.mdk", """
+    export
+    g : Int
+    g = 7
+    """)
   putFiles "\{dir}/gamma" (core :: manifestFiles manifest)
 
 -- The files that hold the manifest text [manifest], none when it is `None`.
@@ -8266,7 +8403,11 @@ test "manifest required: the root needs no name, and a manifest with its own fau
     ("medaka.toml", "[dependencies]\ngamma = \"../gamma\"\n"),
   ]) (_ => needs (putFiles "\{dir}/u/gamma" [
     ("medaka.toml", "[package]\nname = 5\n"),
-    ("core.mdk", "export\ng : Int\ng = 7\n"),
+    ("core.mdk", """
+      export
+      g : Int
+      g = 7
+      """),
   ]) (_ => needs (keyApp
     "\{dir}/u"
     "gamma"

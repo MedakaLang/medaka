@@ -14,7 +14,7 @@ set of entries (#4141).
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
 | `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
-| `target_parse.mdk` | One parse, desugar and comment scan of a `medaka test` target per process | per-process memo |
+| `target_parse.mdk` | The file a `medaka test` run is over (`TestTarget`), and its one parse, desugar and comment scan per process | per-process memo |
 | `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
 | `fmt.mdk` | The comment-preserving formatter over `printer.mdk` | `formatProgram` |
 | `lint.mdk` | The `medaka lint` facade: re-exports the framework, registry and runner surface the CLI, MCP and tests consume; holds the `--fix` driver | re-exports, `fixSource` |

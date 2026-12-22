@@ -644,6 +644,16 @@ test/run_opcount_test.mdk      `MEDAKA_PERF=1 medaka run`'s eval-row op count on
                                compiler/, stdlib/, runtime/, the Makefile or a build script, and
                                on a PR that touches the test itself (the `inlang_corpora` arm
                                of .github/workflows/ci.yml's classifier).
+test/lint_expiry_census_test.mdk  the parsing and expiry rules of the suppression-expiry census
+                               (test/lint_expiry_census.mdk) on small inputs and a fake
+                               issue-state table. Deliberately not a test/gates.toml `run`
+                               target, for the same reason as test/guide_scripts_test.mdk above:
+                               a brand-new gate hits [W-SHARD-DERIVED]'s hard refusal. The
+                               Makefile `test:` target names it
+                               (inlang-lint-expiry-census-test), and the `inlang_corpora` arm of
+                               .github/workflows/ci.yml's classifier runs `inlang` for a PR that
+                               touches it or its subject. The census itself is nightly.yml's
+                               `lint-expiry-census` job, not a PR check.
 test/compiler_module_roster_test.mdk  a small fixed roster over four modules nothing else
                                reaches (#3081): compiler/tools/gate_cost.mdk,
                                compiler/support/util.mdk and compiler/support/manifest.mdk are

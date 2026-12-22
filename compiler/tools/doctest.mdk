@@ -451,6 +451,21 @@ buildSynthResults targetDecls examples = go 0 examples
     go _ [] = []
     go i (ex :: rest) = synthOne targetDecls aliases i ex :: go (i + 1) rest
 
+-- The examples one run selected, each beside the binding made for it or the
+-- error that kept it from having one.  The two lists align.
+public export data DoctestBatch = DoctestBatch {
+  examples : List Example,
+  bindings : List (Result String (List Decl)),
+}
+
+-- [examples] of a file that declares [targetDecls], with their bindings.
+export
+doctestBatch : List Decl -> List Example -> DoctestBatch
+doctestBatch targetDecls examples = DoctestBatch {
+  examples = examples,
+  bindings = buildSynthResults targetDecls examples,
+}
+
 -- A qualifier the module's imports derive and only the example writes is bound
 -- by an `import m as Q` carried with the example (`qualifierAliases`); desugar
 -- reads that import as it reads a module's own.
@@ -539,11 +554,11 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 
 export
 buildDetailsFrom : Result String (List (Result String String)) ->
-  List (Result String (List Decl)) ->
-  List Example ->
+  DoctestBatch ->
   RunResult
-buildDetailsFrom renderedResult synthResults examples =
-  let details = detailsGoFrom renderedResult synthResults examples
+buildDetailsFrom renderedResult batch =
+  let DoctestBatch { examples, bindings } = batch
+  let details = detailsGoFrom renderedResult bindings examples
   let passed = countResult isPass details
   let failed = countResult isFail details
   let errors = countResult isErrored details

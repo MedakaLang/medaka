@@ -517,22 +517,18 @@ renameRetirementTokens : String ->
   List (Int, Int) ->
   Int ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renameRetirementTokens text names (t :: ts) ((start, end) :: spans) offset =
-  match t
-    TIdent n => match omLookup n names
-      Some replacement =>
-        -- Bound: text is the printed ASCII source of one retirement fixture, where a slice costs its own length.
-        -- lint-disable-next-line rule-reslice-in-loop
-        sliceClamped offset start text
-          :: replacement
-          :: renameRetirementTokens text names ts spans end
-      None => renameRetirementTokens text names ts spans offset
-    _ => renameRetirementTokens text names ts spans offset
-renameRetirementTokens text _ [] [] offset =
-  [sliceClamped offset (stringLength text) text]
-renameRetirementTokens _ _ _ _ _ = panic "retirement: token/span mismatch"
+renameRetirementTokens text names ts0 spans0 offset0 = go ts0 spans0 offset0
+  where
+    go (t :: ts) ((start, end) :: spans) offset = match t
+      TIdent n => match omLookup n names
+        Some replacement =>
+          -- Bound: text is the printed ASCII source of one retirement fixture, where a slice costs its own length.
+          -- lint-disable-next-line rule-reslice-in-loop
+          sliceClamped offset start text :: replacement :: go ts spans end
+        None => go ts spans offset
+      _ => go ts spans offset
+    go [] [] offset = [sliceClamped offset (stringLength text) text]
+    go _ _ _ = panic "retirement: token/span mismatch"
 
 data RestorationMode = Original | Renamed deriving (Eq)
 

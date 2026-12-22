@@ -460,12 +460,12 @@ filesWithNotes key notes ("files", JArray files) = (
 filesWithNotes _ _ member = member
 
 foldNotesInto : String -> List Diag -> List Json -> List Json
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-foldNotesInto _ _ [] = []
-foldNotesInto key notes (file :: rest) = match fileWithNotes key notes file
-  Some folded => folded :: rest
-  None => file :: foldNotesInto key notes rest
+foldNotesInto key notes xs0 = go xs0
+  where
+    go [] = []
+    go (file :: rest) = match fileWithNotes key notes file
+      Some folded => folded :: rest
+      None => file :: go rest
 
 fileWithNotes : String -> List Diag -> Json -> Option Json
 fileWithNotes key notes (JObject members) = match toList members
@@ -564,8 +564,7 @@ fileWithNotes _ _ _ = None
 (DFunDef false "filesWithNotes" ((PVar "key") (PVar "notes") (PTuple (PLit (LString "files")) (PCon "JArray" (PVar "files")))) (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "foldNotesInto") (EVar "key")) (EVar "notes")) (EApp (EVar "toList") (EVar "files")))))))
 (DFunDef false "filesWithNotes" (PWild PWild (PVar "member")) (EVar "member"))
 (DTypeSig false "foldNotesInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyCon "Json"))))))
-(DFunDef false "foldNotesInto" (PWild PWild (PList)) (EListLit))
-(DFunDef false "foldNotesInto" ((PVar "key") (PVar "notes") (PCons (PVar "file") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "fileWithNotes") (EVar "key")) (EVar "notes")) (EVar "file")) (arm (PCon "Some" (PVar "folded")) () (EBinOp "::" (EVar "folded") (EVar "rest"))) (arm (PCon "None") () (EBinOp "::" (EVar "file") (EApp (EApp (EApp (EVar "foldNotesInto") (EVar "key")) (EVar "notes")) (EVar "rest"))))))
+(DFunDef false "foldNotesInto" ((PVar "key") (PVar "notes") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "file") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "fileWithNotes") (EVar "key")) (EVar "notes")) (EVar "file")) (arm (PCon "Some" (PVar "folded")) () (EBinOp "::" (EVar "folded") (EVar "rest"))) (arm (PCon "None") () (EBinOp "::" (EVar "file") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "fileWithNotes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json"))))))
 (DFunDef false "fileWithNotes" ((PVar "key") (PVar "notes") (PCon "JObject" (PVar "members"))) (EMatch (EApp (EVar "toList") (EVar "members")) (arm (PList (PTuple (PLit (LString "file")) (PCon "JString" (PVar "p"))) (PTuple (PLit (LString "diagnostics")) (PCon "JArray" (PVar "ds")))) () (EIf (EBinOp "==" (EVar "p") (EVar "key")) (EApp (EVar "Some") (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "p"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EVar "toList") (EVar "ds")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "cjDiagnostic") (EVar "p")) (ELit (LString "")))) (EVar "notes")))))))))) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DFunDef false "fileWithNotes" (PWild PWild PWild) (EVar "None"))
@@ -648,8 +647,7 @@ fileWithNotes _ _ _ = None
 (DFunDef false "filesWithNotes" ((PVar "key") (PVar "notes") (PTuple (PLit (LString "files")) (PCon "JArray" (PVar "files")))) (ETuple (ELit (LString "files")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EApp (EApp (EApp (EVar "foldNotesInto") (EVar "key")) (EVar "notes")) (EApp (EMethodRef "toList") (EVar "files")))))))
 (DFunDef false "filesWithNotes" (PWild PWild (PVar "member")) (EVar "member"))
 (DTypeSig false "foldNotesInto" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyCon "Json")) (TyApp (TyCon "List") (TyCon "Json"))))))
-(DFunDef false "foldNotesInto" (PWild PWild (PList)) (EListLit))
-(DFunDef false "foldNotesInto" ((PVar "key") (PVar "notes") (PCons (PVar "file") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "fileWithNotes") (EVar "key")) (EVar "notes")) (EVar "file")) (arm (PCon "Some" (PVar "folded")) () (EBinOp "::" (EVar "folded") (EVar "rest"))) (arm (PCon "None") () (EBinOp "::" (EVar "file") (EApp (EApp (EApp (EVar "foldNotesInto") (EVar "key")) (EVar "notes")) (EVar "rest"))))))
+(DFunDef false "foldNotesInto" ((PVar "key") (PVar "notes") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "file") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "fileWithNotes") (EVar "key")) (EVar "notes")) (EVar "file")) (arm (PCon "Some" (PVar "folded")) () (EBinOp "::" (EVar "folded") (EVar "rest"))) (arm (PCon "None") () (EBinOp "::" (EVar "file") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "fileWithNotes" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Json"))))))
 (DFunDef false "fileWithNotes" ((PVar "key") (PVar "notes") (PCon "JObject" (PVar "members"))) (EMatch (EApp (EMethodRef "toList") (EVar "members")) (arm (PList (PTuple (PLit (LString "file")) (PCon "JString" (PVar "p"))) (PTuple (PLit (LString "diagnostics")) (PCon "JArray" (PVar "ds")))) () (EIf (EBinOp "==" (EVar "p") (EVar "key")) (EApp (EVar "Some") (EApp (EVar "JObject") (EApp (EVar "arrayFromList") (EListLit (ETuple (ELit (LString "file")) (EApp (EVar "JString") (EVar "p"))) (ETuple (ELit (LString "diagnostics")) (EApp (EVar "JArray") (EApp (EVar "arrayFromList") (EBinOp "++" (EApp (EMethodRef "toList") (EVar "ds")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "cjDiagnostic") (EVar "p")) (ELit (LString "")))) (EVar "notes")))))))))) (EVar "None"))) (arm PWild () (EVar "None"))))
 (DFunDef false "fileWithNotes" (PWild PWild PWild) (EVar "None"))

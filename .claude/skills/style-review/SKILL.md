@@ -145,7 +145,7 @@ settled; do not reopen it inside a sprint.
 | **Mass-conversion sweeps** — "convert every `X` in this file / this subsystem" | Out of diff scope by construction, and `lint --fix` reprints WHOLE declarations and bails on comment-bearing ones, so a sweep silently corrupts unrelated syntax in the same decl. If a sweep is genuinely owed, it is a filed issue with its own PR. |
 | **Fixes to untouched code in THIS sprint** | Diff-scoped only (see Scope). A real pre-existing defect goes on the pre-existing list for the area debt issue, never into this sprint's fix round. |
 | **"Remove this suppression"** where the reason is one of the four valid kinds: a semantic difference, an independence requirement, a measured cost, a verified language limitation | That suppression is the correct outcome. Any other reason (a norm cited without evidence, deferred work, bare "intentional") is the finding (`suppress.invalid-reason`, R19). |
-| **"Add a lint rule for this"** | Not this reviewer's to implement — see the shrink rule below. It lands through its own filed issue and PR, gated either by the max ratchet (`GATED_LINT_RULES`, a rule the tree is already clean of) or, when it is not, by the per-(file, rule) count baseline (`BASELINED_LINT_RULES` + `test/lint_baseline.toml`, #2619 (lint count baseline)). |
+| **"Add a lint rule for this"** | Not this reviewer's to implement — see the shrink rule below. It lands through its own filed issue and PR, by the `add-lint-rule` skill: `Gated` when the tree is already clean of it, `Baselined` (per-file counts in `test/lint_baseline.toml`) when it is not. |
 | **Reopening a standing architecture decision** | The `architecture` skill's DECLINED register — hard size ratchets, the `typecheck.mdk` split's sequencing (#2586 (typecheck refactor), which superseded the closed #2284), `driver`/`tools` placement debt (owned by the architecture epic #4206 since #2282 closed), skill-tree mirroring (#2313). |
 | **"Move X beside Y" placement demands the contract did not state** | This pass never builds, so it cannot see the import cycle or the loader refusal a move runs into. Placement is settled by the contract's Surface row and the `architecture` skill. A finding here is the mismatch between the diff and the contract, never a move of your own. Restrict findings to what a `grep` can reproduce: copies, twins, comment register, unnamed tuples, hand-rolled stdlib. |
 | **A comment-length or comment-count ratchet** | Declined on record (#2281): a length ratchet teaches agents to write short bad comments. |
@@ -155,11 +155,11 @@ settled; do not reopen it inside a sprint.
 **Any finding you have now made twice, that is syntactically detectable, stops
 being a review item and becomes a lint-rule issue.**
 
-File it — with the two instances as evidence, the proposed rule, and an
-honest note that the max-ratchet model needs it tuned to ≈zero findings or
-left ungated. **Do not implement it**: crusade #2276 declines new lint rules
-until the baseline question is settled, so an implemented rule would red the
-tree or sit unenrolled. Filing is the deliverable.
+File it — with the two instances as evidence, the proposed rule, and whether
+the tree is clean of it (it would land `Gated`) or not (`Baselined`, which needs
+Val's ruling). Do not implement it inside the review: filing is the
+deliverable, and the rule lands in its own PR by the `add-lint-rule` skill.
+Style lint rules are allowed (Val, 2026-12-21).
 
 A checklist section that has produced no finding across several sprints is a
 candidate for deletion, not for more prose. The bias is toward removal.

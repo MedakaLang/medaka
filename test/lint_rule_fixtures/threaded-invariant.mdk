@@ -1,12 +1,20 @@
 -- Positives the fix withholds come first: the fix adds lines, and the
 -- `unfixed` positives must keep their line numbers.
 
--- A list built in tail position modulo cons: the top-level form runs in
--- constant stack, a where-local `go` would not.
-clampAll : Int -> Int -> List Int -> List Int
+-- Seven parameters, past the lambda-lift cap: the `go` would stay local and
+-- its list builder would take a stack frame per element.
+spread : Int -> Int -> Int -> Int -> Int -> Int -> List Int -> List Int
 -- expect-next-line rule-threaded-invariant unfixed
-clampAll _ _ [] = []
-clampAll lo hi (x :: xs) = max lo (min hi x) :: clampAll lo hi xs
+spread _ _ _ _ _ _ [] = []
+spread a b c d e f (x :: xs) =
+  a + b + c + d + e + f + x :: spread a b c d e f xs
+
+-- A list builder under a class constraint: a copy per instance would keep the
+-- `go` local.
+atLeast : Ord a => a -> a -> List a -> List a
+-- expect-next-line rule-threaded-invariant unfixed
+atLeast _ _ [] = []
+atLeast lo hi (x :: xs) = max lo (min hi x) :: atLeast lo hi xs
 
 -- A clause pattern-matches an invariant parameter.
 fromZero : Int -> Int -> List Int -> Int
@@ -172,6 +180,13 @@ padded lo hi n =
 tagged : Pt -> Int -> Int -> Int
 -- expect-next-line rule-threaded-invariant
 tagged p k n = if n <= 0 then k else p.tag + tagged p k (n - 1)
+
+-- A list built in tail position modulo cons: the lifted `go` keeps the
+-- constant-stack loop.
+clampAll : Int -> Int -> List Int -> List Int
+-- expect-next-line rule-threaded-invariant
+clampAll _ _ [] = []
+clampAll lo hi (x :: xs) = max lo (min hi x) :: clampAll lo hi xs
 
 listSum : List Int -> Int
 listSum [] = 0

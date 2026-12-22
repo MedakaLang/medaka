@@ -605,13 +605,13 @@ decItems : (ZState -> String -> SExp -> Dec a) ->
   Int ->
   List SExp ->
   Dec (List a)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-decItems _ z _ _ [] = Ok (z, [])
-decItems f z path i (x :: rest) = do
-  (z1, y) <- f z (sub path i) x
-  (z2, ys) <- decItems f z1 path (i + 1) rest
-  Ok (z2, y :: ys)
+decItems f z0 path i0 xs0 = go z0 i0 xs0
+  where
+    go z _ [] = Ok (z, [])
+    go z i (x :: rest) = do
+      (z1, y) <- f z (sub path i) x
+      (z2, ys) <- go z1 (i + 1) rest
+      Ok (z2, y :: ys)
 
 decList : (String -> SExp -> Result SexpError a) ->
   String ->

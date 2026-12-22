@@ -14,11 +14,11 @@ import tools.prop_runner.{
   propResultPassed,
 }
 import tools.test_pins.{
-  PinIndex,
   PinKind(..),
   PinObservation(..),
   PinVerdict(..),
-  pinFromIndex,
+  TargetPins,
+  targetPin,
   classifyPin,
   pinVerdictPassed,
   pinVerdictDetail,
@@ -30,20 +30,15 @@ public export data GradedTest =
   GradedTest String String Int ExResult (Option PinVerdict)
 
 export
-gradeProps : PinIndex -> String -> List PropResult -> List GradedProp
-gradeProps index file rows = map (gradeProp index file) rows
+gradeProps : TargetPins -> List PropResult -> List GradedProp
+gradeProps pins rows = map (gradeProp pins) rows
 
-gradeProp : PinIndex -> String -> PropResult -> GradedProp
-gradeProp index file raw =
+gradeProp : TargetPins -> PropResult -> GradedProp
+gradeProp pins raw =
   let verdict =
     map
       (pin => classifyPin pin (propObservation raw))
-      (pinFromIndex
-        index
-        file
-        PropPin
-        (propResultName raw)
-        (propResultEngine raw))
+      (targetPin pins PropPin (propResultName raw) (propResultEngine raw))
   GradedProp raw verdict
 
 propObservation : PropResult -> PinObservation
@@ -55,18 +50,17 @@ propObservation raw = match propResultStatus raw
   PropErroredResult => PinRuntimeError (propResultDetail raw)
 
 export
-gradeTests : PinIndex ->
-  String ->
+gradeTests : TargetPins ->
   List (String, String, Int, ExResult) ->
   List GradedTest
-gradeTests index file rows = map (gradeTest index file) rows
+gradeTests pins rows = map (gradeTest pins) rows
 
-gradeTest : PinIndex -> String -> (String, String, Int, ExResult) -> GradedTest
-gradeTest index file (engine, name, line, raw) =
+gradeTest : TargetPins -> (String, String, Int, ExResult) -> GradedTest
+gradeTest pins (engine, name, line, raw) =
   let verdict =
     map
       (pin => classifyPin pin (testObservation raw))
-      (pinFromIndex index file TestPin name engine)
+      (targetPin pins TestPin name engine)
   GradedTest engine name line raw verdict
 
 testObservation : ExResult -> PinObservation

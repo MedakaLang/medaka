@@ -65,7 +65,9 @@ import tools.probe_transcript.{
   withRegions,
   withTarget,
 }
-import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
+import tools.doctest.{
+  DoctestBatch(..), ExResult, RunResult(..), buildDetailsFrom
+}
 import tools.native_doctest.{
   doctestProbePrefixes,
   doctestRendered,
@@ -108,7 +110,7 @@ export type NativePropLeaf = String -> String -> List PlanModule -> List PropReq
 -- One arm of the file.  A test arm numbers its tests from its first index, so
 -- the ordinary tests and each pinned test bind distinct names in one program.
 data Arm =
-  | DocArm (List Example) (List (Result String (List Decl)))
+  | DocArm DoctestBatch
   | TestArm Int (List (String, Int, Expr))
   | PropArm NativePropPlan (List PlanModule)
 
@@ -117,8 +119,7 @@ data ArmOut =
   | TestOut (List ExResult)
   | PropOut (List PropResult)
 
--- `docArm` is the examples and their synth results, when the doctest phase
--- runs; `testArm` the ordinary tests and the tests pinned as an expected native
+-- `docArm` is the examples with their bindings, when the doctest phase runs; `testArm` the ordinary tests and the tests pinned as an expected native
 -- error, when the `test "…"` phase runs.  `props` runs the caller's native
 -- property phase on the leaf it is given: the property plan is decided there,
 -- so the build happens when the leaf is reached with work to run, and after the
@@ -128,7 +129,7 @@ runMergedNativeArms : ProbeBackend ->
   String ->
   String ->
   List Decl ->
-  Option (List Example, List (Result String (List Decl))) ->
+  Option DoctestBatch ->
   Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   (NativePropLeaf -> <IO> List PropResult) ->
   <IO> NativeArmResults
@@ -175,9 +176,9 @@ mergedPropLeaf backend held target tsrc userDecls fixed _ _ modules requests =
           held := Some outs
           propOut outs
 
-docArms : Option (List Example, List (Result String (List Decl))) -> List Arm
+docArms : Option DoctestBatch -> List Arm
 docArms None = []
-docArms (Some (examples, synthResults)) = [DocArm examples synthResults]
+docArms (Some batch) = [DocArm batch]
 
 testArms : Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   List Arm
@@ -326,7 +327,7 @@ armRegions nonce tsrc = go
         TestArm first tests => testRegions nonce first tests start
         PropArm plan _ =>
           propRegions nonce tsrc plan (sectionDecls section) start
-        DocArm _ _ => []
+        DocArm _ => []
       here ++ go (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String
@@ -369,7 +370,7 @@ runSections : ProbeBackend ->
   List Arm ->
   List Section ->
   <IO> List ArmOut
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 10 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 runSections backend splice target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
   let out =
@@ -432,8 +433,8 @@ runSection backend splice target tsrc userDecls nonce outPath k arm prefix =
     Err _ => armAlone backend target tsrc userDecls arm
 
 armSection : String -> Arm -> Section
-armSection nonce (DocArm examples synthResults) =
-  doctestSection nonce examples synthResults
+armSection nonce (DocArm batch) =
+  doctestSection nonce batch.examples batch.bindings
 armSection nonce (TestArm first tests) = testSection nonce first tests
 armSection nonce (PropArm plan modules) = propSection nonce modules plan
 
@@ -446,12 +447,10 @@ armDecode : ProbeBackend ->
   (Int, String, String) ->
   (List String -> <IO> Result String (Int, String, String)) ->
   <IO> ArmOut
-armDecode backend nonce (DocArm examples synthResults) (code, out, errOut) _ =
-  DocOut
-    (buildDetailsFrom
-      (doctestRendered backend nonce examples synthResults code out errOut)
-      synthResults
-      examples)
+armDecode backend nonce (DocArm batch) (code, out, errOut) _ =
+  let DoctestBatch { examples, bindings } = batch
+  let rendered = doctestRendered backend nonce examples bindings code out errOut
+  DocOut (buildDetailsFrom rendered batch)
 armDecode backend nonce (TestArm first tests) ran rerun =
   TestOut (testResultsResumed backend nonce first tests ran rerun)
 armDecode backend nonce (PropArm plan _) (code, out, errOut) _ =
@@ -459,8 +458,8 @@ armDecode backend nonce (PropArm plan _) (code, out, errOut) _ =
 
 -- The arm on its own probe, exactly as its engine runs it outside a merge.
 armAlone : ProbeBackend -> String -> String -> List Decl -> Arm -> <IO> ArmOut
-armAlone backend target tsrc userDecls (DocArm examples synthResults) =
-  DocOut (runNativeDoctests backend target tsrc userDecls examples synthResults)
+armAlone backend target tsrc userDecls (DocArm batch) =
+  DocOut (runNativeDoctests backend target tsrc userDecls batch)
 armAlone backend target tsrc _ (TestArm _ tests) =
   TestOut (runNativeTests backend target tsrc tests)
 armAlone backend target tsrc _ (PropArm plan modules) =

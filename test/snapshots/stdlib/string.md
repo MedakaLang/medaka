@@ -281,11 +281,11 @@ findWindow = 64
 -- The positions of the occurrences at or after `lo`, with the length of
 -- the needle `m` and of the haystack `n`.
 indicesFrom : String -> Int -> Int -> Int -> String -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-indicesFrom needle m n lo haystack = match findFrom needle n lo haystack
-  None => []
-  Some i => i :: indicesFrom needle m n (i + m) haystack
+indicesFrom needle m n lo0 haystack = go lo0
+  where
+    go lo = match findFrom needle n lo haystack
+      None => []
+      Some i => i :: go (i + m)
 
 -- The first occurrence of a non-empty needle at or after `lo` in a haystack
 -- of `n` characters. When every character is one byte a position is a byte
@@ -305,15 +305,15 @@ findFrom needle n lo haystack =
 -- window is the first hit in the string, and a hit at distance d is found
 -- after copying O(d) characters rather than the whole suffix.
 findWindowed : String -> Int -> Int -> String -> Int -> Option Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-findWindowed needle n lo haystack w =
-  let hi = min (lo + w) n
-  -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
-  -- lint-disable-next-line rule-reslice-in-loop
-  match stringIndexOf needle (stringSlice lo hi haystack)
-    Some i => Some (lo + i)
-    None => if hi >= n then None else findWindowed needle n lo haystack (w * 2)
+findWindowed needle n lo haystack w0 = go w0
+  where
+    go w =
+      let hi = min (lo + w) n
+      -- Bound: the window doubles on a miss, so the slices sum to O(distance to the hit); the cursor cache resumes the codepoint walk at the previous slice.
+      -- lint-disable-next-line rule-reslice-in-loop
+      match stringIndexOf needle (stringSlice lo hi haystack)
+        Some i => Some (lo + i)
+        None => if hi >= n then None else go (w * 2)
 
 -- # Building
 
@@ -455,30 +455,30 @@ firstNonSpaceStr blank s i0 n = go i0
 -- already a non-blank index (or the string length), so the scan never passes
 -- a non-blank at lo.
 lastNonSpaceStr : (Char -> Bool) -> String -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lastNonSpaceStr blank s i lo
-  | i < lo = lo - 1
-  -- Bound: one string probed backward from the end over its whitespace run; same bound as firstNonSpaceStr, native-linear and WasmGC-quadratic.
-  -- lint-disable-next-line rule-reslice-in-loop
-  | blank (charAtStr s i) = lastNonSpaceStr blank s (i - 1) lo
-  | otherwise = i
+lastNonSpaceStr blank s i0 lo = go i0
+  where
+    go i
+      | i < lo = lo - 1
+      -- Bound: one string probed backward from the end over its whitespace run; same bound as firstNonSpaceStr, native-linear and WasmGC-quadratic.
+      -- lint-disable-next-line rule-reslice-in-loop
+      | blank (charAtStr s i) = go (i - 1)
+      | otherwise = i
 
 firstNonSpace : Array Char -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstNonSpace a i n
-  | i >= n = n
-  | isSpace (arrayGetUnsafe i a) = firstNonSpace a (i + 1) n
-  | otherwise = i
+firstNonSpace a i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      | isSpace (arrayGetUnsafe i a) = go (i + 1)
+      | otherwise = i
 
 firstSpace : Array Char -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstSpace a i n
-  | i >= n = n
-  | isSpace (arrayGetUnsafe i a) = i
-  | otherwise = firstSpace a (i + 1) n
+firstSpace a i0 n = go i0
+  where
+    go i
+      | i >= n = n
+      | isSpace (arrayGetUnsafe i a) = i
+      | otherwise = go (i + 1)
 
 {- | The string with every letter in uppercase, by Unicode's full case mapping.
 
@@ -823,14 +823,14 @@ split sep s =
 -- `stringSlice lo hi` walks the UTF-8 bytes from 0 to reach `lo`, so slicing
 -- by character position is quadratic in the number of pieces.
 splitFrom : String -> Int -> String -> Int -> Int -> List String
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-splitFrom s n sep sepLen start =
-  let i = stringFindBytesFrom sep s start
-  if i < 0 then
-    [if start == 0 then s else stringSliceBytes start n s]
-  else
-    stringSliceBytes start i s :: splitFrom s n sep sepLen (i + sepLen)
+splitFrom s n sep sepLen start0 = go start0
+  where
+    go start =
+      let i = stringFindBytesFrom sep s start
+      if i < 0 then
+        [if start == 0 then s else stringSliceBytes start n s]
+      else
+        stringSliceBytes start i s :: go (i + sepLen)
 
 subChars : Array Char -> Int -> Int -> String
 subChars a lo hi =
@@ -863,14 +863,14 @@ lines s = match stringIndexOf "\n" s
 -- next line starts, so the call depth under `medaka run` is the line count,
 -- not the byte count.
 linesFrom : String -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-linesFrom s n start =
-  let e = newlineFrom s n start
-  if e >= n then
-    [stripCR (stringSliceBytes start n s)]
-  else
-    stripCR (stringSliceBytes start e s) :: linesFrom s n (e + 1)
+linesFrom s n start0 = go start0
+  where
+    go start =
+      let e = newlineFrom s n start
+      if e >= n then
+        [stripCR (stringSliceBytes start n s)]
+      else
+        stripCR (stringSliceBytes start e s) :: go (e + 1)
 
 -- The byte offset of the first `\n` at or after byte `i0`, or `n` when there
 -- is none.
@@ -993,35 +993,35 @@ indent prefix s =
   stringConcat (indentFrom prefix a (arrayLength a) 0)
 
 indentFrom : String -> Array Char -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-indentFrom prefix a n start
-  | start >= n = []
-  | otherwise =
-    let e = afterLineEnd a n start
-    let piece = subChars a start e
-    let out = if allSpace a start e then piece else prefix ++ piece
-    out :: indentFrom prefix a n e
+indentFrom prefix a n start0 = go start0
+  where
+    go start
+      | start >= n = []
+      | otherwise =
+        let e = afterLineEnd a n start
+        let piece = subChars a start e
+        let out = if allSpace a start e then piece else prefix ++ piece
+        out :: go e
 
 -- Whether every character of `[i, e)` is whitespace, so the line is blank.
 allSpace : Array Char -> Int -> Int -> Bool
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-allSpace a i e
-  | i >= e = True
-  | otherwise = isSpace (arrayGetUnsafe i a) && allSpace a (i + 1) e
+allSpace a i0 e = go i0
+  where
+    go i
+      | i >= e = True
+      | otherwise = isSpace (arrayGetUnsafe i a) && go (i + 1)
 
 -- The index just past the line ending of the line that starts at `i`, or `n`
 -- when the last line has none.
 afterLineEnd : Array Char -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-afterLineEnd a n i
-  | i >= n = n
-  | arrayGetUnsafe i a == '\r' =
-    if i + 1 < n && arrayGetUnsafe (i + 1) a == '\n' then i + 2 else i + 1
-  | isLineBreak (arrayGetUnsafe i a) = i + 1
-  | otherwise = afterLineEnd a n (i + 1)
+afterLineEnd a n i0 = go i0
+  where
+    go i
+      | i >= n = n
+      | arrayGetUnsafe i a == '\r' =
+        if i + 1 < n && arrayGetUnsafe (i + 1) a == '\n' then i + 2 else i + 1
+      | isLineBreak (arrayGetUnsafe i a) = i + 1
+      | otherwise = go (i + 1)
 
 -- A character that ends a line other than `\r`: Python's splitlines set.
 isLineBreak : Char -> Bool
@@ -1288,13 +1288,13 @@ chars s = charsFrom s (stringByteLength s) 0
 
 -- The characters from byte `off`.
 charsFrom : String -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-charsFrom s n off
-  | off >= n = []
-  | otherwise =
-    let packed = stringCodepointAtByte s off
-    scalarChar (packed / 8) :: charsFrom s n (off + packed % 8)
+charsFrom s n off0 = go off0
+  where
+    go off
+      | off >= n = []
+      | otherwise =
+        let packed = stringCodepointAtByte s off
+        scalarChar (packed / 8) :: go (off + packed % 8)
 
 -- The byte offset of the first character of `s` that fails `p`, or the byte
 -- length of `s` when none does.
@@ -1726,11 +1726,11 @@ propRows =
 (DTypeSig false "findWindow" (TyCon "Int"))
 (DFunDef false "findWindow" () (ELit (LInt 64)))
 (DTypeSig false "indicesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "indicesFrom" ((PVar "needle") (PVar "m") (PVar "n") (PVar "lo") (PVar "haystack")) (EMatch (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EApp (EApp (EVar "indicesFrom") (EVar "needle")) (EVar "m")) (EVar "n")) (EBinOp "+" (EVar "i") (EVar "m"))) (EVar "haystack"))))))
+(DFunDef false "indicesFrom" ((PVar "needle") (PVar "m") (PVar "n") (PVar "lo0") (PVar "haystack")) (ELetGroup ((lgb "go" (clause ((PVar "lo")) (EMatch (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EVar "i") (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "m"))))))))) (EApp (EVar "go") (EVar "lo0"))))
 (DTypeSig false "findFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DFunDef false "findFrom" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack")) (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "haystack")) (EVar "n")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "needle")) (EVar "haystack")) (EVar "lo"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "i"))))) (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "+" (EApp (EVar "stringLength") (EVar "needle")) (EVar "findWindow")))))
 (DTypeSig false "findWindowed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "findWindowed" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack") (PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "lo") (EVar "w"))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "haystack"))) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EBinOp "+" (EVar "lo") (EVar "i")))) (arm (PCon "None") () (EIf (EBinOp ">=" (EVar "hi") (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "*" (EVar "w") (ELit (LInt 2))))))))))
+(DFunDef false "findWindowed" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EBinOp "+" (EVar "lo") (EVar "w"))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "haystack"))) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EBinOp "+" (EVar "lo") (EVar "i")))) (arm (PCon "None") () (EIf (EBinOp ">=" (EVar "hi") (EVar "n")) (EVar "None") (EApp (EVar "go") (EBinOp "*" (EVar "w") (ELit (LInt 2)))))))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig true "prepend" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "prepend" ((PVar "pre") (PVar "s")) (EBinOp "++" (EVar "pre") (EVar "s")))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -1756,11 +1756,11 @@ propRows =
 (DTypeSig false "firstNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "firstNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "lastNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "lastNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i") (PVar "lo")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EBinOp "-" (EVar "lo") (ELit (LInt 1))) (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EApp (EApp (EApp (EVar "lastNonSpaceStr") (EVar "blank")) (EVar "s")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "lastNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i0") (PVar "lo")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EBinOp "-" (EVar "lo") (ELit (LInt 1))) (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "firstNonSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "firstNonSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EApp (EVar "firstNonSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstNonSpace" ((PVar "a") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "firstSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstSpace" ((PVar "a") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Upper")) (EVar "s"))))
 (DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
@@ -1813,13 +1813,13 @@ propRows =
 (DTypeSig true "split" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "split" ((PVar "sep") (PVar "s")) (EIf (EBinOp "==" (EVar "sep") (ELit (LString ""))) (EListLit (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "sep")) (EApp (EVar "stringByteLength") (EVar "sep"))) (ELit (LInt 0)))))
 (DTypeSig false "splitFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "sep")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EListLit (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EVar "s") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "sepLen"))))))))
+(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "start0")) (ELetGroup ((lgb "go" (clause ((PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "sep")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EListLit (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EVar "s") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "sepLen")))))))))) (EApp (EVar "go") (EVar "start0"))))
 (DTypeSig false "subChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "subChars" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (ELit (LString "")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out"))))))
 (DTypeSig true "lines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "lines" ((PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EListLit (EApp (EVar "stripCR") (EVar "s")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))))
 (DTypeSig false "linesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
+(DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start0")) (ELetGroup ((lgb "go" (clause ((PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EVar "go") (EBinOp "+" (EVar "e") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "start0"))))
 (DTypeSig false "newlineFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "s")) (EVar "i0"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))
 (DTypeSig true "stripCR" (TyFun (TyCon "String") (TyCon "String")))
@@ -1844,11 +1844,11 @@ propRows =
 (DTypeSig true "indent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "indent" ((PVar "prefix") (PVar "s")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "toChars") (EVar "s"))) (DoExpr (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EVar "indentFrom") (EVar "prefix")) (EVar "a")) (EApp (EVar "arrayLength") (EVar "a"))) (ELit (LInt 0)))))))
 (DTypeSig false "indentFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "indentFrom" ((PVar "prefix") (PVar "a") (PVar "n") (PVar "start")) (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "afterLineEnd") (EVar "a")) (EVar "n")) (EVar "start"))) (DoLet false false (PVar "piece") (EApp (EApp (EApp (EVar "subChars") (EVar "a")) (EVar "start")) (EVar "e"))) (DoLet false false (PVar "out") (EIf (EApp (EApp (EApp (EVar "allSpace") (EVar "a")) (EVar "start")) (EVar "e")) (EVar "piece") (EBinOp "++" (EVar "prefix") (EVar "piece")))) (DoExpr (EBinOp "::" (EVar "out") (EApp (EApp (EApp (EApp (EVar "indentFrom") (EVar "prefix")) (EVar "a")) (EVar "n")) (EVar "e"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "indentFrom" ((PVar "prefix") (PVar "a") (PVar "n") (PVar "start0")) (ELetGroup ((lgb "go" (clause ((PVar "start")) (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "afterLineEnd") (EVar "a")) (EVar "n")) (EVar "start"))) (DoLet false false (PVar "piece") (EApp (EApp (EApp (EVar "subChars") (EVar "a")) (EVar "start")) (EVar "e"))) (DoLet false false (PVar "out") (EIf (EApp (EApp (EApp (EVar "allSpace") (EVar "a")) (EVar "start")) (EVar "e")) (EVar "piece") (EBinOp "++" (EVar "prefix") (EVar "piece")))) (DoExpr (EBinOp "::" (EVar "out") (EApp (EVar "go") (EVar "e"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "start0"))))
 (DTypeSig false "allSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "allSpace" ((PVar "a") (PVar "i") (PVar "e")) (EIf (EBinOp ">=" (EVar "i") (EVar "e")) (EVar "True") (EIf (EVar "otherwise") (EBinOp "&&" (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EApp (EVar "allSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "allSpace" ((PVar "a") (PVar "i0") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "e")) (EVar "True") (EIf (EVar "otherwise") (EBinOp "&&" (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "afterLineEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "afterLineEnd" ((PVar "a") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")) (ELit (LChar "\r"))) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "a")) (ELit (LChar "\n")))) (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EApp (EVar "isLineBreak") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "afterLineEnd") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "afterLineEnd" ((PVar "a") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")) (ELit (LChar "\r"))) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "a")) (ELit (LChar "\n")))) (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EApp (EVar "isLineBreak") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "isLineBreak" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isLineBreak" ((PVar "c")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "k") (ELit (LInt 10))) (EBinOp "==" (EVar "k") (ELit (LInt 11)))) (EBinOp "==" (EVar "k") (ELit (LInt 12)))) (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 28))) (EBinOp "<=" (EVar "k") (ELit (LInt 30))))) (EBinOp "==" (EVar "k") (ELit (LInt 133)))) (EBinOp "==" (EVar "k") (ELit (LInt 8232)))) (EBinOp "==" (EVar "k") (ELit (LInt 8233)))))))
 (DTypeSig false "dropOneNewline" (TyFun (TyCon "String") (TyCon "String")))
@@ -1902,7 +1902,7 @@ propRows =
 (DTypeSig true "chars" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Char"))))
 (DFunDef false "chars" ((PVar "s")) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "charsFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "charsFrom" ((PVar "s") (PVar "n") (PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EBinOp "::" (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "charsFrom" ((PVar "s") (PVar "n") (PVar "off0")) (ELetGroup ((lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EBinOp "::" (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "off0"))))
 (DTypeSig false "prefixEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "prefixEnd" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "off")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "suffixStart" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
@@ -2040,11 +2040,11 @@ propRows =
 (DTypeSig false "findWindow" (TyCon "Int"))
 (DFunDef false "findWindow" () (ELit (LInt 64)))
 (DTypeSig false "indicesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))))))
-(DFunDef false "indicesFrom" ((PVar "needle") (PVar "m") (PVar "n") (PVar "lo") (PVar "haystack")) (EMatch (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EVar "i") (EApp (EApp (EApp (EApp (EApp (EVar "indicesFrom") (EVar "needle")) (EVar "m")) (EVar "n")) (EBinOp "+" (EVar "i") (EVar "m"))) (EVar "haystack"))))))
+(DFunDef false "indicesFrom" ((PVar "needle") (PVar "m") (PVar "n") (PVar "lo0") (PVar "haystack")) (ELetGroup ((lgb "go" (clause ((PVar "lo")) (EMatch (EApp (EApp (EApp (EApp (EVar "findFrom") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "i")) () (EBinOp "::" (EVar "i") (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "m"))))))))) (EApp (EVar "go") (EVar "lo0"))))
 (DTypeSig false "findFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))))
 (DFunDef false "findFrom" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack")) (EIf (EBinOp "==" (EApp (EVar "stringByteLength") (EVar "haystack")) (EVar "n")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "needle")) (EVar "haystack")) (EVar "lo"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EVar "i"))))) (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "+" (EApp (EVar "stringLength") (EVar "needle")) (EVar "findWindow")))))
 (DTypeSig false "findWindowed" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "findWindowed" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack") (PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "lo") (EVar "w"))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "haystack"))) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EBinOp "+" (EVar "lo") (EVar "i")))) (arm (PCon "None") () (EIf (EBinOp ">=" (EVar "hi") (EVar "n")) (EVar "None") (EApp (EApp (EApp (EApp (EApp (EVar "findWindowed") (EVar "needle")) (EVar "n")) (EVar "lo")) (EVar "haystack")) (EBinOp "*" (EVar "w") (ELit (LInt 2))))))))))
+(DFunDef false "findWindowed" ((PVar "needle") (PVar "n") (PVar "lo") (PVar "haystack") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EBinOp "+" (EVar "lo") (EVar "w"))) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "lo")) (EVar "hi")) (EVar "haystack"))) (arm (PCon "Some" (PVar "i")) () (EApp (EVar "Some") (EBinOp "+" (EVar "lo") (EVar "i")))) (arm (PCon "None") () (EIf (EBinOp ">=" (EVar "hi") (EVar "n")) (EVar "None") (EApp (EVar "go") (EBinOp "*" (EVar "w") (ELit (LInt 2)))))))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig true "prepend" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "prepend" ((PVar "pre") (PVar "s")) (EBinOp "++" (EVar "pre") (EVar "s")))
 (DTypeSig true "concat" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -2070,11 +2070,11 @@ propRows =
 (DTypeSig false "firstNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
 (DFunDef false "firstNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "lastNonSpaceStr" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))))
-(DFunDef false "lastNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i") (PVar "lo")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EBinOp "-" (EVar "lo") (ELit (LInt 1))) (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EApp (EApp (EApp (EVar "lastNonSpaceStr") (EVar "blank")) (EVar "s")) (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EVar "lo")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "lastNonSpaceStr" ((PVar "blank") (PVar "s") (PVar "i0") (PVar "lo")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp "<" (EVar "i") (EVar "lo")) (EBinOp "-" (EVar "lo") (ELit (LInt 1))) (EIf (EApp (EVar "blank") (EApp (EApp (EVar "charAtStr") (EVar "s")) (EVar "i"))) (EApp (EVar "go") (EBinOp "-" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "firstNonSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "firstNonSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EApp (EVar "firstNonSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstNonSpace" ((PVar "a") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "firstSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "firstSpace" ((PVar "a") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "n")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "firstSpace" ((PVar "a") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EVar "i") (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "toUpper" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "toUpper" ((PVar "s")) (EIf (EApp (EVar "isAsciiText") (EVar "s")) (EApp (EVar "stringToUpper") (EVar "s")) (EApp (EApp (EVar "mapAll") (EVar "Upper")) (EVar "s"))))
 (DTypeSig true "toUpperAscii" (TyFun (TyCon "String") (TyCon "String")))
@@ -2127,13 +2127,13 @@ propRows =
 (DTypeSig true "split" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "split" ((PVar "sep") (PVar "s")) (EIf (EBinOp "==" (EVar "sep") (ELit (LString ""))) (EListLit (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (EVar "sep")) (EApp (EVar "stringByteLength") (EVar "sep"))) (ELit (LInt 0)))))
 (DTypeSig false "splitFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "sep")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EListLit (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EVar "s") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "splitFrom") (EVar "s")) (EVar "n")) (EVar "sep")) (EVar "sepLen")) (EBinOp "+" (EVar "i") (EVar "sepLen"))))))))
+(DFunDef false "splitFrom" ((PVar "s") (PVar "n") (PVar "sep") (PVar "sepLen") (PVar "start0")) (ELetGroup ((lgb "go" (clause ((PVar "start")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (EVar "sep")) (EVar "s")) (EVar "start"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EListLit (EIf (EBinOp "==" (EVar "start") (ELit (LInt 0))) (EVar "s") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "i")) (EVar "s")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "sepLen")))))))))) (EApp (EVar "go") (EVar "start0"))))
 (DTypeSig false "subChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "subChars" ((PVar "a") (PVar "lo") (PVar "hi")) (EIf (EBinOp "<=" (EVar "hi") (EVar "lo")) (ELit (LString "")) (EBlock (DoLet false false (PVar "out") (EApp (EApp (EVar "arrayMake") (EBinOp "-" (EVar "hi") (EVar "lo"))) (ELit (LChar " ")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "a")) (EVar "lo")) (EVar "out")) (ELit (LInt 0))) (EBinOp "-" (EVar "hi") (EVar "lo")))) (DoExpr (EApp (EVar "stringFromChars") (EVar "out"))))))
 (DTypeSig true "lines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "lines" ((PVar "s")) (EMatch (EApp (EApp (EVar "stringIndexOf") (ELit (LString "\n"))) (EVar "s")) (arm (PCon "None") () (EListLit (EApp (EVar "stripCR") (EVar "s")))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))))
 (DTypeSig false "linesFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EApp (EApp (EVar "linesFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "e") (ELit (LInt 1)))))))))
+(DFunDef false "linesFrom" ((PVar "s") (PVar "n") (PVar "start0")) (ELetGroup ((lgb "go" (clause ((PVar "start")) (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "newlineFrom") (EVar "s")) (EVar "n")) (EVar "start"))) (DoExpr (EIf (EBinOp ">=" (EVar "e") (EVar "n")) (EListLit (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "n")) (EVar "s")))) (EBinOp "::" (EApp (EVar "stripCR") (EApp (EApp (EApp (EVar "stringSliceBytes") (EVar "start")) (EVar "e")) (EVar "s"))) (EApp (EVar "go") (EBinOp "+" (EVar "e") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "start0"))))
 (DTypeSig false "newlineFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "newlineFrom" ((PVar "s") (PVar "n") (PVar "i0")) (EBlock (DoLet false false (PVar "i") (EApp (EApp (EApp (EVar "stringFindBytesFrom") (ELit (LString "\n"))) (EVar "s")) (EVar "i0"))) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EVar "n") (EVar "i")))))
 (DTypeSig true "stripCR" (TyFun (TyCon "String") (TyCon "String")))
@@ -2158,11 +2158,11 @@ propRows =
 (DTypeSig true "indent" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "indent" ((PVar "prefix") (PVar "s")) (EBlock (DoLet false false (PVar "a") (EApp (EVar "toChars") (EVar "s"))) (DoExpr (EApp (EVar "stringConcat") (EApp (EApp (EApp (EApp (EVar "indentFrom") (EVar "prefix")) (EVar "a")) (EApp (EVar "arrayLength") (EVar "a"))) (ELit (LInt 0)))))))
 (DTypeSig false "indentFrom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "indentFrom" ((PVar "prefix") (PVar "a") (PVar "n") (PVar "start")) (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "afterLineEnd") (EVar "a")) (EVar "n")) (EVar "start"))) (DoLet false false (PVar "piece") (EApp (EApp (EApp (EVar "subChars") (EVar "a")) (EVar "start")) (EVar "e"))) (DoLet false false (PVar "out") (EIf (EApp (EApp (EApp (EVar "allSpace") (EVar "a")) (EVar "start")) (EVar "e")) (EVar "piece") (EBinOp "++" (EVar "prefix") (EVar "piece")))) (DoExpr (EBinOp "::" (EVar "out") (EApp (EApp (EApp (EApp (EVar "indentFrom") (EVar "prefix")) (EVar "a")) (EVar "n")) (EVar "e"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "indentFrom" ((PVar "prefix") (PVar "a") (PVar "n") (PVar "start0")) (ELetGroup ((lgb "go" (clause ((PVar "start")) (EIf (EBinOp ">=" (EVar "start") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "e") (EApp (EApp (EApp (EVar "afterLineEnd") (EVar "a")) (EVar "n")) (EVar "start"))) (DoLet false false (PVar "piece") (EApp (EApp (EApp (EVar "subChars") (EVar "a")) (EVar "start")) (EVar "e"))) (DoLet false false (PVar "out") (EIf (EApp (EApp (EApp (EVar "allSpace") (EVar "a")) (EVar "start")) (EVar "e")) (EVar "piece") (EBinOp "++" (EVar "prefix") (EVar "piece")))) (DoExpr (EBinOp "::" (EVar "out") (EApp (EVar "go") (EVar "e"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "start0"))))
 (DTypeSig false "allSpace" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
-(DFunDef false "allSpace" ((PVar "a") (PVar "i") (PVar "e")) (EIf (EBinOp ">=" (EVar "i") (EVar "e")) (EVar "True") (EIf (EVar "otherwise") (EBinOp "&&" (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EApp (EApp (EVar "allSpace") (EVar "a")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "allSpace" ((PVar "a") (PVar "i0") (PVar "e")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "e")) (EVar "True") (EIf (EVar "otherwise") (EBinOp "&&" (EApp (EVar "isSpace") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "afterLineEnd" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "afterLineEnd" ((PVar "a") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")) (ELit (LChar "\r"))) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "a")) (ELit (LChar "\n")))) (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EApp (EVar "isLineBreak") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "afterLineEnd") (EVar "a")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
+(DFunDef false "afterLineEnd" ((PVar "a") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "n") (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a")) (ELit (LChar "\r"))) (EIf (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n")) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "a")) (ELit (LChar "\n")))) (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EApp (EVar "isLineBreak") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "a"))) (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "isLineBreak" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isLineBreak" ((PVar "c")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "k") (ELit (LInt 10))) (EBinOp "==" (EVar "k") (ELit (LInt 11)))) (EBinOp "==" (EVar "k") (ELit (LInt 12)))) (EBinOp "&&" (EBinOp ">=" (EVar "k") (ELit (LInt 28))) (EBinOp "<=" (EVar "k") (ELit (LInt 30))))) (EBinOp "==" (EVar "k") (ELit (LInt 133)))) (EBinOp "==" (EVar "k") (ELit (LInt 8232)))) (EBinOp "==" (EVar "k") (ELit (LInt 8233)))))))
 (DTypeSig false "dropOneNewline" (TyFun (TyCon "String") (TyCon "String")))
@@ -2216,7 +2216,7 @@ propRows =
 (DTypeSig true "chars" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Char"))))
 (DFunDef false "chars" ((PVar "s")) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EApp (EVar "stringByteLength") (EVar "s"))) (ELit (LInt 0))))
 (DTypeSig false "charsFrom" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "charsFrom" ((PVar "s") (PVar "n") (PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EBinOp "::" (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EApp (EApp (EVar "charsFrom") (EVar "s")) (EVar "n")) (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "charsFrom" ((PVar "s") (PVar "n") (PVar "off0")) (ELetGroup ((lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EBinOp "::" (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8)))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8)))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "off0"))))
 (DTypeSig false "prefixEnd" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
 (DFunDef false "prefixEnd" ((PVar "p") (PVar "s")) (ELetGroup ((lgb "n" (clause () (EApp (EVar "stringByteLength") (EVar "s")))) (lgb "go" (clause ((PVar "off")) (EIf (EBinOp ">=" (EVar "off") (EVar "n")) (EVar "n") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "packed") (EApp (EApp (EVar "stringCodepointAtByte") (EVar "s")) (EVar "off"))) (DoExpr (EIf (EApp (EVar "p") (EApp (EVar "scalarChar") (EBinOp "/" (EVar "packed") (ELit (LInt 8))))) (EApp (EVar "go") (EBinOp "+" (EVar "off") (EBinOp "%" (EVar "packed") (ELit (LInt 8))))) (EVar "off")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "suffixStart" (TyFun (TyFun (TyCon "Char") (TyEffect () (Some "e") (TyCon "Bool"))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyCon "Int")))))
