@@ -39,6 +39,7 @@ import types.tc_mono.{
   cohOverlapGo,
   declaredOblArgOk,
   headTyconNameMono,
+  monoArrowUnboundIds,
   monoClosed,
   monoHasQualifier,
   monoSameGiven,
@@ -505,6 +506,26 @@ prop "variable collectors preserve model order and repeated variables" (t : MTy)
   monoUnboundIds m == expected
     && monoTyvarIds m == expected
     && map tyvarId (monoVarCells m) == expected
+
+prop "monoArrowUnboundIds lists exactly the variables an arrow of the type mentions" (t : MTy) =
+  monoArrowUnboundIds (toMono t) == arrowVarsOf t
+
+-- The variables of [t] at or below one of its arrows, in order.
+arrowVarsOf : MTy -> List Int
+arrowVarsOf (MCon _) = []
+arrowVarsOf (MVar _) = []
+arrowVarsOf (MApp a b) = arrowVarsOf a ++ arrowVarsOf b
+arrowVarsOf (t@(MFun _ _)) = varsOf t
+
+test "a variable a tuple holds is outside its arrows, and one a held function takes or answers is inside" =
+  let held = Ref (Unbound 81 0)
+  let taken = Ref (Unbound 82 0)
+  let answered = Ref (Unbound 83 0)
+  let m =
+    TApp
+      (TApp (tconBuiltin "Pair") (TVar held))
+      (TQual (TFun (TVar taken) pureRow (TVar answered)) (AConst PUnit))
+  expectEqual [82, 83] (monoArrowUnboundIds m)
 
 test "variable collectors follow links and qualifiers and return original cells" =
   let first = Ref (Unbound 71 0)
