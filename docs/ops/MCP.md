@@ -209,28 +209,38 @@ file that changes during the call refuse the whole answer.
 - **An edit by range** gives in `expected` the text it replaces, or the call gives the
   file's `digest`. **An edit by declaration** has an `action`: `replace` writes `text`
   over the signature and all clauses, `insertAfter` writes it below them, `remove` also
-  takes the comment that touches the declaration.
+  takes the comment that touches the declaration. A declaration goes to the end of a
+  string or comment that starts on its last line. `replace` refuses `text` that leaves
+  out an attribute the declaration starts with.
 - **The delta** comes from two checks by this compiler, under one profile: the sources on disk, and
   the same with the edits. `new`, `gone` and `unchangedCount` compare diagnostics by
   file, code, severity, message and place, the place moved by the edits. Where the text under a
   diagnostic was itself edited and the same message stands there afterwards, the pair is
-  in `unclear`.
+  in `unclear`, and the first line of the text says how many errors among them may be
+  new. A rename changes names inside messages, so there code and place decide.
 - **What was checked** is `checked`: the changed file and every file of the project that
-  imports it, directly or not, loaded through the programs and tests in `entries`.
+  imports it, directly or not, loaded through the programs and tests in `entries`. A load
+  looks for an import in its entry's directory first, so a file that reads other files on
+  its own than below a program is an entry too.
   `limit` (500 files) bounds one call; the changed file is always checked, and each
   dependent the bound leaves out is in `incomplete.uncheckedDependents`. Read
   `incomplete` before relying on an empty `new`. It also has
   `typesNotCheckedAfter` (a name does not resolve there or in something it imports, so
   its types were not looked at), `notSeenAfter` (diagnostics of before that such a file can no longer
   show), `unparsedFiles` and `dependentProjects`. Linting is not part of the delta.
+- **What is not searched**: projects outside the project's directory, and directories
+  whose name starts with `.`. When an exported name changes, `checked.notSearched` says so.
 - **A rename** covers the signature, every clause, `impl`s, import members, re-exports,
   qualified uses, interpolation holes and record puns (`{ x }` becomes `{ new = x }` or
   `{ x = new }`). A short record's type and constructor change together. It answers
   `{"refused": true, "code", "reason", "places"}` when a use would mean something else or
   something else would come to mean the name (`capture`, `clash`), when it cannot know
-  every use (`unparsedFile`, `unknownUse`, `unplacedUse`, `undecidedField`, `usedByOtherProject`,
+  every use (`unparsedFile`, `unknownUse`, `unplacedUse`, `usedByOtherProject`,
+  `undecidedField` where the record's type chooses between two fields, the `.value` of a
+  `Ref` being one,
   `projectTooLarge`), when something other than the sources needs the name (`fixedName`,
-  `foreignName`, `derivedText`, `notInProject`), and when the renamed sources, indexed and checked again in
+  `foreignName`, `derivedText`, `notInProject`, and `namedInManifest` for an effect label
+  in a `medaka.toml`; other policy files are not read), and when the renamed sources, indexed and checked again in
   memory, do not mean the same (`changesMeaning`, `newErrors`). `mentions` lists the old
   word in comments and strings, which stay as they are.
 
@@ -256,7 +266,7 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | `medaka_references` | `{"locations": [{"uri", "range"}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
 | `medaka_implementations` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
 | `medaka_explain_dispatch` | `{"answer", …}` as above; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
-| `medaka_preview_edit`, `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler"}, "incomplete"?}`, and for a rename `renamed`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
+| `medaka_preview_edit`, `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and for a rename `renamed`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_fmt` with `check` | `{"clean"}` |
 | `medaka_fmt` with `edits` | `{"files": [{"file", "digest", "edits"}]}` |
 | `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |

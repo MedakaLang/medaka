@@ -1,4 +1,4 @@
-import support.path.{dirOf, hostText, hostTextAt}
+import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -712,7 +712,8 @@ checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
   None =>
     let notices = Ref []
     let note = msg => notices := msg :: !notices
-    let checked = map (checkPath runtimeSrc coreSrc stdlibDir note) paths
+    let checked =
+      map (checkPath runtimeSrc coreSrc stdlibDir note) (distinctFiles paths)
     let body = match checked
       [(json, _)] => json
       _ => mergedFiles (map fst checked)
@@ -729,6 +730,18 @@ checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
             isError = hasErr,
             notices = [("staleStdlibInterfaces", JString reason)],
           }
+
+-- [paths] without a second spelling of a file.
+distinctFiles : List String -> <IO> List String
+distinctFiles paths =
+  let seen = H.new ()
+  filter
+    (path =>
+      let key = canonicalOrSelf path
+      let isFirst = isNone (H.get key seen)
+      H.insertInPlace key () seen
+      isFirst)
+    paths
 
 checkPath : String ->
   String ->
@@ -753,10 +766,11 @@ checkPath runtimeSrc coreSrc stdlibDir note path =
   }
   checkJsonFile files False runtimeSrc coreSrc path stdlibDir
 
--- Several `{"files": [...]}` documents as one, each file's entry once: the entry of a
--- file does not depend on which program loaded it, except that only its own check warns
--- of the shape of its `main`, so the longest is kept.
-mergedFiles : List String -> String
+-- Several `{"files": [...]}` documents as one, with one entry for each file.  What a
+-- check says of a file can depend on the program that loaded it, since an import may read
+-- another file there and only a program's own check warns of the shape of its `main`: the
+-- entry holds every diagnostic that some document has.
+mergedFiles : List String -> <IO> String
 mergedFiles documents =
   let entries =
     flatMap
@@ -764,21 +778,29 @@ mergedFiles documents =
         Ok doc => option [] toList (andThen (get "files" doc) asArray)
         Err _ => [])
       documents
-  let size entry = option 0 length (andThen (get "diagnostics" entry) asArray)
-  let nameOf entry = optionOr "" (andThen (get "file" entry) asString)
-  let kept = H.new ()
+  let held = H.new ()
+  let seen = H.new ()
   let order = Ref []
   each
-    (entry => match H.get (nameOf entry) kept
-      None =>
-        order := nameOf entry :: !order
-        H.insertInPlace (nameOf entry) entry kept
-      Some held =>
-        if size entry > size held then
-          H.insertInPlace (nameOf entry) entry kept)
+    (entry =>
+      let name = optionOr "" (andThen (get "file" entry) asString)
+      let key = canonicalOrSelf name
+      if isNone (H.get key held) then
+        order := (key, name) :: !order
+        H.insertInPlace key [] held
+      each
+        (d =>
+          let mark = "\{key}\t\{render d}"
+          if isNone (H.get mark seen) then
+            H.insertInPlace mark () seen
+            H.insertInPlace key (d :: optionOr [] (H.get key held)) held)
+        (option [] toList (andThen (get "diagnostics" entry) asArray)))
     entries
-  let files = filterMap (name => H.get name kept) (reverse !order)
-  render (jObject [("files", jArray files)])
+  let entryOf (key, name) = jObject [
+    ("file", JString name),
+    ("diagnostics", jArray (reverse (optionOr [] (H.get key held)))),
+  ]
+  render (jObject [("files", jArray (map entryOf (reverse !order)))])
 
 -- ── symbol-name addressing ──────────────────────────────────────────────────
 -- `medaka_type_at` accepts an alternative to a numeric `col`: a `symbol` name to

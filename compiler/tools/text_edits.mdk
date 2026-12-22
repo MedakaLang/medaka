@@ -6,7 +6,7 @@ import frontend.ast.{Loc(..)}
 import frontend.syntax_source.{SourceSpan(..)}
 import diff.{Edit(..), editScript}
 import list.{groupBy, mapWithIndex, sortOn}
-import string.{split}
+import string.{contains, indexOf, split}
 import support.content_digest.{sha256Hex}
 import support.source_index.{
   SourceIndex, indexSource, offsetToSourcePosition, sourcePositionToOffset
@@ -98,6 +98,32 @@ movedLoc edit =
       (l2, c2) <- place
         (to + shiftOf (e => e.teTo <= from || e.teFrom < to) edit.feEdits)
       Some (Loc file l1 c1 l2 c2)
+
+-- Where a span of the text before [edit] may be after it when each edit writes another
+-- name over a whole name: a span that ends at such a name still does.  An edit that is
+-- the span itself may write the name with a label beside it (`x = px`), and then the span
+-- may be either word.
+export
+renamedLocs : FileEdit -> Loc -> List Loc
+renamedLocs edit =
+  let before = indexSource edit.feBefore
+  let after = indexSource edit.feAfter
+  let placed (from, to) = do
+    (l1, c1) <- offsetToSourcePosition after from
+    (l2, c2) <- offsetToSourcePosition after to
+    Some (Loc "" l1 c1 l2 c2)
+  let spans from to =
+    let start = from + shiftOf (e => e.teTo <= from) edit.feEdits
+    let end = to + shiftOf (e => e.teFrom < to) edit.feEdits
+    match find (e => e.teFrom == from && e.teTo == to) edit.feEdits
+      Some e if contains " = " e.teNew =>
+        let label = optionOr 0 (indexOf " = " e.teNew)
+        [(start, end), (start, start + label), (start + label + 3, end)]
+      _ => [(start, end)]
+  (Loc _ sl sc el ec) => optionOr [] (do
+    from <- sourcePositionToOffset before sl sc
+    to <- sourcePositionToOffset before el ec
+    Some (filterMap placed (spans from to)))
 
 -- Whether an edit changes text at the span's own ends, or is where an empty span is.
 cuts : Int -> Int -> TextEdit -> Bool

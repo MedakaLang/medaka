@@ -5,19 +5,20 @@
 -- or other declaration.  The comment above it stays when it is replaced and goes when it
 -- is removed, since it would otherwise be read as the next declaration's.
 
-import frontend.ast.{Loc(..)}
 import frontend.lexer.{Comment, collectComments, commentLine, commentText}
-import list.{last, sort}
+import list.{sort}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
-import string.{lines as textLines, startsWith, trim, trimRight}
+import string.{
+  contains, lines as textLines, replaceAll, startsWith, trim, trimRight
+}
 import support.source_index.{SourceIndex, indexSource, sourcePositionToOffset}
 import tools.agent_symbols.{
-  Site(..), Snapshot, Symbol(..), SymbolKind(..), Tok(..), identifierTokens,
-  kindName, sourceText
+  Site(..), Snapshot, Symbol(..), SymbolKind(..), kindName, sourceText
 }
+import tools.source_tokens.{tokenLines}
 import tools.text_edits.{FileEdit, editFile}
 
-public export data Action = Replace | InsertAfter | Remove
+public export data Action = Replace | InsertAfter | Remove deriving (Eq)
 
 -- The edit of [action] on the declaration of [s] with the new source [text], or why it
 -- cannot be made.
@@ -36,10 +37,18 @@ declarationEdit snap s action text =
       Err
         "`\{s.syName}` is a \{kindName s.syKind} of `\{owner}`; edit the declaration of `\{owner}`"
     (_, (first, firstEnd) :: rest, Some source) =>
-      let end = optionOr firstEnd (map snd (last rest))
+      let end = fold (top row => max top (snd row)) firstEnd rest
+      let opening = trim (rowAt (arrayFromList (textLines source)) first)
+      let dropsAttribute =
+        action == Replace
+          && startsWith "@" opening
+          && not (startsWith "@" (trim text))
       if any (gapHolds source) (gaps firstEnd rest) then
         Err
           "the clauses of `\{s.syName}` have other declarations between them; edit by range"
+      else if dropsAttribute then
+        Err
+          "the declaration of `\{s.syName}` starts with an attribute, `\{opening}`; begin 'text' with it, or edit by range to take it away"
       else
         edited path source first end action (trimRight text)
     _ => Err "the declaration of `\{s.syName}` is not known"
@@ -51,12 +60,7 @@ gaps end ((first, next) :: rest) = (end + 1, first - 1) :: gaps next rest
 
 gapHolds : String -> (Int, Int) -> Bool
 gapHolds source (from, to) =
-  from <= to
-    && any
-      (t =>
-        let (Loc _ line _ _ _) = t.tkLoc
-        from <= line && line <= to)
-      (identifierTokens source)
+  from <= to && any (line => from <= line && line <= to) (tokenLines source)
 
 edited : String ->
   String ->
@@ -70,9 +74,10 @@ edited path source first end action text =
   let rows = arrayFromList (textLines source)
   let from = lineStart index source first
   let to = lineStart index source end + lengthAt rows end
+  let written = asLinesOf source
   let part = match action
-    Replace => (from, to, text)
-    InsertAfter => (to, to, "\n\n\{text}")
+    Replace => (from, to, written text)
+    InsertAfter => (to, to, written "\n\n\{text}")
     Remove =>
       let top = commentAbove (ownCommentLines rows source) first
       (
@@ -83,6 +88,14 @@ edited path source first end action text =
   mapErr
     (_ => "the declaration has no place in '\{path}'")
     (editFile path source [part])
+
+-- [text] with the line ends of [source].
+asLinesOf : String -> String -> String
+asLinesOf source text =
+  if contains "\r\n" source then
+    replaceAll "\n" "\r\n" (replaceAll "\r\n" "\n" text)
+  else
+    text
 
 -- The offset of a 1-based line, or the end of the text past its last one.
 lineStart : SourceIndex -> String -> Int -> Int

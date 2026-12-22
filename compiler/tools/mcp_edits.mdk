@@ -7,20 +7,22 @@
 -- that are gone.
 
 import driver.diagnostics.{cjFileEntry, diagIsError}
-import frontend.ast.{Loc}
+import frontend.ast.{Loc(..)}
 import json.{Json(..), asArray, asString, get, jArray, jObject}
 import list.{groupBy, lookup, take}
-import string.{join, toLower}
+import string.{join, startsWith, stripCR, toLower}
 import support.path.{baseName, canonicalOrSelf, dirOf, hostTextAt}
 import support.source_index.{SourceIndex, indexSource}
-import tools.agent_rename.{Refusal(..), Rename(..), planRename, renamedWords}
+import tools.agent_rename.{Refusal(..), Rename(..), planRename}
 import tools.agent_symbols.{
-  Coverage(..), Session, Snapshot, Target(..), coverageOf, isCurrent,
-  openSnapshot, pathInSnapshot, sourceText
+  Coverage(..), Session, Site(..), Snapshot, Symbol(..), Target(..), allSymbols,
+  coverageOf, isCurrent, openSnapshot, pathInSnapshot, snapshotRoot, sourceText
 }
 import tools.change_check.{ChangeCheck(..), Toolchain(..), checkChange}
 import tools.declaration_edits.{Action(..), declarationEdit}
-import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..)}
+import tools.diagnostic_delta.{
+  Delta(..), Finding(..), Matching(..), Unclear(..)
+}
 import tools.lsp_positions.{jRangeOfLoc, lspPositionToOffset}
 import tools.mcp_navigation.{
   documentUri, intField, location, placeProperties, targetOfCall, textField
@@ -33,7 +35,7 @@ import tools.mcp_summary.{
 }
 import tools.source_edits.{EditError(..)}
 import tools.text_edits.{
-  FileEdit(..), TextEdit(..), editFile, movedLoc, textDigest
+  FileEdit(..), TextEdit(..), editFile, movedLoc, renamedLocs, textDigest
 }
 
 -- ── schemas ──────────────────────────────────────────────────────────────────
@@ -201,8 +203,18 @@ mostKept = 50
 mostNames : Int
 mostNames = 50
 
-deltaReport : Snapshot -> List FileEdit -> ChangeCheck -> <IO> DeltaReport
-deltaReport snap edits check =
+-- What no part of `checked` or `incomplete` is about, said when an exported name changes.
+notSearched : Snapshot -> String
+notSearched snap =
+  "An exported name changes. Only the project at \{snapshotRoot snap} was searched: not projects outside it that depend on it, and not directories whose name starts with `.`"
+
+-- [isExported] says that a name other projects can import changes.
+deltaReport : Snapshot ->
+  List FileEdit ->
+  ChangeCheck ->
+  Bool ->
+  <IO> DeltaReport
+deltaReport snap edits check isExported =
   let textBefore path = optionOr "" (sourceText snap path)
   let textAfter path = match find (e => e.fePath == path) edits
     Some e => e.feAfter
@@ -246,13 +258,18 @@ deltaReport snap edits check =
         ++ [
           (
             "checked",
-            jObject [
-              ("entries", names check.ccEntries),
-              ("fileCount", JInt checked),
-              ("files", names (take mostNames check.ccChecked)),
-              ("profile", profile),
-              ("compiler", JString (buildFingerprint ())),
-            ],
+            jObject
+              ([
+                  ("entries", names check.ccEntries),
+                  ("fileCount", JInt checked),
+                  ("files", names (take mostNames check.ccChecked)),
+                  ("profile", profile),
+                  ("compiler", JString (buildFingerprint ())),
+                ]
+                ++ (if isExported then
+                  [("notSearched", JString (notSearched snap))]
+                else
+                  [])),
           ),
         ]
         ++ (if isEmpty (fst missing) then
@@ -264,6 +281,7 @@ deltaReport snap edits check =
           deltaHeadline delta kept,
           "Checked before and after, with this compiler\{profileText check.ccProfile}: \{counted checked "file"} of the project, as loaded by \{join ", " check.ccEntries}.",
         ]
+        ++ (if isExported then ["\{notSearched snap}."] else [])
         ++ map (reason => "INCOMPLETE: \{reason}") (snd missing)
         ++ section "New" added
         ++ section "Gone (ranges in the text before)" gone
@@ -293,13 +311,19 @@ deltaHeadline : Delta -> List Finding -> String
 deltaHeadline delta kept =
   let added = map (f => f.fdDiag) delta.dlNew
   let errors = count diagIsError added
+  let possible =
+    count (f => diagIsError f.fdDiag) (flatMap (u => u.ucAfter) delta.dlUnclear)
   let news = match (length added, errors)
+    (0, _) if possible > 0 =>
+      "\{counted possible "ERROR"} THAT MAY BE NEW, on the edited text"
     (0, _) => "No new diagnostics"
     (n, 0) => "\{counted n "new warning"}"
     (n, e) if n == e => "\{counted e "NEW ERROR"}"
     (n, e) => "\{counted e "NEW ERROR"}, \{counted (n - e) "new warning"}"
   let unclear = match length delta.dlUnclear
     0 => ""
+    n if possible > 0 && not (isEmpty added) =>
+      ", \{counted n "group"} unclear with \{counted possible "ERROR"} THAT MAY BE NEW"
     n => ", \{counted n "group"} unclear"
   "\{news}, \{length delta.dlGone} gone, \{length kept} unchanged\{unclear}. \{positionsNote}"
 
@@ -388,10 +412,12 @@ previewReply session toolchain args =
     Ok (snap, edit) => match preludeFile toolchain edit.fePath
       Some why => refused "prelude" why [] []
       None =>
-        let move = movesOf [edit]
-        let check =
-          checkChange toolchain snap (limitOf args) move identity [edit]
-        let report = deltaReport snap [edit] check
+        let matching = Matching {
+          maMove = movesOf (e => toList << movedLoc e) [edit],
+          maByMessage = True,
+        }
+        let check = checkChange toolchain snap (limitOf args) matching [edit]
+        let report = deltaReport snap [edit] check (changesExport snap edit)
         if not (isCurrent toolchain.tcStdlibDir snap) then
           filesChanged
         else
@@ -410,12 +436,32 @@ previewReply session toolchain args =
 limitOf : Json -> Int
 limitOf args = max 1 (optionOr defaultLimit (intField "limit" args))
 
-movesOf : List FileEdit -> String -> Loc -> Option Loc
-movesOf edits =
-  let moves = map (e => (e.fePath, movedLoc e)) edits
+movesOf : (FileEdit -> Loc -> List Loc) ->
+  List FileEdit ->
+  String ->
+  Loc ->
+  List Loc
+movesOf moved edits =
+  let moves = map (e => (e.fePath, moved e)) edits
   path loc => match lookup path moves
     Some move => move loc
-    None => Some loc
+    None => [loc]
+
+-- Whether [edit] writes in the lines of a declaration other projects can import.  Text
+-- put after a declaration is not in its lines.
+changesExport : Snapshot -> FileEdit -> Bool
+changesExport snap edit =
+  let touches (first, last) e =
+    let (Loc _ sl _ el ec) = e.teAt
+    let isAfter = e.teFrom == e.teTo && startsWith "\n" (stripCR e.teNew)
+    let end = if ec == 0 && el > sl then el - 1 else el
+    not isAfter && sl <= last && first <= end
+  let isTouched s =
+    let (Site path _) = s.sySite
+    s.syPublic
+      && path == edit.fePath
+      && any (row => any (touches row) edit.feEdits) s.syRows
+  any isTouched (allSymbols snap)
 
 requestedEdit : Session ->
   String ->
@@ -588,8 +634,7 @@ renamed toolchain snap limit plan =
       toolchain
       snap
       limit
-      (movesOf edits)
-      (renamedWords plan.rnOld plan.rnNew)
+      Matching { maMove = movesOf renamedLocs edits, maByMessage = False }
       edits
   let errors =
     filter
@@ -607,7 +652,7 @@ renamed toolchain snap limit plan =
       []
       [("new", findingFiles textAfter errors)]
   else
-    let report = deltaReport snap edits check
+    let report = deltaReport snap edits check plan.rnExported
     let files = map fileEditJson edits
     let mentions = map (location snap documentUri) plan.rnMentions
     let doc =

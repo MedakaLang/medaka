@@ -1,0 +1,66 @@
+-- Sibling test module for `compiler/tools/mcp.mdk` ([P-TEST-SIBLING]): what medaka_check
+-- answers for several files at once.
+
+import fs.{withTempDir}
+import json.{Json(..), asString, get, jArray, jObject}
+import list.{sort}
+import support.path.{canonicalOrSelf}
+import test.{expectEach, expectEqual, expectNotEqual, fail}
+import tools.mcp.{runCheckTool}
+import tools.mcp_edits_test.{elements, fileOf, writeIn}
+import tools.mcp_reply.{ReplyStyle(..), toolResult}
+
+-- `util` is the one beside the entry, and `shared` uses it in a way that is wrong for
+-- each, with another message.
+files : List (String, String)
+files = [
+  ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("a/util.mdk", "export u : String\nu = \"\"\n"),
+  ("b/util.mdk", "export u : Char\nu = 'b'\n"),
+  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u\n"),
+  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+]
+
+-- `file: message` for each diagnostic of a check of [paths], sorted.
+messages : List String -> <IO> List String
+messages paths =
+  let stdlibDir = canonicalOrSelf "stdlib"
+  let result =
+    toolResult
+      Structured
+      (runCheckTool
+        (resultOr "" (readFile "\{stdlibDir}/runtime.mdk"))
+        (resultOr "" (readFile "\{stdlibDir}/core.mdk"))
+        stdlibDir
+        (jObject [("paths", jArray (map JString paths))]))
+  let doc = optionOr JNull (get "structuredContent" result)
+  sort
+    (flatMap
+      (entry =>
+        map
+          (d => "\{fileOf entry}: \{messageOf d}")
+          (elements "diagnostics" entry))
+      (elements "files" doc))
+
+messageOf : Json -> String
+messageOf d = optionOr "?" (andThen (get "message" d) asString)
+
+test "a file's diagnostics under several programs are all given, each once" =
+  let result = withTempDir "medaka-check-" (dir =>
+    if all isOk (map (writeIn dir) files) then
+      let a = messages ["\{dir}/a/main.mdk"]
+      let b = messages ["\{dir}/b/main.mdk"]
+      let both = messages ["\{dir}/a/main.mdk", "\{dir}/b/main.mdk"]
+      let twice = messages ["\{dir}/a/main.mdk", "\{dir}/a/../a/main.mdk"]
+      [
+        ("one error each", expectEqual (1, 1) (length a, length b)),
+        ("not the same", expectNotEqual a b),
+        ("both", expectEqual (sort (a ++ b)) both),
+        ("one file in two spellings", expectEqual a twice),
+      ]
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
