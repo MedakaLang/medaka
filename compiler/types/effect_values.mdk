@@ -143,8 +143,11 @@ joinWithWitness ops (witness@(TQual _ _)) values =
   else
     let inner = joinNonempty ops (map (v => (fst v, qualInner (snd v))) shaped)
     TQual inner (ops.vjoCollectAuth (map (v => qualAuth (snd v)) shaped))
--- Concrete heads and effect indices have no covariant join rule.
-joinWithWitness ops _ values = equalValues ops values
+-- Concrete heads and effect indices have no covariant join rule.  An
+-- alternative that is plain where another is qualified forgets the qualifier,
+-- as in the arm above.
+joinWithWitness ops _ values =
+  equalValues ops (map (v => (fst v, qualInner (snd v))) values)
 
 equalValues : ValueJoinOps c -> List (c, Mono) -> Mono
 equalValues _ [] = panic "empty produced-value equality"

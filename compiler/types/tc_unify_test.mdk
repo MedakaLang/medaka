@@ -17,8 +17,10 @@ import test.{
 import frontend.ast.{
   Decl(..), Loc(..), TyConOrigin(..), UseMember(..), UsePath(..)
 }
+import types.effect_authority.{Authority(..)}
+import types.effect_domain.{Param(..)}
 import types.effect_rows.{pureRow}
-import types.repr.{Mono(..), Scheme(..), Tyvar(..), normalize}
+import types.repr.{Mono(..), Scheme(..), Tyvar(..), normalize, ppMono}
 import types.tc_mono.{
   monoUnboundIds,
   tconBuiltin,
@@ -40,6 +42,7 @@ import types.tc_types.{
   DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), dynFor
 }
 import types.tc_unify.{
+  bindFrom,
   enterLevel,
   exitLevel,
   freshVar,
@@ -604,6 +607,53 @@ prop "instantiate (generalize t) reads as t, with fresh variables, when t's vari
 
 anyShared : List Int -> List Int -> Bool
 anyShared xs ys = any (x => elem x ys) xs
+
+-- ── a qualifier at the top of a type ─────────────────────────────────────
+
+-- `String` bounded by the Prefix element [p].
+boundedString : String -> Mono
+boundedString p = TQual (tconBuiltin "String") (AConst (PPrefix (Some p)))
+
+-- The type [act] leaves a fresh variable at, and the codes it reported.
+variableAfter : (ModuleCtx -> Mono -> Unit) -> (String, List String)
+variableAfter act =
+  let m = fresh ()
+  let v = freshVar m ()
+  act m v
+  (ppMono v, codesOf m)
+
+test "an equation gives a variable the qualified type whole, in either order" =
+  let bounded = boundedString "a/*"
+  let whole = ("String @\"a/*\"", [])
+  expectEqual
+    (whole, whole)
+    (
+      variableAfter (m v => unify m v bounded),
+      variableAfter (m v => unify m bounded v),
+    )
+
+test "an equation of a qualified type with a plain one is refused, and a flow forgets one way" =
+  let bounded = boundedString "a/*"
+  let plain = tconBuiltin "String"
+  let after =
+    act =>
+      let m = fresh ()
+      act m
+      codesOf m
+  expectAll [
+    expectEqual ["T-AUTHORITY"] (after (m => unify m bounded plain)),
+    expectEqual ["T-AUTHORITY"] (after (m => unify m plain bounded)),
+    expectEqual [] (after (m => bindFrom (dynFor m) plain bounded)),
+    expectEqual
+      ["T-AUTHORITY"]
+      (after (m => bindFrom (dynFor m) bounded plain)),
+    expectEqual
+      []
+      (after (m => bindFrom (dynFor m) bounded (boundedString "a/b"))),
+    expectEqual
+      ["T-AUTHORITY"]
+      (after (m => bindFrom (dynFor m) (boundedString "a/b") bounded)),
+  ]
 
 -- Law: unification is symmetric over the row- and qualifier-free fragment: the same
 -- verdict under operand swap, and when accepted the same resolved types up to renaming

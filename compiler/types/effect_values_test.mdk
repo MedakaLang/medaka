@@ -13,7 +13,7 @@ import types.effect_rows.{
   atomBuiltin, atomsUnion, renderAtoms, EffRow(..), effrowLabels
 }
 import types.effect_values.{ValueJoinOps(..), joinProduced}
-import types.repr.{Mono(..), Tyvar(..), normalize}
+import types.repr.{Mono(..), Tyvar(..), normalize, ppMono}
 
 data Harness = Harness {
   equalCalls : Ref Int,
@@ -195,6 +195,20 @@ test "unknown and invariant constructor arguments remain exact" =
     expectEqual "" (rowLabels payloadRow),
     expectEqual [] !harness.mismatches,
     expectEqual ["audit"] !harness.rowMismatches,
+  ]
+
+test "a plain alternative forgets a qualified one's qualifier, in either order" =
+  let harness = newHarness ()
+  let plain = ("plain", TRigid "Text")
+  let bounded =
+    ("bounded", TQual (TRigid "Text") (AConst (PPrefix (Some "a/*"))))
+  let shown =
+    values => ppMono (joined (joinProduced (ops harness [] collectRows) values))
+  expectAll [
+    expectEqual
+      ("Text", "Text")
+      (shown [plain, bounded], shown [bounded, plain]),
+    expectEqual [] !harness.mismatches,
   ]
 
 test "unknown shaping reports an occurs equation through supplied equality" =

@@ -259,7 +259,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' open_main async_main composed_slot reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' open_main async_main composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -691,6 +691,25 @@ backward: $slot_refusal
 chained: $slot_refusal
 lambda: $slot_refusal
 piped: $slot_refusal" interp
+# A call runs inside the bound of the row it is called at, so a function stored
+# before a caller chose that row is still held by it, and so is one whose row has
+# a tail nobody instantiates.
+confine_case called_at_row . "outer: Ok
+own row: Ok
+stored: $slot_refusal | Ok
+partial: $slot_refusal | Ok
+async: $slot_refusal | Ok
+tail here: $slot_refusal
+tail in a function: $slot_refusal
+lambda: $slot_refusal
+granted head: $slot_refusal
+piped: $slot_refusal" interp
+confine_case deep_recursion . "loop inside: Ok
+loop outside: $slot_refusal
+pair inside: Ok
+pair outside: $slot_refusal
+local inside: Ok
+local outside: $slot_refusal"
 confine_case async_main . "$entry_bound" interp
 # A run held to a policy is bounded by the policy's file elements as real
 # paths. policy_bound's row names the link, so it fits the policy as text; run

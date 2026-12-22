@@ -1,5 +1,5 @@
 # META
-source_lines=4330
+source_lines=4347
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -1641,6 +1641,7 @@ bindingWithStandalone binding source = EnvBinding {
   ebValue = binding.ebValue,
   ebMethodRow = binding.ebMethodRow,
   ebStandalone = Some source,
+  ebRecursiveArity = binding.ebRecursiveArity,
 }
 
 export
@@ -1665,8 +1666,17 @@ extendTermBindings env ((name, scheme) :: rest) =
 -- a name by its binding, never by a spelling an outer let happens to share.
 export
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
-extendLocalVar env n s = { env |
-  teVars = omInsert n (ordinaryEnvBinding s) env.teVars,
+extendLocalVar env n s = extendLocalBinding env n (ordinaryEnvBinding s)
+
+-- A local as its own binding group reads it.
+export
+extendRecursiveVar : TcEnv -> String -> Int -> Scheme -> TcEnv
+extendRecursiveVar env n arity s =
+  extendLocalBinding env n (recursiveEnvBinding arity s)
+
+extendLocalBinding : TcEnv -> String -> EnvBinding -> TcEnv
+extendLocalBinding env n binding = { env |
+  teVars = omInsert n binding env.teVars,
   teAlphaLets = (n, AParam) :: env.teAlphaLets,
   teIsLocal = omInsert n True env.teIsLocal,
 }
@@ -3512,7 +3522,13 @@ ordinaryEnvBinding scheme = EnvBinding {
   ebValue = ordinaryValueScheme scheme,
   ebMethodRow = None,
   ebStandalone = None,
+  ebRecursiveArity = None,
 }
+
+export
+recursiveEnvBinding : Int -> Scheme -> EnvBinding
+recursiveEnvBinding arity scheme =
+  { ordinaryEnvBinding scheme | ebRecursiveArity = Some arity }
 
 ordinaryValueScheme : Scheme -> ValueScheme
 ordinaryValueScheme scheme =
@@ -3524,6 +3540,7 @@ methodEnvBinding row = EnvBinding {
   ebValue = ordinaryValueScheme row.msrScheme,
   ebMethodRow = Some row,
   ebStandalone = None,
+  ebRecursiveArity = None,
 }
 
 export
@@ -4617,12 +4634,16 @@ methodRowSameNameView rows =
 (DTypeSig true "hasImportDefiner" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "hasImportDefiner" ((PVar "mctx") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))))
 (DTypeSig true "bindingWithStandalone" (TyFun (TyCon "EnvBinding") (TyFun (TyCon "ValueScheme") (TyCon "EnvBinding"))))
-(DFunDef false "bindingWithStandalone" ((PVar "binding") (PVar "source")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EFieldAccess (EVar "binding") "ebValue")) (fa "ebMethodRow" (EFieldAccess (EVar "binding") "ebMethodRow")) (fa "ebStandalone" (EApp (EVar "Some") (EVar "source"))))))
+(DFunDef false "bindingWithStandalone" ((PVar "binding") (PVar "source")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EFieldAccess (EVar "binding") "ebValue")) (fa "ebMethodRow" (EFieldAccess (EVar "binding") "ebMethodRow")) (fa "ebStandalone" (EApp (EVar "Some") (EVar "source"))) (fa "ebRecursiveArity" (EFieldAccess (EVar "binding") "ebRecursiveArity")))))
 (DTypeSig true "extendTermBindings" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendTermBindings" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))))))) (EVar "rest")))
 (DTypeSig true "extendLocalVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
-(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EVar "extendLocalBinding") (EVar "env")) (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))))
+(DTypeSig true "extendRecursiveVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
+(DFunDef false "extendRecursiveVar" ((PVar "env") (PVar "n") (PVar "arity") (PVar "s")) (EApp (EApp (EApp (EVar "extendLocalBinding") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "recursiveEnvBinding") (EVar "arity")) (EVar "s"))))
+(DTypeSig false "extendLocalBinding" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "EnvBinding") (TyCon "TcEnv")))))
+(DFunDef false "extendLocalBinding" ((PVar "env") (PVar "n") (PVar "binding")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "binding")) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -5022,11 +5043,13 @@ methodRowSameNameView rows =
 (DTypeSig true "kindPublicDataDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "kindPublicDataDecl" ((PVar "d")) (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EVar "d")))
 (DTypeSig true "ordinaryEnvBinding" (TyFun (TyCon "Scheme") (TyCon "EnvBinding")))
-(DFunDef false "ordinaryEnvBinding" ((PVar "scheme")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))) (fa "ebMethodRow" (EVar "None")) (fa "ebStandalone" (EVar "None")))))
+(DFunDef false "ordinaryEnvBinding" ((PVar "scheme")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))) (fa "ebMethodRow" (EVar "None")) (fa "ebStandalone" (EVar "None")) (fa "ebRecursiveArity" (EVar "None")))))
+(DTypeSig true "recursiveEnvBinding" (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "EnvBinding"))))
+(DFunDef false "recursiveEnvBinding" ((PVar "arity") (PVar "scheme")) (ERecordUpdate (EApp (EVar "ordinaryEnvBinding") (EVar "scheme")) ((fa "ebRecursiveArity" (EApp (EVar "Some") (EVar "arity"))))))
 (DTypeSig false "ordinaryValueScheme" (TyFun (TyCon "Scheme") (TyCon "ValueScheme")))
 (DFunDef false "ordinaryValueScheme" ((PVar "scheme")) (ERecordCreate "ValueScheme" ((fa "vsScheme" (EVar "scheme")) (fa "vsDeclared" (EVar "None")))))
 (DTypeSig true "methodEnvBinding" (TyFun (TyCon "MethodSchemeRow") (TyCon "EnvBinding")))
-(DFunDef false "methodEnvBinding" ((PVar "row")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EFieldAccess (EVar "row") "msrScheme"))) (fa "ebMethodRow" (EApp (EVar "Some") (EVar "row"))) (fa "ebStandalone" (EVar "None")))))
+(DFunDef false "methodEnvBinding" ((PVar "row")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EFieldAccess (EVar "row") "msrScheme"))) (fa "ebMethodRow" (EApp (EVar "Some") (EVar "row"))) (fa "ebStandalone" (EVar "None")) (fa "ebRecursiveArity" (EVar "None")))))
 (DTypeSig true "lookupMethodRowById" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Registry") (TyCon "MethodSchemeRow")) (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))))))
 (DFunDef false "lookupMethodRowById" ((PVar "iface") (PVar "n") (PVar "rows")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "regLookupK") (EApp (EApp (EVar "methodRowKey") (EVar "iface")) (EVar "n"))) (EVar "rows"))) (ELam ((PVar "row")) (EIf (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName")) (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EFieldAccess (EVar "iface") "irOrigin")) (EApp (EVar "Some") (EVar "row")) (EVar "None")))))
 (DTypeSig false "methodRowKey" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyCon "RegKey"))))
@@ -5455,12 +5478,16 @@ methodRowSameNameView rows =
 (DTypeSig true "hasImportDefiner" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "hasImportDefiner" ((PVar "mctx") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))))
 (DTypeSig true "bindingWithStandalone" (TyFun (TyCon "EnvBinding") (TyFun (TyCon "ValueScheme") (TyCon "EnvBinding"))))
-(DFunDef false "bindingWithStandalone" ((PVar "binding") (PVar "source")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EFieldAccess (EVar "binding") "ebValue")) (fa "ebMethodRow" (EFieldAccess (EVar "binding") "ebMethodRow")) (fa "ebStandalone" (EApp (EVar "Some") (EVar "source"))))))
+(DFunDef false "bindingWithStandalone" ((PVar "binding") (PVar "source")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EFieldAccess (EVar "binding") "ebValue")) (fa "ebMethodRow" (EFieldAccess (EVar "binding") "ebMethodRow")) (fa "ebStandalone" (EApp (EVar "Some") (EVar "source"))) (fa "ebRecursiveArity" (EFieldAccess (EVar "binding") "ebRecursiveArity")))))
 (DTypeSig true "extendTermBindings" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendTermBindings" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))))))) (EVar "rest")))
 (DTypeSig true "extendLocalVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
-(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EVar "extendLocalBinding") (EVar "env")) (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))))
+(DTypeSig true "extendRecursiveVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
+(DFunDef false "extendRecursiveVar" ((PVar "env") (PVar "n") (PVar "arity") (PVar "s")) (EApp (EApp (EApp (EVar "extendLocalBinding") (EVar "env")) (EVar "n")) (EApp (EApp (EVar "recursiveEnvBinding") (EVar "arity")) (EVar "s"))))
+(DTypeSig false "extendLocalBinding" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "EnvBinding") (TyCon "TcEnv")))))
+(DFunDef false "extendLocalBinding" ((PVar "env") (PVar "n") (PVar "binding")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "binding")) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -5860,11 +5887,13 @@ methodRowSameNameView rows =
 (DTypeSig true "kindPublicDataDecl" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "kindPublicDataDecl" ((PVar "d")) (EApp (EApp (EVar "declExportsIn") (EVar "nsTypes")) (EVar "d")))
 (DTypeSig true "ordinaryEnvBinding" (TyFun (TyCon "Scheme") (TyCon "EnvBinding")))
-(DFunDef false "ordinaryEnvBinding" ((PVar "scheme")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))) (fa "ebMethodRow" (EVar "None")) (fa "ebStandalone" (EVar "None")))))
+(DFunDef false "ordinaryEnvBinding" ((PVar "scheme")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))) (fa "ebMethodRow" (EVar "None")) (fa "ebStandalone" (EVar "None")) (fa "ebRecursiveArity" (EVar "None")))))
+(DTypeSig true "recursiveEnvBinding" (TyFun (TyCon "Int") (TyFun (TyCon "Scheme") (TyCon "EnvBinding"))))
+(DFunDef false "recursiveEnvBinding" ((PVar "arity") (PVar "scheme")) (ERecordUpdate (EApp (EVar "ordinaryEnvBinding") (EVar "scheme")) ((fa "ebRecursiveArity" (EApp (EVar "Some") (EVar "arity"))))))
 (DTypeSig false "ordinaryValueScheme" (TyFun (TyCon "Scheme") (TyCon "ValueScheme")))
 (DFunDef false "ordinaryValueScheme" ((PVar "scheme")) (ERecordCreate "ValueScheme" ((fa "vsScheme" (EVar "scheme")) (fa "vsDeclared" (EVar "None")))))
 (DTypeSig true "methodEnvBinding" (TyFun (TyCon "MethodSchemeRow") (TyCon "EnvBinding")))
-(DFunDef false "methodEnvBinding" ((PVar "row")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EFieldAccess (EVar "row") "msrScheme"))) (fa "ebMethodRow" (EApp (EVar "Some") (EVar "row"))) (fa "ebStandalone" (EVar "None")))))
+(DFunDef false "methodEnvBinding" ((PVar "row")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EFieldAccess (EVar "row") "msrScheme"))) (fa "ebMethodRow" (EApp (EVar "Some") (EVar "row"))) (fa "ebStandalone" (EVar "None")) (fa "ebRecursiveArity" (EVar "None")))))
 (DTypeSig true "lookupMethodRowById" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Registry") (TyCon "MethodSchemeRow")) (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))))))
 (DFunDef false "lookupMethodRowById" ((PVar "iface") (PVar "n") (PVar "rows")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "regLookupK") (EApp (EApp (EVar "methodRowKey") (EVar "iface")) (EVar "n"))) (EVar "rows"))) (ELam ((PVar "row")) (EIf (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName")) (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EFieldAccess (EVar "iface") "irOrigin")) (EApp (EVar "Some") (EVar "row")) (EVar "None")))))
 (DTypeSig false "methodRowKey" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyCon "RegKey"))))

@@ -56,6 +56,7 @@ import types.tc_unify.{
   freshRecordRows,
   freshSubst,
   freshVar,
+  operandSlot,
   raiseAuthvarLevel,
   unifyAll,
   unifyIn,
@@ -193,45 +194,50 @@ inferPatNode env (POr alts) = inferOrPat env alts
 inferPatNode _env _ = panic "typecheck: unsupported pattern"
 
 -- An or-pattern matches the scrutinee through any alternative, so every alternative has
--- the scrutinee's type and binds each name at one type.  The first alternative's binders
--- are the or-pattern's; each later alternative's binder of the same name is unified with
--- the first's.  A name binds one BinderId across alternatives (desugar.stampPat), so every
--- alternative's site records under that id.
+-- the scrutinee's type and binds each name at one type.  A binder holds the value of
+-- whichever alternative matched, so its type is the slot every alternative's binder of
+-- that name flows into (`operandSlot`): a qualifier survives only as the join of theirs.
+-- A name binds one BinderId across alternatives (desugar.stampPat), so every alternative's
+-- site records under that id.
 inferOrPat : TcEnv -> List Pat -> (Mono, List (String, Scheme))
 inferOrPat env [] = (freshVar env.teDyn.dcModule (), [])
 inferOrPat env (first :: rest) =
   let fr = inferPatNode env first
-  inferOrAlts env fr 2 rest
-  fr
+  (fst fr, inferOrAlts env fr 2 rest)
 
-inferOrAlts : TcEnv -> (Mono, List (String, Scheme)) -> Int -> List Pat -> Unit
-inferOrAlts env fr k0 xs0 = go k0 xs0
+-- The binders of the or-pattern whose first alternative is [fr].
+inferOrAlts : TcEnv ->
+  (Mono, List (String, Scheme)) ->
+  Int ->
+  List Pat ->
+  List (String, Scheme)
+inferOrAlts env (scrutTy, binds0) k0 alts0 = go k0 binds0 alts0
   where
-    go _ [] = ()
-    go k (alt :: rest) =
+    go _ binds [] = binds
+    go k binds (alt :: rest) =
       let ar = inferPatNode env alt
-      unifyIn env.teDyn (fst fr) (fst ar)
-      each (unifyOrBinder env k (snd ar)) (snd fr)
-      go (k + 1) rest
+      unifyIn env.teDyn scrutTy (fst ar)
+      go (k + 1) (map (joinOrBinder env k (snd ar)) binds) rest
 
 -- The mismatch is also reported by unification itself; this adds the diagnostic that
 -- names the two alternatives, which unification cannot.
-unifyOrBinder : TcEnv ->
+joinOrBinder : TcEnv ->
   Int ->
   List (String, Scheme) ->
   (String, Scheme) ->
-  Unit
-unifyOrBinder env k binds (name, Forall _ _ _ _ _ t1) =
+  (String, Scheme)
+joinOrBinder env k binds (name, scheme@(Forall _ _ _ _ _ t1)) =
   match lookupAssoc name binds
-    None => ()
+    None => (name, scheme)
     Some (Forall _ _ _ _ _ t2) =>
-      let (erred, _) =
-        erredDuring env.teDyn.dcModule (_ => unifyIn env.teDyn t1 t2)
+      let (erred, slot) =
+        erredDuring env.teDyn.dcModule (_ => operandSlot env.teDyn t1 t2)
       if erred then
         pushTypeError
           env.teDyn.dcModule
           TOrPatternBinderTypes
           "the alternatives of an or-pattern must bind `\{name}` at one type, but alternative 1 binds it as \{ppMono (normalize t1)} and alternative \{intToString k} as \{ppMono (normalize t2)}"
+      (name, monoScheme slot)
 
 -- range pattern `lo..hi` / `lo..=hi`: Int, Char, byte and fixed-width bounds
 -- are valid; binds no variables.  Integer bounds are typed by the scrutinee

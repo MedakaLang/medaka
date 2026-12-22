@@ -1,0 +1,15 @@
+-- An unsigned function's parameter has the bound its body holds it to, and a
+-- caller owes that bound.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitFirst : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitFirst hs = match hs
+  h :: _ => visit h
+  [] => ""
+
+go h = visitFirst [h]
+
+main = println (go "evil.com/x")

@@ -204,14 +204,6 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   Putting a link there takes `FileLink`. Without it one route is left: a
   relative link the host made changes meaning when the program renames the
   directory that holds it.
-- **A function stored by generic code.** A function kept in a value whose type
-  says `FileRead "notes/*"` is held to `notes/` when it runs, when the program
-  stores it at that type. A generic helper that stores a function before its
-  caller picks the row (`half () = Pair reader`, used at
-  `Pair <FileRead "notes/*">`) stores it unbound: `reader` runs under its own
-  row. If its own row names `notes/link/*` and you made `notes/link` lead
-  elsewhere, it reads where the link leads, as far as the bounds around the
-  call and the program's manifest allow. The manifest still holds.
 - **Moving files inside a directory the program may write.** `rename` needs
   `FileWrite` on both names and nothing more. A program that may write `logs/*`
   and read `logs/mine/*` can move any file of `logs/` under `logs/mine/` and

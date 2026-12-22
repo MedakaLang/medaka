@@ -113,11 +113,13 @@ import types.tc_state.{
 import types.tc_env.{
   extendLocalVar,
   extendLocalVars,
+  extendRecursiveVar,
   funClausePair,
   lookupCtor,
   lookupLocalFlag,
   lookupHeadRecord,
   lookupMethodRow,
+  lookupBinding,
   lookupVar,
   seedAlphaLets,
 }
@@ -196,6 +198,8 @@ import types.tc_effects.{
 import types.tc_grants.{
   appSpineArgCount,
   grantOnlyBindingId,
+  recordCallFileBound,
+  rowMayBoundCall,
   recordClauseFileBound,
   recordGrantOcc,
   recordValueFileBound,
@@ -981,7 +985,7 @@ reportedRead mctx =
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdFieldRead env te isValue read =
   let result = freshVar env.teDyn.dcModule ()
-  let settle _ = unifyIn env.teDyn result (read (normalize te))
+  let settle _ = bindFrom env.teDyn result (read (normalize te))
   env.teDyn.dcModule.mcCells.fieldReadsHeld :=
     HeldFieldRead te [result] isValue settle
       :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
@@ -1877,7 +1881,8 @@ inferBindingChecked : Bool ->
   List Pat ->
   Expr ->
   (Mono, EffRow)
-inferBindingChecked judge env expected pats body =
+inferBindingChecked judge outer expected pats body =
+  let env = inBodyOf pats outer
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPats env pats
   let arity = listLen pats
@@ -2142,6 +2147,12 @@ appArgExpr (ELoc _ e) = appArgExpr e
 appArgExpr (EApp _ x) = Some x
 appArgExpr _ = None
 
+-- The function node, by the same reading.
+appCalleeExpr : Expr -> Option Expr
+appCalleeExpr (ELoc _ e) = appCalleeExpr e
+appCalleeExpr (EApp f _) = Some f
+appCalleeExpr _ = None
+
 -- All callable eliminations recover the selected arrow's row unchanged.
 -- Inference introduces a new row only while the callee's shape is unknown.
 -- The caller decides whether invocation happens now or in a composed closure.
@@ -2155,11 +2166,51 @@ applicationRow env appExpr ft xt result = match normalize ft
     let argEnv = { env | teDyn = { calleeDyn | dcArgument = Some (dom, xt) } }
     argumentInto argEnv (appArgExpr appExpr) dom xt
     bindFrom calleeDyn result res
+    recordCalleeBound env appExpr row
     row
   _ =>
     let unknown = openRow env.teDyn.dcModule ()
     unifyIn env.teDyn ft (TFun xt unknown result)
+    recordCalleeBound env appExpr unknown
     unknown
+
+recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
+recordCalleeBound env appExpr row
+  | not (rowMayBoundCall row) || recursesInGroup env appExpr = ()
+  | otherwise =
+    each
+      (callee =>
+        recordCallFileBound env.teDyn.dcModule env.teDyn.dcForcing callee row)
+      (appCalleeExpr appExpr)
+
+-- A call of an unsigned member from inside its own group runs in the bound of
+-- the call that entered the group, and performs nothing but the member's body,
+-- whose other calls each have their own.  Leaving it unwrapped keeps it a tail
+-- call.  Arguments beyond the member's arity go to a function it returned, and a
+-- value being forced enters the group itself: both are bounded.
+recursesInGroup : TcEnv -> Expr -> Bool
+recursesInGroup env appExpr
+  | env.teDyn.dcForcing = False
+  | otherwise =
+    let (head, args) = appSpineExpr appExpr
+    match andThen (plainHeadName head) (lookupBinding env)
+      Some binding => match binding.ebRecursiveArity
+        Some arity => listLen args <= arity
+        None => False
+      None => False
+
+plainHeadName : Expr -> Option String
+plainHeadName (EAnnot _ _) = None
+plainHeadName (ELoc _ e) = plainHeadName e
+plainHeadName e = appSpineName e
+
+-- The context of a function's body.  A body with no parameters is evaluated
+-- where it stands.
+inBodyOf : List Pat -> TcEnv -> TcEnv
+inBodyOf [] env = env
+inBodyOf _ env =
+  let dyn = env.teDyn
+  { env | teDyn = { dyn | dcForcing = False } }
 
 -- The applied head is a ground non-function.  If the spine over-applies
 -- a named function (callee name known AND at least one arg was consumed before
@@ -2270,7 +2321,8 @@ inferRecursiveValue env name expr =
       arity
       (freshVar env.teDyn.dcModule)
       (freshEffectSummary env.teDyn.dcModule)
-  let envSelf = extendLocalVar env name (monoScheme owned.bsRecursiveValue)
+  let envSelf =
+    extendRecursiveVar env name arity (monoScheme owned.bsRecursiveValue)
   let (actual, immediate) = captureEffects
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
@@ -2421,7 +2473,7 @@ inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN
 inferLetBody env bodyLoc pat t1 _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
-  unifyIn env.teDyn (fst pr) t1
+  bindFrom env.teDyn (fst pr) t1
   settlePatLits env.teDyn lits
   checkBinderPat env (fst pr) pat
   infer (envAt bodyLoc (extendLocalVars env (snd pr))) e2
@@ -2954,9 +3006,16 @@ processLetGroup env binds =
     (entry => recordLetBindType env.teDyn.dcModule.mcGraph entry)
     (zipL binds summaries)
   let placeholders = map (p => (fst p, monoScheme (snd p).bsValue)) summaries
-  let recursive =
-    map (p => (fst p, monoScheme (snd p).bsRecursiveValue)) summaries
-  let env2 = extendLocalVars env recursive
+  let env2 =
+    fold
+      (acc (name, owned) =>
+        extendRecursiveVar
+          acc
+          name
+          owned.bsArity
+          (monoScheme owned.bsRecursiveValue))
+      env
+      summaries
   each
     (bind => forgetLocalAbs env.teDyn.dcModule.mcGraph (letBindName bind))
     binds
@@ -3127,6 +3186,7 @@ preunifySigsEx mctx xs0 = go xs0
             },
             ebMethodRow = None,
             ebStandalone = None,
+            ebRecursiveArity = None,
           }
           bindFrom (dynFor mctx) v signedMono
           let regs = [
@@ -3213,7 +3273,7 @@ inferClauseEff outer peel (pats, body) =
   -- over-applied-constructor / arity pattern error lands on this clause, and a
   -- body the parser leaves unwrapped (an application, an operator) is still
   -- located.  See the twin note in inferLam.
-  let env = envAtIfSome (exprSpanLoc body) outer
+  let env = inBodyOf pats (envAtIfSome (exprSpanLoc body) outer)
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPats env pats
   peelOntoParams env.teDyn peel (fst pr) pats
