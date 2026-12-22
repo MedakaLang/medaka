@@ -1,6 +1,7 @@
 addCellHead	Decl	1/14
 appArgExpr	Expr	2/43
 appArgLoc	Expr	2/43
+appCalleeExpr	Expr	2/43
 appSpineArgCount	Expr	4/43
 appSpineExprGo	Expr	2/43
 appSpineName	Expr	9/43
@@ -61,6 +62,7 @@ negatedI32Lit	Expr	3/43
 overlayCachedRows	Decl	1/14
 overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43
+plainHeadName	Expr	2/43
 polarityDeclInfo	Decl	1/14
 prependLocalDicts	Expr	2/43
 registerData	Decl	1/14

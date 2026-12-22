@@ -469,13 +469,19 @@ x = 1
 -- `checkBodyImpl` alone.
 codesBodyCheckedAs : String -> List String
 codesBodyCheckedAs mid =
-  let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
+  let (m, decls) = prepared [("m", """
+x : Int
+x = 1
+""")]
   codesOf (bodyCheckedAs mid m decls)
 
 -- The same over `checkModuleFullDiags`, whose tail runs the whole-program final checks.
 fullCheckedAs : String -> List String
 fullCheckedAs mid =
-  let (m, decls) = prepared [("m", "x : Int\nx = 1\n")]
+  let (m, decls) = prepared [("m", """
+x : Int
+x = 1
+""")]
   match checkEach m.mcGraph [] [(mid, flatMap snd decls)]
     [c] => c.chErrors
     _ => ["not a single module"]
@@ -775,13 +781,31 @@ test "the indexed overlay lookup answers what a walk of the visible pool answers
   let envs = overlayEnvs [
     (
       "lib.a",
-      "public export data Col = Red | Green\npublic export data Wrap = T Int\npublic export data T = A | B\ndata Hidden = Red\nexport data Abs = Abs1\npublic export data Box = Box Int\n",
+      """
+public export data Col = Red | Green
+public export data Wrap = T Int
+public export data T = A | B
+data Hidden = Red
+export data Abs = Abs1
+public export data Box = Box Int
+""",
     ),
     (
       "lib.b",
-      "public export data Col = Red | Blue\ndata T = C\npublic export data Pair = A | T\n@noinline\npublic export data Tag = Red | Red2 | Red\nexport newtype Wrapped = Wrapw Int\nnewtype Inner = Inner Int\n",
+      """
+public export data Col = Red | Blue
+data T = C
+public export data Pair = A | T
+@noinline
+public export data Tag = Red | Red2 | Red
+export newtype Wrapped = Wrapw Int
+newtype Inner = Inner Int
+""",
     ),
-    ("app", "public export data Col = Teal\ndata Local = Red\n"),
+    ("app", """
+public export data Col = Teal
+data Local = Red
+"""),
   ]
   let names = [
     "Col",

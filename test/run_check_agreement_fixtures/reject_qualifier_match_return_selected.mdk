@@ -1,0 +1,25 @@
+-- A value whose type is still open is matched, and an arm puts its element in a
+-- slot with a bound: the instance is then the one for a bounded `String`, which
+-- `impl Mk String` is not.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Mk a where
+  mk : Unit -> Option a
+
+impl Mk String where
+  mk () = Some "evil.com/x"
+
+hosts : Unit -> List (String @"a.com/*")
+hosts () = match mk ()
+  Some h => [h]
+  None => []
+
+go : Unit -> <Web "a.com/*"> String
+go () = match hosts ()
+  h :: _ => visit h
+  [] => ""
+
+main = println "LEAK"

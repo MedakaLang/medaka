@@ -119,7 +119,11 @@ answerOf : String -> String
 answerOf source =
   let (decls, facts) =
     elaboratedWith
-      "data Box = Box (Int -> Int)\nopen : Box -> Int -> Int\nopen (Box h) n = h n\n"
+      """
+data Box = Box (Int -> Int)
+open : Box -> Int -> Int
+open (Box h) n = h n
+"""
       "letgroup"
       source
   cevalMainOf facts decls (lowerTypedProgramWith facts decls)

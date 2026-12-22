@@ -1034,6 +1034,7 @@ freshGrantState _ = GrantState {
   gsBounds = Ref omEmpty,
   gsValueBounds = Ref omEmpty,
   gsPassingModule = Ref "",
+  gsPassingValueBounds = Ref omEmpty,
 }
 
 export

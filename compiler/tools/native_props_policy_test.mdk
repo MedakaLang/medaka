@@ -19,7 +19,10 @@ withFixture source inspect = match makeTempDir ()
   Err message => fail message
   Ok dir =>
     let files = [
-      ("medaka.toml", "[package]\nname = \"native_props_policy\"\n"),
+      ("medaka.toml", """
+[package]
+name = "native_props_policy"
+"""),
       ("main.mdk", source),
     ]
     let result = match writeFixtureFiles dir files
@@ -110,7 +113,23 @@ lawFailureDetail engine name expectedDetail expectsWarning rows =
 
 policyFixture : String
 policyFixture =
-  "data One = One deriving (Eq)\ndata Many = First | Second deriving (Eq)\ndata Wrap = Wrap Int deriving (Eq)\nimpl Arbitrary Wrap where\n  arbitrary () = Wrap 1\n  shrink value = [value]\nprop \"negative integer floor\" (n : Int) = n > (0 - 11)\nprop \"positive integer floor\" (n : Int) = n < 11\nprop \"list integer floor\" (xs : List Int) = match xs\n  [] => True\n  n :: _ => n > (0 - 11)\nprop \"array integer floor\" (xs : Array Int) = if arrayLength xs == 0 then True else xs[0] > (0 - 11)\nprop \"single nullary terminates\" (value : One) = False\nprop \"multiple nullaries terminate\" (value : Many) = False\nprop \"custom self cycle warns\" (value : Wrap) = False\n"
+  """
+data One = One deriving (Eq)
+data Many = First | Second deriving (Eq)
+data Wrap = Wrap Int deriving (Eq)
+impl Arbitrary Wrap where
+  arbitrary () = Wrap 1
+  shrink value = [value]
+prop "negative integer floor" (n : Int) = n > (0 - 11)
+prop "positive integer floor" (n : Int) = n < 11
+prop "list integer floor" (xs : List Int) = match xs
+  [] => True
+  n :: _ => n > (0 - 11)
+prop "array integer floor" (xs : Array Int) = if arrayLength xs == 0 then True else xs[0] > (0 - 11)
+prop "single nullary terminates" (value : One) = False
+prop "multiple nullaries terminate" (value : Many) = False
+prop "custom self cycle warns" (value : Wrap) = False
+"""
 
 test "eval and native consume the shared structural shrink policy" = withFixture
   policyFixture

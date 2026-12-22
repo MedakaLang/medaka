@@ -1,5 +1,6 @@
 appArgExpr : Expr -> Option Expr
 appArgLoc : Expr -> Option Loc
+appCalleeExpr : Expr -> Option Expr
 appSpanLoc : Option Loc -> Expr -> Option Loc
 appSpineExpr : Expr -> (Expr, List Expr)
 appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
@@ -50,6 +51,7 @@ functionScheme : Scheme -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
+inBodyOf : List Pat -> TcEnv -> TcEnv
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
@@ -137,6 +139,7 @@ patIsVar : Pat -> Bool
 peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 plainAppHead : Expr -> Bool
+plainHeadName : Expr -> Option String
 plainParameters : List Pat -> Option (List String)
 preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
 processLetGroup : TcEnv -> List LetBind -> TcEnv
@@ -145,7 +148,9 @@ pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
+recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
+recursesInGroup : TcEnv -> Expr -> Bool
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit

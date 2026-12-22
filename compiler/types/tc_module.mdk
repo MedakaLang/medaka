@@ -95,7 +95,7 @@ import types.tc_env.{
   methodRowsByIdentity,
   methodSlotKey,
   namesToSet,
-  ordinaryEnvBinding,
+  recursiveEnvBinding,
   publicDataDecl,
   publicDataDecls,
   withCtors,
@@ -1895,7 +1895,8 @@ scopedMemberBinding member =
   let binding =
     optionOrElse
       (_ =>
-        ordinaryEnvBinding
+        recursiveEnvBinding
+          member.smOwned.bsArity
           (Forall
             []
             []
@@ -1960,6 +1961,14 @@ alignScopedSchemes (member :: members) ((name, scheme) :: schemes)
   | otherwise = panic "scope/member scheme alignment mismatch"
 alignScopedSchemes _ _ = panic "scope/member scheme arity mismatch"
 
+-- A top-level value's clauses are evaluated when it is forced.
+forcedEnv : ScopedMember -> TcEnv -> TcEnv
+forcedEnv member env = match member.smForce
+  None => env
+  Some _ =>
+    let dyn = env.teDyn
+    { env | teDyn = { dyn | dcForcing = True } }
+
 -- Pass B: infer each member's clauses, unifying with its placeholder.
 -- Phase 73 (bidirectional, signature-driven parameter typing): a member WITH a
 -- signature peels its declared arrow types onto the clause parameter patterns
@@ -1988,7 +1997,11 @@ inferMembers outer sigs grouped xs0 = go xs0
       env.teDyn.dcModule.mcCells.currentFn := m
       let peel = memberPeelSource env.teDyn.dcModule sigs m v
       let effs =
-        inferMemberClauses env peel member.smOwned (clausesOf m grouped)
+        inferMemberClauses
+          (forcedEnv member env)
+          peel
+          member.smOwned
+          (clausesOf m grouped)
       -- The signature is checked against the value the clauses return.
       if member.smSigned.value then
         unifyInto

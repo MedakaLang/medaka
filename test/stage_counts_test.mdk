@@ -672,11 +672,17 @@ test "stage_counts: an editor parses and checks only the four-import entry on op
 
 test "stage_counts: an editor retains a project recording that imports a verified library" = withScratchDir
   (dir =>
-    let src = "import middle.{v}\nmain = v\n"
+    let src = """
+import middle.{v}
+main = v
+"""
     let written = do
       _ <- writeFile
         (dir ++ "/middle.mdk")
-        "import u8 as U8\nexport v = U8.toInt (U8.truncate 42)\n"
+        """
+import u8 as U8
+export v = U8.toInt (U8.truncate 42)
+"""
       writeFile (dir ++ "/main.mdk") src
     match written
       Err e => fail e

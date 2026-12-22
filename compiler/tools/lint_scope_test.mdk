@@ -61,7 +61,11 @@ test "a doctest line makes no use" =
   ]
 
 test "where bindings resolve through their own and the enclosing frames" =
-  let src = "f x y = g x\n  where\n    g z = z + y\n"
+  let src = """
+f x y = g x
+  where
+    g z = z + y
+"""
   expectEach [
     (
       "the call of g",
@@ -101,7 +105,12 @@ test "an as-pattern binds its name and its subpattern" =
   ]
 
 test "every binder form gets its own kind" =
-  let src = "f p = (q => q) (let r = 1 in r)\ng = do\n  s <- pure 1\n  pure s\n"
+  let src = """
+f p = (q => q) (let r = 1 in r)
+g = do
+  s <- pure 1
+  pure s
+"""
   expectEqual
     [
       ("f", BTopLevel),
@@ -117,7 +126,13 @@ test "every binder form gets its own kind" =
 
 test "imports: members, aliases, use counts, and a file's own name shadowing one" =
   let src =
-    "import test.{expectEqual, expectFalse as expectTrue}\nimport test.*\nexpectEqual a b = a\nt = expectEqual 1 1\nu = expectTrue 1\n"
+    """
+import test.{expectEqual, expectFalse as expectTrue}
+import test.*
+expectEqual a b = a
+t = expectEqual 1 1
+u = expectTrue 1
+"""
   let s = buildScopes (parseLocated src)
   expectEach [
     (

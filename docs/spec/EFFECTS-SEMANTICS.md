@@ -407,22 +407,29 @@ one it has when the function is first met. A constructor field typed `Unit ->
 function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead
 "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run, whoever runs it. A
 row still open when its scope closes is one a declaration quantifies, and the
-bound belongs to whoever instantiates it. That leaves one function unbound by
-its slot: one the declaration itself stores at the open row. In `half () = Pair
-reader`, with `reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is
-`<FileRead "cfg/link/*" | e>`, and `reader` is stored before any caller chooses
-`e`. A caller that instantiates the row to `<FileRead "cfg/*">` writes
-`"cfg/link/*"` inside the wider element, and has no expression at which to bind
-what `half` already stored. `reader` then runs under its own row and the bounds
-around its run, so it reaches where `cfg/link` leads when those bounds admit it,
-although the index says `"cfg/*"`. It never reaches past `main`'s manifest. The
-slot's shape is read as late as its row: a slot that is a type variable when the
-function is met, as the first parameter of `push : a -> List a -> List a` is in
-`push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
+bound belongs to whoever instantiates it. In `half () = Pair reader`, with
+`reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is `<FileRead
+"cfg/link/*" | e>`, and `reader` is stored before any caller chooses `e`.
+
+The slot's shape is read as late as its row: a slot that is a type variable when
+the function is met, as the first parameter of `push : a -> List a -> List a` is
+in `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
 bound by that arrow. The members of a list or array literal, and the head of a
 cons, flow into the element type they are joined at. In a composition `g >> h`
 (and `h << g`) the result of `g` flows into the parameter of `h` as an argument
 does, so a function that `g` returns is bound by that parameter's arrow.
+
+**A call runs inside the file bound of the row it is called at**: the row of the
+arrow the callee is applied at, read when the scope around the call closes. This
+holds whatever the function was stored in or passed through on the way, so
+`reader`, taken back out of a `Pair <FileRead "cfg/*">` and called, reaches only
+what `"cfg/*"` admits, although `half` stored it before that row was known. A
+tail still open at the call belongs to the caller of the function around it, and
+that caller's own call is bounded in turn. A call made while a top-level value
+is forced has no such caller, so the row's atoms are all it performs and they
+are its bound. A call that a function without a signature makes to
+a member of its own binding group is not bounded again: it runs inside the call
+that entered the group, and what the member's body calls is bounded there.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -1005,10 +1012,18 @@ expression-directed evidence. Arrow types compose this relation with variance.
 A value qualifier reaches a type metavariable only through a directed flow: an
 argument into a flexible slot (which receives an allowance above the value's
 authority, so several values can converge), a declared parameter, a match
-scrutinee, or an application's result. Undirected unification equates value
-types and erases a top-level qualifier, since it cannot tell which side is the
-value: `p ++ "/x"` equates two Strings, and the result of an operator is a new
-value whose authority is `α`'s business. Ordinary polymorphic identity preserves
+scrutinee, or an application's result; or through an equation with a type that
+carries one. Undirected unification keeps a qualifier at the top of a type as it
+does below it: a metavariable takes the qualified type whole, two qualifiers must
+cover each other, and a qualified type equals an unqualified one only where the
+qualifier admits the domain's top. It cannot tell which side is the value, so it
+may not forget: the unqualified side would then be read at the qualified one.
+Every judgment that knows its direction uses it. The type a caller supplies at a
+clause's parameter flows into that parameter, so `go h = useAll [h]`, with
+`useAll : List (String @"a.com/*") -> …`, takes a `String @"a.com/*"`; a field
+read flows into the type its use gave it; the alternatives of a join, of an
+or-pattern's binder and of an operator's operands flow into one slot. In
+`p ++ "/x"` the result is a new value whose authority is `α`'s business. Ordinary polymorphic identity preserves
 a qualifier through its argument and result flows. Forgetting a qualifier to an
 ordinary value type safely loses precision; inventing one from an unqualified
 value requires the expression-directed proof above. Branches join authorities.
@@ -1336,7 +1351,8 @@ it, not by equating the alternatives: a later use may shape one of them
 (`runPure g`), and the others are then shaped afresh from it, each keeping its
 own latent row, and joined. A use that shapes the join's result first (an
 application, an argument slot, an annotation) decides the join there, by
-equality, as before joins were delayed: a closed slot fixes a callback's row,
+equality of the rows, as before joins were delayed, and with each alternative's
+qualifier within the result's (§4.1): a closed slot fixes a callback's row,
 which a caller-supplied row could meet only by equality. A join nothing
 shaped is decided by equality, as for values that never become functions or
 covariant data. A binding that generalizes

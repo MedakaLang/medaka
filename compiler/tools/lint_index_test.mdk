@@ -276,7 +276,11 @@ twoRoots = mkProjectIndexRoots "" (parseRows "data.hash_map" intId) [
     ["b1"],
     parseRows
       "other.o"
-      "public export data D = D { delta : Int }\ng : Int\ng = 1\n",
+      """
+public export data D = D { delta : Int }
+g : Int
+g = 1
+""",
   ),
 ]
 
@@ -350,9 +354,16 @@ depRoots bLinted =
     ["b1"],
     parseRows
       "other.o"
-      "public export data D = D { delta : Int }\ng : Int\ng = 1\n",
+      """
+public export data D = D { delta : Int }
+g : Int
+g = 1
+""",
   )
-  let c = ("/r/c", ["c1"], parseRows "far.z" "zeta : Int\nzeta = 1\n")
+  let c = ("/r/c", ["c1"], parseRows "far.z" """
+zeta : Int
+zeta = 1
+""")
   let deps = [("/r/a", [("dep", "/r/b")])]
   if bLinted then
     mkProjectIndexDeps "" [] [a, b, c] [] deps
@@ -643,7 +654,11 @@ corruptShardCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
 corruptShardCase dir =
   resultOrPanic
     "test setup: writeFile /b.mdk"
-    (writeFile "\{dir}/b.mdk" "export\nf : Int -> Int\nf x = x\n")
+    (writeFile "\{dir}/b.mdk" """
+export
+f : Int -> Int
+f x = x
+""")
   match buildProjectIndexResult dir
     Err _ => fail "index did not build"
     Ok first =>
@@ -664,13 +679,21 @@ editCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
 editCase dir =
   resultOrPanic
     "test setup: writeFile /b.mdk"
-    (writeFile "\{dir}/b.mdk" "export\nf : Int -> Int\nf x = x\n")
+    (writeFile "\{dir}/b.mdk" """
+export
+f : Int -> Int
+f x = x
+""")
   match buildProjectIndexResult dir
     Err _ => fail "index did not build"
     Ok before =>
       resultOrPanic
         "test setup: writeFile /b.mdk"
-        (writeFile "\{dir}/b.mdk" "export\nf : Int -> Str\nf x = x\n")
+        (writeFile "\{dir}/b.mdk" """
+export
+f : Int -> Str
+f x = x
+""")
       match buildProjectIndexResult dir
         Err _ => fail "index did not rebuild"
         Ok after => expectEach [
@@ -683,11 +706,23 @@ editCase dir =
 -- Found by a birthday search over a free 8-letter trailing comment.
 collideA : String
 collideA =
-  "import list.{map}\n\nexport zorble : Int -> Bool\nzorble n = n > 0\n-- kdyesfjj\n"
+  """
+import list.{map}
+
+export zorble : Int -> Bool
+zorble n = n > 0
+-- kdyesfjj
+"""
 
 collideB : String
 collideB =
-  "import list.{map}\n\nexport zorble : Int -> Char\nzorble n = n > 0\n-- jpsicaii\n"
+  """
+import list.{map}
+
+export zorble : Int -> Char
+zorble n = n > 0
+-- jpsicaii
+"""
 
 test "a same-length edit that collides under the 30-bit hash is still seen" =
   withScratchDir collisionCase
@@ -809,7 +844,11 @@ onlyDisableCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
 onlyDisableCase dir =
   resultOrPanic
     "test setup: writeFile /b.mdk"
-    (writeFile "\{dir}/b.mdk" "export\nf : Int -> Int\nf x = x\n")
+    (writeFile "\{dir}/b.mdk" """
+export
+f : Int -> Int
+f x = x
+""")
   let roster =
     [probeRule "p-project" [NeedsProjectIndex], probeRule "p-plain" []]
   let built = indexRows roster dir False [] []
@@ -852,7 +891,11 @@ stdlibOnlyCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
 stdlibOnlyCase dir =
   resultOrPanic
     "test setup: writeFile /b.mdk"
-    (writeFile "\{dir}/b.mdk" "export\nf : Int -> Int\nf x = x\n")
+    (writeFile "\{dir}/b.mdk" """
+export
+f : Int -> Int
+f x = x
+""")
   let roster = [probeRule "p-stdlib" [NeedsStdlibIndex]]
   let (std, proj) = indexRows roster dir False [] []
   expectTrue (std > 0 && proj == 0)
@@ -962,10 +1005,18 @@ stampCase dir =
   let src = "\{dir}/m.mdk"
   resultOrPanic
     "test setup: writeFile src"
-    (writeFile src "export\nf : Int -> Int\nf x = x\n")
+    (writeFile src """
+export
+f : Int -> Int
+f x = x
+""")
   let firstRun = fileRows True lintParseSource shards "stamp-1" "m" src
   let secondRun = fileRows True lintParseSource shards "stamp-2" "m" src
-  let hash = rowContentHash "export\nf : Int -> Int\nf x = x\n"
+  let hash = rowContentHash """
+export
+f : Int -> Int
+f x = x
+"""
   let text = readFile (rowShardPath shards src)
   expectEach [
     (
@@ -1062,7 +1113,11 @@ projectNeedCase : String -> <IO, FileRead, FileWrite, Exec> Expectation
 projectNeedCase dir =
   resultOrPanic
     "test setup: writeFile /b.mdk"
-    (writeFile "\{dir}/b.mdk" "export\nf : Int -> Int\nf x = x\n")
+    (writeFile "\{dir}/b.mdk" """
+export
+f : Int -> Int
+f x = x
+""")
   expectEach [
     (
       "a project need sees the project rows",
@@ -1111,8 +1166,15 @@ projectRootCase dir =
     (makeDir "\{dir}/loose/inner")
   resultOrPanic
     "test setup: writeFile /proj/medaka.toml"
-    (writeFile "\{dir}/proj/medaka.toml" "[package]\nname = \"p\"\n")
-  let body = "export\nf : Int -> Int\nf x = x\n"
+    (writeFile "\{dir}/proj/medaka.toml" """
+[package]
+name = "p"
+""")
+  let body = """
+export
+f : Int -> Int
+f x = x
+"""
   resultOrPanic
     "test setup: writeFile /proj/sub/b.mdk"
     (writeFile "\{dir}/proj/sub/b.mdk" body)
@@ -1150,7 +1212,11 @@ projectRootCase dir =
 -- run indexes.
 
 staleSource : String
-staleSource = "-- the balance constant `delta`\nf : Int -> Int\nf x = x\n"
+staleSource = """
+-- the balance constant `delta`
+f : Int -> Int
+f x = x
+"""
 
 otherSource : String
 otherSource = "public export data P = P { delta : Int }\n"
@@ -1181,10 +1247,16 @@ otherProjectCase dir =
   resultOrPanic "test setup: makeDir /other" (makeDir "\{dir}/other")
   resultOrPanic
     "test setup: writeFile /proj/medaka.toml"
-    (writeFile "\{dir}/proj/medaka.toml" "[package]\nname = \"p\"\n")
+    (writeFile "\{dir}/proj/medaka.toml" """
+[package]
+name = "p"
+""")
   resultOrPanic
     "test setup: writeFile /other/medaka.toml"
-    (writeFile "\{dir}/other/medaka.toml" "[package]\nname = \"o\"\n")
+    (writeFile "\{dir}/other/medaka.toml" """
+[package]
+name = "o"
+""")
   resultOrPanic
     "test setup: writeFile /proj/a.mdk"
     (writeFile "\{dir}/proj/a.mdk" staleSource)

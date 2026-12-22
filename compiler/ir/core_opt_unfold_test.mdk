@@ -463,7 +463,13 @@ test "a read of a value bound to a nullary constructor becomes the constructor" 
     (passCase
       propagateAll
       "f"
-      "\{shades}k : Shade\nk = Light\nf : Shade\nf = k\nmain = rank f\n")
+      """
+\{shades}k : Shade
+k = Light
+f : Shade
+f = k
+main = rank f
+""")
 
 test "a read of a value bound to a constructor application stays a read" =
   expectCase
@@ -473,7 +479,13 @@ test "a read of a value bound to a constructor application stays a read" =
     (passCase
       propagateAll
       "f"
-      "\{shades}k : Shade\nk = Tint 7\nf : Shade\nf = k\nmain = rank f\n")
+      """
+\{shades}k : Shade
+k = Tint 7
+f : Shade
+f = k
+main = rank f
+""")
 
 test "a constructor value's name rebound by a local is left alone" =
   expectCase
@@ -483,7 +495,13 @@ test "a constructor value's name rebound by a local is left alone" =
     (passCase
       propagateAll
       "f"
-      "\{shades}k : Shade\nk = Light\nf : Shade -> Shade\nf k = k\nmain = rank (f Dark)\n")
+      """
+\{shades}k : Shade
+k = Light
+f : Shade -> Shade
+f k = k
+main = rank (f Dark)
+""")
 
 test "a value marked noinline keeps its reads" =
   expectCase
@@ -493,7 +511,13 @@ test "a value marked noinline keeps its reads" =
     (passCase
       (p => propagateLiteralGlobals ["k"] (inlineAll p))
       "f"
-      "\{shades}k : Shade\nk = Light\nf : Shade\nf = k\nmain = rank f\n")
+      """
+\{shades}k : Shade
+k = Light
+f : Shade
+f = k
+main = rank f
+""")
 
 test "a read whose name a local binder rebinds is left alone" =
   expectCase

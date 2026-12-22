@@ -1,5 +1,5 @@
 # META
-source_lines=1401
+source_lines=1441
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the array-of-tables readers in `stdlib/toml.mdk`.
@@ -15,7 +15,22 @@ import test.{
 
 multi : String
 multi =
-  "[package]\nname = \"p\"\n[[gate]]\nname = \"a\"\nshard = 1\n[[other]]\nname = \"x\"\n[[gate]]\nname = \"b\"\n[[other]]\nname = \"y\"\n[[gate]]\nname = \"c\"\nshard = 3\n"
+  """
+[package]
+name = "p"
+[[gate]]
+name = "a"
+shard = 1
+[[other]]
+name = "x"
+[[gate]]
+name = "b"
+[[other]]
+name = "y"
+[[gate]]
+name = "c"
+shard = 3
+"""
 
 load : String -> Toml
 load src = match parse src
@@ -925,7 +940,11 @@ test "an error names the line it is about, counting blank and comment lines" = e
       "a last line with a newline",
       expectEqual
         (Err "line 3: trailing content after value for key 'k': y")
-        (parse "a = 1\nb = 2\nk = \"v\" y\n"),
+        (parse """
+a = 1
+b = 2
+k = "v" y
+"""),
     ),
     (
       "the first bad line of several",
@@ -955,7 +974,15 @@ test "a repeat is reported at its second definition and names the first" = expec
       expectEqual
         (Err
           "line 7: key 'port' is defined twice (first on line 3); a TOML document defines a key once")
-        (parse "# c\n\nport = 80\nhost = \"h\"\n\n# d\nport = 8080\n"),
+        (parse """
+# c
+
+port = 80
+host = "h"
+
+# d
+port = 8080
+"""),
     ),
     (
       "a key in a table",
@@ -1378,18 +1405,31 @@ prop "an inline table reads as the same members under a table header" (n : Int) 
 
 test "tableNames lists every table a document opens, an empty one included" = expectAll
   [
-    expectEqual (Ok ["a", "b"]) (tableNames "[a]\n[b]\nrun = [\"x\"]\n"),
+    expectEqual (Ok ["a", "b"]) (tableNames """
+[a]
+[b]
+run = ["x"]
+"""),
     expectEqual (Ok ["a"]) (tableNames "[a]\n"),
     expectEqual (Ok []) (tableNames "top = 1\n"),
     expectEqual
       (Ok ["package", "gate.0", "other.0", "gate.1", "other.1", "gate.2"])
       (tableNames multi),
-    expectEqual (Ok ["c.d", "\"x.y\""]) (tableNames "[c.d]\n[\"x.y\"]\n"),
-    expectEqual (Ok ["step.0", "step.1"]) (tableNames "[[step]]\n[[step]]\n"),
+    expectEqual (Ok ["c.d", "\"x.y\""]) (tableNames """
+[c.d]
+["x.y"]
+"""),
+    expectEqual (Ok ["step.0", "step.1"]) (tableNames """
+[[step]]
+[[step]]
+"""),
   ]
 
 test "tableNames refuses what parse refuses" = expectAll [
-  expectErrContains "opened twice" (tableNames "[a]\n[a]\n"),
+  expectErrContains "opened twice" (tableNames """
+[a]
+[a]
+"""),
   expectErrContains "line 2" (tableNames "[a]\nbad line\n"),
 ]
 

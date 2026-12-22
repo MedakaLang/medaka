@@ -1,0 +1,20 @@
+resolve 010.0.0.1: InvalidInput Some "010.0.0.1"
+resolve 127.1: InvalidInput Some "127.1"
+resolve 0x7f.0.0.1: InvalidInput Some "0x7f.0.0.1"
+resolve 2130706433: InvalidInput Some "2130706433"
+resolve 0x7f000001: InvalidInput Some "0x7f000001"
+resolve 127.0.0.01: InvalidInput Some "127.0.0.01"
+resolve 1.2.3.256: InvalidInput Some "1.2.3.256"
+resolve 1.2.3.4.5: InvalidInput Some "1.2.3.4.5"
+resolve 127.0.0.1.: InvalidInput Some "127.0.0.1."
+resolve example.0x1: InvalidInput Some "example.0x1"
+resolve example.1: InvalidInput Some "example.1"
+connect: InvalidInput Some "127.1:1"
+listen: InvalidInput Some "127.1:0"
+connectWithin: InvalidInput Some "127.1:1"
+resolve 127.0.0.1: ok
+resolve ::1: ok
+resolve ::ffff:127.0.0.1: ok
+127.0.0.1.invalid is looked up: True
+1a.0b1.invalid is looked up: True
+0xg is looked up: True

@@ -574,7 +574,10 @@ test "a directory holds a manifest when its listing names medaka.toml, whatever 
     (
       "a regular file",
       manifestFormRow
-        (dir => writeFile "\{dir}/medaka.toml" "[package]\nname = \"p\"\n")
+        (dir => writeFile "\{dir}/medaka.toml" """
+[package]
+name = "p"
+""")
         (True, "read"),
     ),
     (
@@ -599,7 +602,10 @@ test "a directory holds a manifest when its listing names medaka.toml, whatever 
       "a live link",
       manifestFormRow
         (dir => do
-          _ <- writeFile "\{dir}/real.toml" "[package]\nname = \"p\"\n"
+          _ <- writeFile "\{dir}/real.toml" """
+[package]
+name = "p"
+"""
           makeSymlink "real.toml" "\{dir}/medaka.toml")
         (True, "read"),
     ),

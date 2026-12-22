@@ -160,14 +160,15 @@ prepareExpression : ReplSession ->
   Result (List ResError) ReplInput
 prepareExpression state source site body =
   let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
-  -- The entry's body takes the input's span: the run's file bound is placed
-  -- by it.
+  -- The called name alone holds the span, as in parsed source. File bounds are
+  -- placed by span, so one on the call as well would have the function's bound
+  -- placed on the call's result.
   let enter =
     DFunDef
       True
       "main"
       []
-      (ELoc site (EApp (EVar resultName) (ELit LUnit)))
+      (EApp (ELoc site (EVar resultName)) (ELit LUnit))
       site
       noBinderId
   prepare True state source [compute, enter]

@@ -281,8 +281,8 @@ files the queue can read without a compiler.
   2. **Reverse dependency** — a selected project pulls in every project that
      *declares* it, transitively. The edges come from the manifests'
      `[dependencies]` sections, read through the loader's own `readDeps` and
-     compared realpath-canonicalized, so `parsec = "../parsec"` and
-     `pc = "../parsec"` are one edge. **Never** from import names:
+     compared realpath-canonicalized, so `lib = "../lib"` and
+     `l = "../lib"` are one edge. **Never** from import names:
      an import name can coincide with a stdlib module's name, so an `import`-grep
      graph fabricates edges no manifest declares.
   3. **Corpus** — a gate whose registry `corpus` names a project reads that
@@ -292,7 +292,7 @@ files the queue can read without a compiler.
      to a **joint** fixpoint, not two passes.
 - **`test/preflight.sh`** derives the same graph binary-free, from the same two
   files, and widens the local gate set with it — so `make preflight` on a
-  `parsec/` change runs sqlite's oracles and `wasm/diff_sqlite` too.
+  change to a project also runs the gates of the projects that depend on it.
 - **`ci.yml`'s `detect` job** publishes one output, `project_reach`: the literal
   `full`, the literal `none`, or the space-separated projects the diff reaches. It
   hands the changed paths that sit inside a library project to `preflight.sh`

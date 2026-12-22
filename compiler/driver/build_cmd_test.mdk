@@ -138,21 +138,46 @@ test "a missing library names each other dependency line after the deciding one,
   ]
 
 test "a scratch manifest with no dependency and no library names only the project" =
-  expectEqual "[project]\nname = \"p\"\n" (scratchManifestText "p" [] [])
+  expectEqual """
+[project]
+name = "p"
+""" (scratchManifestText "p" [] [])
 
 test "a scratch manifest writes a dependency path holding a quote as TOML reads it back" =
   expectEqual
-    "[project]\nname = \"p\"\n\n[dependencies]\ndep = \"/a\\\"b\"\n"
+    """
+[project]
+name = "p"
+
+[dependencies]
+dep = "/a\\"b"
+"""
     (scratchManifestText "p" [("dep", "/a\"b")] [])
 
 test "a scratch manifest writes each library with its absolute directory, or an empty one for none" =
   expectEqual
-    "[project]\nname = \"p\"\n\n[foreign-libraries]\ntwice = \"/abs/vendor\"\nplain = \"\"\n"
+    """
+[project]
+name = "p"
+
+[foreign-libraries]
+twice = "/abs/vendor"
+plain = ""
+"""
     (scratchManifestText "p" [] [("twice", "/abs/vendor"), ("plain", "")])
 
 test "a scratch manifest quotes a library name that is not a bare key" =
   expectEqual
-    "[project]\nname = \"p\"\n\n[dependencies]\nd = \"/d\"\n\n[foreign-libraries]\n\"stdc++\" = \"/opt/lib\"\n"
+    """
+[project]
+name = "p"
+
+[dependencies]
+d = "/d"
+
+[foreign-libraries]
+"stdc++" = "/opt/lib"
+"""
     (scratchManifestText "p" [("d", "/d")] [("stdc++", "/opt/lib")])
 
 -- A project that declares a library no directory holds, with a target that
@@ -164,7 +189,13 @@ withAbsentLibraryTarget inspect = match makeTempDir ()
     let written = do
       _ <- writeFile
         "\{dir}/medaka.toml"
-        "[package]\nname = \"t\"\n\n[foreign-libraries]\ntwice = \"vendor\"\n"
+        """
+[package]
+name = "t"
+
+[foreign-libraries]
+twice = "vendor"
+"""
       writeFile "\{dir}/main.mdk" "main = 1\n"
     let result = match written
       Err e => fail (hostText e)
@@ -202,7 +233,10 @@ test "the scratch manifest's runtime dependency is a generated package, never th
         expectTrue (contains "/np_runtime_dep_fixture\"\n" manifest),
         expectFalse (contains "stdlib\"" manifest),
         expectEqual
-          (Ok "[package]\nname = \"np_runtime_dep_fixture\"\n")
+          (Ok """
+[package]
+name = "np_runtime_dep_fixture"
+""")
           (readFile "\{shimDir}/medaka.toml"),
         expectEqual
           (Ok "export import runtime.*\n")

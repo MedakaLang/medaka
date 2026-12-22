@@ -115,7 +115,10 @@ main =
 
 -- A type written in a signature, as a parsed `Ty`.
 tyOfSig : String -> Option Ty
-tyOfSig t = match lintParseSource "probeTy : \{t}\nprobeTy = probeTy\n"
+tyOfSig t = match lintParseSource """
+probeTy : \{t}
+probeTy = probeTy
+"""
   Ok ((DTypeSig _ _ ty _) :: _, _) => Some ty
   _ => None
 

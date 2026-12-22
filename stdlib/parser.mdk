@@ -304,14 +304,20 @@ digit = ParserE (satisfyStep (Note "digit") Char.isDigit)
    Err "line 1, column 1: unexpected 'l', expected \"let\"" -}
 export
 string : String -> Parser String
-string s = ParserE (stringStep s (toChars s))
+string s = ParserE (stringStep s (Note (debug s)) (toChars s))
 
-stringStep : String -> Array Char -> Array Char -> Int -> Far -> Step String
-stringStep s want input pos far =
+stringStep : String ->
+  Notes ->
+  Array Char ->
+  Array Char ->
+  Int ->
+  Far ->
+  Step String
+stringStep s name want input pos far =
   if matchesAt want input pos then
     Done s (pos + arrayLength want) far
   else
-    failAt pos (Note (debug s)) far
+    failAt pos name far
 
 matchesAt : Array Char -> Array Char -> Int -> Bool
 matchesAt want input pos = pos + arrayLength want <= arrayLength input && go 0

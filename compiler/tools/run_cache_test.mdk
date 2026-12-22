@@ -153,18 +153,42 @@ test "a second run of an unchanged program runs the kept object" = withScratchDi
 
 test "an edit to the entry or to a module it imports is seen" = withScratchDir
   (dir =>
-    put "\{dir}/lib.mdk" "export\nword : String\nword = \"one\"\n"
-    put "\{dir}/main.mdk" "import lib.{word}\n\nmain = println word\n"
+    put "\{dir}/lib.mdk" """
+export
+word : String
+word = "one"
+"""
+    put "\{dir}/main.mdk" """
+import lib.{word}
+
+main = println word
+"""
     let first = runIn dir [] ["\{dir}/main.mdk"]
     let second = runIn dir [] ["\{dir}/main.mdk"]
-    put "\{dir}/lib.mdk" "export\nword : String\nword = \"two\"\n"
+    put "\{dir}/lib.mdk" """
+export
+word : String
+word = "two"
+"""
     let libEdited = runIn dir [] ["\{dir}/main.mdk"]
     put
       "\{dir}/main.mdk"
-      "import lib.{word}\n\nmain = println (word ++ \"!\")\n"
+      """
+import lib.{word}
+
+main = println (word ++ "!")
+"""
     let entryEdited = runIn dir [] ["\{dir}/main.mdk"]
-    put "\{dir}/lib.mdk" "export\nword : String\nword = \"one\"\n"
-    put "\{dir}/main.mdk" "import lib.{word}\n\nmain = println word\n"
+    put "\{dir}/lib.mdk" """
+export
+word : String
+word = "one"
+"""
+    put "\{dir}/main.mdk" """
+import lib.{word}
+
+main = println word
+"""
     let restored = runIn dir [] ["\{dir}/main.mdk"]
     expectAll [
       expectEqual (0, "one\n", "") first,
@@ -179,7 +203,11 @@ test "a kept run takes this run's arguments and exit code" = withScratchDir
   (dir =>
     put
       "\{dir}/args.mdk"
-      "main =\n  println (debug (args ()))\n  exit (length (args ()))\n"
+      """
+main =
+  println (debug (args ()))
+  exit (length (args ()))
+"""
     let none = runIn dir [] ["\{dir}/args.mdk"]
     let two = runIn dir [] ["\{dir}/args.mdk", "x", "--engine"]
     let one = runIn dir [] ["\{dir}/args.mdk", "y"]
@@ -194,7 +222,13 @@ test "a kept run prints the warnings of the run that prepared it" = withScratchD
   (dir =>
     put
       "\{dir}/warn.mdk"
-      "f : Option Int -> Int\nf x = match x\n  Some n => n\n\nmain = println (f (Some 1))\n"
+      """
+f : Option Int -> Int
+f x = match x
+  Some n => n
+
+main = println (f (Some 1))
+"""
     let first = runIn dir [] ["\{dir}/warn.mdk"]
     let second = runIn dir [] ["\{dir}/warn.mdk"]
     let (code, out, err) = first
@@ -211,7 +245,16 @@ test "a kept run that stops in a top-level value still prints the warnings" = wi
   (dir =>
     put
       "\{dir}/top.mdk"
-      "f : Option Int -> Int\nf x = match x\n  Some n => n\n\ntop : Int\ntop = f None\n\nmain = println top\n"
+      """
+f : Option Int -> Int
+f x = match x
+  Some n => n
+
+top : Int
+top = f None
+
+main = println top
+"""
     let first = runIn dir [] ["\{dir}/top.mdk"]
     let second = runIn dir [] ["\{dir}/top.mdk"]
     let (code, out, err) = first
@@ -271,7 +314,12 @@ test "MEDAKA_VM_LISTING writes the listing of the program that ran" = withScratc
   (dir =>
     put
       "\{dir}/a.mdk"
-      "twice : Int -> Int\ntwice n = n + n\n\nmain = println (twice 21)\n"
+      """
+twice : Int -> Int
+twice n = n + n
+
+main = println (twice 21)
+"""
     let linked = runIn dir ["MEDAKA_VM_LISTING=\{dir}/linked"] ["\{dir}/a.mdk"]
     let closed =
       runIn

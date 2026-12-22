@@ -1637,6 +1637,7 @@ bindingWithStandalone binding source = EnvBinding {
   ebValue = binding.ebValue,
   ebMethodRow = binding.ebMethodRow,
   ebStandalone = Some source,
+  ebRecursiveArity = binding.ebRecursiveArity,
 }
 
 export
@@ -1661,8 +1662,17 @@ extendTermBindings env ((name, scheme) :: rest) =
 -- a name by its binding, never by a spelling an outer let happens to share.
 export
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
-extendLocalVar env n s = { env |
-  teVars = omInsert n (ordinaryEnvBinding s) env.teVars,
+extendLocalVar env n s = extendLocalBinding env n (ordinaryEnvBinding s)
+
+-- A local as its own binding group reads it.
+export
+extendRecursiveVar : TcEnv -> String -> Int -> Scheme -> TcEnv
+extendRecursiveVar env n arity s =
+  extendLocalBinding env n (recursiveEnvBinding arity s)
+
+extendLocalBinding : TcEnv -> String -> EnvBinding -> TcEnv
+extendLocalBinding env n binding = { env |
+  teVars = omInsert n binding env.teVars,
   teAlphaLets = (n, AParam) :: env.teAlphaLets,
   teIsLocal = omInsert n True env.teIsLocal,
 }
@@ -3508,7 +3518,13 @@ ordinaryEnvBinding scheme = EnvBinding {
   ebValue = ordinaryValueScheme scheme,
   ebMethodRow = None,
   ebStandalone = None,
+  ebRecursiveArity = None,
 }
+
+export
+recursiveEnvBinding : Int -> Scheme -> EnvBinding
+recursiveEnvBinding arity scheme =
+  { ordinaryEnvBinding scheme | ebRecursiveArity = Some arity }
 
 ordinaryValueScheme : Scheme -> ValueScheme
 ordinaryValueScheme scheme =
@@ -3520,6 +3536,7 @@ methodEnvBinding row = EnvBinding {
   ebValue = ordinaryValueScheme row.msrScheme,
   ebMethodRow = Some row,
   ebStandalone = None,
+  ebRecursiveArity = None,
 }
 
 export

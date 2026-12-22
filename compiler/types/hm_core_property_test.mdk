@@ -253,12 +253,14 @@ closeG (GFun a b) = GFun (closeG a) (closeG b)
 -- without a literal or a body.
 termSupport : String
 termSupport =
-  "data Box a = Box a\n"
-    ++ "data Pair a b = Pair a b\n"
-    ++ "extern anInt : Int\n"
-    ++ "extern same : a -> a -> a\n"
-    ++ "extern arrow : a -> b -> a -> b\n"
-    ++ "const2 x y = x\n"
+  """
+data Box a = Box a
+data Pair a b = Pair a b
+extern anInt : Int
+extern same : a -> a -> a
+extern arrow : a -> b -> a -> b
+const2 x y = x
+"""
 
 -- A term whose type is exactly `toTy t`, each variable spelled by `name`.
 termWith : (Var -> String) -> GTy -> String
@@ -606,9 +608,12 @@ afterGroup : GTy -> GTy -> String
 afterGroup a b =
   let ta = groundText a
   let tb = groundText b
-  "\{termSupport}f x = const2 x (g x)\ng y = const2 y f\n"
-    ++ "useA = ((f : \{ta} -> \{ta}), (g : \{ta} -> \{ta}))\n"
-    ++ "useB = ((f : \{tb} -> \{tb}), (g : \{tb} -> \{tb}))\n"
+  """
+\{termSupport}f x = const2 x (g x)
+g y = const2 y f
+useA = ((f : \{ta} -> \{ta}), (g : \{ta} -> \{ta}))
+useB = ((f : \{tb} -> \{tb}), (g : \{tb} -> \{tb}))
+"""
 
 insideExpected : GTy -> GTy -> Verdict
 insideExpected a b = if closeG a == closeG b then Accepted else Rejected

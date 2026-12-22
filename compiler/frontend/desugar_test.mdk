@@ -304,7 +304,11 @@ test "desugar keeps `@noinline`, and no other attribute, over a function" = expe
       "over a signature",
       expectEqual
         (Ok [("signature", "f")])
-        (attributesLeft "@noinline\nf : Int -> Int\nf x = x\n"),
+        (attributesLeft """
+@noinline
+f : Int -> Int
+f x = x
+"""),
     ),
     (
       "over a definition",
@@ -324,6 +328,10 @@ test "desugar keeps `@noinline`, and no other attribute, over a function" = expe
     ),
     (
       "another attribute alone",
-      expectEqual (Ok []) (attributesLeft "@inline\nf : Int -> Int\nf x = x\n"),
+      expectEqual (Ok []) (attributesLeft """
+@inline
+f : Int -> Int
+f x = x
+"""),
     ),
   ]

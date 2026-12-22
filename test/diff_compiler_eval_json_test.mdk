@@ -152,7 +152,11 @@ test "a returned imported callback leaves the failing call at its caller's site"
   (dir =>
     let entry = dir ++ "/entry.mdk"
     let helper =
-      "export\nvalPlus : Option Int -> Int\nvalPlus = (Some x) => x + 1\n"
+      """
+export
+valPlus : Option Int -> Int
+valPlus = (Some x) => x + 1
+"""
     let run engine options values = do
       _ <- writeFile
         entry

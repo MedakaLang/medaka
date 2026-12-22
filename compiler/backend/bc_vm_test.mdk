@@ -505,7 +505,15 @@ runSuite dir = expectAll [
 
 listSource : Int -> String
 listSource n =
-  "build : Int -> List Int\nbuild n = if n == 0 then [] else n :: build (n - 1)\nfirst : List Int -> Int\nfirst xs = match xs\n  x :: _ => x\n  [] => 0\nmain = first (build \{n})\n"
+  """
+build : Int -> List Int
+build n = if n == 0 then [] else n :: build (n - 1)
+first : List Int -> Int
+first xs = match xs
+  x :: _ => x
+  [] => 0
+main = first (build \{n})
+"""
 
 defaultListSource : String
 defaultListSource =

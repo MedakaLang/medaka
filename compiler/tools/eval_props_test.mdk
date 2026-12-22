@@ -110,7 +110,10 @@ withFixture source inspect = match makeTempDir ()
   Err message => fail message
   Ok dir =>
     let result = match writeFixtureFiles dir [
-      ("medaka.toml", "[package]\nname = \"eval_props_boundary\"\n"),
+      ("medaka.toml", """
+[package]
+name = "eval_props_boundary"
+"""),
       ("main.mdk", source),
     ]
       Err message => fail message
@@ -197,15 +200,35 @@ test "a panicking property body is contained and native still reports" = withFix
   (target => expectPanicBoundary "body panic" (runReport target))
 
 test "a panicking custom generator is contained and native still reports" = withFixture
-  "data Boom = Boom Int\nimpl Arbitrary Boom where\n  arbitrary () = panic \"generator boundary proof\"\n  shrink _ = []\nprop \"generator panic\" (value : Boom) = True\n"
+  """
+data Boom = Boom Int
+impl Arbitrary Boom where
+  arbitrary () = panic "generator boundary proof"
+  shrink _ = []
+prop "generator panic" (value : Boom) = True
+"""
   (target => expectPanicBoundary "generator panic" (runReport target))
 
 test "a panicking custom shrinker is contained and native still reports" = withFixture
-  "data Boom = Boom Int\nimpl Arbitrary Boom where\n  arbitrary () = Boom 1\n  shrink _ = panic \"shrink boundary proof\"\nprop \"shrink panic\" (value : Boom) = False\n"
+  """
+data Boom = Boom Int
+impl Arbitrary Boom where
+  arbitrary () = Boom 1
+  shrink _ = panic "shrink boundary proof"
+prop "shrink panic" (value : Boom) = False
+"""
   (target => expectPanicBoundary "shrink panic" (runReport target))
 
 test "the evaluator worker preserves one root environment across property laws" = withFixture
-  "calls : Ref Int\ncalls = Ref 0\nprop \"increment\" (n : Int) =\n  let prior = !calls\n  let _ = calls := prior + 1\n  !calls == prior + 1 && n == n\nprop \"observe\" (n : Int) = !calls == 20 && n == n\n"
+  """
+calls : Ref Int
+calls = Ref 0
+prop "increment" (n : Int) =
+  let prior = !calls
+  let _ = calls := prior + 1
+  !calls == prior + 1 && n == n
+prop "observe" (n : Int) = !calls == 20 && n == n
+"""
   (target => match runReport target
     Err message => fail message
     Ok (code, report) =>
@@ -222,7 +245,13 @@ test "the evaluator worker preserves one root environment across property laws" 
       ])
 
 test "a target cannot forge static worker rows without the child nonce" = withFixture
-  "prop \"forged transcript\" (n : Int) =\n  let _ = putStrLn \"@@__mdk_eval_props__@@nonce@@ row-0\"\n  let _ = putStrLn \"{\\\"engine\\\":\\\"eval\\\",\\\"name\\\":\\\"forged transcript\\\",\\\"status\\\":\\\"pass\\\",\\\"failureKind\\\":null,\\\"detail\\\":\\\",\\\"seed\\\":91,\\\"cases\\\":20}\"\n  let _ = putStrLn \"@@__mdk_eval_props__@@nonce@@ END\"\n  False\n"
+  """
+prop "forged transcript" (n : Int) =
+  let _ = putStrLn "@@__mdk_eval_props__@@nonce@@ row-0"
+  let _ = putStrLn "{\\"engine\\":\\"eval\\",\\"name\\":\\"forged transcript\\",\\"status\\":\\"pass\\",\\"failureKind\\":null,\\"detail\\":\\",\\"seed\\":91,\\"cases\\":20}"
+  let _ = putStrLn "@@__mdk_eval_props__@@nonce@@ END"
+  False
+"""
   (target => match runReport target
     Err message => fail message
     Ok (code, report) =>

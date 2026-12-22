@@ -88,6 +88,7 @@ import types.tc_grants.{
   grantOccOf,
   hasFileBoundValue,
   methodGrantOf,
+  moduleValueBounds,
 }
 import types.tc_occurrence.{
   binopDispatchMethod,
@@ -691,9 +692,12 @@ grantPass : GraphCtx -> PassEvidence -> String -> List Decl -> List Decl
 grantPass gctx pe mid prog =
   let st = gctx.graphRun.grants
   let saved = st.gsPassingModule.value
+  let savedBounds = st.gsPassingValueBounds.value
   st.gsPassingModule := mid
+  st.gsPassingValueBounds := moduleValueBounds mid st.gsValueBounds.value
   let result = map (grantDecl gctx pe mid) prog
   st.gsPassingModule := saved
+  st.gsPassingValueBounds := savedBounds
   result
 
 grantDecl : GraphCtx -> PassEvidence -> String -> Decl -> Decl
@@ -855,11 +859,11 @@ grantExpr : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExpr gctx pe e =
   let inner = grantExprInner gctx pe e
   let st = gctx.graphRun.grants
-  if Map.isEmpty st.gsValueBounds.value then
+  if Map.isEmpty st.gsPassingValueBounds.value then
     inner
   else match fileValueKey st.gsPassingModule.value e
     Some key =>
-      let bounds = optionOr [] (omLookup key st.gsValueBounds.value)
+      let bounds = optionOr [] (omLookup key st.gsPassingValueBounds.value)
       fold
         (result (ty, chain) => fileBoundValue gctx chain ty result)
         inner
@@ -868,28 +872,9 @@ grantExpr gctx pe e =
 
 grantExprInner : GraphCtx -> PassEvidence -> Expr -> Expr
 grantExprInner gctx pe (ELam pats body) = ELam pats (grantBody gctx pe body)
-grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
-  (EDictAt n _ ev, args) => match grantOccOf gctx ev
-    Some occ => match occ.goTrailing
-      Some arity =>
-        saturateGrants
-          gctx.graphRun.grants
-          (EVar n)
-          arity
-          (grantTerms gctx occ)
-          (map (grantExpr gctx pe) args)
-      None => mapChildExprs (grantExpr gctx pe) e
-    None => mapChildExprs (grantExpr gctx pe) e
-  (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
-    MethodGrants arity grants =>
-      saturateGrants
-        gctx.graphRun.grants
-        (EMethodAt n r ev)
-        arity
-        grants
-        (map (grantExpr gctx pe) args)
-    NoGrants => mapChildExprs (grantExpr gctx pe) e
-  _ => mapChildExprs (grantExpr gctx pe) e
+grantExprInner gctx pe (e@(EApp _ _))
+  | calleeIsBound gctx e = mapChildExprs (grantExpr gctx pe) e
+  | otherwise = grantApp gctx pe e
 grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
 grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
@@ -934,6 +919,50 @@ grantLocalRhs gctx x e = match localGrantIds gctx x
   [] => e
   ids =>
     prependLocalDicts (map (i => grantParamName x i) (range 0 (listLen ids))) e
+
+-- An application whose head takes grants is saturated with them and its
+-- arguments at once.
+grantApp : GraphCtx -> PassEvidence -> Expr -> Expr
+grantApp gctx pe e = match grantSpine e []
+  (EDictAt n _ ev, args) => match grantOccOf gctx ev
+    Some occ => match occ.goTrailing
+      Some arity =>
+        saturateGrants
+          gctx.graphRun.grants
+          (EVar n)
+          arity
+          (grantTerms gctx occ)
+          (map (grantExpr gctx pe) args)
+      None => mapChildExprs (grantExpr gctx pe) e
+    None => mapChildExprs (grantExpr gctx pe) e
+  (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
+    MethodGrants arity grants =>
+      saturateGrants
+        gctx.graphRun.grants
+        (EMethodAt n r ev)
+        arity
+        grants
+        (map (grantExpr gctx pe) args)
+    NoGrants => mapChildExprs (grantExpr gctx pe) e
+  _ => mapChildExprs (grantExpr gctx pe) e
+
+-- A function applied somewhere in the spine [e] has a bound of its own to be
+-- placed.  The spine is then rebuilt node by node, so the walk meets it.
+calleeIsBound : GraphCtx -> Expr -> Bool
+calleeIsBound gctx e
+  | Map.isEmpty gctx.graphRun.grants.gsPassingValueBounds.value = False
+  | otherwise = go e
+  where
+    go (ELoc _ inner) = go inner
+    go (EApp callee _) = hasValueBound gctx callee || go callee
+    go _ = False
+
+hasValueBound : GraphCtx -> Expr -> Bool
+hasValueBound gctx e =
+  let st = gctx.graphRun.grants
+  match fileValueKey st.gsPassingModule.value e
+    Some key => omHasKey key st.gsPassingValueBounds.value
+    None => False
 
 -- An application spine's head and its arguments, through source-location
 -- wrappers.

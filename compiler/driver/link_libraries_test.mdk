@@ -156,7 +156,13 @@ test "foreign libraries are the string keys of [foreign-libraries]" = expectEach
 
 foreignManifest : String
 foreignManifest =
-  "[foreign-libraries]\nm = \"\" # libm\nmylib = \"vendor/lib\" # mine\nbare = # none\nplain = \"x\"\n"
+  """
+[foreign-libraries]
+m = "" # libm
+mylib = "vendor/lib" # mine
+bare = # none
+plain = "x"
+"""
 
 -- A `#` after a quoted value is a comment, as it is in `[dependencies]`.
 test "a trailing comment on a foreign library value is not part of its directory" = withScratchDir

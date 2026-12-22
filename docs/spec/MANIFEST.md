@@ -269,7 +269,7 @@ not part of the value.
 
 ```toml
 [dependencies]
-parsec = "../parsec"   # a comment after the value is allowed
+shapes = "../shapes"   # a comment after the value is allowed
 ```
 
 Each line is `name = "value"`, and the value is either a path or a git source (see
@@ -277,8 +277,8 @@ Each line is `name = "value"`, and the value is either a path or a git source (s
 directory of the manifest that holds the line (an absolute path is kept as written);
 `..` is left for the operating system to resolve. The key is the first segment of
 every import from that package, and it is the package's own `[package] name`:
-`parsec = "../parsec"` makes `parsec.lib.parser` the module `lib/parser.mdk` of a directory
-whose manifest names the package `parsec`.
+`shapes = "../shapes"` makes `shapes.lib.circle` the module `lib/circle.mdk` of a directory
+whose manifest names the package `shapes`.
 
 A package is the directory of a manifest. The entry's package is the directory of
 the nearest manifest above the entry file; its dependencies are the lines of its

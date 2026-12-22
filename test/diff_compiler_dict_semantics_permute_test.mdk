@@ -670,8 +670,17 @@ test "DICT-SEMANTICS section 4: declaration-order permutation keeps verdict, run
 -- A file's trailing blank line travels with its last chunk, so a reordered file
 -- can gain a blank line between imports; only the order of lines is asserted.
 test "the import permuter reverses a hub's lines and moves nothing else" =
-  let hub = "-- hub\nexport import pa.{IA, mth}\nexport import pb.{IB, mth}\n"
-  let entry = "import hub.{mth}\nimport dflt.{dflt}\n\nmain = mth dflt\n"
+  let hub = """
+-- hub
+export import pa.{IA, mth}
+export import pb.{IB, mth}
+"""
+  let entry = """
+import hub.{mth}
+import dflt.{dflt}
+
+main = mth dflt
+"""
   expectAll [
     expectEqual
       ["-- hub", "export import pb.{IB, mth}", "export import pa.{IA, mth}"]

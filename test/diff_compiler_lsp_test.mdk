@@ -606,7 +606,10 @@ gradeImportedNonSibling s = somes [
 -- # The sessions that reach an analysis a publish kept
 
 manifest : (String, String)
-manifest = ("medaka.toml", "[package]\nname = \"kept\"\n")
+manifest = ("medaka.toml", """
+[package]
+name = "kept"
+""")
 
 sibFiles : List (String, String)
 sibFiles = [
@@ -1748,7 +1751,13 @@ unknownTargetProject : String -> String -> <FileWrite, IO> Result String Unit
 unknownTargetProject dir main = layOut "\{dir}/app" [
   (
     "medaka.toml",
-    "[package]\nname = \"app\"\n\n[target]\nprofile = \"nope\"\n",
+    """
+[package]
+name = "app"
+
+[target]
+profile = "nope"
+""",
   ),
   ("main.mdk", main),
 ]
@@ -1835,7 +1844,10 @@ test "a stdlib import resolves for a server started in a project" = withScratchD
 
 test "a stdlib import resolves again after a change in a project with a manifest" = withScratchDir
   (dir => match layOut dir [
-    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("medaka.toml", """
+[package]
+name = "app"
+"""),
     ("main.mdk", stdlibImporter),
   ]
     Err e => fail e
@@ -1956,14 +1968,27 @@ overrideProject dir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\ngamma = \"../gamma2\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+alpha = "../alpha"
+gamma = "../gamma2"
+""",
     ),
     ("main.mdk", aliasedMain),
   ]
   _ <- layOut "\{dir}/alpha" [
     (
       "medaka.toml",
-      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+      """
+[package]
+name = "alpha"
+
+[dependencies]
+gamma = "../gamma1"
+""",
     ),
     (
       "api.mdk",
@@ -1971,11 +1996,17 @@ overrideProject dir = do
     ),
   ]
   _ <- layOut "\{dir}/gamma1" [
-    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("medaka.toml", """
+[package]
+name = "gamma"
+"""),
     ("core.mdk", gammaCore1),
   ]
   layOut "\{dir}/gamma2" [
-    ("medaka.toml", "[package]\nname = \"gamma\"\n"),
+    ("medaka.toml", """
+[package]
+name = "gamma"
+"""),
     ("core.mdk", gammaCore2),
   ]
 
@@ -2062,7 +2093,13 @@ upwardProject dir depPath alphaDir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"\{depPath}\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+alpha = "\{depPath}"
+""",
     ),
     ("apponly.mdk", """
       export
@@ -2072,7 +2109,10 @@ upwardProject dir depPath alphaDir = do
     ("main.mdk", aliasedMain),
   ]
   layOut "\{dir}/\{alphaDir}" [
-    ("medaka.toml", "[package]\nname = \"alpha\"\n"),
+    ("medaka.toml", """
+[package]
+name = "alpha"
+"""),
     ("api.mdk", apponlyApi),
   ]
 
@@ -2111,12 +2151,21 @@ nestedDepProject dir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nd = \"../d\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+d = "../d"
+""",
     ),
     ("main.mdk", nestedMain),
   ]
   _ <- layOut "\{dir}/d" [
-    ("medaka.toml", "[package]\nname = \"d\"\n"),
+    ("medaka.toml", """
+[package]
+name = "d"
+"""),
     (
       "api.mdk",
       """import inner.y as Y
@@ -2128,7 +2177,10 @@ val = Y.val
     ),
   ]
   layOut "\{dir}/d/inner" [
-    ("medaka.toml", "[package]\nname = \"inner\"\n"),
+    ("medaka.toml", """
+[package]
+name = "inner"
+"""),
     (
       "y.mdk",
       """export
@@ -2171,7 +2223,10 @@ test "an import fault in a dependency's module under the project directory is pu
 ownModuleFaultProject : String -> <FileWrite, IO> Result String Unit
 ownModuleFaultProject dir = do
   _ <- layOut "\{dir}/dep" [
-    ("medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("medaka.toml", """
+[package]
+name = "dep"
+"""),
     ("m.mdk", """export
 g : Int
 g = 1
@@ -2180,7 +2235,13 @@ g = 1
   layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+dep = "../dep"
+""",
     ),
     (
       "helper.mdk",
@@ -2238,7 +2299,13 @@ packageFaultProject dir = match mapErr display (makeDirAll (dir ++ "/app"))
   Ok _ => layOut dir [
     (
       "app/medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nbeta = \"../beta\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+beta = "../beta"
+""",
     ),
     ("app/main.mdk", betaMain),
   ]
@@ -2312,11 +2379,21 @@ soloMain : String
 soloMain = "main = println \"hi\"\n"
 
 refusedManifest : String
-refusedManifest = "[package]\nname = \"app\"\nx = junk\n"
+refusedManifest = """
+[package]
+name = "app"
+x = junk
+"""
 
 missingDepManifest : String
 missingDepManifest =
-  "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+  """
+[package]
+name = "app"
+
+[dependencies]
+x = "../nonexist"
+"""
 
 -- The checks of a buffer that imports nothing in a project whose manifest is
 -- refused: one fault on the manifest and the same one at the start of the
@@ -2424,11 +2501,21 @@ depFaultProject dir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+dep = "../dep"
+""",
     ),
   ]
   layOut "\{dir}/dep" [
-    ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
+    ("medaka.toml", """
+[package]
+name = "dep"
+x = junk
+"""),
     ("m.mdk", """
       export
       two : Int
@@ -2443,23 +2530,49 @@ twoRootsProject dir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"../alpha\"\nbeta = \"../beta\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+alpha = "../alpha"
+beta = "../beta"
+""",
     ),
   ]
   _ <- layOut "\{dir}/alpha" [
     (
       "medaka.toml",
-      "[package]\nname = \"alpha\"\n\n[dependencies]\ngamma = \"../gamma1\"\n",
+      """
+[package]
+name = "alpha"
+
+[dependencies]
+gamma = "../gamma1"
+""",
     ),
   ]
   _ <- layOut "\{dir}/beta" [
     (
       "medaka.toml",
-      "[package]\nname = \"beta\"\n\n\n[dependencies]\ngamma = \"../gamma2\"\n",
+      """
+[package]
+name = "beta"
+
+
+[dependencies]
+gamma = "../gamma2"
+""",
     ),
   ]
-  _ <- layOut "\{dir}/gamma1" [("medaka.toml", "[package]\nname = \"gamma\"\n")]
-  layOut "\{dir}/gamma2" [("medaka.toml", "[package]\nname = \"gamma\"\n")]
+  _ <- layOut "\{dir}/gamma1" [("medaka.toml", """
+[package]
+name = "gamma"
+""")]
+  layOut "\{dir}/gamma2" [("medaka.toml", """
+[package]
+name = "gamma"
+""")]
 
 faultDepImporter : String
 faultDepImporter = """import dep.m.{two}
@@ -2550,7 +2663,12 @@ test "a two-roots fault is published on each manifest at its line, for a buffer 
 
 -- Two faults in one manifest, at its lines 3 and 4.
 severalFaultsManifest : String
-severalFaultsManifest = "[package]\nname = \"app\"\nsite-root = 5\nx = junk\n"
+severalFaultsManifest = """
+[package]
+name = "app"
+site-root = 5
+x = junk
+"""
 
 -- A manifest with several faults publishes one diagnostic per fault, each at
 -- its line and once, the package graph's before the root-only keys', and the
@@ -2593,7 +2711,13 @@ bothFaultedProject dir = do
   layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\nsite-root = 5\n[dependencies]\ndep = \"../dep\"\n",
+      """
+[package]
+name = "app"
+site-root = 5
+[dependencies]
+dep = "../dep"
+""",
     ),
   ]
 
@@ -2703,7 +2827,11 @@ internalDepProject rootGrant dir = do
     ("main.mdk", internalDepImporter),
   ]
   layOut "\{dir}/dep" [
-    ("medaka.toml", "[package]\nname = \"dep\"\nallow-internal = true\n"),
+    ("medaka.toml", """
+[package]
+name = "dep"
+allow-internal = true
+"""),
     ("m.mdk", internalDepModule),
   ]
 
@@ -2837,7 +2965,10 @@ main = println (intToString (f 1))
 -- A project of `util.mdk` with [util] as its text and two importers of it.
 utilProject : String -> String -> <FileWrite, IO> Result String Unit
 utilProject dir util = layOut dir [
-  ("medaka.toml", "[package]\nname = \"app\"\n"),
+  ("medaka.toml", """
+[package]
+name = "app"
+"""),
   ("util.mdk", util),
   ("a.mdk", utilMain),
   ("b.mdk", utilMain),
@@ -3109,7 +3240,11 @@ main = println (intToString g)
 sharedDepProjects : String -> <FileWrite, IO> Result String Unit
 sharedDepProjects dir = do
   _ <- layOut "\{dir}/dep" [
-    ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
+    ("medaka.toml", """
+[package]
+name = "dep"
+x = junk
+"""),
     ("m.mdk", depMSrc),
   ]
   _ <- layOut "\{dir}/p" (dependentOf "p")
@@ -3119,7 +3254,13 @@ dependentOf : String -> List (String, String)
 dependentOf name = [
   (
     "medaka.toml",
-    "[package]\nname = \"\{name}\"\n\n[dependencies]\ndep = \"../dep\"\n",
+    """
+[package]
+name = "\{name}"
+
+[dependencies]
+dep = "../dep"
+""",
   ),
   ("main.mdk", depMMain),
 ]
@@ -3157,12 +3298,21 @@ brokenDepProject dir = do
   _ <- layOut "\{dir}/app" [
     (
       "medaka.toml",
-      "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n",
+      """
+[package]
+name = "app"
+
+[dependencies]
+dep = "../dep"
+""",
     ),
     ("main.mdk", depMain),
   ]
   layOut "\{dir}/dep" [
-    ("medaka.toml", "[package]\nname = \"dep\"\n"),
+    ("medaka.toml", """
+[package]
+name = "dep"
+"""),
     ("m.mdk", brokenDepSrc),
   ]
 
@@ -3486,7 +3636,13 @@ test "an override note one project's root puts on a manifest stays while another
     Ok _ => match layOut "\{dir}/app2" [
       (
         "medaka.toml",
-        "[package]\nname = \"app2\"\n\n[dependencies]\nalpha = \"../alpha\"\n",
+        """
+[package]
+name = "app2"
+
+[dependencies]
+alpha = "../alpha"
+""",
       ),
       ("main.mdk", aliasedMain),
     ]
@@ -4652,7 +4808,10 @@ f x = x
 
 test "definition reuses open strict-rejected sibling syntax" = withScratchDir
   (dir => match layOut dir [
-    ("medaka.toml", "[project]\nname = \"syntaxcache\"\n"),
+    ("medaka.toml", """
+[project]
+name = "syntaxcache"
+"""),
     ("lib.mdk", "export value = 1\n"),
     ("main.mdk", """import lib.{value}
 main = value
@@ -4721,7 +4880,10 @@ u = h
 -- answers, keeps running and exits 0.
 test "hover in a module resolve rejected answers and the server survives" = withScratchDir
   (dir => match layOut dir [
-    ("medaka.toml", "[project]\nname = \"hoverreject\"\n"),
+    ("medaka.toml", """
+[project]
+name = "hoverreject"
+"""),
     ("method.mdk", aliasPickModule),
     ("main.mdk", pickingMain),
   ]
@@ -4753,7 +4915,10 @@ test "hover in a module resolve rejected answers and the server survives" = with
 -- must answer with the importer's own type and the server must exit 0.
 test "hover in a clean module over a resolve-rejected dependency answers and the server survives" = withScratchDir
   (dir => match layOut dir [
-    ("medaka.toml", "[project]\nname = \"hoverimporter\"\n"),
+    ("medaka.toml", """
+[project]
+name = "hoverimporter"
+"""),
     ("method.mdk", aliasPickModule),
     ("dep.mdk", pickingDep),
     ("main.mdk", importingMain),
@@ -4780,7 +4945,10 @@ test "hover in a clean module over a resolve-rejected dependency answers and the
 
 test "project definition retains requested root across cache eviction" = withScratchDir
   (dir => match layOut dir [
-    ("medaka.toml", "[project]\nname = \"capacity\"\n"),
+    ("medaka.toml", """
+[project]
+name = "capacity"
+"""),
     ("a.mdk", "export value = 1\n"),
     ("b.mdk", "export b = 1\n"),
     ("c.mdk", "export c = 1\n"),
@@ -4824,7 +4992,10 @@ test "closing another project keeps an open broken dependency last good source" 
     let a = dir ++ "/a"
     let b = dir ++ "/b"
     let files = [
-      ("medaka.toml", "[project]\nname = \"lifetime\"\n"),
+      ("medaka.toml", """
+[project]
+name = "lifetime"
+"""),
       ("dep.mdk", """
         export
         value = "disk"
@@ -4885,7 +5056,10 @@ test "cached open sibling preserves or-pattern references across edits" =
 main = value
 """
   withScratchDir (dir => match layOut dir [
-    ("medaka.toml", "[project]\nname = \"orcache\"\n"),
+    ("medaka.toml", """
+[project]
+name = "orcache"
+"""),
     ("lib.mdk", "export value = 1\n"),
     ("main.mdk", mainSource),
   ]
@@ -4972,11 +5146,17 @@ who = "\{tag}"
 linkedProject : String -> <FileWrite, Exec, IO> Result String Unit
 linkedProject dir = do
   _ <- layOut "\{dir}/app" [
-    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("medaka.toml", """
+[package]
+name = "app"
+"""),
     ("helper.mdk", helperOf "APP"),
   ]
   _ <- layOut "\{dir}/app/sub" [
-    ("medaka.toml", "[package]\nname = \"sub\"\n"),
+    ("medaka.toml", """
+[package]
+name = "sub"
+"""),
     ("helper.mdk", helperOf "SUB"),
     ("x.mdk", linkedSrc),
   ]
@@ -5029,9 +5209,15 @@ test "an open file that links into a nested package is loaded in that package" =
 -- which only package `b` has).
 crossLinkedProject : String -> <FileWrite, Exec, IO> Result String Unit
 crossLinkedProject dir = do
-  _ <- layOut "\{dir}/a" [("medaka.toml", "[package]\nname = \"a\"\n")]
+  _ <- layOut "\{dir}/a" [("medaka.toml", """
+[package]
+name = "a"
+""")]
   _ <- layOut "\{dir}/b" [
-    ("medaka.toml", "[package]\nname = \"b\"\n"),
+    ("medaka.toml", """
+[package]
+name = "b"
+"""),
     ("zh.mdk", """export
 zz : Int
 zz = 3
@@ -5742,7 +5928,10 @@ test "a change reaches a reader two imports away, and the reader between states 
     let mid = "file://\{realDir dir}/mid.mdk"
     let util = "file://\{realDir dir}/util.mdk"
     match layOut dir [
-      ("medaka.toml", "[package]\nname = \"app\"\n"),
+      ("medaka.toml", """
+[package]
+name = "app"
+"""),
       ("util.mdk", goodUtil),
       ("mid.mdk", midSrc),
       ("a.mdk", midMain),
@@ -5927,7 +6116,10 @@ unknownImportSrc = """
 -- `import` line, not at the top of the file.
 test "an open file importing an unknown module is published at its import line with the available modules" = withScratchDir
   (dir => match layOut "\{dir}/app" [
-    ("medaka.toml", "[package]\nname = \"app\"\n"),
+    ("medaka.toml", """
+[package]
+name = "app"
+"""),
     ("e.mdk", unknownImportSrc),
   ]
     Err e => fail e
@@ -6214,7 +6406,10 @@ definitionInScratch : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Expectation
 definitionInScratch name text line col dir = match layOut dir [
-  ("medaka.toml", "[project]\nname = \"\{name}\"\n"),
+  ("medaka.toml", """
+[project]
+name = "\{name}"
+"""),
   ("a.mdk", "public export data R = R { v : Int }\n"),
   ("main.mdk", text),
 ]

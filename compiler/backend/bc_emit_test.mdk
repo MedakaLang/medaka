@@ -749,7 +749,10 @@ test "wide record updates allocate one result rather than copying per replacemen
   let initial = join ", " (map (++ " = 1") labels)
   let updates = join ", " (map (++ " = 2") labels)
   withObject
-    "data R = R { \{declarations} }\nmain = { (R { \{initial} }) | \{updates} }\n"
+    """
+data R = R { \{declarations} }
+main = { (R { \{initial} }) | \{updates} }
+"""
     (object => expectAll [
       expectEqual
         2

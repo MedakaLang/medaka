@@ -512,9 +512,15 @@ test "raw prefix needs a token start and an adjacent quote" = expectAll [
 
 test "an unterminated string spans its opening quote to EOF" = expectAll [
   expectEqual (Some (4, 8)) (unterminatedAt "x = \"abc"),
-  expectEqual (Some (4, 14)) (unterminatedAt "x = \"ab\ny = 1\n"),
+  expectEqual (Some (4, 14)) (unterminatedAt """
+x = "ab
+y = 1
+"""),
   expectEqual (Some (4, 10)) (unterminatedAt "x = \"\"\"abc"),
-  expectEqual (Some (13, 19)) (unterminatedAt "a = \"ok\"\nb = \"oops\n"),
+  expectEqual (Some (13, 19)) (unterminatedAt """
+a = "ok"
+b = "oops
+"""),
   expectEqual (Some (4, 14)) (unterminatedAt "x = \"a\\{1}tail"),
   expectEqual (Some (4, 22)) (unterminatedAt "x = \"\"\"a\\{1}b\\{2}\ntail"),
   expectEqual (Some (4, 8)) (unterminatedAt "x = \"ab\\"),
@@ -534,7 +540,11 @@ test "unterminated raw literals are located at the r" = expectAll [
   expectEqual (Some (4, 11)) (unterminatedAt "x = r\"\"\"abc"),
   expectEqual (Some (4, 9)) (unterminatedAt "x = r\"abc"),
   expectEqual (Some (4, 8)) (unterminatedAt "x = r\"ab\nc\""),
-  expectEqual (Some (4, 8)) (unterminatedAt "x = r\"ab\ny = 1\nz = 2\n"),
+  expectEqual (Some (4, 8)) (unterminatedAt """
+x = r"ab
+y = 1
+z = 2
+"""),
   expectEqual (Some (4, 8)) (unterminatedAt "x = r\"\"\""),
   expectEqual None (unterminatedAt "x = r"),
 ]

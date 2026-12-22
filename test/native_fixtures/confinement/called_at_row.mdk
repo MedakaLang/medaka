@@ -1,0 +1,54 @@
+-- A call runs inside the file bound of the row it is called at, whatever its
+-- function was stored in first.  `reader` may read through cfg/link by its own
+-- row, and `main` may read outdir/, so only the row of each call can refuse.
+-- run.sh installs cfg/link -> ../outdir/sub.
+import async.{liftIO, run}
+
+type Read = Result String String
+
+reader : Unit -> <FileRead "cfg/link/*"> Read
+reader () = readFile "cfg/link/a.txt"
+
+inside : Unit -> <FileRead "cfg/*"> Read
+inside () = readFile "cfg/a.txt"
+
+at : (p : String) -> Unit -> <FileRead p> Read
+at p () = readFile p
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+data Pair (e : Effect) = Pair (Unit -> <e> Read) (Unit -> <e> Read)
+
+runPair (Pair f g) = "\{said (f ())} | \{said (g ())}"
+
+-- Each stores `reader` before a caller chooses the rest of the row.
+half () = Pair reader
+both : (Unit -> <e> Read) -> (Unit -> <e> Read) -> <e> String
+both f g = "\{said (f ())} | \{said (g ())}"
+partial () = both reader
+later () = deferThen (liftIO reader)
+
+-- The row's tail is `tailed`'s caller's to choose.
+tailed () = (reader : Unit -> <FileRead "cfg/*" | e> Read) ()
+
+outer : Unit -> <FileRead "outdir/*"> Read
+outer () = readFile "outdir/sub/a.txt"
+
+main =
+  println "outer: \{said (outer ())}"
+  println "own row: \{said (reader ())}"
+  println "stored: \{runPair (half () inside)}"
+  println "partial: \{partial () inside}"
+  println
+    "async: \{run (later () (a => deferThen (liftIO inside) (b => deferPure "\{said a} | \{said b}")))}"
+  println
+    "tail here: \{said ((reader : Unit -> <FileRead "cfg/*" | e> Read) ())}"
+  println "tail in a function: \{said (tailed ())}"
+  println
+    "lambda: \{said ((u => (reader : Unit -> <FileRead "cfg/*" | e> Read) u) ())}"
+  println
+    "granted head: \{said ((at "cfg/link/a.txt" : Unit -> <FileRead "cfg/*" | e> Read) ())}"
+  println
+    "piped: \{said (() |> (reader : Unit -> <FileRead "cfg/*" | e> Read))}"

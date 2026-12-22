@@ -48,7 +48,17 @@ test "malformed TOML fails closed, prefixed with the origin" = expectTrue
 -- ── duplicate row ────────────────────────────────────────────────────────────
 duplicateRowSrc : String
 duplicateRowSrc =
-  "[[entry]]\nfile = \"a.mdk\"\nrule = \"rule-x\"\ncount = 1\n\n[[entry]]\nfile = \"a.mdk\"\nrule = \"rule-x\"\ncount = 2\n"
+  """
+[[entry]]
+file = "a.mdk"
+rule = "rule-x"
+count = 1
+
+[[entry]]
+file = "a.mdk"
+rule = "rule-x"
+count = 2
+"""
 
 test "a duplicate (file, rule) row fails closed rather than picking one" = expectEqual
   "origin.toml: duplicate row for 'a.mdk' / rule-x"
@@ -59,7 +69,12 @@ test "a duplicate (file, rule) row fails closed rather than picking one" = expec
 -- ── negative count ───────────────────────────────────────────────────────────
 negativeCountSrc : String
 negativeCountSrc =
-  "[[entry]]\nfile = \"a.mdk\"\nrule = \"rule-x\"\ncount = -1\n"
+  """
+[[entry]]
+file = "a.mdk"
+rule = "rule-x"
+count = -1
+"""
 
 test "a negative count fails closed rather than being clamped" = expectEqual
   "origin.toml: [[entry]] #0 has a negative count"
@@ -69,7 +84,11 @@ test "a negative count fails closed rather than being clamped" = expectEqual
 
 -- ── missing `count` field ────────────────────────────────────────────────────
 missingCountSrc : String
-missingCountSrc = "[[entry]]\nfile = \"a.mdk\"\nrule = \"rule-x\"\n"
+missingCountSrc = """
+[[entry]]
+file = "a.mdk"
+rule = "rule-x"
+"""
 
 test "an entry missing the count field fails closed rather than assuming 0" = expectEqual
   "origin.toml: [[entry]] #0 needs file, rule and count"
@@ -98,7 +117,12 @@ knownRules = ["rule-x", "rule-y"]
 
 exemptRowSrc : String -> String -> String
 exemptRowSrc rules reason =
-  "[[entry]]\nfile = \"a.mdk\"\nrules = [\{rules}]\nreason = \"\{reason}\"\n"
+  """
+[[entry]]
+file = "a.mdk"
+rules = [\{rules}]
+reason = "\{reason}"
+"""
 
 exemptTableOf : String -> LintExempt
 exemptTableOf src = match parseLintExempt knownRules "ex.toml" src
@@ -129,7 +153,11 @@ test "an exempt row with an empty reason is an error naming the row" =
 test "an exempt row without a reason field is an error naming the row" =
   expectEqual
     "ex.toml: [[entry]] #0 ('a.mdk') needs file, rules and reason"
-    (exemptErrOf "[[entry]]\nfile = \"a.mdk\"\nrules = [\"rule-x\"]\n")
+    (exemptErrOf """
+[[entry]]
+file = "a.mdk"
+rules = ["rule-x"]
+""")
 
 test "an exempt row naming an unknown rule is an error naming the row" =
   expectEqual
