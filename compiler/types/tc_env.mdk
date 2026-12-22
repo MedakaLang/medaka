@@ -2828,6 +2828,7 @@ ceRowDoneKey r = regKeyRender (ceRowKey r)
 -- union `ieCandidatesFor*` applies -- `ieImplExistsForHead`. Audit this set as
 -- a SET, not one member at a time -- [T-GLOBAL-TABLE]'s discipline for any table
 -- a new AST constructor or a new bucket population could reach.
+export
 implMethodNameTc : ImplMethod -> String
 implMethodNameTc (ImplMethod n _ _) = n
 

@@ -1826,6 +1826,15 @@ generalizeBindingDeclared dyn declared residual force t =
   defaultSourcelessAuthorities dyn.dcModule declared force t
   quantifyFree dyn.dcModule residual force t
 
+-- Whether generalizing [t] at the current level would quantify nothing: no type,
+-- row or authority variable of it is the binding's own.
+export
+quantifiesNothing : ModuleCtx -> Mono -> Bool
+quantifiesNothing mctx t =
+  isEmptyL (freeGenVars mctx.mcCells.currentLevel.value t)
+    && isEmptyL (freeEffvars mctx t)
+    && isEmptyL (freeAuthvars mctx t)
+
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 quantifyFree mctx residual force t =
   Forall
@@ -1887,6 +1896,7 @@ variableEscaped outer m = match normalize m
     _ => False
   _ => False
 
+export
 freeGenVars : Int -> Mono -> List Int
 freeGenVars lvl t = match normalize t
   TVar cell => if tyvarLevel cell > lvl then [tyvarId cell] else []

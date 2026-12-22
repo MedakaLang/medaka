@@ -56,9 +56,12 @@ rather than crashing, because it runs while formatting an error message.
 ## Generalization is value-restricted (Phase 66)
 
 `let`/`do`-`let` bindings are only generalized when their RHS is a **syntactic
-value**. The gate is `isNonexpansive` (`tc_groups.mdk`) — literal / var / lambda; tuple or
-list-literal of values; `ELoc`/`EAnnot` transparent — *everything else, including
-all applications, is expansive*. Generalization goes through
+value**. The gate is `valueObstacle` (`tc_groups.mdk`) — literal / var / lambda; tuple,
+list-literal, record or constructor application of values; `ELoc`/`EAnnot` transparent —
+*everything else, including every other application, is expansive*. A method, a
+constrained name or a numeric literal resolved at an instance is a value only if the
+definition it selects there is one, or the binding keeps the constraint
+(DICT-SEMANTICS §4.1 G2). `isNonexpansive` is the earlier, coarser question of form. Generalization goes through
 `genBindingRestricted isValue t` (`tc_groups.mdk`), not bare `generalize` (`tc_unify.mdk`), at every
 binding site.
 
@@ -139,7 +142,7 @@ layer table is in `compiler/types/ARCHITECTURE.md` (section "Layer order"), and 
 | Area | Real names |
 |---|---|
 | Unification / generalization | `tc_unify.mdk`: `unify`, `generalize`, `instantiate`, `freshVar`, `enterLevel`/`exitLevel`, `lowerToCurrent`, `occursAdjust`; `repr.mdk`: `normalize`; `tc_state.mdk`: `freshModuleCtx` |
-| Value restriction | `tc_groups.mdk`: `isNonexpansive`, `genBindingRestricted`; `tc_unify.mdk`: `lowerToCurrent`, `occursAdjust` |
+| Value restriction | `tc_groups.mdk`: `valueObstacle`, `isNonexpansive`, `genBindingRestricted`; `tc_unify.mdk`: `lowerToCurrent`, `occursAdjust` |
 | Errors / rendering | `tc_diag.mdk`: `pushTypeError`, `pushTypeErrorOnce`, `pushTypeErrorOnceAt`, `pushTypeErrorHelpFixAt`; `tc_state.mdk`: `mctxAt`; `repr.mdk`: `ppMono`, `ppScheme`, `ppMonosShared`; `tc_diag_text.mdk`: the context-free message builders |
 | Group inference (letrec/SCC) | `tc_module.mdk`: `processSCCs` → `processSCC`; `tc_groups.mdk`: `sccSchemes`, `isLetrecGroup` |
 | Constraint obligations | `tc_occurrence.mdk`: `recordCallObligations`, `recordImplObligation`; `tc_unify.mdk`: `recordSchemeCallObligations`; `schemeObligationsRef` is a `ModuleCells` cell. `allConcreteHeads` (`tc_mono.mdk`) is the is-it-ground test the obligation checkers gate on (`checkCallObligationsU`, `checkReqOne` in `tc_solve_check.mdk`). |

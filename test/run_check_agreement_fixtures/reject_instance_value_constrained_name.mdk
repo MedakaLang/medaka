@@ -1,0 +1,32 @@
+-- `mk` is a function of its `Holder f` dictionary; at a known instance its body runs
+-- once and allocates, so `cell = mk` is no value.  DICT-SEMANTICS section 4.1 G2.
+data Cell a = Cell (Ref (Option a))
+
+put : Cell a -> a -> Unit
+put (Cell r) v = r := Some v
+
+runPure : Cell (Unit -> Unit) -> Unit
+runPure (Cell r) = match !r
+  Some f => f ()
+  None => ()
+
+fill : Cell (Unit -> <Stderr> Unit) -> Unit
+fill c = put c (_ => ePutStrLn "LEAK")
+
+interface Holder f where
+  hole : f a
+  tag : f a -> Int
+
+impl Holder Cell where
+  hole = Cell (Ref None)
+  tag _ = 1
+
+mk : Holder f => f a
+mk = hole
+
+cell : Cell a
+cell = mk
+
+main =
+  fill cell
+  runPure cell

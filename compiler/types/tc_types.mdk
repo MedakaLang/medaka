@@ -1689,6 +1689,8 @@ public export data PendingDictApp = PendingDictApp {
   pdaScope : ScopeId,
   -- the callee as written, which the completeness judgment's diagnostic names
   pdaCallee : String,
+  -- the type of this use, which the value restriction asks what is left to generalize
+  pdaOccurrence : Mono,
 }
 
 -- Method-level-constraint dict-passing.  `methodPredicateSlotsRef` is the sole

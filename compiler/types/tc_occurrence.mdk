@@ -651,12 +651,16 @@ mangledCtorShaped cs n i0 = go i0
         && isUpper (arrayGetUnsafe (i + 2) cs) = True
       | otherwise = go (i + 1)
 
--- The syntactic values of DICT section 4.1 G2, [isCtor] deciding whether an
--- application's head is a constructor whose application allocates no mutable cell.
--- The value restriction (`isNonexpansive`) and the mark pass, which decides before
--- inference which let binders can take dictionary parameters (`localAbsCandidate`),
--- both ask this one question: a binder that generalized without being markable would
--- share one dictionary between uses at different types.
+-- The expressions DICT section 4.1 G2 reads as values by their form, [isCtor] deciding
+-- whether an application's head is a constructor whose application allocates no mutable
+-- cell.  The form is not the whole answer for a reference that takes a dictionary: the
+-- value restriction asks the rest of `valueReferences` once the goals are solved
+-- (`valueObstacle`, compiler/types/tc_groups.mdk).  `isNonexpansive` and the mark
+-- pass, which decides before inference which let binders can take dictionary parameters
+-- (`localAbsCandidate`), ask this question alone, so each says yes wherever the value
+-- restriction does: a binder that generalized without being markable would share one
+-- dictionary between uses at different types, and a markable one that does not
+-- generalize abstracts nothing.
 export
 isSyntacticValue : (String -> Bool) -> Expr -> Bool
 isSyntacticValue isCtor (ELoc _ e) = isSyntacticValue isCtor e
@@ -666,11 +670,6 @@ isSyntacticValue _ (ENumLit _ _ _) = True
 isSyntacticValue _ (EWideLit _ _ _ _) = True
 isSyntacticValue _ (EVar _) = True
 isSyntacticValue _ (ERef _ _) = True
--- `run`/`build` rewrite a method reference into a dictionary-marked node before
--- typechecking (the dictionary pre-pass); the marked node is still a variable, so the value
--- predicate must answer as it does for the `EVar` that `check` sees — otherwise
--- `callMin = min` is a value under one verb and expansive under another
--- (check green, build panics on an unbound dictionary witness).
 isSyntacticValue _ (EMethodAt _ _ _) = True
 isSyntacticValue _ (EDictAt _ _ _) = True
 isSyntacticValue _ (EMethodRef _) = True
@@ -718,6 +717,32 @@ isCtorAppSpine isCtor (EVar name) = isCtor name
 isCtorAppSpine isCtor (ERef name _) = isCtor name
 isCtorAppSpine _ (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
+
+-- The references an expression of [isSyntacticValue]'s form holds outside a lambda, in
+-- source order: variables, method and dictionary marks, numeric literals.  The
+-- constructor heading an application is not one.  Evaluating the expression evaluates
+-- each of them.  An expression of any other form is answered whole, for the reader to
+-- refuse.
+export
+valueReferences : Expr -> List Expr
+valueReferences (ELoc _ e) = valueReferences e
+valueReferences (EDoOrigin _ e) = valueReferences e
+valueReferences (EAnnot e _) = valueReferences e
+valueReferences (EHeadAnnot e _) = valueReferences e
+valueReferences (ETuple es) = flatMap valueReferences es
+valueReferences (EListLit es) = flatMap valueReferences es
+valueReferences (ERecordCreate _ _ fs) =
+  flatMap ((FieldAssign _ e) => valueReferences e) fs
+valueReferences (app@(EApp _ _)) =
+  flatMap valueReferences (spineArguments app [])
+valueReferences (ELit _ | ELam _ _) = []
+valueReferences e = [e]
+
+spineArguments : Expr -> List Expr -> List Expr
+spineArguments (ELoc _ e) args = spineArguments e args
+spineArguments (EDoOrigin _ e) args = spineArguments e args
+spineArguments (EApp f x) args = spineArguments f (x :: args)
+spineArguments _ args = args
 
 export
 bindingDeclaredAt : TcEnv ->
@@ -1215,6 +1240,7 @@ inferDictAtFound mctx name ev occurrence =
       pdaAt = mctx.mcLoc,
       pdaScope = captureScope mctx (),
       pdaCallee = localSourceName name,
+      pdaOccurrence = fst inst,
     }
     fst inst
   else if known
@@ -1267,6 +1293,7 @@ inferDeclaredDictAt mctx name ev dc inst =
     pdaAt = mctx.mcLoc,
     pdaScope = captureScope mctx (),
     pdaCallee = localSourceName name,
+    pdaOccurrence = fst inst,
   }
   mctx.mcCells.dictAppFns :=
     consSiteFn

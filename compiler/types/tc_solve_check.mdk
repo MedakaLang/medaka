@@ -106,6 +106,7 @@ import types.tc_mono.{
   monoVarCells,
   monoVectorClosed,
   schemeIds,
+  schemeMono,
   sigCellsOf,
   sigRigidBindings,
   spineHeadMono,
@@ -380,7 +381,8 @@ registerLocalAbs mctx name lscope sch oblN0 callN0 =
       }
       st.lasBinders := omInsert name (Some la) st.lasBinders.value
       each
-        ((ev, scope, at) => pushLocalDictApp mctx name ev la [] scope at)
+        ((ev, scope, at) =>
+          pushLocalDictApp mctx name ev la [] scope at (schemeMono sch))
         recOccs
 
 localAbsSlots : ModuleCtx ->
@@ -390,14 +392,25 @@ localAbsSlots : ModuleCtx ->
   Int ->
   List PredicateSlot
 localAbsSlots mctx name boundIds oblN0 callN0 =
+  let vecs = predsLeftOver mctx boundIds oblN0 callN0
+  inferredPredicateSlots mctx name (dedupI (map inferredPredLead vecs)) vecs
+
+-- The predicates over [boundIds] that the goals recorded since the two marks leave
+-- unsolved: the context an unsigned binder quantifying those variables abstracts, one
+-- dictionary parameter each.
+export
+predsLeftOver : ModuleCtx ->
+  List Int ->
+  Int ->
+  Int ->
+  List (IfaceRef, Int, List Mono)
+predsLeftOver mctx boundIds oblN0 callN0 =
   let addedObls = wWindow mctx.mcCells.implObls oblN0
   let callObls = callOblsWindow mctx callN0
   let preds =
     flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
-  let vecs =
-    directInferredPreds boundIds preds
-      ++ residualInferredPreds mctx boundIds preds
-  inferredPredicateSlots mctx name (dedupI (map inferredPredLead vecs)) vecs
+  directInferredPreds boundIds preds
+    ++ residualInferredPreds mctx boundIds preds
 
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
 localAbsParams gctx lscope i0 xs0 = go i0 xs0

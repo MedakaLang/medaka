@@ -1012,6 +1012,7 @@ dictAppOf m routes monos ifaces = PendingDictApp {
   pdaAt = None,
   pdaScope = scopeIn m,
   pdaCallee = "f",
+  pdaOccurrence = intM,
 }
 
 test "a constrained call at a type a live impl answers is routed to that impl" =

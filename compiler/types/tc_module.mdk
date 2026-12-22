@@ -186,11 +186,12 @@ import types.tc_infer.{
   valueSpanLoc
 }
 import types.tc_groups.{
-  checkLetRecDecls, checkRecursiveValue, checkSigConstraintCoverage,
-  checkSigsEscaped, checkSigsFixedByExpansive, checkSigsOverExpansive,
-  checkSigsTooGeneral, declRefNames, depGraphMap, groupClauses, groupNames,
-  isLetrecGroup, memberForce, nestedRequireGoals, quantifiableAuthorities,
-  registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
+  GoalMarks(..), checkLetRecDecls, checkRecursiveValue,
+  checkSigConstraintCoverage, checkSigsEscaped, checkSigsFixedByExpansive,
+  checkSigsOverExpansive, checkSigsTooGeneral, declRefNames, depGraphMap,
+  groupClauses, groupNames, isLetrecGroup, memberForce, memberVerdicts,
+  nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
+  sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1741,7 +1742,6 @@ processSCC outer sigs grouped0 members =
   env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
   checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
-  checkSigsFixedByExpansive env2 grouped scopedMembers sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
@@ -1805,17 +1805,17 @@ processSCC outer sigs grouped0 members =
     protectedSigIds
     sigTvMaps
     groupObls
-  let schemes =
-    sccSchemes
+  let verdicts =
+    memberVerdicts
       env2
-      sigs
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       grouped
-      (isLetrecGroup members)
-      residuals
-      0
       scopedMembers
+  checkSigsFixedByExpansive env2 verdicts sigTvMaps
+  let schemes =
+    sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
-  checkSigsOverExpansive env2 grouped scopedMembers
+  checkSigsOverExpansive env2 verdicts
   -- #23 two-hop forward: also record constraints FORWARDED from a constrained
   -- callee (living on the call delta, never in addedObls) into schemeObligationsRef,
   -- so a caller of this group re-instantiates them and its own group can ground the

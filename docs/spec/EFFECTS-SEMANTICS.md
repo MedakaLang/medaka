@@ -1154,7 +1154,9 @@ applying it to an `<IO>` function instantiates `e := <IO>` (the call performs
 into a mutable/aliased position is unsound (the classic ML let-generalization
 hazard, transposed to effects). The spec requires generalizing effect variables
 only at **syntactic values** so a generalized `μ` cannot be captured at two incompatible
-instantiations. This is the effect analogue of the type-system value restriction
+instantiations. The set is `DICT-SEMANTICS.md` §4.1 G2's, its condition on references
+that take evidence included: `cell : Ref (Unit -> <e> Unit); cell = fresh` does not
+quantify `e` where the instance's `fresh` allocates. This is the effect analogue of the type-system value restriction
 and is what keeps `gen` + open-row unification sound together. Variance-sensitive
 subsumption is not equivalent to the value restriction and does not replace it.
 Binding generalization includes the free variables of its forcing row and value

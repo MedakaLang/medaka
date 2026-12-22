@@ -695,7 +695,8 @@ localSourceName name
 
 -- One dictionary application of a local: each slot's predicate at the occurrence's
 -- instantiation [subst] (empty for a recursive use, whose predicate is the binder's
--- own), solved in the occurrence's scope.  [at] is the occurrence's span.
+-- own), solved in the occurrence's scope.  [at] is the occurrence's span and
+-- [occurrence] its type.
 export
 pushLocalDictApp : ModuleCtx ->
   String ->
@@ -704,8 +705,9 @@ pushLocalDictApp : ModuleCtx ->
   List (Int, Mono) ->
   ScopeId ->
   Option Loc ->
+  Mono ->
   Unit
-pushLocalDictApp mctx name ev la subst useScope at =
+pushLocalDictApp mctx name ev la subst useScope at occurrence =
   let monos = map (localSlotLead mctx subst) la.laSlots
   pushDictApp mctx.mcGraph PendingDictApp {
     pdaRoutesRef = Ref [],
@@ -718,6 +720,7 @@ pushLocalDictApp mctx name ev la subst useScope at =
     pdaAt = at,
     pdaScope = useScope,
     pdaCallee = localSourceName name,
+    pdaOccurrence = occurrence,
   }
   mctx.mcCells.dictAppFns :=
     consSiteFn mctx.mcCells.currentFn.value monos mctx.mcCells.dictAppFns.value

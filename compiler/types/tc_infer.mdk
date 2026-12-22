@@ -225,6 +225,7 @@ import types.tc_occurrence.{
   unboundVarFresh,
 }
 import types.tc_groups.{
+  GoalMarks(..),
   checkAnnotTooGeneral,
   checkLetGroupCycles,
   checkRecBindNonFunction,
@@ -237,6 +238,7 @@ import types.tc_groups.{
   isNonexpansive,
   letBindGeneralizes,
   letGroupComponents,
+  localIsValue,
   registerSchemeObligations,
   residualsOf,
   sccProtectedSignatureIds,
@@ -525,6 +527,7 @@ inferLocalDictAt env name ev =
           inst.mtiSubstitution.misTypeSubst
           (captureScope env.teDyn.dcModule ())
           env.teDyn.dcModule.mcLoc
+          inst.mtiBody
         inst.mtiBody
       None => unboundVarFresh env.teDyn.dcModule name
     Some None => inferVarId env name 0
@@ -836,7 +839,12 @@ blockLet env (PVar x xloc bid) e =
       env.teDyn
       Map.empty
       (residualsOf 0 residuals)
-      (isNonexpansive env e)
+      (localIsValue
+        env
+        GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
+        x
+        t
+        [e])
       pureRow
       t  -- #866
   registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
@@ -2451,7 +2459,12 @@ inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN
       env.teDyn
       Map.empty
       (residualsOf 0 residuals)
-      (isNonexpansive env e1)
+      (localIsValue
+        env
+        GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
+        x
+        t1
+        [e1])
       pureRow
       t1  -- #866
   registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
@@ -2989,6 +3002,7 @@ processLetGroup env binds =
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
+  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let summaries = map (localBindingSummary env.teDyn.dcModule) binds
   each
     (entry => recordLetBindType env.teDyn.dcModule.mcGraph entry)
@@ -3027,7 +3041,12 @@ processLetGroup env binds =
     nbAmbiguityObls = addedObls,
     nbGuard = localNumGuard env.teDyn.dcModule addedObls callN0,
   }  -- RETPOS soundness
-  let genv = generalizeGroup env residuals 0 (zipL binds placeholders)
+  let genv =
+    generalizeGroup
+      env
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
+      residuals
+      (zipL binds placeholders)
   -- Let-alias evasion (#816): a LOCAL constrained binding (`let f = hh`
   -- re-generalizing `hh : Num x => x -> x`) that registered NOTHING in
   -- schemeObligationsRef (only top-level SCCs do) would leave a later use `f x` with
