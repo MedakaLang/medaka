@@ -93,6 +93,10 @@ import frontend.ast.{
   Super(..),
   DeriveRef(..),
   EffAtomTy(..),
+  EffParamTy(..),
+  KindAnn(..),
+  Attr(..),
+  ExternBind(..),
 }
 import frontend.parser.{
   parseWithPositionsOpt,
@@ -121,7 +125,7 @@ import driver.diagnostics.{siblingPairsOf}
 import support.util.{zipL, startsWith, endsWith, splitOnChar}
 import support.path.{joinPath}
 import support.ordmap.{omEmpty}
-import list.{drop, findMap, sort, take}
+import list.{drop, findMap, sort, take, unique}
 import support.char.{isUpper}
 import array.{get as arrayGet}
 import hash_map.{
@@ -179,6 +183,16 @@ export
 nsEffect : String
 nsEffect = "effect"
 
+-- What a name that is no binder's use is filed under: a type variable, a segment of a
+-- module path, a parameter's label in a type.  Its tokens are accounted for, and no
+-- symbol is answered for them.
+export
+nsInert : String
+nsInert = "inert"
+
+inertKey : String
+inertKey = mkKey "" nsInert ""
+
 -- The scope slot of a name.  A value and an interface method are one kind of bare
 -- name (docs/spec/SHADOW-SEMANTICS.md L1-L5), so they share a slot and the nearest
 -- rung wins whichever of the two it declares.
@@ -202,6 +216,7 @@ mkKey modId ns name = modId ++ sep ++ ns ++ sep ++ name
 -- was not imported; `ifaceModId` keys off the interface name the impl header
 -- spells, which an impl always has in scope.  Two unknown interfaces sharing a
 -- method name do merge here; that is the degenerate case, not the ordinary one.
+export
 extKey : String -> String -> String
 extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
 
@@ -212,6 +227,9 @@ extKey ns name = "?ext\{sep}\{ns}\{sep}\{name}"
 --   impls    : every `impl` and derived instance, newest first (`ImplSite`)
 --   imports  : key -> the import members that name it
 --   modules  : module id -> the ids it imports
+--   aliases  : a type alias's key -> the key of the type at its head
+--   renames  : key -> the other names `import m.{f as g}` gives it
+--   spans    : uri -> the first and last line of each declaration, last first
 public export data RefIndex = RefIndex {
   defs : HashMap String (Ref (List (String, Loc))),
   refs : HashMap String (Ref (List (String, Loc))),
@@ -221,13 +239,17 @@ public export data RefIndex = RefIndex {
   impls : List ImplSite,
   imports : HashMap String (Ref (List (String, Loc))),
   modules : HashMap String (List String),
+  aliases : HashMap String String,
+  renames : HashMap String (List String),
+  spans : HashMap String (Ref (List (Int, Int))),
   ops : Int,
 }
 
 -- A use whose name token the parse does not locate: a constructor in a pattern, a
 -- constraint head, a field label.  [luName] is the name as written, without a
 -- qualifier; [luFirst] and [luLast] are the 1-based lines of its declaration.  [luAt]
--- is set for a punned field, whose token answers a position as the local it binds.  [luBinder]
+-- is set for a field label beside a variable of its name: the variable's token, which is
+-- the label's too in the pun `{ x }` and not in `{ x = x }`.  [luBinder]
 -- marks the binding site of a local, which a pattern read from an expression (a
 -- lambda's parameter) does not locate.
 public export data LooseUse = LooseUse {
@@ -287,8 +309,13 @@ public export data ImplSite = ImplSite {
 --              imports read them (`viewFor sibs`)
 --   sibs     : the graph's test sibling pairs, from `siblingPairsOf`
 --   tyCtors  : a type's origin key -> its constructor names (for `T(..)` imports)
+--   tyOrigins : `<mid>\tty\t<name>` -> the origin keys of the types a module gives that
+--              name, its own beside one it re-exports
+--   ifaceMethods : an interface's origin key -> its methods' names and origin keys
 --   defSeen  : the def sites already recorded (see `pushDef`) — the O(1) dedup set
 --   prelude  : the scope slots every module starts with (`fillPrelude`)
+--   modLabels : mid -> (name, originKey) of each effect label it exports
+--   recordCtors : the keys of the constructors with named fields
 --   span     : the first and last line of the declaration being walked
 --   opCnt    : total hash/push op count (the perf-gate signal)
 --   fresh    : monotonic local-binder id source
@@ -303,6 +330,8 @@ data Ctx = Ctx {
   modPriv : HashMap String (List (String, String, String)),
   sibs : List SiblingPair,
   tyCtors : HashMap String (List String),
+  tyOrigins : HashMap String (List String),
+  ifaceMethods : HashMap String (List (String, String)),
   defSeen : HashMap String Unit,
   prelude : HashMap String String,
   looseIn : HashMap String (Ref (List LooseUse)),
@@ -310,6 +339,11 @@ data Ctx = Ctx {
   impls : Ref (List ImplSite),
   imports : HashMap String (Ref (List (String, Loc))),
   modules : HashMap String (List String),
+  aliases : HashMap String String,
+  renames : HashMap String (List String),
+  spans : HashMap String (Ref (List (Int, Int))),
+  modLabels : HashMap String (List (String, String)),
+  recordCtors : HashMap String Unit,
   span : Ref (Int, Int),
   opCnt : Ref Int,
   fresh : Ref Int,
@@ -452,6 +486,10 @@ pushLoose (W ctx _ uri _ _ _) key name at isBinder =
   }
   pushRow ctx ctx.looseIn uri use
 
+-- a name that is written and names no binder.
+recordInert : W -> String -> Unit
+recordInert w name = pushLoose w inertKey name None False
+
 pushRow : Ctx -> HashMap String (Ref (List a)) -> String -> a -> Unit
 pushRow ctx m k row = match hmGetC ctx m k
   Some r =>
@@ -467,10 +505,15 @@ recordUse w ns name loc =
   recordClash w ns name loc
 
 recordClash : W -> String -> String -> Loc -> Unit
-recordClash (W ctx _ uri _ _ clash) ns name loc =
-  match hmGetC ctx clash (scopeSlot ns name)
-    Some keys => each (pushOcc ctx uri loc) keys
-    None => ()
+recordClash (w@(W ctx _ uri _ _ _)) ns name loc =
+  each (pushOcc ctx uri loc) (clashKeys w ns name)
+
+-- the keys besides `resolveIn`'s that [name] is bound to.
+clashKeys : W -> String -> String -> List String
+clashKeys (w@(W ctx _ _ _ _ clash)) ns name =
+  match splitLastL (splitOnChar '.' name)
+    Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
+    _ => optionOr [] (hmGetC ctx clash (scopeSlot ns name))
 
 -- ACCUMULATE, never last-write-wins (#964): a multi-clause top-level fn records
 -- one def per clause head under the SAME key, and dropping all but the last is a
@@ -562,9 +605,18 @@ lookupIn (w@(W ctx _ _ useEnv _ _)) ns name =
 
 -- The key of [bare] in the first module [q] names that exports it, in any of [nss].
 qualifiedKey : W -> List String -> String -> String -> Option String
-qualifiedKey (W ctx me _ _ aliasM _) nss q bare = do
-  mods <- hmGetC ctx aliasM q
-  findMap (m => findMap (ns => originFor ctx me m ns bare) nss) mods
+qualifiedKey w nss q bare = match qualifiedKeys w nss q bare
+  key :: _ => Some key
+  [] => None
+
+-- The keys of [bare] in the modules [q] names, each once: two imports may share an
+-- alias, and a name both modules declare is ambiguous.
+qualifiedKeys : W -> List String -> String -> String -> List String
+qualifiedKeys (W ctx me _ _ aliasM _) nss q bare =
+  let keyIn m = findMap (ns => originFor ctx me m ns bare) nss
+  -- Bound: the modules one qualifier names, which is one but for a shared alias.
+  -- lint-disable-next-line rule-list-as-set
+  unique (filterMap keyIn (optionOr [] (hmGetC ctx aliasM q)))
 
 -- An impl header's interface name → its ORIGIN key, resolved in the INTERFACE
 -- namespace (#1044).  See `nsIface` for why this namespace and not `nsTy`.
@@ -629,8 +681,10 @@ keyModId k = match splitOnChar '\t' k
 walkExpr : W -> List (List (String, String)) -> Loc -> Expr -> Unit
 walkExpr w scope _ (ELoc l e) = walkExpr w scope (locWithUriOf w l) e
 walkExpr w scope _ (EDoOrigin l e) = walkExpr w scope (locWithUriOf w l) e
+walkExpr _ _ _ (EVar "_") = ()
 walkExpr w scope curLoc (EVar n)
-  | headIsUpper n = recordUse w nsCtor n (endToken (lastSegment n) curLoc)
+  | headIsUpper n =
+    recordUse w (upperNamespace w n) n (endToken (lastSegment n) curLoc)
   | otherwise = match lookupScope (ctxOf w) n scope
     Some key => recordRef (ctxOf w) key (uriOf w) curLoc
     None => recordUse w nsVal n curLoc
@@ -708,13 +762,58 @@ walkExpr w scope curLoc (EMapLit name kvs) =
   recordUse w nsTy name (headToken name curLoc)
   walkKvs w scope curLoc kvs
 walkExpr w scope curLoc (ESetLit name es) =
-  recordUse w nsTy name (headToken name curLoc)
+  if isRecordBrace w name es then
+    recordUse w nsCtor name (headToken name curLoc)
+    each (recordPunLabel w) es
+  else
+    recordUse w nsTy name (headToken name curLoc)
   walkEach w scope curLoc es
-walkExpr w scope curLoc (EAsPat _ e0) = walkExpr w scope curLoc e0
+walkExpr w scope curLoc (EAsPat x e0) =
+  recordInert w x
+  walkExpr w scope curLoc e0
 walkExpr w scope curLoc (EOrPat es) = walkEach w scope curLoc es
 walkExpr w scope curLoc (ESection s) = walkSection w scope curLoc s
 walkExpr _ _ _ (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   ()
+
+-- A capitalized value is a constructor, or an `extern` so spelled (`Ref`).
+upperNamespace : W -> String -> String
+upperNamespace w n =
+  if isNone (lookupIn w nsCtor n) && isSome (lookupIn w nsVal n) then
+    nsVal
+  else
+    nsCtor
+
+-- `C { a, b }` parses as a set literal; it builds a record when `C` is a constructor
+-- with named fields, as `desugar.mdk`'s `rewriteRecordPun` decides.
+isRecordBrace : W -> String -> List Expr -> Bool
+isRecordBrace w name es =
+  let ctx = ctxOf w
+  let named key = isSome (hmGetC ctx ctx.recordCtors key)
+  not (isEmpty es)
+    && all isNameExpr es
+    && option' False named (lookupIn w nsCtor name)
+
+option' : b -> (a -> b) -> Option a -> b
+option' fallback f x = optionOr fallback (map f x)
+
+isNameExpr : Expr -> Bool
+isNameExpr e = isSome (nameExpr e)
+
+-- the name [e] is, with its token.
+nameExpr : Expr -> Option (String, Loc)
+nameExpr (ELoc loc (EVar x)) = Some (x, loc)
+nameExpr (ELoc _ e) = nameExpr e
+nameExpr (EDoOrigin _ e) = nameExpr e
+-- Bound: every other expression is no bare name.
+-- lint-disable-next-line rule-walker-wildcard
+nameExpr _ = None
+
+recordPunLabel : W -> Expr -> Unit
+recordPunLabel w e = match nameExpr e
+  Some (f, loc) =>
+    pushLoose w (resolveIn w nsField f) f (Some (locWithUriOf w loc)) False
+  None => ()
 
 -- alias-qualified `A.f` vs a genuine record field access `record.field`.  The parse
 -- wraps the base in a span and the access itself in none, so the name's own token is
@@ -726,23 +825,28 @@ walkFieldAccess : W ->
   String ->
   Unit
 walkFieldAccess w scope curLoc e0 f = match qualifierOf w (peelLoc e0)
-  Some q =>
-    let key =
-      optionOrElse (_ => extKey nsVal f) (qualifiedKey w [nsVal, nsMethod] q f)
-    recordMember w key f (exprEnd e0)
+  Some q => match qualifiedKeys w [nsVal, nsMethod] q f
+    [] => recordMember w (extKey nsVal f) f (exprEnd e0)
+    key :: others =>
+      recordMember w key f (exprEnd e0)
+      match memberToken w f (exprEnd e0)
+        Some loc => each (pushOcc (ctxOf w) (uriOf w) loc) others
+        None => ()
   None =>
     recordMember w (resolveIn w nsField f) f (exprEnd e0)
     walkExpr w scope curLoc e0
 
 recordMember : W -> String -> String -> Option (Int, Int) -> Unit
-recordMember w key f None = recordLoose w key f
-recordMember w key f (Some (line, col)) =
-  let start = col + 1
-  recordRef
-    (ctxOf w)
-    key
-    (uriOf w)
-    (Loc (uriOf w) line start line (start + stringLength f))
+recordMember w key f end = match memberToken w f end
+  None => recordLoose w key f
+  Some loc => recordRef (ctxOf w) key (uriOf w) loc
+
+memberToken : W -> String -> Option (Int, Int) -> Option Loc
+memberToken w f end =
+  map
+    ((line, col) =>
+      Loc (uriOf w) line (col + 1) line (col + 1 + stringLength f))
+    end
 
 -- where [e]'s source ends, when a span in it says so.
 exprEnd : Expr -> Option (Int, Int)
@@ -754,8 +858,7 @@ exprEnd (EFieldAccess e f _) =
 exprEnd _ = None
 
 qualifierOf : W -> Expr -> Option String
-qualifierOf (W ctx _ _ _ aliasM _) (EVar a) =
-  if isSome (hmGetC ctx aliasM a) then Some a else None
+qualifierOf _ (EVar a) = if headIsUpper a then Some a else None
 qualifierOf _ _ = None
 
 peelLoc : Expr -> Expr
@@ -789,8 +892,18 @@ walkFields w scope curLoc xs0 = go xs0
   where
     go [] = ()
     go ((FieldAssign f e) :: rest) =
-      recordLoose w (resolveIn w nsField f) f
-      walkExpr w scope curLoc e
+      match (nameExpr e, e)
+        (Some (x, _), _) if x == f =>
+          recordPunLabel w e
+          walkExpr w scope curLoc e
+        -- `a.b = v` parses as `a = { base.a | b = v }`, which writes no access: one
+        -- that is written has its place
+        (_, ERecordUpdate (EFieldAccess _ _ _) inner _) =>
+          recordLoose w (resolveIn w nsField f) f
+          go inner
+        _ =>
+          recordLoose w (resolveIn w nsField f) f
+          walkExpr w scope curLoc e
       go rest
 
 walkSection : W -> List (List (String, String)) -> Loc -> Section -> Unit
@@ -814,6 +927,12 @@ walkStmts w scope0 curLoc xs0 = go scope0 xs0
     go scope ((DoExpr e) :: rest) =
       walkExpr w scope curLoc e
       go scope rest
+    -- `x : t <- e` parses as a bind of `x` and a `let` of it at type `t`.
+    go scope ((DoBind (PVar x _ _) e) :: (DoLet False False (pat@(PVar y _ _)) (EAnnot (EVar z) ty) _) :: rest)
+      | x == y && x == z =
+        walkExpr w scope curLoc e
+        walkTy w curLoc ty
+        go (mkNamedFrame w (patBinders curLoc pat) :: scope) rest
     go scope ((DoBind p e) :: rest) =
       walkPat w curLoc p
       walkExpr w scope curLoc e
@@ -825,12 +944,17 @@ walkStmts w scope0 curLoc xs0 = go scope0 xs0
       let rhsScope = if isRec then frame :: scope else scope
       walkExpr w rhsScope curLoc e
       go (frame :: scope) rest
-    go scope ((DoAssign _ e) :: rest) =
+    go scope ((DoAssign x e) :: rest) =
+      recordLoose w (localOrValue w scope x) x
       walkExpr w scope curLoc e
       go scope rest
     go scope ((DoFieldAssign _ _ e) :: rest) =
       walkExpr w scope curLoc e
       go scope rest
+
+localOrValue : W -> List (List (String, String)) -> String -> String
+localOrValue w scope n =
+  optionOrElse (_ => resolveIn w nsVal n) (lookupScope (ctxOf w) n scope)
 
 walkArms : W -> List (List (String, String)) -> Loc -> List Arm -> Unit
 walkArms w scope curLoc xs0 = go xs0
@@ -891,9 +1015,9 @@ recordLaterHeads : W ->
   List FunClause ->
   Unit
 recordLaterHeads _ _ _ [] = ()
-recordLaterHeads w scope n (_ :: later) = match lookupScope (ctxOf w) n scope
-  Some key => each (_ => recordLoose w key n) later
-  None => ()
+recordLaterHeads w scope n (_ :: later) =
+  let key = localOrValue w scope n
+  each (_ => recordLoose w key n) later
 
 walkClauses : W -> List (List (String, String)) -> Loc -> List FunClause -> Unit
 walkClauses w scope curLoc xs0 = go xs0
@@ -954,11 +1078,13 @@ startLineOf (Loc _ line _ _ _) = line
 walkTy : W -> Loc -> Ty -> Unit
 walkTy w curLoc x0 = go x0
   where
+    -- `(,)` is written with no name
     go (TyCon { tyConName = name, tyConLoc = mloc }) = match mloc
+      _ if isTupleHead name => ()
       Some l =>
         recordUse w nsTy name (endToken (lastSegment name) (locWithUriOf w l))
-      None => ()
-    go (TyVar _) = ()
+      None => recordLoose w (resolveIn w nsTy name) name
+    go (TyVar a) = recordInert w a
     go (TyApp a b) =
       go a
       go b
@@ -966,8 +1092,9 @@ walkTy w curLoc x0 = go x0
       go a
       go b
     go (TyTuple ts) = walkTys w curLoc ts
-    go (TyEffect atoms _ t) =
+    go (TyEffect atoms tails t) =
       each (walkEffect w) atoms
+      each (recordInert w) tails
       go t
     go (TyConstrained cs t) =
       each
@@ -976,17 +1103,57 @@ walkTy w curLoc x0 = go x0
           walkTys w curLoc c.constraintArgs)
         cs
       go t
-    go (TyNamed _ t domain) =
+    go (TyNamed label t domain) =
+      recordInert w label
       each (walkEffect w) (toList domain)
       go t
-    go (TyQual t _ _) = go t
-    go (TyRow atoms _ _) = each (walkEffect w) atoms
-    go (TyAuth _ _) = ()
+    go (TyQual t terms _) =
+      each (walkTerm w) terms
+      go t
+    go (TyRow atoms tails _) =
+      each (walkEffect w) atoms
+      each (recordInert w) tails
+    go (TyAuth terms _) = each (walkTerm w) terms
+
+isTupleHead : String -> Bool
+isTupleHead name = startsWith "__tuple" name
 
 walkEffect : W -> EffAtomTy -> Unit
-walkEffect _ (EffAtomTy { eatLoc = None, ... }) = ()
-walkEffect w (EffAtomTy { eatLabel, eatLoc = (Some l), ... }) =
-  recordUse w nsEffect eatLabel (headToken eatLabel (locWithUriOf w l))
+walkEffect w (EffAtomTy { eatLabel, eatLoc, eatParam, ... }) =
+  match eatLoc
+    None => recordLoose w (resolveIn w nsEffect eatLabel) eatLabel
+    Some l =>
+      recordUse w nsEffect eatLabel (headToken eatLabel (locWithUriOf w l))
+  walkTerm w eatParam
+
+-- The names an effect's parameter is written with: an argument's label, or an axis.
+walkTerm : W -> EffParamTy -> Unit
+walkTerm _ (EPTop | EPLit _ | EPSet _) = ()
+walkTerm w (EPName n) = recordInert w n
+walkTerm w (EPProduct axes) =
+  each
+    ((axis, value) =>
+      recordInert w axis
+      walkTerm w value)
+    axes
+
+-- A declaration's type parameters, with the kinds written on them.
+walkTyParams : W -> List String -> List (Option KindAnn) -> Unit
+walkTyParams w names kinds =
+  each (recordInert w) names
+  each (walkKind w) (flatMap toList kinds)
+
+walkKind : W -> KindAnn -> Unit
+walkKind w KindType = recordInert w "Type"
+walkKind w KindEffect = recordInert w "Effect"
+walkKind w (KindAuthority label _ _ loc) =
+  recordInert w "Authority"
+  match loc
+    Some l => recordUse w nsEffect label (endToken label (locWithUriOf w l))
+    None => recordLoose w (resolveIn w nsEffect label) label
+walkKind w (KindArrow a b) =
+  walkKind w a
+  walkKind w b
 
 -- an interface named by a constraint, a `requires` or a superinterface.
 recordIfaceMention : W -> String -> Unit
@@ -1154,8 +1321,8 @@ collectExportedValues ctx decls =
   collectExpValGo ctx s decls
   s
 
--- `collectExportedValues` for a prelude module: `runtime` gives every program its
--- externs, exported or not.
+-- `collectExportedValues`, but `runtime` gives every program its externs, exported
+-- or not.
 collectPreludeValues : Ctx -> String -> List Decl -> HashMap String Unit
 collectPreludeValues ctx mid decls =
   let s = collectExportedValues ctx decls
@@ -1265,7 +1432,8 @@ defsOfDecl ctx expSet mid uri arg40 loc p = go arg40
         emitDef
           ctx
           uri
-          (DefEntry nsCtor con (mkKey mid nsCtor con) loc pub False)
+          -- the constructor stays in its module (docs/spec/SYNTAX.md § Modules)
+          (DefEntry nsCtor con (mkKey mid nsCtor con) loc False False)
       [tyDef, conDef]
     go (DTypeAlias { tyAliasPub = pub, tyAliasName = n }) =
       [emitDef ctx uri (DefEntry nsTy n (mkKey mid nsTy n) loc pub True)]
@@ -1277,6 +1445,11 @@ defsOfDecl ctx expSet mid uri arg40 loc p = go arg40
         emitDef ctx uri (DefEntry nsTy name (mkKey mid nsTy name) loc pub True)
       -- env/export-only: NOT `emitDef`, so no second binder lands on `name`'s span.
       let ifaceDef = DefEntry nsIface name (mkKey mid nsIface name) loc pub True
+      hmSetC
+        ctx
+        ctx.ifaceMethods
+        (mkKey mid nsIface name)
+        (map (m => (ifName m, mkKey mid nsMethod (ifName m))) methods)
       tyDef
         :: ifaceDef
         :: methodDefs ctx mid uri loc pub methods (childLocsOf uri p)
@@ -1321,9 +1494,11 @@ variantDefs ctx mid uri loc pub variants locs0 = go variants locs0
     go [] _ = []
     go ((Variant cn (ConNamed fields True)) :: rest) locs =
       let n = length fields
+      hmSetC ctx ctx.recordCtors (mkKey mid nsCtor cn) ()
       def nsCtor cn None
         :: zipFields fields (take n locs) ++ go rest (drop n locs)
     go ((Variant cn (ConNamed fields False)) :: rest) locs =
+      hmSetC ctx ctx.recordCtors (mkKey mid nsCtor cn) ()
       def nsCtor cn (childSite locs)
         :: zipFields fields [] ++ go rest (drop 1 locs)
     go ((Variant cn (ConPos _)) :: rest) locs =
@@ -1420,11 +1595,28 @@ walkDecls : W -> List (Decl, DeclPos) -> Unit
 walkDecls _ [] = ()
 walkDecls w ((d, p) :: rest) =
   let loc = nameLocOf (uriOf w) p
-  (ctxOf w).span := (declPosLine p, declPosEndLine p)
+  openSpan w p
   recordImplHeads w d loc p
   recordSigName w d loc
+  recordAlias w d
   walkDeclBody w d loc
   walkDecls w rest
+
+openSpan : W -> DeclPos -> Unit
+openSpan w p =
+  let ctx = ctxOf w
+  let lines = (declPosLine p, declPosEndLine p)
+  ctx.span := lines
+  pushRow ctx ctx.spans (uriOf w) lines
+
+recordAlias : W -> Decl -> Unit
+recordAlias w d = match bareDecl d
+  DTypeAlias { tyAliasName, tyAliasRhs, ... } => match headTypeKey w tyAliasRhs
+    Some key =>
+      let (W ctx mid _ _ _ _) = w
+      hmSetC ctx ctx.aliases (mkKey mid nsTy tyAliasName) key
+    None => ()
+  _ => ()
 
 -- `walkDecls` over a library module: what it declares and which instances it gives,
 -- not what its bodies use.
@@ -1432,9 +1624,10 @@ walkSurface : W -> List (Decl, DeclPos) -> Unit
 walkSurface _ [] = ()
 walkSurface w ((d, p) :: rest) =
   let loc = nameLocOf (uriOf w) p
-  (ctxOf w).span := (declPosLine p, declPosEndLine p)
+  openSpan w p
   recordImplHeads w d loc p
   recordSigName w d loc
+  recordAlias w d
   recordInstances w loc d
   walkSurface w rest
 
@@ -1560,7 +1753,7 @@ recordInstances w loc decl = match bareDecl decl
   _ => ()
 
 recordDerive : W -> String -> DeriveRef -> Unit
-recordDerive _ _ (DeriveRef _ None) = ()
+recordDerive w _ (DeriveRef iface None) = recordIfaceMention w iface
 recordDerive w tyName (DeriveRef iface (Some l)) =
   let loc = endToken (lastSegment iface) (locWithUriOf w l)
   recordRef (ctxOf w) (ifaceTyKey (resolveIface w iface)) (uriOf w) loc
@@ -1619,16 +1812,37 @@ walkDeclBody w x0 loc = go x0
       let frame = mkNamedFrame w (flatMap (patBinders loc) pats)
       walkExpr w [frame] loc body
     go (DTypeSig _ _ ty _) = walkTy w loc ty
-    go (DExtern (ExternDecl { edTy = ty, ... })) = walkTy w loc ty
-    go (d@(DData { dataCtors = variants })) =
+    go (DExtern (ExternDecl { edTy = ty, edBinds, ... })) =
+      walkTy w loc ty
+      each (b => each (recordInert w) ["bind", b.ebHost]) edBinds
+    go (d@(DData { dataParams, dataParamKinds, dataCtors = variants, dataCtorBinders, ... })) =
+      walkTyParams w dataParams dataParamKinds
+      each (walkCtorBinders w) dataCtorBinders
       walkVariants w loc variants
       recordInstances w loc d
-    go (d@(DNewtype { newtypeFieldTy = fieldTy })) =
+    go (d@(DNewtype { newtypeParams, newtypeParamKinds, newtypeCtorBinders, newtypeFieldTy = fieldTy, ... })) =
+      walkTyParams w newtypeParams newtypeParamKinds
+      walkCtorBinders w newtypeCtorBinders
       walkTy w loc fieldTy
       recordInstances w loc d
-    go (DTypeAlias { tyAliasRhs = rhs }) = walkTy w loc rhs
-    go (DInterface { supers, methods, ... }) =
-      each (s => recordIfaceMention w s.superHead) supers
+    go (DTypeAlias { tyAliasParams, tyAliasParamKinds, tyAliasRhs = rhs, ... }) =
+      walkTyParams w tyAliasParams tyAliasParamKinds
+      walkTy w loc rhs
+    go (DEffect _ _ domain axes _ _) =
+      each (recordInert w) (toList domain)
+      each
+        ((axis, kind) =>
+          recordInert w axis
+          recordInert w kind)
+        axes
+    go (DUse _ path useLoc) = walkImport w (withUri (uriOf w) useLoc) path
+    go (DInterface { typarams, typaramKinds, supers, methods, ... }) =
+      walkTyParams w typarams typaramKinds
+      each
+        (s =>
+          recordIfaceMention w s.superHead
+          each (recordInert w) s.superParams)
+        supers
       walkIfaceMethods w loc methods
     go (d@(DImpl { reqs, methods, ... })) =
       recordInstances w loc d
@@ -1640,8 +1854,19 @@ walkDeclBody w x0 loc = go x0
       walkExpr w [frame] loc body
     go (DTest _ _ body) = walkExpr w [] loc body
     go (DLetGroup _ binds) = walkBinds w [] loc binds
-    go (DAttrib _ inner) = go inner
-    go _ = ()
+    go (DAttrib attrs inner) =
+      each (attributeName >> recordInert w) attrs
+      go inner
+
+attributeName : Attr -> String
+attributeName (AttrDeprecated _) = "deprecated"
+attributeName AttrInline = "inline"
+attributeName AttrMustUse = "must_use"
+attributeName AttrNoInline = "noinline"
+
+walkCtorBinders : W -> List (String, KindAnn) -> Unit
+walkCtorBinders w binders =
+  walkTyParams w (map fst binders) (map (b => Some (snd b)) binders)
 
 walkRequire : W -> Loc -> Require -> Unit
 walkRequire w loc r =
@@ -1749,6 +1974,20 @@ originFor ctx me srcMod ns o = match hmGetC ctx ctx.originOf (mkKey srcMod ns o)
 addExport : Ctx -> String -> String -> String -> String -> Unit
 addExport ctx mid ns name originKey =
   addEntry ctx ctx.originOf ctx.modExp mid ns name originKey
+  if ns == nsEffect then
+    hmSetC
+      ctx
+      ctx.modLabels
+      mid
+      ((name, originKey) :: optionOr [] (hmGetC ctx ctx.modLabels mid))
+
+addTypeOrigin : Ctx -> String -> String -> Unit
+addTypeOrigin ctx slot originKey =
+  let known = optionOr [] (hmGetC ctx ctx.tyOrigins slot)
+  -- Bound: the types of one name one module exports.
+  -- lint-disable-next-line rule-list-as-set
+  if not (any (== originKey) known) then
+    hmSetC ctx ctx.tyOrigins slot (originKey :: known)
 
 addEntry : Ctx ->
   HashMap String String ->
@@ -1759,7 +1998,10 @@ addEntry : Ctx ->
   String ->
   Unit
 addEntry ctx flat perMod mid ns name originKey =
-  hmSetC ctx flat (mkKey mid ns name) originKey
+  let slot = mkKey mid ns name
+  -- a module's own declaration is what its name exports, over one it re-exports
+  if hmGetC ctx flat slot /= Some slot then hmSetC ctx flat slot originKey
+  if ns == nsTy then addTypeOrigin ctx slot originKey
   let cur = match hmGetC ctx perMod mid
     Some l => l
     None => []
@@ -1864,12 +2106,29 @@ processImports sc decls =
   bindImportRows
     sc
     (explicitOverWild importRowKey (_ => True) (importRows sc) decls)
+  bindImportRows sc (unboundRows sc (flatMap (importLabelRows sc) decls))
   importAliases sc decls
   importAliases sc (qualifierAliases decls decls)
 
 bindImportRows : ImportScope -> List (String, String, String) -> Unit
 bindImportRows sc rows =
   forEachUnit rows ((ns, l, originKey) => bindImported sc ns l originKey)
+
+-- Any import of a module brings every effect label it exports, bare
+-- (docs/spec/SYNTAX.md's import table), behind a label an import names.
+importLabelRows : ImportScope -> Decl -> List (String, String, String)
+importLabelRows sc d = match importPathOf d
+  Some path if useModId path /= "core" =>
+    map
+      ((name, key) => (nsEffect, name, key))
+      (optionOr [] (hmGetC sc.impCtx sc.impCtx.modLabels (useModId path)))
+  _ => []
+
+unboundRows : ImportScope ->
+  List (String, String, String) ->
+  List (String, String, String)
+unboundRows sc rows =
+  filter (row => isNone (hmGetC sc.impCtx sc.impEnv (importRowKey row))) rows
 
 importRowKey : (String, String, String) -> String
 importRowKey (ns, l, _) = scopeSlot ns l
@@ -1929,11 +2188,13 @@ whenAll (UseMember _ True _ _) f = f ()
 whenAll _ _ = ()
 
 tyCtorsOf : Ctx -> String -> String -> String -> List String
-tyCtorsOf ctx me srcMod o = match originFor ctx me srcMod nsTy o
-  Some tyKey => match hmGetC ctx ctx.tyCtors tyKey
-    Some cs => cs
-    None => []
-  None => []
+tyCtorsOf ctx me srcMod o =
+  if isNone (originFor ctx me srcMod nsTy o) then
+    []
+  else
+    flatMap
+      (tyKey => optionOr [] (hmGetC ctx ctx.tyCtors tyKey))
+      (optionOr [] (hmGetC ctx ctx.tyOrigins (mkKey srcMod nsTy o)))
 
 reExportTyCtors : Ctx -> String -> String -> String -> Unit
 reExportTyCtors ctx mid srcMod o = forEachUnit (tyCtorsOf
@@ -1992,7 +2253,17 @@ bindImported sc ns l originKey =
         (prior :: optionOr [] (hmGetC sc.impCtx sc.impClash slot))
     _ => ()
   hmSetC sc.impCtx sc.impEnv slot originKey
-  if sc.impTrack then addPrivate sc.impCtx sc.impMe ns l originKey
+  if sc.impTrack then
+    addPrivate sc.impCtx sc.impMe ns l originKey
+    if ns == nsIface then trackMethods sc originKey
+
+-- A subject's sibling reads the methods of an interface the subject imports, though the
+-- import binds none of them.
+trackMethods : ImportScope -> String -> Unit
+trackMethods sc ifaceKey =
+  each
+    ((name, key) => addPrivate sc.impCtx sc.impMe nsMethod name key)
+    (optionOr [] (hmGetC sc.impCtx sc.impCtx.ifaceMethods ifaceKey))
 
 importWildRows : ImportScope -> String -> List (String, String, String)
 importWildRows sc srcMod =
@@ -2006,32 +2277,47 @@ importWildRows sc srcMod =
     ExportedView => []
   exported ++ private
 
--- The import members of a module: each names a declaration, so its token answers a
--- position, and it is kept apart from the uses.
-recordImportMembers : W -> List Decl -> Unit
-recordImportMembers w decls =
-  each (recordGroup w) (filterMap importPathOf decls)
+-- The names an import is written with.  A member names a declaration, so its token
+-- answers a position, and it is kept apart from the uses; the alias `g` of `f as g` is
+-- answered by `f`'s declaration too.
+walkImport : W -> Loc -> UsePath -> Unit
+walkImport _ _ (UseName [] | UseName [_]) = ()
+walkImport w loc (UseName ns) =
+  splitUseName ns (srcMod nm _ => recordImported w srcMod nm (endToken nm loc))
+walkImport w _ (UseGroup srcPath members) =
+  each (recordImportMember w (joinDotL srcPath)) members
+walkImport _ _ (UseWild _) = ()
+walkImport w _ (UseAlias _ alias) = recordInert w alias
 
-recordGroup : W -> UsePath -> Unit
-recordGroup w (UseGroup srcPath members) =
-  each
-    (m =>
-      recordImportMember
-        w
-        (joinDotL srcPath)
-        (useMemberOrigin m)
-        (useMemberLoc m))
-    members
-recordGroup _ _ = ()
+recordImportMember : W -> String -> UseMember -> Unit
+recordImportMember (w@(W ctx _ uri _ _ _)) srcMod m =
+  let name = useMemberOrigin m
+  let alias = useMemberLocal m
+  let written = withUri uri (useMemberLoc m)
+  recordImported w srcMod name (headToken name written)
+  match memberKey w srcMod name
+    Some key if alias /= name =>
+      pushOcc ctx uri (endToken alias written) key
+      hmSetC
+        ctx
+        ctx.renames
+        key
+        (alias :: optionOr [] (hmGetC ctx ctx.renames key))
+    _ => ()
 
-recordImportMember : W -> String -> String -> Loc -> Unit
-recordImportMember (W ctx me uri _ _ _) srcMod name loc =
-  match findMap (ns => originFor ctx me srcMod ns name) importMemberNamespaces
-    None => ()
+-- One imported name, at its token.
+recordImported : W -> String -> String -> Loc -> Unit
+recordImported w srcMod name site =
+  let ctx = ctxOf w
+  match memberKey w srcMod name
+    None => recordRef ctx (extKey nsVal name) (uriOf w) site
     Some key =>
-      let site = withUri uri (headToken name loc)
-      pushOcc ctx uri site key
-      pushRow ctx ctx.imports key (uri, site)
+      pushOcc ctx (uriOf w) site key
+      pushRow ctx ctx.imports key (uriOf w, site)
+
+memberKey : W -> String -> String -> Option String
+memberKey (W ctx me _ _ _ _) srcMod name =
+  findMap (ns => originFor ctx me srcMod ns name) importMemberNamespaces
 
 -- `nsIface` is left out: an interface is also in `nsTy`, the key its uses carry.
 importMemberNamespaces : List String
@@ -2143,13 +2429,16 @@ consIf True x xs = x :: xs
 -- The scope every module starts from: `core`'s exports, then `runtime`'s.  Each
 -- module reads it behind its own useEnv, so a file costs its own names only.
 fillPrelude : Ctx -> Unit
-fillPrelude ctx = each (bindPrelude ctx) ["core", "runtime"]
+fillPrelude ctx = each (bindPrelude ctx) preludeModules
 
 bindPrelude : Ctx -> String -> Unit
 bindPrelude ctx mid = match hmGetC ctx ctx.modExp mid
   None => ()
-  Some rows =>
-    each ((ns, l, key) => hmSetC ctx ctx.prelude (scopeSlot ns l) key) rows
+  Some rows => bindRows ctx rows
+
+bindRows : Ctx -> List (String, String, String) -> Unit
+bindRows ctx rows =
+  each ((ns, l, key) => hmSetC ctx ctx.prelude (scopeSlot ns l) key) rows
 
 -- ── the per-module driver ────────────────────────────────────────────────────
 indexModule : Ctx -> String -> String -> String -> Unit
@@ -2172,11 +2461,7 @@ data Depth = Whole | Surface deriving (Eq)
 indexAs : Depth -> Ctx -> String -> String -> List Decl -> Positions -> Unit
 indexAs depth ctx mid uri decls positions =
   let paired = zipL decls (positionsDecls positions)
-  let expSet =
-    if depth == Surface then
-      collectPreludeValues ctx mid decls
-    else
-      collectExportedValues ctx decls
+  let expSet = collectPreludeValues ctx mid decls
   let ownDefs = collectDefs ctx expSet mid uri paired
   let useEnv = hmNew ()
   let aliasM = hmNew ()
@@ -2194,11 +2479,7 @@ indexAs depth ctx mid uri decls positions =
   registerExports ctx mid ownDefs decls
   hmSetC ctx ctx.modules mid (useModuleIds decls)
   let w = W ctx mid uri useEnv aliasM clash
-  if depth == Surface then
-    walkSurface w paired
-  else
-    recordImportMembers w decls
-    walkDecls w paired
+  if depth == Surface then walkSurface w paired else walkDecls w paired
 
 processModules : Ctx ->
   (String -> Option String) ->
@@ -2239,6 +2520,8 @@ newCtx sibs = Ctx {
   modPriv = hmNew (),
   sibs = sibs,
   tyCtors = hmNew (),
+  tyOrigins = hmNew (),
+  ifaceMethods = hmNew (),
   defSeen = hmNew (),
   prelude = hmNew (),
   looseIn = hmNew (),
@@ -2246,6 +2529,11 @@ newCtx sibs = Ctx {
   impls = Ref [],
   imports = hmNew (),
   modules = hmNew (),
+  aliases = hmNew (),
+  renames = hmNew (),
+  spans = hmNew (),
+  modLabels = hmNew (),
+  recordCtors = hmNew (),
   span = Ref (0, 0),
   opCnt = Ref 0,
   fresh = Ref 0,
@@ -2264,6 +2552,9 @@ indexOf ctx = RefIndex {
   impls = !ctx.impls,
   imports = ctx.imports,
   modules = ctx.modules,
+  aliases = ctx.aliases,
+  renames = ctx.renames,
+  spans = ctx.spans,
   ops = !ctx.opCnt,
 }
 
@@ -2578,11 +2869,13 @@ buildRefIndexProjectWithParsed read parse projectRoot runtimeSrc coreSrc =
 
 -- What `buildSymbolIndex` indexes.  [siRead] answers a file's text, [siParse] its
 -- declarations with each import naming a module id of [siProject] or [siLibrary]
--- (`driver.loader.rekeyImports`); each is called once per file.  [siRoots] are the
--- search roots the ids were minted over.
+-- (`driver.loader.rekeyImports`); each is called once per file.  [siWalked] is called
+-- with the index so far and the path of each project file once that file is in it.
+-- [siRoots] are the search roots the ids were minted over.
 public export data SymbolSources = SymbolSources {
   siRead : String -> <IO> Option String,
   siParse : String -> String -> <IO> Option (List Decl, Positions),
+  siWalked : RefIndex -> String -> Unit,
   siRoots : List String,
   siProject : List (String, String),
   siLibrary : List (String, String),
@@ -2608,17 +2901,40 @@ buildSymbolIndex srcs =
       srcs.siParse
       ["runtime", "core"]
       (srcs.siLibrary ++ srcs.siProject)
-  each (indexFile ctx library) mods
+  -- `core` and `runtime` use each other's names, so both are in scope before either
+  -- is walked.
+  each (seedScope ctx mods) preludeModules
+  each (indexFile ctx library srcs.siWalked) mods
   indexOf ctx
+
+preludeModules : List String
+preludeModules = ["core", "runtime"]
+
+seedScope : Ctx -> List (String, String, List Decl, Positions) -> String -> Unit
+seedScope ctx mods wanted = match find ((mid, _, _, _) => mid == wanted) mods
+  None => ()
+  Some (mid, _, decls, _) =>
+    let inScope = collectPreludeValues ctx mid decls
+    each (noteValue ctx inScope) decls
+    bindRows ctx (preludeDefEntries inScope mid decls)
+
+-- Every module is compiled with the prelude's declarations, so one the prelude keeps
+-- to itself is in scope there too.
+noteValue : Ctx -> HashMap String Unit -> Decl -> Unit
+noteValue ctx s d = match bareDecl d
+  DFunDef _ name _ _ _ _ => hmSetC ctx s name ()
+  _ => ()
 
 indexFile : Ctx ->
   HashMap String Unit ->
+  (RefIndex -> String -> Unit) ->
   (String, String, List Decl, Positions) ->
   Unit
-indexFile ctx library (mid, path, decls, positions) =
+indexFile ctx library walked (mid, path, decls, positions) =
   let depth = if isSome (hmGetC ctx library mid) then Surface else Whole
   indexAs depth ctx mid path decls positions
-  if mid == "runtime" || mid == "core" then fillPrelude ctx
+  if any (== mid) preludeModules then fillPrelude ctx
+  if depth == Whole then walked (indexOf ctx) path
 
 -- Disk-only convenience (no editor-buffer overrides) — the CLI/probe entry.
 export

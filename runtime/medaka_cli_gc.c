@@ -48,11 +48,14 @@ static int mdk_stdin_has_buffered(void) {
 /* `medaka mcp` stays open between calls, on a machine that runs several. A call can
  * leave the heap many times the size of what is still live, and libgc keeps that
  * space for the next allocation. So once a second has passed without a request, and
- * the heap is well above what the last such pause left, it is collected and the free
- * blocks are unmapped. That takes several collections: the second lets go of a small
- * object block that was in use before (reuse-busy-empty-blocks.patch), and a free
- * block is unmapped two collections after that. A request ends it after the
- * collection that is running; one that comes within the second never waits.
+ * the heap, or what a collection found free in it, is well above what the last such
+ * pause left, it is collected and the free blocks are unmapped. The free space is what
+ * shows that a server moved to a smaller project, for which the heap never grows.
+ *
+ * That takes several collections: the second lets go of a small object block that was
+ * in use before (reuse-busy-empty-blocks.patch), and a free block is unmapped two
+ * collections after that. A request ends it after the collection that is running; one
+ * that comes within the second never waits.
  *
  * The headroom above is for a command that ends; here it would only raise the peak.
  *
@@ -67,6 +70,7 @@ static int mdk_stdin_has_buffered(void) {
 void mdk_awaiting_line(int argc, char **argv) {
   static int is_server = -1;
   static size_t held = 0;
+  static size_t spare = 0;
   if (is_server < 0) {
     is_server = argc > 1 && strcmp(argv[1], "mcp") == 0;
 #ifdef GC_MDK_HEADROOM
@@ -75,7 +79,9 @@ void mdk_awaiting_line(int argc, char **argv) {
   }
   /* The heap size libgc gives leaves out what is unmapped. */
   size_t heap = GC_get_heap_size();
-  if (!is_server || heap < MDK_IDLE_HEAP || heap < held + MDK_IDLE_GROWTH) return;
+  if (!is_server || heap < MDK_IDLE_HEAP) return;
+  if (heap < held + MDK_IDLE_GROWTH && GC_get_free_bytes() < spare + MDK_IDLE_GROWTH)
+    return;
   if (mdk_stdin_has_buffered()) return;
   struct pollfd input = { .fd = 0, .events = POLLIN };
   if (poll(&input, 1, MDK_IDLE_MS) != 0) return;
@@ -87,4 +93,5 @@ void mdk_awaiting_line(int argc, char **argv) {
     if (poll(&input, 1, 0) != 0) return;
   }
   held = GC_get_heap_size();
+  spare = GC_get_free_bytes();
 }

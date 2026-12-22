@@ -122,19 +122,35 @@ on disk at the call. What a name means is the reference index's answer
   it has none), a method's declaration in its interface. `medaka_implementations`
   lists the `impl`s.
 - **Several candidates** come back as `{"ambiguous": true, "note", "matches"}`.
-  This happens for a name two wildcard imports bind, and for a record field when
+  This happens for a name two imports bind, and for a record field when
   the file reaches more than one field of that name: the record's type decides,
-  and the index has no types.
-- **An answer with `incomplete` may lack something; one without it does not.** Its
-  members say why, and the text says `INCOMPLETE`: `unparsedFiles`, `limitReached`,
-  `fileLimitReached`, `unplacedUses` (uses
-  counted by the lines of their declaration, because the parse does not place
-  them) and `possibleFieldUses`.
+  and the index has no types. `.value` always does, since it also reads a `Ref`.
+- **An answer with `incomplete` may lack something; one without it does not.** The
+  text says `INCOMPLETE`, and the members say why:
+
+  | Member | What may be missing |
+  |--------|---------------------|
+  | `limitReached` | rows past the `limit` of the call |
+  | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
+  | `fileLimitReached` | files past the number one call reads |
+  | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
+  | `possibleFieldUses` | accesses to a field of this name that may be another record's, or the read of a `Ref` |
+  | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
+  | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
+  | `usesWithoutName` | uses that do not write the name: `==` for `eq`, `do` for `andThen`, and the like |
+
+- **Every identifier of the project is accounted for** (`compiler/tools/token_account.mdk`).
+  Each one is matched to what the index recorded; one that is left over is an
+  `unresolvedNames` entry, never a silent gap. `compiler/tools/token_account_test.mdk`
+  holds the list of leftovers in `compiler/`, `stdlib/` and `agent-service/`, which is
+  empty.
 - `medaka_references` lists uses in the project's own files. It does not look in
-  dependencies or the standard library.
+  dependencies or the standard library, nor in a project elsewhere on the disk that
+  depends on this one.
 - A search page has a `nextCursor` while there is more; pass it as `cursor` with
   the same other arguments.
-- **A nested project is not searched** (`otherProjects` in `incomplete` names it). A
+- **A nested project is not searched** (`otherProjects` in `incomplete` names it; for
+  references and implementations, when it depends on this project). A
   directory below with its own `medaka.toml`, unless the project depends on it, reads
   its imports from its own place. In the compiler's repository, whose root is no
   project, search with `file: "compiler"`.

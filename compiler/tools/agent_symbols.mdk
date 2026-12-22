@@ -9,10 +9,10 @@
 -- things are added to it here, both from the lexer's tokens:
 --   * a position is matched to a use by its token, so text in a comment or a string is
 --     never a symbol;
---   * a use the parse gives no position for (a constructor in a pattern, a constraint
---     head, a field label: `LooseUse`) is placed when its declaration holds exactly as
---     many unaccounted tokens of that name as it has such uses, all of one binder.
---     Otherwise it is reported as unplaced.
+--   * every identifier of a project's file is matched to what the index says of it
+--     (`tools/token_account.mdk`).  That places most uses the parse gives no position
+--     for; the others are reported as unplaced, and an identifier nothing accounts for
+--     makes an answer about a symbol so spelled incomplete.
 --
 -- A record field is chosen by its record's type, which the index does not have.  A
 -- field use answers with every field of that name whose module the file reaches
@@ -29,15 +29,22 @@ import driver.loader.{
   rekeyImports,
 }
 import frontend.ast.{Decl(..), Loc(..)}
-import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.parser.{parseWithPositionsOpt}
-import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
-import list.{findMap, head, indexed, reverse, sort, sortOn, take, unique}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parser.{parseWithPositionsOptPairs}
+import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
+import hash_map.{
+  HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
+  keys as hmKeys, new as hmNew, deleteInPlace as hmRemove
+}
+import list.{
+  findMap, head, indexed, reverse, sort, sortOn, take, takeWhile, unique
+}
 import string.{
   contains, endsWith, join, lines as textLines, split, startsWith, toLower, trim
 }
 import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
+import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import support.source_index.{
   SourceIndex,
   indexSource,
@@ -48,7 +55,7 @@ import support.source_index.{
 import tools.doc.{docsAbove}
 import tools.packed_index.{
   PackedIndex, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
-  looseUsesOf, occurrenceStarts, pack, usesOf
+  looseUsesOf, pack, usesOf
 }
 import tools.refindex.{
   DeclForm(..),
@@ -66,6 +73,11 @@ import tools.refindex.{
   nsMethod,
   nsTy,
 }
+export import tools.source_tokens.{Tok(..), identifierTokens}
+import tools.source_tokens.{namesAndOperators}
+import tools.token_account.{
+  Accounts, accountFile, applyMoves, memberTokens, newAccounts, placeKey
+}
 
 -- ── snapshots ────────────────────────────────────────────────────────────────
 
@@ -80,8 +92,11 @@ public export data Source = Source {
 -- [snRoot] is the project directory as the caller spelled it.  [snUnparsed] are the
 -- project files that hold no indexed declaration because they do not parse or cannot
 -- be read.  [snOthers] are the directories below [snRoot] that are projects of their
--- own.  [snWhole] is False when the directory walk stopped at its limit.  The last
--- three keep one file each, the last one asked about.
+-- own, and [snDependents] those of them that read this project.  [snWhole] is False
+-- when the directory walk stopped at its limit.  [snLeft] are the identifiers of
+-- project files that nothing in the index accounts for, by name, and [snOperators] the
+-- operators the project writes.  The last three keep one file each, the last one asked
+-- about.
 export data Snapshot = Snapshot {
   snId : String,
   snRoot : String,
@@ -94,7 +109,12 @@ export data Snapshot = Snapshot {
   snByKey : HashMap String (List Symbol),
   snUnparsed : List String,
   snOthers : List String,
+  snDependents : List String,
   snWhole : Bool,
+  snAliases : HashMap String String,
+  snRenames : HashMap String (List String),
+  snLeft : HashMap String (List Site),
+  snOperators : HashMap String Unit,
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
@@ -123,6 +143,7 @@ snapshotRoot snap = snap.snRoot
 public export data Coverage = Coverage {
   cvUnparsed : List String,
   cvOthers : List String,
+  cvDependents : List String,
   cvWhole : Bool,
 }
 
@@ -131,6 +152,7 @@ coverageOf : Snapshot -> Coverage
 coverageOf snap = Coverage {
   cvUnparsed = snap.snUnparsed,
   cvOthers = snap.snOthers,
+  cvDependents = snap.snDependents,
   cvWhole = snap.snWhole,
 }
 
@@ -237,6 +259,8 @@ data Gathered = Gathered {
 data Files = Files {
   flRows : List Gathered,
   flOthers : List String,
+  flDependents : List String,
+  flManifests : List (String, String),
   flWhole : Bool,
   flDeps : List (String, String),
 }
@@ -264,12 +288,44 @@ gatherFiles stdlibDir root =
         False
   let project = filesOf seen whole isOther False own
   let read = flatMap (filesOf seen whole (_ => False) True) (deps ++ [library])
+  let nested = allNested whole isDependency (reverse !others)
   Files {
     flRows = project ++ read,
     flOthers = reverse !others,
+    flDependents = filter (dependsOn root) nested,
+    flManifests =
+      map
+        (dir =>
+          let path = "\{dir}/medaka.toml"
+          (path, optionOr "" (okOf (readFile path))))
+        (root :: map (p => p.pkRoot) deps ++ nested),
     flWhole = !whole,
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
   }
+
+-- The projects [dirs] and those below them.
+allNested : Ref Bool -> (String -> <IO> Bool) -> List String -> <IO> List String
+allNested whole isDependency = go
+  where
+    go dirs = flatMap below dirs
+    below dir =
+      let found = Ref []
+      let closed sub =
+        if fileExists "\{sub}/medaka.toml" then
+          if not (isDependency sub) then found := sub :: !found
+          True
+        else
+          False
+      let (_, complete) = enumerateWithin walkLimit closed dir
+      if not complete then whole := False
+      dir :: go (reverse !found)
+
+dependsOn : String -> String -> <IO> Bool
+dependsOn root dir =
+  let real = canonicalOrSelf root
+  any
+    (p => canonicalOrSelf p.pkRoot == real)
+    (dependencyPackages [canonicalOrSelf dir] (readDeps dir))
 
 -- The packages [deps] name, and theirs, each once.  [seen] holds real directories.
 dependencyPackages : List String -> List (String, String) -> <IO> List Package
@@ -320,8 +376,11 @@ digestOf root files =
       (buildFingerprint ()
         :: root
         :: map
-          (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
-          files.flRows))
+            ((path, text) => "\{path} \{hashStringHex text}")
+            files.flManifests
+          ++ map
+            (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
+            files.flRows))
 
 buildSnapshot : String -> String -> String -> Files -> <IO> Snapshot
 buildSnapshot stdlibDir root id files =
@@ -347,22 +406,32 @@ buildSnapshot stdlibDir root id files =
     ids
   let unparsed = Ref (map (f => f.gaPath) (filter unreadable files.flRows))
   let keyOf = importKeys stdlibDir sources byReal
+  let tally = newTally ()
+  let isOwn = path => any (s => not s.scLibrary) (hmGet path sources)
   let parse =
-    path src => match parseWithPositionsOpt src
-      None =>
-        unparsed := path :: !unparsed
-        None
-      Some (decls, positions) => Some (
-        rekeyImports (keyOf (hmGet path packages) path decls) decls,
-        positions,
-      )
+    path src =>
+      let (tokens, offsets) = tokenizeWithOffsetPairs src
+      match parseWithPositionsOptPairs src tokens offsets
+        None =>
+          unparsed := path :: !unparsed
+          None
+        Some (decls, positions) =>
+          if isOwn path then
+            hmSet path (namesAndOperators src tokens offsets) tally.tlTokens
+          Some (
+            rekeyImports (keyOf (hmGet path packages) path decls) decls,
+            positions,
+          )
   let index = buildSymbolIndex SymbolSources {
     siRead = path => map (s => s.scText) (hmGet path sources),
     siParse = parse,
+    siWalked = accountWalked tally,
     siRoots = roots,
     siProject = idsOf False ids,
     siLibrary = idsOf True ids,
   }
+  applyMoves tally.tlAccounts index
+  addUndeclared index tally.tlFiles tally.tlLeft
   let symbols = symbolsOf sources index
   Snapshot {
     snId = id,
@@ -376,11 +445,81 @@ buildSnapshot stdlibDir root id files =
     snByKey = groupSymbols symbols,
     snUnparsed = sort !unparsed,
     snOthers = files.flOthers,
+    snDependents = files.flDependents,
+    snAliases = index.aliases,
+    snRenames = index.renames,
+    snLeft = tally.tlLeft,
+    snOperators = tally.tlOperators,
     snWhole = files.flWhole,
     snLines = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
   }
+
+-- What matching the identifiers of the project's files to the index collects.
+-- [tlTokens] holds what the parse read of each file until the index has walked it.
+data Tally = Tally {
+  tlAccounts : Accounts,
+  tlFiles : HashMap String Unit,
+  tlTokens : HashMap String (List Tok, List String),
+  tlLeft : HashMap String (List Site),
+  tlOperators : HashMap String Unit,
+}
+
+newTally : Unit -> Tally
+newTally () = Tally {
+  tlAccounts = newAccounts (),
+  tlFiles = hmNew (),
+  tlTokens = hmNew (),
+  tlLeft = hmNew (),
+  tlOperators = hmNew (),
+}
+
+-- Match the identifiers of the file [path] to what [index], which has just walked it,
+-- says of them, which completes it with the places that gives.
+accountWalked : Tally -> RefIndex -> String -> Unit
+accountWalked tally index path = match hmGet path tally.tlTokens
+  None => ()
+  Some (toks, ops) =>
+    hmRemove path tally.tlTokens
+    hmSet path () tally.tlFiles
+    each (op => hmSet op () tally.tlOperators) ops
+    -- [index.declared] is newest first, so this file's are at its front
+    let own = takeWhile (d => d.dcUri == path) index.declared
+    let members = filter (d => not d.dcExact) own
+    each
+      (t =>
+        let held = optionOr [] (hmGet t.tkText tally.tlLeft)
+        hmSet t.tkText (Site path t.tkLoc :: held) tally.tlLeft)
+      (accountFile tally.tlAccounts index path toks members)
+
+-- File in [left] each use in the files [project] of a name that nothing declares and
+-- the language does not have.  A field access is filed by its name alone, so it is one
+-- only when no record anywhere has the field.
+addUndeclared : RefIndex ->
+  HashMap String Unit ->
+  HashMap String (List Site) ->
+  Unit
+addUndeclared index project left =
+  let fields = hmNew ()
+  each (d => if d.dcNs == nsField then hmSet d.dcName () fields) index.declared
+  let undeclared key = match split "\t" key
+    ["?ext", ns, name] if not (isBuiltinName ns name)
+      && not (ns == nsField && isSome (hmGet name fields)) => Some name
+    _ => None
+  let add key path loc = match undeclared key
+    Some name if isSome (hmGet path project) =>
+      hmSet name (Site path loc :: optionOr [] (hmGet name left)) left
+    _ => ()
+  each
+    ((key, rows) =>
+      if isSome (undeclared key) then
+        each ((path, loc) => add key path loc) !rows)
+    (hmEntries index.refs)
+  each
+    ((_, rows) =>
+      each (u => add u.luKey u.luUri (Loc "" u.luFirst 0 u.luLast 0)) !rows)
+    (hmEntries index.looseIn)
 
 unreadable : Gathered -> Bool
 unreadable f = isNone f.gaText
@@ -575,58 +714,11 @@ resolveHandle session stdlibDir handle = match split ":" handle
 
 -- ── tokens ───────────────────────────────────────────────────────────────────
 
--- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows, and
--- [tkLabel] one a `:` follows.
-public export data Tok = Tok {
-  tkText : String,
-  tkLoc : Loc,
-  tkQualifier : Bool,
-  tkLabel : Bool,
-}
-
--- The identifiers of a source, in order.  A comment or a string holds none; the
--- expression in a `\{…}` hole does.
-export
-identifierTokens : String -> List Tok
-identifierTokens src =
-  let index = indexSource src
-  let (tokens, offsets) = tokenizeWithOffsetPairs src
-  go index tokens offsets
-  where
-    go index (t :: ts) ((start, end) :: os) = match named t
-      Some (text, upper) => match locBetween index start end
-        Some loc =>
-          Tok {
-              tkText = text,
-              tkLoc = loc,
-              tkQualifier = upper && nextIs isDot ts,
-              tkLabel = nextIs isColon ts,
-            }
-            :: go index ts os
-        None => go index ts os
-      None => go index ts os
-    go _ _ _ = []
-    named (TIdent x) = Some (x, False)
-    named (TUpper x) = Some (x, True)
-    named _ = None
-    nextIs p (t :: _) = p t
-    nextIs _ [] = False
-    isDot TDot = True
-    isDot _ = False
-    isColon TColon = True
-    isColon _ = False
-
 tokensOf : Snapshot -> String -> List Tok
 tokensOf snap = recall snap snap.snTokens identifierTokens
 
 linesOf : Snapshot -> String -> Array String
 linesOf snap = recall snap snap.snLines (textLines >> arrayFromList)
-
-locBetween : SourceIndex -> Int -> Int -> Option Loc
-locBetween index start end = do
-  (sl, sc) <- offsetToSourcePosition index start
-  (el, ec) <- offsetToSourcePosition index end
-  Some (Loc "" sl sc el ec)
 
 -- The identifier at a zero-based line and UTF-16 column, its end included.
 export
@@ -667,39 +759,58 @@ public export data Answer =
 -- What the identifier [tok] of the file [path] names.
 export
 targetAt : Snapshot -> String -> List Tok -> Tok -> Answer
-targetAt snap path tokens tok = match memberAt snap path tok
-  Some s => Names (OfSymbol s)
-  None =>
-    let keys = match bindersAtToken snap.snIndex path tok.tkLoc
-      [] => if tok.tkQualifier then [] else looseKeysAt snap path tokens tok
-      found => found
-    match keys
-      [] => NoName
-      _ => answerOf tok.tkText (flatMap (targetsOfKey snap path tok) keys)
+targetAt snap path _ tok = match (
+  bindersAtToken snap.snIndex path tok.tkLoc,
+  looseKeysAt snap path tok,
+)
+  ([], []) => NoName
+  ([], loose) =>
+    let targets = flatMap (targetsOfKey snap path tok) loose
+    let many =
+      "a declaration uses `\{tok.tkText}` for each of these, and which is meant here is not known"
+    match (loose, targets)
+      ([_], _) => answerOf tok many targets
+      (_, []) => NoName
+      _ => OneOf many targets
+  (keys, _) =>
+    answerOf
+      tok
+      "`\{tok.tkText}` is bound by more than one import"
+      (flatMap (targetsOfKey snap path tok) keys)
 
--- The constructor or field [tok] declares, when the index has no position for it.
-memberAt : Snapshot -> String -> Tok -> Option Symbol
-memberAt snap path tok =
-  let declaresIt s =
-    not s.syExact
-      && s.syName == tok.tkText
-      && declares path (locLine tok.tkLoc) s
-      && siteOrder (memberSite snap s)
-        == (path, locLine tok.tkLoc, locCol tok.tkLoc)
-      && siteOrder (memberSite snap s) /= siteOrder s.sySite
-  find declaresIt (toList snap.snSymbols)
+-- Every identifier of the project's files that nothing in the index accounts for, or
+-- that nothing declares.
+export
+leftOver : Snapshot -> List Site
+leftOver snap = ordered (flatMap snd (hmEntries snap.snLeft))
 
-answerOf : String -> List Target -> Answer
-answerOf name [] = Unbound name
-answerOf _ [t] = Names t
-answerOf name ts = OneOf (whyMany name ts) ts
+-- Whether the index cannot say what the identifier [tok] of [path] is.
+export
+isUnaccounted : Snapshot -> String -> Tok -> Bool
+isUnaccounted snap path tok =
+  any
+    ((Site at loc) => at == path && placeKey loc == placeKey tok.tkLoc)
+    (optionOr [] (hmGet tok.tkText snap.snLeft))
 
-whyMany : String -> List Target -> String
-whyMany name ts =
-  if all isField ts then
-    "`\{name}` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"
-  else
-    "`\{name}` is bound by more than one import"
+-- [why] is the reason for several targets that are not all fields.
+answerOf : Tok -> String -> List Target -> Answer
+answerOf tok _ [] = Unbound tok.tkText
+answerOf tok _ ts
+  | all isField ts && readsRef tok =
+    OneOf
+      "`.\{refField}` reads a `Ref`, or a record's field of that name; the type of what is before it decides"
+      ts
+answerOf _ _ [t] = Names t
+answerOf (Tok { tkText = name, ... }) why ts =
+  OneOf
+    (if all isField ts then
+      "`\{name}` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"
+    else
+      why)
+    ts
+
+readsRef : Tok -> Bool
+readsRef tok = tok.tkAfterDot && tok.tkText == refField
 
 isField : Target -> Bool
 isField (OfSymbol s) = s.syKind == KindField
@@ -758,61 +869,14 @@ visitModules imports seen order = go
 
 -- ── uses without a position ──────────────────────────────────────────────────
 
--- The declaration and name a set of loose uses share.  A use that says where it is
--- (`luAt`) needs no such search.
-data Group = Group {
-  gpUri : String,
-  gpFirst : Int,
-  gpLast : Int,
-  gpName : String,
-}
-
-groupOf : LooseUse -> Group
-groupOf u = Group {
-  gpUri = u.luUri,
-  gpFirst = u.luFirst,
-  gpLast = u.luLast,
-  gpName = u.luName,
-}
-
-inGroup : Group -> LooseUse -> Bool
-inGroup g u = isNone u.luAt && u.luFirst == g.gpFirst && u.luName == g.gpName
-
--- The loose uses of one declaration's name, and the tokens there that could be them:
--- those of that name no located occurrence accounts for.
-groupTokens : Snapshot -> List Tok -> Group -> (List LooseUse, List Tok)
-groupTokens snap tokens g =
-  let uses = filter (inGroup g) (looseUsesNamed snap.snIndex g.gpUri g.gpName)
-  let named =
-    filter
-      (t =>
-        t.tkText == g.gpName
-          && not t.tkQualifier
-          && g.gpFirst <= locLine t.tkLoc
-          && locLine t.tkLoc <= g.gpLast)
-      tokens
-  let taken = occurrenceStarts snap.snIndex g.gpUri g.gpFirst g.gpLast
-  (uses, filter (t => not (any (== placeOf t.tkLoc) taken)) named)
-
-placeOf : Loc -> (Int, Int)
-placeOf loc = (locLine loc, locCol loc)
-
--- The binders of the loose uses the token can be one of.
-looseKeysAt : Snapshot -> String -> List Tok -> Tok -> List String
-looseKeysAt snap path tokens tok =
+-- The binders of the uses the token may be one of.
+looseKeysAt : Snapshot -> String -> Tok -> List String
+looseKeysAt snap path tok =
   let line = locLine tok.tkLoc
-  let here =
-    filter
-      (u => isNone u.luAt && u.luFirst <= line && line <= u.luLast)
-      (looseUsesNamed snap.snIndex path tok.tkText)
-  match here
-    [] => []
-    u :: _ =>
-      let (uses, free) = groupTokens snap tokens (groupOf u)
-      if any (t => placeOf t.tkLoc == placeOf tok.tkLoc) free then
-        unique (map (x => x.luKey) uses)
-      else
-        []
+  looseUsesNamed snap.snIndex path tok.tkText
+    |> filter (u => isNone u.luAt && u.luFirst <= line && line <= u.luLast)
+    |> map (u => u.luKey)
+    |> unique
 
 -- ── definition ───────────────────────────────────────────────────────────────
 
@@ -828,9 +892,7 @@ definitionSite snap (OfSymbol s)
 -- The binding sites of a local whose place is known.
 localSites : Snapshot -> String -> List Site
 localSites snap key =
-  let binders = filter (u => u.luBinder) (looseUsesOf snap.snIndex key)
-  let (placed, _) = placeLoose snap key binders
-  ordered (filter isPlaced (map siteOf (defsOf snap.snIndex key)) ++ placed)
+  ordered (filter isPlaced (map siteOf (defsOf snap.snIndex key)))
 
 isPlaced : Site -> Bool
 isPlaced (Site _ loc) = locLine loc > 0
@@ -842,62 +904,146 @@ export
 siteOrder : Site -> (String, Int, Int)
 siteOrder (Site path loc) = (path, locLine loc, locCol loc)
 
--- The own token of a constructor or field the parse placed at its type's name: the
--- first one of that name in the declaration, past the type's own.  A short-form record
--- writes its constructor nowhere else, so the type's name stays the answer.
-memberSite : Snapshot -> Symbol -> Site
-memberSite snap s =
+-- The own tokens of a constructor or field the parse placed at its type's name: a
+-- field has one in each variant that declares it.  A short-form record writes its
+-- constructor nowhere, so the type's name stays the answer.
+memberSites : Snapshot -> Symbol -> List Site
+memberSites snap s =
   let (Site path loc) = s.sySite
-  let candidate t =
-    t.tkText == s.syName
-      && s.syFirst <= locLine t.tkLoc
-      && locLine t.tkLoc <= s.syLast
-      && placeOf t.tkLoc /= placeOf loc
-      && (t.tkLabel || s.syKind == KindConstructor && not t.tkQualifier)
-  match find candidate (tokensOf snap path)
-    Some t => Site path t.tkLoc
-    None => s.sySite
+  let ns = if s.syKind == KindField then nsField else nsCtor
+  match memberTokens (tokensOf snap path) ns s.syName s.syFirst s.syLast loc
+    [] => [s.sySite]
+    toks => map (t => Site path t.tkLoc) toks
+
+memberSite : Snapshot -> Symbol -> Site
+memberSite snap s = optionOr s.sySite (head (memberSites snap s))
 
 -- ── references ───────────────────────────────────────────────────────────────
 
 -- [rfSites] are certain.  [rfUnplaced] counts uses by the declaration they are in,
 -- whose own position is not known; [rfPossible] counts field accesses that may read
 -- this field or another of its name.  [rfImports] are the import members naming it.
+-- [rfUnaccounted] are identifiers spelled as the target whose meaning is not known, and
+-- [rfSpellings] the operators and forms of syntax that apply it without its name.
 public export data References = References {
   rfSites : List Site,
   rfImports : List Site,
   rfUnplaced : List (Site, Int),
   rfPossible : Int,
+  rfUnaccounted : List Site,
+  rfSpellings : List String,
 }
 
 noReferences : References
-noReferences =
-  References { rfSites = [], rfImports = [], rfUnplaced = [], rfPossible = 0 }
+noReferences = References {
+  rfSites = [],
+  rfImports = [],
+  rfUnplaced = [],
+  rfPossible = 0,
+  rfUnaccounted = [],
+  rfSpellings = [],
+}
 
 -- Every use of [target] in the project, with its declaration sites and the clause heads
 -- of its `impl`s when [withDefinition].  Library files are not searched.
 export
 references : Snapshot -> Bool -> Target -> References
-references snap withDefinition (OfLocal key _) =
-  usesOfKey snap withDefinition None key
-references snap withDefinition (OfSymbol s) =
-  if s.syKind == KindField then
-    fieldReferences snap withDefinition s
+references snap withDefinition target =
+  let found = match target
+    OfLocal key _ => usesOfKey snap withDefinition None key
+    OfSymbol s =>
+      if s.syKind == KindField then
+        fieldReferences snap withDefinition s
+      else
+        usesOfKey snap withDefinition (Some s) s.syKey
+  let unknown = unaccounted snap target
+  let places = hmNew ()
+  each (s => hmSet (siteKey s) () places) unknown
+  { found |
+    rfSites = filter (s => isNone (hmGet (siteKey s) places)) found.rfSites,
+    rfUnaccounted = unknown,
+    rfSpellings = spellingsOf snap target,
+  }
+
+siteKey : Site -> String
+siteKey (Site path loc) = "\{path}\t\{intToString (placeKey loc)}"
+
+-- The identifiers of the project spelled as [target], under any name an import gives
+-- it, that the index does not account for or finds no declaration of.
+export
+unaccounted : Snapshot -> Target -> List Site
+unaccounted snap (OfLocal key name) =
+  let files = map ((Site path _) => path) (localSites snap key)
+  filter
+    ((Site path _) => any (== path) files)
+    (optionOr [] (hmGet name snap.snLeft))
+unaccounted snap (OfSymbol s) =
+  let names = s.syName :: optionOr [] (hmGet s.syKey snap.snRenames)
+  ordered
+    (flatMap (name => optionOr [] (hmGet name snap.snLeft)) (unique names))
+
+-- A name of the language itself, which no source declares.
+export
+isBuiltinName : String -> String -> Bool
+isBuiltinName ns name
+  | ns == nsTy = contains' name primitiveTypes
+  | ns == nsCtor = contains' name primitiveConstructors
+  | ns == nsEffect = contains' name builtInEffects
+  | ns == nsField = name == refField
+  | otherwise = False
+  where
+    contains' x xs = any (== x) xs
+
+-- The field that reads a `Ref`.
+refField : String
+refField = "value"
+
+-- What applies a prelude function without writing its name: the operators the project
+-- uses, and forms of syntax.
+spellingsOf : Snapshot -> Target -> List String
+spellingsOf _ (OfLocal _ _) = []
+spellingsOf snap (OfSymbol s) =
+  if s.syModule /= "core" then
+    []
   else
-    usesOfKey snap withDefinition (Some s) s.syKey
+    let written op = isSome (hmGet op snap.snOperators)
+    filter written (operatorsOf s.syName) ++ toList (syntaxOf s.syName)
+
+-- The operators the project writes.
+export
+writtenOperators : Snapshot -> List String
+writtenOperators snap = sort (hmKeys snap.snOperators)
+
+-- The operators that dispatch through the prelude method [name].
+export
+operatorsOf : String -> List String
+operatorsOf name =
+  filter
+    (op =>
+      binopDispatchMethod op == Some name
+        || op == "-" && unopMethod op == Some name)
+    ["==", "/=", "<", ">", "<=", ">=", "++", "+", "-", "*", "/", "%"]
+
+syntaxOf : String -> Option String
+syntaxOf ("andThen" | "pure") = Some "`do` blocks"
+syntaxOf ("deferThen" | "deferPure") = Some "`defer` blocks"
+syntaxOf "display" = Some "`\\{…}` in strings"
+syntaxOf "fromEntries" = Some "`Name { … }` literals"
+syntaxOf "fromInt" = Some "number literals"
+syntaxOf ("index" | "slice" | "sliceInclusiveEnd") = Some "`e[…]`"
+syntaxOf ("arbitrary" | "shrink") = Some "`prop` parameters"
+syntaxOf _ = None
 
 usesOfKey : Snapshot -> Bool -> Option Symbol -> String -> References
 usesOfKey snap withDefinition symbol key =
   let index = snap.snIndex
   let declared = if withDefinition then declarationSites snap symbol key else []
   let (placed, unnamed) = partitionSites snap (map siteOf (usesOf index key))
-  let (loose, unplaced) =
-    placeLoose snap key (filter (u => not u.luBinder) (looseUsesOf index key))
-  References {
+  let (loose, unplaced) = splitLoose snap (looseUsesOf index key)
+  { noReferences |
     rfSites = ordered (declared ++ placed ++ loose),
     rfImports = ordered (map siteOf (importSitesOf index key)),
     rfUnplaced = map (s => (s, 1)) unnamed ++ unplaced,
-    rfPossible = 0,
   }
 
 ordered : List Site -> List Site
@@ -917,7 +1063,7 @@ declarationSites snap (Some s) key =
     if s.syExact then
       map siteOf (defsOf snap.snIndex key)
     else
-      [memberSite snap s]
+      memberSites snap s
   filter (inProjectSite snap) sites
 
 inProjectSite : Snapshot -> Site -> Bool
@@ -969,42 +1115,30 @@ allBetween p start end = go start
   where
     go i = i >= end || p i && go (i + 1)
 
--- The tokens of the loose uses of [key] where they are certain, and the declarations
--- where they are not, with how many each holds.
-placeLoose : Snapshot ->
-  String ->
-  List LooseUse ->
-  (List Site, List (Site, Int))
-placeLoose snap key uses =
+-- The labels a variable's token stands for, and the uses no token was found for, by the
+-- lines of their declaration with how many each holds.
+splitLoose : Snapshot -> List LooseUse -> (List Site, List (Site, Int))
+splitLoose snap uses =
   let own = filter (u => inProject snap u.luUri) uses
-  let located = filterMap (u => map (Site u.luUri) u.luAt) own
-  let placed = Ref []
-  let unplaced = Ref []
+  let counts = hmNew ()
+  let order = Ref []
   each
-    (g =>
-      let (sharing, free) = groupTokens snap (tokensOf snap g.gpUri) g
-      if length sharing == length free
-        && not (any (u => u.luKey /= key) sharing) then
-        placed := map (t => Site g.gpUri t.tkLoc) free ++ !placed
-      else
-        let site = Site g.gpUri (Loc "" g.gpFirst 0 g.gpLast 0)
-        let held = count (u => u.luKey == key) sharing
-        unplaced := (site, held) :: !unplaced)
-    (groupsOf (filter (u => isNone u.luAt) own))
-  (located ++ !placed, reverse !unplaced)
-
-groupsOf : List LooseUse -> List Group
-groupsOf uses =
-  let seen = hmNew ()
-  filterMap
     (u =>
-      let id = "\{u.luUri}\t\{intToString u.luFirst}\t\{u.luName}"
-      match hmGet id seen
-        Some _ => None
-        None =>
-          hmSet id () seen
-          Some (groupOf u))
-    uses
+      if isNone u.luAt then
+        let site = Site u.luUri (Loc "" u.luFirst 0 u.luLast 0)
+        let id = siteKey site
+        match hmGet id counts
+          Some n => hmSet id (n + 1) counts
+          None =>
+            order := site :: !order
+            hmSet id 1 counts)
+    own
+  (
+    filterMap (u => map (Site u.luUri) u.luAt) own,
+    map
+      (site => (site, optionOr 0 (hmGet (siteKey site) counts)))
+      (reverse !order),
+  )
 
 -- A field's uses are filed by name in each module's own index, so every project file is
 -- asked, and a file that reaches another field of the name counts as possible.
@@ -1035,18 +1169,20 @@ fieldReferences snap withDefinition s =
       hmSet path b answers
       b
   let sites = flatMap (r => r.rfSites) filed
-  let mine = filter ((Site path _) => certain path == [s.syOrdinal]) sites
+  let mayReadRef = if s.syName == refField then followsDot snap else _ => False
+  let mine =
+    filter
+      ((site@(Site path _)) =>
+        certain path == [s.syOrdinal] && not (mayReadRef site))
+      sites
   let shared =
     filter
-      ((Site path _) =>
+      ((site@(Site path _)) =>
         let c = certain path
-        length c > 1 && any (== s.syOrdinal) c)
+        (length c > 1 || mayReadRef site) && any (== s.syOrdinal) c)
       sites
   let declared =
-    if withDefinition then
-      filter (inProjectSite snap) (toList (definitionSite snap (OfSymbol s)))
-    else
-      []
+    if withDefinition then declarationSites snap (Some s) s.syKey else []
   { noReferences |
     rfSites = ordered (declared ++ mine),
     rfUnplaced =
@@ -1055,6 +1191,12 @@ fieldReferences snap withDefinition s =
         (flatMap (r => r.rfUnplaced) filed),
     rfPossible = length shared,
   }
+
+followsDot : Snapshot -> Site -> Bool
+followsDot snap (Site path loc) =
+  any
+    (t => t.tkAfterDot && placeKey t.tkLoc == placeKey loc)
+    (tokensOf snap path)
 
 -- ── implementations ──────────────────────────────────────────────────────────
 
@@ -1075,11 +1217,36 @@ export
 implementations : Snapshot -> Symbol -> Option (List Implementation)
 implementations snap s = match s.syKind
   KindInterface => Some (instances snap (i => i.isIface == s.syKey) None)
-  KindType => Some (instances snap (i => any (== s.syKey) i.isTypes) None)
+  KindType =>
+    let named = headOfAlias snap s.syKey
+    let isIt key = headOfAlias snap key == named
+    Some (instances snap (i => any isIt i.isTypes) None)
   KindMethod =>
     let iface = mkKey s.syModule nsTy (optionOr "" s.syOwner)
     Some (instances snap (i => i.isIface == iface) (Some s.syName))
   _ => None
+
+-- The symbols an `impl` of [s] names in its header: the interface, for a method.
+export
+implSubjects : Snapshot -> Symbol -> List Symbol
+implSubjects snap s = match s.syOwner
+  Some owner if s.syKind == KindMethod =>
+    filter
+      (o => o.syKind == KindInterface)
+      (optionOr [] (hmGet (mkKey s.syModule nsTy owner) snap.snByKey))
+  _ => [s]
+
+-- The type an alias stands for, through any other alias; another type's own key.
+headOfAlias : Snapshot -> String -> String
+headOfAlias snap = go aliasLimit
+  where
+    go fuel key = match hmGet key snap.snAliases
+      Some head if fuel > 0 => go (fuel - 1) head
+      _ => key
+
+-- An alias of itself is an error the compiler reports; this only ends on it.
+aliasLimit : Int
+aliasLimit = 100
 
 instances : Snapshot ->
   (ImplSite -> Bool) ->

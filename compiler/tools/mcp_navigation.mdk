@@ -40,6 +40,8 @@ import tools.agent_symbols.{
   handleOf,
   identifierTokens,
   implementations,
+  implSubjects,
+  isUnaccounted,
   kindName,
   openSnapshot,
   pathInSnapshot,
@@ -52,6 +54,7 @@ import tools.agent_symbols.{
   targetAt,
   tokenAt,
   tokensOnLine,
+  unaccounted,
 }
 import tools.lsp.{fieldStr, mcpDocumentKey, uriOfPath}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -330,6 +333,30 @@ otherProjectFields snap scope = match (coverageOf snap).cvOthers
   [] => []
   dirs => [("otherProjects", jArray (map JString dirs))]
 
+-- What an answer about the uses or impls of [target] may lack: files that do not
+-- parse, projects that read this one, and identifiers spelled as it that the index
+-- does not account for ([unknown]).
+coverageFields : Snapshot -> Target -> List Site -> List (String, Json)
+coverageFields snap target unknown =
+  (match target
+      OfSymbol s => unparsedFields snap ++ dependentFields snap s
+      -- a local is used in its own declaration only
+      OfLocal _ _ => [])
+    ++ (if isEmpty unknown then
+      []
+    else
+      [
+        ("unresolvedNames", jArray (locations snap (take 100 unknown))),
+        ("unresolvedCount", JInt (length unknown)),
+      ])
+
+-- A name its module does not export, or the library's, is not read from here.
+dependentFields : Snapshot -> Symbol -> List (String, Json)
+dependentFields snap s = match (coverageOf snap).cvDependents
+  dirs if s.syPublic && not s.syLibrary && not (isEmpty dirs) =>
+    [("otherProjects", jArray (map JString dirs))]
+  _ => []
+
 -- ── medaka_definition ────────────────────────────────────────────────────────
 
 export
@@ -421,11 +448,16 @@ missOrMany place col answer =
             "`\{name}` at \{at} has no declaration in the project, its dependencies or the standard library"
           ++ incompleteFields (unparsedFields place.plSnap))
     _ =>
-      let note =
-        if any (== place.plPath) (coverageOf place.plSnap).cvUnparsed then
+      let unknown = match tokenAt place.plText place.plTokens place.plLine col
+        Some tok if isUnaccounted place.plSnap place.plPath tok =>
+          Some tok.tkText
+        _ => None
+      let note = match unknown
+        _ if any (== place.plPath) (coverageOf place.plSnap).cvUnparsed =>
           "'\{place.plFile}' does not parse, so what its names mean is not known; medaka_check says why"
-        else
-          "no symbol at \{at}"
+        Some name =>
+          "what `\{name}` at \{at} names is not known to this index; medaka_type_at gives its type"
+        None => "no symbol at \{at}"
       jObject (missFields place note)
 
 targetRow : Snapshot -> (String -> String) -> Target -> Json
@@ -484,13 +516,14 @@ referencesOf snap withDefinition limit target =
           (
             "note",
             JString
-              "possibleFieldUses counts accesses to a field of this name in files that reach more than one; the record's type decides, which medaka_type_at gives",
+              "possibleFieldUses counts accesses to a field of this name that may be another record's, or the read of a `Ref`; the type before the `.` decides, which medaka_type_at gives",
           ),
         ])
-      ++ (match target
-        OfSymbol _ => unparsedFields snap
-        -- a local is used in its own declaration only
-        OfLocal _ _ => [])
+      ++ (if isEmpty found.rfSpellings then
+        []
+      else
+        [("usesWithoutName", jArray (map JString found.rfSpellings))])
+      ++ coverageFields snap target found.rfUnaccounted
   if isEmpty missing then
     rows
   else
@@ -546,7 +579,7 @@ implementationsOf snap limit symbol = match implementations snap symbol
   Some rows =>
     let missing =
       (if length rows > limit then [("limitReached", JInt limit)] else [])
-        ++ unparsedFields snap
+        ++ coverageFields snap (OfSymbol symbol) (unaccountedImpls snap symbol)
     jObject
       ([
           ("name", JString symbol.syName),
@@ -561,6 +594,11 @@ implementationsOf snap limit symbol = match implementations snap symbol
           ),
         ]
         ++ incompleteFields missing)
+
+-- An `impl` of a method is written with its interface's name.
+unaccountedImpls : Snapshot -> Symbol -> List Site
+unaccountedImpls snap symbol =
+  flatMap (s => unaccounted snap (OfSymbol s)) (implSubjects snap symbol)
 
 implementationRow : Snapshot -> Bool -> Implementation -> Json
 implementationRow snap ofMethod i =

@@ -1,0 +1,345 @@
+-- compiler/tools/token_account.mdk — which identifiers of a file the index accounts for.
+--
+-- `tools/refindex.mdk` walks a parse, and a name the walk does not record is a use no
+-- answer mentions.  So every identifier token of a file is matched to what the walk
+-- recorded: an occurrence at its place, or, for a name the parse gives no place, one of
+-- as many recorded uses as its declaration has such tokens.  What is left over is
+-- reported, and an answer about a symbol so spelled says it may be incomplete.
+--
+-- Matching also places what it can: a use the parse gave no position, and a field access
+-- whose name is not directly after its record.
+
+import frontend.ast.{Loc(..)}
+import hash_map.{
+  HashMap, get as hmGet, insertInPlace as hmSet, keys as hmKeys, new as hmNew,
+  values as hmValues
+}
+import list.{partition, reverse, unique}
+import string.{split}
+import tools.refindex.{
+  Declared(..), LooseUse(..), RefIndex(..), nsField, nsInert
+}
+import tools.source_tokens.{Tok(..)}
+
+-- # Places
+
+locLine : Loc -> Int
+locLine (Loc _ line _ _ _) = line
+
+-- A line and column as one number, in source order.
+export
+placeKey : Loc -> Int
+placeKey (Loc _ line col _ _) = line * 16777216 + col
+
+keyParts : String -> (String, String)
+keyParts key = match split "\t" key
+  _ :: ns :: name :: _ => (ns, name)
+  _ => ("", key)
+
+-- # Declared members
+
+-- The tokens [toks] that declare the constructor or field [name] of [ns] in the lines
+-- [first] to [last], for a declaration whose own name is at [own].  A field has one in
+-- each variant that has it.  A short-form record writes its constructor nowhere.
+export
+memberTokens : List Tok -> String -> String -> Int -> Int -> Loc -> List Tok
+memberTokens toks ns name first last own =
+  let within t =
+    t.tkText == name
+      && first <= locLine t.tkLoc
+      && locLine t.tkLoc <= last
+      && placeKey t.tkLoc /= placeKey own
+  let isLabel t = t.tkLabel && t.tkBraced
+  let isCtor t = not t.tkInBrace && not t.tkQualifier
+  if ns == nsField then
+    filter (t => within t && isLabel t) toks
+  else
+    toList (find (t => within t && isCtor t) toks)
+
+-- # Accounting
+
+-- What a pass over the files collects: [acMoved] says where the uses the parse placed
+-- wrongly are, by `movedId`, `None` for nowhere, with the keys they are filed under.
+export data Accounts = Accounts {
+  acMoved : HashMap String (Option Loc),
+  acKeys : HashMap String Unit,
+}
+
+export
+newAccounts : Unit -> Accounts
+newAccounts () = Accounts { acMoved = hmNew (), acKeys = hmNew () }
+
+movedId : String -> String -> Loc -> String
+movedId key path loc = "\{key}\t\{path}\t\{intToString (placeKey loc)}"
+
+-- The tokens of one file with the keys that claim each.
+data Claims = Claims { clToks : Array Tok, clKeys : Array (List String) }
+
+tokenIndex : Claims -> Loc -> Option Int
+tokenIndex claims loc =
+  let i = firstFrom claims.clToks (placeKey loc)
+  if i < arrayLength claims.clToks
+    && placeKey (arrayGetUnsafe i claims.clToks).tkLoc == placeKey loc then
+    Some i
+  else
+    None
+
+-- The first token at or after a place.
+firstFrom : Array Tok -> Int -> Int
+firstFrom toks place = go 0 (arrayLength toks)
+  where
+    go lo hi =
+      if lo >= hi then
+        lo
+      else
+        let mid = (lo + hi) / 2
+        if placeKey (arrayGetUnsafe mid toks).tkLoc < place then
+          go (mid + 1) hi
+        else
+          go lo mid
+
+claim : Claims -> Int -> String -> Unit
+claim claims i key =
+  let held = arrayGetUnsafe i claims.clKeys
+  -- Bound: the binders of one token, more than one only for an ambiguous name.
+  -- lint-disable-next-line rule-list-as-set
+  if not (any (== key) held) then arraySetUnsafe i (key :: held) claims.clKeys
+
+pushTo : HashMap String (Ref (List a)) -> String -> a -> Unit
+pushTo table key row = match hmGet key table
+  Some rows => rows := row :: !rows
+  None => hmSet key (Ref [row]) table
+
+-- Match the identifiers [toks] of the file [path] to what [index] records there.  The
+-- uses this places move from the index's loose uses to its located ones.  Gives the
+-- tokens nothing accounts for, and those two binders claim.  [members] are the
+-- constructors and fields declared there whose place the parse does not give.
+export
+accountFile : Accounts ->
+  RefIndex ->
+  String ->
+  List Tok ->
+  List Declared ->
+  List Tok
+accountFile accounts index path toks members =
+  let claims = Claims {
+    clToks = arrayFromList toks,
+    clKeys = arrayMake (length toks) [],
+  }
+  let strays = claimLocated accounts index path claims
+  each (claimMember index path claims) members
+  let spans = spansOf index path
+  let loose = optionOr [] (map (r => !r) (hmGet path index.looseIn))
+  let rows = map (settleLabel claims) (loose ++ strays)
+  let (puns, open) = partition (u => isSome u.luAt) rows
+  let groups = groupTokens spans claims open
+  let left = Ref []
+  let kept = Ref []
+  each (settleGroup index path claims left kept) groups
+  hmSet path (Ref (puns ++ !kept)) index.looseIn
+  let ambiguous =
+    filterMap
+      (i => match arrayGetUnsafe i claims.clKeys
+        _ :: _ :: _ => Some (arrayGetUnsafe i claims.clToks)
+        _ => None)
+      (indices claims.clToks)
+  !left ++ ambiguous
+
+indices : Array a -> List Int
+indices xs = [0..arrayLength xs]
+
+-- Claim the token of each located occurrence.  The uses whose place is no token of
+-- their name are given back without one.
+claimLocated : Accounts -> RefIndex -> String -> Claims -> List LooseUse
+claimLocated accounts index path claims = match hmGet path index.occ
+  None => []
+  Some rows =>
+    let strays = Ref []
+    let spelled key text =
+      let (_, name) = keyParts key
+      text == name || any (== text) (optionOr [] (hmGet key index.renames))
+    let settle (loc, key) = match tokenIndex claims loc
+      Some i if spelled key (arrayGetUnsafe i claims.clToks).tkText =>
+        claim claims i key
+        Some (loc, key)
+      _ =>
+        let i = firstFrom claims.clToks (placeKey loc)
+        let (ns, name) = keyParts key
+        hmSet key () accounts.acKeys
+        if i < arrayLength claims.clToks
+          && (arrayGetUnsafe i claims.clToks).tkText == name
+          && ns /= "ty" then
+          let at = (arrayGetUnsafe i claims.clToks).tkLoc
+          claim claims i key
+          hmSet (movedId key path loc) (Some at) accounts.acMoved
+          Some (at, key)
+        else
+          hmSet (movedId key path loc) None accounts.acMoved
+          if name /= "Unit" then strays := looseAt key name path loc :: !strays
+          None
+    let settled = filterMap settle !rows
+    rows := settled
+    !strays
+
+looseAt : String -> String -> String -> Loc -> LooseUse
+looseAt key name path loc = LooseUse {
+  luKey = key,
+  luName = name,
+  luUri = path,
+  luFirst = locLine loc,
+  luLast = locLine loc,
+  luAt = None,
+  luBinder = False,
+}
+
+tokensWithin : Claims -> Int -> Int -> List Tok
+tokensWithin claims first last =
+  let startOf line = firstFrom claims.clToks (placeKey (Loc "" line 0 line 0))
+  map (i => arrayGetUnsafe i claims.clToks) [startOf first..startOf (last + 1)]
+
+claimMember : RefIndex -> String -> Claims -> Declared -> Unit
+claimMember index path claims d =
+  let unclaimed i = isEmpty (arrayGetUnsafe i claims.clKeys)
+  let own =
+    memberTokens
+      (tokensWithin claims d.dcFirst d.dcLast)
+      d.dcNs
+      d.dcName
+      d.dcFirst
+      d.dcLast
+      d.dcLoc
+  each
+    (t => match tokenIndex claims t.tkLoc
+      Some i if unclaimed i =>
+        claim claims i d.dcKey
+        pushTo index.occ path (t.tkLoc, d.dcKey)
+      _ => ())
+    own
+
+-- A label beside a variable of its name shares the variable's token unless an `=` is
+-- between them.
+settleLabel : Claims -> LooseUse -> LooseUse
+settleLabel claims u = match andThen u.luAt (tokenIndex claims)
+  Some i if not (arrayGetUnsafe i claims.clToks).tkAfterEqual => u
+  _ => { u | luAt = None }
+
+-- The lines of each declaration, in source order.
+spansOf : RefIndex -> String -> Array (Int, Int)
+spansOf index path =
+  arrayFromList (optionOr [] (map (r => reverse !r) (hmGet path index.spans)))
+
+-- The number of the declaration line [line] is in: the last that starts by then.
+spanOf : Array (Int, Int) -> Int -> Int
+spanOf spans line = go 0 (arrayLength spans) - 1
+  where
+    go lo hi =
+      if lo >= hi then
+        lo
+      else
+        let mid = (lo + hi) / 2
+        if fst (arrayGetUnsafe mid spans) <= line then
+          go (mid + 1) hi
+        else
+          go lo mid
+
+-- The unplaced uses of one name in one declaration, and its tokens nothing claims.
+data Group = Group { grUses : Ref (List LooseUse), grToks : Ref (List Tok) }
+
+groupTokens : Array (Int, Int) -> Claims -> List LooseUse -> List Group
+groupTokens spans claims uses =
+  let groups = hmNew ()
+  let groupAt line name =
+    let id = "\{intToString (spanOf spans line)}\t\{name}"
+    match hmGet id groups
+      Some g => g
+      None =>
+        let g = Group { grUses = Ref [], grToks = Ref [] }
+        hmSet id g groups
+        g
+  each
+    (u =>
+      let g = groupAt u.luFirst u.luName
+      g.grUses := u :: !g.grUses)
+    uses
+  each
+    (i =>
+      let t = arrayGetUnsafe i claims.clToks
+      if isEmpty (arrayGetUnsafe i claims.clKeys) && not t.tkQualifier then
+        let g = groupAt (locLine t.tkLoc) t.tkText
+        g.grToks := t :: !g.grToks)
+    (indices claims.clToks)
+  hmValues groups
+
+-- Labels of a record's fields are told from other uses by what is around them, and each
+-- kind is matched by number.
+settleGroup : RefIndex ->
+  String ->
+  Claims ->
+  Ref (List Tok) ->
+  Ref (List LooseUse) ->
+  Group ->
+  Unit
+settleGroup index path claims left kept g =
+  -- the last segment of an import's path is a module's name unless a use claims it
+  let named = filter (t => not t.tkPath) !g.grToks
+  let toks = if length !g.grUses == length !g.grToks then !g.grToks else named
+  let isLabelUse u = fst (keyParts u.luKey) == nsField
+  let isLabelTok t = t.tkBraced && t.tkBeforeEqual
+  let (labels, others) = partition isLabelUse !g.grUses
+  let (labelToks, otherToks) = partition isLabelTok toks
+  let match' = settleKind index path claims left kept
+  if length labels == length labelToks then
+    match' labels labelToks
+    match' others otherToks
+  else
+    match' !g.grUses toks
+
+settleKind : RefIndex ->
+  String ->
+  Claims ->
+  Ref (List Tok) ->
+  Ref (List LooseUse) ->
+  List LooseUse ->
+  List Tok ->
+  Unit
+settleKind index path claims left kept uses toks =
+  let keys = unique (map (u => "\{u.luKey}\t\{debug u.luBinder}") uses)
+  if length uses /= length toks then
+    left := toks ++ !left
+    kept := filter (u => not (isInert u)) uses ++ !kept
+  else match (keys, uses)
+    ([_], u :: _) =>
+      if not (isInert u) then each (t => place index path claims u t.tkLoc) toks
+    ([], _) => ()
+    -- each token is one of these, and nothing says which
+    _ => if not (all isInert uses) then kept := uses ++ !kept
+
+isInert : LooseUse -> Bool
+isInert u = fst (keyParts u.luKey) == nsInert
+
+place : RefIndex -> String -> Claims -> LooseUse -> Loc -> Unit
+place index path claims u loc =
+  pushTo index.occ path (loc, u.luKey)
+  each (i => claim claims i u.luKey) (toList (tokenIndex claims loc))
+  if u.luBinder then
+    pushTo index.defs u.luKey (path, loc)
+  else
+    pushTo index.refs u.luKey (path, loc)
+
+-- After every file: move the uses that were not where the parse said.
+export
+applyMoves : Accounts -> RefIndex -> Unit
+applyMoves accounts index =
+  let moved key rows =
+    filterMap
+      ((path, loc) => match hmGet (movedId key path loc) accounts.acMoved
+        Some at => map (l => (path, l)) at
+        None => Some (path, loc))
+      rows
+  each
+    (key => match hmGet key index.refs
+      Some rows =>
+        let settled = moved key !rows
+        rows := settled
+      None => ())
+    (hmKeys accounts.acKeys)

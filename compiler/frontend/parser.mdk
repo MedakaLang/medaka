@@ -332,7 +332,7 @@ lamTailRaw start e = defer
 -- lambda (one pattern per spine element); an uppercase head is a single
 -- constructor pattern; anything else is a single pattern.
 exprToParams : Expr -> Option (List Pat)
-exprToParams (ELoc _ e) = exprToParams e
+exprToParams (ELoc _ (e@(EApp _ _))) = exprToParams e
 exprToParams (EApp f x) = appToParams (EApp f x)
 exprToParams e = map (p => [p]) (exprToPat e)
 
@@ -367,14 +367,17 @@ spineList : Expr -> List Expr
 spineList e = spineOnto e []
 
 spineOnto : Expr -> List Expr -> List Expr
-spineOnto (ELoc _ e) acc = spineOnto e acc
+spineOnto (ELoc _ (e@(ELoc _ _ | EApp _ _))) acc = spineOnto e acc
 spineOnto (EApp f x) acc = spineOnto f (x :: acc)
 spineOnto e acc = e :: acc
 
 exprToPat : Expr -> Option Pat
+-- A name read as an expression keeps its token as the binder's.
+exprToPat (ELoc loc (EVar x)) = Some (ctorOrVar loc x)
+exprToPat (ELoc loc (EAsPat x sub)) =
+  map (PAs x (nameAtStart x loc) noBinderId) (exprToPat sub)
 exprToPat (ELoc _ e) = exprToPat e
-exprToPat (EVar "_") = Some PWild
-exprToPat (EVar x) = Some (ctorOrVar x)
+exprToPat (EVar x) = Some (ctorOrVar unplaced x)
 exprToPat (ELit l) = Some (PLit l)
 -- PLAN.md #11 §0.4: an integer in pattern (binding-LHS) position stays a
 -- monomorphic `Int` pattern; only EXPRESSION-position integers go polymorphic.
@@ -387,8 +390,7 @@ exprToPat (EBinOp "::" a b _) = map2 PCons (exprToPat a) (exprToPat b)
 -- (parenResult/leftSectionOrExpr); recover it as a cons pattern (mirrors the
 -- reference expr_to_pat's `SecLeft (a, "::")` case).
 exprToPat (ESection (SecLeft a "::")) = map (p => PCons p PWild) (exprToPat a)
-exprToPat (EAsPat x sub) =
-  map (PAs x (Loc "" 0 0 0 0) noBinderId) (exprToPat sub)
+exprToPat (EAsPat x sub) = map (PAs x unplaced noBinderId) (exprToPat sub)
 exprToPat (EOrPat es) = map orPatOf (traverse exprToPat es)
 exprToPat (EApp f x) = appToPat (EApp f x)
 exprToPat (EAnnot e t) = map (p => PAnn p t) (exprToPat e)
@@ -398,35 +400,44 @@ exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
 exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _) =
   None
 
+-- the position of a name the parse read without one.
+unplaced : Loc
+unplaced = Loc "" 0 0 0 0
+
+-- the span of [name] where [loc] starts.
+nameAtStart : String -> Loc -> Loc
+nameAtStart name (Loc file line col _ _) =
+  Loc file line col line (col + stringLength name)
+
 -- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
 -- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
-setLitToPat : String -> Option (List String) -> Option Pat
+setLitToPat : String -> Option (List (String, Loc)) -> Option Pat
 setLitToPat c (Some ns) = Some (PRec c OriginUnresolved (map punField ns) False)
 setLitToPat _ _ = None
 
-punLabels : List Expr -> Option (List String)
+punLabels : List Expr -> Option (List (String, Loc))
 punLabels [] = Some []
 punLabels (e :: es) = match (punLabel e, punLabels es)
   (Some x, Some xs) => Some (x :: xs)
   _ => None
 
-punLabel : Expr -> Option String
+punLabel : Expr -> Option (String, Loc)
+punLabel (ELoc loc (EVar x)) = Some (x, loc)
 punLabel (ELoc _ e) = punLabel e
-punLabel (EVar x) = Some x
+punLabel (EVar x) = Some (x, unplaced)
 punLabel _ = None
 
-punField : String -> RecPatField
-punField n = RecPatField n (Loc "" 0 0 0 0) noBinderId None
+punField : (String, Loc) -> RecPatField
+punField (n, loc) = RecPatField n loc noBinderId None
 
 -- A pun `{ k }` reaches here as `k = k`; both forms bind `k`, so it maps to the pun field.
 fieldAssignToPat : FieldAssign -> Option RecPatField
-fieldAssignToPat (FieldAssign n e) = recPatFieldOf n (stripLoc e)
+fieldAssignToPat (FieldAssign n e) = recPatFieldOf n e
 
 recPatFieldOf : String -> Expr -> Option RecPatField
-recPatFieldOf n (EVar m)
-  | n == m = Some (punField n)
-recPatFieldOf n e =
-  map (p => RecPatField n (Loc "" 0 0 0 0) noBinderId (Some p)) (exprToPat e)
+recPatFieldOf n e = match punLabel e
+  Some (m, loc) if n == m => Some (punField (n, loc))
+  _ => map (p => RecPatField n unplaced noBinderId (Some p)) (exprToPat e)
 
 -- Alternatives joined into one pattern; nested or-patterns are flattened so a
 -- POr never sits directly inside a POr.
@@ -438,10 +449,11 @@ orAlts : Pat -> List Pat
 orAlts (POr qs) = qs
 orAlts p = [p]
 
-ctorOrVar : String -> Pat
-ctorOrVar x
+ctorOrVar : Loc -> String -> Pat
+ctorOrVar loc x
+  | x == "_" = PWild
   | isCtorName x = PCon x OriginUnresolved []
-  | otherwise = PVar x (Loc "" 0 0 0 0) noBinderId
+  | otherwise = PVar x loc noBinderId
 
 -- constructor-application pattern: the spine head must be uppercase
 appToPat : Expr -> Option Pat
@@ -1175,13 +1187,14 @@ anyKV (_ :: rest) = anyKV rest
 
 kvToField : KvItem -> FieldAssign
 kvToField (KvField n e) = FieldAssign n e
-kvToField (KvElem e) = kvElemToField (stripLoc e)
+kvToField (KvElem e) = kvElemToField e
 kvToField _ = FieldAssign "_" (ELit LUnit)
 
 -- a bare element in a record-literal brace is a pun `{ x }` → `{ x = x }`.
 kvElemToField : Expr -> FieldAssign
-kvElemToField (EVar n) = FieldAssign n (EVar n)
-kvElemToField _ = FieldAssign "_" (ELit LUnit)
+kvElemToField e = match stripLoc e
+  EVar n => FieldAssign n e
+  _ => FieldAssign "_" (ELit LUnit)
 
 kvPairs : List KvItem -> List (Expr, Expr)
 kvPairs [] = []
@@ -1218,17 +1231,20 @@ recordUpdateBar _ = expectTok TPipe
 -- (a dotted-path update field).
 recordFieldExpr : Parser (List String, Expr)
 recordFieldExpr = defer
+  ctx <- contextP
+  s <- getPos
   path <- sepBy1 identNameP (expectTok TDot)
+  e <- getPos
   t <- peekP
-  recordFieldExprRest path t
+  recordFieldExprRest (locOfSpan ctx s e) path t
 
-recordFieldExprRest : List String -> Token -> Parser (List String, Expr)
-recordFieldExprRest path TEqual = defer
+recordFieldExprRest : Loc -> List String -> Token -> Parser (List String, Expr)
+recordFieldExprRest _ path TEqual = defer
   advance
   e <- committedExpr "expected a record field value after `=`" parseBracketElem
   deferPure (path, e)
-recordFieldExprRest [x] _ = deferPure ([x], EVar x)
-recordFieldExprRest _ _ =
+recordFieldExprRest loc [x] _ = deferPure ([x], ELoc loc (EVar x))
+recordFieldExprRest _ _ _ =
   failP "expected `=` after the field name in a record update"
 
 -- desugar a dotted-path update field against the update base:
@@ -5019,15 +5035,10 @@ bindStmts lhs rhs = match stripLoc lhs
   _ => map (p => [DoBind p rhs]) (exprToPat lhs)
 
 bindAnnot : Expr -> Ty -> Expr -> Option (List DoStmt)
-bindAnnot inner ty rhs = match stripLoc inner
-  EVar x => Some [
-    DoBind (PVar x (Loc "" 0 0 0 0) noBinderId) rhs,
-    DoLet
-      False
-      False
-      (PVar x (Loc "" 0 0 0 0) noBinderId)
-      (EAnnot (EVar x) ty)
-      noDeclLoc,
+bindAnnot inner ty rhs = match punLabel inner
+  Some (x, loc) => Some [
+    DoBind (PVar x unplaced noBinderId) rhs,
+    DoLet False False (PVar x loc noBinderId) (EAnnot (EVar x) ty) noDeclLoc,
   ]
   _ => map (p => [DoBind (PAnn p ty) rhs]) (exprToPat inner)
 

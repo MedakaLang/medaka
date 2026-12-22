@@ -979,6 +979,7 @@ checkAuthorityName : List String -> Option Loc -> String -> List ResError
 checkAuthorityName bound cur n =
   if contains n bound then [] else [UnboundAuthority n cur]
 
+export
 builtInEffects : List String
 builtInEffects = [
   "IO", "Rand", "Stdout", "Stderr", "Stdin", "Clock", "Env", "Exec", "Net",
@@ -2729,6 +2730,7 @@ builtinNames = BuiltinNames {
   bnLabels = builtInEffects,
 }
 
+export
 primitiveTypes : List String
 primitiveTypes = [
   "Int", "Float", "String", "Char", "Bool", "Unit", "List", "Ref", "Array",

@@ -370,6 +370,8 @@ incompleteLines doc = match get "incomplete" doc
         else
           [])
         ++ otherProjectsReason why
+        ++ unresolvedReason why
+        ++ withoutNameReason why
         ++ map unplacedReason (items "unplacedUses" why)
         ++ possibleReason why)
 
@@ -394,6 +396,20 @@ otherProjectsReason why = match items "otherProjects" why
   [] => []
   dirs => [
     "these directories are projects of their own and were not searched; pass one as `file`: \{joinWith ", " (filterMap asString dirs)}",
+  ]
+
+unresolvedReason : Json -> List String
+unresolvedReason why = match items "unresolvedNames" why
+  [] => []
+  places => [
+    "what this name means at these places is not known, so they may be further uses: \{joinWith ", " (map locationText places)}",
+  ]
+
+withoutNameReason : Json -> List String
+withoutNameReason why = match items "usesWithoutName" why
+  [] => []
+  forms => [
+    "uses that do not write the name are not listed: \{joinWith ", " (filterMap asString forms)}",
   ]
 
 unplacedReason : Json -> String

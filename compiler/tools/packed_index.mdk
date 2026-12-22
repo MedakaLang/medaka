@@ -330,13 +330,6 @@ bindersAtToken px path loc =
     |> unique
     |> map (textAt px.pxTexts)
 
--- The (line, column) starts of the located occurrences on lines [first] to [last].
-export
-occurrenceStarts : PackedIndex -> String -> Int -> Int -> List (Int, Int)
-occurrenceStarts px path first last = tokenRows px path (s _ _ =>
-  let line = placeLine s
-  if first <= line && line <= last then Some (line, placeCol s) else None)
-
 looseWhere : PackedIndex -> (Int -> Int -> Int -> Bool) -> List LooseUse
 looseWhere px wanted = collect 0 (arrayLength px.pxLoose / looseWidth) (row =>
   let field i = arrayGetUnsafe (row * looseWidth + i) px.pxLoose

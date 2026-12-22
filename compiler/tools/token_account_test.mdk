@@ -1,0 +1,73 @@
+-- Sibling test module for `compiler/tools/token_account.mdk` ([P-TEST-SIBLING]).
+--
+-- The property that lets a navigation answer be called complete: over the repository's
+-- own sources, the reference index accounts for every identifier.  A form of syntax the
+-- walk forgets shows here as the places it is written.
+
+import support.path.{canonicalOrSelf}
+import test.{Expectation, expectEach, expectEqual, expectTrue}
+import frontend.ast.{Loc(..)}
+import tools.agent_symbols.{
+  Filter(..), Scope(..), Site(..), leftOver, newSession, openSnapshot,
+  operatorsOf, search, snapshotRoot, writtenOperators
+}
+
+-- The identifiers of each source tree the index may leave over, with a reason each.
+-- There are none.
+excused : List String
+excused = []
+
+shown : String -> Site -> String
+shown root (Site path (Loc _ line col _ _)) =
+  let inRoot = stringSlice (stringLength root) (stringLength path) path
+  "\{inRoot}:\{intToString line}:\{intToString col}"
+
+everyName : Filter
+everyName = Filter { fiText = "", fiKind = None, fiScope = InProject }
+
+-- The operators that apply no declared function a use could be missing from: `|>`, `>>`
+-- and `<<` are application, `&&` and `||` are conditions, and `::` builds a list.
+builtInOperators : List String
+builtInOperators = ["|>", ">>", "<<", "&&", "||", "::"]
+
+-- The methods an operator stands for, which an answer about them reports.
+operatorMethods : List String
+operatorMethods = [
+  "eq", "lt", "gt", "lte", "gte", "append", "add", "sub", "mul", "div", "rem",
+  "negate"
+]
+
+-- [least] is a floor on the names declared, so that an index of nothing does not pass.
+accounted : String -> Int -> <IO> Expectation
+accounted entry least =
+  let snap =
+    openSnapshot
+      (newSession ())
+      (canonicalOrSelf "stdlib")
+      (canonicalOrSelf entry)
+  let reported = flatMap operatorsOf operatorMethods ++ builtInOperators
+  expectEach [
+    (
+      "every identifier",
+      expectEqual excused (map (shown (snapshotRoot snap)) (leftOver snap)),
+    ),
+    (
+      "every operator",
+      expectEqual
+        []
+        (filter (op => not (any (== op) reported)) (writtenOperators snap)),
+    ),
+    (
+      "the sources were read",
+      expectTrue (length (search snap everyName) > least),
+    ),
+  ]
+
+test "every identifier of the standard library is accounted for" =
+  accounted "stdlib/list.mdk" 2000
+
+test "every identifier of the agent service is accounted for" =
+  accounted "agent-service/main.mdk" 200
+
+test "every identifier of the compiler is accounted for" =
+  accounted "compiler/tools/refindex.mdk" 10000

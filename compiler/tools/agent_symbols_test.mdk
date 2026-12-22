@@ -8,12 +8,14 @@
 
 import fs.{makeDirAll, writeFile as writeText, withTempDir}
 import json.{Json(..), asString, get as member, jArray, jObject, render}
-import list.{findIndex, get}
-import string.{indexOf, join, lines as textLines, replaceOnce, splitOnce, trim}
-import support.path.{baseName, canonicalOrSelf}
+import list.{findIndex, get, sortOn}
+import string.{
+  contains, indexOf, join, lines as textLines, replaceOnce, splitOnce, trim
+}
+import support.path.{baseName, canonicalOrSelf, dirOf}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectNotEqual,
-  expectTextContainsAll, fail
+  Expectation, expectAll, expectEach, expectEqual, expectFalse, expectNotEqual,
+  expectTrue, expectTextContainsAll, fail
 }
 import frontend.ast.{Loc(..)}
 import tools.agent_symbols.{
@@ -37,16 +39,19 @@ import tools.agent_symbols.{
   handleOf,
   identifierTokens,
   implementations,
+  leftOver,
   newSession,
   openSnapshot,
   pathInSnapshot,
   references,
   resolveHandle,
   search,
+  siteOrder,
   snapshotId,
   sourceText,
   targetAt,
   tokenAt,
+  unaccounted,
 }
 
 import tools.mcp_navigation.{
@@ -234,14 +239,19 @@ inProject : List (String, String) ->
   <IO> Expectation
 inProject files body =
   let result = withTempDir "medaka-agent-symbols-" (dir =>
-    let written = map ((name, text) => writeText "\{dir}/\{name}" text) files
-    if all isOk written then
+    let written = map (writeIn dir) files
+    if all identity written then
       body dir
     else
       [("setup", fail "cannot write the project")])
   match result
     Ok cases => expectEach cases
     Err _ => fail "cannot make the project's directory"
+
+writeIn : String -> (String, String) -> <IO> Bool
+writeIn dir (name, text) =
+  let path = "\{dir}/\{name}"
+  isOk (makeDirAll (dirOf path)) && isOk (writeText path text)
 
 library : Unit -> <IO> String
 library () = canonicalOrSelf "stdlib"
@@ -743,6 +753,734 @@ test "a name's definition, references, implementations and search follow its bin
             ),
         ),
       ])
+
+-- ── forms that write a name in an unusual place ──────────────────────────────
+
+punSource : String
+punSource =
+  """
+data Pair = Couple { pa : Int, pb : Int }
+data Single = Single { pu : Int }
+
+couple : Int -> Pair
+couple pa =
+  let pb = 2
+  Couple { pa, pb }
+
+single : Int -> Single
+single pu = Single { pu }
+
+swapped : Pair -> Pair
+swapped p = { p | pa = p.pb }
+
+written : Int -> Pair
+written pb = Couple { pa = 0, pb = pb }
+
+spread : Pair -> Int
+spread p = (p).pb
+"""
+
+effectSource : String
+effectSource =
+  """
+export effect Audit
+
+export runs : (Unit -> <Audit> Unit) -> Int
+runs _ = 1
+"""
+
+effectMemberSource : String
+effectMemberSource =
+  """
+import audit.{runs}
+
+viaMember : (Unit -> <Audit> Unit) -> Int
+viaMember act = runs act
+"""
+
+effectAliasSource : String
+effectAliasSource =
+  """
+import audit as A
+
+viaQualifier : (Unit -> <Audit> Unit) -> Int
+viaQualifier act = A.runs act
+"""
+
+utilsSource : String
+utilsSource = "export greet : Int\ngreet = 1\n"
+
+memberSource : String
+memberSource = """
+import utils.greet
+
+greeted : Int
+greeted = greet
+"""
+
+renamedSource : String
+renamedSource = """
+import utils.{greet as hail}
+
+hailed : Int
+hailed = hail
+"""
+
+binderSource : String
+binderSource =
+  """
+twice : List Int -> List Int
+twice xs = map (v => v + 1) (map (v => v * 2) xs)
+
+pairs : List (Int, Int) -> List Int
+pairs xs = map ((l, r) => l - r) xs
+
+loaded : Unit -> Option Int
+loaded () = do
+  (ver, name) <- Some (1, 2)
+  Some (ver + name)
+
+whole : List (List Int) -> List Int
+whole xs = map ((ys@(y :: _)) => y + length ys) xs
+"""
+
+variantSource : String
+variantSource =
+  """
+data Part = Bolt { width : Int } | Plate { width : Int, height : Int }
+
+-- the label `depth` of a parameter is no field
+data Hole = Hole { drill : (depth : Int) -> Int, depth : Int }
+
+across : Part -> Int
+across (Bolt { width }) = width
+across (Plate { width = w, height }) = w + height
+
+deep : Hole -> Int
+deep h = h.depth
+"""
+
+aliasSource : String
+aliasSource =
+  """
+interface Sound a where
+  sound : a -> Int
+
+data Bell = Bell Int
+
+type Chime = Bell
+
+type Gong = Chime
+
+impl Sound Gong where
+  sound (Bell n) = n
+"""
+
+sharedSource : String
+sharedSource =
+  """
+import left as Q
+import right as Q
+
+picked : Int
+picked = Q.both
+"""
+
+sameNameSource : String
+sameNameSource =
+  """
+data Coin = Coin Int
+
+flip : Int -> Coin
+flip n =
+  let c = (Coin n : Coin)
+  match c
+    Coin m => Coin (m + 1)
+"""
+
+cellSource : String
+cellSource =
+  """
+data Cell = Cell { value : Int }
+
+held : Cell -> Int
+held c = c.value
+
+cell : Int -> Cell
+cell n = Cell { value = n }
+
+read : Ref Int -> Int
+read r = r.value
+
+private : Int
+private = sliceLastIndex 4
+"""
+
+updateSource : String
+updateSource =
+  """
+data Street = Street { town : String, house : Int }
+data Owner = Owner { street : Street }
+
+moved : Owner -> Owner
+moved o = { o | street.town = "x" }
+
+renumbered : Street -> Int -> Street
+renumbered s house = { s | house }
+"""
+
+hubSource : String
+hubSource = """
+export import carried.*
+
+public export data Token = Own Int
+"""
+
+carriedSource : String
+carriedSource =
+  """
+public export data Token = Carried Int
+export newtype Mark = Mark Int
+"""
+
+hubUserSource : String
+hubUserSource =
+  """
+import hub.{Token(..)}
+import carried.*
+import marks.*
+
+made : Int -> Int
+made n = match Own n
+  Own m => m
+
+marked : Marks
+marked = Mark 1
+"""
+
+marksSource : String
+marksSource = "public export data Marks = Mark Int\n"
+
+subjectSource : String
+subjectSource =
+  """
+import sounds.{Loud}
+
+export data Horn = Horn
+
+export impl Loud Horn where
+  loud _ = 9
+"""
+
+soundsSource : String
+soundsSource = "export interface Loud a where\n  loud : a -> Int\n"
+
+subjectTestSource : String
+subjectTestSource =
+  """
+import horn.{Horn(..), loud as noise}
+import horn as H
+
+heard : Int
+heard = noise Horn + H.loud Horn
+"""
+
+keywordSource : String
+keywordSource =
+  """
+import test.help.{helped}
+
+cellOf : Int -> Ref Int
+cellOf n = Ref (helped + n)
+"""
+
+helpSource : String
+helpSource = "export helped : Int\nhelped = 1\n"
+
+oddFiles : List (String, String)
+oddFiles = [
+  ("update.mdk", updateSource),
+  ("hub.mdk", hubSource),
+  ("carried.mdk", carriedSource),
+  ("marks.mdk", marksSource),
+  ("hubuser.mdk", hubUserSource),
+  ("horn.mdk", subjectSource),
+  ("sounds.mdk", soundsSource),
+  ("horn_test.mdk", subjectTestSource),
+  ("keyword.mdk", keywordSource),
+  ("test/help.mdk", helpSource),
+  ("cell.mdk", cellSource),
+  ("pun.mdk", punSource),
+  ("audit.mdk", effectSource),
+  ("auditmember.mdk", effectMemberSource),
+  ("auditalias.mdk", effectAliasSource),
+  ("utils.mdk", utilsSource),
+  ("member.mdk", memberSource),
+  ("renamed.mdk", renamedSource),
+  ("binder.mdk", binderSource),
+  ("variant.mdk", variantSource),
+  ("alias.mdk", aliasSource),
+  ("left.mdk", leftSource),
+  ("right.mdk", rightSource),
+  ("shared.mdk", sharedSource),
+  ("samename.mdk", sameNameSource),
+]
+
+-- (what the case is about, a place, the definition, every place of the name)
+oddCases : List (String, String, String, List String)
+oddCases = [
+  (
+    "a field on the way to the one an update sets",
+    "update.mdk: moved o = { o | ^street.town = \"x\" }",
+    "update.mdk: data Owner = Owner { ^street : Street }",
+    [
+      "update.mdk: data Owner = Owner { ^street : Street }",
+      "update.mdk: moved o = { o | ^street.town = \"x\" }",
+    ],
+  ),
+  (
+    "the field an update reaches through another",
+    "update.mdk: data Street = Street { ^town : String, house : Int }",
+    "update.mdk: data Street = Street { ^town : String, house : Int }",
+    [
+      "update.mdk: data Street = Street { ^town : String, house : Int }",
+      "update.mdk: moved o = { o | street.^town = \"x\" }",
+    ],
+  ),
+  (
+    "a field an update sets from a variable of its name",
+    "update.mdk: data Street = Street { town : String, ^house : Int }",
+    "update.mdk: data Street = Street { town : String, ^house : Int }",
+    [
+      "update.mdk: data Street = Street { town : String, ^house : Int }",
+      "update.mdk: renumbered s house = { s | ^house }",
+    ],
+  ),
+  (
+    "a constructor of a type that shares its name with one its module re-exports",
+    "hubuser.mdk: made n = match ^Own n",
+    "hub.mdk: public export data Token = ^Own Int",
+    [
+      "hub.mdk: public export data Token = ^Own Int",
+      "hubuser.mdk: made n = match ^Own n",
+      "hubuser.mdk:   ^Own m => m",
+    ],
+  ),
+  (
+    "a constructor of the name of a newtype's, which stays in its module",
+    "hubuser.mdk: marked = ^Mark 1",
+    "marks.mdk: public export data Marks = ^Mark Int",
+    [
+      "hubuser.mdk: marked = ^Mark 1",
+      "marks.mdk: public export data Marks = ^Mark Int",
+    ],
+  ),
+  (
+    "a method a test file reads through its subject's imports",
+    "horn_test.mdk: heard = ^noise Horn + H.loud Horn",
+    "sounds.mdk:   ^loud : a -> Int",
+    [
+      "horn.mdk:   ^loud _ = 9",
+      "horn_test.mdk: import horn.{Horn(..), ^loud as noise}",
+      "horn_test.mdk: heard = ^noise Horn + H.loud Horn",
+      "horn_test.mdk: heard = noise Horn + H.^loud Horn",
+      "sounds.mdk:   ^loud : a -> Int",
+    ],
+  ),
+  (
+    "the function that makes a `Ref`",
+    "keyword.mdk: cellOf n = ^Ref (helped + n)",
+    "runtime.mdk: extern ^Ref : a -> Ref a",
+    ["keyword.mdk: cellOf n = ^Ref (helped + n)"],
+  ),
+  (
+    "a name of a module whose path starts with a keyword",
+    "keyword.mdk: cellOf n = Ref (^helped + n)",
+    "help.mdk: export ^helped : Int",
+    [
+      "keyword.mdk: import test.help.{^helped}",
+      "keyword.mdk: cellOf n = Ref (^helped + n)",
+      "help.mdk: export ^helped : Int",
+      "help.mdk: ^helped = 1",
+    ],
+  ),
+  (
+    "a constructor building a record from variables, beside a type of another name",
+    "pun.mdk:   ^Couple { pa, pb }",
+    "pun.mdk: data Pair = ^Couple { pa : Int, pb : Int }",
+    [
+      "pun.mdk: data Pair = ^Couple { pa : Int, pb : Int }",
+      "pun.mdk:   ^Couple { pa, pb }",
+      "pun.mdk: written pb = ^Couple { pa = 0, pb = pb }",
+    ],
+  ),
+  (
+    "the same, where the type shares the constructor's name",
+    "pun.mdk: single pu = ^Single { pu }",
+    "pun.mdk: data Single = ^Single { pu : Int }",
+    [
+      "pun.mdk: data Single = ^Single { pu : Int }",
+      "pun.mdk: single pu = ^Single { pu }",
+    ],
+  ),
+  (
+    "a field a pun writes, one written out, and one after a parenthesis",
+    "pun.mdk: data Pair = Couple { pa : Int, ^pb : Int }",
+    "pun.mdk: data Pair = Couple { pa : Int, ^pb : Int }",
+    [
+      "pun.mdk: data Pair = Couple { pa : Int, ^pb : Int }",
+      "pun.mdk:   Couple { pa, ^pb }",
+      "pun.mdk: swapped p = { p | pa = p.^pb }",
+      "pun.mdk: written pb = Couple { pa = 0, ^pb = pb }",
+      "pun.mdk: spread p = (p).^pb",
+    ],
+  ),
+  (
+    "the variable a field label of its name is given",
+    "pun.mdk: written pb = Couple { pa = 0, pb = ^pb }",
+    "pun.mdk: written ^pb = Couple { pa = 0, pb = pb }",
+    [
+      "pun.mdk: written ^pb = Couple { pa = 0, pb = pb }",
+      "pun.mdk: written pb = Couple { pa = 0, pb = ^pb }",
+    ],
+  ),
+  (
+    "an effect label no import names",
+    "auditmember.mdk: viaMember : (Unit -> <^Audit> Unit) -> Int",
+    "audit.mdk: export effect ^Audit",
+    [
+      "audit.mdk: export effect ^Audit",
+      "audit.mdk: export runs : (Unit -> <^Audit> Unit) -> Int",
+      "auditalias.mdk: viaQualifier : (Unit -> <^Audit> Unit) -> Int",
+      "auditmember.mdk: viaMember : (Unit -> <^Audit> Unit) -> Int",
+    ],
+  ),
+  (
+    "`import m.name`, and a name an import renames",
+    "member.mdk: import utils.^greet",
+    "utils.mdk: export ^greet : Int",
+    [
+      "member.mdk: import utils.^greet",
+      "member.mdk: greeted = ^greet",
+      "renamed.mdk: import utils.{^greet as hail}",
+      "renamed.mdk: hailed = ^hail",
+      "utils.mdk: export ^greet : Int",
+      "utils.mdk: ^greet = 1",
+    ],
+  ),
+  (
+    "the new name in an import that renames",
+    "renamed.mdk: import utils.{greet as ^hail}",
+    "utils.mdk: export ^greet : Int",
+    [
+      "member.mdk: import utils.^greet",
+      "member.mdk: greeted = ^greet",
+      "renamed.mdk: import utils.{^greet as hail}",
+      "renamed.mdk: hailed = ^hail",
+      "utils.mdk: export ^greet : Int",
+      "utils.mdk: ^greet = 1",
+    ],
+  ),
+  (
+    "one of two lambdas with a parameter of one name",
+    "binder.mdk: twice xs = map (v => v + 1) (map (v => ^v * 2) xs)",
+    "binder.mdk: twice xs = map (v => v + 1) (map (^v => v * 2) xs)",
+    [
+      "binder.mdk: twice xs = map (v => v + 1) (map (^v => v * 2) xs)",
+      "binder.mdk: twice xs = map (v => v + 1) (map (v => ^v * 2) xs)",
+    ],
+  ),
+  (
+    "a part of a lambda's tuple",
+    "binder.mdk: pairs xs = map ((l, r) => l - ^r) xs",
+    "binder.mdk: pairs xs = map ((l, ^r) => l - r) xs",
+    [
+      "binder.mdk: pairs xs = map ((l, ^r) => l - r) xs",
+      "binder.mdk: pairs xs = map ((l, r) => l - ^r) xs",
+    ],
+  ),
+  (
+    "a part of a bound tuple",
+    "binder.mdk:   (^ver, name) <- Some (1, 2)",
+    "binder.mdk:   (^ver, name) <- Some (1, 2)",
+    [
+      "binder.mdk:   (^ver, name) <- Some (1, 2)",
+      "binder.mdk:   Some (^ver + name)",
+    ],
+  ),
+  (
+    "a name for the whole of a lambda's pattern",
+    "binder.mdk: whole xs = map ((ys@(y :: _)) => y + length ^ys) xs",
+    "binder.mdk: whole xs = map ((^ys@(y :: _)) => y + length ys) xs",
+    [
+      "binder.mdk: whole xs = map ((^ys@(y :: _)) => y + length ys) xs",
+      "binder.mdk: whole xs = map ((ys@(y :: _)) => y + length ^ys) xs",
+    ],
+  ),
+  (
+    "a field two variants declare",
+    "variant.mdk: data Part = Bolt { ^width : Int } | Plate { width : Int, height : Int }",
+    "variant.mdk: data Part = Bolt { ^width : Int } | Plate { width : Int, height : Int }",
+    [
+      "variant.mdk: data Part = Bolt { ^width : Int } | Plate { width : Int, height : Int }",
+      "variant.mdk: data Part = Bolt { width : Int } | Plate { ^width : Int, height : Int }",
+      "variant.mdk: across (Bolt { ^width }) = width",
+      "variant.mdk: across (Plate { ^width = w, height }) = w + height",
+    ],
+  ),
+  (
+    "a field after a parameter's label of its name",
+    "variant.mdk: deep h = h.^depth",
+    "variant.mdk: data Hole = Hole { drill : (depth : Int) -> Int, ^depth : Int }",
+    [
+      "variant.mdk: data Hole = Hole { drill : (depth : Int) -> Int, ^depth : Int }",
+      "variant.mdk: deep h = h.^depth",
+    ],
+  ),
+  (
+    "a parameter's label",
+    "variant.mdk: data Hole = Hole { drill : (^depth : Int) -> Int, depth : Int }",
+    "no symbol",
+    [],
+  ),
+  (
+    "a name of two modules under one qualifier",
+    "shared.mdk: picked = Q.^both",
+    "one of right.mdk: export ^both : Int | left.mdk: export ^both : Int",
+    [],
+  ),
+  (
+    "a field of the name that reads a `Ref`, which only a type tells apart",
+    "cell.mdk: read r = r.^value",
+    "one of cell.mdk: data Cell = Cell { ^value : Int }",
+    [],
+  ),
+  (
+    "that field, where it is certain",
+    "cell.mdk: cell n = Cell { ^value = n }",
+    "cell.mdk: data Cell = Cell { ^value : Int }",
+    [
+      "cell.mdk: data Cell = Cell { ^value : Int }",
+      "cell.mdk: cell n = Cell { ^value = n }",
+      "2 it may be",
+    ],
+  ),
+  (
+    "a function the prelude keeps to itself, which is in scope all the same",
+    "cell.mdk: private = ^sliceLastIndex 4",
+    "core.mdk: ^sliceLastIndex : Int -> Int",
+    ["cell.mdk: private = ^sliceLastIndex 4"],
+  ),
+  (
+    "a constructor in a pattern beside a type of its name",
+    "samename.mdk:     ^Coin m => Coin (m + 1)",
+    "samename.mdk: data Coin = ^Coin Int",
+    [
+      "samename.mdk: data Coin = ^Coin Int",
+      "samename.mdk:   let c = (^Coin n : Coin)",
+      "samename.mdk:     ^Coin m => Coin (m + 1)",
+      "samename.mdk:     Coin m => ^Coin (m + 1)",
+    ],
+  ),
+]
+
+-- Every place of what is written at [place]: declarations, uses and import members.
+placesShown : Snapshot -> String -> String -> <IO> List String
+placesShown snap dir place = match askAt snap dir place
+  Names target =>
+    let r = references snap True target
+    let sites = r.rfSites ++ r.rfImports
+    let lost =
+      map
+        ((s, n) => "\{intToString n} unplaced in \{shown snap s}")
+        r.rfUnplaced
+    let possible =
+      if r.rfPossible == 0 then
+        []
+      else
+        ["\{intToString r.rfPossible} it may be"]
+    map (shown snap) (sortOn siteOrder sites) ++ lost ++ possible
+  _ => []
+
+test "a name is found wherever the language lets it be written" = inProject
+  oddFiles
+  (dir =>
+    let snap = openSnapshot (newSession ()) (library ()) "\{dir}/pun.mdk"
+    let bothOf place =
+      map
+        (s => map (shown snap) (unaccounted snap (OfSymbol s)))
+        (symbolAt snap dir place)
+    [
+      (
+        "definitions",
+        mismatches
+          (map
+            ((what, place, want, _) =>
+              (what, want, definitionShown snap dir place))
+            oddCases),
+      ),
+      (
+        "references",
+        mismatches
+          (map
+            ((what, place, _, want) => (what, want, placesShown snap dir place))
+            oddCases),
+      ),
+      (
+        "an ambiguous name is reported for both of its declarations",
+        expectEqual
+          [
+            Some ["shared.mdk: picked = Q.^both"],
+            Some ["shared.mdk: picked = Q.^both"],
+          ]
+          (map bothOf ["left.mdk: export ^both : Int", "right.mdk: ^both = 2"]),
+      ),
+      (
+        "and for nothing else",
+        expectEqual
+          ["shared.mdk: picked = Q.^both"]
+          (map (shown snap) (leftOver snap)),
+      ),
+      (
+        "an impl on an alias of an alias is one for the type",
+        expectEqual
+          ["impl Sound Gong"]
+          (implementationsShown snap dir "alias.mdk: data ^Bell = Bell Int"),
+      ),
+      (
+        "and for the alias between",
+        expectEqual
+          ["impl Sound Gong"]
+          (implementationsShown snap dir "alias.mdk: type ^Chime = Bell"),
+      ),
+    ])
+
+-- ── a project beside others ──────────────────────────────────────────────────
+
+manifestOf : String -> List (String, String) -> String
+manifestOf name deps =
+  let rows = map ((dep, dir) => "\{dep} = \"\{dir}\"") deps
+  "[package]\nname = \"\{name}\"\n\n[dependencies]\n\{join "\n" rows}\n"
+
+test "the projects around a project count for an answer" = inProject
+  []
+  (dir =>
+    let written = map (writeIn dir) [
+      ("medaka.toml", manifestOf "main" [("one", "dep")]),
+      ("dep/medaka.toml", manifestOf "one" []),
+      ("dep/lib.mdk", "export deep : Int\ndeep = 1\n"),
+      (
+        "own.mdk",
+        "import one.lib.{deep}\n\nexport shared : Int\nshared = deep\n\nhidden : Int -> Int\nhidden one = one\n\nexport interface Kind a where\n  kind : a -> Int\n",
+      ),
+      (
+        "ops.mdk",
+        "same : Int -> Bool\nsame n = n == 1 && eq n 2\n\nless : Int -> Int\nless n = n - 1\n",
+      ),
+      ("outer/medaka.toml", manifestOf "outer" []),
+      ("outer/other.mdk", "x = 1\n"),
+      ("outer/inner/medaka.toml", manifestOf "inner" [("main", "../..")]),
+      (
+        "outer/inner/use.mdk",
+        "import main.own.{shared, Kind}\n\nimpl Kind Int where\n  kind n = n + shared\n",
+      ),
+    ]
+    let session = newSession ()
+    let open () = openSnapshot session (library ()) "\{dir}/own.mdk"
+    let first = open ()
+    let place file line name = jObject [
+      ("file", JString "\{dir}/\{file}"),
+      ("line", JInt line),
+      ("symbol", JString name),
+    ]
+    let ask body reply args = forms body (reply session (library ()) args)
+    let missing name =
+      map
+        (s => (references first True (OfSymbol s)).rfSpellings)
+        (find
+          (s => s.syName == name && s.syModule == "core")
+          (search first Filter {
+            fiText = name,
+            fiKind = None,
+            fiScope = InLibrary,
+          }))
+    let atFirst = definitionShown first dir "own.mdk: shared = ^deep"
+    let sharedUses =
+      ask ReferencesAnswer referencesReply (place "own.mdk" 2 "shared")
+    let kindImpls =
+      ask ImplementationsAnswer implementationsReply (place "own.mdk" 8 "Kind")
+    let hiddenUses =
+      ask ReferencesAnswer referencesReply (place "own.mdk" 5 "hidden")
+    let eqUses = ask ReferencesAnswer referencesReply (place "ops.mdk" 1 "eq")
+    -- the name an import calls the dependency by is its manifest's
+    let renamed = map (writeIn dir) [
+      ("medaka.toml", manifestOf "main" [("two", "dep")]),
+      ("dep/medaka.toml", manifestOf "two" []),
+    ]
+    let second = open ()
+    [
+      ("setup", expectTrue (all identity (written ++ renamed))),
+      (
+        "a use in a project below another, which reads this one",
+        inBoth
+          ["outer/inner"]
+          ["INCOMPLETE", "pass one as `file`"]
+          ["\"otherProjects\""]
+          sharedUses,
+      ),
+      (
+        "an impl there",
+        inBoth
+          ["outer/inner"]
+          ["0 implementations", "INCOMPLETE"]
+          ["\"otherProjects\""]
+          kindImpls,
+      ),
+      (
+        "a name no other project can use",
+        expectFalse
+          (contains "INCOMPLETE" (fst hiddenUses)
+            || contains "incomplete" (snd hiddenUses)),
+      ),
+      (
+        "a project that does not read this one is not named",
+        expectFalse (contains "outer," (fst sharedUses)),
+      ),
+      (
+        "the operators that call `eq`",
+        inBoth
+          ["=="]
+          ["1 reference", "INCOMPLETE: uses that do not write the name"]
+          ["\"usesWithoutName\""]
+          eqUses,
+      ),
+      (
+        "operators the project writes, and syntax",
+        expectEqual
+          [
+            Some ["=="],
+            Some ["-"],
+            Some ["-"],
+            Some [],
+            Some ["`do` blocks"],
+          ]
+          (map missing ["eq", "sub", "negate", "mul", "andThen"]),
+      ),
+      (
+        "a dependency's name, before its manifest and the project's change",
+        expectEqual "lib.mdk: export ^deep : Int" atFirst,
+      ),
+      (
+        "and after",
+        expectEqual
+          "unbound deep"
+          (definitionShown second dir "own.mdk: shared = ^deep"),
+      ),
+      (
+        "an edit of a manifest makes another snapshot",
+        expectNotEqual (snapshotId first) (snapshotId second),
+      ),
+    ])
 
 -- ── handles ──────────────────────────────────────────────────────────────────
 
