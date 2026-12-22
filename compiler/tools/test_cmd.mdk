@@ -271,6 +271,7 @@ import tools.test_pins_report.{
   gradedTestPinDetail,
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
+import tools.test_record.{noteTestSources}
 import tools.test_runner.{
   collectTests, runOneTestEnv, hasTests, uncapableExternsEnv
 }
@@ -1241,11 +1242,17 @@ skipReasonDecls userDecls
 export
 filterMatchedNothing : Option String -> String -> List Decl -> Bool
 filterMatchedNothing None _ _ = False
-filterMatchedNothing (Some sub) tsrc userDecls =
-  not
-    (isNonEmptyL (filterExamplesByName (Some sub) (targetExamples tsrc))
-      || isNonEmptyL (filterPropsByName (Some sub) (filterProps userDecls))
-      || isNonEmptyL (filterTestsByName (Some sub) (nativeRawTests tsrc)))
+filterMatchedNothing filterOpt tsrc userDecls =
+  selectedCounts filterOpt tsrc userDecls == (0, 0, 0)
+
+-- How many doctests, properties and `test "…"` decls of a file a run selects.
+export
+selectedCounts : Option String -> String -> List Decl -> (Int, Int, Int)
+selectedCounts filterOpt tsrc userDecls = (
+  listLen (filterExamplesByName filterOpt (targetExamples tsrc)),
+  listLen (filterPropsByName filterOpt (filterProps userDecls)),
+  listLen (filterTestsByName filterOpt (nativeRawTests tsrc)),
+)
 
 -- ── one load, one elaboration per invocation ────────────────────────────────
 -- An import-bearing target loads its graph once, with the LOCATED loader, and
@@ -1408,6 +1415,7 @@ prepareMultiParts request =
       (_ => None)
       target
       roots)
+  noteTestSources sources
   match loaded
     Err le => (
       loadGate stdlibDir target le,

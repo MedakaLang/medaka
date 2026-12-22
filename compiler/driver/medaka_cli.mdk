@@ -172,6 +172,7 @@ import eval.eval.{runJsonMode}
 import tools.test_cmd.{
   runTestGradedReport,
   filterMatchedNothing,
+  selectedCounts,
   filterMatchedNothingText,
   testHelpText,
   testArgSpec,
@@ -199,6 +200,7 @@ import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
+import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
   docHelpText,
@@ -2482,12 +2484,15 @@ runTestJsonCmd engines cases filterOpt target =
     None => []
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
+  let record = openTestRecord stdlibDir target buildSources
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude prelude
     tsrc <- readSource target
     _ <- parseTargetOrRefuse target tsrc
     let userDecls = targetDesugared tsrc
+    let _ =
+      recordSelected record tsrc (_ => selectedCounts filterOpt tsrc userDecls)
     if filterMatchedNothing filterOpt tsrc userDecls then
       Err (filterMatchedNothingText target)
     else
@@ -2515,6 +2520,7 @@ runTestJsonCmd engines cases filterOpt target =
           typecheckSkipped
       putStrLn (render (cliSeedOnFailure typeError ok report))
       Ok ok
+  closeTestRecord record
   match r
     Err e => testDie e
     Ok ok => if ok then flushStaleNoticeProse () else testExit 1

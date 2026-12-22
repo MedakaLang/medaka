@@ -1,0 +1,136 @@
+-- compiler/tools/test_record.mdk — what a `medaka test --json` run tells the
+-- process that started it, besides its report.
+--
+-- The report comes once, when every test has ended. A caller that runs tests as a
+-- job has to say something true about a run that was stopped or that crashed too:
+-- how many tests it selected, which build ran them, and which sources it read. So
+-- the caller names a file in `testRecordEnv`, and the run writes there
+--
+--   { "recordVersion": 1, "file", "finished",
+--     "selected": null or { "doctests", "properties", "tests" },
+--     "read": [{ "path", "sha256" }], "identity" }
+--
+-- once when it knows what it selected, and again at its end, when "finished" is
+-- true. "read" holds the test file and the modules it imports, as the run parsed
+-- them. "identity" is that of an MCP worker (`tools/mcp_identity.mdk`).
+--
+-- The variable reaches the tests as well. A `medaka test` that one of them starts
+-- writes its own record to the same file, so a reader checks "file".
+import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
+import driver.source_stamp.{BuildSources(..)}
+import driver.version.{medakaVersion}
+import json.{Json(..), jArray, jObject, render}
+import support.content_digest.{sha256Hex}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
+import support.path.{dirOf}
+import tools.mcp_identity.{workerIdentity}
+
+testRecordEnv : String
+testRecordEnv = "MEDAKA_TEST_RECORD"
+
+-- A run being recorded: the file to write, the target and the library directory
+-- as the run names them, how the build compared with its sources
+-- when the run began, and how to compare them again.
+data TestRecord = TestRecord {
+  path : String,
+  target : String,
+  stdlibDir : String,
+  began : BuildSources,
+  compare : Unit -> <IO> BuildSources,
+  selected : Ref (Option (Int, Int, Int)),
+}
+
+-- The sources the target's load read, by path. None while no run is recorded.
+sourcesRead : Ref (Option (OrdMap String))
+sourcesRead = Ref None
+
+-- The record of a run of [target] that is about to start, when one was asked for.
+export
+openTestRecord : String ->
+  String ->
+  (Unit -> <IO> BuildSources) ->
+  <IO> Option TestRecord
+openTestRecord stdlibDir target compare = match getEnv testRecordEnv
+  None | Some "" => None
+  Some path =>
+    listenForEmitters ()
+    sourcesRead := Some omEmpty
+    Some TestRecord {
+      path = path,
+      target = target,
+      stdlibDir = stdlibDir,
+      began = compare (),
+      compare = compare,
+      selected = Ref None,
+    }
+
+-- Notes what a load of the target read. The graph is loaded once, so this
+-- replaces what is known of its imports.
+export
+noteTestSources : OrdMap String -> Unit
+noteTestSources sources = match !sourcesRead
+  None => ()
+  Some _ => sourcesRead := Some sources
+
+-- Records what the run of [src] selected: its doctests, properties and tests,
+-- counted by [count] when a record was asked for.
+export
+recordSelected : Option TestRecord ->
+  String ->
+  (Unit -> (Int, Int, Int)) ->
+  <IO> Unit
+recordSelected None _ _ = ()
+recordSelected (Some record) src count =
+  record.selected := Some (count ())
+  sourcesRead := map (omInsert record.target src) !sourcesRead
+  -- A run that dies after this never says which emitter compiled its tests.
+  writeRecord record False record.began (Some UnknownSources)
+
+-- Records the end of the run.
+export
+closeTestRecord : Option TestRecord -> <IO> Unit
+closeTestRecord None = ()
+closeTestRecord (Some record) =
+  -- A build that did not match when it read the library is no match for having
+  -- its sources changed back since.
+  let sources = match record.began
+    MatchingSources => record.compare ()
+    other => other
+  let emitter = emitterSources (dirOf record.stdlibDir) (emittersHeard ())
+  writeRecord record True sources emitter
+
+writeRecord : TestRecord ->
+  Bool ->
+  BuildSources ->
+  Option BuildSources ->
+  <IO> Unit
+writeRecord record finished sources emitter =
+  let identity = workerIdentity medakaVersion record.stdlibDir sources emitter
+  let document = jObject [
+    ("recordVersion", JInt 1),
+    ("file", JString record.target),
+    ("finished", JBool finished),
+    ("selected", option JNull countsJson !record.selected),
+    ("read", jArray (option [] readJson !sourcesRead)),
+    ("identity", identity),
+  ]
+  bestEffort
+    "a caller that finds no record claims nothing for the run"
+    (writeFile record.path (render document))
+
+countsJson : (Int, Int, Int) -> Json
+countsJson (doctests, properties, tests) = jObject [
+  ("doctests", JInt doctests),
+  ("properties", JInt properties),
+  ("tests", JInt tests),
+]
+
+readJson : OrdMap String -> List Json
+readJson sources =
+  filterMap
+    (path =>
+      map
+        (src =>
+          jObject [("path", JString path), ("sha256", JString (sha256Hex src))])
+        (omLookup path sources))
+    (omKeys sources)
