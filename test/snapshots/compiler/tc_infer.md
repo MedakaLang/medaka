@@ -1,9 +1,5 @@
 # META
-<<<<<<< HEAD
-source_lines=3258
-=======
-source_lines=3316
->>>>>>> origin/main
+source_lines=3318
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
