@@ -195,6 +195,58 @@ y = sz \{arg}
 
 -- ── a written context and the goals of its body ───────────────────────────
 
+-- An interface of two parameters, a call of it at any two types, and a top-level value whose
+-- element type is open, an application being monomorphic, until a later binding fixes it.
+pairCalls : String
+pairCalls =
+  """
+data Opt a = Non | Som a
+interface Cv a b where
+  cv : a -> b -> Int
+impl Cv Bool Int where
+  cv x y = 1
+impl Cv Bool Bool where
+  cv x y = 2
+impl Cv Int Int where
+  cv x y = 3
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+keep : a -> a
+keep x = x
+same : a -> a -> Int
+same x y = 0
+cell = keep Non
+"""
+
+-- The errors of `f x = call x <the element of cell>` under the signature [sig], the element
+-- being an `Int` by a later binding.
+openGoalErrors : String -> List String
+openGoalErrors sig =
+  errorsOf
+    """
+\{pairCalls}
+f : \{sig}
+f x = match cell
+  Som y => call x y
+  Non => 0
+fixed = same cell (Som 1)
+"""
+
+test "a goal still open when its signature closes is judged at the type it ends with" = expectEach
+  [
+    ("given", expectEqual [] (openGoalErrors "Cv a Int => a -> Int")),
+    (
+      "given at another argument",
+      expectEqual
+        ["T-MISSING-CONSTRAINT"]
+        (openGoalErrors "Cv a Bool => a -> Int"),
+    ),
+    (
+      "not given",
+      expectEqual ["T-MISSING-CONSTRAINT"] (openGoalErrors "a -> Int"),
+    ),
+  ]
+
 -- The errors of a signed `f` that calls the unsigned `g` of its own group, which needs
 -- `Tg a`, under the signature [sig].
 groupErrors : String -> List String

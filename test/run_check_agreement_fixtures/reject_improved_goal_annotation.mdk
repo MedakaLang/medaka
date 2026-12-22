@@ -1,0 +1,14 @@
+-- The argument type of `_ => 1` is open where the annotation closes; the one instance that
+-- matches fixes it afterwards, and the annotation still gives no such `Cv a _`.
+interface Cv a b where
+  cv : a -> b -> Int
+
+impl Cv Bool (Unit -> Int, Int) where
+  cv _ (g, _) = g ()
+
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+
+main =
+  let f : a -> Int = x => call x (_ => 1, 1)
+  println (f True)

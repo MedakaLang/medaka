@@ -839,6 +839,20 @@ improveLocalGoals dyn addedObls callN0 =
       omEmpty
   improveByUniqueImpl dyn outer goals
 
+-- An annotated expression's goals are improved before its context is checked, for the
+-- same reason: its declared variables, [declared], and an enclosing binder's take part as
+-- constants.  Left to the enclosing boundary, the commit could come after a declared
+-- variable has met the type the expression is used at.
+export
+improveAnnotatedGoals : DynCtx -> OrdMap Unit -> List UObligation -> Unit
+improveAnnotatedGoals dyn declared goals =
+  let outer =
+    outerRigidIds
+      (Some dyn.dcModule.mcCells.currentLevel.value)
+      (flatMap (uOblArgs dyn.dcModule.mcGraph) goals)
+      declared
+  improveByUniqueImpl dyn outer goals
+
 -- methods whose interface type param appears ONLY in the result (no argument
 -- mentions it) — pure/empty/minBound/maxBound/fromInt/… — are return-position
 export
@@ -1908,6 +1922,7 @@ goalDefersOpenWorld mctx scope iface args =
 --     Asked of the vector's WHOLE unbound-id set, for the same reason the match above is
 --     pointwise: a slot is open only if NO binding has already fixed a context claiming
 --     any variable this predicate mentions, at any position.
+export
 goalSlotStillOpen : ModuleCtx -> List Mono -> Bool
 goalSlotStillOpen _mctx [] = False
 goalSlotStillOpen mctx args =

@@ -2222,6 +2222,7 @@ public export data ModuleCells = ModuleCells {
   liveMemberMonosRef : Ref (List Mono),  -- the types of the module's closed top-level members that generalization left a variable open in: a later group can still ground it (DICT-SEMANTICS §6.2 T2), so no boundary judges a goal on it (`liveMemberIds`)
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
+  heldWrittenGoalsRef : Ref (List HeldWrittenGoal),  -- the goals over a written context's variables that were open at its binder's close, newest first (`settleWrittenGoals`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance each determination commit chose, with the committed goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
   declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's and a generalized local's quantified variables (an annotated local's included); `declareRigidVars` adds them. A method signature's and an expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
@@ -3122,16 +3123,21 @@ public export data ImplUniverse =
 -- Anything else is ambiguous.
 public export data GoalReach = ReachNone | ReachOne ImplRow | ReachMany
 
--- A goal a boundary held for a live root (`undeterminedVectorVerdict`), kept for the
--- drain: its module, the binding its verdict is reported for, its boundary's rigid
--- variables less the live ones, and its boundary's window.
+-- A goal a boundary held for a live root, kept for the drain: its module, the binding
+-- its verdict is reported for, and the verdict it waits for.
 public export data LiveGoal = LiveGoal {
   lgModule : String,
   lgBinding : Int,
-  lgRigidIds : OrdMap Unit,
-  lgWindow : GoalWindow,
+  lgVerdict : HeldVerdict,
   lgGoal : UObligation,
 }
+
+-- The verdict a held goal waits for: whether it is determined, with its boundary's rigid
+-- variables less the live ones and its boundary's window (`undeterminedVectorVerdict`),
+-- or whether the context a binder wrote gives it (`judgeWrittenGoal`).
+public export data HeldVerdict =
+  | HeldUndetermined (OrdMap Unit) GoalWindow
+  | HeldWritten WrittenContext
 
 -- A boundary's goals by position in the window, and the positions of the goals on
 -- each free variable, so a commit is tested against the siblings that share a
@@ -3144,11 +3150,12 @@ public export data GoalWindow = GoalWindow {
 }
 
 -- Who wrote a context: a member's signature, a method's (with the words that name its
--- body, and its declared type), or an expression annotation.
+-- body, and its declared type), or an expression annotation (with the scope it stands in,
+-- whose givens are not the annotation's to give).
 public export data DeclaringBinder =
   | DeclaredBySignature
   | DeclaredByMethod String Ty
-  | DeclaredByAnnotation
+  | DeclaredByAnnotation ScopeId
 
 -- What a binder's written type gives its body, for `checkWrittenContext`.
 public export data WrittenContext = WrittenContext {
@@ -3161,6 +3168,17 @@ public export data WrittenContext = WrittenContext {
   wcRigid : OrdMap Unit,
   -- the givens the body's scope does not hold yet
   wcGivens : List PredicateSlot,
+}
+
+-- A goal over a written context's variables that its binder closed over while another of
+-- the goal's variables was open.  The variables an annotation declares are its own only
+-- while they stand: when the annotated expression does not generalize, its uses can
+-- bind them.  [hwFrozen] is the goal and its context with those variables replaced by
+-- ones nothing can bind.
+public export data HeldWrittenGoal = HeldWrittenGoal {
+  hwContext : WrittenContext,
+  hwGoal : UObligation,
+  hwFrozen : Option (WrittenContext, UObligation),
 }
 
 -- A super goal a goal's construction builds, entered on the walk that reached the goal.

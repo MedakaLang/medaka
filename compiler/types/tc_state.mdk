@@ -884,6 +884,7 @@ freshModuleCells seed mid = ModuleCells {
   liveMemberMonosRef = Ref [],
   quiescentGoalsRef = Ref [],
   heldLiveGoalsRef = Ref [],
+  heldWrittenGoalsRef = Ref [],
   determinedRowsRef = Ref Map.empty,
   declaredSigVarIds = Ref omEmpty,
   tupleCallCandidates = Ref [],

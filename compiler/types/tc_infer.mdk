@@ -166,6 +166,7 @@ import types.tc_decls.{
 }
 import types.tc_solve.{
   goalsMark,
+  improveAnnotatedGoals,
   improveLocalGoals,
   isLocalAbsName,
   pushLocalDictApp,
@@ -2587,17 +2588,20 @@ inferAnnot env e ty =
   if omSize declared == 0 then
     ()
   else
+    let goals =
+      wWindow env.teDyn.dcModule.mcCells.implObls oblN0
+        ++ callUOblsWindow env.teDyn.dcModule callN0
+    improveAnnotatedGoals env.teDyn declared goals
     checkWrittenContext
       env.teDyn.dcModule
       WrittenContext {
-        wcBinder = DeclaredByAnnotation,
+        wcBinder = DeclaredByAnnotation (captureScope env.teDyn.dcModule ()),
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
         wcGivens = [],
       }
-      (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-        ++ callUOblsWindow env.teDyn.dcModule callN0)
+      goals
   annot
 
 -- Head-pin (`:~`, EHeadAnnot): like inferAnnot but WITHOUT the

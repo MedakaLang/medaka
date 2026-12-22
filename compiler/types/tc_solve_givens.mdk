@@ -45,7 +45,7 @@ import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
 import types.repr.{IfaceRef(..), Mono(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
 import support.util.{dedupBy, filterList, listLen, orElseOpt}
-import list.{drop, head, indexed}
+import list.{drop, head, indexed, takeWhile}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -131,6 +131,16 @@ givensOnChain gctx scope =
   flatMap
     (givensOfScope gctx)
     (Scopes.visibleChain (currentScopeStore gctx ()) scope)
+
+-- The predicates given on [scope]'s chain by the scopes inside [outer].
+export
+slotsGivenWithin : GraphCtx -> ScopeId -> ScopeId -> List PredicateSlot
+slotsGivenWithin gctx outer scope =
+  let inner =
+    takeWhile
+      (/= Scopes.scopeOrdinal outer)
+      (Scopes.visibleChain (currentScopeStore gctx ()) scope)
+  flatMap (i => map (g => g.geSlot) (givensOfScope gctx i)) inner
 
 -- The one write to the given store.
 export

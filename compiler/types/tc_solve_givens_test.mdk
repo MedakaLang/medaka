@@ -36,6 +36,7 @@ import types.tc_solve_givens.{
   pushGiven,
   registerSlotPredGivens,
   contextVectorsAt,
+  slotsGivenWithin,
   slotStates,
   stateContext,
 }

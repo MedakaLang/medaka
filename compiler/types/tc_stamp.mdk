@@ -27,13 +27,13 @@ import types.tc_types.{
   BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
   EnvBinding(..), EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
-  MethodPredicateSlot(..), MethodSchemeRow(..), ModuleBindings(..),
-  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
-  NumBoundaryDisposition(..), NumGuard(..), Obligation(..), ObligationSite(..),
-  PendingBinder(..), PendingEntry(..), RecDictApp(..), RecordInfo(..),
-  ScopedMember(..), ScopedScheme(..), SiteCell(..), SiteCtx(..), SiteKind(..),
-  StampCtx(..), StampStep(..), TcEnv(..), siteFor
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
+  LiveGoal(..), MethodPredicateSlot(..), MethodSchemeRow(..),
+  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
+  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), Obligation(..),
+  ObligationSite(..), PendingBinder(..), PendingEntry(..), RecDictApp(..),
+  RecordInfo(..), ScopedMember(..), ScopedScheme(..), SiteCell(..), SiteCtx(..),
+  SiteKind(..), StampCtx(..), StampStep(..), TcEnv(..), siteFor
 }
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
@@ -57,7 +57,9 @@ import types.tc_solve.{
 import types.tc_state.{
   blankModuleCtx, enterStampCtx, moduleCtxFrom, moduleWindow, wMark, wWindow
 }
-import types.tc_solve_check.{defaultLiveNumRoots, undeterminedVectorVerdict}
+import types.tc_solve_check.{
+  defaultLiveNumRoots, judgeWrittenGoal, undeterminedVectorVerdict
+}
 import types.tc_shadow.{checkAdmittedOccObls}
 import types.tc_groups.{nestedRequireGoals}
 import types.tc_diag_text.{locGoalKey, locKey}
@@ -211,18 +213,21 @@ judgeLiveGoal saved byModule (found, judged) lg =
   match (omHasKey binding judged, omLookup lg.lgModule byModule)
     (False, Some ctx) =>
       let stamp = enterStampCtx saved ctx
-      let rigidIds = lg.lgRigidIds
-      let diags = captureTypeErrors stamp (_ =>
-        each
-          (undeterminedVectorVerdict stamp rigidIds omEmpty lg.lgWindow)
-          (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal]))
-      match diags
+      match captureTypeErrors stamp (_ => judgeHeldGoal stamp lg)
         [] => (found, judged)
-        _ => (
+        diags => (
           reverseL (map (verdictFinding lg.lgModule True) diags) ++ found,
           omInsert binding () judged,
         )
     _ => (found, judged)
+
+judgeHeldGoal : ModuleCtx -> LiveGoal -> Unit
+judgeHeldGoal stamp lg = match lg.lgVerdict
+  HeldUndetermined rigidIds window =>
+    each
+      (undeterminedVectorVerdict stamp rigidIds omEmpty window)
+      (lg.lgGoal :: nestedRequireGoals stamp rigidIds omEmpty [lg.lgGoal])
+  HeldWritten ctx => judgeWrittenGoal stamp ctx lg.lgGoal
 
 -- [lo, hi) less the ranges a scoped drain judged, as sub-ranges in order.
 unjudgedRanges : Int -> Int -> List (Int, Int) -> List (Int, Int)

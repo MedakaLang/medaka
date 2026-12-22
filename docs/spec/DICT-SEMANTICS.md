@@ -1039,6 +1039,18 @@ Reading.
       `Thenable requires Applicative`). Merging it in — the pre-#619 behaviour —
       was sound but produced a redundant `(Applicative m, Thenable m) ⇒` display
       and propagated a superclass-redundant predicate to every caller.
+  The side condition is judged on the goal's final type. A goal over a declared
+  variable can also mention a variable that is open when the binding closes, such
+  as the element type of a top-level `Ref None`; it is judged again once nothing
+  is left to bind that variable, at the end of the module or, for a variable the
+  importing modules can still ground, of the graph. What is still open there is
+  chosen by no one: such a goal is undetermined (§6.2 T4), and the hole it leaves in
+  the evidence is the reject. A method's context and an expression annotation are
+  judged the same way, an annotation's goals once improvement (§3) has run on them
+  (`test/run_check_agreement_fixtures/reject_open_goal_undeclared.mdk`,
+  `test/run_check_agreement_fixtures/accept_open_goal_declared.mdk`,
+  `test/run_check_agreement_fixtures/reject_open_goal_annotation.mdk`,
+  `test/run_check_agreement_fixtures/reject_improved_goal_annotation.mdk`).
   When `Q_sig` is empty the rule degenerates to the ordinary monomorphic-signature
   case, and `gen-sig` still fires (a signed binding with no `⇒` has principal
   context `∅`, so a body that infers **any** predicate on `ā` is rejected — the
