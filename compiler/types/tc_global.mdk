@@ -191,6 +191,7 @@ import types.tc_solve_givens.{
   givenAnswers,
   knownPredicateSlot,
   methodLevelPredicateSlots,
+  predicateSlotKnownArgs,
   predicateSlotKnownSupers,
   publishMethodPredGivens,
   registerSlotPredGivens,
@@ -247,7 +248,9 @@ import types.tc_grants.{
 }
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
-import types.tc_infer.{appArgLoc, inferBindingChecked, valueSpanLoc}
+import types.tc_infer.{
+  appArgLoc, declareRigidVars, inferBindingChecked, valueSpanLoc
+}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,
@@ -1824,6 +1827,15 @@ inferPlainImpl env ce cur iface tys methods source =
   inferImplMethods env ce cur iface implTvMap headSig headMonos [] scopedMethods
   exitLevel env.teDyn.dcModule ()
   checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
+  declareImplHead env.teDyn.dcModule implTvMap
+
+-- Once an impl's bodies are checked, its head's variables are its uses' to choose, and
+-- rigid in every instance-head matcher.
+declareImplHead : ModuleCtx -> List (String, Mono) -> Unit
+declareImplHead mctx implTvMap =
+  declareRigidVars
+    mctx
+    (map (r => intToString (snd r)) (implHeadTypeVarRoots implTvMap))
 
 -- Says of each method's scope what the impl's head calls it (`noteDeclaration`).
 noteImplMethods : ModuleCtx ->
@@ -1885,6 +1897,7 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
     scopedMethods
   exitLevel env.teDyn.dcModule ()
   checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
+  declareImplHead env.teDyn.dcModule implTvMap
 
 scopeImplMethods : ModuleCtx ->
   IfaceRef ->
@@ -2166,18 +2179,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         survivingNumIds
         addedObls
     DefaultBody => ()
-  match kind
-    ImplBody site =>
-      checkImplHeadPrerequisites
-        env.teDyn.dcModule
-        subject
-        iface
-        site
-        inst
-        mty
-        addedObls
-        addedCallObls
-    DefaultBody => ()
   exitLevel env.teDyn.dcModule ()
   checkMethodVarsEscaped
     env.teDyn.dcModule
@@ -2234,14 +2235,23 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
   determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
+  match kind
+    ImplBody site =>
+      checkImplHeadPrerequisites
+        env.teDyn.dcModule
+        subject
+        iface
+        site
+        inst
+        mty
+        addedObls
+        addedCallObls
+    DefaultBody => ()
   -- The method signature's own variables are held at the body's close as a
   -- top-level signature's are at its group's.  A goal that fixes a head variable is
   -- W3-inst's (`checkImplHeadPrerequisites`), so only these are held.  The method's
   -- own `=>` context is given in the body's scope, with its supers, before they are
-  -- (`publishMethodPredGivens`), so the check reads it through `goalGivenAt`.  They
-  -- do not join `declaredSigVarIds`: the module-end verdict on a default body's
-  -- open goal reads the instances its receiver variables reach
-  -- (`test/dict_fixtures/undetermined-method-goal-default-body.mdk`).
+  -- (`publishMethodPredGivens`), so the check reads it through `goalGivenAt`.
   let headSig = match kind
     ImplBody site => [(mname, mty, site.ibImplTvMap)]
     DefaultBody => []
@@ -2267,6 +2277,18 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     (callUOblsWindow env.teDyn.dcModule callN0
       ++ nestedRequireGoals env.teDyn.dcModule bodyRigidIds omEmpty bodyObls)
   rejectWithheldAmbiguity env.teDyn.dcModule bodyRigidIds withheld bodyObls
+  -- From here on every instance-head matcher holds the method's own variables rigid, as
+  -- `declareImplHead` does an impl head's.  A default body's receiver variables do not
+  -- join them: the module-end verdict on its open goal reads the instances they reach
+  -- (`test/dict_fixtures/undetermined-method-goal-default-body.mdk`).
+  let receiverIds = match kind
+    ImplBody _ => omEmpty
+    DefaultBody =>
+      monoRootIdSet
+        (predicateSlotKnownArgs (receiverSlot iface params inst).psArgs)
+  declareRigidVars
+    env.teDyn.dcModule
+    (filter (i => not (omHasKey i receiverIds)) (omKeys methodVarIds))
   match kind
     ImplBody _ => ()
     DefaultBody =>
@@ -2882,7 +2904,8 @@ narrowedImplHead iface site =
 -- with the head variables free is left to the obligation gate's no-impl verdict only
 -- when the gate decides it (`allConcreteHeads`, as `uOblIsDecidableNow` asks).  A
 -- vector the gate defers is a residual here: the head variable it waits on is rigid
--- for the body and never binds, so no later reader judges it.
+-- for the body and never binds, so no later reader judges it.  A residual that mentions a
+-- variable of the method's own signature is the method context's (`checkWrittenContext`).
 checkImplHeadPrerequisites : ModuleCtx ->
   String ->
   IfaceRef ->
@@ -2897,21 +2920,24 @@ checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallO
     [] => ()
     roots =>
       let givens = implBodyGivens mctx iface site inst mty
+      let methodIds = sccProtectedSignatureIds [("", mty, inst.mbiSurvivors)]
       let goals =
         flatMap (oblPredOf mctx.mcGraph) addedObls
           ++ flatMap callPredOf addedCallObls
       fold
-        (_ g => checkImplHeadGoal (siteFor mctx) subject roots givens g)
+        (_ g =>
+          checkImplHeadGoal (siteFor mctx) subject roots methodIds givens g)
         ()
         goals
 
 checkImplHeadGoal : SiteCtx ->
   String ->
   List (String, Int) ->
+  OrdMap Unit ->
   List PredicateSlot ->
   (IfaceRef, List Mono, Option Loc) ->
   Unit
-checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
+checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
   let args = map normalize ds
   let rootIds = map snd roots
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then
@@ -2927,10 +2953,15 @@ checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
             && not (answeredOnlyByBindingHead sx.sxModule headIds goal vector))
         iface
         args
+    let ofMethod =
+      leaf =>
+        anyList
+          (i => omHasKey (intToString i) methodIds)
+          (flatMap monoUnboundIds (snd leaf))
     fold
       (_ leaf => reportImplHeadResidual sx.sxModule subject roots loc leaf)
       ()
-      leaves
+      (filterList (leaf => not (ofMethod leaf)) leaves)
 
 -- What a method body is given: an impl body its head and the contexts written on the
 -- impl and the method, a default body its interface at the receiver and the method's.

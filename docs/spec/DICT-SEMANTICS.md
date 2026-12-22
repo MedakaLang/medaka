@@ -611,7 +611,9 @@ One rule, two rejections:
   `requires S (List a)` gives `S (List a)` as written rather than reducing it to an
   undeclared `S a`), and otherwise an instance reduces a goal with a constructed
   argument, with `c̄` rigid in its matcher, as a signature's variables are
-  (`Pick a Int Int` is not reduced by `impl Pick x x x`). A goal whose arguments
+  (`Pick a Int Int` is not reduced by `impl Pick x x x`). The goal is read at its
+  final type, a literal's defaulted one included
+  (`test/run_check_agreement_fixtures/accept_impl_requires_literal.mdk`). A goal whose arguments
   are all type variables is never reduced by an instance, exactly as in a
   signature's body: it is its own residual, so a blanket `impl Describe a` does not
   answer `Describe c` for a head variable `c`, and only a given does. The
@@ -765,7 +767,10 @@ is held the same way, at its binder's close:
   its site with `T-MISSING-CONSTRAINT` when the body closes, unless the method's
   own `=>` context gives it, closed under superinterfaces as a signature's is
   (`test/dict_fixtures/sig-var-rigid-method-var.mdk`,
-  `test/dict_fixtures/method-given-through-super.mdk`).
+  `test/dict_fixtures/method-given-through-super.mdk`). Nor does such an instance
+  compete with the one that is generic in the variable: `impl Cv (W a) a` does not
+  make `Cv b (R Int)` ambiguous beside `impl Cv a (R b)`
+  (`test/run_check_agreement_fixtures/accept_method_context_reduced.mdk`).
 - A variable written in an expression annotation, for the annotated expression:
   a goal of the expression that an instance answers only by binding one is
   rejected at its site (`test/dict_fixtures/sig-var-rigid-annotation-var.mdk`).
