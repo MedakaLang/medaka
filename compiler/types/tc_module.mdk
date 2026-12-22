@@ -177,8 +177,8 @@ import types.tc_global.{
 import types.tc_stamp.{InitStep, drainStampQueueArming, enqueueStampCtx}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshTvMap,
-  freshVar, generalize, resolvePendingJoins, rowInto, settleFieldReads, unifyIn,
-  unifyInto, widenOpenedFor
+  freshVar, generalize, resolvePendingJoins, rowInto, settleFieldReads,
+  settlePatLitsDeclared, unifyIn, unifyInto, widenOpenedFor
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
@@ -1732,6 +1732,9 @@ processSCC outer sigs grouped0 members =
         scopedMembers)
   env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
+  settlePatLitsDeclared
+    env.teDyn
+    (flatMap ((_, _, tvs) => map snd tvs) sigTvMaps)
   checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)

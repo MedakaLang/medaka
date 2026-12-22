@@ -2179,6 +2179,18 @@ defaultDeferredPatLitsIn dyn lvl t =
     [] => ()
     deferred => defaultPatLitVarsIn dyn (freeGenVars lvl t) deferred
 
+-- Called where a body meets its written type, before the check that the body leaves the
+-- type's variables to the caller: a deferred literal pattern over one of them is `Int`,
+-- as it is when a type is generalized, so the check finds that variable fixed.
+-- [declared] are the types that hold the variables.
+export
+settlePatLitsDeclared : DynCtx -> List Mono -> Unit
+settlePatLitsDeclared dyn declared =
+  match dyn.dcModule.mcCells.patLitDeferred.value
+    [] => ()
+    deferred =>
+      defaultPatLitVarsIn dyn (flatMap monoUnboundIds declared) deferred
+
 defaultPatLitVarsIn : DynCtx -> List Int -> List (Mono, Int, Option Loc) -> Unit
 defaultPatLitVarsIn dyn quantified xs0 = go xs0
   where

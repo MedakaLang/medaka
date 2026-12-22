@@ -166,6 +166,7 @@ import types.tc_unify.{
   freshTvMap,
   instantiateMethodTracked,
   rowInto,
+  settlePatLitsDeclared,
   unifyInto,
 }
 import types.tc_decls_types.{
@@ -2620,6 +2621,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
   match kind
     DefaultBody => finishEffectContract env.teDyn contract
     ImplBody _ => ()
+  settlePatLitsDeclared env.teDyn [inst.mbiExpected]
   check
 
 -- A default body answers for whichever instance inherits it, so a sibling or superclass
