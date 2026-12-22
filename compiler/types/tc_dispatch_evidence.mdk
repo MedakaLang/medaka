@@ -46,7 +46,7 @@ import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
 import types.tc_shadow.{methodCellOf}
 import types.tc_solve.{admittedDeclGoal, localSourceName, reqToObligation}
 import types.tc_solve_entail.{
-  builtinOperandHead, directSuperGoals, occurrenceParamMonos, rowRouteKey,
+  builtinOperandHead, directSuperGoals, occurrenceVector, rowRouteKey,
   selectedRowReqMatch
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
@@ -354,8 +354,7 @@ solvedUses mctx o = match o.oPayload
         (map slotGoal slots)
         (solvedRoutes o.oDest)
 
--- The goal of an occurrence of [name] at type [full]: its interface's whole argument
--- vector, or the dispatched type [m] alone where the vector could not be read off [full].
+-- The goal of an occurrence of [name] at type [full] (`occurrenceVector`).
 occurrenceGoal : ModuleCtx ->
   String ->
   Mono ->
@@ -363,7 +362,7 @@ occurrenceGoal : ModuleCtx ->
   List (String, Mono) ->
   Option PosedGoal
 occurrenceGoal mctx name m full omitted =
-  let args = optionOr [m] (occurrenceParamMonos mctx name full omitted)
+  let args = occurrenceVector mctx name m full omitted
   map (iface => PosedGoal iface args) (methodIfaceHere mctx name)
 
 isBinopGoal : GoalKind -> Bool
@@ -462,7 +461,7 @@ exactReturnGoal mctx name m request = match request.mrrResolution.value
   None =>
     PosedGoal
       request.mrrIface
-      (optionOr [m] (occurrenceParamMonos mctx name request.mrrOccurrence []))
+      (occurrenceVector mctx name m request.mrrOccurrence [])
 
 -- The goal of an occurrence whose spelling several visible interfaces declare: the one
 -- the stamper committed the cell to, by its [word], and no goal while it chose none.

@@ -378,7 +378,7 @@ sameWalkGoal iface args size (otherIface, otherArgs, otherSize) =
 -- occurrence `List Int -> Set _a`, this yields [Set _a, Int] (c then e) — the element
 -- grounding (`e ↦ Int`) the result-only `resultMono` (= c = Set _a) had lost.  None
 -- when the method has no registered interface (a plain `=>`-constrained fn) or the
--- declared/occurrence shapes do not match — resolveSite falls back to [resultMono].
+-- declared/occurrence shapes do not match (`occurrenceVector`).
 ifaceParamMonos : ModuleCtx -> String -> Mono -> Option (List Mono)
 ifaceParamMonos mctx name fullMono = occurrenceParamMonos mctx name fullMono []
 
@@ -396,6 +396,22 @@ occurrenceParamMonos mctx name fullMono omitted = do
   map
     (subst => map (paramMonoOf (subst ++ omitted)) typarams)
     (matchTyMono mty fullMono)
+
+-- The argument vector an occurrence of [name] selects its instance on: the interface's
+-- whole vector, or the dispatched type [m] alone where [name] is no one method.  A method
+-- whose written type does not match the occurrence has no vector, so no instance answers
+-- it and its evidence is refused: the leading argument alone would choose among instances
+-- that differ in the others.
+export
+occurrenceVector : ModuleCtx ->
+  String ->
+  Mono ->
+  Mono ->
+  List (String, Mono) ->
+  List Mono
+occurrenceVector mctx name m fullMono omitted
+  | isNone (methodEntryHere mctx name) = [m]
+  | otherwise = optionOr [] (occurrenceParamMonos mctx name fullMono omitted)
 
 -- RIGID PRODUCER 2 of 2 (#1110): [tp] is an interface type-PARAMETER name, so
 -- the fallback when the head match bound nothing for it is a rigid variable,
@@ -1678,6 +1694,8 @@ entailInst sx name m encl useScope _ (EKReturn fullMono _) =
         )
       -- No row: the goal has no instance, and the site keeps no route.
       None => (RNone, [])
+    -- A method's occurrence with no vector selects nothing (`occurrenceVector`).
+    None if isSome (methodEntryHere sx.sxModule name) => (RNone, [])
     -- A method without predicate-vector metadata retains the scalar result-head
     -- selection and substitution used by the compatibility path.
     None => match ieSelectRowByMethod sx env name [m]
@@ -1741,8 +1759,7 @@ entailInst sx _ m encl useScope _ (EKNestedTop iface _ walk rest) =
 -- argImplDictRoutesForEncl would let the two arms select differently at n≥2.  Sharing
 -- one binding makes them agree by construction.
 entailInst sx name m encl useScope tag (EKArg fullMono omitted) =
-  let goals =
-    optionOr [m] (occurrenceParamMonos sx.sxModule name fullMono omitted)
+  let goals = occurrenceVector sx.sxModule name m fullMono omitted
   let (siteKey, selected) = keyForSite sx name goals
   -- Graph-global, off `bodyImplEnvRef` — see `ieDefinesReqMethodAt`,
   -- which carries the measured repro.  The head is `headTyconMono m`, the `HeadKey`
