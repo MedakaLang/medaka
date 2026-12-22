@@ -414,7 +414,9 @@ toCExpr (SList ((SAtom "CBinPrim") :: [op, l, r])) =
 toCExpr (SList ((SAtom "CBinPrim") :: [op, l, r, tag])) =
   CBinPrim (toStr op) (toCExpr l) (toCExpr r) (toStr tag) noDeclLoc
 toCExpr (SList ((SAtom "CUnOp") :: [op, e])) =
-  CUnOp (toStr op) (toCExpr e) noDeclLoc
+  CUnOp (toStr op) (toCExpr e) "" noDeclLoc
+toCExpr (SList ((SAtom "CUnOp") :: [op, e, tag])) =
+  CUnOp (toStr op) (toCExpr e) (toStr tag) noDeclLoc
 toCExpr (SList ((SAtom "CTuple") :: es)) = CTuple (map toCExpr es)
 toCExpr (SList ((SAtom "CList") :: es)) = CList (map toCExpr es)
 toCExpr (SList ((SAtom "CRecord") :: name :: fields)) =

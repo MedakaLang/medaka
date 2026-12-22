@@ -741,9 +741,10 @@ stampPredicateOpRouteVal sx encl useScope method operandMono predicate =
 
 predicateScalarRoute : String -> Mono -> Option Route
 predicateScalarRoute method operandMono = match arithmeticTag operandMono
-  -- Unary Int negation already has its dedicated primitive path and the unop
-  -- carrier does not publish a scalar annotation.
-  Some "Int" => Some (if method == "negate" then RNone else RScalar "Int")
+  -- `Int` and `Float` run a builtin for every operator, negation included, and
+  -- each site publishes the tag: an engine has no other evidence for an operand
+  -- such as a call or a field read.
+  Some "Int" => Some (RScalar "Int")
   Some "Float" => Some (RScalar "Float")
   -- A fixed-width head's binary arithmetic is a builtin too, stamped with its
   -- own tag so every engine wraps the result at that width. Its unary negation

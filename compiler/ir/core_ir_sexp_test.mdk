@@ -286,6 +286,22 @@ test "a float literal survives the round trip" = expectAll [
       (floatOf (roundTrip (CLit (LFloat (0.0 - 1.25)))))),
 ]
 
+unaryTag : Option CExpr -> Option String
+unaryTag (Some (CUnOp _ _ tag _)) = Some tag
+unaryTag _ = None
+
+negated : String -> CExpr
+negated tag = CUnOp "-" (CVar "x" AGlobal) tag noDeclLoc
+
+test "a unary operator's scalar tag survives the round trip" = expectAll [
+  labelFail
+    "tagged"
+    (expectEqual (Some "Float") (unaryTag (roundTrip (negated "Float")))),
+  labelFail
+    "untagged"
+    (expectEqual (Some "") (unaryTag (roundTrip (negated "")))),
+]
+
 -- ── binder stamps ────────────────────────────────────────────────────────────
 
 prelude : String

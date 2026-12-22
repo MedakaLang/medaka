@@ -40,7 +40,8 @@ export
 operandHead : EmitState -> FramedNode -> Option String
 operandHead state node = match node.source
   CBinPrim ("+" | "-" | "*" | "/" | "%") _ _ tag _ if tag /= "" => Some tag
-  CUnOp "-" _ _ => match node.children
+  CUnOp "-" _ tag _ if tag /= "" => Some tag
+  CUnOp "-" _ _ _ => match node.children
     [(UnaryOperand, value)] => operandHead state value
     _ => None
   CVar _ _ => match node.reads
@@ -126,9 +127,11 @@ sequenceHead (Some head) = head == "String"
 export
 unaryFramed : EmitState ->
   String ->
+  String ->
   FramedNode ->
   Result EmitFault (Int, List Int)
-unaryFramed state op node = unaryHead op (operandHead state node)
+unaryFramed state op tag node =
+  unaryHead op (if tag /= "" then Some tag else operandHead state node)
 
 kindOf : String -> Result EmitFault Int
 kindOf tag =
