@@ -1,0 +1,27 @@
+-- An impl with a capturing lambda and a local function in its method, a
+-- dictionary to specialize on, and a top-level value.
+
+import a.{mapList, total, bump}
+import b.{countDown}
+
+data Box = Box Int
+
+interface Sized a where
+  size : a -> Int
+
+impl Sized Box where
+  size (Box n) = total (mapList (x => x * 2 + n) [n, climbBox 3 0])
+    where
+      climbBox i acc = if i <= 0 then acc else climbBox (i - 1) (acc + bump n)
+
+sizes : Sized a => List a -> Int
+sizes [] = 0
+sizes (x :: xs) = size x + sizes xs
+
+export
+measure : Int -> Int
+measure n = sizes [Box n]
+
+export
+boxes : Int
+boxes = size (Box (countDown 2 3))

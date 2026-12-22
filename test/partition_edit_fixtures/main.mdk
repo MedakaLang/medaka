@@ -1,0 +1,9 @@
+import a.{total, limit}
+import b.{shifted, countDown}
+import c.{measure, boxes}
+
+main : <IO> Unit
+main =
+  println (total (shifted 2 limit))
+  println (countDown 3 limit)
+  println (measure limit + boxes)

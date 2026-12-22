@@ -854,7 +854,9 @@ while IFS= read -r f; do
       # line count + linear-scaling ratio, driven by core_ir_lower.mdk (feeds the
       # emitter) — it was reaching zero compiler-source arms before this change
       # (F1/F2, contract).
-      add 'diff_compiler_ir_size' ;;
+      add 'diff_compiler_ir_size'
+      # The Core passes make the generated functions whose partition this grades.
+      add 'diff_compiler_partition_edits' ;;
 
     # ── backend: the FIXPOINT is the decisive gate; do not defer it to CI ──
     #
@@ -895,6 +897,8 @@ while IFS= read -r f; do
       # wasm/diff_wasm_ffi_wall grades core_validate.mdk's refusal of a NotProvided
       # row; gates.toml lists these files as their sources.
       add 'wasm/diff_wasm_typed'; add 'wasm/diff_wasm_ffi_wall'
+      # llvm_emit.mdk writes the `; mdk-module` markers the partitions are cut by.
+      add 'diff_compiler_partition_edits'
       add 'selfcompile_build_fixpoint' ;;
 
     # #1131: driver/loader.mdk is a cited DICT-SEMANTICS site.
@@ -1141,6 +1145,9 @@ while IFS= read -r f; do
     test/lib_engines_differential.sh) add 'diff_compiler_engines_part*' ;;
     # The ratchet script is the run command of the `registry_keying_ratchet` row.
     test/registry_keying_ratchet.sh) add 'registry_keying_ratchet' ;;
+    # Sourced, not invoked, by the two partition gates.
+    test/lib/pcg_partition.sh)     add 'diff_compiler_partition_stability'
+                                   add 'diff_compiler_partition_edits' ;;
     # This script itself: a tool (test/CI-COVERAGE-TOOLS.txt), run by the two
     # gates that grade its derivation, base-ref handling and project arm.
     test/preflight.sh)             add 'diff_compiler_preflight_base'
