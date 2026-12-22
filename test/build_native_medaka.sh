@@ -36,6 +36,8 @@
 #         MEDAKA_LINK_ENTRY=compiler/entries/<x>.mdk sh test/build_native_medaka.sh <output-path>
 #           Stage A, then that entry in place of the CLI: the same emitter and the
 #           same partitioned link, with no package, provenance object or cache.
+#         MEDAKA_BUILD_CORE_LINT=0 sh test/build_native_medaka.sh
+#           Emits without the Core IR lint (see below).
 # Exit:   0 on success; 2 if clang/libgc absent (opt-in skip); 1 on any failure.
 set -u
 
@@ -85,6 +87,15 @@ pkg_heap_default() {
 }
 PKG_HEAP="${GC_INITIAL_HEAP_SIZE:-$(pkg_heap_default)}"
 export GC_INITIAL_HEAP_SIZE="${GC_INITIAL_HEAP_SIZE:-1073741824}"
+
+# MEDAKA_BUILD_CORE_LINT=0 runs this script's emits without the Core lint after
+# each pass. The IR is the same either way; what is lost is the check that a pass
+# did not produce ill-formed Core. For developer builds: unset, as in CI, lints.
+case "${MEDAKA_BUILD_CORE_LINT:-1}" in
+  1) ;;
+  0) export MEDAKA_CORE_LINT=0 ;;
+  *) echo "MEDAKA_BUILD_CORE_LINT must be 0 or 1; got '$MEDAKA_BUILD_CORE_LINT'." >&2; exit 1 ;;
+esac
 OUT="${1:-$ROOT/medaka}"
 EMITTER="$ROOT/medaka_emitter"
 RT="$ROOT/runtime/medaka_rt.c"
