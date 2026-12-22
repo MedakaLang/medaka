@@ -1550,9 +1550,8 @@ sccProtectedSignatureIds sigTvMaps =
 -- one slot per constraint) and the impl-`requires` channel (`registerReqSlots`, one
 -- slot per ENTRY).  All three channels agree: one dict per predicate.  The names are kept
 -- as a LIST, not collapsed to the first one here, because WHICH of them is still an abstract tyvar after body inference is not knowable
--- until member-slot registration normalizes the instantiated monos — and every abstract one
--- must still reach `activeDictVars`, or a body use dispatching on the predicate's SECOND
--- variable loses its route.
+-- until member-slot registration normalizes the instantiated monos, and a predicate with
+-- any abstract one takes its parameter.
 export
 sigConstraints : Ty -> List (IfaceRef, List String)
 sigConstraints (TyConstrained cs _) = flatMap constraintTyVars cs

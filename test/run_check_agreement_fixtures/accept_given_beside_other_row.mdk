@@ -1,0 +1,31 @@
+-- The two instances differ in the effect row of an argument, so the given at the pure
+-- arrow is the context of the instance at the effectful one, and never its answer.
+interface Cv a b where
+  cv : a -> b -> Int
+
+impl Cv Bool (Unit -> Int) where
+  cv _ g = g ()
+
+impl Cv a (Int -> <FileRead> Int) requires Cv a (Unit -> Int) where
+  cv x _ = 100 + cv x quiet
+
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+
+quiet : Unit -> Int
+quiet _ = 7
+
+noisy : Int -> <FileRead> Int
+noisy _ = match readFile "/etc/hostname"
+  Ok s => 1000 + stringLength s
+  Err _ => 0 - 1
+
+atNoisy : Cv b (Unit -> Int) => b -> (Int -> <FileRead> Int) -> Int
+atNoisy x y = call x y
+
+atQuiet : Cv b (Unit -> Int) => b -> (Unit -> Int) -> Int
+atQuiet x y = call x y
+
+main =
+  println (atNoisy True noisy)
+  println (atQuiet True quiet)

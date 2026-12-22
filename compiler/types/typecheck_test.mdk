@@ -2347,12 +2347,12 @@ test "direct predicate evidence keeps same-rendering binders nominal" =
       observed.rvErrors,
     )
 
-test "a scalar assumption stays legacy and a superclass assumption is a projection" =
+test "a one-argument context is a predicate and a superclass assumption is a projection" =
   let scalar = runObserved "trace_scalar" scalarSource
   let super = runObserved "trace_super" superSource
   expectEqual
     (
-      [context ATLegacyScalar "trace_scalar" "binding:f"],
+      [context ATDirectPredicate "trace_scalar" "binding:f"],
       [context ATSuperclassProjection "trace_super" "binding:f"],
       0,
       0,
@@ -2406,9 +2406,9 @@ test "served prefixes keep bounded scopes across failing entries" =
   -- since a served module brings no scope frame.
   expectEach [
     (
-      "cold traces the prefix's scalar assumption",
+      "cold traces the prefix's assumption",
       expectEqual
-        [context ATLegacyScalar "cache_prefix" "binding:f"]
+        [context ATDirectPredicate "cache_prefix" "binding:f"]
         (withoutBinderIds cold.rvTrace),
     ),
     ("hit replays with no trace", expectEqual [] hit.rvTrace),

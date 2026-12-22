@@ -103,8 +103,7 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | GraphRun.goals | the one channel of route-stamped site goals, drained at graph end | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitRefs | numeric literal defaulting channel | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.numlitN | length of numlitRefs for O(1) marks | graph | GraphRun | pushNumlit | graphLineageRun | GraphCtx | no | - | - |
-| GraphRun.activeDictVars | dictionary variables active per tyvar id | graph | GraphRun | registerEachActive, registerEachActiveId, registerImplMethodDictOne, registerOneMethodDict | graphLineageRun | GraphCtx | no | - | - |
-| GraphRun.gGiven | given environment keyed by module | graph | GraphRun | pushGiven | graphLineageRun | GraphCtx | no | - | - |
+| GraphRun.gGiven | given environment keyed by scope ordinal | graph | GraphRun | pushGiven | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.moduleRanges | per-module channel marks, so the drain cuts a module window | graph | GraphRun | recordModuleStart | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.stampCtxs | one StampCtx per module that finished elaborating, replayed at graph end with its initialisation step (`scInit`) | graph | GraphRun | drainStampQueue, enqueueStampCtx | graphLineageRun | GraphCtx | no | - | - |
 | GraphRun.goalsN | length of goals for O(1) marks | graph | GraphRun | pushGoal | graphLineageRun | GraphCtx | no | - | - |
@@ -202,7 +201,6 @@ Columns: `name | holds | lifetime | owner-today | writers | reset | target | int
 | ModuleCells.methodPredicateSlotsRef | method predicate slots, seeded from GraphCtx.crossRun | module | ModuleCtx | checkBodyImpl, dictPassModulesIfEnabled, dictPassModulesScoped, methodReturnProbeSlotCase (these through setMethodPredicateSlots), setMethodPredicateSlotEntry | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.methodPredicateSlotsMemoRef | first-match memo over methodPredicateSlotsRef, emptied by each whole-table write | module | ModuleCtx | setMethodPredicateSlots, setMethodPredicateSlotEntry, methodPredicateSlotsFor | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.currentFn | top-level function whose body is being inferred | run | ModuleCtx | inferMembers, inferMethodBody | freshModuleCtx | TcEnv | n/a | - | - |
-| ModuleCells.currentImplBody | true while inferring an impl method body | run | ModuleCtx | inferMethodBody | freshModuleCtx | TcEnv | n/a | - | - |
 | ModuleCells.methodSiteFns | method site mono lists per function | module | ModuleCtx | recordArgSiteFn, recordNumLitSite, recordSite | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.dictAppFns | dictionary application mono lists per function | module | ModuleCtx | inferDeclaredDictAt, pushLocalDictApp | freshModuleCtx | ModuleCtx | no | - | - |
 | ModuleCells.residualUnivRef | impl universe for residual predicate walks | module | ModuleCtx | checkBodyImpl | freshModuleCtx | ModuleCtx | no | - | - |

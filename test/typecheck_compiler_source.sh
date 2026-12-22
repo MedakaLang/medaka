@@ -343,7 +343,6 @@ compiler/types/tc_env.mdk
 compiler/types/tc_env_test.mdk
 compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
-compiler/types/tc_solve_givens.mdk
 compiler/types/tc_stamp.mdk
 compiler/types/tc_state.mdk
 compiler/types/tc_test_support.mdk"
@@ -618,12 +617,6 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 #     entry above carries, one layer further out.
 # If `KeyEntry`'s key field ever acquires a reader, this line stops being justified
 # and the word must come from the row like the other two.
-# #2549 nominal-given classification: these two tuple patterns ELIMINATE an
-# unresolved request/given origin, keeping the answer explicitly legacy. They
-# mint no identity and must not license unresolved semantic given evidence.
-# `sameIfaceOrUnresolved`'s two arms are the same elimination on the tyvar-keyed
-# rung (#3527): with an unresolved side the interfaces can only be compared by
-# spelling; with both resolved the comparison is `sameIfaceDecl`.
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
@@ -632,11 +625,7 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # pattern and record fixtures add one line here rather than one per fixture.
 # `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
 # module name an explanation shows; without a module the name is left out.
-tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
-(OriginUnresolved, _) => givenAnswerResidual g
-(_, OriginUnresolved) => a.irName == b.irName
-(_, OriginUnresolved) => givenAnswerResidual g
-OriginBuiltin | OriginUnresolved => None,
+tc_originun_allowed="OriginBuiltin | OriginUnresolved => None,
 OriginUnresolved => \"<unresolved>\"
 OriginUnresolved => [TkBare NsIface ir.irName]
 bcEq = OriginUnresolved,
@@ -981,20 +970,14 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 # record-valued carriers. One complete predicate owns one dict slot; argument vectors
 # and method quantifier positions are fields of that slot, never parallel authorities.
 #
-# The impl-`requires` producer is `registerReqSlots`, which builds the slot in the SAME
-# op that registers the tyvar ids and stores the WHOLE argument vector on it
-# (`psArgs = PSArgsKnown argMonos`, `psBoundIds = ids`). That is #1318's invariant in the
-# form it actually takes today: `requires Ix a Char` must reach route selection with
-# `Char` intact, not as the pair ("Ix","a") a tyvar-keyed producer would leave behind.
-# The single stored given is `GivenEntry` on `GraphRun.gGiven`, written by the one
-# writer `pushGiven` and read only through captured-scope `givensForScope`;
-# `GivenMatch`/`GivenScope` are
-# the soundness half of that consolidation — a vector that is ALL bare tyvars is
-# `GMIdWitnessed` and readable only by a rung that supplies a tyvar-id witness, so an
-# undifferentiated predicate-only reader cannot answer `Debug e` with `Debug a`.
-# `implReqPredicateSlot`/`implReqPick` and the two flat tables they scanned
-# (`activeDictPreds`, `implReqPredicateSlots`) are retired below: they were the SAME pair
-# in opposite orders, i.e. the split authority this ratchet exists to forbid.
+# The impl-`requires` producer is `registerReqSlots`, whose `requireSlot` stores the WHOLE
+# argument vector (`knownPredicateSlot`): `requires Ix a Char` must reach route selection
+# with `Char` intact, not as the pair ("Ix","a") a tyvar-keyed producer would leave behind.
+# The single stored given is `GivenEntry` on `GraphRun.gGiven`, written by the one writer
+# `pushGiven` and read for a goal only by `givenFor`, over the goal scope's ancestor chain.
+# A given answers a goal it states in full (`slotStates`): interface by identity and the
+# whole argument vector.  The lookups keyed by a type variable, by (variable, interface) or
+# by the interface alone are retired below, with the type-variable registry they read.
 predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
 tc_types_src="$ROOT/compiler/types/tc_types.mdk"
 eval_src="$ROOT/compiler/eval/eval.mdk"
@@ -1035,28 +1018,18 @@ predicate_slot_required='registerReqSlots : ModuleCtx ->
   Int ->
   List Require ->
   Unit
-    psArgs = PSArgsKnown argMonos,
-    psBoundIds = ids,
+  knownPredicateSlot
 setFunConstraintEntry : ModuleCtx -> String -> List PredicateSlot -> Unit
-predicateRequestMatchesSlot : PredicateRequest -> PredicateSlot -> Bool
-&& sameIfaceDecl request.prIface slot.psIface
-monoVecSameGiven requestArgs slotArgs
-givensForScope : GraphCtx -> ScopeId -> List GivenEntry
-pushGiven gctx gm provenance slot binder =
-givenInScope : GivenScope -> GivenEntry -> Bool
-registerFunPredGiven : GraphCtx -> PredicateSlot -> EvidenceBinderId -> Unit
-activeFunDictPredOf gctx request useScope =
-goalRequestOfKind : ModuleCtx -> String -> EntailKind -> Option PredicateRequest
-goalPredOf : ModuleCtx -> String -> Mono -> Option PredicateRequest
-goalPredOfOp : ModuleCtx -> String -> Option PredicateRequest
-activeDictVarOfEncl mctx None m _encl useScope =
-map LegacyScalar (activeDictVarOf mctx.mcGraph m useScope)
-activeDictVarOfEncl mctx (Some request) m encl useScope =
-enclSlotIndex mctx None target encl = elemIndex target (enclSlotIds mctx encl)
-enclSlotIndex mctx (Some request) target encl =
-implReqDictVarOf mctx.mcGraph (Some request) m useScope
-entailAssumVar mctx _ m _encl _ useScope (EKNestedTop iface _ _ rest) =
-goalMatchesGiven : GraphCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
+slotStates : IfaceRef -> List Mono -> PredicateSlot -> Bool
+      && sameIfaceDecl slot.psIface iface
+      && monoVecSameGiven slotArgs args
+  PSArgsUnknown => False
+givenFor : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option GivenEntry
+    filterList (g => slotStates iface args g.geSlot) (givensOnChain gctx scope)
+givensOnChain : GraphCtx -> ScopeId -> List GivenEntry
+    (Scopes.visibleChain (currentScopeStore gctx ()) scope)
+goalGivenAt gctx iface args scope = isSome (givenFor gctx iface args scope)
+goalOfKind : ModuleCtx -> String -> Mono -> EntailKind -> Option ClassPredicate
 mctx.mcCells.funPredicateSlotsRef :=
 mctx.mcCells.methodPredicateSlotsRef :=
 gctx.crossRun.crossModuleFunPredicateSlotsRef
@@ -1066,9 +1039,8 @@ gctx.crossRun.crossModuleMethodPredicateSlotsQualRef
 methodDictArityOf : ModuleCtx -> String -> Int
 resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 pending.pmdRoutesRef :=
-methodPredicateRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
-realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit
-recRoute : SiteCtx -> String -> ScopeId -> Mono -> PredicateSlot -> Route'
+slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
+realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit'
 
 printf '%s\n' "$predicate_slot_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
@@ -1098,14 +1070,9 @@ require_signature_scope() {
 require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit'
 require_signature_flat 'recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit'
 require_signature_flat 'dedupPredicateSlots : List PredicateSlot -> List PredicateSlot'
-require_signature_flat 'pushGiven : GraphCtx -> GivenMatch -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'
-require_signature_flat 'activeDictVarOfEncl : ModuleCtx -> Option PredicateRequest -> Mono -> String -> ScopeId -> Option AssumAnswer'
-require_signature_flat 'enclSlotIndex : ModuleCtx -> Option PredicateRequest -> Int -> String -> Option Int'
-require_signature_flat 'implReqDictVarOf : GraphCtx -> Option PredicateRequest -> Mono -> ScopeId -> Option AssumAnswer'
-require_signature_flat 'firstPredForEnclAt : GraphCtx -> GivenScope -> Int -> PredicateRequest -> ScopeId -> List GivenEntry -> Option AssumAnswer'
-require_signature_flat 'registerActiveDictVars : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> Unit'
-require_signature_flat 'activeFunDictPredOf : GraphCtx -> PredicateRequest -> ScopeId -> Option AssumAnswer'
-require_signature_flat 'anyGivenMatches : GraphCtx -> PredicateRequest -> ScopeId -> List GivenEntry -> Bool'
+require_signature_flat 'pushGiven : GraphCtx -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'
+require_signature_flat 'registerSlotPredGivens : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> Unit'
+require_signature_flat 'predicateSupers : GraphCtx -> IfaceRef -> List Mono -> List (SuperNode (List Mono))'
 require_signature_flat 'installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit'
 require_signature_flat 'setMethodPredicateSlotEntry : ModuleCtx -> String -> List MethodPredicateSlot -> Unit'
 require_signature_flat 'scopePredicateSlots : List ((String, String), List PredicateSlot) -> OrdMap Unit -> List Decl -> List (String, List PredicateSlot)'
@@ -1114,23 +1081,15 @@ require_signature_flat 'attributeMethodModulePredicateSlots : String -> List Dec
 require_signature_flat 'methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow'
 
 predicate_slot_types_required='data PredicateSlotArgs = PSArgsUnknown | PSArgsKnown (List Mono)
-data PredicateRequest = PredicateRequest {
 data PredicateSlot = PredicateSlot {
 data MethodPredicateSlot = MethodPredicateSlot {
 data PendingMethodDict = PendingMethodDict {
 data GivenEntry = GivenEntry {
   geSlot : PredicateSlot,
-  geMatch : GivenMatch,
-data GivenMatch =
-  | GMPredicate
-  | GMIdWitnessed
 data GivenProvenance =
   | DirectGiven
   | ProjectedGiven EvidenceBinderId (List Int)
-gGiven : Ref (OrdMap (List GivenEntry)),
-data GivenScope =
-  | GSPredicateOnly
-  | GSImplRequires
+gGiven : Ref (Map Int (List GivenEntry)),
 funPredicateSlotsRef : Ref (List (String, List PredicateSlot))
 methodPredicateSlotsRef : Ref (List (String, List MethodPredicateSlot))
 crossModuleFunPredicateSlotsRef : Ref FunSlotTable
@@ -1144,22 +1103,6 @@ printf '%s\n' "$predicate_slot_types_required" | while IFS= read -r required; do
     exit 1
   fi
 done || exit 1
-
-# Match the whole condition inside its owning function. Embedded newlines in a
-# grep pattern are alternatives, so a multiline pattern would accept any one
-# surviving argument even if the visibility call itself had been removed.
-# The scan reads the use scope's ancestor chain once (`visibleChain`) and tests
-# each given's binder scope against it, so both halves are pinned.
-any_given_scope_body=$(slice_rows anyGivenMatches registerActiveDictVars \
-  | sed '/^[[:space:]]*--/d' | tr '\n' ' ' | sed 's/[[:space:]][[:space:]]*/ /g')
-for any_given_scope_guard in \
-  'anyGivenOnChain request (Scopes.visibleChain (currentScopeStore gctx ()) scope) givens' \
-  '&& Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder) && predicateRequestMatchesSlot request g.geSlot'; do
-  if ! printf '%s\n' "$any_given_scope_body" | grep -Fq "$any_given_scope_guard"; then
-    echo "FAIL: #1318 anyGivenMatches dropped nominal scope visibility: $any_given_scope_guard"
-    exit 1
-  fi
-done
 
 # #2549 method-row preparation: declaration identity, scheme, and method-level slots
 # are built in one row walk.  The Module-only driver reads its visible rows from
@@ -1269,8 +1212,7 @@ done || exit 1
 # part of the contract.
 predicate_slot_flat="$(tr '\n' ' ' < "$predicate_slot_rows_src" | tr -s ' ')"
 # Full signatures of the route producers; fmt wraps them, so they are matched flattened.
-route_producer_sigs='methodPredicateRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
-recRoutes : SiteCtx -> String -> ScopeId -> Mono -> List PredicateSlot -> List Route
+route_producer_sigs='slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
 stampOpRouteVal : SiteCtx -> Bool -> String -> ScopeId -> String -> Mono -> String -> Route'
 printf '%s\n' "$route_producer_sigs" | while IFS= read -r required; do
   if ! printf '%s\n' "$predicate_slot_flat" | grep -Fq "$required"; then
@@ -1344,7 +1286,7 @@ require_typecheck_arm noteNumericObligationChecked checkOneCallObligation '(_, O
 require_typecheck_arm determineByUniqueInstanceGo determineGoal 'uOblArgs mctx.mcGraph o'
 require_typecheck_arm checkWrittenGoal fixesDeclaredVariable 'let args = map normalize (uOblArgs mctx.mcGraph o)'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpNumLit _ => match o.pred.args'
-require_typecheck_arm ifaceForConstraintIdGo registerActiveDictVars 'OpNumLit occ => match normalize occ'
+require_typecheck_arm ifaceForConstraintIdGo ifaceForInferredId 'OpNumLit occ => match normalize occ'
 
 # Complete ordinary returns install one solver outcome on their request.  The checker
 # consumes it, while the route adapter projects the already-selected row and semantic
@@ -1368,7 +1310,7 @@ fi
 ordinary_return_solver_body="$(slice_rows solveExactReturnOnce exactReturnDefers)"
 ordinary_return_solver_required='solveExactReturnOnce sx request = match request.mrrResolution.value
     request.mrrResolution := Some resolution
-        mrrOutcome = Solved (assumAnswerEvidence answer)
+        mrrOutcome = Solved (givenEvidence given)
         mrrOutcome =
           Solved
             (InstanceEvidence'
@@ -1425,7 +1367,7 @@ require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpExactReturn request
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'request.mrrScope'
 require_typecheck_arm liveNumVarGo generalizeGroup 'findTvarInMono request.mrrOccurrence id'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpExactReturn request => match methodReturnArgs gctx request'
-require_typecheck_arm ifaceForConstraintIdGo registerActiveDictVars 'OpExactReturn request => match normalize request.mrrOccurrence'
+require_typecheck_arm ifaceForConstraintIdGo ifaceForInferredId 'OpExactReturn request => match normalize request.mrrOccurrence'
 
 ordinary_return_check_body="$(sed -n '/^checkCallObligationsU mctx deferNonGround univ xs0 = go xs0/,/^consumeExactReturnOutcome :/p' "$ROOT/compiler/types/tc_solve_check.mdk")"
 # The complete arm (`methodReturnWanted` is `Some`) is compared whitespace-flattened,
@@ -1490,9 +1432,8 @@ fi
 # its single route goal. The scalar-only recorder remains only as the fallback
 # inside recordBinopGoals for prelude-free arithmetic.
 numeric_operator_required='  recordBinopGoals at.teDyn.dcModule ev op dref lt
-goalRequestOfKind _mctx _ (EKPredicateOp _ _ predicate) = Some
-entailAssumVar mctx request m encl _ useScope (EKPredicateOp _ _ _) =
-entailInst sx name m encl useScope _ (EKPredicateOp _ _ predicate) =
+goalOfKind _mctx _ _ (EKPredicateOp _ predicate) = Some predicate
+entailInst sx name m encl useScope _ (EKPredicateOp _ predicate) =
   (stampPredicateOpRouteVal sx encl useScope name m predicate, [])'
 printf '%s\n' "$numeric_operator_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
@@ -1501,8 +1442,8 @@ printf '%s\n' "$numeric_operator_required" | while IFS= read -r required; do
   fi
 done || exit 1
 
-numeric_operator_types_required='  | SKPredicateOp Bool ClassPredicate
-  | EKPredicateOp Bool Bool ClassPredicate
+numeric_operator_types_required='  | SKPredicateOp ClassPredicate
+  | EKPredicateOp Bool ClassPredicate
   | NPTArithmetic'
 printf '%s\n' "$numeric_operator_types_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$tc_types_src"; then
@@ -1667,28 +1608,10 @@ printf '%s\n' "$predicate_slot_old_consumers" | while IFS= read -r retired; do
   fi
 done || exit 1
 
-# Deferred operator routes keep their lexical evidence owner through the concrete-head
-# stamper. The scalar registry is graph-lived, so a site must not borrow another
-# body's dict: every hit is gated on the binder's scope being visible from the site
-# (`firstDictForEncl`'s `givenVisibleFrom`), which is what also lets a test or prop
-# body -- no enclosing declaration name -- read a local binding's own givens.
-lexical_dict_block="$(slice_rows activeDictVarOf activeDictVarAnswering)"
-first_dict_block="$(sed -n '/^firstDictForEncl :/,/^$/p' "$tc_solve_givens_src")"
-printf '%s\n' "$first_dict_block" | grep -Fq 'Scopes.givenVisibleFrom' || {
-  echo "FAIL: firstDictForEncl must gate every hit on lexical scope visibility"
-  exit 1
-}
-printf '%s\n' "$lexical_dict_block" | grep -Fq 'TVar cell =>' || {
-  echo "FAIL: activeDictVarOf must retain its type-variable lookup arm"
-  exit 1
-}
-printf '%s\n' "$lexical_dict_block" | grep -Fq 'firstDictForEncl' || {
-  echo "FAIL: activeDictVarOf must use the scoped binder lookup"
-  exit 1
-}
-
+# An operator's goal is its class at its operand, answered as any other goal is, so its
+# route keeps the scope the site was recorded in.
 operator_owner_required='argImplDictRoutesForEncl sx encl useScope dictName tag subject goals
-entailInst sx name m encl useScope tag (EKOp isBinop _) =
+entailInst sx name m encl useScope tag (EKOp isBinop) =
 (stampOpRouteVal sx isBinop encl useScope name m tag, [])'
 printf '%s\n' "$operator_owner_required" | while IFS= read -r required; do
   if ! grep -Fq "$required" "$predicate_slot_rows_src"; then
@@ -1696,37 +1619,38 @@ printf '%s\n' "$operator_owner_required" | while IFS= read -r required; do
     exit 1
   fi
 done || exit 1
-operator_scope_guard='| eid == id && Scopes.givenVisibleFrom (currentScopeStore gctx ()) useScope (Scopes.binderScope binder) = Some binder'
-operator_scope_body=$(slice_rows firstDictForEncl activeDictVarOfEncl \
-  | sed '/^[[:space:]]*--/d' | tr '\n' ' ' | sed 's/[[:space:]][[:space:]]*/ /g')
-if ! printf '%s\n' "$operator_scope_body" | grep -Fq "$operator_scope_guard"; then
-  echo "FAIL: operator route dropped its nominal evidence owner: $operator_scope_guard"
-  exit 1
-fi
 if grep -Fq 'argImplDictRoutesFor :' "$tc_union_src"; then
   echo "FAIL: owner-erasing argImplDictRoutesFor wrapper remains"
   exit 1
 fi
 
-op_dict_block="$(slice_rows opDictVarOf resolveOpSite)"
-printf '%s\n' "$op_dict_block" | grep -Fq '| inImpl = map LegacyScalar (activeDictVarOf mctx.mcGraph m useScope)' || {
-  echo "FAIL: direct opDictVarOf in-impl residual must retain legacy classification and captured scope"
-  exit 1
-}
-
-# The six consumers are `indexOfPredGo` (the declared-slot index), `firstPredForEncl`
-# (the predicate-only scan), `firstPredForEnclAt` (the id-witnessed scan, serving BOTH
-# rungs through `GivenScope`), `anyGivenMatches`, and the two that read the vector a
-# goal is held to: `bestGivenVector` (the registered givens) and `contextVectorAt` (a
-# declaration's stated context).
-predicate_relation_uses=$(grep -F 'predicateRequestMatchesSlot request' "$tc_union_src" \
-  | grep -cvE '^[[:space:]]*--')
-if [ "$predicate_relation_uses" -ne 7 ]; then
-  echo "FAIL: #1318 shared request/slot relation must serve all six consumers plus its definition (got $predicate_relation_uses)"
+# The readers of the one relation between a goal and a given are the goal lookup
+# (`givenFor`), the stated-context reader (`contextVectorsAt`), the written-slot test
+# (`givenAnswers`), the annotation's inner givens (`judgeWrittenGoal`) and the exact
+# return's published-given check (`methodReturnResolutionValid`).
+predicate_relation_uses=$(grep -wF 'slotStates' "$predicate_slot_rows_src" \
+  | grep -cvE '^[[:space:]]*--|slotStates( :|,)')
+if [ "$predicate_relation_uses" -ne 6 ]; then
+  echo "FAIL: #1318 shared goal/given relation must serve its five readers plus its definition (got $predicate_relation_uses)"
   exit 1
 fi
 
-predicate_slot_retired='implReqPreds
+predicate_slot_retired='activeDictVars
+activeDictVarOf
+activeDictVarOfEncl
+enclDictVarOf
+enclSlotIndex
+implReqDictVarOf
+opDictVarOf
+firstDictForEncl
+firstPredForEncl
+firstPredForEnclAt
+activeFunDictPredOf
+goalMatchesGiven
+anyGivenMatches
+predicateRequestMatchesSlot
+GMIdWitnessed
+implReqPreds
 givensHere
 implReqPredicateSlot
 implReqPredicateSlots

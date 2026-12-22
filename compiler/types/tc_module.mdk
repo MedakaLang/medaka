@@ -3264,9 +3264,8 @@ ifaceMethodSlotKeys (_ :: rest) = ifaceMethodSlotKeys rest
 -- resolved discriminating-argument monos — the multi-module analogue of
 -- the shared `resolveArgStamps`. [implDecls] is core + every earlier module +
 -- this module, so a cross-module parametric `requires` element dict resolves; a
--- still-unresolvable case stays RNone (arg-tag fallback).  activeDictVars (the
--- constraint-var → dict-param map registerConstraintRegs built in checkModuleFull)
--- is also still bound, so a tyvar receiver routes RDict.
+-- still-unresolvable case stays RNone (arg-tag fallback).  A goal a
+-- given of the site's scopes states routes RDict (`givenFor`).
 export
 elabModuleStamp : ModuleCtx ->
   String ->

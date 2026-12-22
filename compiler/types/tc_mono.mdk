@@ -2366,8 +2366,7 @@ declaredOblArgOk isBound m = match normalize m
 -- come from the SAME predicate occurrence in the SAME signature, normalized together.
 -- The slot dedups compare keys only WITHIN one binding's slot list and
 -- `vecOblKey`'s `voIds` are equally raw — so this adds no exposure the lead id did not
--- already carry.  The G4 hazard at `registerPredGiven` is about `activeDictVars`, which
--- no key here consults.
+-- already carry.
 export
 oblArgKey : Mono -> String
 oblArgKey m = argKeyWith authorityKey qualifierKey m
