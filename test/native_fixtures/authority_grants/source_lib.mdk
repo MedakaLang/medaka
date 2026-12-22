@@ -1,0 +1,12 @@
+-- The interface `aliased_method` reaches through an import's alias.
+export interface Source s where
+  load : s -> (path : String) -> <FileRead path> Result String String
+  loadTwice : s -> (path : String) -> <FileRead path> Result String String
+  loadTwice src path = match load src path
+    Ok a => map (b => a ++ b) (load src path)
+    Err e => Err e
+
+public export data Disk = Disk
+
+export impl Source Disk where
+  load _ path = readFile path

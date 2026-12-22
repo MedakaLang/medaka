@@ -1,0 +1,13 @@
+-- Two loggers in one body keep the rows their types name: reading `l2`'s handler
+-- performs `<b>`, which `<a>` does not admit, and a record rebuilt at another
+-- index still holds a handler of the first (#5745).
+-- Expected diagnostics: `swapRun` runs `<(a | b)>` where only `<a>` is allowed;
+-- `retag` puts an `<a>` handler where `<b>` is declared.
+data Logger (e : Effect) = Logger { minLevel : Int, handler : String -> <e> Unit }
+
+swapRun : Logger a -> Logger b -> String -> <a> Unit
+swapRun l1 l2 msg =
+  if l1.minLevel > 0 then l1.handler msg else l2.handler msg
+
+retag : Logger a -> Logger b
+retag lg = Logger { minLevel = lg.minLevel, handler = lg.handler }

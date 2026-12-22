@@ -1,0 +1,2 @@
+TYPE ERROR: the declared type `k -> b -> b` leaves `b` to its caller, but the impl of `keep` for `Keep` does not: its body passes `b` to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here
+TYPE ERROR: this `Same` impl is declared for every `a`, but its body passes `a` to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here

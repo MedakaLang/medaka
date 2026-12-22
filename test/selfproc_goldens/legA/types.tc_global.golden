@@ -6,17 +6,19 @@ checkGradedImplHeadDecl : ModuleCtx -> KindScope -> ClassEnv -> Int -> Decl -> U
 checkGradedImplHeadKinds : ModuleCtx -> String -> String -> Option Loc -> Int -> List Kind -> List Kind -> Unit
 checkGradedImplHeads : ModuleCtx -> KindScope -> ClassEnv -> Int -> List Decl -> Unit
 checkGradedImplTys : ModuleCtx -> ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> Unit
+checkHeadVarsEscaped : ModuleCtx -> IfaceRef -> List (String, Mono) -> SigVars -> Unit
 checkImplCompletenessMap : ModuleCtx -> ClassEnv -> Int -> List Decl -> Unit
 checkImplHeadGoal : SiteCtx -> String -> List (String, Int) -> List PredicateSlot -> (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadIndices : ModuleCtx -> Ty -> Unit
 checkImplHeadNumIds : ModuleCtx -> String -> List (String, Mono) -> List Require -> Map String Unit -> Option Loc -> List Int -> Unit
 checkImplHeadNumObligations : ModuleCtx -> String -> List (String, Mono) -> List Require -> Map String Unit -> List UObligation -> Unit
-checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, Mono) -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
+checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> String -> ImplBodySite -> List (String, HeadVarRoot) -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> List ImplRow -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> (Map Int Unit, Map Int Unit) -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> String -> Ty -> List Mono -> List (String, Mono) -> List String -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Option Loc -> Unit
+checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
@@ -52,7 +54,7 @@ cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool
 cohSubsumes : List Mono -> List Mono -> Bool
 cohUnrelated : CohSweep -> String -> String -> Bool
 cohWhereSuffix : String -> String -> String
-constraintPredicateSlot : ModuleCtx -> List (String, Mono) -> Constraint -> PredicateSlot
+constraintPredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Constraint -> PredicateSlot
 constraintSlotId : List String -> List (String, Mono) -> Constraint -> List Int
 declNameLocs : String -> Decl -> List Loc
 defaultSurvivorMap : List (String, Mono) -> List (Int, Mono) -> List (String, Mono)
@@ -65,7 +67,7 @@ graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
-implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> List (String, Mono) -> Ty -> List PredicateSlot
+implBodyGivens : ModuleCtx -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List PredicateSlot
 implBodyLoc : Expr -> Option Loc
 implCompletenessMsgsOfMap : ClassEnv -> Int -> Decl -> List (Option Loc, String)
 implDeclLoc : Decl -> Option (Option Loc)
@@ -92,6 +94,7 @@ inferPlainImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List ImplMet
 inferRequiresImpl : TcEnv -> List String -> ClassEnv -> Int -> IfaceRef -> List Ty -> List Require -> List ImplMethod -> ImplSource -> Unit
 inferUserImplBodies : TcEnv -> List Decl -> ClassEnv -> Int -> List Decl -> Unit
 instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List (String, List Kind) -> MethodBodyInstance
+instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 locatedImpls : Option Loc -> List Decl -> List (Option Loc, Decl)
 methodBodyHeadMonos : MethodBodyKind -> List Mono

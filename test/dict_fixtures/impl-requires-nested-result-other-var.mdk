@@ -1,0 +1,23 @@
+-- The `requires` names `a` only, so a result-selected call at `Option b` has no
+-- evidence: the given for `a` must not answer it.
+interface Parse a where
+  parseIt : String -> Option a
+
+impl Parse Int where
+  parseIt s = Some (stringLength s)
+
+impl Parse Bool where
+  parseIt s = Some (s == "abc")
+
+data Two a b = Two a b
+
+impl Parse (Two a b) requires Parse a where
+  parseIt s = match (parseIt s, parseIt s)
+    (Some x, Some y) => Some (Two x y)
+    _ => None
+
+main =
+  let two : Option (Two Int Bool) = parseIt "abc"
+  match two
+    Some (Two a b) => println "\{debug a} \{debug b}"
+    None => println "none"

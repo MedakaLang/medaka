@@ -52,6 +52,7 @@ import types.tc_test_support.{
 }
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
+import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.tc_types.{ModuleCtx(..), RecordInfo(..), RecordSubst(..), dynFor}
 import map as IdMap
 import types.tc_unify.{unifyIn}
@@ -149,6 +150,58 @@ test "a field's type is restated over the parameters of the instantiation" = wit
             (substRecordField m.mcGraph subst >> ppMono)
             (omLookup f (recordFieldMap ri)))
         (recordFieldNames ri)))
+
+-- A record indexed by an effect parameter that a field's own arrow runs.
+loggerSource : String
+loggerSource =
+  """
+data Logger (e : Effect) = Logger { handler : String -> <e> Unit }
+"""
+
+stdoutLogger : Mono
+stdoutLogger =
+  TApp
+    (tconFrom (OriginModule "m") "Logger")
+    (TEff (EffRow [atomBuiltin "Stdout" PUnit] None))
+
+-- What [instantiate] gives of `Logger` before and after another instantiation is
+-- fixed at `<Stdout>`: the result, then the type of `handler`.
+handlerAfterOther : (ModuleCtx -> RecordInfo -> (RecordSubst, Mono)) ->
+  ModuleCtx ->
+  RecordInfo ->
+  (List String, List (Option String))
+handlerAfterOther instantiate m ri =
+  let first = instantiate m ri
+  let second = instantiate m ri
+  unifyIn (dynFor m) (snd first) stdoutLogger
+  let shown = [first, second]
+  (
+    map (snd >> ppMono) shown,
+    map
+      (sr =>
+        map
+          (substRecordField m.mcGraph (fst sr) >> ppMono)
+          (omLookup "handler" (recordFieldMap ri)))
+      shown,
+  )
+
+test "each instantiation of a record takes its own fresh effect parameter" = withData
+  loggerSource
+  "Logger"
+  (m ri =>
+    let expected = (
+      ["Logger <Stdout>", "Logger a"],
+      [Some "String -> <Stdout> Unit", Some "String -> <a> Unit"],
+    )
+    expectAll [
+      expectEqual expected (handlerAfterOther instantiateRecordShared m ri),
+      expectEqual
+        expected
+        (handlerAfterOther
+          (mc r => instantiateRecordUpdate mc "Logger" r ["handler"])
+          m
+          ri),
+    ])
 
 -- ── the checks on their own ───────────────────────────────────────────────
 
@@ -314,7 +367,7 @@ authRecord cell =
 
 -- Whether the authority an update gives variable 5 is a fresh variable, not the domain's top.
 isFresh : RecordSubst -> Bool
-isFresh (RecordSubst _ asub) = match filter (p => fst p == 5) asub
+isFresh (RecordSubst _ _ asub) = match filter (p => fst p == 5) asub
   (_, AVar _) :: _ => True
   _ => False
 

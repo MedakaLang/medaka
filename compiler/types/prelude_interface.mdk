@@ -88,8 +88,7 @@ zonkSlot slot = slot
 
 export
 zonkMethodSlot : MethodPredicateSlot -> MethodPredicateSlot
-zonkMethodSlot (MethodPredicateSlot { mpsPredicate = p, mpsPositions = ps }) =
-  MethodPredicateSlot { mpsPredicate = zonkSlot p, mpsPositions = ps }
+zonkMethodSlot slot = { slot | mpsPredicate = zonkSlot slot.mpsPredicate }
 
 export
 zonkRecord : RecordInfo -> RecordInfo

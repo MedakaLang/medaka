@@ -1,6 +1,6 @@
 -- Paths chosen at run time under a declared pattern, an exact path, and a
--- write under a second pattern.  None of the files exists, so each call is an
--- Err from the host; the call was still made at that path.
+-- write under a second pattern.  A call on a file that does not exist is an Err
+-- from the host; the call was still made at that path.
 import fs.{errCode}
 
 readCfg : String -> <FileRead "cfg/*"> Result String String

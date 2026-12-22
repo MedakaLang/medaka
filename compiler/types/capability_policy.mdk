@@ -6,7 +6,7 @@ import types.capability_manifest.{
 import types.effect_domain.{
   Param(..), dsub, dsubAny, dantichain, domainKey, isSubTop, subTopOf
 }
-import types.effect_param_decode.{decodeWrittenParam, dtopIn}
+import types.effect_param_decode.{decodeWrittenParam}
 import types.effect_rows.{EffLabel(..)}
 import types.target_profile.{hostLabels}
 import support.util.{filterList, joinWith, allList, anyList}
@@ -49,35 +49,26 @@ permitFrozen : List (String, Param) ->
   FrozenAtom ->
   List (String, EffParamTy) ->
   Permit
-permitFrozen domains atom0 policy = go atom0
-  where
-    go atom = match (
-      atom.label == "IO",
-      entriesFor atom policy,
-    )
-      (True, []) =>
-        firstNotPermitted
-          (map
-            (label => go FrozenAtom {
-              label = label,
-              origin = OriginBuiltin,
-              domainTop = dtopIn domains (EffLabel label OriginBuiltin),
-              authority =
-                FrozenConst (dtopIn domains (EffLabel label OriginBuiltin)),
-            })
-            hostLabels)
-      (_, []) => Forbidden
-      (_, written) =>
-        match (allOk
-          (map
-            (decodeWrittenParam domains (EffLabel atom.label atom.origin))
-            written))
-          Err message => Malformed message
-          Ok grants =>
-            if within atom.authority (dantichain grants) then
-              Permitted
-            else
-              Forbidden
+permitFrozen domains atom policy = match entriesFor atom policy
+  [] => Forbidden
+  written =>
+    match (allOk
+      (map
+        (decodeWrittenParam domains (EffLabel atom.label atom.origin))
+        written))
+      Err message => Malformed message
+      Ok grants =>
+        if within atom.authority (dantichain grants) then
+          Permitted
+        else
+          Forbidden
+
+-- The refusal of a policy that names `IO`: `IO` is shorthand a row is written
+-- with, and a policy states what is granted label by label.
+export
+ioNotGranted : String
+ioNotGranted =
+  "`IO` is shorthand for a row in source and no label a policy grants; write the labels it stands for that the run may perform: \{joinWith ", " hostLabels}"
 
 -- A symbolic tuple needs one covering tuple. Constant products may instead be
 -- covered together by several grants through the domain's exact union rule.
@@ -111,11 +102,6 @@ authorityTop (FrozenProduct axes) =
   PProduct (map (a => (fst a, authorityTop (snd a))) axes)
 authorityTop (FrozenJoin (m :: _)) = authorityTop m
 authorityTop (FrozenJoin []) = PUnit
-
-firstNotPermitted : List Permit -> Permit
-firstNotPermitted [] = Permitted
-firstNotPermitted (Permitted :: rest) = firstNotPermitted rest
-firstNotPermitted (p :: _) = p
 
 entriesFor : FrozenAtom -> List (String, EffParamTy) -> List EffParamTy
 entriesFor atom policy =

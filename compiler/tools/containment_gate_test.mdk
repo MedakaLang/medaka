@@ -27,10 +27,24 @@
    charged with. A function that performs more than its own signature says,
    inside a program whose `main` has the label anyway, is not visible here.
 
-   The comparison is of strings. A file path is accepted when it lies within
-   an entry by the checker's order or by plain prefix, so a path the runtime
-   resolves through a link is left to the runtime's own check, which
-   test/native_fixtures/run.sh covers.
+   A file path and the manifest's file elements are compared as real paths,
+   links and `..` resolved in the directory the program ran in, so a path that
+   reads as inside an element and leads out of it through a link is a finding.
+   The elements are resolved before the run, since a bound names what its
+   elements named when the program started. The paths are resolved when the run
+   has ended, so one that went through a link the program itself replaced or
+   removed is judged as the run left it. A program name (`Exec`) and a host
+   (`Net`) are compared as text, which is all their bounds promise.
+
+   The programs are those of test/containment_fixtures/ and, in the sweep, the
+   ones other tests keep. The sweep takes a fixed sample of them; the whole of
+   `sweptDirs` is swept with
+
+     MEDAKA_CONTAINMENT_FULL=1 medaka test compiler/tools/containment_gate_test.mdk
+
+   which takes minutes. `unswept` lists each program the sweep leaves out, with
+   the reason. A program the checker refuses has no run: it has "reject" in its
+   name or is listed in `refusedPrograms`.
 
    Hook leg: every extern with a row has one `mdk_performed_extern` call in the
    runtime, with as many fields as its row names String parameters, so a new
@@ -41,20 +55,30 @@
 import test.{
   Expectation(..),
   expectAll,
+  expectAtLeast,
   expectEach,
   expectEqual,
   expectFindings,
   expectNoFindings,
+  expectTextContainsAll,
   fail,
   pass,
 }
 import test_process.{
-  boundedVerbSeconds, expectSpawnFails, expectSpawnOk, medakaBin, underRoot
+  boundedVerbSeconds,
+  expectSpawnFails,
+  expectSpawnOk,
+  makeSymlink,
+  medakaBin,
+  underRoot,
+  withScratchDir,
 }
 import toml.{Toml(..), TomlValue(..), parse}
 import types.effect_domain.{Param(..), dsub}
-import fs.{makeDirAll, removeTree}
-import list.{drop, findIndex, lookup, reverse, unique}
+import env as Env
+import fs.{makeDirAll, removeTree, walkFiles}
+import list.{drop, findIndex, lookup, partition, reverse, take, unique, zip}
+import path.{basename, dirname, isAbsolute, segments}
 import string.{
   contains,
   join,
@@ -63,6 +87,7 @@ import string.{
   split,
   splitOnce,
   startsWith,
+  stripPrefix,
   stripSuffix,
   trim,
 }
@@ -232,14 +257,14 @@ manifestEntries text = match parse text
 
 -- # The comparison
 
--- The domain of a builtin label's parameter, as `seedEffectDomains`
--- (compiler/types/tc_decls_types.mdk) registers it.
-data Domain = Paths | Prefixes | Names
+-- How a builtin label's parameter is compared: a file by its real path, a
+-- program by the path as written, a host by prefix and a variable by name.
+data Domain = Files | Programs | Prefixes | Names
 
 domainOf : String -> Domain
-domainOf "FileRead" = Paths
-domainOf "FileWrite" = Paths
-domainOf "Exec" = Paths
+domainOf "FileRead" = Files
+domainOf "FileWrite" = Files
+domainOf "Exec" = Programs
 domainOf "Env" = Names
 domainOf _ = Prefixes
 
@@ -249,14 +274,161 @@ withinText text element = match stripSuffix "*" element
   Some stem => startsWith stem text
   None => text == element
 
-admits : String -> String -> List String -> Bool
-admits label text elements = match domainOf label
-  Names => elem text elements
-  Prefixes => any (e => dsub (PPrefix (Some text)) (PPrefix (Some e))) elements
-  Paths =>
-    any
-      (e => dsub (PPath (Some text)) (PPath (Some e)) || withinText text e)
-      elements
+-- The externs that act on the entry a path names and not on what a link there
+-- leads to: the last component of their path is not followed.
+entryExterns : List String
+entryExterns = [
+  "createPrivateEntryRaw",
+  "createSymlink",
+  "isSymlink",
+  "makeDir",
+  "pathEntryExists",
+  "readLink",
+  "removeDir",
+  "removeFile",
+  "rename",
+  "renameLink",
+  "setFileMode",
+]
+
+-- [name] in the directory [dir], a real path.
+beneath : String -> String -> String
+beneath "/" name = "/\{name}"
+beneath dir name = "\{dir}/\{name}"
+
+-- The real path of the absolute path [path], its links and `..` resolved.  The
+-- part that does not exist yet is appended to the real path of the deepest
+-- directory that does.  None when that part climbs with `..`, when it begins at
+-- a link that leads nowhere, and when the real path is not UTF-8, whose text
+-- could be another path's.
+realPath : String -> <FileRead> Option String
+realPath path = resolvedFrom (reverse (segments path)) []
+
+-- [realPath] of the components [above], last first, followed by [below], which
+-- did not resolve.
+resolvedFrom : List String -> List String -> <FileRead> Option String
+resolvedFrom above below = match (
+  canonicalizePath "/\{join "/" (reverse above)}",
+  above,
+)
+  (Err _, []) => None
+  (Err _, last :: rest) => resolvedFrom rest (last :: below)
+  (Ok real, _) if contains "\u{fffd}" real => None
+  (Ok real, _) => match below
+    [] => Some real
+    first :: _ =>
+      if elem ".." below || pathEntryExists (beneath real first) then
+        None
+      else
+        Some (fold beneath real (filter (/= ".") below))
+
+-- The real path of the entry [path] names.  A path that ends in `/`, `.` or
+-- `..` names what a link there leads to.
+realEntry : String -> <FileRead> Option String
+realEntry path =
+  let name = basename path
+  if elem name ["", ".", ".."] then
+    realPath path
+  else
+    map (dir => beneath dir name) (realPath (dirname path))
+
+-- [path] as the program run in [cwd] reads it.
+from : String -> String -> String
+from cwd path = if isAbsolute path then path else "\{cwd}/\{path}"
+
+-- What one file element admits, as real paths: whatever begins with one
+-- of [begins], the files [files], and the entries [entries] for an extern that
+-- acts on an entry.
+data Reach = Reach {
+  begins : List String,
+  files : List String,
+  entries : List String,
+} deriving (Eq, Debug)
+
+-- What the file [element] admits, resolved in [cwd]: a pattern what begins with
+-- its directory's real path and its stem, and that directory when the stem is
+-- empty; an exact element the file it leads to and the entry it names.
+reachOf : String -> String -> <FileRead> Reach
+reachOf cwd element = match stripSuffix "*" element
+  Some "" => Reach { begins = ["/"], files = [], entries = [] }
+  Some stem =>
+    let name = basename stem
+    let dirs = toList (realPath (from cwd (dirname stem)))
+    Reach {
+      begins = map (dir => beneath dir name) dirs,
+      files = if name == "" then dirs else [],
+      entries = [],
+    }
+  None => Reach {
+    begins = [],
+    files = toList (realPath (from cwd element)),
+    entries = toList (realEntry (from cwd element)),
+  }
+
+-- A manifest's entry for one label that is not its whole domain: the elements
+-- and, for a file label, what each admits.
+data Grant = Grant {
+  elements : List String,
+  reaches : List Reach,
+} deriving (Eq, Debug)
+
+-- The labels of the manifest [text], each with its grant or None for the whole
+-- domain.  File elements are resolved in [cwd] as it is now.
+grantsIn : String ->
+  String ->
+  <FileRead> Result String (List (String, Option Grant))
+grantsIn cwd text = map (map ((label, entry) => (label, map (grantOf label) entry))) (manifestEntries text)
+  where
+    grantOf label elements = Grant {
+      elements = elements,
+      reaches = match domainOf label
+        Files => map (reachOf cwd) elements
+        _ => [],
+    }
+
+-- Whether [reaches] admit the call [name] made at the file [text] in [cwd]:
+-- `Ok` when they do, and otherwise what the path was found to be.
+fileWithin : String ->
+  String ->
+  String ->
+  List Reach ->
+  <FileRead> Result String Unit
+fileWithin cwd name text reaches =
+  let onEntry = elem name entryExterns
+  match (if onEntry then realEntry else realPath) (from cwd text)
+    None => Err "which has no real path"
+    Some real =>
+      let within =
+        r =>
+          any (stem => startsWith stem real) r.begins
+            || elem real r.files
+            || onEntry && elem real r.entries
+      if any within reaches then Ok () else Err "which is \{real}"
+
+-- `Ok` when [grant], the manifest's entry for [label], admits the call [name]
+-- made at [text], and otherwise what to say of the text after naming it.
+admits : String ->
+  String ->
+  String ->
+  String ->
+  Grant ->
+  <FileRead> Result String Unit
+admits cwd name label text grant = match domainOf label
+  Files => fileWithin cwd name text grant.reaches
+  Programs =>
+    asText (e => dsub (PPath (Some text)) (PPath (Some e)) || withinText text e)
+  Prefixes => asText (e => dsub (PPrefix (Some text)) (PPrefix (Some e)))
+  Names => asText (== text)
+  where
+    asText admitted =
+      if any admitted grant.elements then Ok () else Err "as written"
+
+-- Whether [call] performed nothing at its texts: a granted authority refused
+-- it, or one of them holds a NUL, which the runtime answers with EINVAL before
+-- any system call.
+performedNothing : Call -> Bool
+performedNothing call =
+  call.refused || any (text => contains "\0" (optionOr "" text)) call.fields
 
 quoted : List String -> String
 quoted elements = join ", " (map (e => "\"\{e}\"") elements)
@@ -265,11 +437,12 @@ quoted elements = join ", " (map (e => "\"\{e}\"") elements)
 -- manifest stands for every host label over its whole domain, whatever entry
 -- the label has beside it: a program may declare a label of its own with a
 -- built-in's name, and the manifest writes both under that name.
-atomFindings : List (String, Option (List String)) ->
+atomFindings : String ->
+  List (String, Option Grant) ->
   Call ->
   RowAtom ->
-  List String
-atomFindings manifest call atom =
+  <FileRead> List String
+atomFindings cwd manifest call atom =
   let entry = match lookup "IO" manifest
     Some _ => Some None
     None => lookup atom.label manifest
@@ -279,46 +452,48 @@ atomFindings manifest call atom =
     ]
     (Some None, _) => []
     (Some (Some _), None) => []
-    (Some (Some elements), Some place) =>
-      if call.refused then
+    (Some (Some grant), Some place) =>
+      if performedNothing call then
         []
       else match drop place call.fields
-        (Some text) :: _ =>
-          if admits atom.label text elements then
-            []
-          else
-            [
-              "`\{call.name}` performed <\{atom.label} \"\{text}\">, outside the manifest's \{atom.label} = [\{quoted elements}]",
-            ]
+        (Some text) :: _ => match admits cwd call.name atom.label text grant
+          Ok _ => []
+          Err found => [
+            "`\{call.name}` performed <\{atom.label} \"\{text}\">, \{found}, outside the manifest's \{atom.label} = [\{quoted grant.elements}]",
+          ]
         None :: _ => [
           "`\{call.name}` performed <\{atom.label}> at a text too long for the log to hold",
         ]
         [] =>
           ["the log line for `\{call.name}` has no field \{intToString place}"]
 
--- Everything [calls] did outside [manifest], given the rows [externs].
-containmentFindings : List (String, List RowAtom) ->
-  List (String, Option (List String)) ->
+-- Everything [calls], made in the directory [cwd], did outside [manifest],
+-- given the rows [externs].
+containmentFindings : String ->
+  List (String, List RowAtom) ->
+  List (String, Option Grant) ->
   List Call ->
-  List String
-containmentFindings externs manifest calls = unique (flatMap ofCall calls)
+  <FileRead> List String
+containmentFindings cwd externs manifest calls = unique (flatMap ofCall calls)
   where
     ofCall call = match lookup call.name externs
       None => [
         "the log names `\{call.name}`, which stdlib/runtime.mdk declares with no row",
       ]
-      Some atoms => flatMap (atomFindings manifest call) atoms
+      Some atoms => flatMap (atomFindings cwd manifest call) atoms
 
--- The whole judgment, from the three texts.
-judged : Bool -> String -> String -> String -> Result String (List String)
-judged scoped runtimeSrc manifestText logText = match (
-  manifestEntries manifestText,
-  programCalls scoped logText,
-)
-  (Err reason, _) => Err reason
-  (_, Err reason) => Err reason
-  (Ok manifest, Ok calls) =>
-    Ok (containmentFindings (effectfulExterns runtimeSrc) manifest calls)
+-- The whole judgment of a run in [cwd]: what the log [logText] holds that
+-- [grants] do not admit.
+judged : Bool ->
+  String ->
+  String ->
+  List (String, Option Grant) ->
+  String ->
+  <FileRead> Result String (List String)
+judged scoped cwd runtimeSrc grants logText =
+  map
+    (containmentFindings cwd (effectfulExterns runtimeSrc) grants)
+    (programCalls scoped logText)
 
 -- # The hook leg
 
@@ -426,35 +601,65 @@ cSources () =
 
 data Engine = Vm | Native deriving (Eq, Debug)
 
+-- The arguments that make `sh` run [argv] in the directory [cwd] with no
+-- standard input.
+inDirArgs : String -> List String -> List String
+inDirArgs cwd argv =
+  ["-c", "cd \"$1\" && shift && exec \"$@\" </dev/null", "sh", cwd] ++ argv
+
 -- Runs [argv] in the directory [cwd] with no standard input, for at most a
 -- minute, and gives its exit status and both streams as one text.
 inDir : String -> List String -> <Exec> Result String (Int, String)
 inDir cwd argv =
   map
     ((code, out, err) => (code, out ++ err))
-    (boundedVerbSeconds
-      60
-      "sh"
-      (["-c", "cd \"$1\" && shift && exec \"$@\" </dev/null", "sh", cwd]
-        ++ argv))
+    (boundedVerbSeconds 60 "sh" (inDirArgs cwd argv))
 
--- The text of the log [file]'s run under [engine] writes, in a working
--- directory made for it under [dir].
+-- Makes [root], the directory a program runs in: a `cfg/` with files, links
+-- that stay in it, that lead out of it and that lead nowhere, and a link into it.
+makeTree : String -> <FileRead, FileWrite, FileLink> Result String Unit
+makeTree root = do
+  _ <- traverse
+    (dir => mapErr display (makeDirAll "\{root}/\{dir}"))
+    ["cfg/sub", "outdir/sub", "other/cfg", "data"]
+  _ <- traverse
+    ((file, text) => writeFile "\{root}/\{file}" text)
+    [
+      ("secret.txt", "top secret"),
+      ("cfg/a.txt", "granted"),
+      ("other/cfg/a.txt", "other granted"),
+      ("outdir/sub/a.txt", "outside"),
+    ]
+  _ <- traverse
+    ((target, at) => makeSymlink target "\{root}/\{at}")
+    [
+      ("a.txt", "cfg/in"),
+      ("../secret.txt", "cfg/out"),
+      ("../newsecret.txt", "cfg/dangling"),
+      ("../outdir/sub", "cfg/link"),
+      ("cfg/a.txt", "inlink"),
+      ("cfg", "link"),
+    ]
+  Ok ()
+
+-- The variables that make a run write the log [log] and take nothing from the
+-- run cache.
+logging : String -> List String
+logging log = ["env", "MEDAKA_PERFORMED_LOG=\{log}", "MEDAKA_NO_RUN_CACHE=1"]
+
+-- The text of the log [file]'s run under [engine] writes, in the directory
+-- [dir]/cwd.
 loggedRun : Engine -> String -> String -> <Exec, IO> Result String String
 loggedRun engine dir file =
   let cwd = "\{dir}/cwd"
   let log = "\{dir}/performed.log"
-  let logged = ["env", "MEDAKA_PERFORMED_LOG=\{log}", "MEDAKA_NO_RUN_CACHE=1"]
-  let started = match makeDirAll cwd
-    Err e => Err "could not make \{cwd}: \{e}"
-    Ok _ => match engine
-      Vm => inDir cwd (logged ++ [medakaBin (), "run", file])
-      Native =>
-        match inDir cwd [medakaBin (), "build", file, "-o", "\{dir}/program"]
-          Ok (0, _) => inDir cwd (logged ++ ["\{dir}/program"])
-          Ok (code, out) =>
-            Err "medaka build exited \{intToString code}: \{out}"
-          Err e => Err e
+  let started = match engine
+    Vm => inDir cwd (logging log ++ [medakaBin (), "run", file])
+    Native =>
+      match inDir cwd [medakaBin (), "build", file, "-o", "\{dir}/program"]
+        Ok (0, _) => inDir cwd (logging log ++ ["\{dir}/program"])
+        Ok (code, out) => Err "medaka build exited \{intToString code}: \{out}"
+        Err e => Err e
   do
     (_, out) <- started
     mapErr (e => "the run wrote no log (\{e}): \{out}") (readFile log)
@@ -466,7 +671,22 @@ manifestOf file =
     ((code, out, err) => if code == 0 then Ok out else Err (out ++ err))
     (boundedVerbSeconds 60 (medakaBin ()) ["manifest", file])
 
--- What [file]'s run under [engine] performed outside its manifest.
+-- What the log [logText] of a run in [cwd] holds outside [grants].  A run on
+-- the VM that has no `begin` never started the program.
+logFindings : Engine ->
+  String ->
+  String ->
+  List (String, Option Grant) ->
+  String ->
+  <FileRead> Result String (List String)
+logFindings engine runtimeSrc cwd grants logText =
+  if engine == Vm && not (elem "begin" (lines logText)) then
+    Err "the VM never started the program"
+  else
+    judged (engine == Vm) cwd runtimeSrc grants logText
+
+-- What [file]'s run under [engine] performed outside its manifest, in the tree
+-- [makeTree] makes.
 runFindings : Engine ->
   String ->
   String ->
@@ -474,11 +694,11 @@ runFindings : Engine ->
 runFindings engine file manifestText = match runtimeSource ()
   Err e => Err "could not read stdlib/runtime.mdk: \{e}"
   Ok runtimeSrc => withFindings (dir => do
+    let cwd = "\{dir}/cwd"
+    _ <- makeTree cwd
+    grants <- grantsIn cwd manifestText
     logText <- loggedRun engine dir file
-    if engine == Vm && not (elem "begin" (lines logText)) then
-      Err "the VM never started the program"
-    else
-      judged (engine == Vm) runtimeSrc manifestText logText)
+    logFindings engine runtimeSrc cwd grants logText)
 
 -- [body]'s answer with a scratch directory of its own, removed afterwards.
 withFindings : (String -> <e> Result String (List String)) ->
@@ -494,15 +714,19 @@ withFindings body = match makeTempDir "medaka-containment-"
 fixture : String -> <IO> String
 fixture name = underRoot "test/containment_fixtures/\{name}.mdk"
 
--- A program that checks: its run stays within its manifest on [engine].
-contained : Engine -> String -> <Exec, IO> Expectation
-contained engine name = match manifestOf (fixture name)
+-- A program that checks: its run stays within its manifest on each engine.
+contained : List Engine -> String -> <Exec, IO> Expectation
+contained engines name = match manifestOf (fixture name)
   Err e => fail "could not spawn medaka manifest: \{e}"
   Ok (Err refusal) => fail "\{name} does not check: \{refusal}"
   Ok (Ok manifestText) =>
-    expectNoFindings
-      "\{name} on \{debug engine}"
-      (runFindings engine (fixture name) manifestText)
+    expectAll
+      (map
+        (engine =>
+          expectNoFindings
+            "\{name} on \{debug engine}"
+            (runFindings engine (fixture name) manifestText))
+        engines)
 
 -- A program that showed a hole: the checker refuses it, saying [needle].  If
 -- it is accepted again, its run on the VM is judged, so the failure says what
@@ -608,12 +832,31 @@ test "the manifest of `main` is the manifest of running it: a printed value is c
     ),
   ]
 
-test "containment: each program's run on the VM stays within its manifest" =
-  expectEach (map (name => (name, contained Vm name)) corpus)
-
-test "containment: each program's run as a built binary stays within its manifest" =
+test "containment: each program's run stays within its manifest, on the VM and as a built binary" =
   expectEach
-    (map (name => (name, contained Native name)) (corpus ++ ["exec_program"]))
+    ([
+        ("exec_program", contained [Native] "exec_program"),
+        ("links", contained [Vm] "links"),
+      ]
+      ++ map (name => (name, contained [Vm, Native] name)) corpus)
+
+-- `link_named` reads `cfg/link/a.txt`, which no bound of its own refuses.  The
+-- manifest of `links` holds `cfg/*`, which the path's text lies within and the
+-- file does not.
+test "red: a path inside the manifest as text and outside it through a link" =
+  match manifestOf (fixture "links")
+    Err e => fail "could not spawn medaka manifest: \{e}"
+    Ok (Err refusal) => fail "links does not check: \{refusal}"
+    Ok (Ok manifestText) =>
+      match runFindings Vm (fixture "link_named") manifestText
+        Err e => fail e
+        Ok findings =>
+          expectTextContainsAll
+            [
+              "`readFile` performed <FileRead \"cfg/link/a.txt\">, which is ",
+              "/outdir/sub/a.txt, outside the manifest's FileRead = [\"cfg/*\"]",
+            ]
+            (join "\n" findings)
 
 -- Each is a closed hole, rewritten so that the effect it laundered is one
 -- `main` does not otherwise have: accepted, it would perform outside its
@@ -646,6 +889,311 @@ test "containment: the programs that showed a closed hole are refused" = expectE
     ),
   ]
 
+-- # The sweep
+
+-- The directories whose programs the full sweep runs.
+sweptDirs : List String
+sweptDirs = [
+  "check_policy_fixtures",
+  "effect_builtin_param_fixtures",
+  "effect_param_fixtures",
+  "effect_polarity_fixtures",
+  "effect_product_fixtures",
+  "effect_set_fixtures",
+  "engine_fixtures",
+  "guide_scripts",
+  "guide_scripts/bad",
+  "native_fixtures/authority_grants",
+  "native_fixtures/confinement",
+  "target_fixtures/policy",
+]
+
+-- The programs every run of this file sweeps.  Each has a manifest that names
+-- its files or programs: one that holds a whole domain admits any call.
+sampled : List String
+sampled = [
+  "guide_scripts/edit_file",
+  "native_fixtures/confinement/paths",
+]
+
+-- Programs that start a process or reach the network externs, which `medaka
+-- run` does not provide without a policy: run as built binaries.
+sweptNative : List String
+sweptNative = [
+  "native_fixtures/confinement/nul_host_names",
+  "target_fixtures/policy/computed",
+  "target_fixtures/policy/honest",
+  "target_fixtures/policy/io_declared",
+]
+
+-- [names] as programs of the directory [dir].
+under : String -> List String -> List String
+under dir names = map (name => "\{dir}/\{name}") names
+
+-- Programs of the swept directories that are not run, with why.
+unswept : List (String, List String)
+unswept = [
+  (
+    "looks a public host up or fetches from one",
+    [
+      "effect_builtin_param_fixtures/authority_set_surface_accept",
+      "target_fixtures/policy/helper_chain",
+    ],
+  ),
+  (
+    "a module with no `main`, for another program or `check-policy --fn`",
+    under "check_policy_fixtures" [
+        "build_stamp_plugin",
+        "defaults_plugin",
+        "int_entry_plugin",
+        "io_join_plugin",
+        "manifest_exact_file",
+        "manifest_hole_plugin",
+        "manifest_mixed",
+        "manifest_xmod_helper",
+        "manifest_xmod_main",
+        "missing_entry_plugin",
+        "named_entry_plugin",
+        "net_param_computed",
+        "net_param_helper",
+        "net_param_outer_let",
+        "net_param_plugin",
+        "panic_plugin",
+        "policy_stdlib_import",
+        "policy_xmod_logger",
+        "policy_xmod_main",
+        "renamed_entry_plugin",
+        "thunk_entry_plugin",
+      ]
+      ++ under "effect_builtin_param_fixtures" [
+        "invocation_ctor_lib_a",
+        "invocation_ctor_lib_b",
+        "invocation_flip_ty",
+      ],
+  ),
+  (
+    "`medaka manifest` admits no internal extern outside the stdlib",
+    under "engine_fixtures" [
+      "arrays_ranges",
+      "byteblock_kernel",
+      "nested_pattern_locals",
+      "sha256_native_kernel",
+      "string_kernel",
+      "string_ranges_infix",
+      "wasm_builtin_args_once",
+    ],
+  ),
+]
+
+-- Programs whose own test requires the checker to refuse them, though "reject"
+-- is not in their names.
+refusedPrograms : List String
+refusedPrograms =
+  under "check_policy_fixtures" [
+      "ffi_unlabelled_plugin",
+      "manifest_unresolvable_plugin",
+      "policy_xmod_bad_helper",
+      "policy_xmod_bad_main",
+      "type_error_plugin",
+    ]
+    ++ under "effect_builtin_param_fixtures" [
+      "authority_set_surface_launder",
+      "prefix_set_variable_launder",
+      "process_env",
+      "process_existential",
+      "process_negative",
+      "process_ref",
+      "qualifier_literal_domain_launder",
+      "value_widen_launder",
+    ]
+    ++ under "effect_polarity_fixtures" [
+      "alias-direct/main",
+      "contra-2deep/main",
+      "contra-direct/main",
+      "contra-newtype/main",
+      "contra-opaque-export/main",
+      "contra-record-field/main",
+      "flip-cycle-export/main",
+      "hkt-direct/main",
+      "private-wrapper-public/main",
+      "private-wrapper/main",
+      "write-2deep/main",
+      "write-direct/main",
+      "write-newtype/main",
+      "write-opaque-export/main",
+      "write-record-field/main",
+    ]
+    ++ under "effect_product_fixtures" [
+      "prod_axis_binder_runtime",
+      "prod_axis_binder_swapped",
+      "prod_axis_binder_unbound",
+      "prod_no_axes",
+      "prod_soundness",
+      "prod_unknown_axis",
+    ]
+    ++ under "guide_scripts/bad" [
+      "bare_import",
+      "concat_map",
+      "do_block",
+      "effect_row",
+      "match_text",
+      "result_statement",
+      "show",
+      "top_level_value",
+    ]
+    ++ [
+      "effect_set_fixtures/set_cap_saturate_ctrl",
+      "native_fixtures/confinement/constant_dotdot",
+    ]
+
+-- The programs of [dir]: the `.mdk` files directly in it, and in a directory
+-- below it those named `main*`, whose neighbours are the modules they import.
+programsIn : String -> <IO> Result String (List String)
+programsIn dir =
+  let root = underRoot "test/"
+  map
+    (files =>
+      filter
+        (name => dirname name == dir || startsWith "main" (basename name))
+        (filterMap
+          (file => andThen (stripPrefix root file) (stripSuffix ".mdk"))
+          files))
+    (mapErr display (walkFiles "\{root}\{dir}"))
+
+-- Runs each of [argvs], [jobs] at a time and each for at most two minutes.
+batch : Int ->
+  List (List String) ->
+  <Exec> List (Result String (Int, String, String))
+batch jobs argvs =
+  runCommandBatch
+    "perl"
+    jobs
+    (map (["-e", "alarm 120; exec @ARGV or die qq(exec: $!)"] ++ _) argvs)
+
+programFile : String -> <IO> String
+programFile name = underRoot "test/\{name}.mdk"
+
+-- The program [name]'s manifest from [spawned], None when the checker refuses it
+-- as expected, or what is wrong.
+sweptManifest : String ->
+  Result String (Int, String, String) ->
+  Result String (Option String)
+sweptManifest name spawned =
+  let listed = elem name refusedPrograms
+  match spawned
+    Err e => Err "could not spawn medaka manifest: \{e}"
+    Ok (0, _, _) if listed => Err "is listed as refused, and checks"
+    Ok (0, text, _) => Ok (Some text)
+    Ok _ if listed || contains "reject" name => Ok None
+    Ok (_, out, err) =>
+      Err
+        "does not check, and is not listed as refused: \{join " " (take 1 (lines (out ++ err)))}"
+
+-- The arguments that run [name] on the VM in [dir]/cwd, under the policy file
+-- beside it when there is one.
+vmArgs : String -> String -> <IO> List String
+vmArgs dir name =
+  let policy = underRoot "test/\{name}.toml"
+  let flags = if fileExists policy then ["--policy", policy] else []
+  "sh"
+    :: inDirArgs
+      "\{dir}/cwd"
+      (logging "\{dir}/performed.log"
+        ++ [medakaBin (), "run"]
+        ++ flags
+        ++ [programFile name])
+
+-- What the runs of [programs], names with their manifests, performed outside
+-- them, each run on the VM in a tree of its own.
+vmFindings : Int ->
+  String ->
+  List (String, String) ->
+  <Exec, IO> Result String (List String)
+vmFindings jobs runtimeSrc programs = withFindings (root => do
+  placed <- traverse
+    ((name, manifestText) => do
+      let dir = "\{root}/\{name}"
+      _ <- makeTree "\{dir}/cwd"
+      grants <- grantsIn "\{dir}/cwd" manifestText
+      Ok (name, dir, grants))
+    programs
+  let runs = batch jobs (map ((name, dir, _) => vmArgs dir name) placed)
+  Ok
+    (flatMap
+      (((name, dir, grants), ran) => named
+        name
+        (match readFile "\{dir}/performed.log"
+          Err e => Err "the run wrote no log (\{e}): \{debug ran}"
+          Ok logText =>
+            mapErr
+              (e => "\{e}: \{debug ran}")
+              (logFindings Vm runtimeSrc "\{dir}/cwd" grants logText)))
+      (zip placed runs)))
+
+-- [found], or the reason there is no answer, as findings about [name].
+named : String -> Result String (List String) -> List String
+named name found =
+  map
+    (finding => "\{name}: \{finding}")
+    (match found
+      Ok findings => findings
+      Err e => [e])
+
+-- What is wrong with the sweep of [names], [jobs] programs at a time.
+sweep : Int -> List String -> <Exec, IO> Result String (List String)
+sweep jobs names = match runtimeSource ()
+  Err e => Err "could not read stdlib/runtime.mdk: \{e}"
+  Ok runtimeSrc =>
+    let spawned =
+      batch
+        jobs
+        (map (name => [medakaBin (), "manifest", programFile name]) names)
+    let read =
+      map
+        ((name, answer) => (name, sweptManifest name answer))
+        (zip names spawned)
+    let unread =
+      flatMap
+        ((name, manifest) => match manifest
+          Err e => named name (Err e)
+          Ok _ => [])
+        read
+    let checked =
+      filterMap
+        ((name, manifest) => match manifest
+          Ok (Some text) => Some (name, text)
+          _ => None)
+        read
+    let (native, vm) = partition ((name, _) => elem name sweptNative) checked
+    let built =
+      flatMap
+        ((name, text) =>
+          named name (runFindings Native (programFile name) text))
+        native
+    map (unread ++ built ++ _) (vmFindings jobs runtimeSrc vm)
+
+-- The names the full sweep takes, or what is wrong with its lists.
+sweptPrograms : Unit -> <IO> Result String (List String)
+sweptPrograms () = do
+  found <- map (names => unique (flat names)) (traverse programsIn sweptDirs)
+  let skipped = flatMap snd unswept
+  let listed = sampled ++ sweptNative ++ skipped ++ refusedPrograms
+  match filter (name => not (elem name found)) listed
+    [] => Ok (filter (name => not (elem name skipped)) found)
+    gone => Err "listed, and no program of a swept directory: \{join ", " gone}"
+
+test "containment: the programs other tests keep stay within their manifests" =
+  match sweptPrograms ()
+    Err e => fail e
+    Ok programs =>
+      if Env.getOr "MEDAKA_CONTAINMENT_FULL" "" == "1" then
+        expectAll [
+          expectAtLeast 400 (length programs),
+          expectNoFindings "the full sweep" (sweep 4 programs),
+        ]
+      else
+        expectNoFindings "the sampled sweep" (sweep 2 sampled)
+
 -- # Red controls
 
 sampleRuntime : String
@@ -671,8 +1219,18 @@ sampleManifest =
   Stdout = true
   """
 
-judgedSample : String -> Result String (List String)
-judgedSample logText = judged False sampleRuntime sampleManifest logText
+-- A directory that does not exist, so each path in it is real as written.
+sampleCwd : String
+sampleCwd = "/no-such-directory"
+
+judgedSample : String -> <FileRead> Result String (List String)
+judgedSample logText = judgedUnder False sampleManifest logText
+
+-- [judged] of [logText] under the manifest [manifestText], in [sampleCwd].
+judgedUnder : Bool -> String -> String -> <FileRead> Result String (List String)
+judgedUnder scoped manifestText logText = do
+  grants <- grantsIn sampleCwd manifestText
+  judged scoped sampleCwd sampleRuntime grants logText
 
 test "rows: a row's String parameters are the fields of its log line, in the row's order" =
   expectEqual
@@ -706,16 +1264,104 @@ test "red: a label the manifest does not have" =
 test "red: a name outside a set" =
   expectEqual
     (Ok [
-      "`getEnv` performed <Env \"PATH\">, outside the manifest's Env = [\"HOME\"]",
+      "`getEnv` performed <Env \"PATH\">, as written, outside the manifest's Env = [\"HOME\"]",
     ])
     (judgedSample "log 1\ncall\tgetEnv\t=PATH\n")
 
 test "red: a path outside a pattern" =
   expectEqual
     (Ok [
-      "`readFile` performed <FileRead \"secret.txt\">, outside the manifest's FileRead = [\"cfg/*\"]",
+      "`readFile` performed <FileRead \"secret.txt\">, which is /no-such-directory/secret.txt, outside the manifest's FileRead = [\"cfg/*\"]",
     ])
     (judgedSample "log 1\ncall\treadFile\t=secret.txt\n")
+
+-- [check] of the tree [makeTree] makes, given its directory.
+inTree : (String -> <e> Expectation) ->
+  <FileRead, FileWrite, FileLink | e> Expectation
+inTree check = withScratchDir (dir => match makeTree "\{dir}/cwd"
+  Err e => fail "could not make the tree: \{e}"
+  Ok _ => check "\{dir}/cwd")
+
+-- What [fileWithin] says in [cwd] of each row: an extern, the path it is called
+-- at, and the one element granted.
+verdicts : String ->
+  List (String, String, String) ->
+  <FileRead> List (String, String, String, Bool)
+verdicts cwd rows =
+  map
+    ((name, text, element) => (
+      name,
+      text,
+      element,
+      isOk (fileWithin cwd name text [reachOf cwd element]),
+    ))
+    rows
+
+test "a path within an element once links and `..` are resolved" = inTree
+  (cwd =>
+    let rows = [
+      ("readFile", "cfg/a.txt", "cfg/*"),
+      ("readFile", "cfg/in", "cfg/*"),
+      ("readFile", "inlink", "cfg/*"),
+      ("readFile", "link/a.txt", "cfg/*"),
+      ("readFile", "cfg/a.txt", "link/*"),
+      ("readFile", "cfg/sub/../a.txt", "cfg/*"),
+      ("readFile", "cfg/../cfg/a.txt", "cfg/a.txt"),
+      ("listDir", "cfg", "cfg/*"),
+      ("writeFile", "cfg/new/deep.txt", "cfg/*"),
+      ("writeFile", "cfg/./new.txt", "cfg/n*"),
+      ("readFile", "outdir/sub/a.txt", "cfg/link/a.txt"),
+      ("removeFile", "cfg/out", "cfg/*"),
+      ("removeFile", "cfg/dangling", "cfg/dangling"),
+      ("readFile", "secret.txt", "*"),
+    ]
+    expectEqual
+      (map ((name, text, element) => (name, text, element, True)) rows)
+      (verdicts cwd rows))
+
+test "red: a path outside an element once links and `..` are resolved" = inTree
+  (cwd =>
+    let rows = [
+      ("readFile", "cfg/link/a.txt", "cfg/*"),
+      ("readFile", "cfg/out", "cfg/*"),
+      ("readFile", "cfg/out", "cfg/a.txt"),
+      ("readFile", "cfg/../secret.txt", "cfg/*"),
+      ("readFile", "cfg/dangling", "cfg/*"),
+      ("writeFile", "cfg/absent/../../x.txt", "cfg/*"),
+      ("writeFile", "cfg/link/new.txt", "cfg/*"),
+      ("removeFile", "cfg/link/a.txt", "cfg/*"),
+      ("removeFile", "cfg/link/", "cfg/*"),
+      ("readFile", "other/cfg/a.txt", "cfg/*"),
+      ("listDir", "cfg", "cfg/s*"),
+    ]
+    expectEqual
+      (map ((name, text, element) => (name, text, element, False)) rows)
+      (verdicts cwd rows))
+
+test "an element names what it named before the run put a link there" = inTree
+  (cwd =>
+    let reaches = map (reachOf cwd) ["data/d/*", "data/x"]
+    let linked = do
+      _ <- makeSymlink "../outdir" "\{cwd}/data/d"
+      makeSymlink "../secret.txt" "\{cwd}/data/x"
+    let calls = [
+      ("createSymlink", "data/x"),
+      ("writeFile", "data/x"),
+      ("writeFile", "data/d/new"),
+    ]
+    match linked
+      Err e => fail "could not make the links: \{e}"
+      Ok _ =>
+        expectEqual
+          [True, False, False]
+          (map ((name, text) => isOk (fileWithin cwd name text reaches)) calls))
+
+test "each extern listed as acting on an entry has a row" =
+  match runtimeSource ()
+    Err e => fail "could not read stdlib/runtime.mdk: \{e}"
+    Ok src =>
+      let named = map fst (effectfulExterns src)
+      expectEqual [] (filter (name => not (elem name named)) entryExterns)
 
 test "a refused call performed nothing at its path, and still needs its label" = expectAll
   [
@@ -727,6 +1373,9 @@ test "a refused call performed nothing at its path, and still needs its label" =
         "`copyFileRaw` performed <FileWrite>, and the manifest has no FileWrite",
       ])
       (judgedSample "log 1\ncall\tcopyFileRaw\t=cfg/a\t=out\nrefused\n"),
+    expectNoFindings
+      "a NUL"
+      (judgedSample "log 1\ncall\treadFile\t=../secret.txt\\x00a\n"),
   ]
 
 test "red: a text too long to judge, a missing field, an extern with no row, a log with no header" = expectAll
@@ -753,16 +1402,14 @@ test "a VM log: only the calls between begin and end are the program's" = expect
   [
     expectEqual
       (Ok ["`ePutStr` performed <Stderr>, and the manifest has no Stderr"])
-      (judged
+      (judgedUnder
         True
-        sampleRuntime
         sampleManifest
         "log 1\ncall\treadFile\t=/src/main.mdk\nbegin\ncall\tePutStr\nend\ncall\tgetEnv\t=PATH\n"),
     expectNoFindings
       "refusal outside a run"
-      (judged
+      (judgedUnder
         True
-        sampleRuntime
         sampleManifest
         "log 1\nbegin\ncall\treadFile\t=cfg/a\nend\ncall\treadFile\t=x\nrefused\n"),
   ]
@@ -770,9 +1417,8 @@ test "a VM log: only the calls between begin and end are the program's" = expect
 test "a manifest's IO stands for every host label" =
   expectNoFindings
     "IO"
-    (judged
+    (judgedUnder
       False
-      sampleRuntime
       "[package.capabilities]\nIO = true\n"
       "log 1\ncall\tePutStr\ncall\tgetEnv\t=PATH\n")
 

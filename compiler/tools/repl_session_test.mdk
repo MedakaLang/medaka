@@ -187,12 +187,12 @@ test "an expression yielding a mutable cell cannot publish a weak element type" 
     observed
 
 test "saving a function retains the effect on calling it" =
-  let rt = parseLocated "export\nextern putStrLn : String -> <IO> Unit\n"
+  let rt = parseLocated "export\nextern putStrLn : String -> <Stdout> Unit\n"
   let observed = do
     s0 <- openSession (keyedWalk rt [] (85679, 85680)) []
     (s1, _, _) <- evaluate s0 "main = (s => putStrLn s)\n"
     Ok (map ppPubScheme (bindingScheme "it" s1))
-  expectEqual (Ok (Some "String -> <IO> Unit")) observed
+  expectEqual (Ok (Some "String -> <Stdout> Unit")) observed
 
 test "a declaration retains its captured result as later expressions replace it" =
   let observed = do

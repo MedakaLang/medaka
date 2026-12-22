@@ -1,0 +1,35 @@
+-- `IO` joins both file labels over their whole domains, so a row that performs it
+-- beside `FileRead "cfg/a.txt"` bounds no read: not in `main`, whose row is
+-- inferred, nor in a declared function, a callback's slot or a stored one.  A
+-- row without `IO` still bounds what it encloses.
+data Box (e : Effect) = Box (String -> <e> String)
+
+helper : String -> <IO> String
+helper path = match readFile path
+  Ok _ => "Ok"
+  Err e => "Err \{e}"
+
+declared : Unit -> <FileRead "cfg/a.txt", IO> String
+declared _ = helper "other/cfg/a.txt"
+
+callback : (String -> <FileRead "cfg/a.txt", IO> String) -> <IO> String
+callback f = f "other/cfg/a.txt"
+
+stored : Box <FileRead "cfg/a.txt", IO>
+stored = Box helper
+
+unbox : Box e -> String -> <e> String
+unbox (Box f) path = f path
+
+narrow : String -> <FileRead "cfg/*"> String
+narrow name = match readFile ("cfg/link/" ++ name)
+  Ok _ => "Ok"
+  Err e => "Err \{e}"
+
+main =
+  let _ = readFile "cfg/a.txt"
+  println "main: \{helper "other/cfg/a.txt"}"
+  println "declared: \{declared ()}"
+  println "callback: \{callback helper}"
+  println "stored: \{unbox stored "other/cfg/a.txt"}"
+  println "narrow: \{narrow "a.txt"}"

@@ -1,9 +1,9 @@
 -- The honest controls for effect_catalog_redeclare_rows: the same
 -- redeclarations with their rows where the built-in performs them.
 
-extern Ref : (Unit -> <IO> Unit) -> Ref (Unit -> <IO> Unit)
+extern Ref : (Unit -> <Stdout> Unit) -> Ref (Unit -> <Stdout> Unit)
 
-extern arrayMakeWith : Int -> (Int -> <IO> a) -> <IO> Array a
+extern arrayMakeWith : Int -> (Int -> <Stdout> a) -> <Stdout> Array a
 
 extern writeFile : (path : String) -> String -> <FileWrite path> Result String Unit
 

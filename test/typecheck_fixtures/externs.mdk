@@ -14,7 +14,7 @@
 -- what remains is the monomorphic half plus the multi-argument spine.
 extern strLen : String -> <FFI "c"> Int
 extern charAt : String -> Int -> <FFI "c"> Char
-extern emit : String -> <FFI "c", IO> Unit
+extern emit : String -> <FFI "c", Stdout> Unit
 extern rng : Unit -> <FFI "c", Rand> Int
 useLen s = strLen s
 firstOf s = charAt s 0

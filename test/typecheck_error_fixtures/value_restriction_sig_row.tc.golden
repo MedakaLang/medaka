@@ -1,0 +1,1 @@
+TYPE ERROR: the signature of `quietly` is polymorphic (`Handler e -> <e> Unit`) but its body is not a value, so it cannot be generalized; give `quietly` a parameter or declare a monomorphic type
