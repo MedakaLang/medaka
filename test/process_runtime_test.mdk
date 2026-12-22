@@ -142,7 +142,7 @@ test "typed stdio channel externs build natively and explicitly refuse eval and 
       expectSpawnFails
         compiler
         ["check", "--target", "wasm", source]
-        "the stdio byte channel is unavailable on wasm",
+        "the target `wasmgc/node` does not grant Signal",
     ])
 
 test "submission controls reject missing roots and GC-active construction" = withScratchDir

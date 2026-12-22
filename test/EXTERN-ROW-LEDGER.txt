@@ -54,7 +54,7 @@ readAllBytes	EXACT	<Stdin>	readAll, answering the bytes.
 readExactly	EXACT	<Stdin>	Reads up to n bytes from stdin; a count the allocator cannot serve ends the process. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
 byteBlockWriteStdout	EXACT	<Stdout>	(internal) Writes the block's bytes to stdout.
 byteBlockWriteStderr	EXACT	<Stderr>	(internal) Writes the block's bytes to stderr. Stdout bytes the program already wrote are flushed first, so the streams keep their order.
-stdioOpenRaw	EXACT	<Stdin, Stdout>	Takes over stdin and stdout for non-blocking use: until release, the line readers see end of input and the printing externs write to stderr.
+stdioOpenRaw	EXACT	<Signal, Stderr, Stdin, Stdout>	Takes over stdin and stdout for non-blocking use: until release, the line readers see end of input, the printing externs write to stderr, and SIGHUP, SIGINT and SIGTERM are held back and read as end of input.
 stdioTryReadRaw	EXACT	<Stdin>	Reads at most 4096 bytes from the original stdin. The token is checked against the live one, so a stale or invented Int is refused.
 stdioTryWriteRaw	EXACT	<Stdout>	Writes a checked window of the block to the original stdout. The token is checked against the live one, so a stale or invented Int is refused.
 stdioFdRaw	EXACT	<Stdin, Stdout>	Answers the number of the original stdin or stdout descriptor, which only ioPoll accepts. The token is checked against the live one, so a stale or invented Int is refused.

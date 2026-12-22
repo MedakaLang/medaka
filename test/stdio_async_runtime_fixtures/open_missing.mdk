@@ -1,0 +1,5 @@
+import stdio_async.{Stdio, StdioError, open}
+
+export
+start : Unit -> <Stdin, Stdout> Result StdioError Stdio
+start () = open ()

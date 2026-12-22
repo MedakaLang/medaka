@@ -191,6 +191,7 @@ long long mdk_runtime_string(const char *value);
 /* Nonzero once any legacy stdin reader (readLine, readLineOpt, readExactly,
    readAll) has run; defined in medaka_rt.c. */
 extern int mdk_stdin_legacy_read;
+extern int mdk_stdout_fd;
 
 /* One element of a bound as the file system read it when the bound was entered;
    the last of an array has kind -1. */

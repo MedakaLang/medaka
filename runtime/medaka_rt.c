@@ -5015,6 +5015,10 @@ long long mdk_append_file(long long path, long long content, long long grant) {
   return mdk_write_impl(path, content, "ab");
 }
 
+/* The descriptor of the program's own standard output. While medaka_stdio.c's
+ * channel is open, descriptor 1 is standard error and this is its copy. */
+int mdk_stdout_fd = STDOUT_FILENO;
+
 /* The checked descriptor is also the write target: pathname replacement after
  * open cannot redirect telemetry onto stdout. Nonregular files are excluded so
  * device aliases and pipes cannot bypass the identity check or block the server. */
@@ -5027,7 +5031,7 @@ long long mdk_append_file_except_stdout(long long path, long long content,
   if (fd < 0) return mdk_err_errno_path(errno, path);
   struct stat target, output;
   int failure = 0;
-  if (fstat(fd, &target) != 0 || fstat(STDOUT_FILENO, &output) != 0)
+  if (fstat(fd, &target) != 0 || fstat(mdk_stdout_fd, &output) != 0)
     failure = errno ? errno : EIO;
   else if (!S_ISREG(target.st_mode) ||
            (target.st_dev == output.st_dev && target.st_ino == output.st_ino))

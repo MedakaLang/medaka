@@ -1,6 +1,6 @@
 import stdio_async.{open}
 
-main : <Stdin, Stdout, Stderr> Int
+main : <Signal, Stdin, Stdout, Stderr> Int
 main = match args ()
   [mode] => match open ()
     Err _ =>
