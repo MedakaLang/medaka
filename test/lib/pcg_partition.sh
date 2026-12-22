@@ -62,7 +62,9 @@
 #     declaring everything everywhere would put every module's string-constant types
 #     in every partition and hand the cache a miss on every edit.
 # The `; mdk-module` markers themselves are dropped: 3.7% of the IR text, and clang
-# does not need them.
+# does not need them. Every other top-level comment is dropped too: the emitter may
+# write one (`; tmc: <fn> <mode>`) ahead of the marker of the entity it describes,
+# where it would land in, and change the bytes of, the partition before.
 #
 # Both halves of that promise depend on every entity carrying a marker: an entity
 # that reached the preamble instead would be BROADCAST, i.e. defined n times over.
@@ -183,6 +185,7 @@ pcg_partition() {
       if (cur == "") die("`; mdk-module` marker with no scope name at line " FNR " — the emitted IR is corrupt")
       markers++; note(cur); next
     }
+    if ($0 ~ /^;/) next
     sz[cur]++
     if ($0 ~ /^define /) {
       ind = 1
@@ -224,6 +227,7 @@ pcg_partition() {
       sub(/^[ \t]+/, "", cur); sub(/[ \t]+$/, "", cur)
       tp = part[cur]; next
     }
+    if ($0 ~ /^;/) next
     l = $0
     if (l ~ /^define /) { ind = 1; sub(/^define internal /, "define hidden ", l) }
     else if (l ~ /^@/) { sub(/ = private /, " = hidden ", l); sub(/ = internal /, " = hidden ", l) }
