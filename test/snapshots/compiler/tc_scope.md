@@ -1,5 +1,5 @@
 # META
-source_lines=2031
+source_lines=2037
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -1793,10 +1793,16 @@ export
 withoutAliasRows : List Decl -> List (String, a) -> List (String, a)
 withoutAliasRows prog rows = match aliasQualifiers prog
   [] => rows
-  qualifiers =>
-    filterList
-      (row => not (anyList (q => startsWith q (fst row)) qualifiers))
-      rows
+  _ =>
+    let aliased = isAliasRowName prog
+    filterList (row => not (aliased (fst row))) rows
+
+-- Whether a row name is one a module alias of [prog] qualifies.
+export
+isAliasRowName : List Decl -> String -> Bool
+isAliasRowName prog =
+  let qualifiers = aliasQualifiers prog
+  name => anyList (q => startsWith q name) qualifiers
 
 aliasQualifiers : List Decl -> List String
 aliasQualifiers [] = []
@@ -2315,7 +2321,9 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "memberSchemeOblEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl"))))))))
 (DFunDef false "memberSchemeOblEntry" ((PVar "mid") (PVar "qual") (PVar "m")) (EBlock (DoLet false false (PVar "local") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "qualKey") (EVar "mid")) (EApp (EVar "useMemberOrigin") (EVar "m")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "e")) (ETuple (EVar "local") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "key")))) (EVar "qual"))))))
 (DTypeSig true "withoutAliasRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "withoutAliasRows" ((PVar "prog") (PVar "rows")) (EMatch (EApp (EVar "aliasQualifiers") (EVar "prog")) (arm (PList) () (EVar "rows")) (arm (PVar "qualifiers") () (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "startsWith") (EVar "q")) (EApp (EVar "fst") (EVar "row"))))) (EVar "qualifiers"))))) (EVar "rows")))))
+(DFunDef false "withoutAliasRows" ((PVar "prog") (PVar "rows")) (EMatch (EApp (EVar "aliasQualifiers") (EVar "prog")) (arm (PList) () (EVar "rows")) (arm PWild () (EBlock (DoLet false false (PVar "aliased") (EApp (EVar "isAliasRowName") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "aliased") (EApp (EVar "fst") (EVar "row")))))) (EVar "rows")))))))
+(DTypeSig true "isAliasRowName" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isAliasRowName" ((PVar "prog")) (EBlock (DoLet false false (PVar "qualifiers") (EApp (EVar "aliasQualifiers") (EVar "prog"))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "startsWith") (EVar "q")) (EVar "name")))) (EVar "qualifiers"))))))
 (DTypeSig false "aliasQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "aliasQualifiers" ((PList)) (EListLit))
 (DFunDef false "aliasQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "aliasQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))
@@ -2643,7 +2651,9 @@ nameableIfaceRowsIn idx prog =
 (DTypeSig false "memberSchemeOblEntry" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "VecObl"))))))))
 (DFunDef false "memberSchemeOblEntry" ((PVar "mid") (PVar "qual") (PVar "m")) (EBlock (DoLet false false (PVar "local") (EApp (EVar "useMemberLocal") (EVar "m"))) (DoLet false false (PVar "key") (EApp (EApp (EVar "qualKey") (EVar "mid")) (EApp (EVar "useMemberOrigin") (EVar "m")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (ETuple (EVar "local") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EBinOp "==" (EApp (EVar "fst") (EVar "e")) (EVar "key")))) (EVar "qual"))))))
 (DTypeSig true "withoutAliasRows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "withoutAliasRows" ((PVar "prog") (PVar "rows")) (EMatch (EApp (EVar "aliasQualifiers") (EVar "prog")) (arm (PList) () (EVar "rows")) (arm (PVar "qualifiers") () (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "startsWith") (EVar "q")) (EApp (EVar "fst") (EVar "row"))))) (EVar "qualifiers"))))) (EVar "rows")))))
+(DFunDef false "withoutAliasRows" ((PVar "prog") (PVar "rows")) (EMatch (EApp (EVar "aliasQualifiers") (EVar "prog")) (arm (PList) () (EVar "rows")) (arm PWild () (EBlock (DoLet false false (PVar "aliased") (EApp (EVar "isAliasRowName") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "aliased") (EApp (EVar "fst") (EVar "row")))))) (EVar "rows")))))))
+(DTypeSig true "isAliasRowName" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isAliasRowName" ((PVar "prog")) (EBlock (DoLet false false (PVar "qualifiers") (EApp (EVar "aliasQualifiers") (EVar "prog"))) (DoExpr (ELam ((PVar "name")) (EApp (EApp (EVar "anyList") (ELam ((PVar "q")) (EApp (EApp (EVar "startsWith") (EVar "q")) (EVar "name")))) (EVar "qualifiers"))))))
 (DTypeSig false "aliasQualifiers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "aliasQualifiers" ((PList)) (EListLit))
 (DFunDef false "aliasQualifiers" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "aliasQualifiers") (EBinOp "::" (EVar "d") (EVar "rest"))))

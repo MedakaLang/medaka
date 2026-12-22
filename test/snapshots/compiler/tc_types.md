@@ -1,5 +1,5 @@
 # META
-source_lines=3930
+source_lines=3934
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -1236,8 +1236,8 @@ slotCarriesArgs s = match s.psArgs
 -- interface's prefix read, and the first-wins index over those rows, which lookups
 -- read.  A row's slot sequence is decided once, where the row is written
 -- (`setFunConstraintEntry`), so a module takes every row it was seeded with as it is.
--- Built only by `funSlotTableOf`, `funSlotTablePrepend` and `funSlotTableAfterModule`,
--- each of which keeps `fstFirst` the first-wins index of `fstRows`.
+-- Built only by `funSlotTableOf`, `funSlotTablePrepend`, `funSlotTableAfterModule` and
+-- `funSlotTableWithout`, each of which keeps `fstFirst` the first-wins index of `fstRows`.
 export data FunSlotTable = FunSlotTable {
   fstRows : List (String, List PredicateSlot),
   fstFirst : OrdMap (List PredicateSlot),
@@ -1264,13 +1264,17 @@ funSlotTablePrepend front t =
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
   }
 
--- [t] holding the rows [keep] returns of its own.  [keep] drops no name the
--- first-row index holds.
+-- [t] without the names [dropped] answers for: their rows leave the list and
+-- their entries leave the index.
 export
-funSlotTableFilterRows : (List (String, List PredicateSlot) -> List (String, List PredicateSlot)) ->
-  FunSlotTable ->
-  FunSlotTable
-funSlotTableFilterRows keep t = { t | fstRows = keep t.fstRows }
+funSlotTableWithout : (String -> Bool) -> FunSlotTable -> FunSlotTable
+funSlotTableWithout dropped t =
+  match filter (row => dropped (fst row)) t.fstRows
+    [] => t
+    gone => { t |
+      fstRows = filter (row => not (dropped (fst row))) t.fstRows,
+      fstFirst = fold (index row => omDelete (fst row) index) t.fstFirst gone,
+    }
 
 -- [t] after one module's pass, whose table is now [rows], stripped: the module's own
 -- rows, the first of each name in [own], in front.  Every name the module did not
@@ -4029,8 +4033,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DFunDef false "funSlotTableEmpty" () (ERecordCreate "FunSlotTable" ((fa "fstRows" (EListLit)) (fa "fstFirst" (EVar "omEmpty")))))
 (DTypeSig true "funSlotTablePrepend" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
 (DFunDef false "funSlotTablePrepend" ((PVar "front") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (EVar "predicateSlotRowWithoutArgs")) (EVar "front"))) (DoExpr (ERecordUpdate (EVar "t") ((fa "fstRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rows"))) (EFieldAccess (EVar "t") "fstFirst"))))))))
-(DTypeSig true "funSlotTableFilterRows" (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
-(DFunDef false "funSlotTableFilterRows" ((PVar "keep") (PVar "t")) (ERecordUpdate (EVar "t") ((fa "fstRows" (EApp (EVar "keep") (EFieldAccess (EVar "t") "fstRows"))))))
+(DTypeSig true "funSlotTableWithout" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
+(DFunDef false "funSlotTableWithout" ((PVar "dropped") (PVar "t")) (EMatch (EApp (EApp (EVar "filter") (ELam ((PVar "row")) (EApp (EVar "dropped") (EApp (EVar "fst") (EVar "row"))))) (EFieldAccess (EVar "t") "fstRows")) (arm (PList) () (EVar "t")) (arm (PVar "gone") () (ERecordUpdate (EVar "t") ((fa "fstRows" (EApp (EApp (EVar "filter") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "dropped") (EApp (EVar "fst") (EVar "row")))))) (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "index") (PVar "row")) (EApp (EApp (EVar "omDelete") (EApp (EVar "fst") (EVar "row"))) (EVar "index")))) (EFieldAccess (EVar "t") "fstFirst")) (EVar "gone"))))))))
 (DTypeSig true "funSlotTableAfterModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable")))))
 (DFunDef false "funSlotTableAfterModule" ((PVar "rows") (PVar "own") (PVar "t")) (ERecordCreate "FunSlotTable" ((fa "fstRows" (EVar "rows")) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EApp (EApp (EVar "omMapValues") (EVar "predicateSlotsWithoutArgs")) (EVar "own")))) (EFieldAccess (EVar "t") "fstFirst"))))))
 (DTypeSig true "funSlotRows" (TyFun (TyCon "FunSlotTable") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
@@ -4329,8 +4333,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DFunDef false "funSlotTableEmpty" () (ERecordCreate "FunSlotTable" ((fa "fstRows" (EListLit)) (fa "fstFirst" (EVar "omEmpty")))))
 (DTypeSig true "funSlotTablePrepend" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
 (DFunDef false "funSlotTablePrepend" ((PVar "front") (PVar "t")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (EVar "predicateSlotRowWithoutArgs")) (EVar "front"))) (DoExpr (ERecordUpdate (EVar "t") ((fa "fstRows" (EBinOp "++" (EVar "rows") (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EVar "rows"))) (EFieldAccess (EVar "t") "fstFirst"))))))))
-(DTypeSig true "funSlotTableFilterRows" (TyFun (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
-(DFunDef false "funSlotTableFilterRows" ((PVar "keep") (PVar "t")) (ERecordUpdate (EVar "t") ((fa "fstRows" (EApp (EVar "keep") (EFieldAccess (EVar "t") "fstRows"))))))
+(DTypeSig true "funSlotTableWithout" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable"))))
+(DFunDef false "funSlotTableWithout" ((PVar "dropped") (PVar "t")) (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PVar "row")) (EApp (EVar "dropped") (EApp (EVar "fst") (EVar "row"))))) (EFieldAccess (EVar "t") "fstRows")) (arm (PList) () (EVar "t")) (arm (PVar "gone") () (ERecordUpdate (EVar "t") ((fa "fstRows" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "dropped") (EApp (EVar "fst") (EVar "row")))))) (EFieldAccess (EVar "t") "fstRows"))) (fa "fstFirst" (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "index") (PVar "row")) (EApp (EApp (EVar "omDelete") (EApp (EVar "fst") (EVar "row"))) (EMethodRef "index")))) (EFieldAccess (EVar "t") "fstFirst")) (EVar "gone"))))))))
 (DTypeSig true "funSlotTableAfterModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (TyFun (TyCon "FunSlotTable") (TyCon "FunSlotTable")))))
 (DFunDef false "funSlotTableAfterModule" ((PVar "rows") (PVar "own") (PVar "t")) (ERecordCreate "FunSlotTable" ((fa "fstRows" (EVar "rows")) (fa "fstFirst" (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EApp (EApp (EVar "omMapValues") (EVar "predicateSlotsWithoutArgs")) (EVar "own")))) (EFieldAccess (EVar "t") "fstFirst"))))))
 (DTypeSig true "funSlotRows" (TyFun (TyCon "FunSlotTable") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))

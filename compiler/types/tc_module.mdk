@@ -38,7 +38,7 @@ import frontend.ast.{
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
-  funSlotTableFilterRows, setFunConstraintDeclared, setMethodPredicateSlots,
+  funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
@@ -107,8 +107,8 @@ import types.tc_decls.{
   rejectCyclicAliases, seedNumLitFromIntAnchor, sigToScheme
 }
 import types.tc_scope.{
-  withoutAliasRows, aliasConstraintEntries, aliasMethodSpellings,
-  aliasQualifiedMethodEntries, annotateImportedMethodRows,
+  withoutAliasRows, isAliasRowName, aliasConstraintEntries,
+  aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
   applyCtorScopeOverrides, applyRecordScopeOverrides, declCtorNamed,
   importedMemberBindingNames, insertCtorPop, insertRecordPop, isPreludeMid,
   nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
@@ -1063,8 +1063,8 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- #1425: restore the rows the per-module view masked (see `selfNameRows`) — the view
   -- must not propagate as a graph-wide deletion into the next module's seed.
   gctx.crossRun.crossModuleFunPredicateSlotsRef :=
-    funSlotTableFilterRows
-      (withoutAliasRows prog)
+    funSlotTableWithout
+      (isAliasRowName prog)
       (funSlotTableAfterPass
         mctx
         (declaredFnNames prog)
