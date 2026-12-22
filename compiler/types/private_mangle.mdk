@@ -1038,8 +1038,8 @@ lookupCtorExports _ [] = None
 lookupCtorExports k ((m, es) :: rest) =
   if k == m then Some es else lookupCtorExports k rest
 
--- Locals and explicitly imported functions precede the implicit prelude.
--- Imported externs and constructors are fallbacks. The entry keeps its bare
+-- Locals and imported functions and externs precede the implicit prelude.
+-- Imported constructors are fallbacks. The entry keeps its bare
 -- function name, and a local interface method hides only the implicit binding.
 buildUnitRenameMap : String ->
   String ->
@@ -1066,10 +1066,10 @@ buildUnitRenameMap entryMid mid externName view decls =
         entries
   let high =
     keepFunctions
-      (localEntries ++ withoutShadowedWild explicit fst importedFns decls)
-  let low =
-    keepFunctions (withoutShadowedWild explicit fst importedExterns decls)
-      ++ buildUnitCtorRenameMap mid view.ctors decls
+      (localEntries
+        ++ withoutShadowedWild explicit fst importedFns decls
+        ++ withoutShadowedWild explicit fst importedExterns decls)
+  let low = buildUnitCtorRenameMap mid view.ctors decls
   let hidden = unitIfaceMethodNames decls
   let prelude =
     fold

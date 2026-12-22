@@ -123,6 +123,26 @@ main = classify 1
           "\{dir}/guard.mdk:2:0: runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n",
       ),
       (
+        "lambda parameter that binds nothing",
+        locatedRow
+          dir
+          "lambda_miss"
+          """data T = A Int | B Int
+main = println (debug (map ((B 1) => 7) [B 2, A 1]))
+"""
+          "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n",
+      ),
+      (
+        "lambda parameter that binds a field",
+        locatedRow
+          dir
+          "lambda_field_miss"
+          """data T = A Int | B Int
+main = println (debug (map ((A n) => n) [B 2]))
+"""
+          "runtime error [E-NONEXHAUSTIVE-MATCH]: non-exhaustive match\n",
+      ),
+      (
         "imported",
         locatedRow
           dir
@@ -134,7 +154,7 @@ main = bad 0
       ),
     ]
 
-test "wasm host probes: native and wasm retain local and imported trap locations" =
+test "wasm host probes: native and wasm stop with the same message" =
   withScratchDir locatedSites
 
 -- The kept WAT of `src` built for wasmgc/node.

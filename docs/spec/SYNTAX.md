@@ -1086,7 +1086,8 @@ p3 = { p1 | age = 31 }  -- functional update
 data Address = { city : String }
 data PersonA = { address : Address }
 pa = PersonA { address = Address { city = "NYC" } }
-pa2 = { pa | address = { pa.address | city = "Boston" } }  -- nested update sugar
+pa2 = { pa | address.city = "Boston" }  -- a dotted path updates a nested record; the base is evaluated once
+pa3 = { pa | address = { pa.address | city = "Boston" } }  -- the same update written out
 
 data Boxed =
   | { x : Int }  -- deriving on a record-shaped data type

@@ -23,6 +23,7 @@ import frontend.ast.{
   bareDecl,
   declAttrs,
   stripLocE,
+  isPathThrough,
   noBinderId,
   unminted,
   BinderId(..),
@@ -194,7 +195,65 @@ rewriteSugar e = e
 -- An indexed assignment must see its original left-hand side before the
 -- index read is lowered. The remaining sugar inspects the rewritten children.
 lowerSugar : Expr -> Expr
-lowerSugar e = rewriteSugar (mapChildExprs lowerSugar (rewriteAssignIndex e))
+lowerSugar e =
+  rewriteSugar
+    (mapChildExprs lowerSugar (shareUpdateBase (rewriteAssignIndex e)))
+
+-- ── Pass: a dotted record update evaluates its base once ─────────────────
+-- The parser expands `{ e | a.b = v }` to `{ e | a = { e.a | b = v } }`, which
+-- copies `e`.  A base that is more than a name is bound first, and every copy
+-- reads the binding.  A copy is told from an equal expression the user wrote by
+-- its source position.
+shareUpdateBase : Expr -> Expr
+shareUpdateBase (e@(ERecordUpdate base fields r)) =
+  if copiesBase base fields then
+    let name = updateBaseVar base
+    letBase base (ERecordUpdate name (map (rebaseField base name) fields) r)
+  else
+    e
+shareUpdateBase (e@(EVariantUpdate c org base fields)) =
+  if copiesBase base fields then
+    let name = updateBaseVar base
+    letBase
+      base
+      (EVariantUpdate c org name (map (rebaseField base name) fields))
+  else
+    e
+shareUpdateBase e = e
+
+letBase : Expr -> Expr -> Expr
+letBase base body =
+  ELet noDeclLoc False (PVar updateBaseName noDeclLoc noBinderId) base body
+
+updateBaseName : String
+updateBaseName = genName "upd" "base"
+
+-- The binding read at the base's own position, where a message points.
+updateBaseVar : Expr -> Expr
+updateBaseVar (ELoc loc _) = ELoc loc (EVar updateBaseName)
+updateBaseVar _ = EVar updateBaseName
+
+copiesBase : Expr -> List FieldAssign -> Bool
+copiesBase base fields =
+  not (isNamePath base) && any (isPathThrough base) fields
+
+isNamePath : Expr -> Bool
+isNamePath e = match stripLocE e
+  EVar _ => True
+  EFieldAccess inner _ _ => isNamePath inner
+  _ => False
+
+-- Every copy of `base` on the path, at each depth, becomes `name`.
+rebaseField : Expr -> Expr -> FieldAssign -> FieldAssign
+rebaseField base name (field@(FieldAssign f v)) = match v
+  ERecordUpdate (access@(EFieldAccess _ step ev)) inner r if isPathThrough
+    base
+    field =>
+    let access2 = EFieldAccess name step ev
+    FieldAssign
+      f
+      (ERecordUpdate access2 (map (rebaseField access access2) inner) r)
+  _ => field
 
 rewriteAssignIndex : Expr -> Expr
 rewriteAssignIndex (EBinOp ":=" lhs v r) =

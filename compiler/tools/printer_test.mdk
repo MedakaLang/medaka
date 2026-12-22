@@ -239,6 +239,16 @@ test "`let rec … in` of a value keeps the keyword that makes it an error" = ex
     unchanged "a function" ["f = let g x = g x in g 1"],
   ]
 
+test "a dotted record update keeps its paths, and a nested one its nesting" = expectEach
+  [
+    unchanged "paths through one field" [
+      "f r = { r | a.b.c = 1, a.d = 2, e = 3 }",
+    ],
+    unchanged "a base that is a call" ["f r = { mk r | a.b = 1, a.c = 2 }"],
+    unchanged "a constructor-tagged update" ["f r = C { r | a.b = 1 }"],
+    unchanged "a written nested update" ["f r = { r | a = { r.a | b = 1 } }"],
+  ]
+
 test "a record update keeps its parentheses after a bare constructor" = expectEach
   [
     unchanged "the constructor is the argument before it" [

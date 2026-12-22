@@ -43,6 +43,7 @@ import list.{replicate}
 import string as S
 import tools.fmt.{formatParsed, formatSource, formattedParseFault}
 import tools.codemod.{codemodSource}
+import ir.sexp.{programToSexp}
 
 -- The rendered message of a recoverable failure, or the marker text for any
 -- other outcome so a wrong outcome shows up in the assertion's diff.
@@ -1949,7 +1950,9 @@ test "the paths of a record update through one field build one nested update" =
     (map
       ((name, dotted, nested) => (
         name,
-        expectEqual (formatSource nested) (formatSource dotted),
+        expectEqual
+          (programToSexp (parse nested))
+          (programToSexp (parse dotted)),
       ))
       [
         (
