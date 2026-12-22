@@ -34,10 +34,10 @@ clausesDenoteValue : ModuleCtx -> Map String Unit -> String -> List (List Pat, E
 clausesNamed : String -> List Decl -> List (List Pat, Expr)
 clausesRefsUnder : Map String Unit -> List FunClause -> List String
 clausesSpanLoc : List FunClause -> Option Loc
+constrainsVariable : Constraint -> Bool
 constraintArgMono : Ty -> List (String, Mono) -> Option Mono
 constraintArgMonos : List Ty -> List (String, Mono) -> Option (List Mono)
 constraintArgVarName : Ty -> Option String
-constraintOverVariable : Constraint -> Bool
 constraintTyVarArgs : Constraint -> List (List Ty)
 constraintTyVars : Constraint -> List (IfaceRef, List String)
 constraintVarArgMonos : ModuleCtx -> List (IfaceRef, List String) -> List (List Ty) -> SigVars -> List (String, Mono) -> List (List Mono)

@@ -1,5 +1,5 @@
 # META
-source_lines=2783
+source_lines=2786
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -152,7 +152,7 @@ import types.tc_solve_givens.{
   activeFunDictPredOf,
   activeFunDictPredOfResidual,
   assumAnswerRoute,
-  contextVectorAt,
+  contextVectorsAt,
   enclDictVarOf,
   implReqDictVarOf,
   noteAssumption,
@@ -1286,7 +1286,9 @@ reportGivenQualifiers sx iface given goals =
 -- the scope chose (an allowance above the value's authority), and the evidence
 -- holds only at its own type: so the allowance rises to the top where an
 -- instance head writes a type, and to the given's qualifier where a given
--- answers.  That is the forgetting a function over the unqualified type does
+-- answers.  Where the context holds the predicate at several authorities, the
+-- value's own is what picks between them, so the least solution is left to stand.
+-- That is the forgetting a function over the unqualified type does
 -- to its argument, and a result of the method then carries no qualifier.
 -- Nothing is selected and nothing reported here: a debt over a written or
 -- rigid authority is the checker's to judge (`reportHeadQualifiers`).
@@ -1303,12 +1305,13 @@ settleQualifiersWithin : SiteCtx ->
   Unit
 settleQualifiersWithin sx scope depth iface goals
   | depth <= 0 || not (anyList monoHasAuthority goals) = ()
-  | otherwise = match contextVectorAt sx.sxModule iface goals scope
-    Some given => wantQualifierDebts sx (qualifierDebtsOf given goals)
-    None =>
+  | otherwise = match contextVectorsAt sx.sxModule iface goals scope
+    [] =>
       each
         (settleRowQualifiers sx scope depth goals)
         (goalRows sx.sxModule iface goals)
+    [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
+    _ => ()
 
 -- One instance the goal can still come to select.  A goal is settled while
 -- some of its variables are open (a numeric literal is defaulted after its
@@ -2800,7 +2803,7 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "reqTyToMono" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "implHeadScope" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "activeDictPredOf" false) (mem "activeDictVarAnswering" false) (mem "activeDictVarOf" false) (mem "activeDictVarOfEncl" false) (mem "activeFunDictPredOf" false) (mem "activeFunDictPredOfResidual" false) (mem "assumAnswerRoute" false) (mem "contextVectorAt" false) (mem "enclDictVarOf" false) (mem "implReqDictVarOf" false) (mem "noteAssumption" false) (mem "scalarGivenAnswers" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "activeDictPredOf" false) (mem "activeDictVarAnswering" false) (mem "activeDictVarOf" false) (mem "activeDictVarOfEncl" false) (mem "activeFunDictPredOf" false) (mem "activeFunDictPredOfResidual" false) (mem "assumAnswerRoute" false) (mem "contextVectorsAt" false) (mem "enclDictVarOf" false) (mem "implReqDictVarOf" false) (mem "noteAssumption" false) (mem "scalarGivenAnswers" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregLookupK" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
@@ -2943,7 +2946,7 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DTypeSig true "settleGoalQualifiers" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit"))))))
 (DFunDef false "settleGoalQualifiers" ((PVar "sx") (PVar "scope") (PVar "iface") (PVar "goals")) (EApp (EApp (EApp (EApp (EApp (EVar "settleQualifiersWithin") (EVar "sx")) (EVar "scope")) (EVar "selectionDepth")) (EVar "iface")) (EVar "goals")))
 (DTypeSig false "settleQualifiersWithin" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
-(DFunDef false "settleQualifiersWithin" ((PVar "sx") (PVar "scope") (PVar "depth") (PVar "iface") (PVar "goals")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "monoHasAuthority")) (EVar "goals")))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "contextVectorAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals")) (EVar "scope")) (arm (PCon "Some" (PVar "given")) () (EApp (EApp (EVar "wantQualifierDebts") (EVar "sx")) (EApp (EApp (EVar "qualifierDebtsOf") (EVar "given")) (EVar "goals")))) (arm (PCon "None") () (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "settleRowQualifiers") (EVar "sx")) (EVar "scope")) (EVar "depth")) (EVar "goals"))) (EApp (EApp (EApp (EVar "goalRows") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "settleQualifiersWithin" ((PVar "sx") (PVar "scope") (PVar "depth") (PVar "iface") (PVar "goals")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "monoHasAuthority")) (EVar "goals")))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "contextVectorsAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals")) (EVar "scope")) (arm (PList) () (EApp (EApp (EVar "each") (EApp (EApp (EApp (EApp (EVar "settleRowQualifiers") (EVar "sx")) (EVar "scope")) (EVar "depth")) (EVar "goals"))) (EApp (EApp (EApp (EVar "goalRows") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals")))) (arm (PList (PVar "given")) () (EApp (EApp (EVar "wantQualifierDebts") (EVar "sx")) (EApp (EApp (EVar "qualifierDebtsOf") (EVar "given")) (EVar "goals")))) (arm PWild () (ELit LUnit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "settleRowQualifiers" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Unit")))))))
 (DFunDef false "settleRowQualifiers" ((PVar "sx") (PVar "scope") (PVar "depth") (PVar "goals") (PVar "row")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EVar "sx") "sxModule")) (DoLet false false (PVar "heads") (EApp (EApp (EVar "freshRowHeads") (EVar "mctx")) (EVar "row"))) (DoLet false false (PVar "rigidIds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value")) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "headsUnifier") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "rigidIds")) (EVar "goals")) (EVar "heads")) (arm (PCon "Some" (PVar "unifier")) () (EBlock (DoExpr (EApp (EApp (EVar "wantQualifierDebts") (EVar "sx")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EVar "unifier")) (EVar "heads")) (EVar "goals")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "iface") (PVar "vec"))) (EApp (EApp (EApp (EApp (EApp (EVar "settleQualifiersWithin") (EVar "sx")) (EVar "scope")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "iface")) (EVar "vec")))) (EApp (EApp (EApp (EVar "rowFollowUps") (EVar "sx")) (EVar "row")) (EVar "goals")))))) (arm (PCon "None") () (ELit LUnit))))))
 (DTypeSig false "selectionDepth" (TyCon "Int"))
@@ -3149,7 +3152,7 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DUse false (UseGroup ("types" "tc_unify") ((mem "atomsEscape" false) (mem "wantAuthority" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "reqTyToMono" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "implHeadScope" false))))
-(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "activeDictPredOf" false) (mem "activeDictVarAnswering" false) (mem "activeDictVarOf" false) (mem "activeDictVarOfEncl" false) (mem "activeFunDictPredOf" false) (mem "activeFunDictPredOfResidual" false) (mem "assumAnswerRoute" false) (mem "contextVectorAt" false) (mem "enclDictVarOf" false) (mem "implReqDictVarOf" false) (mem "noteAssumption" false) (mem "scalarGivenAnswers" false))))
+(DUse false (UseGroup ("types" "tc_solve_givens") ((mem "activeDictPredOf" false) (mem "activeDictVarAnswering" false) (mem "activeDictVarOf" false) (mem "activeDictVarOfEncl" false) (mem "activeFunDictPredOf" false) (mem "activeFunDictPredOfResidual" false) (mem "assumAnswerRoute" false) (mem "contextVectorsAt" false) (mem "enclDictVarOf" false) (mem "implReqDictVarOf" false) (mem "noteAssumption" false) (mem "scalarGivenAnswers" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregLookupK" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "normalize" false))))
@@ -3292,7 +3295,7 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DTypeSig true "settleGoalQualifiers" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit"))))))
 (DFunDef false "settleGoalQualifiers" ((PVar "sx") (PVar "scope") (PVar "iface") (PVar "goals")) (EApp (EApp (EApp (EApp (EApp (EVar "settleQualifiersWithin") (EVar "sx")) (EVar "scope")) (EVar "selectionDepth")) (EVar "iface")) (EVar "goals")))
 (DTypeSig false "settleQualifiersWithin" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))))
-(DFunDef false "settleQualifiersWithin" ((PVar "sx") (PVar "scope") (PVar "depth") (PVar "iface") (PVar "goals")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "monoHasAuthority")) (EVar "goals")))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "contextVectorAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals")) (EVar "scope")) (arm (PCon "Some" (PVar "given")) () (EApp (EApp (EVar "wantQualifierDebts") (EVar "sx")) (EApp (EApp (EVar "qualifierDebtsOf") (EVar "given")) (EVar "goals")))) (arm (PCon "None") () (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "settleRowQualifiers") (EVar "sx")) (EVar "scope")) (EVar "depth")) (EVar "goals"))) (EApp (EApp (EApp (EVar "goalRows") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "settleQualifiersWithin" ((PVar "sx") (PVar "scope") (PVar "depth") (PVar "iface") (PVar "goals")) (EIf (EBinOp "||" (EBinOp "<=" (EVar "depth") (ELit (LInt 0))) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "monoHasAuthority")) (EVar "goals")))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EApp (EVar "contextVectorsAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals")) (EVar "scope")) (arm (PList) () (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EApp (EVar "settleRowQualifiers") (EVar "sx")) (EVar "scope")) (EVar "depth")) (EVar "goals"))) (EApp (EApp (EApp (EVar "goalRows") (EFieldAccess (EVar "sx") "sxModule")) (EVar "iface")) (EVar "goals")))) (arm (PList (PVar "given")) () (EApp (EApp (EVar "wantQualifierDebts") (EVar "sx")) (EApp (EApp (EVar "qualifierDebtsOf") (EVar "given")) (EVar "goals")))) (arm PWild () (ELit LUnit))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "settleRowQualifiers" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ImplRow") (TyCon "Unit")))))))
 (DFunDef false "settleRowQualifiers" ((PVar "sx") (PVar "scope") (PVar "depth") (PVar "goals") (PVar "row")) (EBlock (DoLet false false (PVar "mctx") (EFieldAccess (EVar "sx") "sxModule")) (DoLet false false (PVar "heads") (EApp (EApp (EVar "freshRowHeads") (EVar "mctx")) (EVar "row"))) (DoLet false false (PVar "rigidIds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value")) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "headsUnifier") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "rigidIds")) (EVar "goals")) (EVar "heads")) (arm (PCon "Some" (PVar "unifier")) () (EBlock (DoExpr (EApp (EApp (EVar "wantQualifierDebts") (EVar "sx")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EVar "unifier")) (EVar "heads")) (EVar "goals")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "iface") (PVar "vec"))) (EApp (EApp (EApp (EApp (EApp (EVar "settleQualifiersWithin") (EVar "sx")) (EVar "scope")) (EBinOp "-" (EVar "depth") (ELit (LInt 1)))) (EVar "iface")) (EVar "vec")))) (EApp (EApp (EApp (EVar "rowFollowUps") (EVar "sx")) (EVar "row")) (EVar "goals")))))) (arm (PCon "None") () (ELit LUnit))))))
 (DTypeSig false "selectionDepth" (TyCon "Int"))

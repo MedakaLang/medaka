@@ -44,10 +44,10 @@ recordMethodGrantOcc : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Autho
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordOccWith : ModuleCtx -> String -> EvId -> Scheme -> List (Int, Authority) -> Option Int -> Unit
 recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) -> Expr -> Unit
-recordSlotBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
+recordSlotBoundAt : ModuleCtx -> ScopeId -> SlotUse -> Expr -> Mono -> Mono -> Unit
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
-recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
+recordValueFileBound : ModuleCtx -> SlotUse -> Expr -> Mono -> Mono -> Unit
 refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 rowMayBoundCall : EffRow -> Bool

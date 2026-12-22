@@ -11,7 +11,7 @@ assumAnswerEvidence : AssumAnswer -> SolverEvidence
 assumAnswerKind : AssumAnswer -> AssumptionTraceKind
 assumAnswerRoute : GraphCtx -> AssumAnswer -> Option IfaceRef -> ScopeId -> (String -> Route) -> Route
 bestGivenVector : IfaceRef -> List Mono -> List Int -> List GivenEntry -> Option (List Mono)
-contextVectorAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Option (List Mono)
+contextVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 directGivenIfaceOf : EvidenceBinderId -> List GivenEntry -> Option IfaceRef
 enclDictVarOf : ModuleCtx -> Option PredicateRequest -> Mono -> String -> ScopeId -> Option EvidenceBinderId
 enclPreds : ModuleCtx -> String -> List PredicateSlot
@@ -28,6 +28,7 @@ givenAnswerExact : GivenEntry -> AssumAnswer
 givenAnswerForRequest : PredicateRequest -> GivenEntry -> AssumAnswer
 givenAnswerResidual : GivenEntry -> AssumAnswer
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
+givenEntryVector : PredicateRequest -> List Int -> GivenEntry -> Option (List Mono)
 givenEvidenceBinder : SolverEvidence -> EvidenceBinderId
 givenInScope : GivenScope -> GivenEntry -> Bool
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
@@ -41,7 +42,6 @@ indexOfPredGo : Int -> Int -> PredicateRequest -> List PredicateSlot -> Option I
 lookupPredicateSlots : String -> PredicateSlotIndex -> Option (List PredicateSlot)
 methodLevelPredicateSlot : ModuleCtx -> List String -> SigVars -> List (String, Mono) -> Constraint -> List PredicateSlot
 methodLevelPredicateSlots : ModuleCtx -> List String -> Ty -> SigVars -> List (String, Mono) -> List PredicateSlot
-nearestEvidence : List Mono -> List a -> (a -> Option (List Mono)) -> Option (List Mono)
 noteAssumption : GraphCtx -> ScopeId -> AssumAnswer -> Unit
 predicateNodeKey : IfaceRef -> List Mono -> String
 predicateRequestArgsMatch : PredicateSlotArgs -> PredicateSlotArgs -> Bool

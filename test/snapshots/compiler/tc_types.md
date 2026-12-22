@@ -1,5 +1,5 @@
 # META
-source_lines=3897
+source_lines=3904
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3251,9 +3251,16 @@ public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 -- (`dcForcing`); [ForcedBody] is the body of a top-level value and
 -- the row forcing it performs.
 public export data FileBoundCandidate =
-  | FunctionInSlot Expr Mono Mono ScopeId
+  | FunctionInSlot SlotUse Expr Mono Mono ScopeId
   | CalledAtRow Expr EffRow ScopeId Bool
   | ForcedBody Expr EffRow ScopeId
+
+-- What happens next to a function that meets a slot.  [HandedOn]: it is used at the
+-- slot's own type, by a call or another slot (a body's result, an annotation), or it is
+-- a parameter or a container's member passed on, bound at that type when it was first
+-- given.  [GivenAway]: it becomes an argument or a container's member, and what
+-- receives it can call it at `<e>`.
+public export data SlotUse = HandedOn | GivenAway
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables
@@ -4148,7 +4155,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
-(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
+(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "SlotUse") (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
+(DData Public "SlotUse" () ((variant "HandedOn" (ConPos)) (variant "GivenAway" (ConPos))) ())
 (DData Public "HeadScope" () ((variant "HeadHolds" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "HeadShapeDiffers" (ConPos)) (variant "HeadRowsDiffer" (ConPos))) ())
 (DData Public "HeadUse" () ((variant "JudgesHead" (ConPos)) (variant "ReadsHead" (ConPos))) ())
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
@@ -4445,7 +4453,8 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
-(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
+(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "SlotUse") (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
+(DData Public "SlotUse" () ((variant "HandedOn" (ConPos)) (variant "GivenAway" (ConPos))) ())
 (DData Public "HeadScope" () ((variant "HeadHolds" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "HeadShapeDiffers" (ConPos)) (variant "HeadRowsDiffer" (ConPos))) ())
 (DData Public "HeadUse" () ((variant "JudgesHead" (ConPos)) (variant "ReadsHead" (ConPos))) ())
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
