@@ -1,0 +1,153 @@
+import json.{Json, parse}
+import list.{replicate}
+import string.{join}
+import test.{expectAll, expectEqual}
+import test_report.{
+  Counts(..), Ending(..), Failure(..), FileResult(..), FileRun(..), Outcome(..),
+  Verdict(..), noTests, readRun, shortened, textLimit, verdictOf,
+  withFailuresUpTo
+}
+
+-- A record that says a run selected [n] tests.
+selecting : Int -> Option Json
+selecting n =
+  toOption
+    (parse
+      "{\"selected\":{\"doctests\":0,\"properties\":0,\"tests\":\{intToString n}}}")
+
+-- A report of [rows] of `test` blocks.
+report : Int -> Int -> Bool -> List String -> String
+report passed knownRed ok rows =
+  let verdict = if ok then "true" else "false"
+  "{\"doctests\":{\"examples\":[]},\"properties\":[],\"tests\":[\{join "," rows}],\"summary\":{\"passed\":\{intToString passed},\"failed\":0,\"knownRed\":\{intToString knownRed},\"ok\":\{verdict}}}"
+
+row : String -> String -> String
+row status detail =
+  "{\"name\":\"t\",\"line\":3,\"status\":\"\{status}\",\"detail\":\"\{detail}\"}"
+
+cleanly : Ending
+cleanly = Ended "exited with status 0" True
+
+badly : Ending
+badly = Ended "exited with status 1" False
+
+read : Ending -> String -> String -> Option Json -> FileResult
+read ending report complaints record = readRun FileRun {
+  path = "a.mdk",
+  ending = ending,
+  report = report,
+  complaints = complaints,
+  record = record,
+}
+
+test "a pass is a report that says so, of every selected test, from a clean exit" =
+  let passing = report 1 0 True [row "pass" ""]
+  expectAll [
+    expectEqual Passed (read cleanly passing "" (selecting 1)).outcome,
+    expectEqual Passed (read cleanly passing "" None).outcome,
+    expectEqual
+      (Errored, "it reported a pass and then exited with status 1")
+      (summary (read badly passing "" (selecting 1))),
+    expectEqual
+      (Errored, "its report leaves out 2 of the tests it selected")
+      (summary (read cleanly passing "" (selecting 3))),
+    expectEqual
+      (NothingRan, "it has no tests")
+      (summary (read cleanly (report 0 0 True []) "" (selecting 0))),
+  ]
+
+summary : FileResult -> (Outcome, String)
+summary r = (r.outcome, r.why)
+
+test "failures, errors, known failures and tests not reached are told apart" =
+  let rows = [
+    row "pass" "",
+    row "fail" "one",
+    row "error" "two",
+    row "known-red" "three",
+    row "error" "not run: the test before it ended the run",
+  ]
+  let r = read badly (report 1 1 False rows) "" (selecting 5)
+  expectAll [
+    expectEqual Errored r.outcome,
+    expectEqual
+      Counts {
+        selected = 5,
+        executed = 4,
+        passed = 1,
+        failed = 2,
+        knownRed = 1,
+        skipped = 1,
+        unreported = 0,
+      }
+      r.counts,
+    expectEqual
+      ["one", "two", "not run: the test before it ended the run"]
+      (map (f => f.detail) r.failures),
+    expectEqual [Some 2, Some 2, Some 2] (map (f => f.line) r.failures),
+  ]
+
+test "a type error runs nothing" =
+  let r =
+    read
+      badly
+      "{\"typeError\":\"bad\",\"doctests\":{\"examples\":[]},\"properties\":[],\"tests\":[],\"summary\":{\"passed\":0,\"failed\":0,\"knownRed\":0,\"ok\":false}}"
+      ""
+      (selecting 2)
+  expectAll [
+    expectEqual (Errored, "bad") (summary r),
+    expectEqual { noTests | selected = 2, skipped = 2 } r.counts,
+  ]
+
+test "a run without a report says how it ended" = expectAll
+  [
+    expectEqual
+      (Errored, "it exited with status 1: [E-PANIC] boom")
+      (summary
+        (read
+          badly
+          ""
+          "note\n{\"files\":[{\"file\":\"\",\"diagnostics\":[{\"code\":\"E-PANIC\",\"message\":\"boom\"}]}]}\n"
+          (selecting 2))),
+    expectEqual
+      (Errored, "it exited with status 1 without a report")
+      (summary (read badly "not json" " " None)),
+    expectEqual
+      { noTests | selected = 2, unreported = 2 }
+      (read badly "" "" (selecting 2)).counts,
+    expectEqual
+      (NothingRan, "the filter matched nothing in it")
+      (summary (read badly "" "--filter matched no doctests" (selecting 0))),
+    expectEqual TimedOut (read OutOfTime "" "" None).outcome,
+    expectEqual Stopped (read Cancelled "" "" None).outcome,
+    -- Its report may be whole, and still nobody saw the end of the run.
+    expectEqual
+      Errored
+      (read (TooLong 5) (report 1 0 True [row "pass" ""]) "" None).outcome,
+  ]
+
+test "a job passes only when something ran and nothing went wrong" =
+  let pass = read cleanly (report 1 0 True [row "pass" ""]) "" None
+  let empty = read cleanly (report 0 0 True []) "" None
+  let failing = read badly (report 0 0 False [row "fail" ""]) "" None
+  let crashed = read badly "" "" None
+  expectAll [
+    expectEqual AllPassed (verdictOf None [pass, empty]),
+    expectEqual (Broken "no test ran") (verdictOf None [empty]),
+    expectEqual (Broken "no test ran") (verdictOf None []),
+    expectEqual SomeFailed (verdictOf None [pass, failing]),
+    expectEqual (Broken "") (verdictOf None [failing, crashed]),
+    expectEqual WasCancelled (verdictOf (Some WasCancelled) [pass]),
+  ]
+
+test "long texts and long lists of failures say what was left out" =
+  let failing =
+    read badly (report 0 0 False (replicate 3 (row "fail" "x"))) "" None
+  let (kept, omitted) = withFailuresUpTo 4 [failing, failing]
+  let long = shortened (stringConcat (replicate (textLimit + 1) "x"))
+  expectAll [
+    expectEqual ([3, 1], 2) (map (r => length r.failures) kept, omitted),
+    expectEqual
+      " [cut: 2000 of 2001 characters]"
+      (stringSlice (textLimit + 1) (stringLength long) long),
+  ]

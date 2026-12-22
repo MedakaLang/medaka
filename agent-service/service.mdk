@@ -1,9 +1,10 @@
 {- | The supervisor as an MCP server on standard input and output.
 
    The handshake, the tool list, status and the documentation need no
-   compiler. Every other tool is a compiler worker's, reached through
-   `supervisor.callTool`, and each call runs as a task of its own, so a slow
-   one holds up nothing but later calls about the same checkout. -}
+   compiler. `medaka_test_job` starts and watches test runs (`test_jobs`). Every
+   other tool is a compiler worker's, reached through `supervisor.callTool`. Each
+   call of the last two sorts runs as a task of its own, so a slow one holds up
+   nothing but later calls to the same worker. -}
 
 import async.{
   Async, Semaphore, expired, liftIO, newSemaphore, sleep, spawn, withPermit
@@ -26,6 +27,9 @@ import string as Str
 import supervisor.{
   Outcome(..), Supervisor, callTool, close, speak, status, structured, sweepIdle
 }
+import test_jobs.{
+  JobSettings, Jobs, callJob, closeJobs, jobsStatus, newJobs, testJobTool
+}
 import time.duration.{millis, seconds}
 
 {- | What the server offers besides its workers: the release it reports, the
@@ -39,6 +43,7 @@ public export data Offer = Offer {
 data Server = Server {
   offer : Offer,
   sup : Supervisor,
+  jobs : Jobs,
   stdio : Stdio,
   writing : Semaphore,
   running : Ref (List (Json, CancelToken)),
@@ -53,17 +58,21 @@ requestLimit = 16 * 1024 * 1024
 callsAtOnce : Int
 callsAtOnce = 64
 
-{- | Serves until the client closes standard input, then stops every worker. -}
+{- | Serves until the client closes standard input, then stops every worker and
+   every job. -}
 export
 serve : Offer ->
   Supervisor ->
+  JobSettings ->
   Stdio ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
-serve offer sup stdio = defer
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
+serve offer sup settings stdio = defer
   writing <- newSemaphore 1
+  jobs <- newJobs settings sup
   let server = Server {
     offer = offer,
     sup = sup,
+    jobs = jobs,
     stdio = stdio,
     writing = writing,
     running = Ref [],
@@ -72,7 +81,9 @@ serve offer sup stdio = defer
   spawn (sweepIdle sup)
   forever <- after (seconds 315360000)
   listen server forever
-  liftIO (_ => each (snd >> cancel) !server.running)
+  liftIO (_ =>
+    each (snd >> cancel) !server.running
+    closeJobs jobs)
   grace <- after (seconds 2)
   drain server grace
   close sup
@@ -89,8 +100,8 @@ stdioReason (StdioFailed _ why) = why
 -- Waits for the calls cancelled above to let go of their workers. Answers not
 -- written by [grace] are given up.
 drain : Server ->
-  Deadline <Clock, Exec, FileRead, Stderr, Stdin, Stdout> ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Deadline <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> ->
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 drain server grace = go ()
   where
     go _ = match !server.running
@@ -102,8 +113,8 @@ drain server grace = go ()
         go ()
 
 listen : Server ->
-  Deadline <Clock, Exec, FileRead, Stderr, Stdin, Stdout> ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Deadline <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> ->
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 listen server forever = go Framing.empty
   where
     go partial = defer
@@ -126,7 +137,7 @@ listen server forever = go Framing.empty
 
 receiveAll : Server ->
   List Bytes ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 receiveAll _ [] = deferPure ()
 receiveAll server (line :: rest) = defer
   receive server line
@@ -134,7 +145,7 @@ receiveAll server (line :: rest) = defer
 
 receive : Server ->
   Bytes ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 receive server line = match map Str.trim (decodeUtf8 line)
   None => reply server (errorMessage JNull (-32700) "a message must be UTF-8")
   Some "" => deferPure ()
@@ -171,7 +182,7 @@ answer : Server ->
   Json ->
   String ->
   Json ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 answer server id "initialize" params = defer
   liftIO (_ => speak server.sup (workerRevision params))
   reply server (resultMessage id (handshake server.offer params))
@@ -185,7 +196,11 @@ answer server id "tools/list" _ =
       (jObject [
         (
           "tools",
-          jArray (statusTool :: map routed (docsTools ++ server.offer.catalog)),
+          jArray
+            (statusTool
+              :: map
+                routed
+                (docsTools ++ [testJobTool] ++ server.offer.catalog)),
         ),
       ]))
 answer server id "tools/call" params =
@@ -201,10 +216,10 @@ toolCall : Server ->
   Json ->
   String ->
   Json ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 toolCall server id "medaka_status" arguments = defer
   result <- liftIO (_ => match status server.sup arguments
-    Ok state => textResult (render state) False
+    Ok state => textResult (render (withJobs server state)) False
     Err why => textResult why True)
   reply server (resultMessage id result)
 toolCall server id "medaka_search" arguments =
@@ -228,7 +243,10 @@ toolCall server id name arguments =
     liftIO (_ => server.running := (id, token) :: !server.running)
     spawn
       (defer
-        outcome <- callTool server.sup name arguments token
+        outcome <- if name == "medaka_test_job" then
+          callJob server.jobs arguments token
+        else
+          callTool server.sup name arguments token
         -- A client that cancelled a call has stopped listening for its answer.
         match outcome
           _ if cancelled token => deferPure ()
@@ -238,12 +256,17 @@ toolCall server id name arguments =
         liftIO (_ =>
           server.running := filter (call => fst call /= id) !server.running))
 
+withJobs : Server -> Json -> <Clock> Json
+withJobs server (JObject members) =
+  jObject (toList members ++ [("jobs", jobsStatus server.jobs)])
+withJobs _ other = other
+
 -- A call that the documentation answers.
 documented : Server ->
   Json ->
   (Library -> ResultForm -> Json -> <FileRead> Json) ->
   Json ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 documented server id tool arguments = defer
   let form = if structured server.sup then Structured else JsonText
   result <- liftIO (_ => tool server.offer.library form arguments)
@@ -256,7 +279,7 @@ documented server id tool arguments = defer
 -- message it stopped in may be half sent.
 reply : Server ->
   Json ->
-  Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+  Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
 reply server message = withPermit server.writing (if cancelled
   server.hangUp then
   deferPure ()
@@ -328,7 +351,7 @@ handshake offer params =
 statusTool : Json
 statusTool = tool
   "medaka_status"
-  "Which Medaka compiler answers for a checkout, whether it is built, and the compiler processes running. Never starts or waits for one."
+  "Which Medaka compiler answers for a checkout, whether it is built, the compiler processes running, and the test jobs. Never starts or waits for one."
   [workspaceProperty]
 
 tool : String -> String -> List (String, Json) -> Json

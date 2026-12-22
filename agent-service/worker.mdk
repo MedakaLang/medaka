@@ -166,20 +166,10 @@ begin : Launch ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
 begin how stamp token = defer
   deadline <- after startLimit
-  let options = { spawnOptions |
-    arguments = ["mcp"],
-    workDir = how.workDir,
-    environment = how.environment,
-    stdin = Piped,
-    stdout = Piped,
-    stderr = Piped,
-    group = OwnGroup,
-  }
-  started <- startUntil how.program options deadline token
+  started <- startCompiler how ["mcp"] Piped deadline token
   match started
-    Err (StartRejected e) => deferPure (Err (display e))
-    Err (StartCleanupPending e _) => deferPure (Err (display e))
-    Ok (Started process) =>
+    Err why => deferPure (Err why)
+    Ok process =>
       let w = Worker {
         process = process,
         launched = how,
@@ -196,7 +186,32 @@ begin how stamp token = defer
       defer
         spawn (listen w)
         introduce w token
-    Ok _ => deferPure (Err "\{how.program} did not start in time")
+
+{- | Starts the compiler of `how` with the given arguments, in a process group of
+   its own and with its output piped. `stopProcess` ends it. -}
+export
+startCompiler : Launch ->
+  List String ->
+  PipeChoice ->
+  Deadline <Clock, Exec | e> ->
+  CancelToken ->
+  Async <Clock, Exec | e> (Result String (Process *))
+startCompiler how arguments stdin deadline token = defer
+  let options = { spawnOptions |
+    arguments = arguments,
+    workDir = how.workDir,
+    environment = how.environment,
+    stdin = stdin,
+    stdout = Piped,
+    stderr = Piped,
+    group = OwnGroup,
+  }
+  started <- startUntil how.program options deadline token
+  deferPure (match started
+    Err (StartRejected e) => Err (display e)
+    Err (StartCleanupPending e _) => Err (display e)
+    Ok (Started process) => Ok process
+    Ok _ => Err "\{how.program} did not start in time")
 
 -- The handshake. A worker that does not complete it is stopped here.
 introduce : Worker ->
@@ -272,7 +287,8 @@ listen w = deferThen (after (seconds 315360000)) go
           go forever
         _ => deferPure ()
 
--- The last [n] characters of [text].
+{- | The last `n` characters of `text`. -}
+export
 keepEnd : Int -> String -> String
 keepEnd n text = drop (max 0 (stringLength text - n)) text
 
@@ -383,13 +399,17 @@ ending w = defer
   deadline <- after (seconds 2)
   waited <- waitUntil w.process deadline (newCancelToken ())
   let how = match waited
-    Ok (ChildExited (Exited code)) => "exited with status \{intToString code}"
-    Ok (ChildExited (Signalled number _)) =>
-      "was killed by signal \{intToString number}"
+    Ok (ChildExited status) => exitText status
     _ => "closed its output"
   let said = trim !w.complaints
   deferPure
     (Err (WorkerEnded (if said == "" then how else "\{how}, saying: \{said}")))
+
+{- | How a process ended, as the end of a sentence about it. -}
+export
+exitText : ExitStatus -> String
+exitText (Exited code) = "exited with status \{intToString code}"
+exitText (Signalled number _) = "was killed by signal \{intToString number}"
 
 {- | Stops a worker and every process it started that is still in its group,
    and releases it. -}
@@ -398,9 +418,16 @@ stop : Worker -> Async <Clock, Exec, FileRead | e> Unit
 stop w = defer
   liftIO (_ => w.usable := False)
   liftIO (_ => bestEffort "the signal below stops it" (closeStdin w.process))
+  stopProcess w.process
+
+{- | Asks a process and its group to end, kills what has not after half a second,
+   waits for the end, and releases the process. -}
+export
+stopProcess : Process * -> Async <Clock, Exec | e> Unit
+stopProcess process = defer
   deadline <- after (seconds 10)
-  stopped <- terminateUntil w.process (millis 500) deadline
+  stopped <- terminateUntil process (millis 500) deadline
   liftIO (_ =>
     bestEffort
       "a process that cannot be collected stays listed"
-      (dispose w.process))
+      (dispose process))

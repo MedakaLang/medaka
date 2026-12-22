@@ -130,6 +130,9 @@ answer library form arguments ask = match consulted library arguments
         (("state", JString "ready")
           :: members ++ [("docs", provenance shelf.catalog)])
 
+{- | A tool result in the given form: whether it is an error, the text to read, and
+   the members of the answer. -}
+export
 toolResult : ResultForm -> Bool -> String -> List (String, Json) -> Json
 toolResult Structured isError text members = jObject [
   textContent text,

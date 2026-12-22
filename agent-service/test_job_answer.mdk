@@ -1,0 +1,230 @@
+{- | What there is to tell a client of a job: the text, and the same as members
+   for clients that read structured results. -}
+
+import docs_tools.{ResultForm, toolResult}
+import int as Int
+import json.{Json(..), jArray, jObject}
+import list.{take}
+import string as Str
+import supervisor.{Route(..), compilerRemarks, emitterRemark, provenanceKey}
+import test_job.{Job(..), failuresKept, hasFinished, isOver, stateName, weakest}
+import test_report.{
+  Counts(..), Failure(..), FileResult(..), Verdict(..), totalCounts, verdictOf
+}
+import test_report as Report
+import time.duration.{Duration, seconds, toMillis}
+import time.instant.{elapsed}
+import workspace.{Match(..), matchName}
+
+{- | The longest a call waits for a job. Clients give a call up after two minutes
+   or put it aside. -}
+export
+waitAtMost : Int
+waitAtMost = 100
+
+{- | What there is to say of a job now, as a tool result in the given form.
+   `waiting` says what holds the job up, if anything does, and `waited` how
+   long the caller wanted to wait. -}
+export
+describe : ResultForm -> Option String -> Job -> Int -> <Clock> Json
+describe form waiting job waited =
+  let results = !job.results
+  let verdict = if isOver job then Some (verdictOf !job.early results) else None
+  let counts = totalCounts results
+  let partial = length results < length job.files || counts.unreported > 0
+  let took = match !job.ended
+    Some (_, time) => time
+    None => option (seconds 0) elapsed !job.began
+  let compiler = weakest (map snd !job.verdicts)
+  let remarks = remarksOn waiting job verdict partial waited
+  let why = match verdict
+    Some (Broken text) if text /= "" => [("why", JString text)]
+    _ => []
+  let members =
+    [("job", JString job.id), ("state", JString (stateName job))]
+      ++ toList (map (v => ("verdict", JString (verdictName v))) verdict)
+      ++ why
+      ++ [
+        ("partial", JBool partial),
+        ("engine", JString job.engine),
+        ("seed", JInt job.seed),
+      ]
+      ++ toList (map (f => ("filter", JString f)) job.filter)
+      ++ [
+        ("seconds", JFloat (tenths took)),
+        ("filesSelected", JInt (length job.files)),
+        ("filesFinished", JInt (count hasFinished results)),
+      ]
+      ++ toList (map (path => ("running", JString path)) !job.current)
+      ++ [
+        ("tests", countsJson counts),
+        ("files", jArray (map resultJson results)),
+        (
+          "failures",
+          jArray (flatMap (r => map failureJson r.failures) results),
+        ),
+        ("compiler", option JNull (matchName >> JString) compiler),
+      ]
+      ++ (if isEmpty !job.changed then
+        []
+      else
+        [("changedSince", jArray (map JString !job.changed))])
+      ++ (if isEmpty remarks then
+        []
+      else
+        [("remarks", jArray (map JString remarks))])
+  let isError = match verdict
+    Some SomeFailed | Some (Broken _) => True
+    _ => False
+  let text = Str.join "\n" (textOf job verdict partial took counts ++ remarks)
+  withProvenance job compiler (toolResult form isError text members)
+
+verdictName : Verdict -> String
+verdictName AllPassed = "passed"
+verdictName SomeFailed = "failed"
+verdictName (Broken _) = "error"
+verdictName WasCancelled = "cancelled"
+
+tenths : Duration -> Float
+tenths time = intToFloat (toMillis time / 100) / 10.0
+
+countsJson : Counts -> Json
+countsJson c = jObject [
+  ("selected", JInt c.selected),
+  ("executed", JInt c.executed),
+  ("passed", JInt c.passed),
+  ("failed", JInt c.failed),
+  ("knownRed", JInt c.knownRed),
+  ("skipped", JInt c.skipped),
+  ("unreported", JInt c.unreported),
+]
+
+outcomeName : Report.Outcome -> String
+outcomeName Report.Passed = "passed"
+outcomeName Report.Failed = "failed"
+outcomeName Report.Errored = "error"
+outcomeName Report.NothingRan = "nothing ran"
+outcomeName Report.TimedOut = "out of time"
+outcomeName Report.Stopped = "cancelled"
+
+resultJson : FileResult -> Json
+resultJson r =
+  jObject
+    ([
+        ("file", JString r.path),
+        ("outcome", JString (outcomeName r.outcome)),
+        ("selected", JInt r.counts.selected),
+        ("executed", JInt r.counts.executed),
+        ("failed", JInt r.counts.failed),
+      ]
+      ++ (if r.why == "" then [] else [("why", JString r.why)]))
+
+failureJson : Failure -> Json
+failureJson f =
+  jObject
+    ([
+        ("file", JString f.path),
+        ("kind", JString f.kind),
+        ("name", JString f.name),
+        ("line", option JNull JInt f.line),
+        ("status", JString f.status),
+        ("detail", JString f.detail),
+      ]
+      ++ toList (map (seed => ("seed", JInt seed)) f.seed))
+
+textOf : Job -> Option Verdict -> Bool -> Duration -> Counts -> List String
+textOf job verdict partial took c =
+  let state = match verdict
+    None => stateName job
+    Some (Broken why) if why /= "" => "ERROR: \{why}"
+    Some other => Str.toUpperAscii (verdictName other)
+  let part = if partial && isSome verdict then ", PARTIAL" else ""
+  let files =
+    "\{Int.toString (count hasFinished !job.results)} of \{Int.toString (length job.files)} files done in \{display (tenths took)} s"
+  let now = option "" (path => ", now \{path}") !job.current
+  let filtered = option "" (f => ", filter \{debug f}") job.filter
+  let more =
+    [(c.knownRed, "known red"), (c.unreported, "without a verdict")]
+      |> filter (fst >> (/= 0))
+      |> map ((n, what) => ", \{Int.toString n} \{what}")
+      |> Str.concat
+  [
+      "job \{job.id}: \{state}\{part}. \{files}\{now}",
+      "tests: \{Int.toString c.selected} selected, \{Int.toString c.executed} executed, \{Int.toString c.passed} passed, \{Int.toString c.failed} failed, \{Int.toString c.skipped} skipped\{more} (\{job.engine} engine, seed \{Int.toString job.seed}\{filtered})",
+    ]
+    ++ flatMap resultLines !job.results
+
+resultLines : FileResult -> List String
+resultLines r =
+  let why = if r.why == "" then "" else ": \{r.why}"
+  "\{r.path}: \{outcomeName r.outcome}\{why}" :: map failureLine r.failures
+
+failureLine : Failure -> String
+failureLine f =
+  let line = option "" (n => " at 0-based line \{Int.toString n}") f.line
+  let seed = option "" (n => " (property seed \{Int.toString n})") f.seed
+  "  \{f.kind} \{debug f.name}\{line}: \{f.status}: \{f.detail}\{seed}"
+
+-- What a reader has to know besides the numbers, every bound that took effect
+-- included.
+remarksOn : Option String -> Job -> Option Verdict -> Bool -> Int -> List String
+remarksOn waiting job verdict partial waited =
+  let results = !job.results
+  let whenever cond text = if cond then ["[medaka] " ++ text] else []
+  let unchecked = filter (r => r.uncheckedTypes) results
+  let empty = filter (r => r.outcome == Report.NothingRan) results
+  let root = job.about.root
+  let about = match (
+    weakest (map fst !job.verdicts),
+    weakest (map snd !job.verdicts),
+  )
+    (Some Matching, Some whole) if whole /= Matching =>
+      [emitterRemark root whole]
+    (Some compiler, _) => compilerRemarks root job.about.kind compiler
+    _ => []
+  toList (map ("[medaka] " ++ _) waiting)
+    ++ whenever
+      (isNone verdict)
+      "Ask again with `action: \"status\"` and `job: \"\{job.id}\"`; `wait` holds the answer until the job ends, for at most \{Int.toString waitAtMost} seconds."
+    ++ whenever
+      (waited > waitAtMost)
+      "`wait` was cut to \{Int.toString waitAtMost} seconds, the longest one call waits."
+    ++ whenever
+      (partial && isSome verdict)
+      "This is a partial report: \{Int.toString (length job.files - count hasFinished results)} of the files did not finish, and \{Int.toString (totalCounts results).unreported} tests have no verdict; they may have failed. Tests of files that were not started are not counted."
+    ++ whenever
+      (!job.omitted > 0)
+      "\{Int.toString !job.omitted} more failures are not listed; a job keeps the first \{Int.toString failuresKept}."
+    ++ whenever
+      (verdict == Some AllPassed && not (isEmpty empty))
+      "\{Int.toString (length empty)} of the files ran no test."
+    ++ whenever
+      (not (isEmpty unchecked))
+      "The eval engine ran \{Int.toString (length unchecked)} of the files without checking their types (#1445)."
+    ++ whenever
+      (not (isEmpty !job.changed))
+      "This may be obsolete. Changed since the job started: \{Str.join ", " (take 5 !job.changed)}\{if length !job.changed > 5 then " and \{Int.toString (length !job.changed - 5)} more" else ""}."
+    ++ about
+    ++ !job.notes
+
+withProvenance : Job -> Option Match -> Json -> Json
+withProvenance _ None result = result
+withProvenance job (Some verdict) (JObject members) =
+  let provenance = jObject [
+    ("workspace", JString job.about.root),
+    ("answeredBy", JString (matchName verdict)),
+    ("worker", optionOr JNull !job.identity),
+    (
+      "files",
+      jArray
+        (map
+          ((path, digest) => jObject [
+            ("path", JString path),
+            ("sha256", option JNull JString digest),
+            ("changedDuringCall", JBool (elem path !job.changed)),
+          ])
+          job.named),
+    ),
+  ]
+  jObject (toList members ++ [("_meta", jObject [(provenanceKey, provenance)])])
+withProvenance _ _ result = result

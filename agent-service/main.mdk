@@ -7,15 +7,18 @@ import async.{run}
 import docs_tools.{newLibrary}
 import env as Env
 import fs.{isFile, readFile}
+import hex as Hex
 import int as Int
 import json.{Json, asInt, asString, get, parse}
-import path.{dirname, join}
+import path.{dirname, isAbsolute, join}
+import random.{secureBytes}
 import service.{Offer(..), readCatalog, serve, stdioReason}
 import stdio_async.{open, release}
 import supervisor.{Config(..), Release(..), newSupervisor}
+import test_jobs.{JobSettings(..)}
 import time.duration.{seconds}
 
-main : <Clock, Env, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+main : <Clock, Env, Exec, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout> Unit
 main =
   let here = dirname (Env.executablePath ())
   let toolchain = join here "toolchain"
@@ -50,13 +53,26 @@ main =
     catalog = catalog,
     library = newLibrary (join here "docs") home,
   }
+  let jobSettings = JobSettings {
+    scratch = scratchRoot (),
+    session = Hex.encode (secureBytes 8),
+    timeLimit = seconds (setting "MEDAKA_MCP_JOB_SECONDS" 1800),
+    atOnce = setting "MEDAKA_MCP_JOBS" 2,
+  }
   match open ()
     Err why =>
       ePutStrLn
         "[medaka] cannot serve on standard input and output: \{stdioReason why}"
     Ok stdio =>
-      run (serve offer sup stdio)
+      run (serve offer sup jobSettings stdio)
       bestEffort "the process is ending" (release stdio)
+
+-- Where jobs get their temporary directories: where the compiler makes its own.
+-- `/tmp` is memory on many machines.
+scratchRoot : Unit -> <Env> String
+scratchRoot () = match Env.get "TMPDIR"
+  Some dir if isAbsolute dir && not (elem dir ["/tmp", "/tmp/"]) => dir
+  _ => Env.getOr "MEDAKA_SCRATCH" "/var/tmp/medaka-scratch"
 
 andThenParse : Option String -> Option Json
 andThenParse text = andThen text (t => toOption (parse t))

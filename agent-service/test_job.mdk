@@ -1,0 +1,210 @@
+{- | One run of tests in the background: how far it is, what came of each file,
+   whose work the results are, and whether they may be out of date. -}
+
+import json.{Json(..), asArray, asString, get}
+import map.{Map}
+import map as M
+import process_async.{CancelToken, ReadResult(..), cancel, cancelled}
+import string as Str
+import supervisor.{Route(..), Slot, sourceDigest}
+import test_report.{Failure(..), FileResult(..), Verdict(..), withFailuresUpTo}
+import test_report as Report
+import time.duration.{Duration, seconds}
+import time.instant.{Instant, elapsed, now as clockNow}
+import workspace.{Match(..), fileStamp, judge, judgeNative}
+
+{- | Where a job is: waiting for its turn, waiting for a place for its compiler,
+   running, or over. -}
+public export data Phase = Queued | Placing | Running | Over deriving (Eq)
+
+{- | One job.
+
+   `verdicts` holds, for each run, the verdict on its compiler and that on the
+   compiler and its emitter together. `named` holds the digests of its files when
+   it was asked for, `reads` every source its runs have read, and `changed` those
+   that are not what a run read. `over` is cancelled when the job has ended and
+   left nothing running. -}
+public export data Job = Job {
+  id : String,
+  slot : Slot,
+  about : Route,
+  files : List String,
+  filter : Option String,
+  engine : String,
+  seed : Int,
+  token : CancelToken,
+  over : CancelToken,
+  phase : Ref Phase,
+  current : Ref (Option String),
+  began : Ref (Option Instant),
+  ended : Ref (Option (Instant, Duration)),
+  early : Ref (Option Verdict),
+  results : Ref (List FileResult),
+  omitted : Ref Int,
+  verdicts : Ref (List (Match, Match)),
+  identity : Ref (Option Json),
+  named : List (String, Option String),
+  reads : Ref (Map String Seen),
+  changed : Ref (List String),
+  notes : Ref (List String),
+}
+
+{- | A source as a run read it, and the file's stamp when it was last found to
+   hold just that. -}
+public export data Seen = Seen { digest : String, stamp : Option (Int, Float) }
+
+{- | The most files in one job. -}
+export
+filesAtMost : Int
+filesAtMost = 50
+
+{- | The most failures kept of one job. -}
+export
+failuresKept : Int
+failuresKept = 50
+
+{- | Whether a job has ended. -}
+export
+isOver : Job -> Bool
+isOver job = cancelled job.over
+
+{- | The state of a job as its answers call it. -}
+export
+stateName : Job -> String
+stateName job = match !job.phase
+  Queued | Placing => "waiting"
+  Running => "running"
+  Over => "finished"
+
+{- | Ends a job. When it is running, its task stops what it started and then calls
+   `finish`. -}
+export
+cancelJob : Job -> <Clock> Unit
+cancelJob job =
+  if not (isOver job) then
+    cancel job.token
+    -- One that is queued has started nothing, and its turn may be far off.
+    match !job.phase
+      Queued => finish job (Some WasCancelled)
+      _ => ()
+
+{- | Notes that a job is over, with what ended it early, when something did. -}
+export
+finish : Job -> Option Verdict -> <Clock> Unit
+finish job early =
+  let took = option (seconds 0) elapsed !job.began
+  job.early := early
+  job.ended := Some (clockNow (), took)
+  job.current := None
+  job.phase := Over
+  cancel job.over
+
+{- | Adds a file's result, within the bound on the failures of a whole job. -}
+export
+keep : Job -> FileResult -> Unit
+keep job result =
+  let held = fold (n r => n + length r.failures) 0 !job.results
+  let (kept, omitted) = withFailuresUpTo (failuresKept - held) [result]
+  job.results := !job.results ++ kept
+  job.omitted := !job.omitted + omitted
+
+{- | Whether a run came to an end of its own. -}
+export
+hasFinished : FileResult -> Bool
+hasFinished r = r.outcome /= Report.TimedOut && r.outcome /= Report.Stopped
+
+{- | Judges which compiler one file's run was the work of, and which emitter when
+   the run came as far as having results of `native` programs. -}
+export
+judgeRun : Job -> Bool -> Option Json -> String -> Bool -> Unit
+judgeRun job native record complaints unchanged =
+  let identity = identityIn record
+  let verdict = match judge job.about.toolchain identity identity unchanged
+    -- The release is known by the build it says it is.
+    Baseline if isNone identity => Unproven
+    -- A compiler that leaves no record still warns when it is stale.
+    Unproven if Str.contains
+      "was built from compiler source that differs"
+      complaints => Stale
+    other => other
+  let whole = if native then judgeNative verdict identity else verdict
+  job.verdicts := (verdict, whole) :: !job.verdicts
+  if isSome identity then job.identity := identity
+
+{- | What the compiler of a run said it was built from. -}
+export
+identityIn : Option Json -> Option Json
+identityIn record = andThen record (get "identity")
+
+{- | The weakest of some verdicts. -}
+export
+weakest : List Match -> Option Match
+weakest [] = None
+weakest verdicts =
+  Some
+    (optionOr
+      Matching
+      (find (v => elem v verdicts) [Unproven, Stale, Baseline]))
+
+{- | Notes the sources a run read, and those it read otherwise than an earlier run
+   of the job did or than they were when the job was asked for. -}
+export
+noteReads : Job -> String -> Option Json -> <FileRead> Unit
+noteReads job path record =
+  let listed = match andThen (andThen record (get "read")) asArray
+    None => []
+    Some rows => filterMap readRow (toList rows)
+  -- What a run read is unknown without a record, and its own file is then taken
+  -- to be as it was when the job was asked for.
+  let rows = match (listed, andThen (lookupNamed path job) identity)
+    ([], Some digest) => [(path, digest)]
+    _ => listed
+  each (noteRead job) rows
+
+lookupNamed : String -> Job -> Option (Option String)
+lookupNamed path job = map snd (find (row => fst row == path) job.named)
+
+readRow : Json -> Option (String, String)
+readRow row = do
+  path <- andThen (get "path" row) asString
+  digest <- andThen (get "sha256" row) asString
+  Some (path, digest)
+
+noteRead : Job -> (String, String) -> <FileRead> Unit
+noteRead job (path, digest) =
+  let earlier = map (seen => seen.digest) (M.get path !job.reads)
+  let asked = andThen (lookupNamed path job) identity
+  if any (/= digest) earlier || any (/= digest) asked then noteChanged job path
+  job.reads := M.insert path Seen { digest = digest, stamp = None } !job.reads
+
+noteChanged : Job -> String -> Unit
+noteChanged job path =
+  if not (elem path !job.changed) then job.changed := !job.changed ++ [path]
+
+{- | Finds the sources that are no longer what the job read. One whose size and
+   time are as they were is not read again. -}
+export
+lookAgain : Job -> <FileRead> Unit
+lookAgain job =
+  let known = if M.isEmpty !job.reads then namedReads job else !job.reads
+  job.reads := M.mapWithKey (seenNow job) known
+
+-- Before the first run has ended, the job's own files are all it is known to read.
+namedReads : Job -> Map String Seen
+namedReads job =
+  M.fromList
+    (filterMap
+      ((path, digest) =>
+        map (d => (path, Seen { digest = d, stamp = None })) digest)
+      job.named)
+
+seenNow : Job -> String -> Seen -> <FileRead> Seen
+seenNow job path seen =
+  let stamp = fileStamp path
+  if isSome stamp && stamp == seen.stamp then
+    seen
+  else if sourceDigest path == Some seen.digest then
+    { seen | stamp = stamp }
+  else
+    noteChanged job path
+    seen

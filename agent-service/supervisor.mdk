@@ -56,12 +56,12 @@ public export data Config = Config {
   workerLimit : Int,
 }
 
--- One checkout and one of the compilers that can answer for it. `busy` is how
--- many calls are running or queued, `used` the supervisor's count at the last
--- call, `swept` that count when the idle sweep last looked, and `refused` a
--- rebuilt compiler that did not start, with the reason and the time, so it is
+{- | One checkout and one of the compilers that can answer for it. -}
+-- `busy` is how many calls are running or queued, `used` the supervisor's count at
+-- the last call, `swept` that count when the idle sweep last looked, and `refused`
+-- a rebuilt compiler that did not start, with the reason and the time, so it is
 -- not tried on every call.
-data Slot = Slot {
+export data Slot = Slot {
   root : String,
   toolchain : Toolchain,
   lock : Semaphore,
@@ -249,6 +249,8 @@ callTool sup name arguments token = defer
       liftIO (_ => slot.busy := !slot.busy - 1)
       deferPure outcome
 
+{- | The slot for the compiler a call is about, made when there is none. -}
+export
 slotFor : Supervisor -> Route -> Async <Clock, Exec, FileRead | e> Slot
 slotFor sup r = defer
   let key = "\{debug r.toolchain} \{r.root}"
@@ -309,7 +311,10 @@ callIn sup slot r name token = defer
             deferPure ()
           let remarks =
             remarksOn slot r verdict trouble (changedIn before now)
-              ++ (if whole == verdict then [] else [emitterRemark slot whole])
+              ++ (if whole == verdict then
+                []
+              else
+                [emitterRemark slot.root whole])
           deferPure (Answered (attributed slot whole remarks before now result))
         Err (CallRefused code message) => deferPure (Rejected code message)
         Err why => defer
@@ -372,7 +377,22 @@ discard sup slot w = defer
 leave : Supervisor -> Worker -> Async <Clock, Exec, FileRead | e> Unit
 leave sup w = defer
   stop w
-  liftIO (_ => sup.processes := !sup.processes - 1)
+  liftIO (_ => vacate sup)
+
+{- | Gives back a place that `takePlace` took. -}
+export
+vacate : Supervisor -> Unit
+vacate sup = sup.processes := !sup.processes - 1
+
+{- | The directory a call that names no path is about. -}
+export
+homeOf : Supervisor -> String
+homeOf sup = sup.config.home
+
+{- | How many compilers run at once. -}
+export
+workerLimit : Supervisor -> Int
+workerLimit sup = sup.config.workerLimit
 
 -- Whether a tool compiles with the checkout's `medaka_emitter`, a second
 -- program that can be older or newer than the compiler that runs it.
@@ -380,11 +400,12 @@ buildsNatively : String -> List (String, Json) -> Bool
 buildsNatively name arguments =
   name == "medaka_test" && lookup "engine" arguments /= Some (JString "eval")
 
--- What to say when the compiler matches and the emitter lowers the verdict to
--- [whole].
-emitterRemark : Slot -> Match -> String
-emitterRemark slot Stale =
-  "[medaka] The compiler matches this checkout, but the tests were compiled by a `medaka_emitter` built from other sources. Run `make medaka` in \{slot.root} and call again (no reconnect is needed)."
+{- | What to say of a checkout's native tests when the compiler matches and the
+   emitter lowers the verdict to the one given. -}
+export
+emitterRemark : String -> Match -> String
+emitterRemark root Stale =
+  "[medaka] The compiler matches this checkout, but the tests were compiled by a `medaka_emitter` built from other sources. Run `make medaka` in \{root} and call again (no reconnect is needed)."
 emitterRemark _ _ =
   "[medaka] The compiler matches this checkout. The tests were compiled by a `medaka_emitter` that did not say what it was built from."
 
@@ -435,7 +456,7 @@ readyWorker sup slot r token = defer
             liftIO (_ => slot.worker := Some w)
             deferPure (Ok (w, None))
           Err why => defer
-            liftIO (_ => sup.processes := !sup.processes - 1)
+            liftIO (_ => vacate sup)
             deferPure (Err why)
       else
         deferPure
@@ -454,6 +475,8 @@ dropOld sup slot (Some w) = discard sup slot w
 retryAfter : Duration
 retryAfter = seconds 30
 
+{- | The compiler of a slot as it is on disk, if it is there. -}
+export
 compilerStamp : Supervisor -> Slot -> <FileRead> Option (Int, Float)
 compilerStamp sup slot = match (slot.toolchain, sup.config.installed)
   (Installed, None) => None
@@ -478,7 +501,7 @@ replace sup slot old stamp token = defer
       spawn (leave sup old)
       deferPure (Ok (w, None))
     Err why => defer
-      liftIO (_ => sup.processes := !sup.processes - 1)
+      liftIO (_ => vacate sup)
       if cancelled token then
         deferPure (Err why)
       else defer
@@ -490,23 +513,28 @@ start : Supervisor ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
 start sup slot token = defer
-  let program = programOf sup slot
-  let how = Launch {
-    program = program,
-    workDir = slot.root,
-    environment =
-      ("MEDAKA_ROOT", toolchainDir sup slot)
-        :: filter (fst >> isHandedOn) sup.config.environment,
-    revision = !sup.revision,
-  }
-  started <- launch how token
+  started <- launch (launchFor sup slot []) token
   match started
     Ok w if not (isExpected sup slot w) => defer
       stop w
-      deferPure
-        (Err
-          "\{program} is not the compiler that was installed, by its size or its build stamp; reinstall the supervisor")
+      deferPure (Err (notInstalled sup slot))
     _ => deferPure started
+
+{- | How to run the compiler of a slot: in its checkout, with the environment
+   workers get, in which `extra` replaces what has the same name. -}
+export
+launchFor : Supervisor -> Slot -> List (String, String) -> Launch
+launchFor sup slot extra = Launch {
+  program = programOf sup slot,
+  workDir = slot.root,
+  environment =
+    ("MEDAKA_ROOT", toolchainDir sup slot)
+      :: extra
+        ++ filter
+          ((name, _) => isHandedOn name && isNone (lookup name extra))
+          sup.config.environment,
+  revision = !sup.revision,
+}
 
 -- Whether a worker gets a variable of the supervisor's environment. Medaka's
 -- own can put another emitter, runtime or root in place of the checkout's, so
@@ -529,10 +557,34 @@ isHandedOn name =
 isExpected : Supervisor -> Slot -> Worker -> Bool
 isExpected sup slot w = match (slot.toolchain, sup.config.installed)
   (Installed, Some release) =>
-    let stamp = andThen (andThen (firstIdentity w) (get "build")) asString
+    let said = andThen (andThen (firstIdentity w) (get "build")) asString
     all (== fst (launchStamp w)) release.size
-      && all (build => Some build == stamp) release.build
+      && not (isForeignBuild sup slot said)
   _ => True
+
+{- | Why a slot's compiler cannot be run, as far as its file tells. -}
+export
+compilerTrouble : Supervisor -> Slot -> Route -> <FileRead> Option String
+compilerTrouble sup slot r = match compilerStamp sup slot
+  None => Some (missing sup slot r)
+  Some (size, _) => match (slot.toolchain, sup.config.installed)
+    (Installed, Some release) if any (/= size) release.size =>
+      Some (notInstalled sup slot)
+    _ => None
+
+{- | Whether a compiler of the build `said` is not the one a slot stands for: the
+   installed release is known by its build stamp. -}
+export
+isForeignBuild : Supervisor -> Slot -> Option String -> Bool
+isForeignBuild sup slot said = match (slot.toolchain, sup.config.installed)
+  (Installed, Some release) => any (build => Some build /= said) release.build
+  _ => False
+
+{- | What to say of a compiler that stands where the installed one should. -}
+export
+notInstalled : Supervisor -> Slot -> String
+notInstalled sup slot =
+  "\{programOf sup slot} is not the compiler that was installed, by its size or its build stamp; reinstall the supervisor"
 
 missing : Supervisor -> Slot -> Route -> String
 missing sup slot r = match (slot.toolchain, r.kind)
@@ -551,9 +603,10 @@ missing sup slot r = match (slot.toolchain, r.kind)
 -- What a call at the front of the line, or behind it, finds.
 data Place = Taken | GivenUp | Full | Freed Worker
 
--- Waits in line for a place to run a compiler in, stopping the least recently
--- used idle one when all are taken. False when the wait ran out or was
--- cancelled.
+{- | Waits in line for a place to run a compiler in, stopping the least recently
+   used idle one when all are taken. False when the wait ran out or was
+   cancelled. `vacate` gives the place back. -}
+export
 takePlace : Supervisor -> CancelToken -> Async <Clock, Exec, FileRead | e> Bool
 takePlace sup token = defer
   deadline <- after sup.config.callLimit
@@ -741,19 +794,12 @@ remarksOn : Slot ->
   List String ->
   List String
 remarksOn slot r verdict trouble changed =
-  let about = match (verdict, r.kind)
+  let about =
     -- The build is there already; [trouble] says why it is not answering.
-    (Stale, _) if isSome trouble => []
-    (Stale, _) => [
-      "[medaka] This is from the compiler last built in \{slot.root}, whose sources have changed since. Run `make medaka` there and call again (no reconnect is needed).",
-    ]
-    (Baseline, CompilerCheckout) => [
-      "[medaka] This is from the installed release, not from \{slot.root}'s own compiler.",
-    ]
-    (Unproven, _) => [
-      "[medaka] The compiler in \{slot.root} did not say which sources it was built from, so this may not be how those sources behave.",
-    ]
-    _ => []
+    if verdict == Stale && isSome trouble then
+      []
+    else
+      compilerRemarks slot.root r.kind verdict
   let kept = match trouble
     None => []
     Some why => [
@@ -779,19 +825,38 @@ remarksOn slot r verdict trouble changed =
       (path => "[medaka] \{path} changed while this call ran; call again.")
       changed
 
+{- | What to say of an answer about a checkout, by the verdict on the compiler it
+   is from. -}
+export
+compilerRemarks : String -> Kind -> Match -> List String
+compilerRemarks root kind verdict = match (verdict, kind)
+  (Stale, _) => [
+    "[medaka] This is from the compiler last built in \{root}, whose sources have changed since. Run `make medaka` there and call again (no reconnect is needed).",
+  ]
+  (Baseline, CompilerCheckout) => [
+    "[medaka] This is from the installed release, not from \{root}'s own compiler.",
+  ]
+  (Unproven, _) => [
+    "[medaka] The compiler in \{root} did not say which sources it was built from, so this may not be how those sources behave.",
+  ]
+  _ => []
+
 fileDigest : String -> <FileRead> Option String
 fileDigest path = match readFileBytes path
   Ok bytes => Some (Hex.encode (Sha256.digest bytes))
   Err _ => None
 
--- The digests of the files a call names. A file over the limit, or one that is
--- not a regular file, is listed without a digest.
+{- | The digests of the files a call names. A file over the limit, or one that is
+   not a regular file, is listed without a digest. -}
+export
 snapshot : List String -> <FileRead> List (String, Option String)
 snapshot files = map (path => (path, sourceDigest path)) files
 
 snapshotLimit : Int
 snapshotLimit = 4 * 1024 * 1024
 
+{- | The SHA-256 digest of a source file, when it is one and not too long. -}
+export
 sourceDigest : String -> <FileRead> Option String
 sourceDigest path = match stat path
   Ok s if s.isFile && s.size <= snapshotLimit => fileDigest path
