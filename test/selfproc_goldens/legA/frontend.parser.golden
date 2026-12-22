@@ -562,6 +562,7 @@ unexpectedLeftoverMsg : String -> Array Token -> Array Int -> Int -> Int -> Stri
 unplaced : Loc
 unrecordSoleStmt : List DoStmt -> ParserE <> Unit
 updateAssigns : Expr -> List PathAssign -> ParserE <> (List FieldAssign)
+updateBase : ParserE <> Expr -> ParserE <> Expr
 upperAtomRest : String -> Token -> ParserE <> Pat
 upperBrace : String -> ParserE <> Expr
 upperNameFor : Token -> ParserE <> String
