@@ -1,0 +1,45 @@
+-- One effect-indexed record built, read, updated and matched at different rows in
+-- one program: each use has its own row, so every function below stays
+-- polymorphic in `e` (#5745).  `Spare` puts the shared field names at other
+-- positions, so a read or an update resolved to it takes another slot.
+-- Read with no engine in the loop: `loud` is at level 2, so `emit 1` prints
+-- nothing and `emit 2` prints "loud: b"; raised to 3 it prints "loud: c" at 3;
+-- `count` holds a pure handler, whose result for "four" is 4; the flipped pair
+-- prints its `g` part first, "g" and then "f".
+data Sink (e : Effect) r =
+  | Sink { name : String, level : Int, run : String -> <e> r }
+
+data Spare = Spare { run : Int, name : Int, level : String }
+
+data Two (a : Effect) (b : Effect) = Two { f : Unit -> <a> Unit, g : Unit -> <b> Unit }
+
+loud : Sink <Stdout> Unit
+loud = Sink { name = "loud", level = 2, run = s => println "loud: \{s}" }
+
+count : Sink <> Int
+count = Sink { name = "count", level = 0, run = stringLength }
+
+emit : Int -> Sink e Unit -> String -> <e> Unit
+emit lvl s msg = if lvl >= s.level then s.run msg else ()
+
+raise : Sink e r -> Sink e r
+raise s = { s | level = s.level + 1 }
+
+viaPattern : Sink e r -> String -> <e> r
+viaPattern (Sink { run = h }) msg = h msg
+
+flip2 : Two a b -> Two b a
+flip2 t = Two { f = t.g, g = t.f }
+
+both : Two a b -> <a | b> Unit
+both t =
+  t.f ()
+  t.g ()
+
+main =
+  emit 1 loud "a"
+  emit 2 loud "b"
+  emit 3 (raise loud) "c"
+  println (viaPattern count "four")
+  println (raise count).level
+  both (flip2 (Two { f = _ => println "f", g = _ => println "g" }))

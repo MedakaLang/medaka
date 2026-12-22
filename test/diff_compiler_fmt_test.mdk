@@ -623,7 +623,7 @@ typecheckErrorFixturesDir = "test/typecheck_error_fixtures"
    rules out an EMPTY scan — a corpus that lost fifty fixtures still reports
    nothing. -}
 typecheckErrorFixtureCount : Int
-typecheckErrorFixtureCount = 166
+typecheckErrorFixtureCount = 168
 
 {- | Fixtures whose documented error depends on the prelude (#11: an integer
    literal desugars to `fromInt`, so the no-prelude driver structurally
@@ -664,6 +664,8 @@ typecheckPreludeDep = [
   "effect_prefix_join_render.mdk",
   "effect_deferred_callback_launder.mdk",
   "effect_deferred_callback_eager_ok.mdk",
+  "effect_record_uses_independent_ok.mdk",
+  "effect_record_field_launder.mdk",
   "effect_residual_ok.mdk",
   "effect_residual_launder.mdk",
   "effect_delayed_join_ok.mdk",
