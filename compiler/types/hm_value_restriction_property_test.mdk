@@ -108,7 +108,10 @@ signedProgram shape uses =
 
 twoUses : Shape -> String
 twoUses shape =
-  "useA = (g : \{shapeTypeAt "Int" shape})\nuseB = (g : \{shapeTypeAt "Bool" shape})\n"
+  """
+useA = (g : \{shapeTypeAt "Int" shape})
+useB = (g : \{shapeTypeAt "Bool" shape})
+"""
 
 -- HM-CORE §1 clause 2: whether an expression is a value is a fact about its
 -- syntax, so a signature changes nothing in gen-value's verdict.
@@ -141,8 +144,12 @@ prop "a polymorphic signature over an expansive body is T-SIG-OVER-EXPANSIVE" (s
 -- constrained signature; an application under the same signature is not.
 methodProgram : String -> String
 methodProgram body =
-  "\{shapeSupport}interface Ord a where\n  min : a -> a -> a\n"
-    ++ "callMin : Ord a => a -> a -> a\ncallMin = \{body}\n"
+  """
+\{shapeSupport}interface Ord a where
+  min : a -> a -> a
+callMin : Ord a => a -> a -> a
+callMin = \{body}
+"""
 
 test "a variable under a constrained signature is a value" = expectAll [
   expectEqual [] (codesFlat (methodProgram "min")),

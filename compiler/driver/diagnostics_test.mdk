@@ -1533,9 +1533,16 @@ test "a name private to the subject is not reported as a public ambiguity" =
 -- A scratch project holding `thing_test.mdk` and `alias.mdk`, a link to it.
 aliasedTestImport : String -> <Exec, IO, FileRead, FileWrite> Expectation
 aliasedTestImport dir = match (
-  writeFile "\{dir}/medaka.toml" "[project]\nname = \"scratch\"\n",
+  writeFile "\{dir}/medaka.toml" """
+[project]
+name = "scratch"
+""",
   writeFile "\{dir}/thing_test.mdk" "export forge = 1\n",
-  writeFile "\{dir}/user.mdk" "import alias.{forge}\n\nmain = println forge\n",
+  writeFile "\{dir}/user.mdk" """
+import alias.{forge}
+
+main = println forge
+""",
   runVerb "ln" ["-s", "\{dir}/thing_test.mdk", "\{dir}/alias.mdk"],
 )
   (Ok _, Ok _, Ok _, Ok _) =>
@@ -2261,14 +2268,37 @@ test "a module named by an unbound name is kept though it exports none of them" 
     (exportsAmong
       ["list"]
       [
-        ("list", "export\nhead : Int\nhead = 1\n"),
-        ("json_decode", "export\nlist : Int\nlist = 1\n"),
-        ("other", "export\nfar : Int\nfar = 1\n"),
+        ("list", """
+export
+head : Int
+head = 1
+"""),
+        ("json_decode", """
+export
+list : Int
+list = 1
+"""),
+        ("other", """
+export
+far : Int
+far = 1
+"""),
       ])
 
 test "a module is read for the values and the types it exports, not its constructors" =
   let shapes =
-    "public export data Shape = Circle Int\n\ndata Hidden = Hidden\n\nexport\narea : Shape -> Int\narea _ = 0\n\nside : Int\nside = 1\n"
+    """
+public export data Shape = Circle Int
+
+data Hidden = Hidden
+
+export
+area : Shape -> Int
+area _ = 0
+
+side : Int
+side = 1
+"""
   expectEqual
     [("shapes", ["area", "Shape"])]
     (exportsAmong
@@ -2276,7 +2306,11 @@ test "a module is read for the values and the types it exports, not its construc
       [
         ("shapes", shapes),
         ("broken", "export data = ="),
-        ("other", "export\nfar : Int\nfar = 1\n"),
+        ("other", """
+export
+far : Int
+far = 1
+"""),
       ])
 
 test "a resolve error's suggestion is its help, written once" =

@@ -310,7 +310,10 @@ oracleSrcFront : String
 oracleSrcFront = "data F = X Int Int | Fe\n"
 
 oracleSrcFirst : String
-oracleSrcFirst = "data A = X Int | Y\nnewtype N = MkN Int\n"
+oracleSrcFirst = """
+data A = X Int | Y
+newtype N = MkN Int
+"""
 
 oracleSrcSecond : String
 oracleSrcSecond = "data B = X | Z { zf : Int }\n"

@@ -17,7 +17,12 @@ callLines name ll = filter (l => contains " call " l) (funcBlock name ll)
 
 fibSrc : String
 fibSrc =
-  "fib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\nmain = fib 20\n"
+  """
+fib : Int -> Int
+fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+
+main = fib 20
+"""
 
 test "a recursive function only called directly is fastcc, and so are its calls" =
   let ll = llOf fibSrc
@@ -31,7 +36,15 @@ test "a recursive function only called directly is fastcc, and so are its calls"
 
 pingSrc : String
 pingSrc =
-  "ping : Int -> Int\nping n = if n <= 0 then 0 else pong n 1\n\npong : Int -> Int -> Int\npong n k = if n <= 0 then k else ping (n - k)\n\nmain = ping 10\n"
+  """
+ping : Int -> Int
+ping n = if n <= 0 then 0 else pong n 1
+
+pong : Int -> Int -> Int
+pong n k = if n <= 0 then k else ping (n - k)
+
+main = ping 10
+"""
 
 test "musttail partners with different prototypes stay tailcc" =
   let ll = llOf pingSrc
@@ -42,7 +55,12 @@ test "musttail partners with different prototypes stay tailcc" =
 
 twiceSrc : String
 twiceSrc =
-  "twice : (Int -> Int) -> Int -> Int\ntwice f x = f (f x)\n\nmain = twice (n => n + 1) 40\n"
+  """
+twice : (Int -> Int) -> Int -> Int
+twice f x = f (f x)
+
+main = twice (n => n + 1) 40
+"""
 
 test "a function that tail calls through a closure stays tailcc" =
   let ll = llOf twiceSrc

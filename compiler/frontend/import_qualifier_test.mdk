@@ -273,7 +273,11 @@ main = 1
     ),
     (
       "the program imports neither module",
-      expectEqual (Ok []) (needed "import list.{sort}\n\nmain = 1\n"),
+      expectEqual (Ok []) (needed """
+import list.{sort}
+
+main = 1
+"""),
     ),
   ]
 

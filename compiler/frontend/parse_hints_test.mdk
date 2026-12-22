@@ -205,7 +205,10 @@ test "prescan leaves a name `case` that is not a match alone" =
       (src => (src, expectNone (hintSummary src)))
       [
         "f = case x => x + 1\n",
-        "case x = x + 1\nmain = case 2\n",
+        """
+case x = x + 1
+main = case 2
+""",
         "f xs = map (case y => y) xs\n",
         "f case =\n  g case (y => y)\n",
         "f = case\n  => 1\n",

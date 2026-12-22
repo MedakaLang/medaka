@@ -191,7 +191,10 @@ test "a package lowered with the whole-program passes is refused" =
 
 test "the entry source imports every module but core, each under an alias" =
   expectEqual
-    "import a as P0\nimport crypto.hmac as P1\n"
+    """
+import a as P0
+import crypto.hmac as P1
+"""
     (packageEntrySource ["a", "core", "crypto.hmac"])
 
 test "the stdlib's package modules are its non-test modules but runtime" =

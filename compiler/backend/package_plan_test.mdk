@@ -147,8 +147,16 @@ test "a binding row records its leading dictionary parameters" =
 
 test "package exports consume module provenance from normal Core lowering" =
   let sources = [
-    ("alpha", "answer x = x\nseed = 20\nmain = 0\n"),
-    ("beta", "answer x y = x\nseed = 22\nmain = 0\n"),
+    ("alpha", """
+answer x = x
+seed = 20
+main = 0
+"""),
+    ("beta", """
+answer x y = x
+seed = 22
+main = 0
+"""),
   ]
   let (_, modules, origins) =
     mangleUnitsEv

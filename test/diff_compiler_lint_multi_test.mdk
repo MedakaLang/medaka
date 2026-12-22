@@ -289,10 +289,16 @@ test "lint oracle rejects an unimported malformed stdlib member" =
 -- clean.mdk in `test/pinned_paths.txt`; free.mdk is unlisted. pinned.mdk and
 -- free.mdk carry a fixable `not (x == 1)`; clean.mdk has no finding.
 fixableSrc : String
-fixableSrc = "f : Int -> Bool\nf x = not (x == 1)\n"
+fixableSrc = """
+f : Int -> Bool
+f x = not (x == 1)
+"""
 
 cleanFixSrc : String
-cleanFixSrc = "f : Int -> Bool\nf x = x /= 1\n"
+cleanFixSrc = """
+f : Int -> Bool
+f x = x /= 1
+"""
 
 pinnedFixIn : Bool -> String -> <Exec, FileWrite, FileRead, IO> Expectation
 pinnedFixIn withList dir =

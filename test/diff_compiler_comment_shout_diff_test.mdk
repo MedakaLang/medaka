@@ -395,8 +395,16 @@ selfCheckPairs = [
   },
   BlobPair {
     pairName = "accept-moved",
-    pairBefore = Some "-- 🔒 keep\nx = 1\ny = 2\n",
-    pairAfter = "x = 1\n-- 🔒 keep\ny = 2\n",
+    pairBefore = Some """
+-- 🔒 keep
+x = 1
+y = 2
+""",
+    pairAfter = """
+x = 1
+-- 🔒 keep
+y = 2
+""",
   },
 ]
 

@@ -434,7 +434,10 @@ import b.*
       "an unlocated member import alongside an alias of the same module",
       expectEqual
         [("foo", "a")]
-        (rowsOf (_ => True) "import a as A\nimport a.{foo}\n"),
+        (rowsOf (_ => True) """
+import a as A
+import a.{foo}
+"""),
     ),
     (
       "two wildcards keep both rows, so the name stays ambiguous",

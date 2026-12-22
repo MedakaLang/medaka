@@ -22,7 +22,13 @@ import test.{expectEqual, expectTrue, expectFalse}
 llOfFile : String -> String
 llOfFile body =
   let src =
-    "extern vmOpenSession : String -> Int\nextern vmLoadInput : Int -> Int -> Int -> Int\nextern vmLoadObject : Int -> Int -> Int\nextern vmExecuteReported : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int\nmain = let r = \{body} in if 7 / 2 == 3 then \"left\" else \"right\"\n"
+    """
+extern vmOpenSession : String -> Int
+extern vmLoadInput : Int -> Int -> Int -> Int
+extern vmLoadObject : Int -> Int -> Int
+extern vmExecuteReported : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int
+main = let r = \{body} in if 7 / 2 == 3 then "left" else "right"
+"""
   let stamped = stampModulePaths [("m", "site.mdk")] [("m", parseLocated src)]
   let decls = annotateProgram (grantWholeDomain (desugar (flatMap snd stamped)))
   let cp = lowerProgramEmitWith emptyFacts decls

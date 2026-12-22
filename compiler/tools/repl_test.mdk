@@ -65,14 +65,29 @@ test "the prompt prints source booleans, shadowing bindings and published constr
 
 test "the prompt accepts pattern and guarded definitions, recursive declarations and annotated expressions" =
   let source =
-    "left ((x, y), z) = x\nleft ((7, 8), 9)\nlet rec ident n = n\nident 5\nguarded n | otherwise = n\nguarded 7\nfoo = 3\nfoo : Int\nlet x = 1 in x + 1\n"
+    """
+left ((x, y), z) = x
+left ((7, 8), 9)
+let rec ident n = n
+ident 5
+guarded n | otherwise = n
+guarded 7
+foo = 3
+foo : Int
+let x = 1 in x + 1
+"""
   let expected =
     "medaka repl (:quit to exit, :reset to clear session)\n> val left : ((a, b), c) -> a\n> 7 : Int\n> val ident : a -> a\n> 5 : Int\n> val guarded : a -> a\n> 7 : Int\n> val foo : Int\n> 3 : Int\n> 2 : Int\n> "
   expectEqual (Ok (0, expected, "")) (prompt source)
 
 test "invalid interface and let inputs report prompt positions and the next expression runs" =
   let source =
-    "interface Speak a where speak : a -> String\ninterface X a where { a : b ; ... }\nlet y = 5\n2 + 3\n"
+    """
+interface Speak a where speak : a -> String
+interface X a where { a : b ; ... }
+let y = 5
+2 + 3
+"""
   let expected =
     "medaka repl (:quit to exit, :reset to clear session)\n> > > > 5 : Int\n> "
   let errors =
@@ -130,10 +145,20 @@ input text = (text, desugar (parse text))
 
 test "the start-up probe leaves an input that declares `main` out and keeps the later lines' numbers" =
   expectEqual
-    "a = 1\n\n\n\nb = 2\n"
+    """
+a = 1
+
+
+
+b = 2
+"""
     (probeSession [
       input "a = 1\n",
-      input "main : <Stdout> Unit\nmain =\n  println \"ran\"\n",
+      input """
+main : <Stdout> Unit
+main =
+  println "ran"
+""",
       input "b = 2\n",
     ])
 
@@ -143,7 +168,13 @@ test "a session's `main` is not run when a later binding is declared" = withScra
   (dir =>
     let marker = "\{dir}/ran"
     let source =
-      "main = writeFile \"\{marker}\" \"ran\"\na = 1\nboom = (panic \"late\" : Int)\nb = 2\n:q\n"
+      """
+main = writeFile "\{marker}" "ran"
+a = 1
+boom = (panic "late" : Int)
+b = 2
+:q
+"""
     match promptOnTreeEvaluator source
       Ok (code, out, err) => expectAll [
         expectEqual 0 code,
@@ -157,7 +188,17 @@ test "a session's `main` is not run when a later binding is declared" = withScra
 
 test "a runtime error is the error of its input, binds nothing, and the session goes on" =
   let source =
-    "x = 2\n1 / 0\npanic \"boom\"\ndeep n = if n == 0 then 0 else 1 + deep (n - 1)\ndeep 100000000\nx + 1\nboom = (panic \"late\" : Int)\nboom\nx\n"
+    """
+x = 2
+1 / 0
+panic "boom"
+deep n = if n == 0 then 0 else 1 + deep (n - 1)
+deep 100000000
+x + 1
+boom = (panic "late" : Int)
+boom
+x
+"""
   let expected =
     "\{banner}> val x : Int\n> > > val deep : (Eq a, Num a) => a -> Int\n> > 3 : Int\n> > > 2 : Int\n> "
   let errors =
@@ -173,7 +214,16 @@ test "a session under the require link policy runs against the linked standard l
 -- package, so no check of the input's bytecode sees them.
 test "an input starts no subprocess and opens no socket, by any route, and the session goes on" =
   let source =
-    "import io.{runCommandOk}\nrunCommand \"echo\" [\"hi\"]\nrunCommandOk \"echo\" [\"hi\"]\ngo x = runCommand \"echo\" [x]\ngo \"a\"\nimport net.{resolve}\nresolve \"localhost\"\n1 + 1\n"
+    """
+import io.{runCommandOk}
+runCommand "echo" ["hi"]
+runCommandOk "echo" ["hi"]
+go x = runCommand "echo" [x]
+go "a"
+import net.{resolve}
+resolve "localhost"
+1 + 1
+"""
   let expected =
     "\{banner}> > > > val go : String -> <Exec \"echo\"> Result String (Int, String, String)\n> > > > 2 : Int\n> "
   let noSubprocess =
@@ -190,7 +240,17 @@ test "an input starts no subprocess and opens no socket, by any route, and the s
 
 test "an import at the prompt serves the inputs after it, and a session name shadows an imported one" =
   let source =
-    "import list.{reverse}\nreverse [1, 2, 3]\nimport map as M\nm = M.fromList [(1, \"a\")]\nM.get 1 m\nreverse x = x\nreverse [1, 2]\nimport nosuchmodule\nm\n"
+    """
+import list.{reverse}
+reverse [1, 2, 3]
+import map as M
+m = M.fromList [(1, "a")]
+M.get 1 m
+reverse x = x
+reverse [1, 2]
+import nosuchmodule
+m
+"""
   let expected =
     "\{banner}> > [3, 2, 1] : List Int\n> > val m : Map Int String\n> Some \"a\" : Option String\n> val reverse : a -> a\n> [1, 2] : List Int\n> > fromList [(1, \"a\")] : Map Int String\n> "
   expectEqual
@@ -199,7 +259,15 @@ test "an import at the prompt serves the inputs after it, and a session name sha
 
 test "an import at the prompt binds its module's qualifier, and `as` names its own" =
   let source =
-    "import map\nMap.size (Map.singleton 1 2)\nimport hash_map.{fromList}\nHashMap.size (fromList [(1, 2), (3, 4)])\nimport set as S\nS.size (S.fromList [1, 2, 3])\nSet.size (S.fromList [1])\n"
+    """
+import map
+Map.size (Map.singleton 1 2)
+import hash_map.{fromList}
+HashMap.size (fromList [(1, 2), (3, 4)])
+import set as S
+S.size (S.fromList [1, 2, 3])
+Set.size (S.fromList [1])
+"""
   let expected = "\{banner}> > 1 : Int\n> > 2 : Int\n> > 3 : Int\n> > "
   expectEqual
     (Ok (0, expected, "<repl>: unbound variable `Set`\n"))
@@ -214,7 +282,29 @@ test "a function prints its general type and a value of a polymorphic type rende
 
 test "a type, an interface and an impl serve the inputs after them, and a type declared again leaves the earlier one working" =
   let source =
-    "data Color = Red | Green deriving (Debug, Eq)\ninterface Shout a where\n  shout : a -> String\n\nimpl Shout Color where\n  shout c = \"COLOR\"\n\nshout Red\nimpl Shout Int where\n  shout n = \"INT\"\n\nloud v = shout v ++ \"!\"\nloud 3\n[Red, Green]\nRed == Green\nc = Red\ndata Color = Blue | Red deriving (Debug)\nBlue\nc\nshout c\nshout Blue\n"
+    """
+data Color = Red | Green deriving (Debug, Eq)
+interface Shout a where
+  shout : a -> String
+
+impl Shout Color where
+  shout c = "COLOR"
+
+shout Red
+impl Shout Int where
+  shout n = "INT"
+
+loud v = shout v ++ "!"
+loud 3
+[Red, Green]
+Red == Green
+c = Red
+data Color = Blue | Red deriving (Debug)
+Blue
+c
+shout c
+shout Blue
+"""
   let expected =
     "\{banner}> type Color\n>     val shout : Shout a => a -> String\ninterface Shout\n>     > \"COLOR\" : String\n>     > val loud : Shout a => a -> String\n> \"INT!\" : String\n> [Red, Green] : List Color\n> False : Bool\n> val c : Color\n> type Color\n> Blue : Color\n> Red : Color\n> \"COLOR\" : String\n> > "
   let errors =
@@ -304,13 +394,24 @@ stageManifest _ None = Ok ()
 stageManifest dir (Some text) = writeFile "\{dir}/app/medaka.toml" text
 
 grantingManifest : String
-grantingManifest = "[package]\nname = \"app\"\nallow-internal = true\n"
+grantingManifest = """
+[package]
+name = "app"
+allow-internal = true
+"""
 
 plainManifest : String
-plainManifest = "[package]\nname = \"app\"\n"
+plainManifest = """
+[package]
+name = "app"
+"""
 
 faultedManifest : String
-faultedManifest = "[package]\nname = \"app\"\nsite-root = 5\n"
+faultedManifest = """
+[package]
+name = "app"
+site-root = 5
+"""
 
 internalRefusal : String
 internalRefusal = "`arrayGetUnsafe` is an internal-only primitive"
@@ -468,7 +569,11 @@ test "a reset session compiles an unchanged module it imports again" = withScrat
   (dir =>
     match (writeFile
       "\{dir}/bump.mdk"
-      "export\nbump : Int -> Int\nbump x = x + 1\n")
+      """
+export
+bump : Int -> Int
+bump x = x + 1
+""")
       Err e => fail "could not write the module: \{e}"
       Ok _ =>
         expectEqual

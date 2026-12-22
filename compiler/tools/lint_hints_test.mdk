@@ -194,7 +194,11 @@ test "a name the right side writes is guarded like the names it reads" = expectE
       "bound by the file",
       expectEqual
         (Some False)
-        (fixOf "hits p xs = length (filter p xs)\n\ncount p xs = 0\n"),
+        (fixOf """
+hits p xs = length (filter p xs)
+
+count p xs = 0
+"""),
     ),
     (
       "bound by a parameter",

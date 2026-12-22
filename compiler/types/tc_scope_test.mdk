@@ -137,7 +137,10 @@ originOf : Option IfaceRef -> Option String
 originOf o = map identityOf o
 
 ifaceSrc : String -> String
-ifaceSrc name = "interface \{name} a where\n  mth : a -> Int\n"
+ifaceSrc name = """
+interface \{name} a where
+  mth : a -> Int
+"""
 
 -- Two modules each declaring `mth` in a differently named interface.
 twoIfaces : List Mod
@@ -257,7 +260,11 @@ test "the reader's own interface beats an imported one" =
           Mod
             3
             "user"
-            "import ma.{mth}\ninterface IU a where\n  mth : a -> Int\n",
+            """
+import ma.{mth}
+interface IU a where
+  mth : a -> Int
+""",
         ])
   expectEqual (Some "user::IU") (originOf (methodIfaceHere m "mth"))
 
@@ -281,7 +288,10 @@ test "rung 2: a use-path that names only the interface decides when no path name
   ]
 
 test "rung 1 outranks rung 2 when both witness a declaration" =
-  let m = readTwo "import ma.{mth}\nimport mb.{IB}\n"
+  let m = readTwo """
+import ma.{mth}
+import mb.{IB}
+"""
   expectEqual (Some "ma::IA") (originOf (methodIfaceHere m "mth"))
 
 test "a path that names neither the method nor an interface of it admits nothing" =
@@ -292,8 +302,14 @@ test "a path that names neither the method nor an interface of it admits nothing
   ]
 
 test "two wildcard imports admit both declarations: no single winner, the set sorted" =
-  let m = readTwo "import ma.*\nimport mb.*\n"
-  let swapped = readTwo "import mb.*\nimport ma.*\n"
+  let m = readTwo """
+import ma.*
+import mb.*
+"""
+  let swapped = readTwo """
+import mb.*
+import ma.*
+"""
   expectAll [
     expectEqual None (originOf (methodIfaceHere m "mth")),
     expectEqual ["ma::IA", "mb::IB"] (admitted m "mth"),
@@ -333,7 +349,10 @@ test "a module alias is the last rung: it decides only when nothing else does" =
     expectEqual
       (Some "mb::IB")
       (originOf
-        (methodIfaceHere (readTwo "import ma as A\nimport mb.{mth}\n") "mth")),
+        (methodIfaceHere (readTwo """
+import ma as A
+import mb.{mth}
+""") "mth")),
   ]
 
 -- ── the alias-qualified supply ────────────────────────────────────────────
@@ -395,7 +414,10 @@ import mb.{mth as loc}
     (aliasMethodSpellings m.mcGraph "user" (readerProg m))
 
 test "a member alias is dropped when the module declares the local name itself" =
-  let m = readTwo "import mb.{mth as loc}\nloc = 1\n"
+  let m = readTwo """
+import mb.{mth as loc}
+loc = 1
+"""
   let kept = readTwo "import mb.{mth as loc}\n"
   expectAll [
     expectEqual
@@ -705,7 +727,10 @@ data V = Mk
 
 test "two imports that both witness a constructor leave the environment's entry" = expectAll
   [
-    expectEqual "Base" (ctorAfter "import ma.*\nimport mb.*\n"),
+    expectEqual "Base" (ctorAfter """
+import ma.*
+import mb.*
+"""),
     expectEqual "Base" (ctorAfter ""),
     expectEqual "Base" (ctorAfter "import mb.{other}\n"),
   ]

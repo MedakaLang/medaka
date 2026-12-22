@@ -60,7 +60,16 @@ test "jsffi: each fixture under the stub host prints what WASM-SEMANTICS section
     (scratch => expectAll [
       runsAs scratch "roundtrip" (
         0,
-        "HELLO\n\nHÉLLO WÖRLD ✓ 𝄞\n[VALUE]\n4611686018427387903\n-4611686018427387904\n42\n[42]\n",
+        """
+HELLO
+
+HÉLLO WÖRLD ✓ 𝄞
+[VALUE]
+4611686018427387903
+-4611686018427387904
+42
+[42]
+""",
         "",
       ),
       runsAs scratch "int_max" (1, "", intRangeMsg "jsIntMax"),

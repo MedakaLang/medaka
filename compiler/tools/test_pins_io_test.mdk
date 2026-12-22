@@ -27,7 +27,19 @@ writeTree root ((rel, text) :: rest) = do
 
 propLedger : String -> Int -> String
 propLedger file issue =
-  "version = 1\n\n[[pin]]\nfile = \"\{file}\"\nkind = \"prop\"\nname = \"known law\"\nengine = \"native\"\nissue = \{intToString issue}\nseed = 1\ncases = 1\nfailure = \"false\"\n"
+  """
+version = 1
+
+[[pin]]
+file = "\{file}"
+kind = "prop"
+name = "known law"
+engine = "native"
+issue = \{intToString issue}
+seed = 1
+cases = 1
+failure = "false"
+"""
 
 contextIssue : PinContext -> Option Int
 contextIssue ctx = match ctx.contextPins
@@ -41,10 +53,16 @@ nearestProjectExpectation : Unit -> <Exec, FileRead, FileWrite, IO> Expectation
 nearestProjectExpectation () = match fixtureRoot "nearest"
   Err err => fail err
   Ok root => match writeTree root [
-    ("medaka.toml", "[package]\nname = \"outer\"\n"),
+    ("medaka.toml", """
+[package]
+name = "outer"
+"""),
     ("medaka-test-pins.toml", propLedger "outer.mdk" 1),
     ("outer.mdk", "main = 1\n"),
-    ("nested/medaka.toml", "[package]\nname = \"nested\"\n"),
+    ("nested/medaka.toml", """
+[package]
+name = "nested"
+"""),
     ("nested/medaka-test-pins.toml", propLedger "main.mdk" 2),
     ("nested/main.mdk", "main = 1\n"),
   ]
@@ -107,7 +125,10 @@ ledgerEscapeExpectation () = match fixtureRoot "ledger_escape"
     let project = joinPath root "project"
     match writeTree root [
       ("outside/medaka-test-pins.toml", propLedger "selected.mdk" 9),
-      ("project/medaka.toml", "[package]\nname = \"p\"\n"),
+      ("project/medaka.toml", """
+[package]
+name = "p"
+"""),
       ("project/selected.mdk", "main = 1\n"),
     ]
       Err err => fail err
@@ -147,7 +168,10 @@ brokenLedgerExpectation : Unit -> <Exec, FileRead, FileWrite, IO> Expectation
 brokenLedgerExpectation () = match fixtureRoot "broken_ledger"
   Err err => fail err
   Ok root => match writeTree root [
-    ("medaka.toml", "[package]\nname = \"p\"\n"),
+    ("medaka.toml", """
+[package]
+name = "p"
+"""),
     ("main.mdk", "main = 1\n"),
   ]
     Err err => fail err
@@ -172,7 +196,10 @@ multiDirectoryExpectation : Unit -> <Exec, FileRead, FileWrite, IO> Expectation
 multiDirectoryExpectation () = match fixtureRoot "multidir"
   Err err => fail err
   Ok root => match writeTree root [
-    ("medaka.toml", "[package]\nname = \"p\"\n"),
+    ("medaka.toml", """
+[package]
+name = "p"
+"""),
     ("medaka-test-pins.toml", propLedger "src/nested/main.mdk" 4),
     ("src/nested/main.mdk", "main = 1\n"),
   ]
@@ -191,7 +218,10 @@ stalePathExpectation : Unit -> <Exec, FileRead, FileWrite, IO> Expectation
 stalePathExpectation () = match fixtureRoot "stale"
   Err err => fail err
   Ok root => match writeTree root [
-    ("medaka.toml", "[package]\nname = \"p\"\n"),
+    ("medaka.toml", """
+[package]
+name = "p"
+"""),
     ("medaka-test-pins.toml", propLedger "gone.mdk" 5),
     ("main.mdk", "main = 1\n"),
   ]
@@ -208,7 +238,10 @@ referencedDirectoryExpectation : Unit ->
 referencedDirectoryExpectation () = match fixtureRoot "directory"
   Err err => fail err
   Ok root => match writeTree root [
-    ("medaka.toml", "[package]\nname = \"p\"\n"),
+    ("medaka.toml", """
+[package]
+name = "p"
+"""),
     ("medaka-test-pins.toml", propLedger "not_a_file.mdk" 6),
     ("main.mdk", "main = 1\n"),
   ]
@@ -230,7 +263,10 @@ escapedAliasExpectation () = match fixtureRoot "alias"
     let project = joinPath root "project"
     match writeTree root [
       ("outside/main.mdk", "main = 1\n"),
-      ("project/medaka.toml", "[package]\nname = \"p\"\n"),
+      ("project/medaka.toml", """
+[package]
+name = "p"
+"""),
       ("project/medaka-test-pins.toml", propLedger "linked/main.mdk" 7),
       ("project/selected.mdk", "main = 1\n"),
     ]
@@ -252,7 +288,10 @@ internalAliasExpectation : Unit -> <Exec, FileRead, FileWrite, IO> Expectation
 internalAliasExpectation () = match fixtureRoot "internal_alias"
   Err err => fail err
   Ok root => match writeTree root [
-    ("medaka.toml", "[package]\nname = \"p\"\n"),
+    ("medaka.toml", """
+[package]
+name = "p"
+"""),
     ("medaka-test-pins.toml", propLedger "alias.mdk" 8),
     ("actual.mdk", "main = 1\n"),
     ("selected.mdk", "main = 1\n"),

@@ -17,7 +17,10 @@ srcA : String
 srcA = "main = 1\n"
 
 srcB : String
-srcB = "f x = x + 1\nmain = f 2\n"
+srcB = """
+f x = x + 1
+main = f 2
+"""
 
 shown : (List Token, List (Int, Int)) -> (List String, List (Int, Int))
 shown (toks, offs) = (map tokenToString toks, offs)
@@ -46,12 +49,25 @@ test "a value main becomes a unit function" =
 test "a main signature gains a Unit argument" =
   expectEqual
     "__probe_user_main__ : Unit -> <Stdout> Unit\n__probe_user_main__ () = println \"hi\"\n"
-    (renameUserMain "main : <Stdout> Unit\nmain = println \"hi\"\n")
+    (renameUserMain """
+main : <Stdout> Unit
+main = println "hi"
+""")
 
 test "a source with no top-level main is unchanged" =
   expectEqual
-    "f x =\n  let main = x\n  main\n-- main = 1\n"
-    (renameUserMain "f x =\n  let main = x\n  main\n-- main = 1\n")
+    """
+f x =
+  let main = x
+  main
+-- main = 1
+"""
+    (renameUserMain """
+f x =
+  let main = x
+  main
+-- main = 1
+""")
 
 test "a shebang line is emptied and main still becomes a unit function" =
   expectEqual
@@ -61,7 +77,11 @@ test "a shebang line is emptied and main still becomes a unit function" =
 test "a signature continued on a later line still makes main a unit function" =
   expectEqual
     "__probe_user_main__ : Unit ->\n  <Stdout> Unit\n__probe_user_main__ () = println \"hi\"\n"
-    (renameUserMain "main :\n  <Stdout> Unit\nmain = println \"hi\"\n")
+    (renameUserMain """
+main :
+  <Stdout> Unit
+main = println "hi"
+""")
 
 test "a clause whose = is on the next line still makes main a unit function" =
   expectEqual

@@ -49,7 +49,21 @@ test "probe namespaces avoid occupied bindings and aliases without rewriting sou
 
 source : String
 source =
-  "counterA : Ref Int\ncounterA = Ref 0\ncounterB : Ref Int\ncounterB = Ref 0\nprop \"first\" (n : Int) =\n  let prior = !counterA\n  let _ = counterA := prior + 1\n  !counterA == prior + 1 && n == n\nprop \"second\" (n : Int) =\n  let prior = !counterB\n  let _ = counterB := prior + 1\n  !counterB == prior + 1 && n == n\nprop \"observer\" (n : Int) = !counterA == 3 && !counterB == 7 && n == n\n"
+  """
+counterA : Ref Int
+counterA = Ref 0
+counterB : Ref Int
+counterB = Ref 0
+prop "first" (n : Int) =
+  let prior = !counterA
+  let _ = counterA := prior + 1
+  !counterA == prior + 1 && n == n
+prop "second" (n : Int) =
+  let prior = !counterB
+  let _ = counterB := prior + 1
+  !counterB == prior + 1 && n == n
+prop "observer" (n : Int) = !counterA == 3 && !counterB == 7 && n == n
+"""
 
 withTarget : (String -> <Exec, IO> Expectation) -> <Exec, IO> Expectation
 withTarget inspect = match makeTempDir ()
@@ -59,7 +73,10 @@ withTarget inspect = match makeTempDir ()
     let written = do
       _ <- writeFile
         "\{dir}/medaka.toml"
-        "[package]\nname = \"native_prop_requests\"\n"
+        """
+[package]
+name = "native_prop_requests"
+"""
       writeFile target source
     let result = match written
       Err message => fail message
@@ -283,7 +300,17 @@ test "native runtime failures retain the requested replay seed and budget" = wit
 -- The probe splices this target, so the probe declares the prelude's shape too.
 coreShapedSource : String
 coreShapedSource =
-  "data Ordering = LT | EQ | GT\n\ninterface Foldable f where\n  foldr : (a -> b -> b) -> b -> f a -> b\n\nid2 : a -> a\nid2 x = x\n\nprop \"id\" (xs : List Int) (a : Array Int) = id2 xs == xs && arrayLength a >= 0\n"
+  """
+data Ordering = LT | EQ | GT
+
+interface Foldable f where
+  foldr : (a -> b -> b) -> b -> f a -> b
+
+id2 : a -> a
+id2 x = x
+
+prop "id" (xs : List Int) (a : Array Int) = id2 xs == xs && arrayLength a >= 0
+"""
 
 test "a target declaring the prelude's shape runs its laws natively" = withTarget
   (target => match writeFile target coreShapedSource
@@ -425,7 +452,10 @@ test "a module no spelling reaches makes its law a capability result that says w
 
 test "native source closes every recursive plan behind shared helpers" =
   let text =
-    "data Tree a = Leaf a | Fork (List (Tree a)) (Tree a)\nprop \"shape\" (left : List (Tree Int)) (right : Tree Int) = left == left && right == right\n"
+    """
+data Tree a = Leaf a | Fork (List (Tree a)) (Tree a)
+prop "shape" (left : List (Tree Int)) (right : Tree Int) = left == left && right == right
+"""
   match rendered text
     Err message => fail message
     Ok probe => match parse probe
@@ -452,7 +482,10 @@ test "native source salts helper globals without rewriting user globals" =
 
 test "native source renders named fields as one string expression" =
   let text =
-    "data Sample = Sample { __np_field : Int, ready : Bool }\nprop \"shape\" (__np_value : Sample) = __np_value == __np_value\n"
+    """
+data Sample = Sample { __np_field : Int, ready : Bool }
+prop "shape" (__np_value : Sample) = __np_value == __np_value
+"""
   match rendered text
     Err message => fail message
     Ok probe => match parse probe
@@ -464,7 +497,10 @@ test "native source renders named fields as one string expression" =
 
 test "native source renders one generator per plan across properties" =
   let text =
-    "prop \"a\" (xs : List Int) = xs == xs\nprop \"b\" (ys : List Int) = ys == ys\n"
+    """
+prop "a" (xs : List Int) = xs == xs
+prop "b" (ys : List Int) = ys == ys
+"""
   match renderedFor ["a", "b"] text
     Err message => fail message
     Ok probe =>
@@ -551,7 +587,13 @@ test "native source spells a section after a b-prime binder" = expectProbeRelexe
 
 test "native source prints a do block's origin marker" = expectProbeRelexes
   "a do block with a refutable pattern"
-  "prop \"shape\" (n : Int) =\n  let r = do\n    Some x <- Some (Some n)\n    Some (x + 1)\n  r == Some (n + 1)\n"
+  """
+prop "shape" (n : Int) =
+  let r = do
+    Some x <- Some (Some n)
+    Some (x + 1)
+  r == Some (n + 1)
+"""
   (probe => expectEqual 0 (countOccurrences "$" probe))
 
 -- Draw-order pin: the generator section of a rendered probe fixes which RNG
@@ -559,7 +601,11 @@ test "native source prints a do block's origin marker" = expectProbeRelexes
 -- exactly this text when the recursion bound changes.
 drawOrderSource : String
 drawOrderSource =
-  "data Shape = Dot Int | Pair Int Bool | Blank\ndata Tree = Leaf | Fork Tree Tree\nprop \"shape\" (x : Int) (l : List Int) (s : Shape) (t : Tree) (p : (Int, Option Int)) = x == x\n"
+  """
+data Shape = Dot Int | Pair Int Bool | Blank
+data Tree = Leaf | Fork Tree Tree
+prop "shape" (x : Int) (l : List Int) (s : Shape) (t : Tree) (p : (Int, Option Int)) = x == x
+"""
 
 generatorLines : List String -> List String
 generatorLines [] = []

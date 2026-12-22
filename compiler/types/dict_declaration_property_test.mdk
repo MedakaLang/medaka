@@ -180,9 +180,18 @@ genSigProgram : List Cls -> List Cls -> List Cls -> String
 genSigProgram declared used instances = join "" [
   "extern anInt : Int\n",
   "extern sum3 : Int -> Int -> Int -> Int\n",
-  "interface Sz a where\n  sz : a -> Int\n",
-  "interface Tg a requires Sz a where\n  tg : a -> Int\n",
-  "interface Nm a where\n  nm : a -> Int\n",
+  """
+interface Sz a where
+  sz : a -> Int
+""",
+  """
+interface Tg a requires Sz a where
+  tg : a -> Int
+""",
+  """
+interface Nm a where
+  nm : a -> Int
+""",
   "data T = T\n",
   join
     ""
@@ -262,25 +271,31 @@ ordered Swapped xs = reverse xs
 
 identityBase : String
 identityBase =
-  "public export data T = T\n"
-    ++ "export interface Sh a where\n  sh : a -> Int\n"
-    ++ "extern anInt : Int\n"
-    ++ "export impl Sh T where\n  sh x = anInt\n"
-    ++ "export f : Sh a => a -> Int\n"
-    ++ "f x = sh x\n"
-    ++ "export tupB : Int -> (Int, String)\n"
-    ++ "tupB n = (n, \"s\")\n"
+  """
+public export data T = T
+export interface Sh a where
+  sh : a -> Int
+extern anInt : Int
+export impl Sh T where
+  sh x = anInt
+export f : Sh a => a -> Int
+f x = sh x
+export tupB : Int -> (Int, String)
+tupB n = (n, "s")
+"""
 
 identityLeft : String
 identityLeft =
-  "import base.{sh}\n"
-    ++ "export import base.{T(..), Sh, f}\n"
-    ++ "export mkL : Int -> T\n"
-    ++ "mkL n = T\n"
-    ++ "export useL : Sh a => a -> Int\n"
-    ++ "useL x = sh x\n"
-    ++ "export tupL : Int -> (Int, String)\n"
-    ++ "tupL n = (n, \"t\")\n"
+  """
+import base.{sh}
+export import base.{T(..), Sh, f}
+export mkL : Int -> T
+mkL n = T
+export useL : Sh a => a -> Int
+useL x = sh x
+export tupL : Int -> (Int, String)
+tupL n = (n, "t")
+"""
 
 -- The entry of a same-declaration graph: each kind is imported from `base`
 -- and from `left`, which re-exports it.
@@ -305,41 +320,75 @@ sameEntry KTuple o =
 -- Module `m<i>`'s own declaration of the kind's name.
 distinctModule : Kind -> Int -> String
 distinctModule KType i =
-  "public export data T = T\nexport mk\{intToString i} : Int -> T\nmk\{intToString i} n = T\n"
+  """
+public export data T = T
+export mk\{intToString i} : Int -> T
+mk\{intToString i} n = T
+"""
 distinctModule KIface 1 =
-  "import base.{T(..)}\n"
-    ++ "export interface Sh a where\n  sh : a -> Int\n"
-    ++ "extern anInt : Int\n"
-    ++ "export impl Sh T where\n  sh x = anInt\n"
-    ++ "export use1 : Sh a => a -> Int\nuse1 x = sh x\n"
+  """
+import base.{T(..)}
+export interface Sh a where
+  sh : a -> Int
+extern anInt : Int
+export impl Sh T where
+  sh x = anInt
+export use1 : Sh a => a -> Int
+use1 x = sh x
+"""
+
 distinctModule KIface _ =
-  "export interface Sh a where\n  sh : a -> Int\n"
-    ++ "export use2 : Sh a => a -> Int\nuse2 x = sh x\n"
+  """
+export interface Sh a where
+  sh : a -> Int
+export use2 : Sh a => a -> Int
+use2 x = sh x
+"""
+
 distinctModule KBinding 1 =
-  "export interface Sh a where\n  sh : a -> Int\n"
-    ++ "export f : Sh a => a -> Int\nf x = sh x\n"
+  """
+export interface Sh a where
+  sh : a -> Int
+export f : Sh a => a -> Int
+f x = sh x
+"""
+
 distinctModule KBinding _ =
-  "extern anInt : Int\nexport f : a -> Int\nf x = anInt\n"
+  """
+extern anInt : Int
+export f : a -> Int
+f x = anInt
+"""
+
 distinctModule KTuple i =
   "export tup\{intToString i} : Int -> (Int, String)\ntup\{intToString i} n = (n, \"s\")\n"
 
 distinctEntry : Kind -> Side -> Order -> String
 distinctEntry KType side o = join "" [
   join "" (ordered o ["import m1.{mk1}\n", "import m2.{mk2}\n"]),
-  "extern same : a -> a -> a\nextern anInt : Int\n",
+  """
+extern same : a -> a -> a
+extern anInt : Int
+""",
   distinctUse KType side,
 ]
 distinctEntry KIface side o =
   join
       ""
       (ordered o [
-        "import base.{T(..)}\nimport m1.{use1}\n", "import m2.{use2}\n"
+        """
+import base.{T(..)}
+import m1.{use1}
+""", "import m2.{use2}\n"
       ])
     ++ distinctUse KIface side
 distinctEntry KBinding side _ = distinctUse KBinding side
 distinctEntry KTuple side o = join "" [
   join "" (ordered o ["import m1.{tup1}\n", "import m2.{tup2}\n"]),
-  "extern same : a -> a -> a\nextern anInt : Int\n",
+  """
+extern same : a -> a -> a
+extern anInt : Int
+""",
   distinctUse KTuple side,
 ]
 
@@ -349,9 +398,19 @@ distinctUse KType SSecond = "probe = same (mk1 anInt) (mk2 anInt)\n"
 distinctUse KIface SFirst = "probe = use1 T\n"
 distinctUse KIface SSecond = "probe = use2 T\n"
 distinctUse KBinding SFirst =
-  "import m1.{f}\nextern anyv : a\nprobe = f (anyv : String)\n"
+  """
+import m1.{f}
+extern anyv : a
+probe = f (anyv : String)
+"""
+
 distinctUse KBinding SSecond =
-  "import m2.{f}\nextern anyv : a\nprobe = f (anyv : String)\n"
+  """
+import m2.{f}
+extern anyv : a
+probe = f (anyv : String)
+"""
+
 distinctUse KTuple SFirst = "probe = same (tup1 anInt) (tup1 anInt)\n"
 distinctUse KTuple SSecond = "probe = same (tup1 anInt) (tup2 anInt)\n"
 
@@ -516,12 +575,27 @@ public export data PhantomUse = UseUnderGiven | UseBare deriving (Eq, Debug)
 phantomProgram : PhantomUse -> Bool -> String
 phantomProgram use blanket = join "" [
   "extern anyv : a\n",
-  "interface Mk a where\n  mk : Int -> a\n  phantom : Int\n",
+  """
+interface Mk a where
+  mk : Int -> a
+  phantom : Int
+""",
   "data Red = Red Int\n",
-  "impl Mk Red where\n  mk n = Red n\n  phantom = 7\n",
-  if blanket then "impl Mk a where\n  mk n = anyv\n  phantom = 7\n" else "",
+  """
+impl Mk Red where
+  mk n = Red n
+  phantom = 7
+""",
+  if blanket then """
+impl Mk a where
+  mk n = anyv
+  phantom = 7
+""" else "",
   match use
-    UseUnderGiven => "f : Mk a => a -> Int\nf x = phantom\n"
+    UseUnderGiven => """
+f : Mk a => a -> Int
+f x = phantom
+"""
     UseBare => "probe = (phantom : Int)\n",
 ]
 
@@ -605,11 +679,29 @@ operandValue OStr = "\"s\""
 -- instance, at `Int`. The law prelude already declares `Num` that way.
 preludeClass : Op -> String
 preludeClass OpEq =
-  "interface Eq a where\n  eq : a -> a -> Bool\nimpl Eq Int where\n  eq x y = True\n"
+  """
+interface Eq a where
+  eq : a -> a -> Bool
+impl Eq Int where
+  eq x y = True
+"""
+
 preludeClass OpOrd =
-  "interface Ord a where\n  compare : a -> a -> Int\nimpl Ord Int where\n  compare x y = 0\n"
+  """
+interface Ord a where
+  compare : a -> a -> Int
+impl Ord Int where
+  compare x y = 0
+"""
+
 preludeClass OpAppend =
-  "interface Semigroup a where\n  append : a -> a -> a\nimpl Semigroup Int where\n  append x y = x\n"
+  """
+interface Semigroup a where
+  append : a -> a -> a
+impl Semigroup Int where
+  append x y = x
+"""
+
 preludeClass OpAdd = ""
 
 -- A program class spelled like the operator's, with an instance at each
@@ -617,9 +709,15 @@ preludeClass OpAdd = ""
 -- program binds no `fromInt` (#3956).
 userClass : Op -> List Operand -> String
 userClass op ats =
-  let header = "interface \{opClass op} a where\n  userOp : a -> Int\n"
+  let header = """
+interface \{opClass op} a where
+  userOp : a -> Int
+"""
   let instance =
-    t => "impl \{opClass op} \{operandType t} where\n  userOp x = 0\n"
+    t => """
+impl \{opClass op} \{operandType t} where
+  userOp x = 0
+"""
   header ++ join "" (map instance (uniqueBy (==) ats))
 
 operatorProgram : Op -> Bool -> List Operand -> Operand -> String

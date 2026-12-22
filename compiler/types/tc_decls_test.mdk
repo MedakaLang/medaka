@@ -1283,8 +1283,16 @@ twoFooSources : Bool -> List Bool -> List (String, String)
 twoFooSources bFirst forms =
   let both = ["export import a.*\n", "export import b.*\n"]
   [
-      ("a", "export foo : Int\nfoo = 2\nexport bar : Int\nbar = 3\n"),
-      ("b", "export foo : Int\nfoo = 5\n"),
+      ("a", """
+export foo : Int
+foo = 2
+export bar : Int
+bar = 3
+"""),
+      ("b", """
+export foo : Int
+foo = 5
+"""),
       ("h1", joinWith "" (if bFirst then reverseL both else both)),
     ]
     ++ zipWith
@@ -1311,10 +1319,24 @@ prop "every hop of a hub chain carries the same declarations per name as the fir
 
 test "a hub's own declaration settles a name it also carries twice" =
   let envs = envsOf [
-    ("a", "export foo : Int\nfoo = 2\n"),
-    ("b", "export foo : Int\nfoo = 5\n"),
-    ("h1", "export import a.*\nexport import b.*\n"),
-    ("h2", "export import h1.*\n\nexport foo : Int\nfoo = 9\n"),
+    ("a", """
+export foo : Int
+foo = 2
+"""),
+    ("b", """
+export foo : Int
+foo = 5
+"""),
+    ("h1", """
+export import a.*
+export import b.*
+"""),
+    ("h2", """
+export import h1.*
+
+export foo : Int
+foo = 9
+"""),
     ("h3", "export import h2.*\n"),
   ]
   expectEqual
@@ -1323,10 +1345,16 @@ test "a hub's own declaration settles a name it also carries twice" =
 
 test "one declaration reached by two paths is one row at every later hop" =
   let envs = envsOf [
-    ("a", "export foo : Int\nfoo = 2\n"),
+    ("a", """
+export foo : Int
+foo = 2
+"""),
     ("pa", "export import a.*\n"),
     ("pb", "export import a.*\n"),
-    ("h1", "export import pa.*\nexport import pb.{foo}\n"),
+    ("h1", """
+export import pa.*
+export import pb.{foo}
+"""),
     ("h2", "export import h1.*\n"),
   ]
   expectEqual
