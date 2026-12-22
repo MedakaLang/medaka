@@ -44,7 +44,7 @@
 import frontend.ast.{
   TyConOrigin(..),
   noBinderId,
-  unminted,
+  unwrittenOp,
   Lit(..),
   Loc(..),
   noDeclLoc,
@@ -221,7 +221,7 @@ ordOps : List String
 ordOps = ["<", ">", "<=", ">="]
 
 binop : String -> Expr -> Expr -> Expr
-binop op l r = EBinOp op l r unminted
+binop op l r = EBinOp op l r unwrittenOp
 
 filterScopeTy : Gty -> List (String, Gty) -> List (String, Gty)
 filterScopeTy _ [] = []
@@ -529,7 +529,7 @@ invOrd ctx a =
   let y = genData ctx (adtName a) 2
   [
     binop "==" (binop "<" x y) (EApp (EApp (EVar "lt") x) y),
-    EUnOp "not" (binop "&&" (binop "<" x y) (binop "<" y x)) unminted,
+    EUnOp "not" (binop "&&" (binop "<" x y) (binop "<" y x)) unwrittenOp,
     binop "<=" x x,
   ]
 
@@ -540,7 +540,7 @@ invOrdTrans ctx =
   let c = genExpr ctx GInt 1
   binop
     "||"
-    (EUnOp "not" (binop "&&" (binop "<=" a b) (binop "<=" b c)) unminted)
+    (EUnOp "not" (binop "&&" (binop "<=" a b) (binop "<=" b c)) unwrittenOp)
     (binop "<=" a c)
 
 -- ── program assembly ────────────────────────────────────────────────────────

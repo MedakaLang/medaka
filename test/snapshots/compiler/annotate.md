@@ -234,9 +234,9 @@ annotateKv : List (List String) -> (Expr, Expr) -> (Expr, Expr)
 annotateKv fr (k, v) = (annotateExpr fr k, annotateExpr fr v)
 
 annotateSection : List (List String) -> Section -> Section
-annotateSection _ (SecBare op) = SecBare op
-annotateSection fr (SecRight op e) = SecRight op (annotateExpr fr e)
-annotateSection fr (SecLeft e op) = SecLeft (annotateExpr fr e) op
+annotateSection _ (SecBare op at) = SecBare op at
+annotateSection fr (SecRight op e at) = SecRight op (annotateExpr fr e) at
+annotateSection fr (SecLeft e op at) = SecLeft (annotateExpr fr e) op at
 
 -- ── annotateDecl ──────────────────────────────────────────────────────────
 -- a top-level function's params become per-parameter frames (the only local
@@ -383,9 +383,9 @@ annotateProgram prog = map annotateDecl prog
 (DTypeSig false "annotateKv" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "annotateKv" ((PVar "fr") (PTuple (PVar "k") (PVar "v"))) (ETuple (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "k")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "v"))))
 (DTypeSig false "annotateSection" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "annotateSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
-(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))))
-(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "op")))
+(DFunDef false "annotateSection" (PWild (PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "SecBare") (EVar "op")) (EVar "at")))
+(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "at")))
+(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig false "annotateDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "annotateDecl" ((PCon "DFunDef" (PVar "p") (PVar "n") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "p")) (EVar "n")) (EVar "pats")) (EApp (EApp (EVar "annotateExpr") (EApp (EVar "paramFrames") (EVar "pats"))) (EVar "body"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "annotateDecl" ((PCon "DProp" (PVar "p") (PVar "n") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "p")) (EVar "n")) (EVar "params")) (EApp (EApp (EVar "annotateExpr") (EListLit (EApp (EApp (EVar "map") (EVar "propParamName")) (EVar "params")))) (EVar "body"))))
@@ -490,9 +490,9 @@ annotateProgram prog = map annotateDecl prog
 (DTypeSig false "annotateKv" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "annotateKv" ((PVar "fr") (PTuple (PVar "k") (PVar "v"))) (ETuple (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "k")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "v"))))
 (DTypeSig false "annotateSection" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "annotateSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
-(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))))
-(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "op")))
+(DFunDef false "annotateSection" (PWild (PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "SecBare") (EVar "op")) (EVar "at")))
+(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "at")))
+(DFunDef false "annotateSection" ((PVar "fr") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EApp (EVar "annotateExpr") (EVar "fr")) (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig false "annotateDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "annotateDecl" ((PCon "DFunDef" (PVar "p") (PVar "n") (PVar "pats") (PVar "body") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "p")) (EVar "n")) (EVar "pats")) (EApp (EApp (EVar "annotateExpr") (EApp (EVar "paramFrames") (EVar "pats"))) (EVar "body"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "annotateDecl" ((PCon "DProp" (PVar "p") (PVar "n") (PVar "params") (PVar "body"))) (EApp (EApp (EApp (EApp (EVar "DProp") (EVar "p")) (EVar "n")) (EVar "params")) (EApp (EApp (EVar "annotateExpr") (EListLit (EApp (EApp (EMethodRef "map") (EVar "propParamName")) (EVar "params")))) (EVar "body"))))

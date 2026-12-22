@@ -1733,6 +1733,10 @@ main =
   println (has 2 Set { 1, 2, 3 })
 ```
 
+One brace holds one kind of item: `field = value` and bare field names, `key => value`
+entries, or single elements. The first item that is not a bare name says which, and an
+item of another kind, as in `Set { 1, 2 => 3 }`, is a parse error.
+
 ## Comments
 
 ```medaka

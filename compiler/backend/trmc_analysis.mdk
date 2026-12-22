@@ -958,7 +958,7 @@ dispDetectGo : (String -> String) ->
   OrdMap Unit ->
   OrdMap Unit ->
   List DispGroup
--- Bound: the formatter lays this where-go head out as a line the parser rejects (#4896); convert then.
+-- Bound: a where-local go would take 14 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 dispDetectGo _ _ _ _ _ _ _ _ _ _ [] accepted _ _ = reverseL accepted
 dispDetectGo cf isFn fa s1 fnSet bindIx headsMap headsIx implHeads consTargets (b :: rest) accepted claimed doomed =
@@ -1323,7 +1323,7 @@ dispGrow : (String -> String) ->
   OrdMap String ->
   OrdMap Unit ->
   (Option (List String), OrdMap Unit)
--- Bound: the formatter lays this where-go head out as a line the parser rejects (#4896); convert then.
+-- Bound: a where-local go would take 13 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 dispGrow _ _ _ _ _ _ _ [] [] accRev _ _ doomed =
   (Some (reverseL accRev), doomed)
@@ -1394,7 +1394,7 @@ dispAddNew : List String ->
   OrdMap String ->
   List String ->
   Option (List String, OrdMap Unit, OrdMap String, List String)
--- Bound: the formatter lays this where-go head out as a line the parser rejects (#4896); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 dispAddNew [] _ _ _ accRev accSet parents addedRev =
   Some (accRev, accSet, parents, addedRev)

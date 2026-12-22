@@ -1,11 +1,11 @@
 import async.{run, spawn, sleep, liftIO}
+import async.cancel_token
+import async.deadline
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), OutputStream(..),
-  pollExit, dispose
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..),
+  OutputStream(..), pollExit, dispose
 }
-import process_async.{
-  after, newCancelToken, startUntil, readUntil, StartResult(..)
-}
+import process_async.{startUntil, readUntil, StartResult(..)}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -20,9 +20,8 @@ options = SpawnOptions {
 }
 
 main =
-  let deadline = run (after (millis 5000))
-  let started =
-    run (startUntil "/bin/sh" options deadline (newCancelToken ()))
+  let deadline = run (Deadline.after (millis 5000))
+  let started = run (startUntil "/bin/sh" options deadline CancelToken.never)
   let passed = match started
     Ok (Started p) =>
       let disposed = Ref False
@@ -34,7 +33,7 @@ main =
           (Ok (Some _), Ok _) => True
           _ => False))
       let reading = deferThen (spawn control) (_ =>
-        readUntil p ChildStdout 100 deadline (newCancelToken ()))
+        readUntil p ChildStdout 100 deadline CancelToken.never)
       let outcome = run reading
       match outcome
         Err ProcessClosed => !disposed

@@ -5,9 +5,9 @@
    `supervisor.callTool`, and each call runs as a task of its own, so a slow
    one holds up nothing but later calls about the same checkout. -}
 
-import async.{
-  Async, Semaphore, expired, liftIO, newSemaphore, sleep, spawn, withPermit
-}
+import async.{Async, Semaphore, liftIO, newSemaphore, sleep, spawn, withPermit}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import bytes.{Bytes, encodeUtf8, decodeUtf8}
 import docs_tools.{
   Library, ResultForm(..), docsTools, searchDocs, showDocs, textProperty
@@ -17,10 +17,7 @@ import framing as Framing
 import json.{
   Json(..), jArray, jObject, get, asArray, asObject, asString, parse, render
 }
-import process_async.{
-  CancelToken, Deadline, deadlineWait, ReadResult(..), WriteResult(..), after,
-  cancel, cancelled, newCancelToken
-}
+import process_async.{ReadResult(..), WriteResult(..)}
 import stdio_async.{Stdio, StdioError(..), readUntil, writeUntil}
 import string as Str
 import supervisor.{
@@ -61,19 +58,19 @@ serve : Offer ->
   Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
 serve offer sup stdio = defer
   writing <- newSemaphore 1
+  hangUp <- CancelToken.new ()
   let server = Server {
     offer = offer,
     sup = sup,
     stdio = stdio,
     writing = writing,
     running = Ref [],
-    hangUp = newCancelToken (),
+    hangUp = hangUp,
   }
   spawn (sweepIdle sup)
-  forever <- after (seconds 315360000)
-  listen server forever
-  liftIO (_ => each (snd >> cancel) !server.running)
-  grace <- after (seconds 2)
+  listen server Deadline.never
+  cancelAll (map snd !server.running)
+  grace <- Deadline.after (seconds 2)
   drain server grace
   close sup
 
@@ -86,10 +83,17 @@ stdioReason StdioClosed = "the streams are closed"
 stdioReason (StdioInvalid why) = why
 stdioReason (StdioFailed _ why) = why
 
+-- Cancels each token in turn.
+cancelAll : List CancelToken -> Async e Unit
+cancelAll [] = deferPure ()
+cancelAll (token :: rest) = defer
+  CancelToken.cancel token
+  cancelAll rest
+
 -- Waits for the calls cancelled above to let go of their workers. Answers not
 -- written by [grace] are given up.
 drain : Server ->
-  Deadline <Clock, Exec, FileRead, Stderr, Stdin, Stdout> ->
+  Deadline ->
   Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
 drain server grace = go ()
   where
@@ -97,12 +101,12 @@ drain server grace = go ()
       [] => deferPure ()
       _ => defer
         sleep (millis 5)
-        late <- expired (deadlineWait grace)
-        if late then liftIO (_ => cancel server.hangUp) else deferPure ()
+        late <- Deadline.expired grace
+        if late then CancelToken.cancel server.hangUp else deferPure ()
         go ()
 
 listen : Server ->
-  Deadline <Clock, Exec, FileRead, Stderr, Stdin, Stdout> ->
+  Deadline ->
   Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
 listen server forever = go Framing.empty
   where
@@ -152,20 +156,19 @@ receive server line = match map Str.trim (decodeUtf8 line)
       get "id" message,
     )
       (None, _) => deferPure ()
-      (Some method, None) =>
-        liftIO (_ => notified server method (paramsOf message))
+      (Some method, None) => notified server method (paramsOf message)
       (Some method, Some id) => answer server id method (paramsOf message)
 
 paramsOf : Json -> Json
 paramsOf message = optionOrElse (_ => jObject []) (get "params" message)
 
 -- A notification. Only a cancellation asks anything of the server.
-notified : Server -> String -> Json -> Unit
+notified : Server -> String -> Json -> Async e Unit
 notified server "notifications/cancelled" params = match get "requestId" params
-  None => ()
+  None => deferPure ()
   Some id =>
-    each (call => if fst call == id then cancel (snd call)) !server.running
-notified _ _ _ = ()
+    cancelAll (map snd (filter (call => fst call == id) !server.running))
+notified _ _ _ = deferPure ()
 
 answer : Server ->
   Json ->
@@ -224,14 +227,14 @@ toolCall server id name arguments =
       server
       (errorMessage id (-32600) "a call with this id is still running")
   else defer
-    let token = newCancelToken ()
+    token <- CancelToken.new ()
     liftIO (_ => server.running := (id, token) :: !server.running)
     spawn
       (defer
         outcome <- callTool server.sup name arguments token
         -- A client that cancelled a call has stopped listening for its answer.
         match outcome
-          _ if cancelled token => deferPure ()
+          _ if CancelToken.isCancelledNow token => deferPure ()
           Answered result => reply server (resultMessage id result)
           Rejected code message => reply server (errorMessage id code message)
           Dropped => deferPure ()
@@ -257,11 +260,11 @@ documented server id tool arguments = defer
 reply : Server ->
   Json ->
   Async <Clock, Exec, FileRead, Stderr, Stdin, Stdout> Unit
-reply server message = withPermit server.writing (if cancelled
+reply server message = withPermit server.writing (if CancelToken.isCancelledNow
   server.hangUp then
   deferPure ()
 else defer
-  limit <- after (seconds 60)
+  limit <- Deadline.after (seconds 60)
   sent <- writeUntil
     server.stdio
     (encodeUtf8 (render message ++ "\n"))
@@ -269,7 +272,7 @@ else defer
     server.hangUp
   match sent
     Ok (Written _) => deferPure ()
-    _ => liftIO (_ => cancel server.hangUp))
+    _ => CancelToken.cancel server.hangUp)
 
 resultMessage : Json -> Json -> Json
 resultMessage id result =

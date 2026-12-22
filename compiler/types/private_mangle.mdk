@@ -476,7 +476,7 @@ renameUnitEntry (mid, (rm, decls)) = (
 --
 -- Idempotent: after one pass the surviving names are `<mid>__<Ctor>`, distinct per
 -- unit, so a second pass finds no collision and returns its input unchanged.  That
--- is what lets the drivers apply it defensively while `tools/test_cmd.mdk` applies
+-- is what lets the drivers apply it defensively while `tools/test_trees.mdk` applies
 -- it EARLIER (it must: the `test`/prop phases pull their bodies out of the same
 -- elaborated module list they hand the driver, so the bodies have to be renamed by
 -- the same pass, not merely evaluated in a renamed env).
@@ -1755,10 +1755,10 @@ renameScoped rm bound (EStringInterp parts) =
   EStringInterp (map (renameInterp rm bound) parts)
 renameScoped rm bound (EGuards arms) =
   EGuards (map (renameGuardArm rm bound) arms)
-renameScoped rm bound (ESection (SecRight op e0)) =
-  ESection (SecRight op (renameScoped rm bound e0))
-renameScoped rm bound (ESection (SecLeft e0 op)) =
-  ESection (SecLeft (renameScoped rm bound e0) op)
+renameScoped rm bound (ESection (SecRight op e0 at)) =
+  ESection (SecRight op (renameScoped rm bound e0) at)
+renameScoped rm bound (ESection (SecLeft e0 op at)) =
+  ESection (SecLeft (renameScoped rm bound e0) op at)
 renameScoped rm bound (EMapLit n kvs) = EMapLit n (map (renameKv rm bound) kvs)
 renameScoped rm bound (ESetLit n es) =
   ESetLit n (map (renameScoped rm bound) es)
@@ -1798,7 +1798,7 @@ renameScoped _ _ (e@(ENumLit _ _ _)) = e
 renameScoped _ _ (e@(EWideLit _ _ _ _)) = e
 renameScoped _ _ (e@(EMethodRef _)) = e
 renameScoped _ _ (e@(EDictApp _)) = e
-renameScoped _ _ (e@(ESection (SecBare _))) = e
+renameScoped _ _ (e@(ESection (SecBare _ _))) = e
 
 renameField : RenamePlan -> OrdMap Unit -> FieldAssign -> FieldAssign
 renameField rm bound (FieldAssign n e) = FieldAssign n (renameScoped rm bound e)

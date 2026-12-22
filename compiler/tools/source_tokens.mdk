@@ -4,7 +4,7 @@
 import array.{partitionPoint}
 import frontend.ast.{Loc(..)}
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import list.{reverse}
+import list.{reverse, zip}
 
 -- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
 -- [tkAfterDot] one a `.` is before, and [tkLabel] one a `:` follows; [tkAfterEqual] and [tkBeforeEqual] one beside an `=`.
@@ -30,23 +30,20 @@ export
 identifierTokens : String -> List Tok
 identifierTokens src =
   let (tokens, offsets) = tokenizeWithOffsetPairs src
-  fst (namesAndOperators src tokens offsets)
+  identifiersAmong src tokens offsets
 
--- The identifiers of a source and its operators, each in order.  [tokens] and
--- [offsets] are `tokenizeWithOffsetPairs src`.
+-- `identifierTokens` of a source already read: [tokens] and [offsets] are
+-- `tokenizeWithOffsetPairs src`.
 export
-namesAndOperators : String ->
-  List Token ->
-  List (Int, Int) ->
-  (List Tok, List String)
-namesAndOperators src tokens offsets =
+identifiersAmong : String -> List Token -> List (Int, Int) -> List Tok
+identifiersAmong src tokens offsets =
   let starts = lineStarts (stringToChars src)
-  go starts [] TEof False [] [] tokens offsets
+  go starts [] TEof False [] tokens offsets
   where
     -- [open] holds the brackets still open, innermost first, True for a brace.
     -- [path] says the last token was in an import's path, or the `import`.  Each step
     -- is a full call, so the loop runs in place over a file of any length.
-    go starts open before path names ops (t :: ts) ((start, end) :: os) =
+    go starts open before path names (t :: ts) ((start, end) :: os) =
       let inPath = isImport t || path && isPathToken before t
       let tok =
         text upper => Tok {
@@ -62,14 +59,10 @@ namesAndOperators src tokens offsets =
           tkPath = inPath,
         }
       match t
-        TIdent x => go starts open t inPath (tok x False :: names) ops ts os
-        TUpper x => go starts open t inPath (tok x True :: names) ops ts os
-        _ =>
-          let applied = match operatorText t
-            Some op => op :: ops
-            None => ops
-          go starts (bracketed open t) t inPath names applied ts os
-    go _ _ _ _ names ops _ _ = (reverse names, reverse ops)
+        TIdent x => go starts open t inPath (tok x False :: names) ts os
+        TUpper x => go starts open t inPath (tok x True :: names) ts os
+        _ => go starts (bracketed open t) t inPath names ts os
+    go _ _ _ _ names _ _ = reverse names
     nextIs p (t :: _) = p t
     nextIs _ [] = False
     innermost (b :: _) = b
@@ -104,8 +97,18 @@ bracketed (_ :: open) (TRBrace | TRParen | TRBracket | TRArray | TInterpEnd _) =
   open
 bracketed open _ = open
 
--- The operators that apply a function, as they are written.
+-- The operators of a source, as they are written, and their places in order.  Some are
+-- no application: the `*` of an import, the `<` of an effect row.
 export
+operatorTokens : String -> List (String, Loc)
+operatorTokens src =
+  let starts = lineStarts (stringToChars src)
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  filterMap
+    ((t, (start, end)) =>
+      map (op => (op, nameLoc starts start end)) (operatorText t))
+    (zip tokens offsets)
+
 operatorText : Token -> Option String
 operatorText TPipeRight = Some "|>"
 operatorText TRCompose = Some ">>"

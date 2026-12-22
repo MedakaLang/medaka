@@ -1360,7 +1360,7 @@ applyValues v (x :: rest) = applyValues (apply v x) rest
 -- inner route denotes.  RNone is no dictionary.  The completeness judgment
 -- rejects such a slot in every program it reads (T-UNROUTED-DISPATCH, #3715), and
 -- a doctest example its injected elaboration rejects is reported without being
--- forced (`renderOneExample`, tools/test_cmd.mdk).  A tree no judgment read (a
+-- forced (`renderOneExample`, tools/test_doctests.mdk).  A tree no judgment read (a
 -- check-rejected file's `test` blocks and props, which run untyped) can still
 -- reach here, and the slot stops evaluation rather than standing in.
 export
@@ -5004,7 +5004,7 @@ buildRootModuleStateWith facts extraExterns preludeDecls0 modules0 =
   -- dispatched it to the wrong impl -- silently, at exit 0).  A no-op returning its
   -- input BYTE-IDENTICAL when no constructor name is declared by two units, which
   -- is every program without the bug.  Idempotent, so a caller that had to rename
-  -- earlier (tools/test_cmd.mdk, whose `test`/prop bodies come out of this same
+  -- earlier (tools/test_trees.mdk, whose `test`/prop bodies come out of this same
   -- module list) costs nothing here.
   let (preludeDecls, modules) =
     mangleCtorCollisions facts.pfSibling preludeDecls0 modules0

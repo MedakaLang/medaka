@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 -- typechecker state.
 
 import frontend.ast.{Decl(..), Expr(..), Loc(..), letBindName}
-import frontend.desugar.{mapChildren}
+import frontend.ast_walk.{mapChildExprs}
 import frontend.marker.{declBodies, declRefs, localBoundNames}
 import support.util.{anyList}
 
@@ -102,7 +102,7 @@ walkLocated visit at e =
     ELoc l _ => Some l
     _ => at
   visit here e
-  let _ = mapChildren (c => keep c (walkLocated visit here c)) e
+  let _ = mapChildExprs (c => keep c (walkLocated visit here c)) e
   ()
 
 keep : Expr -> Unit -> Expr
@@ -141,7 +141,7 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" true) (mem "letBindName" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "mapChildren" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "mapChildExprs" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declBodies" false) (mem "declRefs" false) (mem "localBoundNames" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DData Public "MainSpelling" () ((variant "MainSpelling" (ConNamed (field "msName" (TyCon "String")) (field "msOwner" (TyApp (TyCon "Option") (TyCon "String")))))) ())
@@ -174,7 +174,7 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 (DFunDef false "visitVar" ((PVar "name") (PVar "found") (PVar "at") (POr (PCon "EVar" (PVar "x")) (PCon "ERef" (PVar "x") PWild))) (EMatch (EUnOp "!" (EVar "found")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EApp (EVar "$setRef") (EVar "found")) (EVar "at")) (ELit LUnit))) (arm (PCon "Some" PWild) () (ELit LUnit))))
 (DFunDef false "visitVar" (PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "walkLocated" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
-(DFunDef false "walkLocated" ((PVar "visit") (PVar "at") (PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "at")))) (DoExpr (EApp (EApp (EVar "visit") (EVar "here")) (EVar "e"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "c")) (EApp (EApp (EVar "keep") (EVar "c")) (EApp (EApp (EApp (EVar "walkLocated") (EVar "visit")) (EVar "here")) (EVar "c"))))) (EVar "e"))) (DoExpr (ELit LUnit))))
+(DFunDef false "walkLocated" ((PVar "visit") (PVar "at") (PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "at")))) (DoExpr (EApp (EApp (EVar "visit") (EVar "here")) (EVar "e"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildExprs") (ELam ((PVar "c")) (EApp (EApp (EVar "keep") (EVar "c")) (EApp (EApp (EApp (EVar "walkLocated") (EVar "visit")) (EVar "here")) (EVar "c"))))) (EVar "e"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "keep" (TyFun (TyCon "Expr") (TyFun (TyCon "Unit") (TyCon "Expr"))))
 (DFunDef false "keep" ((PVar "e") PWild) (EVar "e"))
 (DTypeSig true "inMainBinding" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))
@@ -195,7 +195,7 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "Loc" true) (mem "letBindName" false))))
-(DUse false (UseGroup ("frontend" "desugar") ((mem "mapChildren" false))))
+(DUse false (UseGroup ("frontend" "ast_walk") ((mem "mapChildExprs" false))))
 (DUse false (UseGroup ("frontend" "marker") ((mem "declBodies" false) (mem "declRefs" false) (mem "localBoundNames" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DData Public "MainSpelling" () ((variant "MainSpelling" (ConNamed (field "msName" (TyCon "String")) (field "msOwner" (TyApp (TyCon "Option") (TyCon "String")))))) ())
@@ -228,7 +228,7 @@ before (l1, c1) (l2, c2) = l1 < l2 || l1 == l2 && c1 <= c2
 (DFunDef false "visitVar" ((PVar "name") (PVar "found") (PVar "at") (POr (PCon "EVar" (PVar "x")) (PCon "ERef" (PVar "x") PWild))) (EMatch (EUnOp "!" (EVar "found")) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "x") (EVar "name")) (EApp (EApp (EVar "$setRef") (EVar "found")) (EVar "at")) (ELit LUnit))) (arm (PCon "Some" PWild) () (ELit LUnit))))
 (DFunDef false "visitVar" (PWild PWild PWild PWild) (ELit LUnit))
 (DTypeSig false "walkLocated" (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyCon "Unit")))))
-(DFunDef false "walkLocated" ((PVar "visit") (PVar "at") (PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "at")))) (DoExpr (EApp (EApp (EVar "visit") (EVar "here")) (EVar "e"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildren") (ELam ((PVar "c")) (EApp (EApp (EVar "keep") (EVar "c")) (EApp (EApp (EApp (EVar "walkLocated") (EVar "visit")) (EVar "here")) (EVar "c"))))) (EVar "e"))) (DoExpr (ELit LUnit))))
+(DFunDef false "walkLocated" ((PVar "visit") (PVar "at") (PVar "e")) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "e") (arm (PCon "ELoc" (PVar "l") PWild) () (EApp (EVar "Some") (EVar "l"))) (arm PWild () (EVar "at")))) (DoExpr (EApp (EApp (EVar "visit") (EVar "here")) (EVar "e"))) (DoLet false false PWild (EApp (EApp (EVar "mapChildExprs") (ELam ((PVar "c")) (EApp (EApp (EVar "keep") (EVar "c")) (EApp (EApp (EApp (EVar "walkLocated") (EVar "visit")) (EVar "here")) (EVar "c"))))) (EVar "e"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "keep" (TyFun (TyCon "Expr") (TyFun (TyCon "Unit") (TyCon "Expr"))))
 (DFunDef false "keep" ((PVar "e") PWild) (EVar "e"))
 (DTypeSig true "inMainBinding" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Bool"))))

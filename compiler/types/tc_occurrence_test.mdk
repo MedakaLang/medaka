@@ -22,6 +22,7 @@ import test.{
   expectTrue,
 }
 import frontend.ast.{
+  OpPlace(..),
   Decl(..),
   EvId(..),
   Expr(..),
@@ -288,8 +289,8 @@ bodiesOf name grouped = map snd (clausesOf name grouped)
 -- word for its kind.
 export
 nodesOf : Expr -> List (String, EvId)
-nodesOf (EBinOp _ l r ev) = minted "op" ev ++ nodesOf l ++ nodesOf r
-nodesOf (EUnOp _ x ev) = minted "op" ev ++ nodesOf x
+nodesOf (EBinOp _ l r (OpPlace _ ev)) = minted "op" ev ++ nodesOf l ++ nodesOf r
+nodesOf (EUnOp _ x (OpPlace _ ev)) = minted "op" ev ++ nodesOf x
 nodesOf (EFieldAccess e _ ev) = minted "head" ev ++ nodesOf e
 nodesOf (ENumLit _ ev _) = minted "lit" ev
 nodesOf (EMethodAt _ _ ev) = minted "method" ev

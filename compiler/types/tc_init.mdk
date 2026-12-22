@@ -20,6 +20,7 @@
 -- `ir/`, `eval/`, `driver/` or `tools/`.
 
 import frontend.ast.{
+  OpPlace(..),
   Arm(..),
   Constraint(..),
   Decl(..),
@@ -989,7 +990,7 @@ walk w ctx bound (EMatch e0 arms) acc =
   walkArms w ctx bound arms (walk w (evalCtx ctx) bound e0 acc)
 walk w ctx bound (EIf c t e) acc =
   walk w ctx bound e (walk w ctx bound t (walk w (evalCtx ctx) bound c acc))
-walk w ctx bound (EBinOp op l r ev) acc =
+walk w ctx bound (EBinOp op l r (OpPlace _ ev)) acc =
   if op == "::" then
     walk w (componentCtx ctx) bound r (walk w (componentCtx ctx) bound l acc)
   else
@@ -999,7 +1000,7 @@ walk w ctx bound (EBinOp op l r ev) acc =
       (siteOf ev)
       (w.iwInputs.iiBinopMethod op)
       (walk w (evalCtx ctx) bound r (walk w (evalCtx ctx) bound l acc))
-walk w ctx bound (EUnOp op x ev) acc =
+walk w ctx bound (EUnOp op x (OpPlace _ ev)) acc =
   operatorRef
     w
     ctx
@@ -1201,10 +1202,10 @@ walkSection : InitWalk ->
   Section ->
   List InitMention ->
   List InitMention
-walkSection w ctx bound (SecBare op) acc = sectionOp w ctx bound op acc
-walkSection w ctx bound (SecRight op e) acc =
+walkSection w ctx bound (SecBare op _) acc = sectionOp w ctx bound op acc
+walkSection w ctx bound (SecRight op e _) acc =
   sectionOp w ctx bound op (walk w (evalCtx ctx) bound e acc)
-walkSection w ctx bound (SecLeft e op) acc =
+walkSection w ctx bound (SecLeft e op _) acc =
   sectionOp w ctx bound op (walk w (evalCtx ctx) bound e acc)
 
 -- A section's operator is a name or a builtin operator; it may dispatch either way.

@@ -15,6 +15,9 @@ import support.diag_codes.{codeText, DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
 import types.tc_types.{
+  DeclarationNote(..),
+  TraceSink(..),
+  DispatchTrace(..),
   methodPredicateSlotsFor,
   PredicateSlotIndex,
   predicateSlotIndexLookup,
@@ -151,6 +154,7 @@ import types.tc_shadow.{
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
 import frontend.ast.{
+  ImplSource,
   Constraint(..),
   Decl(..),
   EvId(..),
@@ -539,6 +543,7 @@ indexWithSlot index i =
 -- The cell minted for site [ev].  Inference reaching a site the mark pass never
 -- visited is a gap in marking coverage, so it panics rather than writing a cell no
 -- reader would find.
+export
 siteCellOf : GraphCtx -> EvId -> SiteCell
 siteCellOf gctx ev = match siteCellLookup gctx ev
   Ok c => c
@@ -565,7 +570,7 @@ siteCellLookup gctx ev =
 export
 siteRouteCell : GraphCtx -> EvId -> Ref Route
 siteRouteCell gctx ev = match siteCellOf gctx ev
-  OpSite r => r
+  OpSite r _ => r
   LitSite _ r => r
   HeadSite _ => notAnOpSite ev
 
@@ -574,20 +579,37 @@ export
 siteHeadCell : GraphCtx -> EvId -> Ref String
 siteHeadCell gctx ev = match siteCellOf gctx ev
   HeadSite h => h
-  OpSite _ => notAnOpSite ev
+  OpSite _ _ => notAnOpSite ev
   LitSite _ _ => notAnOpSite ev
 
 -- The defaulted-float cell of numeric literal site [ev].
 siteFloatCell : GraphCtx -> EvId -> Ref (Option Float)
 siteFloatCell gctx ev = match siteCellOf gctx ev
   LitSite f _ => f
-  OpSite _ => notAnOpSite ev
+  OpSite _ _ => notAnOpSite ev
   HeadSite _ => notAnOpSite ev
 
 notAnOpSite : EvId -> a
 notAnOpSite ev =
   panic
     "site cell \{evIdModule ev}#\{intToString (evOrdinal ev)} is not an operator site"
+
+-- Hands a drive that records dispatches what the source calls the declaration whose body is
+-- checked in [scope].
+export
+noteDeclaration : ModuleCtx ->
+  ScopeId ->
+  List (String, Mono) ->
+  Option (List Ty, ImplSource) ->
+  Unit
+noteDeclaration mctx scope vars written = match mctx.mcGraph.trace
+  None => ()
+  Some sink => match sink.tsDispatch
+    None => ()
+    Some trace =>
+      let note = DeclarationNote { dnVars = vars, dnImpl = written }
+      trace.dtDeclarations :=
+        IdMap.insert (Scopes.scopeOrdinal scope) note trace.dtDeclarations.value
 
 -- The next evidence id for the module currently being inferred.  The
 -- module component comes from the module's record, which `checkBodyImpl` mints once per
@@ -1116,6 +1138,7 @@ inferDictAtFound mctx name ev occurrence =
       pdaArgVecs = [],
       pdaEncl = mctx.mcCells.currentFn.value,
       pdaLoc = mctx.mcLoc,
+      pdaAt = mctx.mcLoc,
       pdaScope = captureScope mctx (),
       pdaCallee = localSourceName name,
     }
@@ -1167,6 +1190,7 @@ inferDeclaredDictAt mctx name ev dc inst =
     pdaArgVecs = argVecs,
     pdaEncl = mctx.mcCells.currentFn.value,
     pdaLoc = mctx.mcLoc,
+    pdaAt = mctx.mcLoc,
     pdaScope = captureScope mctx (),
     pdaCallee = localSourceName name,
   }

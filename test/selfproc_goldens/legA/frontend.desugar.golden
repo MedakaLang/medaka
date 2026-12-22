@@ -11,7 +11,7 @@ appliedHeadGo : Ty -> List String -> Ty
 applyDeriveParams : String -> List String -> List (Option KindAnn) -> Decl -> Decl
 armChain : List Guard -> Expr -> Expr -> Expr
 armHasAnnot : Arm -> Bool
-assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
+assignIndexLhs : Expr -> Expr -> Expr -> OpPlace -> Expr
 attribHead : List Attr -> List Decl -> List Decl
 barePreludeRef : Expr -> Expr
 binMethod : String -> String -> String -> Expr -> ImplMethod
@@ -104,17 +104,8 @@ lowerContainerLiterals : Expr -> Expr
 lowerDo : Bool -> List DoStmt -> Expr
 lowerLiteralsAndDo : List String -> Expr -> Expr
 lowerSugar : Expr -> Expr
-mapArm : (Expr -> Expr) -> Arm -> Arm
-mapChildren : (Expr -> Expr) -> Expr -> Expr
 mapDecl : (Expr -> Expr) -> Decl -> Decl
-mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapExpr : (Expr -> Expr) -> Expr -> Expr
-mapGuard : (Expr -> Expr) -> Guard -> Guard
-mapGuardArm : (Expr -> Expr) -> GuardArm -> GuardArm
-mapInterp : (Expr -> Expr) -> InterpPart -> InterpPart
-mapKids : (Expr -> Expr) -> Expr -> Expr
-mapKv : (Expr -> Expr) -> (Expr, Expr) -> (Expr, Expr)
-mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapProg : (Expr -> Expr) -> List Decl -> List Decl
 mentionsAny : List String -> Expr -> Bool
 mergeIfaceDecl : Decl -> Decl
@@ -128,6 +119,7 @@ methodAt : Map String IfaceMethod -> String -> IfaceMethod
 methodName : IfaceMethod -> String
 moduleAliases : List Decl -> List String
 newtypeDerivers : String -> List String -> List (Option KindAnn) -> String -> Ty -> List (String, Unit -> Decl)
+notationMethods : String -> List String
 orAlternatives : Pat -> List Pat
 orAnnotsOut : List Pat -> Int -> (Pat, List Expr, Int)
 orCheckArms : List Pat -> Int -> (List Arm, Int)
@@ -165,6 +157,7 @@ scopePreludeRefs : Bool -> List Decl -> List Decl
 secA : String
 secB : String
 secS : String
+sectionOp : Loc -> String -> Expr -> Expr -> Expr
 sectionToCore : Section -> Expr
 sharedBinderId : (String -> BinderId) -> List (String, BinderId) -> String -> BinderId
 showArm : String -> Variant -> Arm

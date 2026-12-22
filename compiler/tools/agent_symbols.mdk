@@ -34,7 +34,7 @@ import frontend.parser.{parseWithPositionsOptPairs}
 import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
 import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
-  keys as hmKeys, new as hmNew, deleteInPlace as hmRemove
+  new as hmNew, deleteInPlace as hmRemove
 }
 import list.{
   findMap, head, indexed, reverse, sort, sortOn, take, takeWhile, unique
@@ -64,7 +64,9 @@ import tools.refindex.{
   LooseUse(..),
   RefIndex(..),
   SymbolSources(..),
+  binaryKey,
   buildSymbolIndex,
+  unaryKey,
   enumerateWithin,
   mkKey,
   nsCtor,
@@ -74,7 +76,7 @@ import tools.refindex.{
   nsTy,
 }
 export import tools.source_tokens.{Tok(..), identifierTokens}
-import tools.source_tokens.{namesAndOperators}
+import tools.source_tokens.{identifiersAmong}
 import tools.token_account.{
   Accounts, accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
@@ -94,8 +96,7 @@ public export data Source = Source {
 -- be read.  [snOthers] are the directories below [snRoot] that are projects of their
 -- own, and [snDependents] those of them that read this project.  [snWhole] is False
 -- when the directory walk stopped at its limit.  [snLeft] are the identifiers of
--- project files that nothing in the index accounts for, by name, and [snOperators] the
--- operators the project writes.  The last three keep one file each, the last one asked
+-- project files that nothing in the index accounts for, by name.  The last three keep one file each, the last one asked
 -- about.
 export data Snapshot = Snapshot {
   snId : String,
@@ -114,7 +115,6 @@ export data Snapshot = Snapshot {
   snAliases : HashMap String String,
   snRenames : HashMap String (List String),
   snLeft : HashMap String (List Site),
-  snOperators : HashMap String Unit,
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
@@ -417,7 +417,7 @@ buildSnapshot stdlibDir root id files =
           None
         Some (decls, positions) =>
           if isOwn path then
-            hmSet path (namesAndOperators src tokens offsets) tally.tlTokens
+            hmSet path (identifiersAmong src tokens offsets) tally.tlTokens
           Some (
             rekeyImports (keyOf (hmGet path packages) path decls) decls,
             positions,
@@ -449,7 +449,6 @@ buildSnapshot stdlibDir root id files =
     snAliases = index.aliases,
     snRenames = index.renames,
     snLeft = tally.tlLeft,
-    snOperators = tally.tlOperators,
     snWhole = files.flWhole,
     snLines = Ref None,
     snTokens = Ref None,
@@ -461,9 +460,8 @@ buildSnapshot stdlibDir root id files =
 data Tally = Tally {
   tlAccounts : Accounts,
   tlFiles : HashMap String Unit,
-  tlTokens : HashMap String (List Tok, List String),
+  tlTokens : HashMap String (List Tok),
   tlLeft : HashMap String (List Site),
-  tlOperators : HashMap String Unit,
 }
 
 newTally : Unit -> Tally
@@ -472,7 +470,6 @@ newTally () = Tally {
   tlFiles = hmNew (),
   tlTokens = hmNew (),
   tlLeft = hmNew (),
-  tlOperators = hmNew (),
 }
 
 -- Match the identifiers of the file [path] to what [index], which has just walked it,
@@ -480,10 +477,9 @@ newTally () = Tally {
 accountWalked : Tally -> RefIndex -> String -> Unit
 accountWalked tally index path = match hmGet path tally.tlTokens
   None => ()
-  Some (toks, ops) =>
+  Some toks =>
     hmRemove path tally.tlTokens
     hmSet path () tally.tlFiles
-    each (op => hmSet op () tally.tlOperators) ops
     -- [index.declared] is newest first, so this file's are at its front
     let own = takeWhile (d => d.dcUri == path) index.declared
     let members = filter (d => not d.dcExact) own
@@ -924,9 +920,11 @@ memberSite snap s = optionOr s.sySite (head (memberSites snap s))
 -- whose own position is not known; [rfPossible] counts field accesses that may read
 -- this field or another of its name.  [rfImports] are the import members naming it.
 -- [rfUnaccounted] are identifiers spelled as the target whose meaning is not known, and
--- [rfSpellings] the operators and forms of syntax that apply it without its name.
+-- [rfSpellings] the forms of syntax that apply it without its name.  [rfOperators] are
+-- the operators that call it, which do not write its name either: a rename leaves them.
 public export data References = References {
   rfSites : List Site,
+  rfOperators : List Site,
   rfImports : List Site,
   rfUnplaced : List (Site, Int),
   rfPossible : Int,
@@ -937,6 +935,7 @@ public export data References = References {
 noReferences : References
 noReferences = References {
   rfSites = [],
+  rfOperators = [],
   rfImports = [],
   rfUnplaced = [],
   rfPossible = 0,
@@ -962,7 +961,8 @@ references snap withDefinition target =
   { found |
     rfSites = filter (s => isNone (hmGet (siteKey s) places)) found.rfSites,
     rfUnaccounted = unknown,
-    rfSpellings = spellingsOf snap target,
+    rfOperators = operatorSites snap target,
+    rfSpellings = spellingsOf target,
   }
 
 siteKey : Site -> String
@@ -998,31 +998,30 @@ isBuiltinName ns name
 refField : String
 refField = "value"
 
--- What applies a prelude function without writing its name: the operators the project
--- uses, and forms of syntax.
-spellingsOf : Snapshot -> Target -> List String
-spellingsOf _ (OfLocal _ _) = []
-spellingsOf snap (OfSymbol s) =
-  if s.syModule /= "core" then
-    []
-  else
-    let written op = isSome (hmGet op snap.snOperators)
-    filter written (operatorsOf s.syName) ++ toList (syntaxOf s.syName)
+-- The forms of syntax that apply a prelude function without writing its name.
+spellingsOf : Target -> List String
+spellingsOf (OfSymbol s)
+  | s.syModule == "core" = toList (syntaxOf s.syName)
+spellingsOf _ = []
 
--- The operators the project writes.
-export
-writtenOperators : Snapshot -> List String
-writtenOperators snap = sort (hmKeys snap.snOperators)
+-- The operators of the project that call a prelude method.
+operatorSites : Snapshot -> Target -> List Site
+operatorSites snap (OfSymbol s)
+  | s.syModule == "core" =
+    operatorsOf s.syName
+      |> flatMap (key => map siteOf (usesOf snap.snIndex key))
+      |> filter isPlaced
+      |> ordered
+operatorSites _ _ = []
 
--- The operators that dispatch through the prelude method [name].
-export
+-- The keys of the operators that dispatch through the prelude method [name].
 operatorsOf : String -> List String
 operatorsOf name =
-  filter
-    (op =>
-      binopDispatchMethod op == Some name
-        || op == "-" && unopMethod op == Some name)
-    ["==", "/=", "<", ">", "<=", ">=", "++", "+", "-", "*", "/", "%"]
+  let calls method op = method op == Some name
+  let binary = filter (calls binopDispatchMethod) [
+    "==", "/=", "<", ">", "<=", ">=", "++", "+", "-", "*", "/", "%"
+  ]
+  map binaryKey binary ++ map unaryKey (filter (calls unopMethod) ["-"])
 
 syntaxOf : String -> Option String
 syntaxOf ("andThen" | "pure") = Some "`do` blocks"

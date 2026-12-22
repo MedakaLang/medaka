@@ -40,8 +40,6 @@ import http.{
 import async.{
   Async,
   awaitAny,
-  deadlineAfter,
-  expired,
   liftIO,
   sleep,
   spawn,
@@ -49,6 +47,7 @@ import async.{
   waitRead,
   yield,
 }
+import async.deadline.{Deadline}
 import lib.accesslog.{
   AccessEvent(..),
   StatsEvent(..),
@@ -184,7 +183,7 @@ import shell.eventlog.{
   eventLogStaged,
 }
 import shell.datadir.{DataDir}
-import shell.rows.{Serve, ServeDeadline, Wire}
+import shell.rows.{Serve, Wire}
 import shell.persist.{
   persistCredential,
   persistPreferences,
@@ -1192,11 +1191,10 @@ applyRateLimit limiterRef identity classes nowSeconds =
 -- ── connection, subscription and proxy censuses ─────────────────────────────
 
 {- | The two budgets one request is under at once: the header section's, and
-   the whole request's. They travel as a pair rather than as two `Wait`
+   the whole request's. They travel as a pair rather than as two `Deadline`
    arguments so that a call site cannot silently swap them — they have the
    same type and opposite meanings. -}
-data Deadlines (h : Authority Net) (d : Authority FileWrite*) (e : Effect) =
-  Deadlines (ServeDeadline h d e) (ServeDeadline h d e)
+data Deadlines = Deadlines Deadline Deadline
 
 {- | One connection's place in the un-framed census: the process-wide count,
    and whether THIS connection is still one of the connections it counts.
@@ -1371,8 +1369,8 @@ admitProxiedCall census =
   else match enqueueProxiedCall census
     None => deferPure False
     Some waiter => defer
-      limit <- deadlineAfter proxyQueueWait
-      _ <- awaitAny [waitFlag (waiterGranted waiter), limit]
+      limit <- Deadline.after proxyQueueWait
+      _ <- awaitAny [waitFlag (waiterGranted waiter), Deadline.wait limit]
       liftIO (u => settleProxiedCall census waiter)
 
 -- ── the in-flight buffer budget ─────────────────────────────────────────────
@@ -1565,8 +1563,8 @@ admitBufferBytes census bytes =
   else match enqueueBufferBytes census bytes
     None => deferPure False
     Some waiter => defer
-      limit <- deadlineAfter bufferQueueWait
-      _ <- awaitAny [waitFlag (bufferWaiterGranted waiter), limit]
+      limit <- Deadline.after bufferQueueWait
+      _ <- awaitAny [waitFlag (bufferWaiterGranted waiter), Deadline.wait limit]
       liftIO (u => settleBufferedRead census waiter)
 
 -- ── the in-flight egress budget ─────────────────────────────────────────────
@@ -1653,8 +1651,8 @@ admitEgressBytes census bytes =
     deferPure True
   else defer
     let waiter = enqueueEgressBytes census bytes
-    limit <- deadlineAfter egressQueueWait
-    _ <- awaitAny [waitFlag (bufferWaiterGranted waiter), limit]
+    limit <- Deadline.after egressQueueWait
+    _ <- awaitAny [waitFlag (bufferWaiterGranted waiter), Deadline.wait limit]
     liftIO (u => settleEgressWait census waiter)
 
 {- | Where one proxied call stands against the egress budget: not charged yet,
@@ -2023,8 +2021,8 @@ statsLoop dir storeRef active unframed subs interval stopping = defer
     deferPure ()
   else defer
     () <- liftIO (u => emitStats dir storeRef active unframed subs)
-    deadline <- deadlineAfter interval
-    () <- awaitAny [deadline, waitFlag stopping]
+    deadline <- Deadline.after interval
+    () <- awaitAny [Deadline.wait deadline, waitFlag stopping]
     statsLoop dir storeRef active unframed subs interval stopping
 
 -- ── the accept and connection loops ─────────────────────────────────────────
@@ -2300,8 +2298,8 @@ connectionLoop server dir storeRef limiterRef census serving conn slot pending f
     if stopping then
       deferPure (Ok ())
     else defer
-      deadline <- deadlineAfter requestTimeout
-      headerDeadline <- deadlineAfter headerTimeout
+      deadline <- Deadline.after requestTimeout
+      headerDeadline <- Deadline.after headerTimeout
       frameLoop
         server
         dir
@@ -2330,7 +2328,7 @@ frameLoop : Server e ->
   Serving ->
   Connection h ->
   UnframedSlot ->
-  Deadlines h d e ->
+  Deadlines ->
   ReadBuffer ->
   Scan ->
   Bool ->
@@ -2385,7 +2383,7 @@ framePending : Server e ->
   Serving ->
   Connection h ->
   UnframedSlot ->
-  Deadlines h d e ->
+  Deadlines ->
   ReadBuffer ->
   Scan ->
   Bool ->
@@ -2393,8 +2391,8 @@ framePending : Server e ->
 framePending server dir storeRef limiterRef census serving conn slot deadlines buf scan firstRequest =
   match deadlines
     Deadlines headerDeadline deadline => defer
-      late <- expired deadline
-      lateHeader <- expired headerDeadline
+      late <- Deadline.expired deadline
+      lateHeader <- Deadline.expired headerDeadline
       if late then
         deferPure (Err "request deadline exceeded")
       else if lateHeader && scanInHeaders scan then
@@ -2422,7 +2420,7 @@ readMore : Server e ->
   Serving ->
   Connection h ->
   UnframedSlot ->
-  Deadlines h d e ->
+  Deadlines ->
   ReadBuffer ->
   Scan ->
   Bool ->

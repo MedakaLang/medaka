@@ -233,9 +233,9 @@ exprSexp (EMethodRef name) = node "EMethodRef" [escStr name]
 exprSexp (EDictApp name) = node "EDictApp" [escStr name]
 
 sectionSexp : Section -> String
-sectionSexp (SecBare op) = node "SecBare" [escStr op]
-sectionSexp (SecRight op e) = node "SecRight" [escStr op, exprSexp e]
-sectionSexp (SecLeft e op) = node "SecLeft" [exprSexp e, escStr op]
+sectionSexp (SecBare op _) = node "SecBare" [escStr op]
+sectionSexp (SecRight op e _) = node "SecRight" [escStr op, exprSexp e]
+sectionSexp (SecLeft e op _) = node "SecLeft" [exprSexp e, escStr op]
 
 interpPartSexp : InterpPart -> String
 interpPartSexp (InterpStr s) = node "InterpStr" [escStr s]

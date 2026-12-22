@@ -491,7 +491,8 @@ referencesReply session stdlibDir args = do
 referencesOf : Snapshot -> Bool -> Int -> Target -> Json
 referencesOf snap withDefinition limit target =
   let found = references snap withDefinition target
-  let sites = mergeSites found.rfSites found.rfImports
+  let sites =
+    mergeSites (mergeSites found.rfSites found.rfOperators) found.rfImports
   let total = length sites
   let rows = jArray (locations snap (take limit sites))
   let missing =

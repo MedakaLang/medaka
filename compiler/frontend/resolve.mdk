@@ -2530,9 +2530,9 @@ fieldKnownErr cur env fname = match ownersOf fname env.fieldOwnersIdx
   _ => []
 
 checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
-checkSection _ _ _ (SecBare _) = []
-checkSection cur env scope (SecRight _ e) = checkExpr cur env scope e
-checkSection cur env scope (SecLeft e _) = checkExpr cur env scope e
+checkSection _ _ _ (SecBare _ _) = []
+checkSection cur env scope (SecRight _ e _) = checkExpr cur env scope e
+checkSection cur env scope (SecLeft e _ _) = checkExpr cur env scope e
 
 -- ── check_decl ────────────────────────────────────────────────────────────
 -- Decl-level entry: `cur` starts at `None` (no enclosing expr span yet); the body's `ELoc`
@@ -5821,9 +5821,9 @@ stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
 stampKv env (k, v) = (stampExpr env k, stampExpr env v)
 
 stampSection : StampEnv -> Section -> Section
-stampSection _ (sec@(SecBare _)) = sec
-stampSection env (SecRight op e) = SecRight op (stampExpr env e)
-stampSection env (SecLeft e op) = SecLeft (stampExpr env e) op
+stampSection _ (sec@(SecBare _ _)) = sec
+stampSection env (SecRight op e at) = SecRight op (stampExpr env e) at
+stampSection env (SecLeft e op at) = SecLeft (stampExpr env e) op at
 
 -- ── decl-level walk ─────────────────────────────────────────────────────────
 -- Each top-level fn's params shadow-insert (id 0) over `top`; sibling top-level
@@ -6452,9 +6452,9 @@ unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
 unqualKv ctx (k, v) = (unqualExpr ctx k, unqualExpr ctx v)
 
 unqualSection : AliasCtx -> Section -> Section
-unqualSection _ (SecBare op) = SecBare op
-unqualSection ctx (SecRight op e) = SecRight op (unqualExpr ctx e)
-unqualSection ctx (SecLeft e op) = SecLeft (unqualExpr ctx e) op
+unqualSection _ (SecBare op at) = SecBare op at
+unqualSection ctx (SecRight op e at) = SecRight op (unqualExpr ctx e) at
+unqualSection ctx (SecLeft e op at) = SecLeft (unqualExpr ctx e) op at
 
 -- ── the DECLARATION layer (#1110) ───────────────────────────────────────────
 -- The walk above stamps OCCURRENCES — every `TyCon` head written in a signature.

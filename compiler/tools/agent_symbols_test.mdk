@@ -19,6 +19,7 @@ import test.{
 }
 import frontend.ast.{Loc(..)}
 import tools.agent_symbols.{
+  locLine,
   Answer(..),
   Coverage(..),
   Detail(..),
@@ -1375,7 +1376,7 @@ test "the projects around a project count for an answer" = inProject
       ),
       (
         "ops.mdk",
-        "same : Int -> Bool\nsame n = n == 1 && eq n 2\n\nless : Int -> Int\nless n = n - 1\n",
+        "same : Int -> Bool\nsame n = n == 1 && eq n 2\n\nless : Int -> Int\nless n = n - 1\n\nturned : Int -> List Bool\nturned n =\n  -n :: []\n  |> map (/= 1)\n",
       ),
       ("outer/medaka.toml", manifestOf "outer" []),
       ("outer/other.mdk", "x = 1\n"),
@@ -1394,9 +1395,9 @@ test "the projects around a project count for an answer" = inProject
       ("symbol", JString name),
     ]
     let ask body reply args = forms body (reply session (library ()) args)
-    let missing name =
+    let coreUses name =
       map
-        (s => (references first True (OfSymbol s)).rfSpellings)
+        (s => references first True (OfSymbol s))
         (find
           (s => s.syName == name && s.syModule == "core")
           (search first Filter {
@@ -1404,6 +1405,9 @@ test "the projects around a project count for an answer" = inProject
             fiKind = None,
             fiScope = InLibrary,
           }))
+    let missing name = map (r => r.rfSpellings) (coreUses name)
+    let operatorLines name =
+      map (r => map ((Site _ loc) => locLine loc) r.rfOperators) (coreUses name)
     let atFirst = definitionShown first dir "own.mdk: shared = ^deep"
     let sharedUses =
       ask ReferencesAnswer referencesReply (place "own.mdk" 2 "shared")
@@ -1448,23 +1452,19 @@ test "the projects around a project count for an answer" = inProject
       ),
       (
         "the operators that call `eq`",
-        inBoth
-          ["=="]
-          ["1 reference", "INCOMPLETE: uses that do not write the name"]
-          ["\"usesWithoutName\""]
-          eqUses,
+        inBoth [] ["3 references"] [] eqUses,
       ),
       (
-        "operators the project writes, and syntax",
+        "syntax that calls a method",
         expectEqual
-          [
-            Some ["=="],
-            Some ["-"],
-            Some ["-"],
-            Some [],
-            Some ["`do` blocks"],
-          ]
-          (map missing ["eq", "sub", "negate", "mul", "andThen"]),
+          [Some [], Some ["`do` blocks"]]
+          (map missing ["eq", "andThen"]),
+      ),
+      (
+        "the operators that call a method",
+        expectEqual
+          [Some [2, 10], Some [5], Some [9], Some []]
+          (map operatorLines ["eq", "sub", "negate", "mul"]),
       ),
       (
         "a dependency's name, before its manifest and the project's change",

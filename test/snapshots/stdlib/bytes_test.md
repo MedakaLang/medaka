@@ -92,17 +92,17 @@ refChars : Array Int -> List Char
 refChars raw = refCharsFrom raw 0 (arrayLength raw)
 
 refCharsFrom : Array Int -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-refCharsFrom raw i n =
-  if i >= n then
-    []
-  else
-    let step = refStep raw i n
-    if step > 0 then
-      refChar (refCodepoint raw i step) :: refCharsFrom raw (i + step) n
-    else
-      '\u{fffd}' :: refCharsFrom raw (i - step) n
+refCharsFrom raw i0 n = go i0
+  where
+    go i =
+      if i >= n then
+        []
+      else
+        let step = refStep raw i n
+        if step > 0 then
+          refChar (refCodepoint raw i step) :: go (i + step)
+        else
+          '\u{fffd}' :: go (i - step)
 
 -- Both runtime conversions of `raw` agree with the reference reading.
 lossyAgrees : Array Int -> Bool
@@ -269,7 +269,7 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DTypeSig false "refChars" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Char"))))
 (DFunDef false "refChars" ((PVar "raw")) (EApp (EApp (EApp (EVar "refCharsFrom") (EVar "raw")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "raw"))))
 (DTypeSig false "refCharsFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "refCharsFrom" ((PVar "raw") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EApp (EVar "refStep") (EVar "raw")) (EVar "i")) (EVar "n"))) (DoExpr (EIf (EBinOp ">" (EVar "step") (ELit (LInt 0))) (EBinOp "::" (EApp (EVar "refChar") (EApp (EApp (EApp (EVar "refCodepoint") (EVar "raw")) (EVar "i")) (EVar "step"))) (EApp (EApp (EApp (EVar "refCharsFrom") (EVar "raw")) (EBinOp "+" (EVar "i") (EVar "step"))) (EVar "n"))) (EBinOp "::" (ELit (LChar "�")) (EApp (EApp (EApp (EVar "refCharsFrom") (EVar "raw")) (EBinOp "-" (EVar "i") (EVar "step"))) (EVar "n"))))))))
+(DFunDef false "refCharsFrom" ((PVar "raw") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EApp (EVar "refStep") (EVar "raw")) (EVar "i")) (EVar "n"))) (DoExpr (EIf (EBinOp ">" (EVar "step") (ELit (LInt 0))) (EBinOp "::" (EApp (EVar "refChar") (EApp (EApp (EApp (EVar "refCodepoint") (EVar "raw")) (EVar "i")) (EVar "step"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "step")))) (EBinOp "::" (ELit (LChar "�")) (EApp (EVar "go") (EBinOp "-" (EVar "i") (EVar "step"))))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "lossyAgrees" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Bool")))
 (DFunDef false "lossyAgrees" ((PVar "raw")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "arrayFromList") (EApp (EVar "refChars") (EVar "raw")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EVar "raw"))) (EVar "want")) (EBinOp "==" (EApp (EVar "toChars") (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "fromArrayAssumeByteDomain") (EVar "raw")))) (EVar "want"))))))
 (DTypeSig false "lossyEdgeBytes" (TyApp (TyCon "List") (TyCon "Int")))
@@ -319,7 +319,7 @@ prop "joining the pieces with the separator gives the byte string back" (parts :
 (DTypeSig false "refChars" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Char"))))
 (DFunDef false "refChars" ((PVar "raw")) (EApp (EApp (EApp (EVar "refCharsFrom") (EVar "raw")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "raw"))))
 (DTypeSig false "refCharsFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "refCharsFrom" ((PVar "raw") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EApp (EVar "refStep") (EVar "raw")) (EVar "i")) (EVar "n"))) (DoExpr (EIf (EBinOp ">" (EVar "step") (ELit (LInt 0))) (EBinOp "::" (EApp (EVar "refChar") (EApp (EApp (EApp (EVar "refCodepoint") (EVar "raw")) (EVar "i")) (EVar "step"))) (EApp (EApp (EApp (EVar "refCharsFrom") (EVar "raw")) (EBinOp "+" (EVar "i") (EVar "step"))) (EVar "n"))) (EBinOp "::" (ELit (LChar "�")) (EApp (EApp (EApp (EVar "refCharsFrom") (EVar "raw")) (EBinOp "-" (EVar "i") (EVar "step"))) (EVar "n"))))))))
+(DFunDef false "refCharsFrom" ((PVar "raw") (PVar "i0") (PVar "n")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "step") (EApp (EApp (EApp (EVar "refStep") (EVar "raw")) (EVar "i")) (EVar "n"))) (DoExpr (EIf (EBinOp ">" (EVar "step") (ELit (LInt 0))) (EBinOp "::" (EApp (EVar "refChar") (EApp (EApp (EApp (EVar "refCodepoint") (EVar "raw")) (EVar "i")) (EVar "step"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (EVar "step")))) (EBinOp "::" (ELit (LChar "�")) (EApp (EVar "go") (EBinOp "-" (EVar "i") (EVar "step"))))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "lossyAgrees" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Bool")))
 (DFunDef false "lossyAgrees" ((PVar "raw")) (EBlock (DoLet false false (PVar "want") (EApp (EVar "arrayFromList") (EApp (EVar "refChars") (EVar "raw")))) (DoExpr (EBinOp "&&" (EBinOp "==" (EApp (EVar "toChars") (EApp (EVar "fromUtf8") (EVar "raw"))) (EVar "want")) (EBinOp "==" (EApp (EVar "toChars") (EApp (EVar "decodeUtf8Lossy") (EApp (EVar "fromArrayAssumeByteDomain") (EVar "raw")))) (EVar "want"))))))
 (DTypeSig false "lossyEdgeBytes" (TyApp (TyCon "List") (TyCon "Int")))

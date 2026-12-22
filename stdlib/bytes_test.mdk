@@ -88,17 +88,17 @@ refChars : Array Int -> List Char
 refChars raw = refCharsFrom raw 0 (arrayLength raw)
 
 refCharsFrom : Array Int -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-refCharsFrom raw i n =
-  if i >= n then
-    []
-  else
-    let step = refStep raw i n
-    if step > 0 then
-      refChar (refCodepoint raw i step) :: refCharsFrom raw (i + step) n
-    else
-      '\u{fffd}' :: refCharsFrom raw (i - step) n
+refCharsFrom raw i0 n = go i0
+  where
+    go i =
+      if i >= n then
+        []
+      else
+        let step = refStep raw i n
+        if step > 0 then
+          refChar (refCodepoint raw i step) :: go (i + step)
+        else
+          '\u{fffd}' :: go (i - step)
 
 -- Both runtime conversions of `raw` agree with the reference reading.
 lossyAgrees : Array Int -> Bool

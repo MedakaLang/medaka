@@ -333,7 +333,15 @@ errSrc = "main = 1 + \"x\"\n"
    function. -}
 symSrc : String
 symSrc =
-  "data Point = { x : Int, y : Int }\n\ndata Shape = Circle Int | Square Int\n\narea s = match s\n  Circle r => r * r\n  Square w => w * w\n"
+  """
+    data Point = { x : Int, y : Int }
+
+    data Shape = Circle Int | Square Int
+
+    area s = match s
+      Circle r => r * r
+      Square w => w * w
+    """
 
 -- | Extra spaces and trailing blank lines, all of which `medaka fmt` removes.
 unformattedSrc : String
@@ -350,16 +358,30 @@ unformattedSrc = "main   =   println    \"hi\"\n\n\n"
    so a value binding can only be `export`-prefixed.) -}
 b4Src : String
 b4Src =
-  "double x = x + x\ntriple : Int -> Int\ntriple x = x * 3\nresult = double 5\nexport quad x = x * 4\n"
+  """
+    double x = x + x
+    triple : Int -> Int
+    triple x = x * 3
+    result = double 5
+    export quad x = x * 4
+    """
 
 -- | Two top-level names, for the empty-prefix completion row to find among
 -- the whole prelude env.
 b4NamesSrc : String
-b4NamesSrc = "alpha = 1\nbeta = 2\n\n"
+b4NamesSrc = """
+  alpha = 1
+  beta = 2
+
+  """
 
 -- | A local binding shadowing the prelude's `count` (#2092).
 shadowSrc : String
-shadowSrc = "main =\n  let count = 5\n  println count\n"
+shadowSrc = """
+  main =
+    let count = 5
+    println count
+  """
 
 -- | The same name with NO local in scope — the prelude's `count` is the
 -- right answer here.
@@ -374,20 +396,39 @@ noLocalSrc = "main = println (count (x => x > 1) [1, 2, 3])\n"
    answers the prelude's scheme. -}
 crossDeclSrc : String
 crossDeclSrc =
-  "f =\n  let count = 5\n  println count\n\nmain = println (count (x => x > 1) [1, 2, 3])\n"
+  """
+    f =
+      let count = 5
+      println count
+
+    main = println (count (x => x > 1) [1, 2, 3])
+    """
 
 -- # The project one row opens
 
 libCleanSrc : String
-libCleanSrc = "export double : Int -> Int\ndouble x = x + x\n"
+libCleanSrc = """
+  export double : Int -> Int
+  double x = x + x
+  """
 
 libBadSrc : String
 libBadSrc =
-  "import lib_clean.{double}\n\nexport oops : Int\noops = double \"no\"\n"
+  """
+    import lib_clean.{double}
+
+    export oops : Int
+    oops = double "no"
+    """
 
 mainAppSrc : String
 mainAppSrc =
-  "import lib_clean.{double}\nimport lib_bad.{oops}\n\nmain = println (double 21)\n"
+  """
+    import lib_clean.{double}
+    import lib_bad.{oops}
+
+    main = println (double 21)
+    """
 
 projectFiles : List (String, String)
 projectFiles = [
@@ -402,12 +443,27 @@ projectFiles = [
 -- `test/sibling_view_fixtures/counter.mdk`.
 sibSubjectSrc : String
 sibSubjectSrc =
-  "export data Counter = Counter Int\n\nexport tick : Counter -> Counter\ntick (Counter n) = Counter (step n)\n\nstep : Int -> Int\nstep n = n + 1\n"
+  """
+    export data Counter = Counter Int
+
+    export tick : Counter -> Counter
+    tick (Counter n) = Counter (step n)
+
+    step : Int -> Int
+    step n = n + 1
+    """
 
 -- | Imports the private `step`; `use2` is a completion prefix.
 sibUserSrc : String
 sibUserSrc =
-  "import sub.{Counter(..), step}\n\nuse1 = step 1\nuse2 = ste\n\nmain = println use1\n"
+  """
+    import sub.{Counter(..), step}
+
+    use1 = step 1
+    use2 = ste
+
+    main = println use1
+    """
 
 -- | One session over `sibUserSrc` as the file `file`: hover, completion,
 -- definition and references at the use `step 1` / the prefix `ste`.
@@ -462,17 +518,31 @@ gradeNonSiblingView s = somes [
 -- # A name the subject imports, seen through the sibling
 
 helperSrc : String
-helperSrc = "export twice : Int -> Int\ntwice n = n * 2\n"
+helperSrc = """
+  export twice : Int -> Int
+  twice n = n * 2
+  """
 
 -- | Imports `twice` from `helper` and never exports it.
 sibImportingSubjectSrc : String
 sibImportingSubjectSrc =
-  "import helper.{twice}\n\nexport tick : Int -> Int\ntick n = twice n + 1\n"
+  """
+    import helper.{twice}
+
+    export tick : Int -> Int
+    tick n = twice n + 1
+    """
 
 -- | Reaches `twice` through the subject, as `check` accepts for the sibling.
 sibImportUserSrc : String
 sibImportUserSrc =
-  "import sub.{twice}\n\nuse1 = twice 1\n\nmain = println use1\n"
+  """
+    import sub.{twice}
+
+    use1 = twice 1
+
+    main = println use1
+    """
 
 -- | Definition and references at the use `twice 1` in `file`, then, with the
 -- defining module open, references at the head of `twice` in `helper.mdk`.
@@ -556,41 +626,85 @@ sibImportFiles = [
 ]
 
 sibSrc : String
-sibSrc = "export\nbase = 7\n"
+sibSrc = """
+  export
+  base = 7
+  """
 
 -- | The entry's `show` takes its type from the sibling's `base`.
 showSrc : String
-showSrc = "import sib.{base}\n\nshow = base\n\nmain = println show\n"
+showSrc = """
+  import sib.{base}
+
+  show = base
+
+  main = println show
+  """
 
 valueMainSrc : String
 valueMainSrc = "main = []\n"
 
 valueMainProjSrc : String
-valueMainProjSrc = "import sib.{base}\n\nmain = []\n"
+valueMainProjSrc = """
+  import sib.{base}
+
+  main = []
+  """
 
 -- | A resolve error in a later decl than the hovered `level6`.
 resErrSrc : String
-resErrSrc = "level6 : Int\nlevel6 = 6\n\nbad = undefinedThing + 1\n"
+resErrSrc = """
+  level6 : Int
+  level6 = 6
+
+  bad = undefinedThing + 1
+  """
 
 resErrProjSrc : String
 resErrProjSrc =
-  "import m7.{base}\n\nexport\nlevel6 : Int\nlevel6 = base + 6\n\nbad = undefinedThing + 1\n"
+  """
+    import m7.{base}
+
+    export
+    level6 : Int
+    level6 = base + 6
+
+    bad = undefinedThing + 1
+    """
 
 -- | `double` is `Num`-constrained here and `Semigroup`-constrained in the
 -- edit, so the two texts' answers differ.
 numDoubleSrc : String
-numDoubleSrc = "double x = x + x\n\nmain = println (double 2)\n"
+numDoubleSrc = """
+  double x = x + x
+
+  main = println (double 2)
+  """
 
 semiDoubleSrc : String
-semiDoubleSrc = "double x = x ++ x\n\nbad = undefinedThing\n"
+semiDoubleSrc = """
+  double x = x ++ x
+
+  bad = undefinedThing
+  """
 
 plainLibSrc : String
-plainLibSrc = "export\nplain : Int -> Int\nplain n = n + 1\n"
+plainLibSrc = """
+  export
+  plain : Int -> Int
+  plain n = n + 1
+  """
 
 -- | `k` is `Int` only through the imported `plain`; typechecked alone the
 -- buffer cannot know that.
 inlayProjSrc : String
-inlayProjSrc = "import lib.{plain}\n\nk = plain 3\n\nmain = println k\n"
+inlayProjSrc = """
+  import lib.{plain}
+
+  k = plain 3
+
+  main = println k
+  """
 
 -- # The table
 
@@ -839,7 +953,10 @@ probes = [
         initCaps,
         didOpenMsg "file://\{dir}/main.mdk" showSrc,
         rpc 2 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 2 0),
-        didOpenMsg "file://\{dir}/sib.mdk" "export\nbase = 'c'\n",
+        didOpenMsg "file://\{dir}/sib.mdk" """
+          export
+          base = 'c'
+          """,
         rpc 3 "textDocument/hover" (posParams "file://\{dir}/main.mdk" 2 0),
         bye,
       ],
@@ -873,7 +990,11 @@ probes = [
     name = "kept-resolve-error-project",
     files = [
       manifest,
-      ("m7.mdk", "export\nbase : Int\nbase = 1\n"),
+      ("m7.mdk", """
+        export
+        base : Int
+        base = 1
+        """),
       ("m6.mdk", resErrProjSrc),
     ],
     requests =
@@ -1943,7 +2064,11 @@ upwardProject dir depPath alphaDir = do
       "medaka.toml",
       "[package]\nname = \"app\"\n\n[dependencies]\nalpha = \"\{depPath}\"\n",
     ),
-    ("apponly.mdk", "export\nversion : String\nversion = \"app\"\n"),
+    ("apponly.mdk", """
+      export
+      version : String
+      version = "app"
+      """),
     ("main.mdk", aliasedMain),
   ]
   layOut "\{dir}/\{alphaDir}" [
@@ -2304,7 +2429,11 @@ depFaultProject dir = do
   ]
   layOut "\{dir}/dep" [
     ("medaka.toml", "[package]\nname = \"dep\"\nx = junk\n"),
-    ("m.mdk", "export\ntwo : Int\ntwo = 2\n"),
+    ("m.mdk", """
+      export
+      two : Int
+      two = 2
+      """),
   ]
 
 -- `alpha` and `beta` each require `gamma` at another directory: the fault is at
@@ -2530,10 +2659,18 @@ internalFixed = "main = println 1\n"
 
 internalDepModule : String
 internalDepModule =
-  "export\nfirst : Int\nfirst = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])\n"
+  """
+    export
+    first : Int
+    first = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])
+    """
 
 internalDepImporter : String
-internalDepImporter = "import dep.m.{first}\n\nmain = println (debug first)\n"
+internalDepImporter = """
+  import dep.m.{first}
+
+  main = println (debug first)
+  """
 
 -- Whether a manifest sets `allow-internal`.
 data Grant = Granted | Withheld
@@ -3306,7 +3443,12 @@ twoRootsProjects dir = do
   ]
 
 useA : String
-useA = "import a.m.{f}\n\nmain : <IO> Unit\nmain = println (intToString f)\n"
+useA = """
+  import a.m.{f}
+
+  main : <IO> Unit
+  main = println (intToString f)
+  """
 
 test "a fault one project's root puts on a shared manifest stays while another reads it clean" = withScratchDir
   (dir => match twoRootsProjects dir
@@ -3662,7 +3804,10 @@ test "formatting edits end at EOF" =
 
 test "an unsaved stdlib dependency shadows the saved syntax on an entry edit" = withScratchDir
   (dir =>
-    let src = "import u8.{editorValue}\nmain = editorValue\n"
+    let src = """
+      import u8.{editorValue}
+      main = editorValue
+      """
     let path = dir ++ "/main.mdk"
     match writeFile path src
       Err e => fail e
@@ -4106,7 +4251,10 @@ main = bad
           didOpenMsg uri src,
           didOpenMsg main entry,
           codeActionMsg 2 uri diagnostic,
-          didChangeMsg uri "export\nbad = 1 /= 2\n",
+          didChangeMsg uri """
+            export
+            bad = 1 /= 2
+            """,
           codeActionMsg 3 uri diagnostic,
           bye,
         ]
@@ -4638,7 +4786,10 @@ test "project definition retains requested root across cache eviction" = withScr
     ("c.mdk", "export c = 1\n"),
     ("d.mdk", "export d = 1\n"),
     ("e.mdk", "export e = 1\n"),
-    ("main.mdk", "import a.{value}\nmain = value\n"),
+    ("main.mdk", """
+      import a.{value}
+      main = value
+      """),
   ]
     Err e => fail e
     Ok _ =>
@@ -4650,7 +4801,10 @@ test "project definition retains requested root across cache eviction" = withScr
         didOpenMsg (uri "c") "export c = 2\n",
         didOpenMsg (uri "d") "export d = 2\n",
         didOpenMsg (uri "e") "export e = 2\n",
-        didOpenMsg main "import a.{value}\nmain = value\n",
+        didOpenMsg main """
+          import a.{value}
+          main = value
+          """,
         rpc 10 "textDocument/definition" (posParams main 1 8),
         rpc 11 "textDocument/definition" (posParams main 1 8),
         bye,
@@ -4671,8 +4825,14 @@ test "closing another project keeps an open broken dependency last good source" 
     let b = dir ++ "/b"
     let files = [
       ("medaka.toml", "[project]\nname = \"lifetime\"\n"),
-      ("dep.mdk", "export\nvalue = \"disk\"\n"),
-      ("main.mdk", "import dep.{value}\nmain = value + 1\n"),
+      ("dep.mdk", """
+        export
+        value = "disk"
+        """),
+      ("main.mdk", """
+        import dep.{value}
+        main = value + 1
+        """),
     ]
     match (layOut a files, layOut b files)
       (Ok _, Ok _) =>
@@ -4681,14 +4841,23 @@ test "closing another project keeps an open broken dependency last good source" 
         let am = uri a "main"
         let bd = uri b "dep"
         let bm = uri b "main"
-        let root = "import dep.{value}\nmain = value + 1\n"
-        let good = "export\nvalue = 11\n"
+        let root = """
+          import dep.{value}
+          main = value + 1
+          """
+        let good = """
+          export
+          value = 11
+          """
         let (errors, out) = drive [
           didOpenMsg ad good,
           didOpenMsg am root,
           didOpenMsg bd good,
           didOpenMsg bm root,
-          didChangeMsg bd "export\nvalue = )\n",
+          didChangeMsg bd """
+            export
+            value = )
+            """,
           rpc 101 "textDocument/hover" (posParams bm 1 8),
           notify "textDocument/didClose" (docParams ad),
           notify "textDocument/didClose" (docParams am),
@@ -5004,7 +5173,11 @@ referencesAcrossEdit uri =
     initCaps,
     didOpenMsg uri linkedSrc,
     rpc 2 "textDocument/references" (params 2 15),
-    didChangeMsg uri "import helper.{who}\n\nmain = println (who ++ who)\n",
+    didChangeMsg uri """
+      import helper.{who}
+
+      main = println (who ++ who)
+      """,
     rpc 3 "textDocument/references" (params 2 17),
     bye,
   ]
@@ -5742,7 +5915,12 @@ test "the readers of a change are analysed after the changed document, the most 
 -- # An open file whose import names no module
 
 unknownImportSrc : String
-unknownImportSrc = "-- entry\nimport nosuch.mod as N\n\nmain = 1\n"
+unknownImportSrc = """
+  -- entry
+  import nosuch.mod as N
+
+  main = 1
+  """
 
 -- The project analysis reads an unknown module as `medaka check` does: the
 -- message carries the available modules, and the diagnostic sits on the
@@ -5793,7 +5971,13 @@ test "an open link importing an unknown module is published at its import line" 
         didOpenMsg uri linkedSrc,
         didChangeMsg
           uri
-          "-- c\nimport nosuch.mod as N\nimport helper.{who}\n\nmain = println who\n",
+          """
+            -- c
+            import nosuch.mod as N
+            import helper.{who}
+
+            main = println who
+            """,
         bye,
       ]
       match decodeFrames out

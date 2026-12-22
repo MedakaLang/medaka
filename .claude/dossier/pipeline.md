@@ -34,7 +34,7 @@ while the same file reached as another target's dependency gets the mint's id, m
 the outermost root holding it. The dedicated
 origin-agreement control has since been retired; #1223 stays OPEN.
 
-Derive rather than trust this row: `grep -n 'SAME multi-module path' compiler/tools/test_cmd.mdk`
+Derive rather than trust this row: `grep -n singleRootId compiler/tools/test_*.mdk`
 
 ## [P-IMPORT-BINDS] Bare `import` detail + example
 

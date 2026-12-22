@@ -459,7 +459,8 @@ def navigation(bench):
             os.kill(worker['pid'], 9)
             await_dead([worker['pid']])
     ended = client.tool('medaka_definition', workspace=str(a), handle=twice)
-    assert ended['isError'] and 'the next one starts a new compiler process' in text(ended), ended
+    # The supervisor may learn of the death from this call or before it.
+    assert 'the next one starts a new compiler process' in text(ended) or refused(ended), ended
     refused(client.tool('medaka_definition', workspace=str(a), handle=twice))
     again = search(client, a, 'twice')
     assert not client.tool('medaka_definition', workspace=str(a), handle=again).get('isError')

@@ -651,7 +651,7 @@ test "a missing or stale declarations file makes verify name it" = withStagedStd
           "test setup: writeFile /core.mdkd (another format)"
           (writeFile
             "\{dir}/core.mdkd"
-            (S.replaceFirst "(medaka-decls 7 " "(medaka-decls 99 " fresh))
+            (S.replaceFirst "(medaka-decls 8 " "(medaka-decls 99 " fresh))
         let version = verifyOut dir
         resultOrPanic
           "test setup: removeFile /core.mdkd"
@@ -742,7 +742,7 @@ test "verify names the key component before it refuses a bad declarations body" 
         let junk = redigested fresh (_ => "(counters 0 0 0 0)\n(junk)\n")
         let otherCompiler = S.replaceFirst "(compiler " "(compiler 0"
         let otherSources = S.replaceFirst "(core.mdk " "(core.mdk 0"
-        let versioned = S.replaceFirst "(medaka-decls 7 " "(medaka-decls 99 "
+        let versioned = S.replaceFirst "(medaka-decls 8 " "(medaka-decls 99 "
         let declared = c => "stale: declarations (.mdkd) \{c}"
         expectAll [
           labelFail

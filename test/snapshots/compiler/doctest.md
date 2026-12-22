@@ -1,5 +1,5 @@
 # META
-source_lines=666
+source_lines=681
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -166,7 +166,7 @@ engineName EngVm = "vm"
 -- summary suffix.  These live HERE, beside `RunResult`, rather than in a driver:
 -- a `RunResult` is engine-agnostic (Stage 1 raised `buildDetailsFrom` above the
 -- interpreter), so every engine's report must look identical or the two engines'
--- output could not be compared.  `compiler/tools/test_cmd.mdk` (interpreter) and
+-- output could not be compared.  `compiler/tools/test_report.mdk` (`medaka test`) and
 -- `compiler/entries/native_doctest_probe_main.mdk` (native) both render through
 -- these — they were three duplicated bodies until #81 Stage 2.
 
@@ -431,7 +431,7 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 --
 -- Each example is parsed located, on its own doctest line (the source is padded to
 -- it), so a diagnostic the typechecker raises on the example's binding names the
--- example (`test_cmd`'s `exampleDiagLines`).
+-- example (`exampleDiagLines`, tools/test_trees.mdk).
 --
 -- `targetDecls` is the tested file's own decls (the user decls at the call
 -- site) — each example is parsed and desugared as its own tiny standalone
@@ -454,6 +454,21 @@ buildSynthResults targetDecls examples = go 0 examples
     aliases = moduleAliases targetDecls
     go _ [] = []
     go i (ex :: rest) = synthOne targetDecls aliases i ex :: go (i + 1) rest
+
+-- The examples one run selected, each beside the binding made for it or the
+-- error that kept it from having one.  The two lists align.
+public export data DoctestBatch = DoctestBatch {
+  examples : List Example,
+  bindings : List (Result String (List Decl)),
+}
+
+-- [examples] of a file that declares [targetDecls], with their bindings.
+export
+doctestBatch : List Decl -> List Example -> DoctestBatch
+doctestBatch targetDecls examples = DoctestBatch {
+  examples = examples,
+  bindings = buildSynthResults targetDecls examples,
+}
 
 -- A qualifier the module's imports derive and only the example writes is bound
 -- by an `import m as Q` carried with the example (`qualifierAliases`); desugar
@@ -538,16 +553,16 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 -- (Ok) one Result String String per example, positionally aligned with
 -- `examples`: Ok (the debug-rendered actual) or Err (that example's own
 -- run/lookup failure, e.g. "could not evaluate: <expr>"). A native engine
--- implements this contract directly; the interpreter arm (test_cmd.mdk) is a
+-- implements this contract directly; the interpreter arm (test_doctests.mdk) is a
 -- thin adapter over `lookupBinding (synthBinderName i) env`, applying it to `()`.
 
 export
 buildDetailsFrom : Result String (List (Result String String)) ->
-  List (Result String (List Decl)) ->
-  List Example ->
+  DoctestBatch ->
   RunResult
-buildDetailsFrom renderedResult synthResults examples =
-  let details = detailsGoFrom renderedResult synthResults examples
+buildDetailsFrom renderedResult batch =
+  let DoctestBatch { examples, bindings } = batch
+  let details = detailsGoFrom renderedResult bindings examples
   let passed = countResult isPass details
   let failed = countResult isFail details
   let errors = countResult isErrored details
@@ -795,6 +810,9 @@ isUse _ = False
 (DFunDef false "rawSynth" ((PVar "name") (PVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ""))))
 (DTypeSig true "buildSynthResults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "buildSynthResults" ((PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetDecls")) (EVar "aliases")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
+(DData Public "DoctestBatch" () ((variant "DoctestBatch" (ConNamed (field "examples" (TyApp (TyCon "List") (TyCon "Example"))) (field "bindings" (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
+(DTypeSig true "doctestBatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "DoctestBatch"))))
+(DFunDef false "doctestBatch" ((PVar "targetDecls") (PVar "examples")) (ERecordCreate "DoctestBatch" ((fa "examples" (EVar "examples")) (fa "bindings" (EApp (EApp (EVar "buildSynthResults") (EVar "targetDecls")) (EVar "examples"))))))
 (DTypeSig false "synthOne" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "synthOne" ((PVar "targetDecls") (PVar "aliases") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoLet false false (PVar "wrap") (EBinOp "&&" (EApp (EVar "severalLines") (EVar "ex")) (EApp (EVar "isSome") (EApp (EVar "exampleExpected") (EVar "ex"))))) (DoLet false false (PVar "src") (EIf (EVar "wrap") (EApp (EApp (EVar "rawSynth") (EApp (EVar "synthName") (EVar "i"))) (EVar "ex")) (EApp (EApp (EVar "synthSrc") (EVar "i")) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EVar "src"))) (arm (PCon "Ok" (PVar "ds")) () (EBlock (DoLet false false (PVar "shown") (EIf (EVar "wrap") (EApp (EApp (EVar "map") (EApp (EVar "debugOf") (EVar "i"))) (EVar "ds")) (EVar "ds"))) (DoLet false false (PVar "bound") (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "qualifierAliases") (EVar "shown")) (EVar "targetDecls")))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EVar "map") (EApp (EVar "renameSynthBinder") (EVar "i"))) (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "bound")))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
 (DTypeSig false "debugOf" (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -815,8 +833,8 @@ isUse _ = False
 (DFunDef false "concatOkDecls" ((PList)) (EListLit))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EVar "ds") (EApp (EVar "concatOkDecls") (EVar "rest"))))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EVar "concatOkDecls") (EVar "rest")))
-(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "RunResult")))))
-(DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "synthResults") (PVar "examples")) (EBlock (DoLet false false (PVar "details") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "synthResults")) (EVar "examples"))) (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "examples"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
+(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyCon "DoctestBatch") (TyCon "RunResult"))))
+(DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "details") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "bindings")) (EVar "examples"))) (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "examples"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
 (DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
 (DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoErr") (EVar "msg")) (EVar "synthResults")) (EVar "examples")))
 (DFunDef false "detailsGoFrom" ((PCon "Ok" (PVar "rendered")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rendered")) (EVar "synthResults")) (EVar "examples")))
@@ -990,6 +1008,9 @@ isUse _ = False
 (DFunDef false "rawSynth" ((PVar "name") (PVar "ex")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = "))) (EApp (EVar "$core.display") (EApp (EVar "exampleInput") (EVar "ex")))) (ELit (LString ""))))
 (DTypeSig true "buildSynthResults" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "buildSynthResults" ((PVar "targetDecls") (PVar "examples")) (ELetGroup ((lgb "aliases" (clause () (EApp (EVar "moduleAliases") (EVar "targetDecls")))) (lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "synthOne") (EVar "targetDecls")) (EVar "aliases")) (EVar "i")) (EVar "ex")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "examples"))))
+(DData Public "DoctestBatch" () ((variant "DoctestBatch" (ConNamed (field "examples" (TyApp (TyCon "List") (TyCon "Example"))) (field "bindings" (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
+(DTypeSig true "doctestBatch" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "DoctestBatch"))))
+(DFunDef false "doctestBatch" ((PVar "targetDecls") (PVar "examples")) (ERecordCreate "DoctestBatch" ((fa "examples" (EVar "examples")) (fa "bindings" (EApp (EApp (EVar "buildSynthResults") (EVar "targetDecls")) (EVar "examples"))))))
 (DTypeSig false "synthOne" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Example") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "synthOne" ((PVar "targetDecls") (PVar "aliases") (PVar "i") (PVar "ex")) (EBlock (DoLet false false (PVar "pad") (EApp (EApp (EVar "repeat") (EBinOp "-" (EApp (EVar "exampleLine") (EVar "ex")) (ELit (LInt 1)))) (ELit (LString "\n")))) (DoLet false false (PVar "wrap") (EBinOp "&&" (EApp (EVar "severalLines") (EVar "ex")) (EApp (EVar "isSome") (EApp (EVar "exampleExpected") (EVar "ex"))))) (DoLet false false (PVar "src") (EIf (EVar "wrap") (EApp (EApp (EVar "rawSynth") (EApp (EVar "synthName") (EVar "i"))) (EVar "ex")) (EApp (EApp (EVar "synthSrc") (EVar "i")) (EVar "ex")))) (DoExpr (EMatch (EApp (EVar "parseLocatedResult") (EBinOp "++" (EVar "pad") (EVar "src"))) (arm (PCon "Ok" (PVar "ds")) () (EBlock (DoLet false false (PVar "shown") (EIf (EVar "wrap") (EApp (EApp (EMethodRef "map") (EApp (EVar "debugOf") (EVar "i"))) (EVar "ds")) (EVar "ds"))) (DoLet false false (PVar "bound") (EBinOp "++" (EVar "shown") (EApp (EApp (EVar "qualifierAliases") (EVar "shown")) (EVar "targetDecls")))) (DoExpr (EApp (EVar "Ok") (EApp (EApp (EMethodRef "map") (EApp (EVar "renameSynthBinder") (EVar "i"))) (EApp (EVar "desugar") (EApp (EApp (EVar "qualifyAliasRefsWith") (EVar "aliases")) (EVar "bound")))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (ELit (LString "parse error: ")) (EApp (EVar "parseErrorMessage") (EVar "e")))))))))
 (DTypeSig false "debugOf" (TyFun (TyCon "Int") (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -1010,8 +1031,8 @@ isUse _ = False
 (DFunDef false "concatOkDecls" ((PList)) (EListLit))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Ok" (PVar "ds")) (PVar "rest"))) (EBinOp "++" (EVar "ds") (EApp (EVar "concatOkDecls") (EVar "rest"))))
 (DFunDef false "concatOkDecls" ((PCons (PCon "Err" PWild) (PVar "rest"))) (EApp (EVar "concatOkDecls") (EVar "rest")))
-(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyCon "RunResult")))))
-(DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "synthResults") (PVar "examples")) (EBlock (DoLet false false (PVar "details") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "synthResults")) (EVar "examples"))) (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "examples"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
+(DTypeSig true "buildDetailsFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyCon "DoctestBatch") (TyCon "RunResult"))))
+(DFunDef false "buildDetailsFrom" ((PVar "renderedResult") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "details") (EApp (EApp (EApp (EVar "detailsGoFrom") (EVar "renderedResult")) (EVar "bindings")) (EVar "examples"))) (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "examples"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
 (DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
 (DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoErr") (EVar "msg")) (EVar "synthResults")) (EVar "examples")))
 (DFunDef false "detailsGoFrom" ((PCon "Ok" (PVar "rendered")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rendered")) (EVar "synthResults")) (EVar "examples")))

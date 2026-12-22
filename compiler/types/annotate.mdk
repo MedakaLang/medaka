@@ -230,9 +230,9 @@ annotateKv : List (List String) -> (Expr, Expr) -> (Expr, Expr)
 annotateKv fr (k, v) = (annotateExpr fr k, annotateExpr fr v)
 
 annotateSection : List (List String) -> Section -> Section
-annotateSection _ (SecBare op) = SecBare op
-annotateSection fr (SecRight op e) = SecRight op (annotateExpr fr e)
-annotateSection fr (SecLeft e op) = SecLeft (annotateExpr fr e) op
+annotateSection _ (SecBare op at) = SecBare op at
+annotateSection fr (SecRight op e at) = SecRight op (annotateExpr fr e) at
+annotateSection fr (SecLeft e op at) = SecLeft (annotateExpr fr e) op at
 
 -- ── annotateDecl ──────────────────────────────────────────────────────────
 -- a top-level function's params become per-parameter frames (the only local

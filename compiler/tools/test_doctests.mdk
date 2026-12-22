@@ -1,0 +1,200 @@
+-- compiler/tools/test_doctests.mdk — the doctest phase: the engine each batch of
+-- examples runs on, and the interpreter's rendering of each example's result.
+--
+-- Extraction, the synthesized bindings and the judging belong to
+-- `tools/doctest.mdk` and are shared by every engine.
+
+import frontend.ast.{Decl, programIsCore}
+import tools.target_parse.{TestTarget}
+import frontend.resolve.{ResolvedProgram}
+import types.typecheck.{elaborateModules}
+import types.program_facts.{factsOfElab}
+import eval.eval.{
+  Value(..), evalOneRootEnvFacts, evalModulesRootEnvFacts, modulePathMap,
+  testCapableExterns, lookupBinding, force, applyValue, ppValue
+}
+import tools.doctest.{
+  Example, RunResult(..), Engine, DoctestBatch, buildSynthDecls,
+  buildDetailsFrom, exampleLabel, exampleLine, synthBinderName
+}
+import tools.native_doctest.{runNativeDoctests}
+import tools.native_probe.{NativeArmResults(..), armResultsFor}
+import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import support.ordmap.{OrdMap, omLookup}
+import tools.test_options.{TestOptions}
+import tools.test_trees.{
+  ProgramTrees, TestPrelude, exampleDiagLines, injectedExampleDiags,
+  livePreludeOf, resolveSingle, singleRootId, testDriveInputs
+}
+
+-- What the DOCTEST phase's interpreter arm evaluates.  The two shapes are not
+-- interchangeable: the single-file arm elaborates the one `__main__` unit
+-- beside the whole of core, and a core file under test (`programIsCore`) runs
+-- with core folded into that unit, so cross-unit constructor mangling sees a
+-- different program than the pair form's shape does.
+--
+-- `DtSingle` carries the INPUTS, not a tree: the single-file elaboration must
+-- not happen for a module that declares no doctests, and `runChosen` is the
+-- first point that knows there are examples to run.  The program is the
+-- examples' resolve of the tree it elaborates, when `singleExamplesResolved`
+-- handed it on.
+public export data DoctestTrees =
+  | DtPair (Result String ProgramTrees)
+  | DtSingle TestPrelude TestTarget (Option ResolvedProgram)
+
+-- The one call site that picks a doctest engine. `EngInterp` runs
+-- `runChosen` (the interpreter); `EngNative` compiles the
+-- module to a real native binary via `tools.native_doctest` and runs
+-- that, and `EngWasm` builds the same probe for `wasmgc/node`.  All three judge
+-- through the same `buildDetailsFrom` seam (one inside `runChosen`, the others
+-- inside `runNativeDoctests` itself) — extraction, synth generation, and
+-- judging are never duplicated here, only the execution engine differs.
+export
+runChosenOn : Engine ->
+  TestTarget ->
+  DoctestTrees ->
+  Option NativeArmResults ->
+  DoctestBatch ->
+  <IO> RunResult
+runChosenOn engine target trees merged batch = match probeBackendOf engine
+  None => runChosen trees batch
+  Some backend => compiledDoctests engine backend target merged batch
+
+-- A compiled engine's doctests: the merged probe's result when that engine
+-- built it, else a doctest probe of its own.
+compiledDoctests : Engine ->
+  ProbeBackend ->
+  TestTarget ->
+  Option NativeArmResults ->
+  DoctestBatch ->
+  <IO> RunResult
+compiledDoctests engine backend target merged batch =
+  match armResultsFor engine merged
+    Some (NativeArmResults _ result _ _ _) => result
+    None =>
+      runNativeDoctests backend target.path target.source target.decls batch
+
+-- The interpreter arm.  `DtPair` is the one elaboration the whole invocation
+-- shares; `DtSingle` elaborates HERE — this is the first point that knows the
+-- module has examples worth a tree.
+--
+-- The prelude-only shape keeps the whole prelude (a user name shadows core only
+-- for user code; core resolves against core), appends the synth decls,
+-- dict-elaborates and runs core beside the module.  When the file under test IS the prelude
+-- (`medaka test stdlib/core.mdk`) it already declares everything the prelude provides, so
+-- prepending it would duplicate every top-level decl (two `Bounded Char` impls, etc.) and
+-- corrupt return-position dispatch — hence `programIsCore`.  That case alone is flattened to
+-- the shape `evalOneRootEnvFacts` consumes (`elaborateOne`'s), keeping the module's
+-- diagnostics for the examples, and its root frame carries the examples' synth
+-- bindings the same way the pair arm's does.
+runChosen : DoctestTrees -> DoctestBatch -> <IO> RunResult
+runChosen (DtPair (Err e)) batch = buildDetailsFrom (Err e) batch
+runChosen (DtPair (Ok trees)) batch =
+  -- The root's full env (locals, imports, globals); an example's synth binding
+  -- is in its local cells, first in this flattened list.
+  let rendered =
+    let env =
+      evalModulesRootEnvFacts
+        trees.facts
+        (testCapableExterns ())
+        trees.core
+        trees.modules
+    renderExamples env injectedExampleDiags.value batch
+  buildDetailsFrom (Ok rendered) batch
+runChosen (DtSingle prelude target examplesProgram) batch =
+  let allUser = target.decls ++ buildSynthDecls batch.bindings
+  let isCore = programIsCore target.decls
+  let livePrelude = livePreludeOf prelude.coreDecls target.decls
+  let resolved = match examplesProgram
+    Some program => program
+    None =>
+      resolveSingle
+        prelude.runtimeDecls
+        livePrelude
+        (singleRootId target.roots target.path)
+        allUser
+  modulePathMap := [("__main__", target.path)]
+  let elab = elaborateModules (testDriveInputs [] livePrelude) resolved
+  let coreE = elab.erCore
+  let modulesE = elab.erModules
+  let perModule = elab.erPerModule
+  let facts = factsOfElab elab
+  let rendered =
+    let env =
+      if isCore then
+        evalOneRootEnvFacts facts (testCapableExterns ()) [] (
+          "__main__",
+          coreE ++ flatMap snd modulesE,
+        )
+      else
+        evalOneRootEnvFacts facts (testCapableExterns ()) coreE (
+          "__main__",
+          flatMap snd modulesE,
+        )
+    renderExamples env (exampleDiagLines perModule) batch
+  buildDetailsFrom (Ok rendered) batch
+
+-- The interpreter's adapter onto `buildDetailsFrom` (`tools/doctest.mdk`), which
+-- wants one rendered actual per example, or one whole-file error, not a raw
+-- interpreter env.  For each example i this looks up its synthesized unit
+-- function, `synthBinderName i`, in the post-run env, applies it to `()`, and
+-- renders the result.
+renderExamples : List (String, Value e) ->
+  OrdMap String ->
+  DoctestBatch ->
+  <e> List (Result String String)
+renderExamples env diags batch =
+  renderExamplesGo env diags batch.bindings 0 batch.examples
+
+renderExamplesGo : List (String, Value e) ->
+  OrdMap String ->
+  List (Result String (List Decl)) ->
+  Int ->
+  List Example ->
+  <e> List (Result String String)
+renderExamplesGo env diags srs0 i0 exs0 = go srs0 i0 exs0
+  where
+    go _ _ [] = []
+    go [] _ (_ :: _) = []
+    go (sr :: srRest) i (ex :: rest) =
+      renderOneExample env diags sr i ex :: go srRest (i + 1) rest
+
+-- An example whose synth result is `Err` (it did not parse, or resolve rejected
+-- it) has no binding of its own, so it is never looked up.  Its verdict is that
+-- error.
+--
+-- No binding for `synthBinderName i` means that example's synth never ran (its
+-- own decl was dropped, or the file errored before reaching it) — reported the
+-- same way the interpreter always has: "could not evaluate: <expr>".
+--
+-- An example the typechecker reported an error on ([diags], `exampleDiagLines`) is
+-- that error, never forced: its binding may carry an unrouted dictionary.
+renderOneExample : List (String, Value e) ->
+  OrdMap String ->
+  Result String (List Decl) ->
+  Int ->
+  Example ->
+  <e> Result String String
+renderOneExample _ _ (Err synthMsg) _ _ = Err synthMsg
+renderOneExample env diags (Ok _) i ex =
+  match omLookup (intToString (exampleLine ex)) diags
+    Some msg => Err "could not evaluate: \{exampleLabel ex}: \{msg}"
+    None => match lookupBinding (synthBinderName i) env
+      None => Err ("could not evaluate: " ++ exampleLabel ex)
+      Some v => Ok (ppValue (force (applyValue (force v) VUnit)))
+
+-- The doctest phase as data: what each requested engine made of [batch], and
+-- nothing printed.  A file with no doctests yields an empty result for every
+-- engine.
+export
+doctestReport : TestOptions ->
+  TestTarget ->
+  DoctestTrees ->
+  Option NativeArmResults ->
+  DoctestBatch ->
+  <IO> List (Engine, RunResult)
+doctestReport options target trees merged batch = map resultOf options.engines
+  where
+    resultOf engine = match batch.examples
+      [] => (engine, RunResult 0 0 0 0 [])
+      _ => (engine, runChosenOn engine target trees merged batch)

@@ -763,12 +763,11 @@ renderFrom : ProbeBackend ->
   Int ->
   List (String, Int, Expr) ->
   List ExResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renderFrom _ _ _ _ _ [] = []
-renderFrom backend streams abort culprit i (_ :: rest) =
-  renderOne backend streams abort culprit i
-    :: renderFrom backend streams abort culprit (i + 1) rest
+renderFrom backend streams abort culprit i0 xs0 = go i0 xs0
+  where
+    go _ [] = []
+    go i (_ :: rest) =
+      renderOne backend streams abort culprit i :: go (i + 1) rest
 
 -- How the probe ended: the runtime's abort line (empty when it wrote none) and
 -- the note that quotes it.

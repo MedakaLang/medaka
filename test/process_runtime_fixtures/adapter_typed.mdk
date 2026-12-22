@@ -1,10 +1,12 @@
 import async.{run}
+import async.cancel_token
+import async.deadline
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..), ProcessError(..), dispose
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
+  ProcessError(..), dispose
 }
 import process_async.{
-  newCancelToken, after, startUntil, waitUntil, StartResult(..), LaunchStop(..),
-  WaitResult(..)
+  startUntil, waitUntil, StartResult(..), LaunchStop(..), WaitResult(..)
 }
 import time.duration.{millis}
 
@@ -32,10 +34,10 @@ inspectResult (StartCancelled stop) = inspect stop
 
 launch : Unit -> <Clock, Exec "/bin/true"> Bool
 launch () =
-  let deadline = run (after (millis 5000))
-  match run (startUntil "/bin/true" options deadline (newCancelToken ()))
+  let deadline = run (Deadline.after (millis 5000))
+  match run (startUntil "/bin/true" options deadline CancelToken.never)
     Ok (Started p) =>
-      let status = run (waitUntil p deadline (newCancelToken ()))
+      let status = run (waitUntil p deadline CancelToken.never)
       let closed = dispose p
       match (status, closed)
         (Ok (ChildExited (Exited 0)), Ok _) => True

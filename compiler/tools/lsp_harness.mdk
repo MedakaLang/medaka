@@ -322,13 +322,13 @@ semanticData idn frames = do
       _ => None
 
 jIntArrayToList : Array Json -> Int -> Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-jIntArrayToList a i n
-  | i >= n = []
-  | otherwise = match asInt (arrayGetUnsafe i a)
-    Some k => k :: jIntArrayToList a (i + 1) n
-    None => jIntArrayToList a (i + 1) n
+jIntArrayToList a i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = match asInt (arrayGetUnsafe i a)
+        Some k => k :: go (i + 1)
+        None => go (i + 1)
 
 -- A decoded absolute token: line, char, length, tokenType.
 public export data DecTok = DecTok Int Int Int Int

@@ -1,5 +1,5 @@
 # META
-source_lines=1104
+source_lines=1103
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -325,17 +325,16 @@ visibleDictsFor : GraphCtx ->
   ScopeId ->
   List (Int, EvidenceBinderId) ->
   List EvidenceBinderId
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-visibleDictsFor _gctx _ _ [] = []
-visibleDictsFor gctx id useScope ((eid, binder) :: rest)
-  | eid == id
-    && Scopes.givenVisibleFrom
-      (currentScopeStore gctx ())
-      useScope
-      (Scopes.binderScope binder) =
-    binder :: visibleDictsFor gctx id useScope rest
-  | otherwise = visibleDictsFor gctx id useScope rest
+visibleDictsFor gctx id useScope xs0 = go xs0
+  where
+    go [] = []
+    go ((eid, binder) :: rest)
+      | eid == id
+        && Scopes.givenVisibleFrom
+          (currentScopeStore gctx ())
+          useScope
+          (Scopes.binderScope binder) = binder :: go rest
+      | otherwise = go rest
 
 firstDictForEncl : GraphCtx ->
   Int ->
@@ -833,15 +832,15 @@ firstPredOnChain : PredicateRequest ->
   List Int ->
   List GivenEntry ->
   Option AssumAnswer
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstPredOnChain _ _ [] = None
-firstPredOnChain request chain (g :: rest)
-  | givenInScope GSPredicateOnly g
-    && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-    && predicateRequestMatchesSlot request g.geSlot =
-    Some (givenAnswerForRequest request g)
-  | otherwise = firstPredOnChain request chain rest
+firstPredOnChain request chain gs0 = go gs0
+  where
+    go [] = None
+    go (g :: rest)
+      | givenInScope GSPredicateOnly g
+        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
+        && predicateRequestMatchesSlot request g.geSlot =
+        Some (givenAnswerForRequest request g)
+      | otherwise = go rest
 
 -- Semantic given evidence requires predicate-only eligibility, complete matched
 -- vectors, and resolved declaration identities.  Id-witnessed, unknown-vector,
@@ -931,19 +930,19 @@ firstPredForEnclResidual : GraphCtx ->
   ScopeId ->
   List GivenEntry ->
   Option AssumAnswer
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstPredForEnclResidual _gctx _ _ _ [] = None
-firstPredForEnclResidual gctx iface args useScope (g :: rest)
-  | givenInScope GSPredicateOnly g
-    && g.geSlot.psIface.irName == iface
-    && Scopes.givenVisibleFrom
-      (currentScopeStore gctx ())
-      useScope
-      (Scopes.binderScope g.geBinder)
-    && predicateRequestArgsMatch (PSArgsKnown args) g.geSlot.psArgs =
-    Some (givenAnswerResidual g)
-  | otherwise = firstPredForEnclResidual gctx iface args useScope rest
+firstPredForEnclResidual gctx iface args useScope gs0 = go gs0
+  where
+    go [] = None
+    go (g :: rest)
+      | givenInScope GSPredicateOnly g
+        && g.geSlot.psIface.irName == iface
+        && Scopes.givenVisibleFrom
+          (currentScopeStore gctx ())
+          useScope
+          (Scopes.binderScope g.geBinder)
+        && predicateRequestArgsMatch (PSArgsKnown args) g.geSlot.psArgs =
+        Some (givenAnswerResidual g)
+      | otherwise = go rest
 
 export
 registerEachActive : GraphCtx -> List Int -> EvidenceBinderId -> Unit
@@ -1183,8 +1182,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "activeDictVarAnswering" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "ScopeId") (TyFun (TyFun (TyCon "EvidenceBinderId") (TyCon "Bool")) (TyApp (TyCon "Option") (TyCon "EvidenceBinderId")))))))
 (DFunDef false "activeDictVarAnswering" ((PVar "gctx") (PVar "m0") (PVar "useScope") (PVar "answers")) (ELetGroup ((lgb "go" (clause ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "find") (ELam ((PVar "b")) (EApp (EVar "answers") (EVar "b")))) (EApp (EApp (EApp (EApp (EVar "visibleDictsFor") (EVar "gctx")) (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "useScope")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "activeDictVars") "value")))) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "go") (EVar "a"))) (arm PWild () (EVar "None")))))) (EApp (EVar "go") (EVar "m0"))))
 (DTypeSig false "visibleDictsFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "EvidenceBinderId"))) (TyApp (TyCon "List") (TyCon "EvidenceBinderId")))))))
-(DFunDef false "visibleDictsFor" ((PVar "_gctx") PWild PWild (PList)) (EListLit))
-(DFunDef false "visibleDictsFor" ((PVar "gctx") (PVar "id") (PVar "useScope") (PCons (PTuple (PVar "eid") (PVar "binder")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "eid") (EVar "id")) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EVar "binder")))) (EBinOp "::" (EVar "binder") (EApp (EApp (EApp (EApp (EVar "visibleDictsFor") (EVar "gctx")) (EVar "id")) (EVar "useScope")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "visibleDictsFor") (EVar "gctx")) (EVar "id")) (EVar "useScope")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "visibleDictsFor" ((PVar "gctx") (PVar "id") (PVar "useScope") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "eid") (PVar "binder")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "eid") (EVar "id")) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EVar "binder")))) (EBinOp "::" (EVar "binder") (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "firstDictForEncl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "EvidenceBinderId"))) (TyApp (TyCon "Option") (TyCon "EvidenceBinderId")))))))
 (DFunDef false "firstDictForEncl" ((PVar "gctx") (PVar "id") (PVar "useScope") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "eid") (PVar "binder")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "eid") (EVar "id")) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EVar "binder")))) (EApp (EVar "Some") (EVar "binder")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "activeDictVarOfEncl" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "PredicateRequest")) (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "AssumAnswer"))))))))
@@ -1249,8 +1247,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "firstPredForEncl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PredicateRequest") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyCon "AssumAnswer")))))))
 (DFunDef false "firstPredForEncl" ((PVar "gctx") (PVar "request") (PVar "useScope") (PVar "givens")) (EApp (EApp (EApp (EVar "firstPredOnChain") (EVar "request")) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope"))) (EVar "givens")))
 (DTypeSig false "firstPredOnChain" (TyFun (TyCon "PredicateRequest") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyCon "AssumAnswer"))))))
-(DFunDef false "firstPredOnChain" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "firstPredOnChain" ((PVar "request") (PVar "chain") (PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EVar "Some") (EApp (EApp (EVar "givenAnswerForRequest") (EVar "request")) (EVar "g"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstPredOnChain") (EVar "request")) (EVar "chain")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "firstPredOnChain" ((PVar "request") (PVar "chain") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EVar "Some") (EApp (EApp (EVar "givenAnswerForRequest") (EVar "request")) (EVar "g"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "gs0"))))
 (DTypeSig false "givenAnswerExact" (TyFun (TyCon "GivenEntry") (TyCon "AssumAnswer")))
 (DFunDef false "givenAnswerExact" ((PVar "g")) (EMatch (EFieldAccess (EVar "g") "geProvenance") (arm (PCon "DirectGiven") () (EApp (EVar "SemanticGiven") (EApp (EVar "GivenEvidence") (EFieldAccess (EVar "g") "geBinder")))) (arm (PCon "ProjectedGiven" (PVar "parent") (PVar "path")) () (EApp (EVar "SemanticGiven") (EApp (EApp (EVar "SuperclassEvidence") (EVar "parent")) (EVar "path"))))))
 (DTypeSig false "givenAnswerForRequest" (TyFun (TyCon "PredicateRequest") (TyFun (TyCon "GivenEntry") (TyCon "AssumAnswer"))))
@@ -1264,8 +1261,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "activeFunDictPredOfResidual" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "AssumAnswer")))))))
 (DFunDef false "activeFunDictPredOfResidual" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "useScope")) (EApp (EApp (EApp (EApp (EApp (EVar "firstPredForEnclResidual") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "useScope")) (EApp (EApp (EVar "givensForScope") (EVar "gctx")) (EVar "useScope"))))
 (DTypeSig true "firstPredForEnclResidual" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyCon "AssumAnswer"))))))))
-(DFunDef false "firstPredForEnclResidual" ((PVar "_gctx") PWild PWild PWild (PList)) (EVar "None"))
-(DFunDef false "firstPredForEnclResidual" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "useScope") (PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psIface") "irName") (EVar "iface"))) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestArgsMatch") (EApp (EVar "PSArgsKnown") (EVar "args"))) (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EApp (EVar "Some") (EApp (EVar "givenAnswerResidual") (EVar "g"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "firstPredForEnclResidual") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "useScope")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "firstPredForEnclResidual" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "useScope") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psIface") "irName") (EVar "iface"))) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestArgsMatch") (EApp (EVar "PSArgsKnown") (EVar "args"))) (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EApp (EVar "Some") (EApp (EVar "givenAnswerResidual") (EVar "g"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "gs0"))))
 (DTypeSig true "registerEachActive" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "EvidenceBinderId") (TyCon "Unit")))))
 (DFunDef false "registerEachActive" ((PVar "gctx") (PVar "xs0") (PVar "dname")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "id") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "activeDictVars")) (EBinOp "::" (ETuple (EVar "id") (EVar "dname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "activeDictVars") "value")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "registerSlotPredGivens" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit"))))))
@@ -1368,8 +1364,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "activeDictVarAnswering" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Mono") (TyFun (TyCon "ScopeId") (TyFun (TyFun (TyCon "EvidenceBinderId") (TyCon "Bool")) (TyApp (TyCon "Option") (TyCon "EvidenceBinderId")))))))
 (DFunDef false "activeDictVarAnswering" ((PVar "gctx") (PVar "m0") (PVar "useScope") (PVar "answers")) (ELetGroup ((lgb "go" (clause ((PVar "m")) (EMatch (EApp (EVar "peelQual") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EDictApp "find") (ELam ((PVar "b")) (EApp (EVar "answers") (EVar "b")))) (EApp (EApp (EApp (EApp (EVar "visibleDictsFor") (EVar "gctx")) (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "useScope")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "activeDictVars") "value")))) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "go") (EVar "a"))) (arm PWild () (EVar "None")))))) (EApp (EVar "go") (EVar "m0"))))
 (DTypeSig false "visibleDictsFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "EvidenceBinderId"))) (TyApp (TyCon "List") (TyCon "EvidenceBinderId")))))))
-(DFunDef false "visibleDictsFor" ((PVar "_gctx") PWild PWild (PList)) (EListLit))
-(DFunDef false "visibleDictsFor" ((PVar "gctx") (PVar "id") (PVar "useScope") (PCons (PTuple (PVar "eid") (PVar "binder")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "eid") (EVar "id")) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EVar "binder")))) (EBinOp "::" (EVar "binder") (EApp (EApp (EApp (EApp (EVar "visibleDictsFor") (EVar "gctx")) (EVar "id")) (EVar "useScope")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "visibleDictsFor") (EVar "gctx")) (EVar "id")) (EVar "useScope")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "visibleDictsFor" ((PVar "gctx") (PVar "id") (PVar "useScope") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "eid") (PVar "binder")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "eid") (EVar "id")) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EVar "binder")))) (EBinOp "::" (EVar "binder") (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "firstDictForEncl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Int") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "EvidenceBinderId"))) (TyApp (TyCon "Option") (TyCon "EvidenceBinderId")))))))
 (DFunDef false "firstDictForEncl" ((PVar "gctx") (PVar "id") (PVar "useScope") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "eid") (PVar "binder")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "eid") (EVar "id")) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EVar "binder")))) (EApp (EVar "Some") (EVar "binder")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "activeDictVarOfEncl" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "PredicateRequest")) (TyFun (TyCon "Mono") (TyFun (TyCon "String") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "AssumAnswer"))))))))
@@ -1434,8 +1429,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "firstPredForEncl" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "PredicateRequest") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyCon "AssumAnswer")))))))
 (DFunDef false "firstPredForEncl" ((PVar "gctx") (PVar "request") (PVar "useScope") (PVar "givens")) (EApp (EApp (EApp (EVar "firstPredOnChain") (EVar "request")) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope"))) (EVar "givens")))
 (DTypeSig false "firstPredOnChain" (TyFun (TyCon "PredicateRequest") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyCon "AssumAnswer"))))))
-(DFunDef false "firstPredOnChain" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "firstPredOnChain" ((PVar "request") (PVar "chain") (PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EVar "Some") (EApp (EApp (EVar "givenAnswerForRequest") (EVar "request")) (EVar "g"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "firstPredOnChain") (EVar "request")) (EVar "chain")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "firstPredOnChain" ((PVar "request") (PVar "chain") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EVar "Some") (EApp (EApp (EVar "givenAnswerForRequest") (EVar "request")) (EVar "g"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "gs0"))))
 (DTypeSig false "givenAnswerExact" (TyFun (TyCon "GivenEntry") (TyCon "AssumAnswer")))
 (DFunDef false "givenAnswerExact" ((PVar "g")) (EMatch (EFieldAccess (EVar "g") "geProvenance") (arm (PCon "DirectGiven") () (EApp (EVar "SemanticGiven") (EApp (EVar "GivenEvidence") (EFieldAccess (EVar "g") "geBinder")))) (arm (PCon "ProjectedGiven" (PVar "parent") (PVar "path")) () (EApp (EVar "SemanticGiven") (EApp (EApp (EVar "SuperclassEvidence") (EVar "parent")) (EVar "path"))))))
 (DTypeSig false "givenAnswerForRequest" (TyFun (TyCon "PredicateRequest") (TyFun (TyCon "GivenEntry") (TyCon "AssumAnswer"))))
@@ -1449,8 +1443,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "activeFunDictPredOfResidual" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "AssumAnswer")))))))
 (DFunDef false "activeFunDictPredOfResidual" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "useScope")) (EApp (EApp (EApp (EApp (EApp (EVar "firstPredForEnclResidual") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "useScope")) (EApp (EApp (EVar "givensForScope") (EVar "gctx")) (EVar "useScope"))))
 (DTypeSig true "firstPredForEnclResidual" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyCon "AssumAnswer"))))))))
-(DFunDef false "firstPredForEnclResidual" ((PVar "_gctx") PWild PWild PWild (PList)) (EVar "None"))
-(DFunDef false "firstPredForEnclResidual" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "useScope") (PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psIface") "irName") (EVar "iface"))) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestArgsMatch") (EApp (EVar "PSArgsKnown") (EVar "args"))) (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EApp (EVar "Some") (EApp (EVar "givenAnswerResidual") (EVar "g"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EVar "firstPredForEnclResidual") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "useScope")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "firstPredForEnclResidual" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "useScope") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EBinOp "==" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psIface") "irName") (EVar "iface"))) (EApp (EApp (EApp (EVar "Scopes.givenVisibleFrom") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "useScope")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestArgsMatch") (EApp (EVar "PSArgsKnown") (EVar "args"))) (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EApp (EVar "Some") (EApp (EVar "givenAnswerResidual") (EVar "g"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "gs0"))))
 (DTypeSig true "registerEachActive" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "EvidenceBinderId") (TyCon "Unit")))))
 (DFunDef false "registerEachActive" ((PVar "gctx") (PVar "xs0") (PVar "dname")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "id") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "activeDictVars")) (EBinOp "::" (ETuple (EVar "id") (EVar "dname")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "activeDictVars") "value")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "registerSlotPredGivens" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit"))))))

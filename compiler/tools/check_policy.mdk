@@ -99,7 +99,7 @@ splitComma s =
 -- nesting; a top-level comma (depth 0) splits.  Backward-compat: existing
 -- brace-free policies have depth 0 throughout ⇒ identical to the old split.
 splitCommaGo : Array Char -> Int -> Int -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 splitCommaGo cs n start i depth
   | i >= n = [sliceStr cs start n]
@@ -113,11 +113,11 @@ sliceStr : Array Char -> Int -> Int -> String
 sliceStr cs a b = stringFromChars (arrayFromList (sliceGo cs a b))
 
 sliceGo : Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sliceGo cs a b
-  | a >= b = []
-  | otherwise = arrayGetUnsafe a cs :: sliceGo cs (a + 1) b
+sliceGo cs a0 b = go a0
+  where
+    go a
+      | a >= b = []
+      | otherwise = arrayGetUnsafe a cs :: go (a + 1)
 
 filterNonEmpty : List String -> List String
 filterNonEmpty [] = []
@@ -191,13 +191,12 @@ splitSemi : String -> List String
 splitSemi s = splitSemiGo (stringToChars s) (arrayLength (stringToChars s)) 0 0
 
 splitSemiGo : Array Char -> Int -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-splitSemiGo cs n start i
-  | i >= n = [sliceStr cs start n]
-  | arrayGetUnsafe i cs == ';' =
-    sliceStr cs start i :: splitSemiGo cs n (i + 1) (i + 1)
-  | otherwise = splitSemiGo cs n start (i + 1)
+splitSemiGo cs n start0 i0 = go start0 i0
+  where
+    go start i
+      | i >= n = [sliceStr cs start n]
+      | arrayGetUnsafe i cs == ';' = sliceStr cs start i :: go (i + 1) (i + 1)
+      | otherwise = go start (i + 1)
 
 -- a policy rhs is a product when it contains an axis assignment `=` (after the
 -- label `=` already consumed) — e.g. `Host="…"` / `Method={…}`.  A bare prefix

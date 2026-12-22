@@ -32,9 +32,10 @@ public export data SiteUse =
   | MethodConstraint String Int
   deriving (Eq, Debug)
 
--- An interface applied to rendered types.  Type variables are named in the order one
--- site's record mentions them, so a name means the same variable throughout that record
--- and nothing outside it.  [goalArgs] is empty where the arguments could not be read off
+-- An interface applied to rendered types.  A type variable of the declaration around the
+-- site has the name its signature or impl head writes.  Any other has a letter, the same in
+-- every record of one declaration that it reaches through a given, and otherwise in one
+-- site's record alone.  [goalArgs] is empty where the arguments could not be read off
 -- the site.  [goalOpen]: some argument mentions a type variable.
 public export data Goal = Goal {
   goalInterface : InterfaceId,
@@ -57,25 +58,36 @@ public export data ImplFacts = ImplFacts {
   implSource : ImplSource,
 } deriving (Eq)
 
+-- The impl a method body is written in: its head, and what wrote it.
+public export data ImplHead = ImplHead {
+  headInterface : InterfaceId,
+  headText : String,
+  headSource : ImplSource,
+} deriving (Eq)
+
 -- The scope a site or a given belongs to, innermost only.
 public export data Owner =
   | InModule
   | InBinding String
   | InLocal String
-  | InImplMethod InterfaceId String
+  | InImplMethod ImplHead String
   | InDefaultBody InterfaceId String
   | InProp String
   | InTest String
-  deriving (Eq, Debug)
+  deriving (Eq)
 
 -- A predicate in scope that the code inside [givenOwner] may assume.  [givenDeclared]: a
 -- signature, an impl's `requires` clause or an interface states it; otherwise it was
--- inferred for a binding with no signature.
+-- inferred for a binding with no signature.  [givenPosition] is its place, from 0, among the
+-- constraints of [givenOwner], an impl method's own before its impl's `requires`: the index
+-- a `CallConstraint` of the owner has.  It is absent for the interface a default body
+-- belongs to.
 public export data GivenFacts = GivenFacts {
   givenOwner : Owner,
   givenPredicate : Goal,
+  givenPosition : Option Int,
   givenDeclared : Bool,
-} deriving (Eq, Debug)
+} deriving (Eq)
 
 public export data Evidence =
   | FromInstance InstanceFacts
@@ -129,15 +141,26 @@ public export data ModuleDispatches = ModuleDispatches {
   mdSites : List DispatchSite,
 }
 
+-- Where the source writes a use.
+public export data SitePlace =
+  -- the token that dispatches; for a derived impl's body, the interface's name in the
+  -- `deriving` clause
+  | AtToken Loc
+  -- no token names the method: the source writes a notation for it (`x <- e`, `a[i]`, an
+  -- interpolated string).  The span is that of an expression near the notation, not the
+  -- notation's own.
+  | InNotation (Option Loc)
+  -- a recursive call inside a binding group, whose span is not recorded
+  | Unplaced
+  deriving (Eq)
+
 -- One dispatch.  [dsNode] is the ordinal of the tree node in the drive that recorded it,
--- the key of that drive's published evidence.  [dsSpan] is not a key: an operator has its
--- whole expression's span and a derived body its type's.  It is absent for a recursive
--- call inside a binding group.  [dsGoal] is absent where the occurrence's interface was
--- not decided.
+-- the key of that drive's published evidence.  [dsGoal] is absent where the occurrence's
+-- interface was not decided.
 public export data DispatchSite = DispatchSite {
   dsModule : String,
   dsNode : Int,
-  dsSpan : Option Loc,
+  dsPlace : SitePlace,
   dsOwner : Owner,
   dsUse : SiteUse,
   dsGoal : Option Goal,

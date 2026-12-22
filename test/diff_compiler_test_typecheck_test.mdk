@@ -25,42 +25,90 @@ import list.{filter}
 fixtures : List (String, String)
 fixtures = [
   ("a_nodoc_broken.mdk", "main = println nosuchvariable\n"),
-  ("b_nodoc_clean.mdk", "inc : Int -> Int\ninc x = x + 1\n"),
+  ("b_nodoc_clean.mdk", """
+    inc : Int -> Int
+    inc x = x + 1
+    """),
   (
     "c_doctest_pass.mdk",
-    "-- > double 3\n-- 6\ndouble : Int -> Int\ndouble x = x * 2\n",
+    """
+      -- > double 3
+      -- 6
+      double : Int -> Int
+      double x = x * 2
+      """,
   ),
   (
     "d_doctest_wrong_expectation.mdk",
-    "-- > double 3\n-- 7\ndouble : Int -> Int\ndouble x = x * 2\n",
+    """
+      -- > double 3
+      -- 7
+      double : Int -> Int
+      double x = x * 2
+      """,
   ),
   (
     "e_exempt_via_testdecl.mdk",
-    "import test.{expectEqual}\n\nillTyped _ = 1 + \"x\"\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    """
+      import test.{expectEqual}
+
+      illTyped _ = 1 + "x"
+
+      test "sum of two" = expectEqual 2 (1 + 1)
+      """,
   ),
   (
     "e2_init_aborts_testdecl.mdk",
-    "import test.{expectEqual}\n\nillTyped = 1 + \"x\"\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    """
+      import test.{expectEqual}
+
+      illTyped = 1 + "x"
+
+      test "sum of two" = expectEqual 2 (1 + 1)
+      """,
   ),
   (
     "e3_scope_fault_testdecl.mdk",
-    "import test.{expectEqual}\n\nillScoped _ = nosuchvariable\n\ntest \"sum of two\" = expectEqual 2 (1 + 1)\n",
+    """
+      import test.{expectEqual}
+
+      illScoped _ = nosuchvariable
+
+      test "sum of two" = expectEqual 2 (1 + 1)
+      """,
   ),
   (
     "h_exempt_via_prop.mdk",
-    "illTyped _ = 1 + \"x\"\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    """
+      illTyped _ = 1 + "x"
+
+      prop "addition commutes" (x : Int) (y : Int) = x + y == y + x
+      """,
   ),
   (
     "h2_init_aborts_prop.mdk",
-    "illTyped = 1 + \"x\"\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    """
+      illTyped = 1 + "x"
+
+      prop "addition commutes" (x : Int) (y : Int) = x + y == y + x
+      """,
   ),
   (
     "h3_scope_fault_prop.mdk",
-    "illScoped _ = nosuchvariable\n\nprop \"addition commutes\" (x : Int) (y : Int) = x + y == y + x\n",
+    """
+      illScoped _ = nosuchvariable
+
+      prop "addition commutes" (x : Int) (y : Int) = x + y == y + x
+      """,
   ),
   (
     "i_1680_repro.mdk",
-    "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f \"x\" == 3\n",
+    """
+      f : Int -> Int
+      f x = x + 1
+
+      test "t" = f "x" == 3
+      """,
   ),
 ]
 
@@ -68,14 +116,40 @@ brokenText : String
 brokenText = "main = println nosuchvariable\n"
 
 vehicleText : String
-vehicleText = "f : Int -> Int\nf x = x + 1\n\ntest \"t\" = f \"x\" == 3\n"
+vehicleText = """
+  f : Int -> Int
+  f x = x + 1
+
+  test "t" = f "x" == 3
+  """
 
 doctestText : String
-doctestText = "-- > double 3\n-- 6\ndouble : Int -> Int\ndouble x = x * 2\n"
+doctestText = """
+  -- > double 3
+  -- 6
+  double : Int -> Int
+  double x = x * 2
+  """
 
 agreeMainText : String
 agreeMainText =
-  "import dep.{inc}\n\ninterface Get c v where\n  get1 : c -> v\n\ndata Box a = Box a\n\nimpl Get (Box a) a where\n  get1 (Box x) = x\n\nshown : String\nshown = debug (get1 (Box 42))\n\nuseDep : Int -> Int\nuseDep x = inc x\n"
+  """
+    import dep.{inc}
+
+    interface Get c v where
+      get1 : c -> v
+
+    data Box a = Box a
+
+    impl Get (Box a) a where
+      get1 (Box x) = x
+
+    shown : String
+    shown = debug (get1 (Box 42))
+
+    useDep : Int -> Int
+    useDep x = inc x
+    """
 
 -- The narrowing, substring, skip-announcement, directory, project and agreement
 -- trees. Each file sits at the path its cell's predicate reads, so the path
@@ -83,10 +157,22 @@ agreeMainText =
 scenarioFixtures : List (String, String)
 scenarioFixtures = [
   ("a_nodoc_broken.mdk", brokenText),
-  ("b_nodoc_clean.mdk", "inc : Int -> Int\ninc x = x + 1\n"),
+  ("b_nodoc_clean.mdk", """
+    inc : Int -> Int
+    inc x = x + 1
+    """),
   (
     "j_doctest_beats_testdecl.mdk",
-    "import test.{expectEqual}\n\n-- > triple 3\n-- 9\ntriple : Int -> Int\ntriple x = x * 3\n\ntest \"triple two\" = expectEqual 6 (triple 2)\n",
+    """
+      import test.{expectEqual}
+
+      -- > triple 3
+      -- 9
+      triple : Int -> Int
+      triple x = x * 3
+
+      test "triple two" = expectEqual 6 (triple 2)
+      """,
   ),
   ("compiler/types/n_narrow_compiler_vehicle_test.mdk", vehicleText),
   ("stdlib/o_narrow_stdlib_vehicle_test.mdk", vehicleText),
@@ -98,12 +184,23 @@ scenarioFixtures = [
   ("newstdlib/s_substring_not_component_test.mdk", vehicleText),
   ("dir/clean.mdk", doctestText),
   ("dir/illtyped.mdk", brokenText),
-  ("proj/sib.mdk", "export helper : Int -> Int\nhelper x = x + 1\n"),
+  ("proj/sib.mdk", """
+    export helper : Int -> Int
+    helper x = x + 1
+    """),
   (
     "proj/main.mdk",
-    "import sib.{helper}\n\nmain = println (helper \"not an int\")\n",
+    """
+      import sib.{helper}
+
+      main = println (helper "not an int")
+      """,
   ),
-  ("agree/dep.mdk", "export\ninc : Int -> Int\ninc x = x + 1\n"),
+  ("agree/dep.mdk", """
+    export
+    inc : Int -> Int
+    inc x = x + 1
+    """),
   ("agree/main.mdk", agreeMainText),
 ]
 
@@ -113,32 +210,76 @@ scenarioFixtures = [
 -- arm.
 rejectedFixtures : List (String, String)
 rejectedFixtures = [
-  ("rej/ia.mdk", "export\ninterface Named a where\n  name : a -> String\n"),
+  ("rej/ia.mdk", """
+    export
+    interface Named a where
+      name : a -> String
+    """),
   (
     "rej/ib.mdk",
-    "import ia.{Named(..)}\n\npublic export data V = V\n\nexport impl Named V where\n  name _ = \"v\"\n\nexport\nf : V -> String\nf v = name v\n",
+    """
+      import ia.{Named(..)}
+
+      public export data V = V
+
+      export impl Named V where
+        name _ = "v"
+
+      export
+      f : V -> String
+      f v = name v
+      """,
   ),
   (
     "rej/withdoc.mdk",
-    "import ib.{V(..), f}\n\n-- > g\n-- 1\nexport\ng : Int\ng = 1\n",
+    """
+      import ib.{V(..), f}
+
+      -- > g
+      -- 1
+      export
+      g : Int
+      g = 1
+      """,
   ),
-  ("rej/nodoc.mdk", "import ib.{V(..), f}\n\nexport\ng : Int\ng = 1\n"),
+  ("rej/nodoc.mdk", """
+    import ib.{V(..), f}
+
+    export
+    g : Int
+    g = 1
+    """),
 ]
 
 -- The modules the alias fixtures share: `c` declares the method `pick`, `d` and
 -- `d2` the value `pick`, and `h` re-exports `c` and `d`.
 cText : String
 cText =
-  "export interface Pick a where\n  pick : a -> Int\n\nexport impl Pick Int where\n  pick n = n + 1000\n"
+  """
+    export interface Pick a where
+      pick : a -> Int
+
+    export impl Pick Int where
+      pick n = n + 1000
+    """
 
 dText : String
-dText = "export pick : Int -> Int\npick n = n + 700\n"
+dText = """
+  export pick : Int -> Int
+  pick n = n + 700
+  """
 
 d2Text : String
-d2Text = "export pick : Int -> Int\npick n = n + 40\n"
+d2Text = """
+  export pick : Int -> Int
+  pick n = n + 40
+  """
 
 hText : String
-hText = "export import c.*\nexport import d.*\n"
+hText = """
+  export import c.*
+  export import d.*
+  """
 
 -- `c` declares the method `pick`, `d` the value `pick`, and `h` re-exports both,
 -- so its surface binds `pick` to a method and a value (SHADOW-SEMANTICS L10(a)).
@@ -151,19 +292,42 @@ mixedAliasFixtures = [
   ("mixed/h.mdk", hText),
   (
     "mixed/exempt.mdk",
-    "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias\" = expectEqual 1005 (H.pick 5)\n",
+    """
+      import h as H
+      import test.{expectEqual}
+
+      test "mixed alias" = expectEqual 1005 (H.pick 5)
+      """,
   ),
   (
     "mixed/unwritten.mdk",
-    "import h as H\nimport test.{expectEqual}\n\ntest \"mixed alias unwritten\" = expectEqual 2 (1 + 1)\n",
+    """
+      import h as H
+      import test.{expectEqual}
+
+      test "mixed alias unwritten" = expectEqual 2 (1 + 1)
+      """,
   ),
   (
     "mixed/doc.mdk",
-    "import h as M\n\n-- > M.pick 5\n-- 1005\nexport\ng : Int -> Int\ng n = n\n",
+    """
+      import h as M
+
+      -- > M.pick 5
+      -- 1005
+      export
+      g : Int -> Int
+      g n = n
+      """,
   ),
   (
     "mixed/h_test.mdk",
-    "import h as S\nimport test.{expectEqual}\n\ntest \"sibling mixed alias\" = expectEqual 1005 (S.pick 5)\n",
+    """
+      import h as S
+      import test.{expectEqual}
+
+      test "sibling mixed alias" = expectEqual 1005 (S.pick 5)
+      """,
   ),
 ]
 
@@ -179,32 +343,73 @@ scopeFixtures = [
   ("scope/h.mdk", hText),
   (
     "scope/m.mdk",
-    "export shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
+    """
+      export shown : Int -> Int
+      shown n = n
+
+      hidden : Int -> Int
+      hidden n = n + 1
+      """,
   ),
-  ("scope/foo.mdk", "export one : Int\none = 1\n"),
+  ("scope/foo.mdk", """
+    export one : Int
+    one = 1
+    """),
   (
     "scope/vv.mdk",
-    "import d as H\nimport d2 as H\nimport test.{expectEqual}\n\ntest \"vv\" = expectEqual 705 (H.pick 5)\n",
+    """
+      import d as H
+      import d2 as H
+      import test.{expectEqual}
+
+      test "vv" = expectEqual 705 (H.pick 5)
+      """,
   ),
   (
     "scope/bare.mdk",
-    "import d.*\nimport d2.*\nimport test.{expectEqual}\n\ntest \"bare\" = expectEqual 705 (pick 5)\n",
+    """
+      import d.*
+      import d2.*
+      import test.{expectEqual}
+
+      test "bare" = expectEqual 705 (pick 5)
+      """,
   ),
   (
     "scope/mix.mdk",
-    "import h as H\nimport test.{expectEqual}\n\ntest \"mix\" = expectEqual 1005 (H.pick 5)\n",
+    """
+      import h as H
+      import test.{expectEqual}
+
+      test "mix" = expectEqual 1005 (H.pick 5)
+      """,
   ),
   (
     "scope/foo_test.mdk",
-    "import d as H\nimport d2 as H\nimport test.{expectEqual}\n\ntest \"sib\" = expectEqual 705 (H.pick 5)\n",
+    """
+      import d as H
+      import d2 as H
+      import test.{expectEqual}
+
+      test "sib" = expectEqual 705 (H.pick 5)
+      """,
   ),
   (
     "scope/unbound.mdk",
-    "import test.{expectEqual}\n\ntest \"unbound\" = expectEqual 1 (nosuchName 1)\n",
+    """
+      import test.{expectEqual}
+
+      test "unbound" = expectEqual 1 (nosuchName 1)
+      """,
   ),
   (
     "scope/priv.mdk",
-    "import m.{hidden}\nimport test.{expectEqual}\n\ntest \"priv\" = expectEqual 6 (hidden 5)\n",
+    """
+      import m.{hidden}
+      import test.{expectEqual}
+
+      test "priv" = expectEqual 6 (hidden 5)
+      """,
   ),
 ]
 
@@ -218,19 +423,62 @@ docScopeFixtures = [
   ("doc/d2.mdk", d2Text),
   (
     "doc/vv.mdk",
-    "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\nexport one : Int\none = 1\n",
+    """
+      import d as H
+      import d2 as H
+
+      -- | One.
+      --
+      -- > H.pick 5
+      -- 705
+      export one : Int
+      one = 1
+      """,
   ),
   (
     "doc/vv2.mdk",
-    "import d as H\nimport d2 as H\n\n-- | One.\n--\n-- > H.pick 5\n-- 705\n-- > one\n-- 1\nexport one : Int\none = 1\n",
+    """
+      import d as H
+      import d2 as H
+
+      -- | One.
+      --
+      -- > H.pick 5
+      -- 705
+      -- > one
+      -- 1
+      export one : Int
+      one = 1
+      """,
   ),
   (
     "doc/unbound.mdk",
-    "-- | Shown.\n--\n-- > nosuchName 1\n-- 2\n-- > shown 1\n-- 1\nexport shown : Int -> Int\nshown n = n\n",
+    """
+      -- | Shown.
+      --
+      -- > nosuchName 1
+      -- 2
+      -- > shown 1
+      -- 1
+      export shown : Int -> Int
+      shown n = n
+      """,
   ),
   (
     "doc/priv.mdk",
-    "-- | Shown.\n--\n-- > hidden 1\n-- 2\n-- > shown 1\n-- 1\nexport shown : Int -> Int\nshown n = n\n\nhidden : Int -> Int\nhidden n = n + 1\n",
+    """
+      -- | Shown.
+      --
+      -- > hidden 1
+      -- 2
+      -- > shown 1
+      -- 1
+      export shown : Int -> Int
+      shown n = n
+
+      hidden : Int -> Int
+      hidden n = n + 1
+      """,
   ),
 ]
 
@@ -816,7 +1064,14 @@ hintFixtures : List (String, String)
 hintFixtures = [
   (
     "hint/exempt.mdk",
-    "import test.{expectEqual}\n\ng : List Int\ng = sort [1]\n\ntest \"t\" = expectEqual [1] g\n",
+    """
+      import test.{expectEqual}
+
+      g : List Int
+      g = sort [1]
+
+      test "t" = expectEqual [1] g
+      """,
   ),
 ]
 
@@ -848,25 +1103,64 @@ headFixtures : List (String, String)
 headFixtures = [
   (
     "head/a.mdk",
-    "public export data R = R { v : Int }\n\nexport\nmk : Int -> R\nmk n = R { v = n }\n",
+    """
+      public export data R = R { v : Int }
+
+      export
+      mk : Int -> R
+      mk n = R { v = n }
+      """,
   ),
   ("head/p.mdk", "public export data S = R Int\n"),
   ("head/w.mdk", "public export data S = R { w : Int }\n"),
   (
     "head/create.mdk",
-    "import a.{R}\nimport p.*\nimport test.{expectEqual}\n\ntest \"contested\" = expectEqual 4 (R { v = 4 }).v\n",
+    """
+      import a.{R}
+      import p.*
+      import test.{expectEqual}
+
+      test "contested" = expectEqual 4 (R { v = 4 }).v
+      """,
   ),
   (
     "head/pattern.mdk",
-    "import a.{R, mk}\nimport p.*\nimport test.{expectEqual}\n\ngetv : R -> Int\ngetv r = match r\n  R { v } => v\n\ntest \"contested pattern\" = expectEqual 5 (getv (mk 5))\n",
+    """
+      import a.{R, mk}
+      import p.*
+      import test.{expectEqual}
+
+      getv : R -> Int
+      getv r = match r
+        R { v } => v
+
+      test "contested pattern" = expectEqual 5 (getv (mk 5))
+      """,
   ),
   (
     "head/wrong_field.mdk",
-    "import a.{R}\nimport w.*\nimport test.{expectEqual}\n\ntest \"head with a's field\" = expectEqual 4 (R { v = 4 }).v\n",
+    """
+      import a.{R}
+      import w.*
+      import test.{expectEqual}
+
+      test "head with a's field" = expectEqual 4 (R { v = 4 }).v
+      """,
   ),
   (
     "head/field_less.mdk",
-    "import a.{R, mk}\nimport p.*\nimport test.{expectEqual}\n\nisR : R -> Int\nisR r = match r\n  R { ... } => 1\n  _ => 2\n\ntest \"contested rest\" = expectEqual 2 (isR (mk 5))\n",
+    """
+      import a.{R, mk}
+      import p.*
+      import test.{expectEqual}
+
+      isR : R -> Int
+      isR r = match r
+        R { ... } => 1
+        _ => 2
+
+      test "contested rest" = expectEqual 2 (isR (mk 5))
+      """,
   ),
 ]
 
@@ -964,15 +1258,45 @@ docCollideFixtures : List (String, String)
 docCollideFixtures = [
   (
     "doc/collide.mdk",
-    "-- | Two.\n--\n-- > 1 + 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
+    """
+      -- | Two.
+      --
+      -- > 1 + 1
+      -- 2
+      export two : Int
+      two = 2
+
+      __dt_0__ : Int
+      __dt_0__ = 0
+      """,
   ),
   (
     "doc/collide2.mdk",
-    "-- | Two.\n--\n-- > 1 + 5\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Unit -> String\n__dt_0__ _ = \"2\"\n",
+    """
+      -- | Two.
+      --
+      -- > 1 + 5
+      -- 2
+      export two : Int
+      two = 2
+
+      __dt_0__ : Unit -> String
+      __dt_0__ _ = "2"
+      """,
   ),
   (
     "doc/collide_bad.mdk",
-    "-- | Two.\n--\n-- > nosuchName 1\n-- 2\nexport two : Int\ntwo = 2\n\n__dt_0__ : Int\n__dt_0__ = 0\n",
+    """
+      -- | Two.
+      --
+      -- > nosuchName 1
+      -- 2
+      export two : Int
+      two = 2
+
+      __dt_0__ : Int
+      __dt_0__ = 0
+      """,
   ),
 ]
 
@@ -1102,7 +1426,17 @@ gatedFixtures = [
   ("gated/d2.mdk", d2Text),
   (
     "gated/m.mdk",
-    "import d as H\nimport d2 as H\n\n-- | Two.\n--\n-- > two\n-- 705\nexport two : Int\ntwo = H.pick 5\n",
+    """
+      import d as H
+      import d2 as H
+
+      -- | Two.
+      --
+      -- > two
+      -- 705
+      export two : Int
+      two = H.pick 5
+      """,
   ),
 ]
 
@@ -1121,7 +1455,18 @@ ownEmptyFixtures : List (String, String)
 ownEmptyFixtures = [
   (
     "own/main.mdk",
-    "import test.{expectEqual}\n\nempty : List Int\nempty = [1, 2, 3]\n\nmain = println (length empty)\n\ntest \"user empty has three elements\" = expectEqual (length empty) 3\n\ntest \"user empty is not the prelude empty\" = expectEqual (length empty) 0\n",
+    """
+      import test.{expectEqual}
+
+      empty : List Int
+      empty = [1, 2, 3]
+
+      main = println (length empty)
+
+      test "user empty has three elements" = expectEqual (length empty) 3
+
+      test "user empty is not the prelude empty" = expectEqual (length empty) 0
+      """,
   ),
 ]
 

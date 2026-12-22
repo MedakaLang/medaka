@@ -214,11 +214,11 @@ replaceSpec : List (String, String, Option Int, List (Int, List Cell)) ->
   String ->
   (String, String, Option Int, List (Int, List Cell)) ->
   List (String, String, Option Int, List (Int, List Cell))
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-replaceSpec [] _ _ = []
-replaceSpec ((n, s, p, rs) :: rest) tbl new =
-  if n == tbl then new :: rest else (n, s, p, rs) :: replaceSpec rest tbl new
+replaceSpec xs0 tbl new = go xs0
+  where
+    go [] = []
+    go ((n, s, p, rs) :: rest) =
+      if n == tbl then new :: rest else (n, s, p, rs) :: go rest
 
 requireSome : String -> Option a -> Result String a
 requireSome _ (Some x) = Ok x
