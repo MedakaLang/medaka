@@ -1,4 +1,5 @@
 appSpineArgCount : Expr -> Int
+callBoundRow : Bool -> EffRow -> EffRow
 calleeTakesGrants : GrantCallee -> Bool
 catalogCallee : GraphCtx -> String -> GrantCallee
 changesFileRow : EffRow -> EffRow -> Bool
@@ -29,6 +30,9 @@ markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
+moduleValueBounds : String -> Map String a -> Map String a
+recordCallBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordCallFileBound : ModuleCtx -> Bool -> Expr -> EffRow -> Unit
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
@@ -45,6 +49,7 @@ recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
+rowMayBoundCall : EffRow -> Bool
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
 unplacedFileBound : ModuleCtx -> String -> Unit

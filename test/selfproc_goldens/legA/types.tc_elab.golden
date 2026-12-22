@@ -8,6 +8,7 @@ bottomGrant : Expr
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinMethodIfaceWord : GraphCtx -> String -> String
 builtinMethodRef : GraphCtx -> String -> NameRef
+calleeIsBound : GraphCtx -> Expr -> Bool
 clauseImplDictUser : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> ImplMethod -> List String
 collectDictSites : PassEvidence -> Expr -> List String
 constrainedSigPredicateSlots : Decl -> List (String, List PredicateSlot)
@@ -29,6 +30,7 @@ fileBoundValue : GraphCtx -> List GrantBinder -> Mono -> Expr -> Expr
 fixedWidthLiteralFits : Route -> Int -> Bool
 freshGrantName : GrantState -> Unit -> String
 funClauseDictSites : PassEvidence -> FunClause -> List String
+grantApp : GraphCtx -> PassEvidence -> Expr -> Expr
 grantArrows : Int -> Ty -> Ty
 grantBody : GraphCtx -> PassEvidence -> Expr -> Expr
 grantDecl : GraphCtx -> PassEvidence -> String -> Decl -> Decl
@@ -54,6 +56,7 @@ grantWholeDomain : List Decl -> List Decl
 guardDictSites : PassEvidence -> Guard -> List String
 hasDefinitionOwner : List String -> Map String Unit -> Bool
 hasPromotedOwner : List String -> Map String Unit -> Bool
+hasValueBound : GraphCtx -> Expr -> Bool
 ifaceDictPassDefault : String -> Ty -> List FunClause -> Option Loc -> Int -> IfaceMethod
 ifaceDictPassMethod : List String -> IfaceMethod -> IfaceMethod
 implDictNames : String -> Int -> Int -> List String
