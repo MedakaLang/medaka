@@ -116,7 +116,7 @@ import lib.huffman.{
   fixedDist,
   decodeSym,
 }
-import lib.crc32.{crc32}
+import checksum.crc32 as Crc32
 import lib.container.{GzipHeader(..), emitGzipHeader, emitGzipTrailer}
 import lib.inflate.{inflate, gunzipMember}
 import test.{expectEqual, expectTrue}
@@ -611,9 +611,9 @@ deflate input =
    FCOMMENT — nothing to put in them; `mtime=0`, `os=255` "unknown", the RFC
    1952 §2.3.1-sanctioned value for an encoder that doesn't know its host OS)
    + `deflate input` + trailer (CRC-32 and ISIZE of the UNCOMPRESSED input,
-   via `lib.crc32`, wired through — this is the "wire it to a real CRC-32"
-   half of Phase 4's container work; the parse/emit machinery itself already
-   existed from Phase 1). -}
+   via `checksum.crc32`, wired through — this is the "wire it to a real
+   CRC-32" half of Phase 4's container work; the parse/emit machinery itself
+   already existed from Phase 1). -}
 export
 gzipCompress : Bytes -> Bytes
 gzipCompress input =
@@ -625,7 +625,7 @@ gzipCompress input =
     os = 255,
   }
   let payload = deflate input
-  let crc = crc32 input
+  let crc = Crc32.digest input
   let isize = bitAnd (B.length input) mask32
   B.concat [emitGzipHeader hdr, payload, emitGzipTrailer (U32.toInt crc) isize]
 

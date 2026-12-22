@@ -1,0 +1,348 @@
+-- Tests for `stdlib/net/ip_addr.mdk`.
+--
+-- The expected canonical texts come from RFC 5952 and from Python 3.13's
+-- ipaddress module, not from this module. The hostile rows are the spellings
+-- other parsers read in different ways (leading zeros, short and hex forms,
+-- zone suffixes, malformed `::`); each must be refused.
+
+import bytes as B
+import list.{replicate, take}
+import net.ip_addr.{
+  Family(..), IpAddr, family, fromBytes, isBroadcast, isLinkLocal, isLoopback,
+  isMulticast, isPrivate, isUnspecified, loopbackV4, loopbackV6, parse, toBytes,
+  unmap, unspecifiedV4, unspecifiedV6, v4, v6
+}
+import string.{join, repeat}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectNotEqual
+}
+import u8 as U8
+import u16 as U16
+
+-- # Building addresses for the tables and properties
+
+-- The address in `s`, for rows whose text is known to be valid.
+addr : String -> IpAddr
+addr s = optionOrPanic "a test row's address parses: \{s}" (parse s)
+
+-- The IPv4-mapped IPv6 form of an IPv4 address.
+mapped : IpAddr -> IpAddr
+mapped a =
+  optionOrPanic
+    "sixteen bytes make an address"
+    (fromBytes
+      (B.concat [
+        B.fromU8Array [|0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255|],
+        toBytes a,
+      ]))
+
+-- An IPv4 address from generated numbers.
+v4From : List Int -> IpAddr
+v4From ns = match take 4 (ns ++ replicate 4 0)
+  [a, b, c, d] =>
+    v4 (U8.truncate a) (U8.truncate b) (U8.truncate c) (U8.truncate d)
+  _ => unspecifiedV4
+
+-- An IPv6 address from generated numbers. A group is zero two times in
+-- three, so every placement and length of a zero run occurs.
+v6From : List Int -> IpAddr
+v6From ns = match map biased (take 8 (ns ++ replicate 8 0))
+  [a, b, c, d, e, f, g, h] => v6 a b c d e f g h
+  _ => unspecifiedV6
+
+biased : Int -> U16
+biased n = if n % 3 /= 1 then 0 else U16.truncate (n * 7919)
+
+-- An address of either family: IPv4 when `k` is even.
+addrFrom : Int -> List Int -> IpAddr
+addrFrom k ns = if isEven k then v4From ns else v6From ns
+
+byteList : IpAddr -> List Int
+byteList a = toList (B.toArray (toBytes a))
+
+-- The eight groups written out in full, four hex digits each, no `::`.
+expanded : IpAddr -> String
+expanded a = join ":" (map groupHex (pairsOf (byteList a)))
+
+groupHex : (Int, Int) -> String
+groupHex (hi, lo) = U16.toHex (U16.truncate (hi * 256 + lo))
+
+pairsOf : List Int -> List (Int, Int)
+pairsOf (hi :: lo :: rest) = (hi, lo) :: pairsOf rest
+pairsOf _ = []
+
+-- # Parsing and rendering
+
+-- Each text and its canonical rendering.
+canonical : List (String, String)
+canonical = [
+  ("127.0.0.1", "127.0.0.1"),
+  ("0.0.0.0", "0.0.0.0"),
+  ("255.255.255.255", "255.255.255.255"),
+  ("10.20.30.40", "10.20.30.40"),
+  ("2001:db8:0:0:1:0:0:1", "2001:db8::1:0:0:1"),
+  ("2001:db8:0:1:1:1:1:1", "2001:db8:0:1:1:1:1:1"),
+  ("1:0:0:2:0:0:0:3", "1:0:0:2::3"),
+  ("2001:DB8::1", "2001:db8::1"),
+  ("2001:0db8:0000:0000:0000:0000:0002:0001", "2001:db8::2:1"),
+  ("2001:db8:0:0:0:0:0:1", "2001:db8::1"),
+  ("::", "::"),
+  ("::1", "::1"),
+  ("1::", "1::"),
+  ("1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0"),
+  ("::2:3:4:5:6:7:8", "0:2:3:4:5:6:7:8"),
+  ("fe80::1", "fe80::1"),
+  ("::FFFF:192.168.0.1", "::ffff:192.168.0.1"),
+  ("0:0:0:0:0:ffff:1.2.3.4", "::ffff:1.2.3.4"),
+  ("::ffff:0:0", "::ffff:0.0.0.0"),
+  ("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"),
+  ("::1.2.3.4", "::102:304"),
+  (
+    "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255",
+    "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+  ),
+]
+
+test "valid texts render canonically" =
+  expectEach
+    (map
+      (row =>
+        (fst row, expectEqual (Some (snd row)) (map display (parse (fst row)))))
+      canonical)
+
+-- Texts that must be refused.
+hostile : List String
+hostile = [
+  "010.0.0.1",
+  "0x7f.0.0.1",
+  "127.1",
+  "2130706433",
+  "1.2.3.4.",
+  ".1.2.3.4",
+  "1.2.3",
+  "256.0.0.1",
+  "1.2.3.-4",
+  "+1.2.3.4",
+  " 1.2.3.4",
+  "1.2.3.4 ",
+  "1.2.3.4\n",
+  "1..2.3",
+  "१.२.३.४",
+  "１.２.３.４",
+  "1.2.3.4%eth0",
+  "",
+  ".",
+  ":",
+  ":::",
+  "1::2::3",
+  "12345::",
+  "1:2:3:4:5:6:7:8:9",
+  "1:2:3:4:5:6:7",
+  "1:2:3:4:5:6:7:8::",
+  "1:2:3:4::5:6:7:8",
+  ":1::",
+  "1:",
+  ":1",
+  "fe80::1%eth0",
+  "[::1]",
+  "::ffff:1.2.3.04",
+  "::ffff:1.2.3",
+  "1.2.3.4::",
+  "1.2.3.4:5::",
+  "::1.2.3.4:5",
+  "g::1",
+  "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.2555",
+  repeat 100000 "1",
+  repeat 50000 "1:",
+]
+
+test "hostile texts are refused" =
+  expectEach (map (s => (s, expectNone (parse s))) hostile)
+
+test "the constants and constructors" = expectAll [
+  expectEqual "127.0.0.1" (display loopbackV4),
+  expectEqual "::1" (display loopbackV6),
+  expectEqual "0.0.0.0" (display unspecifiedV4),
+  expectEqual "::" (display unspecifiedV6),
+  expectEqual (addr "192.168.0.1") (v4 192 168 0 1),
+  expectEqual
+    (addr "2001:db8::ff00:42:8329")
+    (v6 0x2001 0xdb8 0 0 0 0xff00 0x42 0x8329),
+  expectEqual "IpAddr 127.0.0.1" (debug loopbackV4),
+  expectEqual "Some (IpAddr ::1)" (debug (parse "::1")),
+]
+
+test "family and unmap" = expectAll [
+  expectEqual V4 (family loopbackV4),
+  expectEqual V6 (family loopbackV6),
+  expectEqual V6 (family (addr "::ffff:10.0.0.1")),
+  expectEqual (addr "10.0.0.1") (unmap (addr "::ffff:10.0.0.1")),
+  expectEqual (addr "::102:304") (unmap (addr "::102:304")),
+  expectEqual (addr "::fffe:1.2.3.4") (unmap (addr "::fffe:1.2.3.4")),
+  expectEqual (addr "1.2.3.4") (unmap (addr "1.2.3.4")),
+  expectNotEqual (addr "10.0.0.1") (addr "::ffff:10.0.0.1"),
+]
+
+test "fromBytes reads four or sixteen bytes" = expectAll [
+  expectEqual
+    (Some (addr "1.2.3.4"))
+    (fromBytes (B.fromU8Array [|1, 2, 3, 4|])),
+  expectEqual
+    (Some (addr "2001:db8::1"))
+    (fromBytes
+      (B.fromU8Array [|32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1|])),
+  expectNone (fromBytes (B.fromU8Array [||])),
+  expectNone (fromBytes (B.fromU8Array [|1, 2, 3|])),
+  expectNone (fromBytes (B.fromU8Array [|1, 2, 3, 4, 5|])),
+  expectNone
+    (fromBytes (B.fromU8Array [|0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0|])),
+  expectEqual [255, 255, 255, 255] (byteList (addr "255.255.255.255")),
+]
+
+test "every IPv4 address orders before every IPv6 address" = expectAll [
+  expectEqual Lt (compare (addr "255.255.255.255") (addr "::")),
+  expectEqual Lt (compare (addr "1.2.3.4") (addr "::ffff:1.2.3.4")),
+  expectEqual Lt (compare (addr "9.255.255.255") (addr "10.0.0.0")),
+  expectEqual Lt (compare (addr "::ffff") (addr "::1:0")),
+  expectEqual
+    Gt
+    (compare (addr "ffff::") (addr "7fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")),
+  expectEqual Gt (compare (addr "128.0.0.0") (addr "127.255.255.255")),
+]
+
+-- # Classification
+
+-- A classifier's verdicts on the rows, each given as an IPv4 address or an
+-- IPv6 one. An IPv4 row is checked as given and in its mapped form.
+classify : String -> (IpAddr -> Bool) -> List (String, Bool) -> Expectation
+classify name p rows =
+  expectEach (flatMap (row => checkRow name p (fst row) (snd row)) rows)
+
+checkRow : String ->
+  (IpAddr -> Bool) ->
+  String ->
+  Bool ->
+  List (String, Expectation)
+checkRow name p s want =
+  let a = addr s
+  let plain = ("\{name} \{s}", expectEqual want (p a))
+  if family a == V4 then
+    [plain, ("\{name} ::ffff:\{s}", expectEqual want (p (mapped a)))]
+  else
+    [plain]
+
+test "isUnspecified" = classify "isUnspecified" isUnspecified [
+  ("0.0.0.0", True),
+  ("0.0.0.1", False),
+  ("::", True),
+  ("::1", False),
+  ("::ffff:0:1", False),
+]
+
+test "isLoopback covers 127.0.0.0/8 and ::1" = classify
+  "isLoopback"
+  isLoopback
+  [
+    ("126.255.255.255", False),
+    ("127.0.0.0", True),
+    ("127.0.0.1", True),
+    ("127.255.255.255", True),
+    ("128.0.0.0", False),
+    ("::1", True),
+    ("::", False),
+    ("::2", False),
+    ("1::1", False),
+  ]
+
+test "isPrivate covers RFC 1918 and fc00::/7" = classify "isPrivate" isPrivate [
+  ("9.255.255.255", False),
+  ("10.0.0.0", True),
+  ("10.255.255.255", True),
+  ("11.0.0.0", False),
+  ("172.15.255.255", False),
+  ("172.16.0.0", True),
+  ("172.31.255.255", True),
+  ("172.32.0.0", False),
+  ("192.167.255.255", False),
+  ("192.168.0.0", True),
+  ("192.168.255.255", True),
+  ("192.169.0.0", False),
+  ("fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", False),
+  ("fc00::", True),
+  ("fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", True),
+  ("fe00::", False),
+]
+
+test "isLinkLocal covers 169.254.0.0/16 and fe80::/10" = classify
+  "isLinkLocal"
+  isLinkLocal
+  [
+    ("169.253.255.255", False),
+    ("169.254.0.0", True),
+    ("169.254.255.255", True),
+    ("169.255.0.0", False),
+    ("fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", False),
+    ("fe80::", True),
+    ("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", True),
+    ("fec0::", False),
+  ]
+
+test "isMulticast covers 224.0.0.0/4 and ff00::/8" = classify
+  "isMulticast"
+  isMulticast
+  [
+    ("223.255.255.255", False),
+    ("224.0.0.0", True),
+    ("239.255.255.255", True),
+    ("240.0.0.0", False),
+    ("feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", False),
+    ("ff00::", True),
+    ("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", True),
+  ]
+
+test "isBroadcast is 255.255.255.255 only" = classify
+  "isBroadcast"
+  isBroadcast
+  [
+    ("255.255.255.254", False),
+    ("255.255.255.255", True),
+    ("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", False),
+  ]
+
+-- # Properties
+
+prop "parse reads the rendering back" (k : Int) (ns : List Int) =
+  let a = addrFrom k ns
+  parse (display a) == Some a
+
+prop "the rendering of a reparsed address is the same text" (k : Int) (ns : List Int) =
+  let a = addrFrom k ns
+  map display (parse (display a)) == Some (display a)
+
+prop "the fully written-out form parses to the same address" (ns : List Int) =
+  let a = v6From ns
+  parse (expanded a) == Some a
+
+prop "fromBytes reads toBytes back" (k : Int) (ns : List Int) =
+  let a = addrFrom k ns
+  fromBytes (toBytes a) == Some a
+
+prop "the order is the family, then the bytes" (j : Int) (ms : List Int) (k : Int) (ns : List Int) =
+  let a = addrFrom j ms
+  let b = addrFrom k ns
+  compare a b == compare (family a, byteList a) (family b, byteList b)
+
+prop "addresses parsed from different texts hash equally when equal" (ns : List Int) =
+  let a = v6From ns
+  map hash (parse (expanded a)) == Some (hash a)
+
+prop "a classifier answers for a mapped address as for the IPv4 inside" (ns : List Int) =
+  let a = v4From ns
+  let m = mapped a
+  unmap m == a
+    && isUnspecified m == isUnspecified a
+    && isLoopback m == isLoopback a
+    && isPrivate m == isPrivate a
+    && isLinkLocal m == isLinkLocal a
+    && isMulticast m == isMulticast a
+    && isBroadcast m == isBroadcast a

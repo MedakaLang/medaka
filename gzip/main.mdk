@@ -1,7 +1,7 @@
 -- | gzip/main.mdk — Phase 1 integration probe for the DEFLATE/gzip library.
 --
 -- Phase 1 (see `docs/design/GZIP-DESIGN.md`) shipped the three foundation
--- modules exercised below — the gzip container codec, CRC-32/Adler-32, and
+-- modules exercised below — the gzip container codec, CRC-32, and
 -- the LSB-first bit cursor. As of Phase 2 there IS a real inflater
 -- (`lib.inflate.gunzipMember`, stored + fixed-Huffman blocks) — see
 -- `gzip/inflate_demo.mdk` for the actual decompression CLI. This file stays
@@ -36,7 +36,7 @@ import bytes as B
 import bytes.{Bytes}
 import lib.container.{GzipHeader, parseGzipHeader, parseGzipTrailer}
 import u32 as U32
-import lib.crc32.{crc32}
+import checksum.crc32 as Crc32
 import lib.bitio.{newBitReader, getBits}
 
 -- `printf 'hello' | gzip -n -c`, byte for byte.
@@ -86,7 +86,7 @@ main = match parseGzipHeader helloGz
     match parseGzipTrailer helloGz
       Err e => println ("trailer parse failed: " ++ e)
       Ok (storedCrc, storedSize) =>
-        let ourCrc = U32.toInt (crc32 helloBytes)
+        let ourCrc = U32.toInt (Crc32.digest helloBytes)
         println "trailer crc=\{debug storedCrc} isize=\{debug storedSize}"
         println "crc32 of \"hello\" = \{debug ourCrc}"
         let crcOk = ourCrc == storedCrc

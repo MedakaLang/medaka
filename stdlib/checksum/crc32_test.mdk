@@ -1,0 +1,98 @@
+-- Tests for `stdlib/checksum/crc32.mdk`.
+--
+-- Every fixed expected value comes from Python's `zlib.crc32`, never from this
+-- module's own output. The vectors of the `gzip` project's own tests are
+-- among them. The properties check the table-driven checksum against an
+-- independent bit-serial reference, and check that summing a stream in two
+-- pieces equals summing it whole.
+
+import array.{fromList, makeWith}
+import bytes as B
+import bytes.{Bytes, encodeUtf8, fromArrayAssumeByteDomain}
+import checksum.crc32.{digest, update}
+import list.{replicate}
+import test.{expectEqual}
+import u32 as U32
+import u8 as U8
+
+-- Each element keeps its low 8 bits, so a generated `Int` list is a byte string.
+bytesOf : List Int -> Bytes
+bytesOf xs = fromArrayAssumeByteDomain (fromList xs)
+
+-- # Fixed vectors
+
+test "the empty input sums to 0" = expectEqual 0 (digest (bytesOf []))
+
+test "one byte" = expectEqual 3904355907 (digest (encodeUtf8 "a"))
+
+test "the standard check value of \"123456789\" is cbf43926" =
+  expectEqual "cbf43926" (U32.toHex (digest (encodeUtf8 "123456789")))
+
+test "bytes at and above 0x80" =
+  expectEqual 3512481647 (digest (bytesOf [128, 255, 0, 129, 254]))
+
+test "the gzip trailer of \"hello\"" =
+  expectEqual 907060870 (digest (encodeUtf8 "hello"))
+
+test "32 zero bytes" = expectEqual 420107693 (digest (bytesOf (replicate 32 0)))
+
+test "32 bytes of 0xff" =
+  expectEqual 4285311755 (digest (bytesOf (replicate 32 255)))
+
+test "update from 0 is digest" =
+  expectEqual 907060870 (update (encodeUtf8 "hello") 0)
+
+test "summing in three pieces" =
+  expectEqual
+    3421780262
+    (0
+      |> update (encodeUtf8 "123")
+      |> update (bytesOf [])
+      |> update (encodeUtf8 "456789"))
+
+-- 20000 bytes, byte i holding i mod 251, under the tree evaluator's call-depth
+-- limit of 25000. `crc32_stack_test.mdk` sums a mebibyte. Python:
+-- `zlib.crc32(bytes(i % 251 for i in range(20000)))`.
+test "20000 bytes" =
+  expectEqual
+    908052199
+    (digest (fromArrayAssumeByteDomain (makeWith 20000 (i => i % 251))))
+
+-- # An independent bit-serial reference
+--
+-- It XORs each whole byte into the register and then shifts eight times,
+-- where the module looks the byte up in a table. It carries its own copy of
+-- the polynomial and runs on `Int` with an explicit 32-bit mask, so a broken
+-- table, polynomial or `U32` operation makes the two sides disagree.
+
+refPoly : Int
+refPoly = 3988292384
+
+refMask : Int
+refMask = 4294967295
+
+refCrc : Bytes -> Int
+refCrc bs = bitXor (B.fold refByte refMask bs) refMask
+
+refByte : Int -> U8 -> Int
+refByte crc byte = shifts 8 (bitXor crc (U8.toInt byte))
+  where
+    shifts 0 c = c
+    shifts k c =
+      let shifted = shiftRight c 1
+      shifts (k - 1) (if bitAnd c 1 == 1 then
+        bitXor refPoly shifted
+      else
+        shifted)
+
+prop "digest agrees with the bit-serial reference" (xs : List Int) =
+  let bs = bytesOf xs
+  U32.toInt (digest bs) == refCrc bs
+
+-- A wrong inversion at the start or end of `update` breaks this; a plain fold
+-- split in two would not.
+prop "summing in two pieces split anywhere equals digest" (xs : List Int) (k : Int) =
+  let bs = bytesOf xs
+  let n = B.length bs + 1
+  let (front, back) = B.splitAt ((k % n + n) % n) bs
+  update back (update front 0) == digest bs

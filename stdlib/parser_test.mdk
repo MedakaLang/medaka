@@ -1,0 +1,713 @@
+-- Tests for `stdlib/parser.mdk`.
+--
+-- Each expected error is worked out by hand from the rule the module states:
+-- the reported failure is the one farthest into the input, including those
+-- inside abandoned alternatives, with every expectation recorded at that
+-- position, in the order first recorded and without repeats.
+--
+-- The interpreter has no tail-call optimisation and caps call depth at 25000,
+-- so the large-input rows here use 10,000 items: a loop costs about two
+-- frames an item and fits, while a repetition that recursed through `defer`
+-- once an item would not. The 100,000-item rows are in
+-- `parser_stack_test.mdk`, which runs native only.
+
+import parser.{
+  ParseError(..),
+  Parser,
+  anyChar,
+  attempt,
+  between,
+  capture,
+  chain,
+  char,
+  choice,
+  digit,
+  eof,
+  failWith,
+  label,
+  lookAhead,
+  many,
+  notFollowedBy,
+  optional,
+  recursive,
+  run,
+  satisfy,
+  sepBy,
+  sepBy1,
+  some,
+  spaces,
+  string,
+  takeWhile,
+  takeWhile1,
+}
+import char as Char
+import int as Int
+import list as List
+import string as String
+import test.{expectAll, expectEqual}
+
+-- # Helpers
+
+-- The error `p` reports on `text`, as `display` renders it.
+shown : Parser a -> String -> Option String
+shown p text = match run p text
+  Ok _ => None
+  Err e => Some (display e)
+
+-- The error `p` reports on `text`.
+failure : Parser a -> String -> Option ParseError
+failure p text = match run p text
+  Ok _ => None
+  Err e => Some e
+
+-- `p` followed by `q`, keeping `q`'s result.
+andThen : Parser a -> Parser b -> Parser b
+andThen p q = deferThen p (_ => q)
+
+-- A single digit as its value.
+digitValue : Parser Int
+digitValue = deferMap (c => Char.code c - 48) digit
+
+-- A run of digits as a number; a run too long for `Int` is an error at its
+-- start, carrying a message.
+number : Parser Int
+number =
+  label
+    "number"
+    (attempt (defer
+      ds <- takeWhile1 Char.isDigit
+      match Int.parse ds
+        Some n => deferPure n
+        None => failWith "integer out of range"))
+
+-- An operator parser returning `f`.
+operator : Char -> (Int -> Int -> Int) -> Parser (Int -> Int -> Int)
+operator c f = deferMap (_ => f) (char c)
+
+-- # Reading characters
+
+test "satisfy reads one matching character and names nothing" = expectAll [
+  expectEqual (Ok 'Q') (run (satisfy Char.isUpperAscii) "Q"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'q'")
+    (shown (satisfy Char.isUpperAscii) "q"),
+  expectEqual
+    (Some "line 1, column 1: unexpected end of input")
+    (shown (satisfy Char.isUpperAscii) ""),
+]
+
+test "char expects the character in single quotes" = expectAll [
+  expectEqual (Ok 'a') (run (char 'a') "a"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'b', expected 'a'")
+    (shown (char 'a') "b"),
+  expectEqual
+    (Some "line 1, column 1: unexpected '\\n', expected ';'")
+    (shown (char ';') "\n"),
+]
+
+test "anyChar fails only at the end of the input" = expectAll [
+  expectEqual (Ok '\n') (run anyChar "\n"),
+  expectEqual
+    (Some "line 1, column 1: unexpected end of input")
+    (shown anyChar ""),
+]
+
+test "digit reads one ASCII digit" = expectAll [
+  expectEqual (Ok '0') (run digit "0"),
+  expectEqual (Ok '9') (run digit "9"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'a', expected digit")
+    (shown digit "a"),
+]
+
+test "string is read as one unit" = expectAll [
+  expectEqual (Ok "<=") (run (string "<=") "<="),
+  expectEqual (Ok "") (run (string "") ""),
+  expectEqual
+    (Some ParseError {
+      offset = 0,
+      line = 1,
+      column = 1,
+      found = Some '<',
+      expected = ["\"<=\""],
+      messages = [],
+    })
+    (failure (string "<=") "<x"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'a', expected \"abc\"")
+    (shown (string "abc") "ab"),
+]
+
+test "takeWhile reads the longest run, possibly empty" = expectAll [
+  expectEqual
+    (Ok ("12", "ab"))
+    (run
+      (defer
+        a <- takeWhile Char.isDigit
+        b <- takeWhile Char.isAlphaAscii
+        deferPure (a, b))
+      "12ab"),
+  expectEqual (Ok "") (run (takeWhile Char.isDigit) ""),
+]
+
+test "takeWhile1 needs one character" = expectAll [
+  expectEqual (Ok "abc") (run (takeWhile1 Char.isAlphaAscii) "abc"),
+  expectEqual
+    (Some "line 1, column 1: unexpected '1'")
+    (shown (takeWhile1 Char.isAlphaAscii) "1"),
+]
+
+test "spaces skips whitespace, newlines included, and never fails" = expectAll [
+  expectEqual (Ok 'x') (run (andThen spaces (char 'x')) " \t\n x"),
+  expectEqual (Ok ()) (run spaces ""),
+]
+
+test "eof inside a grammar" = expectAll [
+  expectEqual
+    (Ok ["a", "b"])
+    (run
+      (many (defer
+        w <- takeWhile1 Char.isAlphaAscii
+        _ <- Parser.orElse (andThen (char '\n') (deferPure ())) eof
+        deferPure w))
+      "a\nb"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'x', expected end of input")
+    (shown eof "x"),
+]
+
+test "failWith fails with its message" = expectAll [
+  expectEqual
+    (Some ParseError {
+      offset = 2,
+      line = 1,
+      column = 3,
+      found = Some 'c',
+      expected = [],
+      messages = ["stop here"],
+    })
+    (failure
+      (andThen (string "ab") (failWith "stop here" : Parser Unit))
+      "abc"),
+  expectEqual
+    (Some "line 1, column 3: stop here; and here")
+    (shown
+      (andThen
+        (string "ab")
+        (Parser.orElse
+          (failWith "stop here")
+          (failWith "and here") : Parser Unit))
+      "abc"),
+]
+
+-- # Combining parsers
+
+test "orElse runs the second from where the first began" = expectAll [
+  expectEqual
+    (Ok "abd")
+    (run (Parser.orElse (string "abc") (string "abd")) "abd"),
+  expectEqual
+    (Ok 'b')
+    (run
+      (Parser.orElse
+        (andThen (char 'a') (char 'x'))
+        (andThen (char 'a') (char 'b')))
+      "ab"),
+]
+
+test "choice takes the first success" = expectAll [
+  expectEqual (Ok "b") (run (choice [string "a", string "b", string "bb"]) "b"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'z', expected \"a\" or \"b\"")
+    (shown (choice [string "a", string "b"]) "z"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'z'")
+    (shown (choice [] : Parser Char) "z"),
+]
+
+test "optional reads nothing when the parser fails" = expectAll [
+  expectEqual
+    (Ok (Some '-', '5'))
+    (run
+      (defer
+        s <- optional (char '-')
+        d <- digit
+        deferPure (s, d))
+      "-5"),
+  expectEqual
+    (Ok (None, '5'))
+    (run
+      (defer
+        s <- optional (char '-')
+        d <- digit
+        deferPure (s, d))
+      "5"),
+]
+
+test "many and some" = expectAll [
+  expectEqual (Ok ['a', 'a']) (run (many (char 'a')) "aa"),
+  expectEqual (Ok []) (run (many (char 'a')) ""),
+  expectEqual (Ok ['a']) (run (some (char 'a')) "a"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'b', expected 'a'")
+    (shown (some (char 'a')) "b"),
+]
+
+test "many stops on a parser that succeeds without reading" = expectAll [
+  expectEqual (Ok []) (run (many (takeWhile Char.isDigit)) ""),
+  expectEqual (Ok [Some 'a', Some 'a']) (run (many (optional (char 'a'))) "aa"),
+  expectEqual (Ok ["12"]) (run (many (takeWhile Char.isDigit)) "12"),
+  expectEqual (Ok []) (run (many (lookAhead anyChar)) ""),
+]
+
+test "sepBy and sepBy1 leave a trailing separator unread" = expectAll [
+  expectEqual (Ok []) (run (sepBy digit (char ',')) ""),
+  expectEqual (Ok ['1']) (run (sepBy1 digit (char ',')) "1"),
+  expectEqual
+    (Ok (['1', '2'], ','))
+    (run
+      (defer
+        xs <- sepBy digit (char ',')
+        c <- char ','
+        deferPure (xs, c))
+      "1,2,"),
+  expectEqual
+    (Some "line 1, column 1: unexpected 'x', expected digit")
+    (shown (sepBy1 digit (char ',')) "x"),
+]
+
+test "between" = expectAll [
+  expectEqual (Ok '7') (run (between (char '[') (char ']') digit) "[7]"),
+  expectEqual
+    (Some "line 1, column 3: unexpected ')', expected ']'")
+    (shown (between (char '[') (char ']') digit) "[7)"),
+]
+
+test "chain combines from the left" = expectAll [
+  expectEqual (Ok 4) (run (chain digitValue (operator '-' (-))) "9-2-3"),
+  expectEqual (Ok 5) (run (chain digitValue (operator '-' (-))) "5"),
+  expectEqual
+    (Ok 1)
+    (run (chain digitValue (operator '^' (a b => a * 10 + b))) "0^0^1"),
+]
+
+test "chain needs an operand after an operator" = expectAll [
+  expectEqual
+    (Some "line 1, column 3: unexpected end of input, expected digit")
+    (shown (chain digitValue (operator '-' (-))) "1-"),
+  expectEqual
+    (Some "line 1, column 3: unexpected 'x', expected digit")
+    (shown (chain digitValue (operator '-' (-))) "1-x"),
+]
+
+test "lookAhead reads nothing" = expectAll [
+  expectEqual
+    (Ok ('a', 'a'))
+    (run
+      (defer
+        x <- lookAhead anyChar
+        y <- anyChar
+        deferPure (x, y))
+      "a"),
+  expectEqual
+    (Some "line 1, column 2: unexpected 'x', expected 'b'")
+    (shown (lookAhead (andThen (string "a") (char 'b'))) "ax"),
+]
+
+test "notFollowedBy ends a keyword" = expectAll [
+  expectEqual
+    (Ok "if")
+    (run
+      (defer
+        k <- string "if"
+        _ <- notFollowedBy (satisfy Char.isAlphaAscii)
+        deferPure k)
+      "if"),
+  expectEqual
+    (Some "line 1, column 3: unexpected 'x'")
+    (shown
+      (andThen (string "if") (notFollowedBy (satisfy Char.isAlphaAscii)))
+      "ifx"),
+  expectEqual
+    (Ok "ifx")
+    (run
+      (Parser.orElse
+        (defer
+          k <- string "if"
+          _ <- notFollowedBy (satisfy Char.isAlphaAscii)
+          deferPure k)
+        (takeWhile1 Char.isAlphaAscii))
+      "ifx"),
+]
+
+test "capture returns the text read" = expectAll [
+  expectEqual
+    (Ok "-12")
+    (run (capture (andThen (optional (char '-')) (some digit))) "-12"),
+  expectEqual (Ok "") (run (capture (many digit)) ""),
+]
+
+-- # The error model
+
+-- A value is a digit or a bracketed, comma-separated list of values.
+-- The two cases are kinds of value, not a failure and a success.
+-- lint-disable-next-line rule-clone-type
+data Value = Num Int | Items (List Value) deriving (Eq, Debug)
+
+value : Parser Value
+value = recursive (self =>
+  let items = between (char '[') (char ']') (sepBy self (char ','))
+  Parser.orElse (deferMap Num digitValue) (deferMap Items items))
+
+test "the farthest failure inside a nested list is reported" = expectAll [
+  expectEqual
+    (Ok (Items [Num 1, Items [Num 2, Num 3], Items []]))
+    (run value "[1,[2,3],[]]"),
+  expectEqual
+    (Some ParseError {
+      offset = 6,
+      line = 1,
+      column = 7,
+      found = Some 'x',
+      expected = ["digit", "'['"],
+      messages = [],
+    })
+    (failure value "[1,[2,x]]"),
+  expectEqual
+    (Some "line 1, column 7: unexpected 'x', expected digit or '['")
+    (shown value "[1,[2,x]]"),
+]
+
+test "a succeeding alternative does not hide a deeper failure" =
+  let p = defer
+    _ <- optional (andThen (char 'a') (char 'b'))
+    char 'c'
+  expectAll [
+    expectEqual
+      (Some "line 1, column 2: unexpected 'x', expected 'b'")
+      (shown p "ax"),
+    expectEqual (Ok 'c') (run p "abc"),
+  ]
+
+test "the failure that stopped a many competes with the next one" = expectAll [
+  expectEqual
+    (Some "line 1, column 3: unexpected 'x', expected digit or end of input")
+    (shown (many digit) "12x"),
+  expectEqual
+    (Some "line 1, column 3: unexpected 'x', expected ',' or ']'")
+    (shown (between (char '[') (char ']') (sepBy digit (char ','))) "[1x"),
+]
+
+test "a trailing separator is reported where the item is missing" =
+  expectEqual
+    (Some "line 1, column 5: unexpected end of input, expected digit")
+    (shown (sepBy1 digit (char ',')) "1,2,")
+
+test "failures at the same position merge, in first-seen order, once" = expectAll
+  [
+    expectEqual
+      (Some "line 1, column 1: unexpected 'z', expected 'a' or digit")
+      (shown (Parser.orElse (char 'a') digit) "z"),
+    expectEqual
+      (Some "line 1, column 1: unexpected 'z', expected digit or 'a'")
+      (shown (Parser.orElse digit (char 'a')) "z"),
+    expectEqual
+      (Some ParseError {
+        offset = 0,
+        line = 1,
+        column = 1,
+        found = Some 'z',
+        expected = ["digit", "'a'", "'b'"],
+        messages = [],
+      })
+      (failure (choice [digit, char 'a', digit, char 'b', char 'a']) "z"),
+    expectEqual
+      (Some "line 1, column 1: unexpected 'z', expected 'a', 'b' or 'c'")
+      (shown (choice [char 'a', char 'b', char 'c']) "z"),
+  ]
+
+test "a shallower failure loses to a deeper one, whichever came first" = expectAll
+  [
+    expectEqual
+      (Some "line 1, column 3: unexpected 'x', expected 'c'")
+      (shown
+        (Parser.orElse (andThen (string "ab") (char 'c')) (char 'q'))
+        "abx"),
+    expectEqual
+      (Some "line 1, column 3: unexpected 'x', expected 'c'")
+      (shown
+        (Parser.orElse (char 'q') (andThen (string "ab") (char 'c')))
+        "abx"),
+  ]
+
+test "labels on both sides of a tie are kept" =
+  let name = label "name" (takeWhile1 Char.isAlphaAscii)
+  let count = label "count" (takeWhile1 Char.isDigit)
+  expectEqual
+    (Some "line 1, column 1: unexpected '?', expected name or count")
+    (shown (Parser.orElse name count) "?")
+
+test "label replaces expectations only at its start" =
+  let pair = label "pair" (andThen (char '(') (char ')'))
+  expectAll [
+    expectEqual
+      (Some "line 1, column 1: unexpected 'x', expected pair")
+      (shown pair "x"),
+    expectEqual
+      (Some "line 1, column 2: unexpected 'x', expected ')'")
+      (shown pair "(x"),
+    expectEqual
+      (Some "line 1, column 1: unexpected '5', expected sign or 'x'")
+      (shown (andThen (label "sign" (optional (char '-'))) (char 'x')) "5"),
+    expectEqual
+      (Some "line 1, column 1: unexpected 'x', expected sign or digit")
+      (shown (andThen (label "sign" (optional (char '-'))) digit) "x"),
+  ]
+
+test "attempt reports a partly read token at its start" =
+  let lessEq = andThen (char '<') (char '=')
+  expectAll [
+    expectEqual
+      (Some "line 1, column 2: unexpected 'x', expected '=' or '-'")
+      (shown (Parser.orElse lessEq (andThen (char '<') (char '-'))) "<x"),
+    expectEqual
+      (Some "line 1, column 1: unexpected '<', expected '='")
+      (shown (attempt lessEq) "<x"),
+    expectEqual
+      (Some "line 1, column 1: unexpected '<', expected \"<=\" or digit")
+      (shown (Parser.orElse (label "\"<=\"" (attempt lessEq)) digit) "<x"),
+    expectEqual (Ok '=') (run (attempt lessEq) "<="),
+  ]
+
+test "attempt moves a message to the token's start" = expectAll [
+  expectEqual (Ok 42) (run number "42"),
+  expectEqual
+    (Some ParseError {
+      offset = 2,
+      line = 1,
+      column = 3,
+      found = Some '9',
+      expected = ["number"],
+      messages = ["integer out of range"],
+    })
+    (failure (andThen (string "x=") number) "x=99999999999999999999999"),
+  expectEqual
+    (Some "line 1, column 3: integer out of range")
+    (shown (andThen (string "x=") number) "x=99999999999999999999999"),
+]
+
+test "run refuses input left over" = expectAll [
+  expectEqual
+    (Some ParseError {
+      offset = 2,
+      line = 1,
+      column = 3,
+      found = Some 'c',
+      expected = ["end of input"],
+      messages = [],
+    })
+    (failure (string "ab") "abc"),
+  expectEqual
+    (Some "line 1, column 3: unexpected 'c', expected end of input")
+    (shown (string "ab") "abc"),
+  expectEqual (Ok "abc") (run (string "abc") "abc"),
+]
+
+-- # Positions
+
+test "lines and columns count from one" = expectAll [
+  expectEqual
+    (Some ParseError {
+      offset = 6,
+      line = 3,
+      column = 2,
+      found = Some 'x',
+      expected = ["'b'"],
+      messages = [],
+    })
+    (failure
+      (andThen (andThen (string "ab\na\n") (string "a")) (char 'b'))
+      "ab\na\nax"),
+  expectEqual
+    (Some "line 2, column 1: unexpected end of input, expected digit")
+    (shown (andThen (char '\n') digit) "\n"),
+]
+
+test "positions count characters, not bytes" = expectAll [
+  expectEqual
+    (Some ParseError {
+      offset = 2,
+      line = 1,
+      column = 3,
+      found = Some 'l',
+      expected = ["'x'"],
+      messages = [],
+    })
+    (failure (andThen (string "hé") (char 'x')) "héllo"),
+  expectEqual
+    (Some "line 2, column 3: unexpected '→', expected digit")
+    (shown (andThen (string "é\nüö") digit) "é\nüö→"),
+  expectEqual (Ok "héllo") (run (capture (many anyChar)) "héllo"),
+  expectEqual (Ok "→→") (run (takeWhile (== '→')) "→→"),
+  expectEqual (Ok 'é') (run (char 'é') "é"),
+]
+
+-- # Recursion
+
+test "recursive parsers nest" = expectAll [
+  expectEqual
+    (Ok 3)
+    (run
+      (recursive (self =>
+        Parser.orElse
+          (deferMap (+ 1) (between (char '(') (char ')') self))
+          (deferPure 0)))
+      "((()))"),
+  expectEqual
+    (Some "line 1, column 3: unexpected ']', expected '(' or ')'")
+    (shown
+      (recursive (self =>
+        Parser.orElse
+          (deferMap (+ 1) (between (char '(') (char ')') self))
+          (deferPure 0)))
+      "((]"),
+]
+
+-- # Worked examples
+
+blanks : Parser String
+blanks = takeWhile (== ' ')
+
+entry : Parser (String, String)
+entry = defer
+  key <- takeWhile1 Char.isAlphaNumAscii
+  _ <- blanks
+  _ <- char '='
+  _ <- blanks
+  value <- takeWhile (/= '\n')
+  deferPure (key, value)
+
+config : Parser (List (String, String))
+config = sepBy entry (char '\n')
+
+test "key = value lines, the module header's example" = expectAll [
+  expectEqual
+    (Ok [("name", "medaka"), ("level", "3")])
+    (run config "name = medaka\nlevel = 3"),
+  expectEqual
+    (Some "line 2, column 7: unexpected '3', expected '='")
+    (shown config "name = medaka\nlevel 3"),
+  expectEqual (Ok []) (run config ""),
+]
+
+-- Arithmetic over integers with the usual precedence, spaces allowed after
+-- each token. A bracketed operand refers back to the whole expression
+-- through the parser `recursive` hands in.
+lexeme : Parser a -> Parser a
+lexeme p = defer
+  x <- p
+  _ <- blanks
+  deferPure x
+
+symbol : Char -> Parser Char
+symbol c = lexeme (char c)
+
+arithmetic : Parser Int
+arithmetic = recursive (self =>
+  let factor =
+    Parser.orElse (lexeme number) (between (symbol '(') (symbol ')') self)
+  let times = lexeme (operator '*' (*))
+  let over = lexeme (operator '/' (/))
+  let plus = lexeme (operator '+' (+))
+  let minus = lexeme (operator '-' (-))
+  chain (chain factor (Parser.orElse times over)) (Parser.orElse plus minus))
+
+test "arithmetic with chain" = expectAll [
+  expectEqual (Ok 7) (run arithmetic "1 + 2 * 3"),
+  expectEqual (Ok 9) (run arithmetic "(1 + 2) * 3"),
+  expectEqual (Ok 3) (run arithmetic "10 - 4 - 3"),
+  expectEqual (Ok 2) (run arithmetic "12 / 3 / 2"),
+  expectEqual
+    (Some "line 1, column 5: unexpected end of input, expected number or '('")
+    (shown arithmetic "1 + "),
+  expectEqual
+    (Some
+      "line 1, column 7: unexpected end of input, expected '*', '/', '+', '-' or ')'")
+    (shown arithmetic "(1 + 2"),
+]
+
+-- # Large inputs
+
+test "many reads 10,000 items" =
+  expectEqual
+    (Ok 10000)
+    (run (deferMap length (many (char 'a'))) (String.repeat 10000 "a"))
+
+test "sepBy reads 10,000 items" =
+  expectEqual
+    (Ok 10000)
+    (run
+      (deferMap length (sepBy digit (char ',')))
+      ("7" ++ String.repeat 9999 ",7"))
+
+test "chain reads 10,000 operands" =
+  expectEqual
+    (Ok 10000)
+    (run (chain digitValue (operator '+' (+))) ("1" ++ String.repeat 9999 "+1"))
+
+test "an error after 10,000 lines has the right line" =
+  expectEqual
+    (Some "line 10001, column 1: unexpected 'x', expected 'a' or end of input")
+    (shown
+      (many (andThen (char 'a') (char '\n')))
+      (String.repeat 10000 "a\n" ++ "x"))
+
+-- # Properties
+
+prop "string reads exactly its own text" (s : String) = run (string s) s == Ok s
+
+prop "capture of many anyChar is the whole input" (s : String) =
+  run (capture (many anyChar)) s == Ok s
+
+prop "takeWhile agrees with list.takeWhile" (s : String) =
+  let digits =
+    String.fromChars (List.takeWhile Char.isDigit (toList (String.toChars s)))
+  let p = defer
+    t <- takeWhile Char.isDigit
+    _ <- many anyChar
+    deferPure t
+  run p s == Ok digits
+
+prop "sepBy reads back a list of naturals" (ns : List Int) =
+  let naturals = map (n => if n < 0 then 0 - (n + 1) else n) ns
+  let text = String.join "," (map intToString naturals)
+  run (sepBy number (char ',')) text == Ok naturals
+
+prop "chain with minus agrees with a left fold" (x : Int) (xs : List Int) =
+  let ds = map (n => (n % 10 + 10) % 10) (x :: xs)
+  let text = String.join "-" (map intToString ds)
+  run (chain digitValue (operator '-' (-))) text
+    == Ok (fold (-) ((x % 10 + 10) % 10) (List.drop 1 ds))
+
+prop "the error's line and column match a count over string.lines" (ks : List Int) (cut : Int) =
+  let pieces =
+    map (k => if k % 3 == 0 then "\n" else if k % 3 == 1 then "é" else "a") ks
+  let body = String.concat pieces
+  let at =
+    (cut % (String.length body + 1) + String.length body + 1)
+      % (String.length body + 1)
+  let text = "\{String.take at body}#\{String.drop at body}"
+  let before = String.lines (String.take at body)
+  let expectLine = length before
+  let expectColumn = String.length (optionOr "" (List.last before)) + 1
+  match failure (many (satisfy (/= '#'))) text
+    Some e =>
+      e.offset == at
+        && e.line == expectLine
+        && e.column == expectColumn
+        && e.found == Some '#'
+    None => False
+
+prop "many of a parser that can read nothing terminates" (s : String) =
+  run (andThen (many (takeWhile (== 'a'))) (takeWhile (_ => True))) s |> isOk
