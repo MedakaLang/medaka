@@ -700,7 +700,7 @@ main =
         "typed"
         "unannotated-Float"
         floatBaseline
-        "no identity for the method of an operator or literal",
+        "dictionary slot with no route",
       valueRow dir "modules" (ValueCase "product" "main = 6 * 7" "42"),
       valueRow dir "playground" (ValueCase "product" "main = 6 * 7" "42"),
       expectEach
