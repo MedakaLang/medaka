@@ -1,0 +1,7 @@
+-- The attribute is the subject: without it this is `xmod_field_owner_seed`.
+@deprecated "old"
+public export data B = B { s : Int }
+
+export
+mk : Int -> B
+mk n = B { s = n }

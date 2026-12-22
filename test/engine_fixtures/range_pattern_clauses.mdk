@@ -1,0 +1,50 @@
+-- A range pattern in a clause matches the values a `match` arm's range matches,
+-- and a value outside it goes on to the next clause.  The clauses here belong to
+-- top-level functions, to an impl method and to a `where` function; `within`
+-- holds a range inside a constructor pattern and beside another range.
+kind : Int -> String
+kind 48..=57 = "digit"
+kind 65..91 = "upper"
+kind _ = "other"
+
+within : Char -> Option Int -> Int
+within 'a'..='c' (Some 1..=5) = 1
+within _ (Some 1..=5) = 2
+within _ _ = 3
+
+interface Grade a where
+  grade : a -> Int
+
+impl Grade Int where
+  grade -1..=9 = 0
+  grade _ = 1
+
+lower : Char -> Int
+lower c = go c
+  where
+    go 'a'..='z' = 1
+    go _ = 0
+
+-- A clause that calls itself in tail position keeps the same tests.
+skipDigits : Int -> List Int -> List Int
+skipDigits n (0..=9 :: rest) = skipDigits (n + 1) rest
+skipDigits n rest = n :: rest
+
+-- A clause whose result is built around the recursive call.
+clamp : List Int -> List Int
+clamp [] = []
+clamp (0..=9 :: rest) = 0 :: clamp rest
+clamp (x :: rest) = x :: clamp rest
+
+main =
+  println (map kind [48, 57, 58, 90, 91])
+  println [
+    within 'c' (Some 5),
+    within 'd' (Some 1),
+    within 'a' (Some 6),
+    within 'a' None,
+  ]
+  println [grade (-1), grade 9, grade 10]
+  println [lower 'a', lower 'z', lower 'A']
+  println (skipDigits 0 [3, 9, 10, 4])
+  println (clamp [5, 12, 0, 10])

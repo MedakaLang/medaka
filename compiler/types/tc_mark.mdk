@@ -905,6 +905,22 @@ scopeClassIn gctx mid = match gctx.markSetsRef.value
   Some ms => ms.msScopeClass mid
   None => _ => ScopeOther
 
+-- The prelude's constrained functions that module [mid]'s scope binds under
+-- their bare names.  An own declaration or a bare import of the name takes it,
+-- an extern and an interface method included; a module alias takes no bare name.
+export
+preludeDictNamesIn : MarkSets -> String -> List String
+preludeDictNamesIn ms mid =
+  let reference = ms.msReference mid
+  filterList
+    (n => isPreludeValueRef n (reference n))
+    (omKeys ms.msPreludeDictNames)
+
+isPreludeValueRef : String -> Option NameRef -> Bool
+isPreludeValueRef n (Some (Global (i@(Ident NsValue _ origin)))) =
+  origin == n && identModule i == "core"
+isPreludeValueRef _ _ = False
+
 -- Dictionary parameters belong to definitions in this module. An alias is a
 -- spelling at a call site and cannot contribute a parameter to another definition.
 export
@@ -1246,13 +1262,9 @@ beginModuleMarking mctx mid prog top seed =
   let inherited = match mid
     "" => []
     _ =>
-      let prelude =
-        filterList
-          (n => not (omHasKey n seed.msImportedNames))
-          (omKeys ms.msPreludeDictNames)
       filterList
         (n => not (omHasKey n top))
-        (prelude ++ seed.msImportedDictNames)
+        (preludeDictNamesIn ms mid ++ seed.msImportedDictNames)
   mctx.mcGraph.graphRun.localAbs.lasNext := (mid, 0)
   mctx.mcGraph.graphRun.localAbs.lasMinted := []
   let candidates = moduleMarkCtx mctx.mcGraph ms mid prog

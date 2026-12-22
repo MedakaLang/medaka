@@ -1,0 +1,9 @@
+-- An attributed public record votes for its field's owner as the bare record
+-- does.  `r` is an unsolved parameter at `.s`, so the only way `gets` infers
+-- `B -> Int` is for `B`, which the entry neither names nor imports, to be in the
+-- field-owner table through its module's published declarations.
+import m.{mk}
+
+gets r = r.s
+
+main = println (gets (mk 1))

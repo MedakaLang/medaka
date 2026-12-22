@@ -3,6 +3,7 @@ frontend.ast_walk
 frontend.desugar
 frontend.exhaust
 frontend.import_qualifier
+frontend.let_order
 frontend.name_scope
 frontend.resolve
 frontend.visibility
@@ -54,6 +55,7 @@ types.tc_diag_text
 types.tc_effects
 types.tc_env
 types.tc_grants
+types.tc_init
 types.tc_mono
 types.tc_occurrence
 types.tc_scope

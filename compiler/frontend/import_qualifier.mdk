@@ -18,6 +18,7 @@ import frontend.ast.{
   Arm(..),
   Constraint(..),
   Decl(..),
+  bareDecl,
   DeriveRef(..),
   DoStmt(..),
   EffAtomTy(..),
@@ -95,14 +96,14 @@ qualifierImport : List String -> Loc -> Decl
 qualifierImport ns site =
   DUse False (UseAlias ns (moduleQualifier (joinDot ns))) site
 
--- The qualifiers the top-level imports of [prog] derive.  An attributed import
--- is inert in the loader and in resolve, so it derives none.
+-- The qualifiers the top-level imports of [prog] derive.
 export
 derivedQualifiers : List Decl -> List String
 derivedQualifiers [] = []
 derivedQualifiers ((DUse _ path _) :: rest) = match derivedQualifier path
   Some q => q :: derivedQualifiers rest
   None => derivedQualifiers rest
+derivedQualifiers ((DAttrib _ d) :: rest) = derivedQualifiers (d :: rest)
 derivedQualifiers (_ :: rest) = derivedQualifiers rest
 
 -- [prog] with `import m as Q` after each import whose derived qualifier `Q`
@@ -150,6 +151,7 @@ writtenAliases : List Decl -> OrdMap Unit
 writtenAliases prog = fold noteAlias omEmpty prog
   where
     noteAlias seen (DUse _ (UseAlias ns a) _) = omInsert (aliasKey ns a) () seen
+    noteAlias seen (DAttrib _ d) = noteAlias seen d
     noteAlias seen _ = seen
 
 aliasKey : List String -> String -> String
@@ -157,14 +159,14 @@ aliasKey ns a = "\{joinDot ns} as \{a}"
 
 withAliases : OrdMap Unit -> OrdMap Unit -> List Decl -> List Decl
 withAliases _ _ [] = []
-withAliases used seen ((d@(DUse _ path loc)) :: rest) =
-  match usedAliasOf used seen path
+withAliases used seen (d :: rest) = match bareDecl d
+  DUse _ path loc => match usedAliasOf used seen path
     Some (ns, q) =>
       d
         :: DUse False (UseAlias ns q) (aliasSite loc)
         :: withAliases used (omInsert (aliasKey ns q) () seen) rest
     None => d :: withAliases used seen rest
-withAliases used seen (d :: rest) = d :: withAliases used seen rest
+  _ => d :: withAliases used seen rest
 
 -- Where a derived alias sits: the start of its import, with no width.
 -- `isAliasMethodImport` (frontend/visibility.mdk) tells a written import from

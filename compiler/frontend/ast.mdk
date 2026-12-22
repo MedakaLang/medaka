@@ -2395,8 +2395,24 @@ public export data Decl =
   -- the constructor's existential binders, as `dataCtorBinders`
   -- top-level `let rec … with …` mutually-recursive group
   | DLetGroup Bool (List LetBind)
-  -- `@attr…` annotations wrapping the next decl
+  -- `@attr…` annotations wrapping the next decl.  Source trees hold the wrapper
+  -- over any declaration, so a pass that reads one matches on `bareDecl d`.
+  -- Desugar takes it off (`unwrapAttributes`): from resolve on it stands only
+  -- over a `DTypeSig` or a `DFunDef`, and only for `@noinline`.
   | DAttrib (List Attr) Decl
+
+-- The declaration under any attributes.  An attribute is metadata: the wrapped
+-- declaration declares what the bare one does.
+export
+bareDecl : Decl -> Decl
+bareDecl (DAttrib _ d) = bareDecl d
+bareDecl d = d
+
+-- Every attribute over a declaration, outermost first.
+export
+declAttrs : Decl -> List Attr
+declAttrs (DAttrib attrs d) = attrs ++ declAttrs d
+declAttrs _ = []
 
 -- The prelude is the unique program declaring both the `Ordering` data type
 -- and the `Foldable` interface.

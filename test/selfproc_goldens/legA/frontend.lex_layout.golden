@@ -16,6 +16,7 @@ clauseOpenPairs : (Token -> Int -> Int -> a) -> Int -> Int -> Int -> List RawTok
 closeAllPairs : (Token -> Int -> Int -> a) -> List Int -> Int -> List a
 closeDedentsPairs : (Token -> Int -> Int -> a) -> List Int -> Int -> List a
 dropFrame : List BracketFrame -> List BracketFrame
+endsElement : Token -> List BracketFrame -> Bool
 externClauseBreaks : List RawTok -> List RawTok
 filterAfterNl : (a -> Token) -> a -> List a -> List a
 filterWith : (a -> Token) -> List a -> List a
@@ -30,5 +31,7 @@ isTrailingContinuationOp : Token -> Bool
 layoutWith : (Token -> Int -> Int -> a) -> List RawTok -> List Int -> List BracketFrame -> Token -> Bool -> List a
 popDedentsPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> List a
 resolveContPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> Token -> Bool -> List a
+setInGuard : Bool -> List BracketFrame -> List BracketFrame
 startsWithBind : List RawTok -> Bool
+trackGuard : Token -> Token -> List BracketFrame -> List BracketFrame
 wouldIndentPairs : (Token -> Int -> Int -> a) -> Int -> Int -> List Int -> List RawTok -> List BracketFrame -> Token -> Bool -> List a

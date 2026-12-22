@@ -3,6 +3,7 @@ armHasOr : Pat -> List Guard -> Bool
 authTermNames : List EffParamTy -> List String
 authTermSurface : (String -> String) -> EffParamTy -> String
 authTermsSurface : (String -> String) -> List EffParamTy -> String
+bareDecl : Decl -> Decl
 binderDomainSurface : Option EffAtomTy -> String
 bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
 bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
@@ -14,6 +15,7 @@ dImplUnresolved : Bool -> String -> List Ty -> List Require -> List ImplMethod -
 dInterfaceUnresolved : Bool -> Bool -> String -> List String -> List (Option KindAnn) -> List Super -> List IfaceMethod -> Decl
 dNewtypeUnresolved : Bool -> String -> List String -> List (Option KindAnn) -> String -> List (String, KindAnn) -> Ty -> List DeriveRef -> Decl
 dTypeAliasUnresolved : Bool -> String -> List String -> List (Option KindAnn) -> Ty -> Decl
+declAttrs : Decl -> List Attr
 declBinderNames : Decl -> List String
 declNameLoc : Decl -> Option Loc
 defaultReceiverDict : String -> String

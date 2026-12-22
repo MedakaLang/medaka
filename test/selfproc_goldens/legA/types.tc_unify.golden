@@ -87,6 +87,7 @@ ioJoinClause : GraphCtx -> List Atom -> String
 ioLabel : EffLabel
 isCovariantPolarity : Polarity -> Bool
 isOuterVariable : Int -> Mono -> Bool
+isPreludeDictName : GraphCtx -> String -> Bool
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
 joinMismatch : ModuleCtx -> Bool -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Unit
 joinOfOuterVariables : Int -> PendingJoin -> Bool
@@ -139,6 +140,7 @@ propagatePoison : ModuleCtx -> Ref Tyvar -> Mono -> Unit
 qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
 qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
+qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
 qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit

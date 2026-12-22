@@ -13,6 +13,7 @@ declaredIn : List (String, List Decl) -> Ident -> Bool
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 freshLocalAbsName : GraphCtx -> String -> String
 indexedUnit : Ref UnitIndex -> UnitDecls
+isPreludeValueRef : String -> Option NameRef -> Bool
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
 letPatRename : GraphCtx -> Pat -> Expr -> Map String String -> (Pat, Map String String)
 localAbsCandidate : Expr -> Bool
@@ -46,6 +47,7 @@ prePassFunClauseScoped : ModuleCtx -> ArgRw -> FunClause -> FunClause
 prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> IfaceMethod -> IfaceMethod
 prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
+preludeDictNamesIn : MarkSets -> String -> List String
 rebuildFunClauses : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> List FunClause -> (List FunClause, Map String (List (List Pat, Expr)))
 rebuildGroupDecls : Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 rebuildGroupDeclsGo : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> List Decl -> (List Decl, Map String (List (List Pat, Expr)))

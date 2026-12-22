@@ -1,10 +1,10 @@
 # META
-source_lines=2222
+source_lines=2091
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
 -- free-variable walk that forms groups, the value restriction and the recursive-value restriction
--- (`checkRecursiveValue`, `checkRecBindNonFunction`, the `eagerRefs` walk), group generalization,
+-- (`checkRecursiveValue`, `checkRecBindNonFunction`, `checkLetGroupCycles`), group generalization,
 -- goals required below (`requireGoalsBelow`) and the prerequisite walk over them
 -- (`nestedRequireGoals`), signature constraints.  The mark pass over groups and the write-back of
 -- its clauses are `tc_occurrence`.
@@ -38,7 +38,6 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   abstractSlotIds,
-  anyMember,
   boundTyvarIds,
   cohApply,
   containsI,
@@ -66,6 +65,7 @@ import types.tc_diag_text.{
   annotTooGeneralMsg,
   groundedSigVarMsg,
   letRecNonFunctionMsg,
+  localCyclicValueMsg,
   missingConstraintMsg,
   missingConstraintVecMsg,
   sigOverExpansiveMsg,
@@ -128,6 +128,7 @@ import types.tc_solve_check.{
 }
 import types.tc_effects.{scopeRolesOf}
 import types.tc_grants.{clausesAt, clausesOf}
+import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped}
 import frontend.ast.{
   Arm(..),
@@ -166,8 +167,8 @@ import types.effect_bindings.{BindingSummary(..)}
 import types.effect_rows.{EffRow(..), pureRow}
 import map.{Map}
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omLookup, omMapValues, omSize,
-  OrdMap
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, omMapValues,
+  omSize, OrdMap
 }
 import types.effect_solver.{ScopeRoles(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
@@ -498,172 +499,40 @@ checkRecBindNonFunction mctx name e
   | otherwise =
     pushTypeErrorAt mctx TNonrecValueLet (exprLoc e) (letRecNonFunctionMsg name)
 
--- inferLetGroup's ELetGroup is DIFFERENT: it is the SAME node `where` clauses
--- desugar to (parser.mdk whereEol/whereTail/guard-arm-where — verified: no
--- `rec` keyword involved, no AST field distinguishing the two), and a `where`
--- group routinely bundles plain, NON-recursive value helpers alongside real
--- functions (e.g. stdlib/list.mdk's `split`: `where sepLen = length sep; go
--- ys = …` — sepLen never mentions itself or any sibling). Applying
--- checkRecBindNonFunction's blunt "not a lambda ⇒ reject" rule here false-
--- positived on exactly that (confirmed against the tree before landing this).
---
--- So this check is narrower and more precise instead of broader: a zero-param,
--- non-lambda clause is illegal only if its RHS EAGERLY (i.e. not deferred
--- behind a nested lambda) mentions itself or a NOT-YET-INSTALLED sibling — the
--- actual hazard (evalLetGroup pre-binds every member's cell to Ref VUnit and
--- installs each member's value in SOURCE ORDER, so an eager reference to a
--- cell installed BEFORE this one is already set — safe — while a reference to
--- itself or a cell installed AFTER this one reads stale VUnit — unsafe).
---
--- Concretely: for the clause at index i, only a self-or-FORWARD reference
--- (index >= i) is illegal; a BACKWARD reference (index < i) is the ordinary,
--- safe `where`-clause shape (`f x = b where a = x + 1; b = a + 100` — `b`
--- referencing the earlier `a` is fine, `a` referencing the later `b` would not
--- be). checkLetGroupBindsGo threads exactly that suffix: at each step the
--- current binding's own name is prepended to the REST of the list (every
--- sibling that installs after it), so "names" passed down is always "self +
--- forward", never "self + every sibling" — an earlier false-positive this
--- fixed (confirmed against the tree: it rejected working `where`-bound values
--- that only referenced an EARLIER sibling).
+-- A `where` group's values obey the rule top-level values do (language-design I3, read by
+-- `localCycles`): a value may not evaluate itself, directly or through a sibling function
+-- it calls, while it is computed, and may mention itself where that is read only when
+-- called.  Unlike a `let rec`, a group holds values that are not lambdas.
 export
-checkLetGroupBindsLocated : ModuleCtx -> List LetBind -> Unit
-checkLetGroupBindsLocated mctx = checkLetGroupBindsGo mctx
+checkLetGroupCycles : ModuleCtx -> List LetBind -> Unit
+checkLetGroupCycles mctx binds
+  | not (anyList letBindIsValue binds) = ()
+  | otherwise = match localCycles binds
+    [] => ()
+    violations =>
+      let locs = omFromPairs (map letBindLoc binds) omEmpty
+      each (reportLocalCycle mctx locs) violations
 
-checkLetGroupBindsGo : ModuleCtx -> List LetBind -> Unit
-checkLetGroupBindsGo _mctx [] = ()
-checkLetGroupBindsGo mctx ((LetBind name clauses _ _) :: rest) =
-  let selfAndForward = name :: map letBindName rest
-  checkClausesNonFunctionLocated mctx selfAndForward name clauses
-  checkLetGroupBindsGo mctx rest
+letBindIsValue : LetBind -> Bool
+letBindIsValue (LetBind _ clauses _ _) = allList clauseIsNonFunction clauses
 
-checkClausesNonFunctionLocated : ModuleCtx ->
-  List String ->
-  String ->
-  List FunClause ->
-  Unit
-checkClausesNonFunctionLocated mctx names name clauses
-  | allList clauseIsNonFunction clauses
-    && anyClauseEagerlyRefsGroup names clauses =
-    pushTypeErrorAt
-      mctx
-      TNonrecValueLet
-      (clausesLoc clauses)
-      (letRecNonFunctionMsg name)
-  | otherwise = ()
+letBindLoc : LetBind -> (String, Option Loc)
+letBindLoc (LetBind name clauses _ _) = (name, clausesSpanLoc clauses)
 
-anyClauseEagerlyRefsGroup : List String -> List FunClause -> Bool
-anyClauseEagerlyRefsGroup names clauses =
-  anyList (clauseEagerlyRefsGroup names) clauses
-
-clauseEagerlyRefsGroup : List String -> FunClause -> Bool
-clauseEagerlyRefsGroup names (FunClause _ rhs) = anyMember names (eagerRefs rhs)
-
-clausesLoc : List FunClause -> Option Loc
-clausesLoc [] = None
-clausesLoc ((FunClause _ rhs) :: _) = exprLoc rhs
+-- A local value has no purity violation: its effects are its enclosing body's.
+reportLocalCycle : ModuleCtx -> OrdMap (Option Loc) -> InitViolation -> Unit
+reportLocalCycle mctx locs (CyclicValue name path _) =
+  pushTypeErrorAt
+    mctx
+    TNonrecValueLet
+    (optionOr None (omLookup name locs))
+    (localCyclicValueMsg name path)
+reportLocalCycle _ _ (ImpureValue _ _ _) = ()
 
 -- The span of the first clause's right-hand side, unwrapped nodes included.
 clausesSpanLoc : List FunClause -> Option Loc
 clausesSpanLoc [] = None
 clausesSpanLoc ((FunClause _ rhs) :: _) = exprSpanLoc rhs
-
--- Names `e` reads WITHOUT first going under a lambda (a lambda DEFERS
--- evaluation, so a reference inside one cannot observe a still-uninstalled
--- letrec-group cell). Deliberately UNDER-approximates: an Expr shape not
--- explicitly handled falls to the catch-all `[]` (no eager reference
--- detected) rather than guessing — that can only make this check MORE
--- permissive than exhaustive coverage would, never less, so an unhandled
--- shape is a missed catch (no worse than status quo before #799's fix), not a
--- new false positive. Mirrors marker.mdk's collectVars (the DCE reference
--- walk) with ONE change: collectVars descends into ELam bodies (DCE needs
--- every eventually-reachable name); this stops at ELam (its body is deferred,
--- not eager).
-eagerRefs : Expr -> List String
-eagerRefs (EVar x) = [x]
-eagerRefs (ERef x _) = [x]
--- #2705: a marked occurrence is still a reference to the name (every driver marks
--- before inference now); dropping it here would make this check more permissive
--- than the un-marked tree it mirrors.
-eagerRefs (EMethodAt x _ _) = [x]
-eagerRefs (EDictAt x _ _) = [x]
-eagerRefs (EApp a b) = eagerRefs a ++ eagerRefs b
-eagerRefs (ELam _ _) = []
-eagerRefs (ELet _ _ _ e1 e2) = eagerRefs e1 ++ eagerRefs e2
-eagerRefs (ELetGroup bs e2) = flatMap eagerRefsLetBind bs ++ eagerRefs e2
-eagerRefs (EMatch e0 arms) = eagerRefs e0 ++ flatMap eagerRefsArm arms
-eagerRefs (EIf c t el) = eagerRefs c ++ eagerRefs t ++ eagerRefs el
-eagerRefs (EBinOp _ a b _) = eagerRefs a ++ eagerRefs b
-eagerRefs (EUnOp _ a _) = eagerRefs a
-eagerRefs (EInfix op a b) = op :: eagerRefs a ++ eagerRefs b
-eagerRefs (EFieldAccess e0 _ _) = eagerRefs e0
-eagerRefs (ERecordCreate _ _ fs) = flatMap eagerRefsFieldAssign fs
-eagerRefs (ERecordUpdate e0 fs _) =
-  eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
-eagerRefs (EVariantUpdate _ _ e0 fs) =
-  eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
-eagerRefs (EArrayLit es) = flatMap eagerRefs es
-eagerRefs (EListLit es) = flatMap eagerRefs es
-eagerRefs (ETuple es) = flatMap eagerRefs es
-eagerRefs (EIndex e0 i) = eagerRefs e0 ++ eagerRefs i
-eagerRefs (ERangeList lo hi _) = eagerRefs lo ++ eagerRefs hi
-eagerRefs (ERangeArray lo hi _) = eagerRefs lo ++ eagerRefs hi
-eagerRefs (ESlice e0 lo hi _) = eagerRefs e0 ++ eagerRefs lo ++ eagerRefs hi
-eagerRefs (EBlock stmts) = flatMap eagerRefsDoStmt stmts
-eagerRefs (EDo _ stmts) = flatMap eagerRefsDoStmt stmts
-eagerRefs (EAnnot e0 _) = eagerRefs e0
-eagerRefs (EHeadAnnot e0 _) = eagerRefs e0
-eagerRefs (EStringInterp parts) = flatMap eagerRefsInterp parts
-eagerRefs (EGuards arms) = flatMap eagerRefsGuardArm arms
-eagerRefs (ESection (SecRight _ e0 _)) = eagerRefs e0
-eagerRefs (ESection (SecLeft e0 _ _)) = eagerRefs e0
-eagerRefs (EAsPat _ e0) = eagerRefs e0
-eagerRefs (EOrPat es) = flatMap eagerRefs es
-eagerRefs (EMapLit _ kvs) = flatMap eagerRefsPair kvs
-eagerRefs (ESetLit _ es) = flatMap eagerRefs es
-eagerRefs (ELoc _ e) = eagerRefs e
-eagerRefs (EDoOrigin _ e) = eagerRefs e
-eagerRefs (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | ESection _) =
-  []
-
-eagerRefsLetBind : LetBind -> List String
-eagerRefsLetBind (LetBind _ clauses _ _) =
-  flatMap eagerRefsClauseAllPats clauses
-
--- Unlike the group-membership test above (which only examines zero-param
--- clauses), a NESTED ELetGroup's own function-form members are legitimately
--- deferred (their body only runs once applied) — so only fold in a nested
--- zero-param clause's refs eagerly; a nested function clause's body is safe
--- to skip, matching the ELam short-circuit above.
-eagerRefsClauseAllPats : FunClause -> List String
-eagerRefsClauseAllPats (FunClause [] rhs) = eagerRefs rhs
-eagerRefsClauseAllPats (FunClause _ _) = []
-
-eagerRefsArm : Arm -> List String
-eagerRefsArm (Arm _ gs body) = flatMap eagerRefsGuard gs ++ eagerRefs body
-
-eagerRefsGuard : Guard -> List String
-eagerRefsGuard (GBool e) = eagerRefs e
-eagerRefsGuard (GBind _ e) = eagerRefs e
-
-eagerRefsGuardArm : GuardArm -> List String
-eagerRefsGuardArm (GuardArm gs body) =
-  flatMap eagerRefsGuard gs ++ eagerRefs body
-
-eagerRefsFieldAssign : FieldAssign -> List String
-eagerRefsFieldAssign (FieldAssign _ e) = eagerRefs e
-
-eagerRefsDoStmt : DoStmt -> List String
-eagerRefsDoStmt (DoExpr e) = eagerRefs e
-eagerRefsDoStmt (DoBind _ e) = eagerRefs e
-eagerRefsDoStmt (DoLet _ _ _ e _) = eagerRefs e
-eagerRefsDoStmt _ = []
-
-eagerRefsInterp : InterpPart -> List String
-eagerRefsInterp (InterpExpr e) = eagerRefs e
-eagerRefsInterp _ = []
-
-eagerRefsPair : (Expr, Expr) -> List String
-eagerRefsPair (k, v) = eagerRefs k ++ eagerRefs v
 
 export
 groupNames : List (String, (List Pat, Expr)) -> OrdMap Unit -> List String
@@ -1018,9 +887,9 @@ guardArmEVars (GuardArm guards body) =
   flatMap guardEVars guards ++ allEVars body
 
 sectionEVars : Section -> List String
-sectionEVars (SecBare op _) = [op]
-sectionEVars (SecRight op e _) = op :: allEVars e
-sectionEVars (SecLeft e op _) = op :: allEVars e
+sectionEVars (SecBare op) = [op]
+sectionEVars (SecRight op e) = op :: allEVars e
+sectionEVars (SecLeft e op) = op :: allEVars e
 
 letBindEVars : LetBind -> List String
 letBindEVars (LetBind _ clauses _ _) = flatMap funClauseEVars clauses
@@ -1103,10 +972,10 @@ freeEVars bound (ESetLit _ es) = flatMap (freeEVars bound) es
 freeEVars bound (EDo _ stmts) = freeStmtsEVars bound stmts
 freeEVars bound (EStringInterp parts) = flatMap (freeInterpEVars bound) parts
 freeEVars bound (EGuards arms) = flatMap (freeGuardArmEVars bound) arms
-freeEVars bound (ESection (SecBare op _)) = freeName bound op
-freeEVars bound (ESection (SecRight op e _)) =
+freeEVars bound (ESection (SecBare op)) = freeName bound op
+freeEVars bound (ESection (SecRight op e)) =
   freeName bound op ++ freeEVars bound e
-freeEVars bound (ESection (SecLeft e op _)) =
+freeEVars bound (ESection (SecLeft e op)) =
   freeName bound op ++ freeEVars bound e
 -- Leaves.  `EMethodRef` and `EVarAt` never reach the dependency graph (see
 -- `allEVars`'s catch-all), and are not counted there either.
@@ -2229,8 +2098,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "OblProjection" true) (mem "GoalReach" true) (mem "BindingRole" true) (mem "Predicate" true) (mem "UObligation" true) (mem "ConstraintReg" false) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ImplRow" true) (mem "ModuleCtx" false) (mem "ReqWalk" false) (mem "ScopedMember" false) (mem "siteFor" false) (mem "TcEnv" false) (mem "ReqStep" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "abstractSlotIds" false) (mem "anyMember" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "missingConstraintMsg" false) (mem "missingConstraintVecMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false) (mem "varNameForId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "abstractSlotIds" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "missingConstraintMsg" false) (mem "missingConstraintVecMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false) (mem "varNameForId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "seedAlphaLets" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
@@ -2243,6 +2112,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "callPredOf" false) (mem "ifaceForInferredId" false) (mem "inferredConstraintIds" false) (mem "oblPredOf" false) (mem "residualBoundPreds" false) (mem "undeterminedGoalExempt" false) (mem "prerequisiteOnWalk" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
@@ -2250,7 +2120,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "pureRow" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
@@ -2318,87 +2188,18 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "clauseIsNonFunction" ((PCon "FunClause" PWild PWild)) (EVar "False"))
 (DTypeSig true "checkRecBindNonFunction" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "checkRecBindNonFunction" ((PVar "mctx") (PVar "name") (PVar "e")) (EIf (EApp (EVar "isSyntacticLambda") (EVar "e")) (ELit LUnit) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EVar "exprLoc") (EVar "e"))) (EApp (EVar "letRecNonFunctionMsg") (EVar "name"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "checkLetGroupBindsLocated" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Unit"))))
-(DFunDef false "checkLetGroupBindsLocated" ((PVar "mctx")) (EApp (EVar "checkLetGroupBindsGo") (EVar "mctx")))
-(DTypeSig false "checkLetGroupBindsGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Unit"))))
-(DFunDef false "checkLetGroupBindsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "checkLetGroupBindsGo" ((PVar "mctx") (PCons (PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "selfAndForward") (EBinOp "::" (EVar "name") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "rest")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkClausesNonFunctionLocated") (EVar "mctx")) (EVar "selfAndForward")) (EVar "name")) (EVar "clauses"))) (DoExpr (EApp (EApp (EVar "checkLetGroupBindsGo") (EVar "mctx")) (EVar "rest")))))
-(DTypeSig false "checkClausesNonFunctionLocated" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Unit"))))))
-(DFunDef false "checkClausesNonFunctionLocated" ((PVar "mctx") (PVar "names") (PVar "name") (PVar "clauses")) (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "clauseIsNonFunction")) (EVar "clauses")) (EApp (EApp (EVar "anyClauseEagerlyRefsGroup") (EVar "names")) (EVar "clauses"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EVar "clausesLoc") (EVar "clauses"))) (EApp (EVar "letRecNonFunctionMsg") (EVar "name"))) (EIf (EVar "otherwise") (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "anyClauseEagerlyRefsGroup" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Bool"))))
-(DFunDef false "anyClauseEagerlyRefsGroup" ((PVar "names") (PVar "clauses")) (EApp (EApp (EVar "anyList") (EApp (EVar "clauseEagerlyRefsGroup") (EVar "names"))) (EVar "clauses")))
-(DTypeSig false "clauseEagerlyRefsGroup" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FunClause") (TyCon "Bool"))))
-(DFunDef false "clauseEagerlyRefsGroup" ((PVar "names") (PCon "FunClause" PWild (PVar "rhs"))) (EApp (EApp (EVar "anyMember") (EVar "names")) (EApp (EVar "eagerRefs") (EVar "rhs"))))
-(DTypeSig false "clausesLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "clausesLoc" ((PList)) (EVar "None"))
-(DFunDef false "clausesLoc" ((PCons (PCon "FunClause" PWild (PVar "rhs")) PWild)) (EApp (EVar "exprLoc") (EVar "rhs")))
+(DTypeSig true "checkLetGroupCycles" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Unit"))))
+(DFunDef false "checkLetGroupCycles" ((PVar "mctx") (PVar "binds")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "letBindIsValue")) (EVar "binds"))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "localCycles") (EVar "binds")) (arm (PList) () (ELit LUnit)) (arm (PVar "violations") () (EBlock (DoLet false false (PVar "locs") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "letBindLoc")) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "reportLocalCycle") (EVar "mctx")) (EVar "locs"))) (EVar "violations")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "letBindIsValue" (TyFun (TyCon "LetBind") (TyCon "Bool")))
+(DFunDef false "letBindIsValue" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "allList") (EVar "clauseIsNonFunction")) (EVar "clauses")))
+(DTypeSig false "letBindLoc" (TyFun (TyCon "LetBind") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "letBindLoc" ((PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (ETuple (EVar "name") (EApp (EVar "clausesSpanLoc") (EVar "clauses"))))
+(DTypeSig false "reportLocalCycle" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "InitViolation") (TyCon "Unit")))))
+(DFunDef false "reportLocalCycle" ((PVar "mctx") (PVar "locs") (PCon "CyclicValue" (PVar "name") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "locs")))) (EApp (EApp (EVar "localCyclicValueMsg") (EVar "name")) (EVar "path"))))
+(DFunDef false "reportLocalCycle" (PWild PWild (PCon "ImpureValue" PWild PWild PWild)) (ELit LUnit))
 (DTypeSig false "clausesSpanLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "clausesSpanLoc" ((PList)) (EVar "None"))
 (DFunDef false "clausesSpanLoc" ((PCons (PCon "FunClause" PWild (PVar "rhs")) PWild)) (EApp (EVar "exprSpanLoc") (EVar "rhs")))
-(DTypeSig false "eagerRefs" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefs" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "ERef" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EMethodAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EDictAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b"))))
-(DFunDef false "eagerRefs" ((PCon "ELam" PWild PWild)) (EListLit))
-(DFunDef false "eagerRefs" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e1")) (EApp (EVar "eagerRefs") (EVar "e2"))))
-(DFunDef false "eagerRefs" ((PCon "ELetGroup" (PVar "bs") (PVar "e2"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "eagerRefsLetBind")) (EVar "bs")) (EApp (EVar "eagerRefs") (EVar "e2"))))
-(DFunDef false "eagerRefs" ((PCon "EMatch" (PVar "e0") (PVar "arms"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsArm")) (EVar "arms"))))
-(DFunDef false "eagerRefs" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "c")) (EApp (EVar "eagerRefs") (EVar "t"))) (EApp (EVar "eagerRefs") (EVar "el"))))
-(DFunDef false "eagerRefs" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b"))))
-(DFunDef false "eagerRefs" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "eagerRefs") (EVar "a")))
-(DFunDef false "eagerRefs" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "op") (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b")))))
-(DFunDef false "eagerRefs" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsFieldAssign")) (EVar "fs")))
-(DFunDef false "eagerRefs" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsFieldAssign")) (EVar "fs"))))
-(DFunDef false "eagerRefs" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsFieldAssign")) (EVar "fs"))))
-(DFunDef false "eagerRefs" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "EIndex" (PVar "e0") (PVar "i"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EVar "eagerRefs") (EVar "i"))))
-(DFunDef false "eagerRefs" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "lo")) (EApp (EVar "eagerRefs") (EVar "hi"))))
-(DFunDef false "eagerRefs" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "lo")) (EApp (EVar "eagerRefs") (EVar "hi"))))
-(DFunDef false "eagerRefs" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EVar "eagerRefs") (EVar "lo"))) (EApp (EVar "eagerRefs") (EVar "hi"))))
-(DFunDef false "eagerRefs" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsDoStmt")) (EVar "stmts")))
-(DFunDef false "eagerRefs" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsDoStmt")) (EVar "stmts")))
-(DFunDef false "eagerRefs" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsInterp")) (EVar "parts")))
-(DFunDef false "eagerRefs" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsGuardArm")) (EVar "arms")))
-(DFunDef false "eagerRefs" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild))) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild))) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EAsPat" PWild (PVar "e0"))) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EOrPat" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsPair")) (EVar "kvs")))
-(DFunDef false "eagerRefs" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefs" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefs" ((POr (PCon "ELit" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "ESection" PWild))) (EListLit))
-(DTypeSig false "eagerRefsLetBind" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsLetBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "eagerRefsClauseAllPats")) (EVar "clauses")))
-(DTypeSig false "eagerRefsClauseAllPats" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsClauseAllPats" ((PCon "FunClause" (PList) (PVar "rhs"))) (EApp (EVar "eagerRefs") (EVar "rhs")))
-(DFunDef false "eagerRefsClauseAllPats" ((PCon "FunClause" PWild PWild)) (EListLit))
-(DTypeSig false "eagerRefsArm" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsArm" ((PCon "Arm" PWild (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "eagerRefsGuard")) (EVar "gs")) (EApp (EVar "eagerRefs") (EVar "body"))))
-(DTypeSig false "eagerRefsGuard" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsGuard" ((PCon "GBool" (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsGuard" ((PCon "GBind" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DTypeSig false "eagerRefsGuardArm" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsGuardArm" ((PCon "GuardArm" (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "eagerRefsGuard")) (EVar "gs")) (EApp (EVar "eagerRefs") (EVar "body"))))
-(DTypeSig false "eagerRefsFieldAssign" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsFieldAssign" ((PCon "FieldAssign" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DTypeSig false "eagerRefsDoStmt" (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsDoStmt" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsDoStmt" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsDoStmt" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsDoStmt" (PWild) (EListLit))
-(DTypeSig false "eagerRefsInterp" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsInterp" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsInterp" (PWild) (EListLit))
-(DTypeSig false "eagerRefsPair" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsPair" ((PTuple (PVar "k") (PVar "v"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "k")) (EApp (EVar "eagerRefs") (EVar "v"))))
 (DTypeSig true "groupNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "groupNames" ((PList) PWild) (EListLit))
 (DFunDef false "groupNames" ((PCons (PTuple (PVar "n") PWild) (PVar "rest")) (PVar "seen")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "groupNames") (EVar "rest")) (EVar "seen"))) (arm (PCon "None") () (EBinOp "::" (EVar "n") (EApp (EApp (EVar "groupNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))))))
@@ -2484,9 +2285,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "guardArmEVars" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardArmEVars" ((PCon "GuardArm" (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "guardEVars")) (EVar "guards")) (EApp (EVar "allEVars") (EVar "body"))))
 (DTypeSig false "sectionEVars" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op") PWild)) (EListLit (EVar "op")))
-(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
-(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op"))) (EListLit (EVar "op")))
+(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
 (DTypeSig false "letBindEVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindEVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseEVars")) (EVar "clauses")))
 (DTypeSig false "funClauseEVars" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2541,9 +2342,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "freeStmtsEVars") (EVar "bound")) (EVar "stmts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "freeInterpEVars") (EVar "bound"))) (EVar "parts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "freeGuardArmEVars") (EVar "bound"))) (EVar "arms")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op") PWild))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op")))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
 (DFunDef false "freeEVars" (PWild (PCon "ELit" PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "ENumLit" PWild PWild PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "EWideLit" PWild PWild PWild PWild)) (EListLit))
@@ -2758,8 +2559,8 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sortBy" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "OblProjection" true) (mem "GoalReach" true) (mem "BindingRole" true) (mem "Predicate" true) (mem "UObligation" true) (mem "ConstraintReg" false) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ImplRow" true) (mem "ModuleCtx" false) (mem "ReqWalk" false) (mem "ScopedMember" false) (mem "siteFor" false) (mem "TcEnv" false) (mem "ReqStep" true))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "abstractSlotIds" false) (mem "anyMember" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "missingConstraintMsg" false) (mem "missingConstraintVecMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false) (mem "varNameForId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "abstractSlotIds" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "declaredOblArgOk" false) (mem "hasDupI" false) (mem "headsUnifier" false) (mem "isBareTyvarMono" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "oblArgKey" false) (mem "patVarsListTc" false) (mem "patVarsTc" false) (mem "propParamNamesTc" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "sigCellsOf" false) (mem "sigTvarIds" false) (mem "tyvarId" false) (mem "tyVarNames" false) (mem "unrigidSig" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "annotTooGeneralMsg" false) (mem "groundedSigVarMsg" false) (mem "letRecNonFunctionMsg" false) (mem "localCyclicValueMsg" false) (mem "missingConstraintMsg" false) (mem "missingConstraintVecMsg" false) (mem "sigOverExpansiveMsg" false) (mem "sigTooGeneralMsg" false) (mem "siblingSharedSigVarMsg" false) (mem "varNameForId" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "mctxAtIfSome" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "extendLocalVar" false) (mem "funClausePair" false) (mem "lookupCtor" false) (mem "namesToSet" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "seedAlphaLets" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "boundaryOwnsOpen" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false))))
@@ -2772,6 +2573,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "callPredOf" false) (mem "ifaceForInferredId" false) (mem "inferredConstraintIds" false) (mem "oblPredOf" false) (mem "residualBoundPreds" false) (mem "undeterminedGoalExempt" false) (mem "prerequisiteOnWalk" false))))
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false))))
+(DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
@@ -2779,7 +2581,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "pureRow" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_solver") ((mem "ScopeRoles" true))))
 (DUse false (UseGroup ("types" "superclass") ((mem "SuperNode" true) (mem "lookupPos" false) (mem "mapAll" false) (mem "superClosure" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "lookupAssoc" false))))
@@ -2847,87 +2649,18 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "clauseIsNonFunction" ((PCon "FunClause" PWild PWild)) (EVar "False"))
 (DTypeSig true "checkRecBindNonFunction" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Unit")))))
 (DFunDef false "checkRecBindNonFunction" ((PVar "mctx") (PVar "name") (PVar "e")) (EIf (EApp (EVar "isSyntacticLambda") (EVar "e")) (ELit LUnit) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EVar "exprLoc") (EVar "e"))) (EApp (EVar "letRecNonFunctionMsg") (EVar "name"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "checkLetGroupBindsLocated" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Unit"))))
-(DFunDef false "checkLetGroupBindsLocated" ((PVar "mctx")) (EApp (EVar "checkLetGroupBindsGo") (EVar "mctx")))
-(DTypeSig false "checkLetGroupBindsGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Unit"))))
-(DFunDef false "checkLetGroupBindsGo" ((PVar "_mctx") (PList)) (ELit LUnit))
-(DFunDef false "checkLetGroupBindsGo" ((PVar "mctx") (PCons (PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "selfAndForward") (EBinOp "::" (EVar "name") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "rest")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "checkClausesNonFunctionLocated") (EVar "mctx")) (EVar "selfAndForward")) (EVar "name")) (EVar "clauses"))) (DoExpr (EApp (EApp (EVar "checkLetGroupBindsGo") (EVar "mctx")) (EVar "rest")))))
-(DTypeSig false "checkClausesNonFunctionLocated" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Unit"))))))
-(DFunDef false "checkClausesNonFunctionLocated" ((PVar "mctx") (PVar "names") (PVar "name") (PVar "clauses")) (EIf (EBinOp "&&" (EApp (EApp (EVar "allList") (EVar "clauseIsNonFunction")) (EVar "clauses")) (EApp (EApp (EVar "anyClauseEagerlyRefsGroup") (EVar "names")) (EVar "clauses"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EVar "clausesLoc") (EVar "clauses"))) (EApp (EVar "letRecNonFunctionMsg") (EVar "name"))) (EIf (EVar "otherwise") (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "anyClauseEagerlyRefsGroup" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyCon "Bool"))))
-(DFunDef false "anyClauseEagerlyRefsGroup" ((PVar "names") (PVar "clauses")) (EApp (EApp (EVar "anyList") (EApp (EVar "clauseEagerlyRefsGroup") (EVar "names"))) (EVar "clauses")))
-(DTypeSig false "clauseEagerlyRefsGroup" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "FunClause") (TyCon "Bool"))))
-(DFunDef false "clauseEagerlyRefsGroup" ((PVar "names") (PCon "FunClause" PWild (PVar "rhs"))) (EApp (EApp (EVar "anyMember") (EVar "names")) (EApp (EVar "eagerRefs") (EVar "rhs"))))
-(DTypeSig false "clausesLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "clausesLoc" ((PList)) (EVar "None"))
-(DFunDef false "clausesLoc" ((PCons (PCon "FunClause" PWild (PVar "rhs")) PWild)) (EApp (EVar "exprLoc") (EVar "rhs")))
+(DTypeSig true "checkLetGroupCycles" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyCon "Unit"))))
+(DFunDef false "checkLetGroupCycles" ((PVar "mctx") (PVar "binds")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "anyList") (EVar "letBindIsValue")) (EVar "binds"))) (ELit LUnit) (EIf (EVar "otherwise") (EMatch (EApp (EVar "localCycles") (EVar "binds")) (arm (PList) () (ELit LUnit)) (arm (PVar "violations") () (EBlock (DoLet false false (PVar "locs") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "letBindLoc")) (EVar "binds"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EVar "reportLocalCycle") (EVar "mctx")) (EVar "locs"))) (EVar "violations")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "letBindIsValue" (TyFun (TyCon "LetBind") (TyCon "Bool")))
+(DFunDef false "letBindIsValue" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "allList") (EVar "clauseIsNonFunction")) (EVar "clauses")))
+(DTypeSig false "letBindLoc" (TyFun (TyCon "LetBind") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))
+(DFunDef false "letBindLoc" ((PCon "LetBind" (PVar "name") (PVar "clauses") PWild PWild)) (ETuple (EVar "name") (EApp (EVar "clausesSpanLoc") (EVar "clauses"))))
+(DTypeSig false "reportLocalCycle" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyFun (TyCon "InitViolation") (TyCon "Unit")))))
+(DFunDef false "reportLocalCycle" ((PVar "mctx") (PVar "locs") (PCon "CyclicValue" (PVar "name") (PVar "path") PWild)) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TNonrecValueLet")) (EApp (EApp (EVar "optionOr") (EVar "None")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "locs")))) (EApp (EApp (EVar "localCyclicValueMsg") (EVar "name")) (EVar "path"))))
+(DFunDef false "reportLocalCycle" (PWild PWild (PCon "ImpureValue" PWild PWild PWild)) (ELit LUnit))
 (DTypeSig false "clausesSpanLoc" (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "clausesSpanLoc" ((PList)) (EVar "None"))
 (DFunDef false "clausesSpanLoc" ((PCons (PCon "FunClause" PWild (PVar "rhs")) PWild)) (EApp (EVar "exprSpanLoc") (EVar "rhs")))
-(DTypeSig false "eagerRefs" (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefs" ((PCon "EVar" (PVar "x"))) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "ERef" (PVar "x") PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EMethodAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EDictAt" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
-(DFunDef false "eagerRefs" ((PCon "EApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b"))))
-(DFunDef false "eagerRefs" ((PCon "ELam" PWild PWild)) (EListLit))
-(DFunDef false "eagerRefs" ((PCon "ELet" PWild PWild PWild (PVar "e1") (PVar "e2"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e1")) (EApp (EVar "eagerRefs") (EVar "e2"))))
-(DFunDef false "eagerRefs" ((PCon "ELetGroup" (PVar "bs") (PVar "e2"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsLetBind")) (EVar "bs")) (EApp (EVar "eagerRefs") (EVar "e2"))))
-(DFunDef false "eagerRefs" ((PCon "EMatch" (PVar "e0") (PVar "arms"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsArm")) (EVar "arms"))))
-(DFunDef false "eagerRefs" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "el"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "c")) (EApp (EVar "eagerRefs") (EVar "t"))) (EApp (EVar "eagerRefs") (EVar "el"))))
-(DFunDef false "eagerRefs" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b"))))
-(DFunDef false "eagerRefs" ((PCon "EUnOp" PWild (PVar "a") PWild)) (EApp (EVar "eagerRefs") (EVar "a")))
-(DFunDef false "eagerRefs" ((PCon "EInfix" (PVar "op") (PVar "a") (PVar "b"))) (EBinOp "::" (EVar "op") (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "a")) (EApp (EVar "eagerRefs") (EVar "b")))))
-(DFunDef false "eagerRefs" ((PCon "EFieldAccess" (PVar "e0") PWild PWild)) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsFieldAssign")) (EVar "fs")))
-(DFunDef false "eagerRefs" ((PCon "ERecordUpdate" (PVar "e0") (PVar "fs") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsFieldAssign")) (EVar "fs"))))
-(DFunDef false "eagerRefs" ((PCon "EVariantUpdate" PWild PWild (PVar "e0") (PVar "fs"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsFieldAssign")) (EVar "fs"))))
-(DFunDef false "eagerRefs" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "EIndex" (PVar "e0") (PVar "i"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EVar "eagerRefs") (EVar "i"))))
-(DFunDef false "eagerRefs" ((PCon "ERangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "lo")) (EApp (EVar "eagerRefs") (EVar "hi"))))
-(DFunDef false "eagerRefs" ((PCon "ERangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "lo")) (EApp (EVar "eagerRefs") (EVar "hi"))))
-(DFunDef false "eagerRefs" ((PCon "ESlice" (PVar "e0") (PVar "lo") (PVar "hi") PWild)) (EBinOp "++" (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "e0")) (EApp (EVar "eagerRefs") (EVar "lo"))) (EApp (EVar "eagerRefs") (EVar "hi"))))
-(DFunDef false "eagerRefs" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsDoStmt")) (EVar "stmts")))
-(DFunDef false "eagerRefs" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsDoStmt")) (EVar "stmts")))
-(DFunDef false "eagerRefs" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsInterp")) (EVar "parts")))
-(DFunDef false "eagerRefs" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsGuardArm")) (EVar "arms")))
-(DFunDef false "eagerRefs" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild))) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild))) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EAsPat" PWild (PVar "e0"))) (EApp (EVar "eagerRefs") (EVar "e0")))
-(DFunDef false "eagerRefs" ((PCon "EOrPat" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsPair")) (EVar "kvs")))
-(DFunDef false "eagerRefs" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefs")) (EVar "es")))
-(DFunDef false "eagerRefs" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefs" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefs" ((POr (PCon "ELit" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild) (PCon "ESection" PWild))) (EListLit))
-(DTypeSig false "eagerRefsLetBind" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsLetBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsClauseAllPats")) (EVar "clauses")))
-(DTypeSig false "eagerRefsClauseAllPats" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsClauseAllPats" ((PCon "FunClause" (PList) (PVar "rhs"))) (EApp (EVar "eagerRefs") (EVar "rhs")))
-(DFunDef false "eagerRefsClauseAllPats" ((PCon "FunClause" PWild PWild)) (EListLit))
-(DTypeSig false "eagerRefsArm" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsArm" ((PCon "Arm" PWild (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsGuard")) (EVar "gs")) (EApp (EVar "eagerRefs") (EVar "body"))))
-(DTypeSig false "eagerRefsGuard" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsGuard" ((PCon "GBool" (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsGuard" ((PCon "GBind" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DTypeSig false "eagerRefsGuardArm" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsGuardArm" ((PCon "GuardArm" (PVar "gs") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "eagerRefsGuard")) (EVar "gs")) (EApp (EVar "eagerRefs") (EVar "body"))))
-(DTypeSig false "eagerRefsFieldAssign" (TyFun (TyCon "FieldAssign") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsFieldAssign" ((PCon "FieldAssign" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DTypeSig false "eagerRefsDoStmt" (TyFun (TyCon "DoStmt") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsDoStmt" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsDoStmt" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsDoStmt" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsDoStmt" (PWild) (EListLit))
-(DTypeSig false "eagerRefsInterp" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsInterp" ((PCon "InterpExpr" (PVar "e"))) (EApp (EVar "eagerRefs") (EVar "e")))
-(DFunDef false "eagerRefsInterp" (PWild) (EListLit))
-(DTypeSig false "eagerRefsPair" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "eagerRefsPair" ((PTuple (PVar "k") (PVar "v"))) (EBinOp "++" (EApp (EVar "eagerRefs") (EVar "k")) (EApp (EVar "eagerRefs") (EVar "v"))))
 (DTypeSig true "groupNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "groupNames" ((PList) PWild) (EListLit))
 (DFunDef false "groupNames" ((PCons (PTuple (PVar "n") PWild) (PVar "rest")) (PVar "seen")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "seen")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "groupNames") (EVar "rest")) (EVar "seen"))) (arm (PCon "None") () (EBinOp "::" (EVar "n") (EApp (EApp (EVar "groupNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))))))
@@ -3013,9 +2746,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "guardArmEVars" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardArmEVars" ((PCon "GuardArm" (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "guardEVars")) (EVar "guards")) (EApp (EVar "allEVars") (EVar "body"))))
 (DTypeSig false "sectionEVars" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op") PWild)) (EListLit (EVar "op")))
-(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
-(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op"))) (EListLit (EVar "op")))
+(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
 (DTypeSig false "letBindEVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindEVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseEVars")) (EVar "clauses")))
 (DTypeSig false "funClauseEVars" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -3070,9 +2803,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "freeStmtsEVars") (EVar "bound")) (EVar "stmts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "freeInterpEVars") (EVar "bound"))) (EVar "parts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "freeGuardArmEVars") (EVar "bound"))) (EVar "arms")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op") PWild))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op")))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
 (DFunDef false "freeEVars" (PWild (PCon "ELit" PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "ENumLit" PWild PWild PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "EWideLit" PWild PWild PWild PWild)) (EListLit))

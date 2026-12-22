@@ -1,0 +1,7 @@
+-- A value outside the ranges of every clause: the last clause must test its
+-- range too, so the call traps at the function and returns no clause's result.
+digit : Int -> Int
+digit 48..=57 = 1
+digit 65..=70 = 2
+
+main = println (digit 71)

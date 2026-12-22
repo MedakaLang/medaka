@@ -224,7 +224,7 @@ import types.tc_occurrence.{
 }
 import types.tc_groups.{
   checkAnnotTooGeneral,
-  checkLetGroupBindsLocated,
+  checkLetGroupCycles,
   checkRecBindNonFunction,
   checkRecursiveValue,
   constraintVarArgMonos,
@@ -2933,7 +2933,7 @@ inferArmGuards env ((GBind p e) :: rest) =
 
 inferLetGroup : TcEnv -> List LetBind -> Expr -> Mono
 inferLetGroup env binds body =
-  checkLetGroupBindsLocated env.teDyn.dcModule binds  -- #799
+  checkLetGroupCycles env.teDyn.dcModule binds
   let env2 = fold processLetGroup env (letGroupComponents binds)
   infer env2 body
 

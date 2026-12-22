@@ -55,6 +55,7 @@ collectTests : List Decl -> List (String, Int, Expr)
 collectTests [] = []
 collectTests ((DTest _ name body) :: rest) =
   (name, exprLine body, body) :: collectTests rest
+collectTests ((DAttrib _ d) :: rest) = collectTests (d :: rest)
 collectTests (_ :: rest) = collectTests rest
 
 -- One rendered operand out of an `Expectation` payload.  The field is already

@@ -1,0 +1,43 @@
+-- The bindings of a `where` block may refer to each other in any order; here no value
+-- calls a sibling function.
+-- Expected, derived from the source:
+-- `later 3`: b = 2, a = 3 + 2 = `5`.
+-- `between 2 3`: v = 4; one 3 = three 2 = 4, one 4 = three 3 = 5, so `[4, 5]`.
+-- `asValue 2 3`: result = 4; helper 3 counts down to 0 and adds 4, so `[4]`.
+-- `effects ()`: `first`, then `second`, then helper 1 = 1 + 2 = `3`.
+later : Int -> Int
+later x = a
+  where
+    a = x + b
+    b = 2
+
+between : Int -> Int -> List Int
+between k n = map one [n, v]
+  where
+    one z = if z <= 0 then k else three (z - 1)
+    v = k * 2
+    three z = z + k
+
+asValue : Int -> Int -> List Int
+asValue k n = map helper [n]
+  where
+    helper z = if z <= 0 then result + z else helper (z - 1)
+    result = k * k
+
+effects : Unit -> <Stdout> Int
+effects _ = helper 1
+  where
+    helper z = z + second
+    first = say "first" 1
+    second = say "second" 2
+
+say : String -> Int -> <Stdout> Int
+say s n =
+  println s
+  n
+
+main =
+  println (later 3)
+  println (debug (between 2 3))
+  println (debug (asValue 2 3))
+  println (effects ())

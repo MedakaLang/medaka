@@ -1,0 +1,16 @@
+-- `import m as L` binds no bare name (docs/spec/SHADOW-SEMANTICS.md L2), so bare
+-- `maximum` and `sum` are the prelude's although `lib` exports constrained
+-- functions of those names, and `L.maximum` and `L.sum` are lib's.  In `method`
+-- the module's own interface method takes the bare name.  By hand:
+-- maximum [3, 1, 2] = Some 3 and sum [1, 2, 3] = 6; lib's `maximum _ x` is x and
+-- its `sum _ x` is x + x; ownMethod 5 = 50 and aliased 5 = 6.
+import prelude_names_beside_module_exports.lib as L
+import prelude_names_beside_module_exports.method.{ownMethod, aliased}
+
+main =
+  println (maximum [3, 1, 2])
+  println (sum [1, 2, 3])
+  println (L.maximum [1] 4)
+  println (L.sum [1] 4)
+  println (ownMethod 5)
+  println (aliased 5)

@@ -2,7 +2,8 @@
 -- formation (`allEVars`, `declRefNames`, `depGraphMap`, `groupClauses`, `groupNames`), the
 -- component order of a `where` or `let` block (`letGroupComponents`), the group predicate
 -- (`isLetrecGroup`), the value restriction (`isNonexpansive`), the rejections raised at a
--- binding boundary (`checkLetRecDecls`, `checkRecBindNonFunction`, `checkAnnotTooGeneral`),
+-- binding boundary (`checkLetRecDecls`, `checkRecBindNonFunction`, `checkLetGroupCycles`,
+-- `checkAnnotTooGeneral`),
 -- the signature-constraint readings (`sigConstraints`, `sigConstraintArgTys`,
 -- `constraintVarIfaceMonos`, `sccProtectedSignatureIds`), the authority residual filter
 -- (`residualsOf`).  Two
@@ -28,11 +29,14 @@ import frontend.ast.{
   FunClause(..),
   LetBind(..),
   Lit(..),
+  Loc(..),
   Pat(..),
   Ty(..),
   noBinderId,
 }
-import frontend.parser.{parse}
+import frontend.ast_walk.{childExprs}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse, parseLocated}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
 import types.tc_mono.{tconBuiltin}
 import types.tc_grants.{clausesOf}
@@ -40,6 +44,7 @@ import types.tc_env.{envFor}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,
+  checkLetGroupCycles,
   checkLetRecDecls,
   checkRecBindNonFunction,
   constraintVarIfaceMonos,
@@ -74,9 +79,13 @@ import types.tc_test_support.{
   varM,
   withFirstSig,
 }
+import types.publish.{tcCode, tcLoc, tcMsg}
+import types.tc_state.{wAll}
+import support.diag_codes.{codeText}
 import support.ordmap.{omEmpty, omKeys, omLookup}
 import support.util.{contains, listLen}
-import list.{findIndex, range, sort, zip}
+import list.{findIndex, range, reverse, sort, zip}
+import string.{split}
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -439,6 +448,154 @@ test "a lambda right-hand side wrapped in a location is accepted by let rec at b
   expectEqual
     ([], [], ["T-NONREC-VALUE-LET"])
     (codesOf blockLevel, codesOf topLevel, codesOf loop)
+
+-- The first local group [src] holds, desugared, its nodes located.
+localGroupOf : String -> List LetBind
+localGroupOf src = match flatMap groupsIn (map (d => snd (snd d)) (located src))
+  binds :: _ => binds
+  [] => panic "localGroupOf: no local group in source"
+
+located : String -> List (String, (List Pat, Expr))
+located src = flatMap clauseOf (desugar (parseLocated src))
+
+groupsIn : Expr -> List (List LetBind)
+groupsIn (ELetGroup binds _) = [binds]
+groupsIn e = flatMap groupsIn (childExprs e)
+
+-- What the cycle rule reports for the first local group of [src]: the code, the line and
+-- column it points at, and the path from the value back to itself.
+cyclesOf : String -> List (String, Option (Int, Int), String)
+cyclesOf src =
+  let m = fresh ()
+  checkLetGroupCycles m (localGroupOf src)
+  map
+    (d => (codeText (tcCode d), map startOf (tcLoc d), pathIn (tcMsg d)))
+    (reverse (wAll m.mcCells.typeErrors))
+
+startOf : Loc -> (Int, Int)
+startOf (Loc _ line col _ _) = (line, col)
+
+-- The path a cycle message quotes: its text between the third and fourth backtick.
+pathIn : String -> String
+pathIn msg = match split "`" msg
+  _ :: _ :: _ :: path :: _ => path
+  _ => msg
+
+acceptsGroup : String -> Expectation
+acceptsGroup src = expectEqual [] (cyclesOf src)
+
+rejectsGroup : List (String, (Int, Int), String) -> String -> Expectation
+rejectsGroup reports src =
+  expectEqual
+    (map ((code, start, path) => (code, Some start, path)) reports)
+    (cyclesOf src)
+
+test "a where value may name a later value, directly or through a function it calls" = expectAll
+  [
+    acceptsGroup """
+f x = a
+  where
+    a = x + b
+    b = 2
+""",
+    acceptsGroup """
+f x = a
+  where
+    a = g 1
+    g y = y + b
+    b = x
+""",
+  ]
+
+test "a where value that calls a function reading it is rejected in either order, at its right-hand side" = expectAll
+  [
+    rejectsGroup
+      [("T-NONREC-VALUE-LET", (3, 8), "a -> g -> a")]
+      """
+f x = a
+  where
+    a = g 1
+    g y = if y > 5 then y else y + a
+""",
+    rejectsGroup
+      [("T-NONREC-VALUE-LET", (4, 8), "a -> g -> a")]
+      """
+f x = a
+  where
+    g y = if y > 5 then y else y + a
+    a = g 1
+""",
+  ]
+
+test "a where value that mentions itself in a lambda it passes to a call is rejected" =
+  rejectsGroup
+    [("T-NONREC-VALUE-LET", (3, 8), "v -> v")]
+    """
+f x = v
+  where
+    v = apply (n => v + n)
+"""
+
+test "a where value that stores itself is rejected, and each value of a cycle is" = expectAll
+  [
+    rejectsGroup
+      [("T-NONREC-VALUE-LET", (3, 9), "xs -> xs")]
+      """
+f x = xs
+  where
+    xs = 1 :: xs
+""",
+    rejectsGroup
+      [
+        ("T-NONREC-VALUE-LET", (3, 8), "a -> b -> a"),
+        ("T-NONREC-VALUE-LET", (4, 8), "b -> a -> b"),
+      ]
+      """
+f x = a
+  where
+    a = b + 1
+    b = a + 1
+""",
+  ]
+
+test "a where value may mention itself where the mention is read only when called" = expectAll
+  [
+    acceptsGroup """
+f x = b
+  where
+    b = Box (n => use b n)
+""",
+    acceptsGroup
+      """
+f x = go
+  where
+    go = defer
+      n <- tick
+      if n > x then done else defer
+        _ <- tock
+        go
+""",
+    acceptsGroup
+      """
+f x = helper 3
+  where
+    helper n = use b n
+    b = Box helper
+""",
+    acceptsGroup
+      """
+f x = loop 3
+  where
+    loop = n => if n == 0 then x else loop (n - 1)
+""",
+  ]
+
+test "a where value that names a binder spelled like itself is no cycle" =
+  acceptsGroup """
+f x = a
+  where
+    a = apply (a => a + 1)
+"""
 
 test "an annotation variable that grounded or collapsed is rejected with T-TYPE-TOO-GENERAL" =
   let grounded = fresh ()

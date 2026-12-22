@@ -11,8 +11,7 @@ appliedHeadGo : Ty -> List String -> Ty
 applyDeriveParams : String -> List String -> List (Option KindAnn) -> Decl -> Decl
 armChain : List Guard -> Expr -> Expr -> Expr
 armHasAnnot : Arm -> Bool
-assignIndexLhs : Expr -> Expr -> Expr -> OpPlace -> Expr
-attribHead : List Attr -> List Decl -> List Decl
+assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
 barePreludeRef : Expr -> Expr
 binMethod : String -> String -> String -> Expr -> ImplMethod
 binOp : String -> Expr -> Expr -> Expr
@@ -47,7 +46,6 @@ deriveHashData : String -> List Variant -> Decl
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
 deriveOrdData : String -> List Variant -> Decl
 deriveShowData : String -> String -> String -> List Variant -> Decl
-derivedAt : Option Loc -> Decl -> Decl
 derivedImpl : String -> String -> List ImplMethod -> Decl
 desugar : List Decl -> List Decl
 desugarIn : String -> List Decl -> List Decl
@@ -94,6 +92,8 @@ insertMethod : (Map String IfaceMethod, List String) -> IfaceMethod -> (Map Stri
 intLit : Int -> Expr
 interpPartToExpr : InterpPart -> Expr
 interpToCore : List InterpPart -> Expr
+isFunctionDecl : Decl -> Bool
+isNoInline : Attr -> Bool
 isVarExpr : Expr -> Bool
 joinLocs : List Loc -> Option Loc
 kvToTuple : (Expr, Expr) -> Expr
@@ -119,7 +119,6 @@ methodAt : Map String IfaceMethod -> String -> IfaceMethod
 methodName : IfaceMethod -> String
 moduleAliases : List Decl -> List String
 newtypeDerivers : String -> List String -> List (Option KindAnn) -> String -> Ty -> List (String, Unit -> Decl)
-notationMethods : String -> List String
 orAlternatives : Pat -> List Pat
 orAnnotsOut : List Pat -> Int -> (Pat, List Expr, Int)
 orCheckArms : List Pat -> Int -> (List Arm, Int)
@@ -157,7 +156,6 @@ scopePreludeRefs : Bool -> List Decl -> List Decl
 secA : String
 secB : String
 secS : String
-sectionOp : Loc -> String -> Expr -> Expr -> Expr
 sectionToCore : Section -> Expr
 sharedBinderId : (String -> BinderId) -> List (String, BinderId) -> String -> BinderId
 showArm : String -> Variant -> Arm
@@ -185,6 +183,7 @@ stampRecFieldBy : (String -> BinderId) -> RecPatField -> RecPatField
 stampStmt : String -> DoStmt -> DoStmt
 typeKindedParams : List String -> List (Option KindAnn) -> List String
 unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
+unwrapAttributes : Decl -> Decl
 widenLoc : Loc -> Loc -> Loc
 widenLocs : Loc -> List Loc -> Loc
 wrapDoOrigin : List DoStmt -> Expr -> Expr

@@ -80,6 +80,36 @@ test "an unconditional outer clause still checks local clauses" =
   expectSome
     (indexOf "clauses of `inner`: missing `False`" (exhaustToLines (parse src)))
 
+test "an attributed declaration is checked as the bare one is" = expectEach [
+  (
+    "a definition's clauses",
+    expectSome
+      (indexOf
+        "clauses of `f`: missing `False`"
+        (exhaustToLines (parse "@noinline\nf True = 1\n"))),
+  ),
+  (
+    "a definition's local clauses",
+    expectSome
+      (indexOf
+        "clauses of `inner`: missing `False`"
+        (exhaustToLines
+          (parse """
+@inline
+outer x = inner x
+  where
+    inner True = 1
+"""))),
+  ),
+  (
+    "a type's constructors",
+    expectSome
+      (indexOf
+        "missing `B`"
+        (exhaustToLines (parse "@must_use\ndata T = A | B\ng A = 1\n"))),
+  ),
+]
+
 countAsk : Ref Int -> Bool
 countAsk asked =
   asked := !asked + 1
@@ -423,14 +453,14 @@ nonExhaustiveWarning src = indexOf "non-exhaustive" (exhaustToLines (parse src))
 test "a non-exhaustive local function inside a map literal is warned about" =
   expectSome
     (nonExhaustiveWarning
-      "main =\n  let t = Map { \"k\" => (let rec f (Some x) = x in f (Some 1)) }\n  println t\n")
+      "main =\n  let t = Map { \"k\" => (match 1\n    _ => f (Some 1) where\n      f (Some x) = x) }\n  println t\n")
 
 test "a non-exhaustive local function inside a set literal is warned about" =
   expectSome
     (nonExhaustiveWarning
-      "main =\n  let t = Set { (let rec f (Some x) = x in f (Some 1)), 2 }\n  println t\n")
+      "main =\n  let t = Set { (match 1\n    _ => f (Some 1) where\n      f (Some x) = x), 2 }\n  println t\n")
 
 test "an exhaustive local function inside a map literal is not warned about" =
   expectNone
     (nonExhaustiveWarning
-      "main =\n  let t = Map { \"k\" => (let rec f x = x in f 1) }\n  println t\n")
+      "main =\n  let t = Map { \"k\" => (match 1\n    _ => f 1 where\n      f x = x) }\n  println t\n")

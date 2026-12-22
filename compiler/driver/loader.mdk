@@ -26,6 +26,7 @@ import support.ordmap.{
 }
 import frontend.ast.{
   Decl(..),
+  bareDecl,
   UsePath(..),
   Loc,
   ModuleHome(..),
@@ -1994,8 +1995,6 @@ rewriteUsePath c (UseAlias _ a) = UseAlias (splitDot c) a
 
 -- "core" is the implicit prelude — its names are already in scope, so an
 -- `import core.{…}` is a no-op the loader must skip (else it duplicates).
--- Only top-level imports load a module: an attributed one is inert here and in
--- resolve, so this walk does not look through `DAttrib`.
 directImports : List Decl -> List ImportSpelling
 directImports [] = []
 directImports ((DUse _ path _) :: rest) =
@@ -2004,6 +2003,7 @@ directImports ((DUse _ path _) :: rest) =
     directImports rest
   else
     importSpelling m path :: directImports rest
+directImports ((DAttrib _ d) :: rest) = directImports (d :: rest)
 directImports (_ :: rest) = directImports rest
 
 -- The module an import may read.  `import a.b` reads the module `a.b` when
@@ -2077,12 +2077,10 @@ importKeyChanged (EdgeMissing _ _ _) = False
 rewriteImports : List ImportEdge -> List Decl -> List Decl
 rewriteImports [] prog = prog
 rewriteImports _ [] = []
-rewriteImports (edges@(e :: rest)) ((d@(DUse exported path loc)) :: ds) =
-  if useModId path == "core" then
-    d :: rewriteImports edges ds
-  else
+rewriteImports (edges@(e :: rest)) (d :: ds) = match bareDecl d
+  DUse exported path loc if useModId path /= "core" =>
     DUse exported (rewrittenPath e path) loc :: rewriteImports rest ds
-rewriteImports edges (d :: ds) = d :: rewriteImports edges ds
+  _ => d :: rewriteImports edges ds
 
 rewrittenPath : ImportEdge -> UsePath -> UsePath
 rewrittenPath (EdgeTo { nested = True, id }) _ = UseName [moduleKey id]
