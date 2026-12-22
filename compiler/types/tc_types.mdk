@@ -1260,6 +1260,14 @@ funSlotTablePrepend front t =
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
   }
 
+-- [t] holding the rows [keep] returns of its own.  [keep] drops no name the
+-- first-row index holds.
+export
+funSlotTableFilterRows : (List (String, List PredicateSlot) -> List (String, List PredicateSlot)) ->
+  FunSlotTable ->
+  FunSlotTable
+funSlotTableFilterRows keep t = { t | fstRows = keep t.fstRows }
+
 -- [t] after one module's pass, whose table is now [rows], stripped: the module's own
 -- rows, the first of each name in [own], in front.  Every name the module did not
 -- write keeps its first row.
