@@ -346,7 +346,7 @@ gatherFiles stdlibDir root =
       map
         (dir =>
           let path = "\{dir}/medaka.toml"
-          (path, optionOr "" (okOf (readFile path))))
+          (path, optionOr "" (toOption (readFile path))))
         (root :: map (p => p.pkRoot) deps ++ nested),
     flWhole = !whole,
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
@@ -409,13 +409,9 @@ filesOf seen whole closed isLibrary pkg =
           gaReal = real,
           gaPackage = pkg,
           gaLibrary = isLibrary,
-          gaText = okOf (readFile path),
+          gaText = toOption (readFile path),
         })
     paths
-
-okOf : Result e a -> Option a
-okOf (Ok x) = Some x
-okOf (Err _) = None
 
 digestOf : String -> Files -> String
 digestOf root files =

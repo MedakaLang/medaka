@@ -512,11 +512,7 @@ checkEntry toolchain snap parses textAt entry =
       ((path, diags) => (optionOr path (pathInSnapshot snap path), diags))
       analysis.paDiags
   let clean = not (any ((_, diags) => any diagIsError diags) found)
-  let shape = match andThen (textAt entry) (parseLocatedResult >> okOf)
+  let shape = match andThen (textAt entry) (parseLocatedResult >> toOption)
     Some decls if clean => [(entry, mainShapeWarnings [] [] [] decls)]
     _ => []
   (isSome analysis.paKeyed, found ++ shape)
-
-okOf : Result e a -> Option a
-okOf (Ok x) = Some x
-okOf (Err _) = None

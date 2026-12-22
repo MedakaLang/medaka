@@ -2589,8 +2589,8 @@ moduleStepKey (mid, path, _) =
 -- path (`rewriteDecls`), so two byte-identical sources in two packages are two
 -- different trees, and a source-only key hands the second module the first one's
 -- imports.  It carries the rewritten targets because the entry's directory is searched
--- first: one file read under two entries can import two different modules.  Falls back to a plain desugar when the loader has no source record for
--- the path.
+-- first: one file read under two entries can import two different modules.  Falls back
+-- to a plain desugar when the loader has no source record for the path.
 desugarModule : String -> List Decl -> List Decl
 desugarModule path prog = match loadedSourceOf path
   None => desugar prog

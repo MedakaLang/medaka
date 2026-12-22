@@ -640,7 +640,7 @@ test "the edits carry the digest of the text they are for, and nothing is writte
       asString value
     [
       ("digest", expectEqual (Some (textDigest baseSource)) digest),
-      ("file", expectEqual (Some baseSource) (okOf (readFile path))),
+      ("file", expectEqual (Some baseSource) (toOption (readFile path))),
       (
         "text",
         expectTextContainsAll
@@ -648,10 +648,6 @@ test "the edits carry the digest of the text they are for, and nothing is writte
           (textOf result),
       ),
     ])
-
-okOf : Result e a -> Option a
-okOf (Ok x) = Some x
-okOf (Err _) = None
 
 -- ── refusals ─────────────────────────────────────────────────────────────────
 
@@ -682,7 +678,7 @@ test "an edit that is not of the present text is refused" = inProject (dir =>
         ("query", JString "spare"),
       ])
   let handle = optionOr "" (do
-    doc <- okOf found
+    doc <- toOption found
     row <- find (_ => True) (elements "symbols" doc)
     value <- get "handle" row
     asString value)
