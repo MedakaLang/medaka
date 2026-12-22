@@ -33,6 +33,15 @@ void mdk_gc_configure(void) {
 }
 #endif
 
+/* A ./medaka linked or copied as `medaka_emitter` is the emitter: many scripts
+ * run a file of that name.  compiler/driver/medaka_cli.mdk reads the variable. */
+void mdk_program_named(int argc, char **argv) {
+  if (argc < 1 || argv[0] == NULL) return;
+  const char *slash = strrchr(argv[0], '/');
+  if (strcmp(slash != NULL ? slash + 1 : argv[0], "medaka_emitter") == 0)
+    setenv("MEDAKA_EMITTER_MODE", "1", 1);
+}
+
 /* Whether stdin holds input it has already taken from the descriptor, which poll
  * cannot see; 1 when the C library gives no way to tell. */
 static int mdk_stdin_has_buffered(void) {
