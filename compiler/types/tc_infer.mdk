@@ -147,6 +147,7 @@ import types.tc_unify.{
   recordFileValueFlow,
   refStored,
   settleFieldReads,
+  settlePatLitsDeclared,
   unify,
   unifyIn,
   unifyIntoOrd,
@@ -2602,7 +2603,9 @@ inferAnnot env e ty =
   -- The annotated expression flows into the written type as an argument
   -- into its parameter: a qualified annotation bounds its abstraction.
   argumentIntoOrd True env (Some e) annot t
-  checkAnnotTooGeneral env.teDyn.dcModule ty (map snd (snd pair))
+  let written = map snd (snd pair)
+  settlePatLitsDeclared env.teDyn written
+  checkAnnotTooGeneral env.teDyn.dcModule ty written
   -- The written variables are declared for the annotated expression's goals.
   -- Past it they are not: an annotated local that generalizes declares them as
   -- its quantified variables, and one that does not leaves them to its binder.
