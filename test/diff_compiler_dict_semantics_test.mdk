@@ -2476,7 +2476,8 @@ table = [
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
     mode = AllExact,
-    pinned = "ALIVE\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwint\n",
+    pinned =
+      "ALIVE\nwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwint\n",
     codes = [],
   },
   Row {
@@ -4259,6 +4260,17 @@ table = [
     entry = "determine-bytes-index-literal-let.mdk",
     label =
       "§3 determination, #3437 Bytes face with the comparison inside a local `let` (base: rejected like the row above)",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "True\n",
+    codes = [],
+  },
+  Row {
+    entry = "determine-bytes-index-literal-where.mdk",
+    label =
+      "§6.3 D3: a `where` hands the compared literal's type to the enclosing boundary, as a local `let` does (#3959: was rejected, no impl of Index for Bytes Int Int)",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
@@ -6092,7 +6104,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 540
+tableRows = 541
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

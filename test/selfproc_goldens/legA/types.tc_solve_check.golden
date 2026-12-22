@@ -30,7 +30,6 @@ dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupPredicateSlotsTable : ModuleCtx -> Unit -> Unit
 dedupRows : Int -> Map String Unit -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
-defaultAbsentNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
 defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Mono -> Unit
 defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Unit
 defaultEachMemberWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> List Mono -> Unit
@@ -48,7 +47,7 @@ goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> B
 groundNumVarsWith : DynCtx -> Option Int -> ArmedGuard -> List UObligation -> List Int -> Unit
 groundOrWithhold : DynCtx -> ArmedGuard -> Int -> Mono -> Unit
 guardsDefaulting : GraphCtx -> UObligation -> Bool
-handOffAbsentNumVars : ModuleCtx -> Int -> Mono -> List UObligation -> Unit
+handOffNumVars : ModuleCtx -> Int -> List Int -> List UObligation -> Unit
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 idSetOf : List Int -> Map Int Unit -> Map Int Unit
 ifaceAtMonoId : Int -> List Mono -> List IfaceRef -> Option IfaceRef

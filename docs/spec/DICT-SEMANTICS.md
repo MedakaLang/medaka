@@ -2213,8 +2213,9 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   sequence. Which variables each boundary may touch is D3's: at a top-level group and
   a local `let`, a variable of a member's type that a goal connects to an argument is
   withheld (D3 clause 2), and at a local `let` an enclosing binder's variable counts
-  as an argument; a `where` component already withholds every variable any
-  member's type mentions, which includes every variable that connection reaches.
+  as an argument; a `where` component defaults nothing itself: a variable a member's
+  type mentions is the member's, and every other one is handed to the enclosing
+  boundary (D3).
   Defaulting therefore runs:
   * **after** the boundary's bodies are inferred — nothing later can constrain the
     variable *through the body*;
@@ -2284,10 +2285,14 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   element `e` of `Index c k e` is in `s`'s type and connected to `v`'s `c`, so the
   `let` leaves it to `g`; `g : (Index a Int b, Num b) => a -> b`, the scheme of the
   `let`-free body (`test/dict_fixtures/default-guard-let-tied-to-enclosing-arg.mdk`).
-  A variable a local `let`'s goals mention and its type does not (the keys here) is no
-  scheme's and no caller's, so the `let` hands it to the enclosing boundary, which
-  determines before it defaults; in a `let` inside an impl body that is the method
-  body (`test/dict_fixtures/default-guard-let-in-body-ownership-gap.mdk`). Connection excludes a
+  A variable the goals of a local `let` or `where` component mention and no type of its
+  members does (the keys here) is no scheme's and no caller's, so the binding hands it
+  to the enclosing boundary, which determines before it defaults: `hit = input[pos] == 13`
+  over `Bytes` compares at `U8` in either spelling
+  (`test/dict_fixtures/determine-bytes-index-literal-let.mdk`,
+  `test/dict_fixtures/determine-bytes-index-literal-where.mdk`). Inside an impl body the
+  enclosing boundary is the method body
+  (`test/dict_fixtures/default-guard-let-in-body-ownership-gap.mdk`). Connection excludes a
   variable from defaulting only. Improvement and determination (§3) still treat it as
   the boundary's own, so the one instance whose head unifies with a goal may bind it
   there (`wrap y = pick [y] []` still generalizes to `a -> List a`).
@@ -2370,8 +2375,8 @@ where it sits, which variables it may touch, and what it is not allowed to do.
   is withheld, and the second determination fixes `e = a`
   (`test/dict_fixtures/body-settle-3809-float-key.mdk`). A goal on a withheld
   variable that determination still leaves open is rejected (§3 "Reject"). The
-  clause runs at the five boundaries that default — a top-level group, a `where`
-  component, a local `let`, a method body, and a closed `test` or property body. A
+  clause runs at the four boundaries that default: a top-level group, a local `let`,
+  a method body, and a closed `test` or property body. A
   `test` or property body settles as a method body does (`settleClosedBody`):
   improvement and determination, defaulting under this clause, improvement and
   determination once more, then the verdict on what stays open. A variable below
