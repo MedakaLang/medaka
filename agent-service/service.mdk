@@ -382,7 +382,7 @@ workspaceProperty : (String, Json)
 workspaceProperty = (
   "workspace",
   textProperty
-    "Absolute path of the checkout to ask about. Not needed when a file is given by absolute path. A `handle` or a `query` without a file is about the session's own checkout unless this is given.",
+    "Absolute path of a checkout; needed only when no absolute file path is given and it is not the session's own.",
 )
 
 toolchainProperty : (String, Json)
@@ -394,7 +394,7 @@ toolchainProperty = (
     (
       "description",
       JString
-        "Which compiler answers: the checkout's own build (the default in a checkout of the compiler) or the installed release (the default elsewhere).",
+        "\"own\": the checkout's build, the default in a compiler checkout. \"installed\": the release, the default elsewhere.",
     ),
   ],
 )

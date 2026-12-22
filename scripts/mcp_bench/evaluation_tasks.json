@@ -1,0 +1,272 @@
+{
+ "projects": {
+  "depot": {
+   "api.mdk": "{- | What the reports may use of the warehouse. -}\nexport import catalog.*\nexport import stock.{Entry(..), entriesOf, runningLow, total}\n",
+   "audit.mdk": "{- | Compares two counts of the warehouse. -}\nimport api.*\nimport ledger as L\n\n-- | What a second count found, next to the first.\nexport recount before after =\n  if before == after then\n    \"no difference\"\n  else\n    \"\\{total before} -> \\{total after}\"\n\n-- | Whether two sets of books agree.\nexport\nsameBooks : List L.Entry -> List L.Entry -> String\nsameBooks mine theirs =\n  if mine == theirs then\n    \"books agree\"\n  else\n    \"books differ by \\{L.total mine - L.total theirs}\"\n",
+   "catalog.mdk": "{- | Articles, with the shelf words that go with them. -}\nexport import labels.{describe, short}\n\n-- | An article as it is sold.\npublic export data Article = { sku : String, title : String, price : Int }\n\nexport\narticles : List Article\narticles = [\n  Article { sku = \"bolt\", title = \"Bolt M6\", price = 12 },\n  Article { sku = \"nut\", title = \"Nut M6\", price = 7 },\n  Article { sku = \"gear\", title = \"Gear 40T\", price = 450 },\n]\n\n-- | The price of an article, or 0 when nobody sells it.\nexport\npriceOf : String -> Int\npriceOf sku = match find (a => a.sku == sku) articles\n  Some a => a.price\n  None => 0\n",
+   "columns.mdk": "{- | The columns of the stock report. -}\nimport api.{Entry, total}\nimport string.{join}\nimport text.{cell, number}\n\n-- | A heading, and the figure under it.\npublic export data Column = { heading : String, total : List Entry -> Int }\n\n-- | How many pieces there are.\nexport\npieces : Column\npieces = Column { heading = \"total\", total }\n\n-- | How many shelves they are on.\nexport\nshelves : Column\nshelves = Column { heading = \"shelves\", total = length }\n\nexport\nheadings : List Column -> String\nheadings cols = joinCells (map (c => cell 9 c.heading) cols)\n\nexport\nfigures : List Entry -> List Column -> String\nfigures entries cols = joinCells (map (c => number 9 (c.total entries)) cols)\n\njoinCells : List String -> String\njoinCells cells = join \"\" cells\n",
+   "labels.mdk": "{- | The words printed on shelf labels. -}\nimport stock.{Entry(..)}\n\n-- | What the label of an entry says.\nexport\ndescribe : Entry -> String\ndescribe e = \"\\{e.sku} on \\{e.shelf}\"\n\n-- | A short label, for narrow shelves.\nexport\nshort : Entry -> String\nshort e = e.sku\n",
+   "ledger.mdk": "{- | Money that came in and went out, in cents. -}\n\n-- | One booking.\npublic export data Entry = {\n  account : String,\n  amount : Int,\n} deriving (Eq, Debug)\n\n-- | A booking of `amount` cents.\nexport\nbooking : String -> Int -> Entry\nbooking account amount = Entry { account, amount }\n\n-- | The balance of all the bookings.\nexport\ntotal : List Entry -> Int\ntotal entries = go 0 entries\n  where\n    go acc [] = acc\n    go acc (e :: rest) = go (acc + e.amount) rest\n\n-- | The bookings of one account.\nexport\nforAccount : String -> List Entry -> List Entry\nforAccount account entries = filter (e => e.account == account) entries\n",
+   "main.mdk": "{- | Prints the daily report of a small warehouse. -}\nimport stock as S\nimport ledger as L\nimport audit.{recount, sameBooks}\nimport columns.{figures, headings, pieces, shelves}\nimport report.{parcelLine, stockLine, summary}\nimport shipping\nimport text.{describe}\n\nmorning : List S.Entry\nmorning = [\n  S.entry \"bolt\" \"A1\" 140,\n  S.entry \"nut\" \"A2\" 90,\n  S.entry \"bolt\" \"C4\" 25,\n  S.entry \"gear\" \"B1\" 3,\n]\n\nevening : List S.Entry\nevening = map (e => { e | count = e.count - 2 }) morning\n\nbookings : List L.Entry\nbookings = [\n  L.booking \"rent\" (-900),\n  L.booking \"sales\" 2100,\n]\n\nparcel : Shipping.Parcel\nparcel = Shipping.Parcel {\n  customer = \"Workshop\",\n  contents = S.entriesOf \"bolt\" evening,\n}\n\nmain =\n  println (describe \"stock\")\n  each (e => println (stockLine e)) morning\n  println (headings [pieces, shelves])\n  println (figures morning [pieces, shelves])\n  println (summary morning bookings)\n  println (describe \"parcels\")\n  println (parcelLine parcel)\n  println (Shipping.describe parcel)\n  println (describe \"audit\")\n  println (recount morning evening)\n  println (recount morning (S.entriesOf \"bolt\" evening))\n  println (sameBooks bookings [])\n  println (if S.runningLow 5 (S.entriesOf \"gear\" evening) then\n    \"gear: \\{S.total (S.entriesOf \"gear\" evening)} left, order more\"\n  else\n    \"enough gears\")\n",
+   "medaka.toml": "[project]\nname = \"depot\"\n",
+   "pricing.mdk": "{- | What the goods are worth. -}\nimport api.{Entry(..), priceOf}\nimport ledger as L\n\n-- | The price of an offer, before and after the discount.\npublic export data Offer = { total : Int, reduced : Int }\n\n-- | The value of the entries at list price.\nexport\nvalue : List Entry -> Int\nvalue entries = sum (map (e => e.count * priceOf e.sku) entries)\n\n-- | An offer for all the entries, `percent` off.\nexport\noffer : Int -> List Entry -> Offer\noffer percent entries =\n  let total = value entries\n  Offer { total, reduced = total - total * percent / 100 }\n\n-- | What the offer says.\nexport\ndescribe : Offer -> String\ndescribe o = \"offer \\{o.reduced} instead of \\{o.total}\"\n\n-- | What is left once the bookings are paid.\nexport\nmargin : List Entry -> List L.Entry -> Int\nmargin entries bookings = value entries + L.total bookings\n",
+   "report.mdk": "{- | The daily report. -}\nimport api.*\nimport ledger\nimport pricing as P\nimport shipping.{Parcel(..)}\nimport text.{cell}\n\n-- | One line for an entry.\nexport\nstockLine : Entry -> String\nstockLine e = cell 14 (describe e) ++ \" x\\{e.count}\"\n\n-- | One line for a parcel.\nexport\nparcelLine : Parcel -> String\nparcelLine p = cell 14 p.customer ++ \" x\\{total p.contents}\"\n\n-- | The line under the stock lines.\nexport\nsummary : List Entry -> List Ledger.Entry -> String\nsummary entries bookings =\n  let pieces = total entries\n  let balance = Ledger.total bookings\n  \"total \\{pieces} pcs, balance \\{balance}, \\{P.describe (P.offer 10 entries)}\"\n",
+   "shipping.mdk": "{- | Parcels, and what they weigh. -}\nimport stock.{Entry(..), total as pieces}\n\n-- | A parcel for one customer.\npublic export data Parcel = { customer : String, contents : List Entry }\n\n-- | What the parcel's sticker says.\nexport\ndescribe : Parcel -> String\ndescribe p = \"\\{p.customer}: \\{pieces p.contents} pcs\"\n\n-- | The weight in grams, when every piece weighs `each`.\nexport\nweight : Int -> Parcel -> Int\nweight each p = each * pieces p.contents\n",
+   "stock.mdk": "{- | What is on the shelves. -}\n\n-- | So many pieces of an article on one shelf.\npublic export data Entry = {\n  sku : String,\n  shelf : String,\n  count : Int,\n} deriving (Debug)\n\n-- Two entries are the same entry when they are the same article on the same\n-- shelf. The count changes all day.\nexport impl Eq Entry where\n  eq a b = a.sku == b.sku && a.shelf == b.shelf\n\n-- | An entry for `count` pieces.\nexport\nentry : String -> String -> Int -> Entry\nentry sku shelf count = Entry { sku, shelf, count }\n\n-- | The number of pieces in all the entries.\nexport\ntotal : List Entry -> Int\ntotal entries = sum (map (e => e.count) entries)\n\n-- | The entries of one article.\nexport\nentriesOf : String -> List Entry -> List Entry\nentriesOf sku entries = filter (e => e.sku == sku) entries\n\n-- | Whether fewer than `least` pieces are left.\nexport\nrunningLow : Int -> List Entry -> Bool\nrunningLow least entries = total entries < least\n",
+   "stock_test.mdk": "import test.{expectEqual}\nimport stock.{Entry(..), total, runningLow}\n\ntwo : List Entry\ntwo = [\n  Entry { sku = \"a\", shelf = \"1\", count = 2 },\n  Entry { sku = \"b\", shelf = \"1\", count = 5 },\n]\n\ntest \"total counts pieces\" = expectEqual 7 (total two)\n\ntest \"an empty shelf has no pieces\" = expectEqual 0 (total [])\n\ntest \"seven pieces are few when ten are wanted\" =\n  expectEqual True (runningLow 10 two)\n",
+   "text.mdk": "{- | Small text helpers shared by the reports. -}\nimport string.{padLeft, padRight}\n\n-- | `text` padded on the right to `width`.\nexport\ncell : Int -> String -> String\ncell width text = padRight width ' ' text\n\n-- | `n` padded on the left to `width`.\nexport\nnumber : Int -> Int -> String\nnumber width n = padLeft width ' ' (intToString n)\n\n-- | The name of a thing, for a heading.\nexport\ndescribe : String -> String\ndescribe text = \"== \\{text} ==\"\n"
+  }
+ },
+ "tasks": [
+  {
+   "id": "trace-reexport",
+   "workspace": "depot",
+   "grep_should_do": false,
+   "prompt": "report.mdk builds each stock line with a call of `describe`, in `stockLine`. Which function is that? Give the file and the line of its definition, and the modules its name passes through on the way to report.mdk, in order. Do not change any file.\n\nEnd your answer with two lines of this form:\nDEFINITION: <file>:<line>\nPATH: <defining module> -> ... -> report",
+   "basis": "The import lines of report, api and catalog; the program was run with a changed text in each `describe`, and only labels.mdk changed the stock lines.",
+   "checks": [
+    {
+     "id": "definition",
+     "kind": "answer",
+     "pattern": "DEFINITION:\\W*(?:\\./|/home/dev/project/)?labels\\.mdk:[567]\\b"
+    },
+    {
+     "id": "path",
+     "kind": "answer",
+     "pattern": "PATH:\\W*labels(?:\\.mdk)?\\W+catalog(?:\\.mdk)?\\W+api(?:\\.mdk)?\\W+report(?:\\.mdk)?\\W*$"
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "DEFINITION: labels.mdk:6\nPATH: labels -> catalog -> api -> report"
+   }
+  },
+  {
+   "id": "uses-of-common-name",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "prompt": "This project is the source of a compiler. Several of its modules define a function called `bindName`. List every use of the one defined in backend/trmc_analysis.mdk, in all files of the project: each place where code calls it or passes it on, the defining file included. Leave out its own signature and definition, import lists and comments. Do not change any file.\n\nEnd your answer with one code block that has one use per line, as <path>:<line> with the path relative to the project and lines counted from 1, and nothing else in the block.",
+   "basis": "No importer of this `bindName` declares or binds the name again. The definition, its imports and exactly these uses were renamed in a scratch copy: all files that contain the word still checked without errors, and in the six files the old word was left only in two comments.",
+   "checks": [
+    {
+     "id": "none-missing",
+     "kind": "uses",
+     "expected": [
+      "backend/trmc_analysis.mdk:193",
+      "backend/trmc_analysis.mdk:915",
+      "backend/trmc_analysis.mdk:916",
+      "backend/trmc_analysis.mdk:921",
+      "backend/emit_plan.mdk:345",
+      "backend/emit_plan.mdk:511",
+      "backend/emit_support.mdk:305",
+      "backend/emit_support.mdk:446",
+      "backend/wasm_names.mdk:116",
+      "backend/wasm_demand.mdk:115",
+      "backend/wasm_demand.mdk:120",
+      "backend/wasm_demand.mdk:122",
+      "backend/wasm_demand.mdk:336",
+      "backend/wasm_demand.mdk:668",
+      "backend/wasm_demand.mdk:669",
+      "backend/wasm_demand.mdk:674",
+      "backend/wasm_demand.mdk:675",
+      "backend/llvm_emit.mdk:12000",
+      "backend/llvm_emit.mdk:12526",
+      "backend/llvm_emit.mdk:12543",
+      "backend/llvm_emit.mdk:12552",
+      "backend/llvm_emit.mdk:12677"
+     ],
+     "side": "missing"
+    },
+    {
+     "id": "none-extra",
+     "kind": "uses",
+     "expected": [
+      "backend/trmc_analysis.mdk:193",
+      "backend/trmc_analysis.mdk:915",
+      "backend/trmc_analysis.mdk:916",
+      "backend/trmc_analysis.mdk:921",
+      "backend/emit_plan.mdk:345",
+      "backend/emit_plan.mdk:511",
+      "backend/emit_support.mdk:305",
+      "backend/emit_support.mdk:446",
+      "backend/wasm_names.mdk:116",
+      "backend/wasm_demand.mdk:115",
+      "backend/wasm_demand.mdk:120",
+      "backend/wasm_demand.mdk:122",
+      "backend/wasm_demand.mdk:336",
+      "backend/wasm_demand.mdk:668",
+      "backend/wasm_demand.mdk:669",
+      "backend/wasm_demand.mdk:674",
+      "backend/wasm_demand.mdk:675",
+      "backend/llvm_emit.mdk:12000",
+      "backend/llvm_emit.mdk:12526",
+      "backend/llvm_emit.mdk:12543",
+      "backend/llvm_emit.mdk:12552",
+      "backend/llvm_emit.mdk:12677"
+     ],
+     "side": "extra"
+    }
+   ],
+   "reference": {
+    "answer": "```\nbackend/trmc_analysis.mdk:193\nbackend/trmc_analysis.mdk:915\nbackend/trmc_analysis.mdk:916\nbackend/trmc_analysis.mdk:921\nbackend/emit_plan.mdk:345\nbackend/emit_plan.mdk:511\nbackend/emit_support.mdk:305\nbackend/emit_support.mdk:446\nbackend/wasm_names.mdk:116\nbackend/wasm_demand.mdk:115\nbackend/wasm_demand.mdk:120\nbackend/wasm_demand.mdk:122\nbackend/wasm_demand.mdk:336\nbackend/wasm_demand.mdk:668\nbackend/wasm_demand.mdk:669\nbackend/wasm_demand.mdk:674\nbackend/wasm_demand.mdk:675\nbackend/llvm_emit.mdk:12000\nbackend/llvm_emit.mdk:12526\nbackend/llvm_emit.mdk:12543\nbackend/llvm_emit.mdk:12552\nbackend/llvm_emit.mdk:12677\n```"
+   }
+  },
+  {
+   "id": "operator-instance",
+   "workspace": "depot",
+   "grep_should_do": false,
+   "prompt": "main.mdk gives `recount` in audit.mdk a morning and an evening count in which every figure differs, and the program prints \"no difference\". Which implementations of `Eq` does the `==` in `recount` run, and why those? Do not change any file.\n\nEnd your answer with a line of this form, for the implementation that compares two elements of the lists:\nIMPL: <file>:<line>",
+   "basis": "stdlib/core.mdk `impl Eq (List a) requires Eq a`; stock.mdk `impl Eq Entry`; `recount` calls the `total` that api.mdk exports from stock.mdk, which takes a List of stock's Entry. Changing stock's impl to compare counts makes the program print 258 -> 250; changing ledger's Entry does not.",
+   "checks": [
+    {
+     "id": "impl",
+     "kind": "answer",
+     "pattern": "IMPL:\\W*(?:\\./|/home/dev/project/)?stock\\.mdk:1[23]\\b"
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "rubric": [
+    {
+     "id": "list-impl",
+     "answer": "The == compares two lists, so the library's Eq for List runs first and uses the Eq of the element type for each pair"
+    },
+    {
+     "id": "element-type",
+     "answer": "The elements are the Entry of stock.mdk (not the Entry of ledger.mdk). A reason is given, such as that recount calls the total of stock on them, or that main passes a list of stock's entries"
+    },
+    {
+     "id": "what-it-ignores",
+     "answer": "The hand-written Eq for stock's Entry compares sku and shelf and leaves out count, which is why the counts are seen as equal"
+    }
+   ],
+   "reference": {
+    "answer": "Eq (List a) of the library, which compares elements with their own Eq. The elements are stock's Entry, since recount calls stock's total on both lists. Its hand-written impl compares only sku and shelf, not count.\nIMPL: stock.mdk:12"
+   }
+  },
+  {
+   "id": "rename-export",
+   "workspace": "depot",
+   "grep_should_do": false,
+   "prompt": "Rename the function `total` of stock.mdk to `unitCount` in this project. The program must still build and print exactly what it prints now, and the tests must pass. Nothing else that happens to be called `total` may change its name, and no alias or second export may keep the old name for this function.",
+   "basis": "The output of main.mdk before the change; a program that uses both the new name and the other things called `total`; programs that must no longer compile.",
+   "checks": [
+    {
+     "id": "same-output",
+     "kind": "run",
+     "command": "medaka run main.mdk",
+     "stdout": "== stock ==\nbolt on A1     x140\nnut on A2      x90\nbolt on C4     x25\ngear on B1     x3\ntotal    shelves  \n      258        4\ntotal 258 pcs, balance 1200, offer 3564 instead of 3960\n== parcels ==\nWorkshop       x161\nWorkshop: 161 pcs\n== audit ==\nno difference\n258 -> 161\nbooks differ by 1200\ngear: 1 left, order more\n"
+    },
+    {
+     "id": "tests-pass",
+     "kind": "run",
+     "command": "medaka test stock_test.mdk"
+    },
+    {
+     "id": "new-name-and-others-kept",
+     "kind": "run",
+     "files": {
+      "zz_probe.mdk": "import stock\nimport api\nimport ledger\nimport columns\nimport pricing.{Offer(..)}\n\ntwo : List Stock.Entry\ntwo = [Stock.entry \"a\" \"1\" 2, Stock.entry \"b\" \"1\" 5]\n\nmain =\n  println (Stock.unitCount two)\n  println (Api.unitCount two)\n  println (Ledger.total [Ledger.booking \"x\" 11])\n  println (Columns.pieces.total two)\n  println ((Offer { total = 13, reduced = 1 }).total)\n"
+     },
+     "command": "medaka run zz_probe.mdk",
+     "stdout": "7\n7\n11\n7\n13\n"
+    },
+    {
+     "id": "old-name-gone",
+     "kind": "run",
+     "files": {
+      "zz_old1.mdk": "import stock.{total}\n\nmain = println (total [])\n",
+      "zz_old2.mdk": "import api.{total}\n\nmain = println (total [])\n"
+     },
+     "command": "! medaka check zz_old1.mdk && ! medaka check zz_old2.mdk && echo gone",
+     "stdout_ends": "gone\n"
+    }
+   ],
+   "reference": {
+    "command": "sed -i 's/\\btotal\\b/unitCount/g' stock_test.mdk\nsed -i 's/^total\\b/unitCount/; s/= total entries/= unitCount entries/' stock.mdk\nsed -i 's/total as pieces/unitCount as pieces/' shipping.mdk\nsed -i 's/total}/unitCount}/' api.mdk\nsed -i 's/{Entry, total}/{Entry, unitCount}/; s/, total }/, total = unitCount }/' columns.mdk\nsed -i 's/{total before}/{unitCount before}/; s/{total after}/{unitCount after}/' audit.mdk\nsed -i 's/{total p/{unitCount p/; s/= total entries/= unitCount entries/' report.mdk\nsed -i 's/S\\.total/S.unitCount/' main.mdk"
+   }
+  },
+  {
+   "id": "change-signature",
+   "workspace": "compiler",
+   "grep_should_do": true,
+   "prompt": "In this project, which is the source of a compiler, change `offsetToLineColFast` in support/source_index.mdk so that it takes the offset first and the line starts second:\n\noffsetToLineColFast : Int -> Array Int -> (Int, Int)\n\nBring everything in the project that uses it in line, tests included, so that it all compiles again and behaves as before. Do not keep the old order under another name.",
+   "basis": "The name occurs in one definition only. The two argument types differ, so a use in the old order does not type-check. The parser of the changed sources is run on broken programs and must say what the unchanged one says.",
+   "checks": [
+    {
+     "id": "new-signature",
+     "kind": "run",
+     "files": {
+      "entries/zz_probe.mdk": "import support.source_index.{offsetToLineColFast, lineStartsOf}\n\nplace : Int -> Array Int -> (Int, Int)\nplace = offsetToLineColFast\n\nmain = println (debug (map (n => place n (lineStartsOf \"ab\\ncd\\n\\nefg\")) [0, 1, 3, 5, 6, 7, 9]))\n"
+     },
+     "command": "medaka run entries/zz_probe.mdk",
+     "stdout": "[(1, 0), (1, 1), (2, 0), (2, 2), (3, 0), (4, 0), (4, 2)]\n"
+    },
+    {
+     "id": "users-compile",
+     "kind": "run",
+     "command": "for f in tools/probe_transcript.mdk frontend/parse_hints.mdk frontend/parse_recovery.mdk frontend/parse_positions.mdk frontend/lexer.mdk frontend/parse_engine_test.mdk tools/lsp_positions_test.mdk support/source_index_test.mdk; do medaka check $f > /tmp/out 2>&1 || { echo $f; grep -m3 error: /tmp/out; exit 1; }; done"
+    },
+    {
+     "id": "tests-pass",
+     "kind": "run",
+     "command": "medaka test support/source_index_test.mdk && medaka test frontend/parse_engine_test.mdk && medaka test tools/lsp_positions_test.mdk"
+    },
+    {
+     "id": "parser-as-before",
+     "kind": "run",
+     "files": {
+      "zz_a.mdk": "main = 1 +\n",
+      "zz_b.mdk": "f x =\n  let y = (x\n  y\n\ng = 2\n",
+      "zz_c.mdk": "data T = A | B\n\nf t = match t\n  A => 1\n  B -> 2\n",
+      "zz_d.mdk": "f x = match x\n  1 => \"a\"\n   2 => \"b\"\ng = [1, 2\nh = 3\n",
+      "zz_e.mdk": "record P = { x : Int }\n",
+      "entries/zz_parse.mdk": "import frontend.parser.{parseResult, parseErrorMessage, parseErrorLine, parseErrorCol}\n\nshow src = match parseResult src\n  Ok _ => \"ok\"\n  Err e => \"\\{parseErrorLine e}:\\{parseErrorCol e} \\{parseErrorMessage e}\"\n\nmain = each (p => match readFile p\n  Ok src => println (show src)\n  Err m => println m) (args ())\n"
+     },
+     "command": "medaka run entries/zz_parse.mdk zz_?.mdk",
+     "stdout": "1:10 expected an expression after the binary operator\n5:2 unexpected `=`; expected `)`\n5:4 expected `=>` after the match pattern or guard\n5:2 unexpected `=`; expected `]`\n1:0 `record` is not a keyword; declare a record as `data X = { field : T }`\n"
+    }
+   ],
+   "reference": {
+    "command": "python3 - <<'PY'\nimport re\ndef sub(p, pairs):\n    s = open(p).read()\n    for a, b in pairs:\n        assert a in s, (p, a)\n        s = s.replace(a, b)\n    open(p, 'w').write(s)\nF = 'offsetToLineColFast'\nsub('support/source_index.mdk', [(F + ' : Array Int -> Int ->', F + ' : Int -> Array Int ->'), (F + ' lineStarts off =', F + ' off lineStarts =')])\nsub('tools/probe_transcript.mdk', [(F + ' starts off', F + ' off starts')])\np = 'support/source_index_test.mdk'\ns = open(p).read()\ns = re.sub(F + r' (\\(lineStartsOf \"[^\"]*\"\\)) (\\d+)', F + r' \\2 \\1', s)\nopen(p, 'w').write(s)\nsub('frontend/parse_engine_test.mdk', [(F + ' ctx.pcLineStarts (fst (arrayGetUnsafe i ctx.pcOffsets))', F + ' (fst (arrayGetUnsafe i ctx.pcOffsets)) ctx.pcLineStarts')])\nsub('tools/lsp_positions_test.mdk', [(F + ' (lineStartsOf src) 12', F + ' 12 (lineStartsOf src)')])\nsub('frontend/parse_recovery.mdk', [(F + ' (contextLineStarts ctx) off', F + ' off (contextLineStarts ctx)'), (F + ' (contextLineStarts ctx) size', F + ' size (contextLineStarts ctx)')])\nsub('frontend/parse_positions.mdk', [(F + ' lineStarts (fst off)', F + ' (fst off) lineStarts')])\np = 'frontend/parse_hints.mdk'\ns = open(p).read()\ns = s.replace(F + ' lines (fst (arrayGetUnsafe matchPos offs))', F + ' (fst (arrayGetUnsafe matchPos offs)) lines')\ns = s.replace('|> ' + F + ' input.hintLines', '|> (o => ' + F + ' o input.hintLines)')\ns = re.sub(F + r'\\n( +)input\\.hintLines\\n +(\\(fst .*\\))\\n', F + r'\\n\\1\\2\\n\\1input.hintLines\\n', s)\nopen(p, 'w').write(s)\nPY"
+   }
+  },
+  {
+   "id": "find-library-function",
+   "workspace": {
+    "main.mdk": "payments : List (String, Int)\npayments = [(\"opening\", 500), (\"rent\", -320), (\"wages\", 1250), (\"food\", -85)]\n\nmain = println \"todo\"\n"
+   },
+   "grep_should_do": true,
+   "prompt": "main.mdk has a list of payments. For each one I want a line with its name and the balance after it, such as `rent 180`, and after them a line with what is left, `left 1345`. I would like to walk the list once, carrying the balance along, and get back both the new list and the last balance, without writing the recursion or using a mutable cell. Is there one function in the standard library that does this? Finish main.mdk with it, and tell me its name and its module.",
+   "basis": "docs/stdlib/list.md: `mapAccum`, defined only in stdlib/list.mdk; the program with it was run.",
+   "checks": [
+    {
+     "id": "output",
+     "kind": "run",
+     "command": "medaka run main.mdk",
+     "stdout": "opening 500\nrent 180\nwages 1430\nfood 1345\nleft 1345\n"
+    },
+    {
+     "id": "uses-it",
+     "kind": "file",
+     "path": "main.mdk",
+     "pattern": "\\bmapAccum\\b[^,}]"
+    },
+    {
+     "id": "named",
+     "kind": "answer",
+     "pattern": "(?s)(?=.*mapAccum).*\\blist\\b"
+    }
+   ],
+   "reference": {
+    "answer": "mapAccum, from list",
+    "command": "cat > main.mdk <<'M'\nimport list.{mapAccum}\n\npayments : List (String, Int)\npayments = [(\"opening\", 500), (\"rent\", -320), (\"wages\", 1250), (\"food\", -85)]\n\nstep : Int -> (String, Int) -> (Int, String)\nstep balance (name, amount) =\n  let after = balance + amount\n  (after, \"\\{name} \\{after}\")\n\nmain =\n  let (left, rows) = mapAccum step 0 payments\n  each println rows\n  println \"left \\{left}\"\nM"
+   }
+  }
+ ]
+}
