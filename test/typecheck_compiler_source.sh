@@ -624,6 +624,8 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `sameIfaceOrUnresolved`'s two arms are the same elimination on the tyvar-keyed
 # rung (#3527): with an unresolved side the interfaces can only be compared by
 # spelling; with both resolved the comparison is `sameIfaceDecl`.
+# `tc_dispatch_evidence.mdk`'s `None` arm eliminates the origin of a goal's
+# interface to the module that declares it; it constructs no node.
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
@@ -634,6 +636,7 @@ tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
 (OriginUnresolved, _) => givenAnswerResidual g
 (_, OriginUnresolved) => a.irName == b.irName
 (_, OriginUnresolved) => givenAnswerResidual g
+OriginBuiltin | OriginUnresolved => None,
 OriginUnresolved => \"<unresolved>\"
 OriginUnresolved => [TkBare NsIface ir.irName]
 bcEq = OriginUnresolved,
@@ -1287,8 +1290,8 @@ done || exit 1
 # slots under the instantiation's substitution; arguments between the slots and the
 # substitution (the destination refs) are not part of the contract.
 numlit_method_flat="$(sed -n '/^inferNumLitMethod :/,/^inferNumLitBare :/p' "$tc_occurrence_src" | tr '\n' ' ' | tr -s ' ')"
-if ! printf '%s\n' "$numlit_method_flat" | grep -Eq 'recordMethodDictsFromSlots mctx anchor\.msrMethodSlots( \([^()]*\))* \(snd inst\)'; then
-  echo "FAIL: inferNumLitMethod no longer records the anchor's method dictionaries: recordMethodDictsFromSlots mctx anchor.msrMethodSlots ... (snd inst)"
+if ! printf '%s\n' "$numlit_method_flat" | grep -Eq 'recordMethodDictsFromSlots mctx node anchor\.msrMethodSlots( \([^()]*\))* \(snd inst\)'; then
+  echo "FAIL: inferNumLitMethod no longer records the anchor's method dictionaries: recordMethodDictsFromSlots mctx node anchor.msrMethodSlots ... (snd inst)"
   exit 1
 fi
 
@@ -1412,7 +1415,7 @@ require_typecheck_arm checkCallObligationsU noteNumericObligationChecked 'let oc
 require_typecheck_arm recordSite recordNumLitSite 'Some request => SKExactReturn implRef request'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => optionOr ev request.mrrGoalEv'
 require_typecheck_arm recordSite recordNumLitSite '      siteEv)'
-require_typecheck_arm_flat recordSite recordNumLitSite 'recordMethodDictsFromSlots env.teDyn.dcModule row.msrMethodSlots methodRef innerRef subst _ =>'
+require_typecheck_arm_flat recordSite recordNumLitSite 'recordMethodDictsFromSlots env.teDyn.dcModule node row.msrMethodSlots methodRef innerRef subst _ =>'
 require_typecheck_arm recordMethodLevelSlotsOwned recordInstantiatedMethodLevelSlots 'instantiateMethodPredicateSlots mctx.mcGraph row.msrMethodSlots subst'
 
 # The other projection readers retain their own policies; presence in one reader
@@ -1487,7 +1490,7 @@ fi
 # Arithmetic with a prelude Num declaration carries that exact predicate through
 # its single route goal. The scalar-only recorder remains only as the fallback
 # inside recordBinopGoals for prelude-free arithmetic.
-numeric_operator_required='  recordBinopGoals at.teDyn.dcModule op dref lt
+numeric_operator_required='  recordBinopGoals at.teDyn.dcModule ev op dref lt
 goalRequestOfKind _mctx _ (EKPredicateOp _ _ predicate) = Some
 entailAssumVar mctx request m encl _ useScope (EKPredicateOp _ _ _) =
 entailInst sx name m encl useScope _ (EKPredicateOp _ _ predicate) =
