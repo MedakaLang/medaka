@@ -3,12 +3,12 @@
 --
 -- This native engine compiles the module under test — with its doctest bindings
 -- appended — to a real native binary, runs it, and reports one rendered actual
--- per example. `test_cmd.mdk` selects it when native doctest execution is
+-- per example. `test_doctests.mdk` selects it when native doctest execution is
 -- requested.  It builds the probe for either backend (`tools/probe_backend.mdk`).
 --
 -- ── the contract ────────────────────────────────────────────────────────────
 -- This is an ENGINE behind `doctest.mdk`'s `buildDetailsFrom` seam (Stage 1),
--- exactly like the interpreter arm in `test_cmd.mdk`.  Its whole obligation is
+-- exactly like the interpreter arm in `test_doctests.mdk`.  Its whole obligation is
 -- "one rendered actual per example, or one whole-file error".  It does NOT
 -- decide pass/fail: `buildDetailsFrom` compares actual against expected.
 --
@@ -162,8 +162,7 @@ skippedHow WasmProbe = "on wasm"
 skippedHow VmProbe = "on the VM"
 
 -- The prelude is the unique program declaring BOTH the `Ordering` data type and
--- the `Foldable` interface (same discriminator as `resolve.mdk`'s and
--- `test_cmd.mdk`'s private copies).
+-- the `Foldable` interface (same discriminator as `resolve.mdk`'s private copy).
 dtProgramIsCore : List Decl -> Bool
 dtProgramIsCore prog = dtHasOrdering prog && dtHasFoldable prog
 

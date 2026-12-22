@@ -122,6 +122,7 @@ gradedTestPassed (GradedTest _ _ _ raw verdict) = match verdict
   Some value => pinVerdictPassed value
   None => rawTestPassed raw
 
+export
 rawTestPassed : ExResult -> Bool
 rawTestPassed (Pass _ _) = True
 rawTestPassed _ = False

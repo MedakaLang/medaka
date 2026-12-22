@@ -10,9 +10,9 @@
 -- defaults the roots, then calls runTest.  Output byte-mirrors
 -- `./_build/default/bin/main.exe test <file.mdk>`.
 
-import tools.test_cmd.{
-  PhaseScope(..), Report(..), TestOptions(..), runTest, rootsOrDefault
-}
+import support.util.{rootsOrDefault}
+import tools.test_cmd.{runTest}
+import tools.test_options.{PhaseScope(..), Report(..), TestOptions(..)}
 import tools.doctest.{Engine(..)}
 
 export

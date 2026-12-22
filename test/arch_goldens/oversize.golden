@@ -4,4 +4,3 @@ backend.wasm_preamble
 eval.eval
 frontend.parser
 frontend.resolve
-tools.test_cmd

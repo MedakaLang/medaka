@@ -2115,7 +2115,7 @@ manifest into lines itself, so none has a header, comment or escape rule of its 
 | `compiler/driver/loader.mdk:1897` `manifestLintInternal`, `compiler/driver/manifest_keys.mdk:199` `lintInternalOf` | `[lint] internal` |
 | `compiler/driver/profile_select.mdk:33` `manifestProfileOf`, `compiler/driver/manifest_keys.mdk:169` `targetOf`, `compiler/support/manifest.mdk:418` `targetProfile`, `:449` `targetLine` | `[target] profile`, and its line; the fault it returns is the package graph's `ManifestUnread` (`compiler/driver/package_graph.mdk:991`) |
 | `compiler/driver/manifest_keys.mdk:64` `rootKeyFaults`, `:77` `packageKeyFaults` | the judges the package graph runs over each manifest it reads (`readPackage`, `compiler/driver/package_graph.mdk:1137`): the keys above, in line order, each a `ManifestUnread` at its line; `rootKeyFaults` for the entry project's manifest, `packageKeyFaults` for every other |
-| `compiler/tools/test_cmd.mdk:699` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
+| `compiler/tools/test_gate.mdk:190` `underMedakaRepoTestDir` | the existence of `compiler/medaka.toml` beside a `test/` directory |
 
 The sentence for a value that holds a control character is one function for every reader
 of a path or a name, `controlCharText` (`compiler/support/manifest.mdk:350`, with
@@ -2139,7 +2139,7 @@ the entry (`entryFileOf`, `compiler/driver/loader.mdk:458`), which lies in that 
 `[dependencies]` lines as `(name, directory)` pairs; for a git line the directory is
 its cache entry. Its callers read the declared list and resolve nothing through the
 walk (`compiler/tools/lint_walk.mdk:984`, `compiler/tools/gate_cmd.mdk:2578` and
-`:3290`, `compiler/tools/test_cmd.mdk:2522`, `compiler/tools/native_props.mdk:293`,
+`:3290`, `compiler/tools/test_trees.mdk:157`, `compiler/tools/native_props.mdk:293`,
 `compiler/driver/diagnostics.mdk:3666`, `compiler/driver/vm_probe.mdk:279`,
 `compiler/driver/build_cmd.mdk:442`, and the loader's own walk and
 `projectTrust` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1136`, `:1738`,

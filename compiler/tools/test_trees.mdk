@@ -1,0 +1,964 @@
+-- compiler/tools/test_trees.mdk — the prelude, graph and elaborated trees one
+-- `medaka test` run of a file prepares before its phases read them, and the gate
+-- verdict read off the same elaboration.
+--
+-- A file with no imports is elaborated as a one-module graph beside the prelude;
+-- a file with imports loads its real sibling graph, so instances and values of
+-- other modules resolve.  An import-bearing target loads its graph once
+-- (`prepareMulti`), with the located loader, and the property and `test "…"`
+-- phases share one elaboration of it.  The located loader is not optional: a
+-- diagnostic raised while a phase evaluates (a doctest panic, an ambiguous
+-- dispatch) carries the span of the tree it was evaluating, so the
+-- placeholder-loc `loadProgram` renders those as `:0:0:`.
+--
+-- The examples' synth bindings are ordinary top-level `DFunDef`s, and the
+-- property and `test "…"` phases select their bodies by declaration shape out of
+-- the elaborated root module, so sharing the injected trees with them is inert;
+-- the injection is empty for a module with no doctests.
+
+import frontend.ast.{Decl, Loc(..), SiblingPair, programIsCore, injectIntoLast}
+import tools.target_parse.{TestTarget(..), targetRaw, targetDesugared}
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{
+  ResError, ResolvedProgram, internalGuardFor, openWalk, ownClasses,
+  resErrorLoc, resolveFile, ResolveWalk, resolveGraph, resolveLastAgain,
+  resolveProgramG2, resolvedCore, resolvedErrorsByModule, resolvedModules
+}
+import driver.loader.{
+  loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership, dropPathTriple,
+  modIdToPath, canonicalPathId, readDeps, findProjectRootOrSelf
+}
+import driver.package_graph.{entryDirOfRoots}
+import driver.interface_files.{
+  loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
+  shippedModuleParser, withHeldPrelude, FileVerdict, SideFile(..),
+  PreludeInputs(..), staleLine, preludeDeclsVerdict, reportStaleLine
+}
+import types.typecheck.{
+  TcDiag(..), driveInputsFor, elaborateModules, elaborateModulesChainReport,
+  elaborateModulesWithReport
+}
+import types.tc_types.{DriveInputs, DriveOutputs, ElabResult(..), StepKeys(..)}
+import types.publish.{TcReport}
+import types.module_interface.{retainModuleInterfaces}
+import types.target_profile.{selectedProfile}
+import driver.main_autoprint.{valueMainCandidate}
+import types.private_mangle.{mangleCtorCollisionsPair}
+import types.program_facts.{ProgramFacts, factsOfElab, withSibling}
+import eval.eval.{modulePathMap}
+import tools.doctest.{
+  Example, Engine, DoctestBatch, doctestBatch, buildSynthDecls, withLineErrors,
+  exampleLine
+}
+import tools.native_test_decls.{testsHeldByGroup}
+import tools.native_probe.{NativeArmResults}
+import tools.probe_backend.{probeBackendOf}
+import tools.prop_runner.{hasProps}
+import tools.eval_props.{EvalWorkerRows}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys}
+import driver.diagnostics.{
+  frontEnd, resDiagText, FrontInput(..), FrontDriveIn, FrontPolicy(..),
+  FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
+  graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, diagOfResError,
+  hintResErrors, stdlibExportsReader, guardedFrontWalk
+}
+import support.util.{isNonEmptyL, reverseL}
+import support.stage_count.{failWith}
+import support.timer.{perfEnabled, now, emitPhase}
+import tools.test_gate.{
+  GateRule(..), TestReportError(..), diagnosticGate, exemptResolveGate,
+  graphTrust, loadFailure, targetTrust
+}
+import tools.test_options.{TestOptions, hasInterpEngine}
+import tools.test_selection.{nativeRawTests}
+
+-- A program as written: desugared, not yet elaborated.
+public export data WrittenProgram = WrittenProgram {
+  runtime : List Decl,
+  core : List Decl,
+  modules : List (String, List Decl),
+}
+
+-- A program as written beside its elaboration: the constructor-mangled trees
+-- every phase evaluates, and the facts of the elaboration that produced them.
+public export data ProgramTrees = ProgramTrees {
+  written : WrittenProgram,
+  core : List Decl,
+  modules : List (String, List Decl),
+  facts : ProgramFacts,
+}
+
+-- The prelude a run is checked and evaluated against: its sources, and both
+-- halves desugared.  Desugaring draws binder ids at first demand, so a verb
+-- builds this once, where it first needs either half (`testPrelude`).
+public export data TestPrelude = TestPrelude {
+  inputs : PreludeInputs,
+  runtimeDecls : List Decl,
+  coreDecls : List Decl,
+}
+
+export
+testPrelude : PreludeInputs -> TestPrelude
+testPrelude inputs =
+  let runtimeDecls = desugaredPrelude inputs.pnRuntimeSrc
+  let coreDecls = desugaredPrelude inputs.pnCoreSrc
+  TestPrelude { inputs, runtimeDecls, coreDecls }
+
+-- Hold the prelude's interface and elaborated trees for this process, so the
+-- drives built by `testDriveInputs` skip core's pass.  [report] is the verb's
+-- own process: it prints the trees' and the declarations' verdicts once, a stop
+-- under MEDAKA_STRICT; a props worker, spawned by that process, prints nothing.
+export
+holdTestPrelude : Bool -> PreludeInputs -> <IO> Unit
+holdTestPrelude report inputs =
+  let _ = loadPreludeInterface inputs
+  let first = not (treesLoaded ())
+  let verdict = loadPreludeElab inputs
+  if report && first then
+    reportTestTrees verdict
+    reportTestLine (staleLine DeclsFile (preludeDeclsVerdict inputs))
+
+-- The line a stale file earns, once per process because the load is.
+reportTestTrees : FileVerdict -> <IO> Unit
+reportTestTrees verdict = reportTestLine (staleLine TreesFile verdict)
+
+reportTestLine : Option String -> <IO> Unit
+reportTestLine = reportStaleLine failWith None
+
+-- A drive's inputs: keyed for the shipped trees when [coreDecls] are core's.
+export
+testDriveInputs : List SiblingPair -> List Decl -> DriveInputs
+testDriveInputs sibling coreDecls =
+  let held =
+    withHeldPrelude coreDecls (driveInputsFor !selectedProfile False [])
+  { held | diSibling = sibling }
+
+-- The prelude a single-file elaboration runs against: none when the file under
+-- test is the prelude.
+export
+livePreludeOf : List Decl -> List Decl -> List Decl
+livePreludeOf coreDecls userDecls =
+  if programIsCore userDecls then [] else coreDecls
+
+-- [decls] as the single file [rootId], resolved against [runtimeDecls] and
+-- [livePrelude] with no module guarded.
+export
+resolveSingle : List Decl -> List Decl -> String -> List Decl -> ResolvedProgram
+resolveSingle runtimeDecls livePrelude rootId decls =
+  resolveFile (openWalk runtimeDecls livePrelude) rootId decls
+
+-- The prelude a single-file elaboration runs against and the module id it is
+-- elaborated under, which is also pointed at `target`.
+singleRootScope : List Decl -> TestTarget -> <IO> (List Decl, String)
+singleRootScope coreDecls target =
+  let rootId = singleRootId target.roots target.path
+  modulePathMap := [(rootId, target.path)]
+  (livePreludeOf coreDecls target.decls, rootId)
+
+-- The loader-derived id for a single-file test target — shared by the
+-- prelude-only doctest arm and `prepareSingle`.  `deps` mirrors
+-- the loader's own `readDeps` of the project found from the directory the
+-- target's package is found from (`entryDirOfRoots`).
+--
+-- The id is `canonicalPathId deps roots target`, the key the loader's mint gives
+-- this file when a sibling's `import <name>` reaches it: measured from the
+-- outermost search root containing it, and the file's own path when its spelling
+-- names another module (a stdlib module's name, a dotted name); a file behind a
+-- symlinked directory is measured at the target's path as typed, as an import of
+-- it is.  So a module that is both a test target and a sibling's import
+-- dependency carries one key, whether or not the two files share a directory: the
+-- outermost root depends only on the set of roots each file's own
+-- `entrySearchRoots` walk reaches, and both walk up to the same `medaka.toml`.
+-- The entry of a graph load keeps its first-root key (`mintEntry`), which differs
+-- from this one for a target below its own `medaka.toml`.
+--
+-- A caller derives the id through this function: an id recomputed inline can
+-- drift from it silently.  The doctest module identity this id feeds is still
+-- open for import-bearing doctests (MedakaLang/medaka#1223).
+export
+singleRootId : List String -> String -> <IO> String
+singleRootId roots target =
+  let home = entryDirOfRoots roots target
+  let deps = readDeps (findProjectRootOrSelf home)
+  canonicalPathId deps roots target
+
+-- The tree the front end desugared from the located parse of the target: the
+-- drive must read it, because a caller's own `userDecls` may come from an
+-- unlocated parse, and a diagnostic raised against that tree has no range.
+frontUserDecls : FrontDriveIn -> List Decl -> List Decl
+frontUserDecls d fallback = match resolvedModules d.fdResolved
+  (_, decls) :: _ => decls
+  [] => fallback
+
+-- Type-check the module the way `medaka check` does.  A prelude-only (no
+-- non-core imports) module goes through `frontEnd`, the single-file front end
+-- `medaka check` uses, whose one drive is the prop/`test "…"` pair's
+-- elaboration: the gate's verdict and the trees the phases read come off the
+-- same drive.  It handles the target==prelude case (`medaka test
+-- stdlib/core.mdk`, the neq-hang canary) via the shared shadow-scoping.  Both
+-- arms lift the internal-extern guard only for a target `targetTrust` trusts:
+-- a file under the stdlib or, in a run held to no policy, in a project that
+-- grants `allow-internal`, as `medaka check` judges it.
+-- Import-bearing modules are gated by `gatedDrive` below instead, off the
+-- ONE elaboration the phases already need.
+-- The trees are `None` for a module judged on its names alone, which nothing
+-- has elaborated; an unbound name carries `check`'s import remedy.
+export
+singleFileGate : TestPrelude ->
+  TestTarget ->
+  GateRule ->
+  <IO> Result TestReportError (Option ProgramTrees)
+singleFileGate prelude target JudgeNames =
+  let stdlibDir = prelude.inputs.pnStdlibDir
+  let trust = targetTrust target.path stdlibDir
+  let guard = internalGuardFor trust.etTrusted trust.etClass
+  match (resolveProgramG2
+    guard
+    prelude.runtimeDecls
+    prelude.coreDecls
+    (targetDesugared target.source))
+    [] => Ok None
+    errs =>
+      Err
+        (TestDiagnosticError [
+          (
+            target.path,
+            target.source,
+            map
+              diagOfResError
+              (hintResErrors (stdlibExportsReader stdlibDir) errs),
+          ),
+        ])
+singleFileGate prelude target _ =
+  let stdlibDir = prelude.inputs.pnStdlibDir
+  let rootId = singleRootId target.roots target.path
+  let trust = targetTrust target.path stdlibDir
+  let front = perfRow "test-gate" "single" (_ =>
+    frontEnd
+      (stdlibExportsReader stdlibDir)
+      (d =>
+        singlePairDrive
+          prelude
+          { target | decls = frontUserDecls d target.decls }
+          d.fdResolved)
+      FrontInput {
+        fiInputs = testDriveInputs [] prelude.coreDecls,
+        fiAllowInternal = trust.etTrusted,
+        fiTrusted = [],
+        fiClasses = ownClasses trust.etClass,
+        fiRuntimeSrc = prelude.inputs.pnRuntimeSrc,
+        fiCoreSrc = prelude.inputs.pnCoreSrc,
+        fiPolicy = NeverDriveRejected,
+        fiProgram =
+          FrontNamedFile
+            FrontNaming { fnDriveName = rootId, fnStampedUnder = "" }
+            ("", "", targetRaw target.source),
+      })
+  let diags = flatMap snd front.foDiags
+  if isNonEmptyL (filter diagIsError diags) then
+    Err (TestDiagnosticError [(target.path, target.source, diags)])
+  else
+    Ok front.foDriven
+
+-- `prepareSingle`'s elaboration as the gate's one drive: it poses the
+-- value-main obligation the check drive poses, and keeps the pair the phases
+-- go on to read.  It does not apply the target profile's capability check, so a
+-- profile-gated `main` that `check` refuses can still pass this gate.
+singlePairDrive : TestPrelude ->
+  TestTarget ->
+  ResolvedProgram ->
+  <IO> (ProgramTrees, TcReport, DriveOutputs)
+singlePairDrive prelude target resolved =
+  let (livePrelude, rootId) = singleRootScope prelude.coreDecls target
+  let rawM = [(rootId, target.decls)]
+  -- [resolved] reads the whole prelude; the prelude under test resolves against
+  -- none, so that one program is resolved again.
+  let driven =
+    if programIsCore target.decls then
+      resolveSingle prelude.runtimeDecls livePrelude rootId target.decls
+    else
+      resolved
+  let ((core, modules), facts, _, report, outputs) =
+    elaborateModulesMangledReport
+      (valueMainCandidate prelude.coreDecls rawM)
+      driven
+  let written = WrittenProgram {
+    runtime = prelude.runtimeDecls,
+    core = livePrelude,
+    modules = rawM,
+  }
+  (ProgramTrees { written, core, modules, facts }, report, outputs)
+
+-- The doctest phase elaborates its own tree under its own module path, after
+-- the gate's pair was elaborated and before that pair is evaluated, so the
+-- pair's module path is put back after it.
+export
+singleDoctestPhase : (Unit -> <IO> a) -> <IO> a
+singleDoctestPhase phase =
+  let paths = !modulePathMap
+  let result = phase ()
+  modulePathMap := paths
+  result
+
+-- One import-bearing target as `prepareMulti` is asked to prepare it.
+public export data MultiRequest = MultiRequest {
+  prelude : TestPrelude,
+  target : TestTarget,
+  rule : GateRule,
+  treeUse : TreeUse,
+  batch : DoctestBatch,
+  stdlibTrees : StdlibTrees,
+  -- a group probe already compiled the target (`heldByGroup`)
+  held : Bool,
+}
+
+-- Which elaborated trees the phases of a run read: none, the graph as written,
+-- or the graph with the examples' synth bindings in its entry.
+public export data TreeUse =
+  | TreesUnread
+  | TreesAsWritten
+  | TreesWithExamples
+  deriving (Eq)
+
+-- The interpreter's doctests read the injected tree; compiled ones build their
+-- own probe.  [examples] is every example of the file, whatever `--filter`
+-- keeps, so a filter does not move the interpreter's gate.
+export
+treeUseOf : List Engine -> TestTarget -> List Example -> TreeUse
+treeUseOf engines target examples
+  | treesUnread engines target.decls = TreesUnread
+  | hasInterpEngine engines && isNonEmptyL examples = TreesWithExamples
+  | otherwise = TreesAsWritten
+
+-- Where the trees of an imported stdlib module come from: the files the
+-- toolchain ships, or an elaboration of its source.
+public export data StdlibTrees = FromShippedFiles | FromSource
+
+-- The prelude files an import's trees are read beside, when they are.
+shippedTrees : MultiRequest -> Option PreludeInputs
+shippedTrees request = match request.stdlibTrees
+  FromShippedFiles => Some request.prelude.inputs
+  FromSource => None
+
+-- Whether the walk this process is a child of already compiled [target] with
+-- every one of its tests, in a group probe (`tools/probe_group.mdk`); a target
+-- with nothing to run is held the same way, with no test.  That
+-- build is the emitter's strict one over this exact source, so the
+-- typechecker's verdict on the file is in and the gate need not elaborate it
+-- again.  A project profile judges more than the probe's build does, so a
+-- target under one is always elaborated.
+export
+heldByGroup : TestOptions -> TestTarget -> <IO> Bool
+heldByGroup options target = match (options.engines, options.filter)
+  ([engine], None) => match probeBackendOf engine
+    Some backend =>
+      isNone !selectedProfile
+        && testsHeldByGroup
+          backend
+          target.path
+          target.source
+          (nativeRawTests target.source)
+    None => False
+  _ => False
+
+-- The gate judges the graph as written. Only a phase that runs can force
+-- its prepared trees. Interpreter doctests elaborate their injected entry then;
+-- every other phase receives the pair already computed by the gate.
+type Prepared = Unit -> <IO> Result String ProgramTrees
+
+-- Load + elaborate, once, for an import-bearing target: the gate text (None when
+-- the module type-checks, or is exempt) beside the trees the three phases share.
+--
+-- The gate must not read the doctest-injected tree.  A doctest expression is not
+-- part of what `medaka check` accepts: an example need not type-check, and
+-- `stdlib/async.mdk`'s `async.run (sleep …)` examples perform `<Clock>` inside
+-- the synthesized `__dt_i__ () = debug (…)` functions.  Reading the injected
+-- tree would therefore reject modules `check` accepts.
+--
+-- So the gate's source depends on whether the interpreter needs doctests:
+--
+--   no injection  the tree the phases need IS the graph as written, so one
+--                 elaboration is both the gate and their input, and the gate is
+--                 that elaboration's own per-module diagnostics (`gatedDrive`).
+--                 It is the only drive of its invocation, so it records nothing.
+--   injection     the phases need the injected tree and the gate must not read
+--                 it, so the two cannot be one pass.  The gate is the same
+--                 elaboration of the graph as written, and the phases' injected
+--                 elaboration comes after it.  Both are keyed under the target's
+--                 chain: the first serves or records the trees of the imports. The
+--                 injected drive shares those recordings with the verbatim drive
+--                 because only the entry gained example bindings.
+--
+-- On either arm a graph resolve rejects is never elaborated (`gatedDrive`,
+-- `exemptResolveGate`); an exempt module's gate is resolve alone.
+--
+-- A target judged on its names alone whose trees no phase reads is not
+-- elaborated; only its resolve gate runs, after the load has set
+-- `modulePathMap`.
+export
+prepareMulti : MultiRequest ->
+  <IO> Result TestReportError (Prepared, DoctestBatch)
+prepareMulti request =
+  let TestTarget { path, roots, ... } = request.target
+  let PreludeInputs { pnStdlibDir = stdlibDir, pnRuntimeSrc, pnCoreSrc, ... } =
+    request.prelude.inputs
+  let (loaded, sources) = perfRow "test-load" path (_ =>
+    loadProgramFilesLocatedCachedSourcesNotesE
+      (shippedModuleParser
+        (msg => reportTestLine (Some msg))
+        (shippedTrees request))
+      (Ref omEmpty)
+      (_ => None)
+      path
+      roots)
+  match loaded
+    Err le => Err (loadFailure stdlibDir path le)
+    Ok (mods, _) =>
+      modulePathMap := map modIdToPath mods
+      let sibling = siblingPairsOf roots mods
+      -- The graph as written is resolved once, and every reader of it (the gate,
+      -- the exempt gate, the examples, the injected drive) reads this value.
+      -- Internal externs are judged as `medaka check` judges them.
+      let (trusted, classes) =
+        graphTrust path roots stdlibDir (map dropPathTriple mods)
+      let walk =
+        guardedFrontWalk False trusted classes sibling pnRuntimeSrc pnCoreSrc
+      let written = resolveGraph walk (desugaredModPairs mods)
+      let (batch, injectedProgram) =
+        examplesResolved walk written stdlibDir request.batch
+      let prepared =
+        if (request.rule == JudgeNames || request.held)
+          && request.treeUse == TreesUnread then
+          unlessRefused
+            (preparedPair unreadTrees)
+            (exemptResolveGate stdlibDir sources mods written)
+        else
+          perfRow
+            "test-gate"
+            (if request.treeUse == TreesWithExamples then
+              "check"
+            else
+              "elaborate")
+            (_ =>
+              elaborateFor
+                request
+                walk
+                sources
+                mods
+                written
+                (buildSynthDecls batch.bindings)
+                injectedProgram)
+      map (work => (work, batch)) prepared
+
+-- [value], or a gate's refusal when it has one.
+unlessRefused : a -> Option TestReportError -> Result TestReportError a
+unlessRefused _ (Some err) = Err err
+unlessRefused value None = Ok value
+
+-- The gate is the verbs' shared front end (`frontEnd`) over the graph as
+-- loaded, with [drive] as its typecheck, so resolve runs before any drive.  A
+-- graph resolve rejects is judged as `check --json` judges it: its resolve
+-- errors, then a check drive of the modules the rejection does not block
+-- (`DriveUnblocked`).  [drive] never sees such a graph, because its resolve
+-- errors already are the verdict and a drive would add nothing to them.  An
+-- admitted graph is driven by [drive], and its per-module diagnostics are
+-- bucketed by the fold `check` uses.  The elaboration is `None` exactly when
+-- resolve rejected the graph, and the gate is then an error.  An unbound name
+-- a module under [stdlibDir] exports carries `check`'s import remedy.  The verdict is
+-- read off [written], the graph as `prepareMulti` resolved it once, with
+-- the internal-extern guard lifted for the modules [trusted] names.
+gatedDrive : MultiRequest ->
+  ResolveWalk ->
+  OrdMap String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  (ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)) ->
+  <IO> Result TestReportError (Option ElabResult)
+gatedDrive request walk sources mods written drive =
+  let TestTarget { path, roots, ... } = request.target
+  let inputs = request.prelude.inputs
+  let front =
+    frontEnd
+      (stdlibExportsReader inputs.pnStdlibDir)
+      (d => drive d.fdResolved)
+      FrontInput {
+        fiInputs = { driveInputsFor !selectedProfile False [] |
+          diSibling = walk.rwSibling,
+        },
+        fiAllowInternal = False,
+        fiTrusted = walk.rwTrusted,
+        fiClasses = walk.rwClasses,
+        fiRuntimeSrc = inputs.pnRuntimeSrc,
+        fiCoreSrc = inputs.pnCoreSrc,
+        fiPolicy = DriveUnblockedOf (chainKeyOf path roots) NoSteps written,
+        fiProgram = FrontGraph mods (desugaredModPairs mods),
+      }
+  unlessRefused front.foDriven (diagnosticGate sources front.foDiags)
+
+-- The doctest examples of a loaded graph, each resolved in its module's own
+-- scope: the synth bindings, under names no module can declare
+-- (`buildSynthResults`), are appended to the entry of [written], the graph as
+-- resolved under [walk], and the entry alone is resolved again
+-- (`injectedResolved`).  A graph with no example to run is not resolved again.
+-- The program is the injected drive's (`forceInjected`) when it is handed on.
+examplesResolved : ResolveWalk ->
+  ResolvedProgram ->
+  String ->
+  DoctestBatch ->
+  <IO> (DoctestBatch, Option ResolvedProgram)
+examplesResolved walk written stdlibDir batch =
+  examplesJudged stdlibDir batch (injectedResolved walk written)
+
+-- [written], resolved under [walk], with [synthDecls] appended to its entry,
+-- its last module, and the entry alone resolved again (`resolveLastAgain`):
+-- every module before it resolves as in [written].  With no binding to append
+-- the program is [written] itself.
+injectedResolved : ResolveWalk ->
+  ResolvedProgram ->
+  List Decl ->
+  ResolvedProgram
+injectedResolved _ written [] = written
+injectedResolved walk written synthDecls =
+  match reverseL (resolvedModules written)
+    (_, entryDecls) :: _ =>
+      resolveLastAgain walk written (entryDecls ++ synthDecls)
+    [] => written
+
+-- The single-file arm's `examplesResolved`: the target with its synth bindings,
+-- resolved under the module id `runChosen` elaborates it as.  The prelude under
+-- test resolves against its own declarations alone, as `runChosen` elaborates
+-- it.  An example runs the module's code, so its internal externs are judged by
+-- the module's trust, as the module's body is, though `medaka check` reads no
+-- example.
+export
+singleExamplesResolved : TestPrelude ->
+  TestTarget ->
+  List Example ->
+  <IO> (DoctestBatch, Option ResolvedProgram)
+singleExamplesResolved prelude target examples =
+  let stdlibDir = prelude.inputs.pnStdlibDir
+  let livePrelude = livePreludeOf prelude.coreDecls target.decls
+  let batch = doctestBatch target.decls examples
+  let trust = targetTrust target.path stdlibDir
+  let walk = { openWalk prelude.runtimeDecls livePrelude |
+    rwAllowInternal = trust.etTrusted,
+    rwClasses = ownClasses trust.etClass,
+  }
+  examplesJudged stdlibDir batch (synthDecls =>
+    resolveFile
+      walk
+      (singleRootId target.roots target.path)
+      (target.decls ++ synthDecls))
+
+-- [batch] with resolve's verdict on the examples folded in, beside the program
+-- [resolve] made when the examples' drive runs that same tree.
+-- [resolve] judges the program the synth bindings are appended to, by the
+-- errors of its entry, the module they are appended to.  An example resolve
+-- rejects carries resolve's message, with `check`'s import remedy, from here
+-- on, so no engine runs it; its binding is then not in the tree the drive runs,
+-- so the program is not handed on.  With no binding to judge, resolve is not
+-- run.
+examplesJudged : String ->
+  DoctestBatch ->
+  (List Decl -> <IO> ResolvedProgram) ->
+  <IO> (DoctestBatch, Option ResolvedProgram)
+examplesJudged stdlibDir batch resolve = match buildSynthDecls batch.bindings
+  [] => (batch, None)
+  synthDecls =>
+    let resolved = resolve synthDecls
+    let errors =
+      hintResErrors (stdlibExportsReader stdlibDir) (entryResErrors resolved)
+    let judged =
+      withLineErrors
+        (resErrorLines batch.examples errors)
+        batch.examples
+        batch.bindings
+    let whole = map isOk judged == map isOk batch.bindings
+    ({ batch | bindings = judged }, if whole then Some resolved else None)
+
+-- The errors of [resolved]'s entry, its last module.
+entryResErrors : ResolvedProgram -> List ResError
+entryResErrors resolved = match reverseL (resolvedErrorsByModule resolved)
+  (_, errs) :: _ => errs
+  [] => []
+
+-- Resolve's first message on each line, the line an example's binding is
+-- parsed on.  An error with no location rejects every example that has no
+-- message of its own, so none of them runs unresolved.
+resErrorLines : List Example -> List ResError -> OrdMap String
+resErrorLines examples errs =
+  let located =
+    flatMap
+      (e => match resErrorLoc e
+        Some (Loc _ line _ _ _) => [(line, resErrorText e)]
+        None => [])
+      errs
+  let unlocated =
+    flatMap
+      (e => match resErrorLoc e
+        Some _ => []
+        None => map (ex => (exampleLine ex, resErrorText e)) examples)
+      errs
+  firstMessagePerLine (located ++ unlocated)
+
+resErrorText : ResError -> String
+resErrorText e = "name error: \{resDiagText e}"
+
+elaborateFor : MultiRequest ->
+  ResolveWalk ->
+  OrdMap String ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  List Decl ->
+  Option ResolvedProgram ->
+  <IO> Result TestReportError Prepared
+elaborateFor request walk sources mods written synthDecls injectedProgram =
+  let prelude = request.prelude
+  let rawModules = desugaredModPairs mods
+  if request.treeUse == TreesWithExamples then
+    let drive = recordingTestDrive request walk mods
+    let verbatim = drive (valueMainCandidate prelude.coreDecls rawModules)
+    let injected =
+      _ => perfRow "test-elab" "injected" (_ =>
+        forceInjected
+          prelude
+          walk
+          drive
+          mods
+          synthDecls
+          written
+          injectedProgram)
+    map (_ => injected) (gatedDrive request walk sources mods written verbatim)
+  else
+    let drive = oneShotElab request walk mods
+    let trees = treesOfElab prelude walk rawModules
+    match request.rule
+      JudgeNames =>
+        let stdlibDir = prelude.inputs.pnStdlibDir
+        match exemptResolveGate stdlibDir sources mods written
+          Some err => Err err
+          None =>
+            let (elaborated, _, _) = drive written
+            Ok (preparedPair (Ok (trees elaborated)))
+      _ =>
+        map
+          (elaborated =>
+            preparedPair
+              (option unelaboratedTrees (e => Ok (trees e)) elaborated))
+          (gatedDrive request walk sources mods written drive)
+
+-- The graph as written supplies both the gate and the test phases. Its subject
+-- remains a fresh check so a test sibling sees the subject's private bindings.
+oneShotElab : MultiRequest ->
+  ResolveWalk ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <IO> (ElabResult, TcReport, DriveOutputs)
+oneShotElab request walk mods resolved =
+  let coreDecls = resolvedCore resolved
+  let decls = resolvedModules resolved
+  let valueMain = valueMainCandidate coreDecls decls
+  let inputs = testDriveInputs walk.rwSibling coreDecls
+  let seeded = seedTestTrees request mods resolved
+  match savedTreeKeys (omKeys seeded) mods resolved
+    None => elaborateModulesWithReport inputs valueMain None resolved
+    Some keys => elaborateModulesChainReport inputs valueMain "" keys resolved
+
+seedTestTrees : MultiRequest ->
+  List (String, String, List Decl) ->
+  ResolvedProgram ->
+  <IO> OrdMap String
+seedTestTrees request mods resolved = match shippedTrees request
+  None => omEmpty
+  Some inputs =>
+    let (_, owned) =
+      stdlibOwnership
+        request.target.path
+        request.target.roots
+        inputs.pnStdlibDir
+        (map dropPathTriple mods)
+    seedStdlibTreeFiles failWith inputs owned mods (resolvedModules resolved)
+
+-- The phases' trees: [modules] beside their elaboration.
+treesOfElab : TestPrelude ->
+  ResolveWalk ->
+  List (String, List Decl) ->
+  ElabResult ->
+  ProgramTrees
+treesOfElab prelude walk rawModules elaborated =
+  let sibling = walk.rwSibling
+  let written = WrittenProgram {
+    runtime = prelude.runtimeDecls,
+    core = prelude.coreDecls,
+    modules = rawModules,
+  }
+  let (core, modules) =
+    mangleCtorCollisionsPair sibling (elaborated.erCore, elaborated.erModules)
+  let facts = withSibling sibling (factsOfElab elaborated)
+  ProgramTrees { written, core, modules, facts }
+
+-- Stands in for the trees of a graph resolve rejected.  Its gate is an error, so
+-- no phase reads them.
+unelaboratedTrees : Result String ProgramTrees
+unelaboratedTrees =
+  Err
+    "medaka test: internal error: a graph resolve rejected has no elaborated trees"
+
+type TestTreeDrive = Bool -> ResolvedProgram -> <IO> (ElabResult, TcReport, DriveOutputs)
+
+-- The verbatim and injected drives share the same imports and their binders.
+-- Relocate their files once so an in-process recording keeps its imports' identities.
+recordingTestDrive : MultiRequest ->
+  ResolveWalk ->
+  List (String, String, List Decl) ->
+  TestTreeDrive
+recordingTestDrive request walk mods =
+  let chainKey = chainKeyOf request.target.path request.target.roots
+  let held = Ref None
+  valueMain resolved =>
+    let keys = match held.value
+      Some before => before
+      None =>
+        retainModuleInterfaces (map ((mid, _, _) => mid) mods)
+        let seeded = seedTestTrees request mods resolved
+        let first = RecordingWithTrees (graphIdOf mods).giSteps seeded
+        held := Some first
+        first
+    elaborateModulesChainReport
+      (testDriveInputs walk.rwSibling (resolvedCore resolved))
+      valueMain
+      chainKey
+      keys
+      resolved
+
+preparedPair : Result String ProgramTrees -> Prepared
+preparedPair pair =
+  _ =>
+    injectedExampleDiags := omEmpty
+    pair
+
+-- The doctest-injected elaboration's own errors on the examples, by doctest line
+-- (`exampleDiagLines`), written by the elaboration that built the trees the
+-- interpreter arm runs.  The gate never reads that tree (`prepareMulti`), so an
+-- example the typechecker could not complete evidence for is otherwise unknown
+-- until the evaluator meets its unrouted dictionary, whose panic no example can
+-- catch: `renderOneExample` reports it as that example's failure instead.
+export
+injectedExampleDiags : Ref (OrdMap String)
+injectedExampleDiags = Ref omEmpty
+
+-- Each error of [perMod]'s last module (the one the examples are injected into)
+-- under its line.  An example's binding is parsed on its own doctest line
+-- (`tools.doctest`'s `synthOne`), a comment line no declaration of the module
+-- starts on.
+export
+exampleDiagLines : List (String, (List TcDiag, List TcDiag)) -> OrdMap String
+exampleDiagLines perMod = match reverseL perMod
+  (_, (errs, _)) :: _ =>
+    firstMessagePerLine
+      (flatMap
+        (d => match d
+          TcDiag _ _ (Some (Loc _ line _ _ _)) msg _ _ => [(line, msg)]
+          _ => [])
+        errs)
+  [] => omEmpty
+
+-- The first message of [lineMsgs] on each line, keyed by the line's decimal text.
+firstMessagePerLine : List (Int, String) -> OrdMap String
+firstMessagePerLine lineMsgs =
+  fold
+    (acc (line, msg) =>
+      if omHasKey (intToString line) acc then
+        acc
+      else
+        omInsert (intToString line) msg acc)
+    omEmpty
+    lineMsgs
+
+-- The injected elaboration drives [injectedProgram], the examples' resolve of
+-- this same tree, when `examplesResolved` handed it on; otherwise it derives
+-- the tree from [written] by resolving the entry alone again under [walk].
+forceInjected : TestPrelude ->
+  ResolveWalk ->
+  TestTreeDrive ->
+  List (String, String, List Decl) ->
+  List Decl ->
+  ResolvedProgram ->
+  Option ResolvedProgram ->
+  <IO> Result String ProgramTrees
+forceInjected prelude walk drive mods synthDecls written injectedProgram =
+  let injected = injectIntoLast synthDecls (desugaredModPairs mods)
+  let resolved = match injectedProgram
+    Some program => program
+    None => injectedResolved walk written synthDecls
+  let (elab, _, _) = drive False resolved
+  injectedExampleDiags := exampleDiagLines elab.erPerModule
+  Ok (treesOfElab prelude walk injected elab)
+
+-- The phases' trees, or `unreadTrees` when no phase under `engines` reads
+-- them.  The gate is decided before this and does not depend on it.
+export
+phaseTrees : List Engine ->
+  TestTarget ->
+  Prepared ->
+  <IO> Result String ProgramTrees
+phaseTrees engines target prepared =
+  if treesUnread engines target.decls then unreadTrees else prepared ()
+
+-- Only the prop planner (`planModules`) and the interpreter arms read the
+-- elaborated trees.  The native doctest and `test "…"` arms compile the
+-- target's source in a child process and ignore them.
+treesUnread : List Engine -> List Decl -> Bool
+treesUnread engines userDecls =
+  not (hasInterpEngine engines) && not (hasProps userDecls)
+
+-- Stands in for the trees whenever `treesUnread` holds.
+export
+unreadTrees : Result String ProgramTrees
+unreadTrees =
+  Err
+    "medaka test: internal error: the elaborated trees were skipped because no selected phase reads them"
+
+-- The single-file prop/`test "…"` arm's elaboration: the degenerate 1-module
+-- list over the whole prelude (`programIsCore` ⇒ [], so `medaka test
+-- stdlib/core.mdk` does not double-prepend it).  Built once and shared by the
+-- two phases, rather than elaborated once in each.  Nothing is injected, so the
+-- diagnostics beside it are the `helperElabDiags` of the program.
+export
+prepareSingle : TestPrelude ->
+  TestTarget ->
+  <IO> (ProgramTrees, List (String, TcDiag))
+prepareSingle prelude target =
+  let (livePrelude, rootId) = singleRootScope prelude.coreDecls target
+  let written = WrittenProgram {
+    runtime = prelude.runtimeDecls,
+    core = livePrelude,
+    modules = [(rootId, target.decls)],
+  }
+  perfRow "test-elab" "single" (_ => helperElaboration written [])
+
+-- The prelude-only arm's prop/`test "…"` pair, or `unreadTrees` when no phase
+-- under `engines` reads it.  [held] is the gate's pair; only an exempt module,
+-- which holds no pair, elaborates one here.
+export
+singlePhaseTrees : List Engine ->
+  TestPrelude ->
+  TestTarget ->
+  Option ProgramTrees ->
+  <IO> Result String ProgramTrees
+singlePhaseTrees engines prelude target held =
+  if treesUnread engines target.decls then
+    unreadTrees
+  else match held
+    Some trees => Ok trees
+    None => Ok (fst (prepareSingle prelude target))
+
+-- The elaboration of [resolved] with constructors that collide across units
+-- renamed.
+--
+-- `eval.evalModulesRootEnvFacts` / `evalModulesWith` apply this rename themselves,
+-- but applying it only there is not enough for `medaka test`: the `test "…"` and
+-- prop phases pull their BODIES out of the SAME elaborated module list they hand
+-- the driver (`elaboratedRootProps`, `collectTests`) and evaluate them in the
+-- driver's env.  A body left with bare constructor references would look for a
+-- cell the rename has moved.  Applying it here renames env and bodies together;
+-- the driver's own call is then an idempotent no-op.  The elaboration's facts and
+-- its error diagnostics, each keyed by its module, come back beside the trees.
+elaborateModulesMangled : ResolvedProgram ->
+  ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag))
+elaborateModulesMangled resolved =
+  let (trees, facts, diags, _, _) = elaborateModulesMangledReport False resolved
+  (trees, facts, diags)
+
+-- `elaborateModulesMangled` beside its drive's report and outputs, with the
+-- value-main obligation [valueMain] posed.
+elaborateModulesMangledReport : Bool ->
+  ResolvedProgram ->
+  ((List Decl, List (String, List Decl)), ProgramFacts, List (String, TcDiag), TcReport, DriveOutputs)
+elaborateModulesMangledReport valueMain resolved =
+  let (elab, report, outputs) =
+    elaborateModulesWithReport
+      (testDriveInputs [] (resolvedCore resolved))
+      valueMain
+      None
+      resolved
+  match elab
+    ElabResult { erCore = coreE, erModules = modulesE, erPerModule = perModule, erResidual = residual, ... } => (
+      mangleCtorCollisionsPair [] (coreE, modulesE),
+      factsOfElab elab,
+      residual ++ perModuleErrors perModule [],
+      report,
+      outputs,
+    )
+
+-- The root module's elaborated decls — the prop and `test "…"` bodies both come
+-- from here.  The root module is the LAST in the list (the loader returns
+-- modules dependency-first, so the entry is last), and the degenerate 1-module
+-- single-file list is its own root.  Falls back to the raw `userDecls` for an
+-- empty list, which no caller produces.
+export
+elaboratedRootProps : List (String, List Decl) -> List Decl -> List Decl
+elaboratedRootProps modules userDecls = optionOr userDecls (lastModule modules)
+
+lastModule : List (String, List Decl) -> Option (List Decl)
+lastModule [] = None
+lastModule [(_, decls)] = Some decls
+lastModule (_ :: rest) = lastModule rest
+
+-- One drive over [program] with [decls] injected into its last module: the
+-- trees with their facts, and the diagnostics of the same elaboration.
+export
+helperElaboration : WrittenProgram ->
+  List Decl ->
+  (ProgramTrees, List (String, TcDiag))
+helperElaboration program decls =
+  let written = { program | modules = injectIntoLast decls program.modules }
+  let ((core, modules), facts, diags) =
+    elaborateModulesMangled
+      (resolveGraph (openWalk written.runtime written.core) written.modules)
+  (ProgramTrees { written, core, modules, facts }, diags)
+
+-- The program's own elaboration diagnostics: the baseline a helper pass is
+-- measured against.  A diagnostics-only drive, so it restores the evidence
+-- table the trees evaluated after it were elaborated under.
+export
+helperElabDiags : WrittenProgram -> List (String, TcDiag)
+helperElabDiags program =
+  let elab =
+    elaborateModules
+      (testDriveInputs [] program.core)
+      (resolveGraph (openWalk program.runtime program.core) program.modules)
+  elab.erResidual ++ perModuleErrors elab.erPerModule []
+
+perModuleErrors : List (String, (List TcDiag, List TcDiag)) ->
+  List (String, TcDiag) ->
+  List (String, TcDiag)
+perModuleErrors [] acc = acc
+perModuleErrors ((mid, (errors, _)) :: rest) acc =
+  perModuleErrors rest (prependTcRows mid errors acc)
+
+prependTcRows : String ->
+  List TcDiag ->
+  List (String, TcDiag) ->
+  List (String, TcDiag)
+prependTcRows _ [] acc = acc
+prependTcRows mid (diag :: rest) acc =
+  prependTcRows mid rest ((mid, diag) :: acc)
+
+-- What the engines computed before the phase that reports it: the merged
+-- probe's rows, and the interpreter worker's.
+public export data EngineRows = EngineRows {
+  merged : Option NativeArmResults,
+  worker : EvalWorkerRows,
+}
+
+-- One `[perf]` row (`MEDAKA_PERF`, support/timer.mdk) around a step of the
+-- harness itself, so the parent's load, gate, phase elaboration and prop
+-- planning are measured beside the child builds' `emit-ir`/`clang` rows.
+export
+perfRow : String -> String -> (Unit -> <IO> a) -> <IO> a
+perfRow label ops work =
+  let t0 = now ()
+  let result = work ()
+  emitPhase (perfEnabled ()) label (now () - t0) ops
+  result

@@ -2533,7 +2533,7 @@ inferAnnot env e ty =
 -- Ignore the *arity* the lowering happened
 -- to supply and apply the head tycon to its *declared* arity of fresh vars.  The
 -- parser can't tell empty `Map { }` from `Set { }` — both have no entries, so
--- classifyBrace falls through to `ESetLit name []` and the desugar pins a UNARY
+-- it reads both as `ESetLit name []` and the desugar pins a UNARY
 -- `Map _a`, the wrong arity for `Map k v` (→ `Map vs Map …`).  Looking the arity
 -- up by the head tycon makes empty literals work regardless of the lowering's
 -- guess; element vars stay free and ground via inference.

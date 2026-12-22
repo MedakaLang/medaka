@@ -523,8 +523,8 @@ toPComment srcLines c =
     (commentText c)
     (isStandaloneSrc srcLines c)
 
--- A trailing comma the parser recorded on one of the decl's lines (an import
--- member list's pin).
+-- A trailing comma the parser recorded, by its closing bracket, on one of the
+-- decl's lines (an import member list's pin).
 anyCommaWithin : Int -> Int -> List (Int, Int) -> Bool
 anyCommaWithin lo hi xs0 = go xs0
   where

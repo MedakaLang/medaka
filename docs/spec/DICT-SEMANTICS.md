@@ -2489,7 +2489,7 @@ under its loader-derived id, so one declaration carried two identities across on
 `medaka test <dir>` process (#1223, S2). The defect was entirely in *what string named
 that one node*, orthogonal to whether the prelude is flattened into it (the single-target arm was
 already on the Module path: a genuine `elaborateModules … [(rootId, prog)]` call, a
-1-node graph satisfying U1). `singleRootId` (`compiler/tools/test_cmd.mdk`) now names the
+1-node graph satisfying U1). `singleRootId` (`compiler/tools/test_trees.mdk`) now names the
 node `canonicalPathId` (`compiler/driver/loader.mdk`),
 which answers the loader's own mint (`mintImported`): the key a sibling's `import` of
 this file gets in a graph load. That key depends on the file's realpath and the roots
@@ -2512,7 +2512,7 @@ review: `test/origin_entry_residual_fixture/src/a.mdk` (which imports a sibling)
 driven through the probe as its OWN entry in one process, reads `mod:a`; driven again,
 in a SEPARATE process, as `src/b.mdk`'s dependency, the SAME declaration reads
 `mod:src.a`. **DERIVED, not separately measured:** `medaka test <dir>` would exhibit the
-identical divergence within ONE process, since `medaka_cli.mdk`'s `testFilesGo` loops
+identical divergence within ONE process, since `test_walk.mdk`'s `testFilesGo` loops
 over every expanded target file and calls `loadProgram` (or the single-file path) fresh
 per file, with no state shared between iterations. The former dedicated origin-agreement
 control was retired with the duplicate checking path; see

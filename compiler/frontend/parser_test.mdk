@@ -1020,7 +1020,7 @@ test "retained P after Q and unlocated parsing equals cold P" =
 
 test "discarded variant update speculation contributes exactly one comma" =
   expectOkThen
-    (p => expectEqual ([(1, 18)], []) (metadataPair p))
+    (p => expectEqual ([(1, 20)], []) (metadataPair p))
     (parsePublished "main = Box { [1, 2,] }\n")
 
 test "discarded variant update speculation contributes exactly one field unit" =
@@ -1939,3 +1939,116 @@ test "a signature whose colon begins the next line says where the colon goes" =
         """,
       parseMsg "main = 1 : 2\n",
     ]
+
+-- The one brace literal [text] holds, after `x = `, as the error it is refused
+-- with: its column and its message.
+braceVerdict : String -> Option (Int, String)
+braceVerdict text =
+  map ((_, col, msg) => (col, msg)) (parseVerdict "x = \{text}\n")
+
+refusedAt : String -> Int -> String -> (String, Expectation)
+refusedAt text col msg =
+  (text, expectEqual (Some (col, msg)) (braceVerdict text))
+
+test "a brace literal that mixes kinds is refused at the item that does not fit" = expectEach
+  [
+    refusedAt
+      "Set { 1, 2 => 3 }"
+      13
+      "`Set { ... }` is a set literal here and cannot hold a `key => value` entry; write a single element",
+    refusedAt
+      "Set { 1, a = 2 }"
+      13
+      "`Set { ... }` is a set literal here and cannot hold the field `a = ...`; write a single element",
+    refusedAt
+      "Set { 1, a, b, 2 => 3 }"
+      19
+      "`Set { ... }` is a set literal here and cannot hold a `key => value` entry; write a single element",
+    refusedAt
+      "Map { 1 => 2, 7 }"
+      18
+      "`Map { ... }` is a map literal here and cannot hold a single element; write `key => value`",
+    refusedAt
+      "Map { 1 => 2, a = 3 }"
+      18
+      "`Map { ... }` is a map literal here and cannot hold the field `a = ...`; write `key => value`",
+    refusedAt
+      "Map { k, 1 => 2 }"
+      10
+      "`Map { ... }` is a map literal here and cannot hold a single element; write `key => value`",
+    refusedAt
+      "P { a = 1, 7 }"
+      15
+      "`P { ... }` is a record literal here and cannot hold a single element; write `field = value`",
+    refusedAt
+      "P { a = 1, 7 => 8 }"
+      15
+      "`P { ... }` is a record literal here and cannot hold a `key => value` entry; write `field = value`",
+    refusedAt
+      "P { a = 1, _ }"
+      15
+      "`P { ... }` is a record literal here and cannot hold a single element; write `field = value`",
+  ]
+
+test "no alternative swallows the refusal of a mixed brace literal" =
+  expectEach
+    (map
+      ((name, before, after) =>
+        let src = "\{before}Set { 1, 2 => 3 }\{after}"
+        (
+          name,
+          match parseVerdict src
+            Some (_, _, msg) =>
+              expectTextContainsAll ["`Set { ... }` is a set literal"] msg
+            None => expectEqual "refused" "parsed",
+        ))
+      [
+        ("an application argument", "x = f a ", " b\n"),
+        ("a parenthesised argument", "x = f (g ", ") b\n"),
+        ("a list element", "x = [1, ", ", 2]\n"),
+        ("a nested brace", "x = P { a = ", ", b }\n"),
+        ("the base of an update", "x = P { ", " | a = 1 }\n"),
+        ("an operand", "x = 1 + ", "\n"),
+        ("a block statement", "x =\n  let a = 1\n  f ", "\n  a\n"),
+        ("a do bind", "x = do\n  y <- ", "\n  pure y\n"),
+        ("a do binding position", "x = do\n  ", " <- e\n  pure y\n"),
+        ("a match arm", "x = match y\n  1 => ", "\n  _ => z\n"),
+        ("a match scrutinee", "x = match ", "\n  _ => z\n"),
+        ("a condition", "x = if ", " then 1 else 2\n"),
+        ("a lambda body", "x = y => ", "\n"),
+        ("a guard", "f x\n  | ", " = 1\n"),
+        ("a where", "x = y\n  where\n    y = ", "\n"),
+        ("an interpolation", "x = \"\\{", "}\"\n"),
+      ])
+
+-- The shape a brace literal was read as, with its items counted.
+braceShape : String -> String
+braceShape text = match parseResult "x = \{text}\n"
+  Ok [DFunDef _ _ _ e _ _] => match stripLocE e
+    ERecordCreate _ _ fs => "record of \{length fs}"
+    EMapLit _ kvs => "map of \{length kvs}"
+    ESetLit _ es => "set of \{length es}"
+    _ => "another expression"
+  Ok _ => "not one definition"
+  Err e => "error: \{parseErrorMessage e}"
+
+test "a brace literal of one kind keeps every item" =
+  expectEqual
+    [
+      "record of 2",
+      "record of 3",
+      "set of 2",
+      "set of 0",
+      "map of 2",
+      "set of 3",
+      "set of 2",
+    ]
+    (map braceShape [
+      "P { a = 1, b }",
+      "P { a, b, c = 1 }",
+      "P { a, b }",
+      "Set {}",
+      "Map { 1 => 2, k => v }",
+      "Set { a, 1, b }",
+      "Set { 1, (y => y) }",
+    ])

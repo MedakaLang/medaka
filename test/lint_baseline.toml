@@ -648,16 +648,6 @@ count = 1
 
 [[entry]]
 file = "compiler/tools/test_cmd.mdk"
-rule = "rule-comment-emoji"
-count = 4
-
-[[entry]]
-file = "compiler/tools/test_cmd.mdk"
-rule = "rule-comment-shout"
-count = 2
-
-[[entry]]
-file = "compiler/tools/test_cmd.mdk"
 rule = "rule-param-clump"
 count = 1
 
