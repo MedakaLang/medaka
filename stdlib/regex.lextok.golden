@@ -5363,10 +5363,20 @@ NEWLINE
 IDENT "addThread"
 IDENT "vm"
 IDENT "list"
-IDENT "pc"
+IDENT "pc0"
 IDENT "pos"
-IDENT "slots"
+IDENT "slots0"
 IDENT "start"
+EQUAL
+IDENT "go"
+IDENT "pc0"
+IDENT "slots0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
+IDENT "pc"
+IDENT "slots"
 EQUAL
 INDENT
 IDENT "vm"
@@ -5419,34 +5429,22 @@ INDENT
 UPPER "IJmp"
 IDENT "x"
 FAT_ARROW
-IDENT "addThread"
-IDENT "vm"
-IDENT "list"
+IDENT "go"
 IDENT "x"
-IDENT "pos"
 IDENT "slots"
-IDENT "start"
 NEWLINE
 UPPER "ISplit"
 IDENT "x"
 IDENT "y"
 FAT_ARROW
 INDENT
-IDENT "addThread"
-IDENT "vm"
-IDENT "list"
+IDENT "go"
 IDENT "x"
-IDENT "pos"
 IDENT "slots"
-IDENT "start"
 NEWLINE
-IDENT "addThread"
-IDENT "vm"
-IDENT "list"
+IDENT "go"
 IDENT "y"
-IDENT "pos"
 IDENT "slots"
-IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
@@ -5465,46 +5463,32 @@ IDENT "n"
 IDENT "pos"
 IDENT "written"
 NEWLINE
-IDENT "addThread"
-IDENT "vm"
-IDENT "list"
+IDENT "go"
 LPAREN
 IDENT "pc"
 PLUS
 INT 1
 RPAREN
-IDENT "pos"
 IDENT "written"
-IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
 UPPER "IAssert"
 IDENT "kind"
 FAT_ARROW
-INDENT
 IF
 IDENT "assertHolds"
 IDENT "vm"
 IDENT "kind"
 IDENT "pos"
 THEN
-INDENT
-IDENT "addThread"
-IDENT "vm"
-IDENT "list"
+IDENT "go"
 LPAREN
 IDENT "pc"
 PLUS
 INT 1
 RPAREN
-IDENT "pos"
 IDENT "slots"
-IDENT "start"
-NEWLINE
-DEDENT
-NEWLINE
-DEDENT
 NEWLINE
 UNDERSCORE
 FAT_ARROW
@@ -5545,6 +5529,10 @@ COLONEQ
 IDENT "i"
 PLUS
 INT 1
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -5727,6 +5715,14 @@ IDENT "vm"
 IDENT "clist"
 IDENT "nlist"
 IDENT "pos"
+IDENT "i0"
+EQUAL
+IDENT "go"
+IDENT "i0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 IDENT "i"
 EQUAL
 INDENT
@@ -5820,11 +5816,7 @@ IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stepThreads"
-IDENT "vm"
-IDENT "clist"
-IDENT "nlist"
-IDENT "pos"
+IDENT "go"
 LPAREN
 IDENT "i"
 PLUS
@@ -5878,11 +5870,7 @@ IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stepThreads"
-IDENT "vm"
-IDENT "clist"
-IDENT "nlist"
-IDENT "pos"
+IDENT "go"
 LPAREN
 IDENT "i"
 PLUS
@@ -5936,11 +5924,7 @@ IDENT "start"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "stepThreads"
-IDENT "vm"
-IDENT "clist"
-IDENT "nlist"
-IDENT "pos"
+IDENT "go"
 LPAREN
 IDENT "i"
 PLUS
@@ -5964,11 +5948,7 @@ DOT
 IDENT "subjEnd"
 THEN
 INDENT
-IDENT "stepThreads"
-IDENT "vm"
-IDENT "clist"
-IDENT "nlist"
-IDENT "pos"
+IDENT "go"
 LPAREN
 IDENT "i"
 PLUS
@@ -6007,16 +5987,16 @@ DEDENT
 NEWLINE
 UNDERSCORE
 FAT_ARROW
-IDENT "stepThreads"
-IDENT "vm"
-IDENT "clist"
-IDENT "nlist"
-IDENT "pos"
+IDENT "go"
 LPAREN
 IDENT "i"
 PLUS
 INT 1
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -6159,6 +6139,18 @@ IDENT "vmLoop"
 IDENT "vm"
 IDENT "startAt"
 IDENT "anchorStart"
+IDENT "pos1"
+IDENT "clist1"
+IDENT "nlist1"
+EQUAL
+IDENT "go"
+IDENT "pos1"
+IDENT "clist1"
+IDENT "nlist1"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 IDENT "pos0"
 IDENT "clist"
 IDENT "nlist"
@@ -6272,10 +6264,7 @@ NEWLINE
 DEDENT
 ELSE
 INDENT
-IDENT "vmLoop"
-IDENT "vm"
-IDENT "startAt"
-IDENT "anchorStart"
+IDENT "go"
 LPAREN
 IDENT "pos"
 PLUS
@@ -6283,6 +6272,10 @@ INT 1
 RPAREN
 IDENT "nlist"
 IDENT "clist"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE
@@ -7928,6 +7921,14 @@ IDENT "groupsOfWith"
 IDENT "textOf"
 IDENT "re"
 IDENT "slots"
+IDENT "k0"
+EQUAL
+IDENT "go"
+IDENT "k0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 IDENT "k"
 EQUAL
 INDENT
@@ -8012,15 +8013,16 @@ DEDENT
 NEWLINE
 IDENT "g"
 CONS
-IDENT "groupsOfWith"
-IDENT "textOf"
-IDENT "re"
-IDENT "slots"
+IDENT "go"
 LPAREN
 IDENT "k"
 PLUS
 INT 1
 RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 DEDENT
 NEWLINE

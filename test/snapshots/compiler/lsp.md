@@ -1,5 +1,5 @@
 # META
-source_lines=3264
+source_lines=3265
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..), codeText}
@@ -1843,6 +1843,7 @@ bufferHasImports src = match parseResult src
 anyImport : List Decl -> Bool
 anyImport [] = False
 anyImport ((DUse _ path _) :: rest) = not (isCoreImport path) || anyImport rest
+anyImport ((DAttrib _ d) :: rest) = anyImport (d :: rest)
 anyImport (_ :: rest) = anyImport rest
 
 -- core is the implicit prelude — an `import core.{…}` is not a sibling dep.
@@ -3663,6 +3664,7 @@ unit = ()
 (DTypeSig false "anyImport" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "anyImport" ((PList)) (EVar "False"))
 (DFunDef false "anyImport" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isCoreImport") (EVar "path"))) (EApp (EVar "anyImport") (EVar "rest"))))
+(DFunDef false "anyImport" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "anyImport") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "anyImport" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyImport") (EVar "rest")))
 (DTypeSig false "isCoreImport" (TyFun (TyCon "UsePath") (TyCon "Bool")))
 (DFunDef false "isCoreImport" ((PVar "p")) (EBinOp "==" (EApp (EVar "useHead") (EVar "p")) (ELit (LString "core"))))
@@ -4241,6 +4243,7 @@ unit = ()
 (DTypeSig false "anyImport" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "anyImport" ((PList)) (EVar "False"))
 (DFunDef false "anyImport" ((PCons (PCon "DUse" PWild (PVar "path") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "not") (EApp (EVar "isCoreImport") (EVar "path"))) (EApp (EVar "anyImport") (EVar "rest"))))
+(DFunDef false "anyImport" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "anyImport") (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "anyImport" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyImport") (EVar "rest")))
 (DTypeSig false "isCoreImport" (TyFun (TyCon "UsePath") (TyCon "Bool")))
 (DFunDef false "isCoreImport" ((PVar "p")) (EBinOp "==" (EApp (EVar "useHead") (EVar "p")) (ELit (LString "core"))))

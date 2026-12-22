@@ -1,5 +1,5 @@
 # META
-source_lines=3125
+source_lines=3141
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -2366,8 +2366,24 @@ public export data Decl =
   -- the constructor's existential binders, as `dataCtorBinders`
   -- top-level `let rec … with …` mutually-recursive group
   | DLetGroup Bool (List LetBind)
-  -- `@attr…` annotations wrapping the next decl
+  -- `@attr…` annotations wrapping the next decl.  Source trees hold the wrapper
+  -- over any declaration, so a pass that reads one matches on `bareDecl d`.
+  -- Desugar takes it off (`unwrapAttributes`): from resolve on it stands only
+  -- over a `DTypeSig` or a `DFunDef`, and only for `@noinline`.
   | DAttrib (List Attr) Decl
+
+-- The declaration under any attributes.  An attribute is metadata: the wrapped
+-- declaration declares what the bare one does.
+export
+bareDecl : Decl -> Decl
+bareDecl (DAttrib _ d) = bareDecl d
+bareDecl d = d
+
+-- Every attribute over a declaration, outermost first.
+export
+declAttrs : Decl -> List Attr
+declAttrs (DAttrib attrs d) = attrs ++ declAttrs d
+declAttrs _ = []
 
 -- The prelude is the unique program declaring both the `Ordering` data type
 -- and the `Foldable` interface.
@@ -3581,6 +3597,12 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "hostRows" (PWild (PList)) (EListLit))
 (DFunDef false "hostRows" ((PVar "host") (PCons (PTuple (PVar "n") (PTuple (PVar "binds") (PVar "sig"))) (PVar "rest"))) (EMatch (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "binds")) (arm (PCon "Some" (PVar "sym")) () (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "sym") (EVar "sig"))) (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))))
 (DData Public "Decl" () ((variant "DTypeSig" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Ty") (TyCon "Loc"))) (variant "DExtern" (ConPos (TyCon "ExternDecl"))) (variant "DFunDef" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc") (TyCon "BinderId"))) (variant "DData" (ConNamed (field "dataVis" (TyCon "DataVis")) (field "dataName" (TyCon "String")) (field "dataParams" (TyApp (TyCon "List") (TyCon "String"))) (field "dataParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "dataCtors" (TyApp (TyCon "List") (TyCon "Variant"))) (field "dataCtorBinders" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))))) (field "dataDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "dataOrigin" (TyCon "TyConOrigin")) (field "dataExtern" (TyCon "Bool")) (field "dataNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DUse" (ConPos (TyCon "Bool") (TyCon "UsePath") (TyCon "Loc"))) (variant "DEffect" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "DProp" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")) (TyCon "Expr"))) (variant "DTest" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Expr"))) (variant "DInterface" (ConNamed (field "pub" (TyCon "Bool")) (field "def" (TyCon "Bool")) (field "name" (TyCon "String")) (field "typarams" (TyApp (TyCon "List") (TyCon "String"))) (field "typaramKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "supers" (TyApp (TyCon "List") (TyCon "Super"))) (field "methods" (TyApp (TyCon "List") (TyCon "IfaceMethod"))) (field "ifaceOrigin" (TyCon "TyConOrigin")) (field "ifaceNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DImpl" (ConNamed (field "pub" (TyCon "Bool")) (field "iface" (TyCon "String")) (field "tys" (TyApp (TyCon "List") (TyCon "Ty"))) (field "reqs" (TyApp (TyCon "List") (TyCon "Require"))) (field "methods" (TyApp (TyCon "List") (TyCon "ImplMethod"))) (field "implOrigin" (TyCon "TyConOrigin")) (field "implIfaceLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DTypeAlias" (ConNamed (field "tyAliasPub" (TyCon "Bool")) (field "tyAliasName" (TyCon "String")) (field "tyAliasParams" (TyApp (TyCon "List") (TyCon "String"))) (field "tyAliasParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "tyAliasRhs" (TyCon "Ty")) (field "tyAliasOrigin" (TyCon "TyConOrigin")) (field "tyAliasNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DNewtype" (ConNamed (field "newtypePub" (TyCon "Bool")) (field "newtypeName" (TyCon "String")) (field "newtypeParams" (TyApp (TyCon "List") (TyCon "String"))) (field "newtypeParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "newtypeCtor" (TyCon "String")) (field "newtypeCtorBinders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn")))) (field "newtypeFieldTy" (TyCon "Ty")) (field "newtypeDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "newtypeOrigin" (TyCon "TyConOrigin")) (field "newtypeNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DLetGroup" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "LetBind")))) (variant "DAttrib" (ConPos (TyApp (TyCon "List") (TyCon "Attr")) (TyCon "Decl")))) ())
+(DTypeSig true "bareDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "bareDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bareDecl") (EVar "d")))
+(DFunDef false "bareDecl" ((PVar "d")) (EVar "d"))
+(DTypeSig true "declAttrs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Attr"))))
+(DFunDef false "declAttrs" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EBinOp "++" (EVar "attrs") (EApp (EVar "declAttrs") (EVar "d"))))
+(DFunDef false "declAttrs" (PWild) (EListLit))
 (DTypeSig true "programIsCore" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "programIsCore" ((PVar "prog")) (EBinOp "&&" (EApp (EVar "hasOrdering") (EVar "prog")) (EApp (EVar "hasFoldable") (EVar "prog"))))
 (DTypeSig false "hasOrdering" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
@@ -4244,6 +4266,12 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "hostRows" (PWild (PList)) (EListLit))
 (DFunDef false "hostRows" ((PVar "host") (PCons (PTuple (PVar "n") (PTuple (PVar "binds") (PVar "sig"))) (PVar "rest"))) (EMatch (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "binds")) (arm (PCon "Some" (PVar "sym")) () (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "sym") (EVar "sig"))) (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))))
 (DData Public "Decl" () ((variant "DTypeSig" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Ty") (TyCon "Loc"))) (variant "DExtern" (ConPos (TyCon "ExternDecl"))) (variant "DFunDef" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc") (TyCon "BinderId"))) (variant "DData" (ConNamed (field "dataVis" (TyCon "DataVis")) (field "dataName" (TyCon "String")) (field "dataParams" (TyApp (TyCon "List") (TyCon "String"))) (field "dataParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "dataCtors" (TyApp (TyCon "List") (TyCon "Variant"))) (field "dataCtorBinders" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))))) (field "dataDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "dataOrigin" (TyCon "TyConOrigin")) (field "dataExtern" (TyCon "Bool")) (field "dataNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DUse" (ConPos (TyCon "Bool") (TyCon "UsePath") (TyCon "Loc"))) (variant "DEffect" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "DProp" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")) (TyCon "Expr"))) (variant "DTest" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Expr"))) (variant "DInterface" (ConNamed (field "pub" (TyCon "Bool")) (field "def" (TyCon "Bool")) (field "name" (TyCon "String")) (field "typarams" (TyApp (TyCon "List") (TyCon "String"))) (field "typaramKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "supers" (TyApp (TyCon "List") (TyCon "Super"))) (field "methods" (TyApp (TyCon "List") (TyCon "IfaceMethod"))) (field "ifaceOrigin" (TyCon "TyConOrigin")) (field "ifaceNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DImpl" (ConNamed (field "pub" (TyCon "Bool")) (field "iface" (TyCon "String")) (field "tys" (TyApp (TyCon "List") (TyCon "Ty"))) (field "reqs" (TyApp (TyCon "List") (TyCon "Require"))) (field "methods" (TyApp (TyCon "List") (TyCon "ImplMethod"))) (field "implOrigin" (TyCon "TyConOrigin")) (field "implIfaceLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DTypeAlias" (ConNamed (field "tyAliasPub" (TyCon "Bool")) (field "tyAliasName" (TyCon "String")) (field "tyAliasParams" (TyApp (TyCon "List") (TyCon "String"))) (field "tyAliasParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "tyAliasRhs" (TyCon "Ty")) (field "tyAliasOrigin" (TyCon "TyConOrigin")) (field "tyAliasNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DNewtype" (ConNamed (field "newtypePub" (TyCon "Bool")) (field "newtypeName" (TyCon "String")) (field "newtypeParams" (TyApp (TyCon "List") (TyCon "String"))) (field "newtypeParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "newtypeCtor" (TyCon "String")) (field "newtypeCtorBinders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn")))) (field "newtypeFieldTy" (TyCon "Ty")) (field "newtypeDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "newtypeOrigin" (TyCon "TyConOrigin")) (field "newtypeNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DLetGroup" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "LetBind")))) (variant "DAttrib" (ConPos (TyApp (TyCon "List") (TyCon "Attr")) (TyCon "Decl")))) ())
+(DTypeSig true "bareDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
+(DFunDef false "bareDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bareDecl") (EVar "d")))
+(DFunDef false "bareDecl" ((PVar "d")) (EVar "d"))
+(DTypeSig true "declAttrs" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "Attr"))))
+(DFunDef false "declAttrs" ((PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EBinOp "++" (EVar "attrs") (EApp (EVar "declAttrs") (EVar "d"))))
+(DFunDef false "declAttrs" (PWild) (EListLit))
 (DTypeSig true "programIsCore" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
 (DFunDef false "programIsCore" ((PVar "prog")) (EBinOp "&&" (EApp (EVar "hasOrdering") (EVar "prog")) (EApp (EVar "hasFoldable") (EVar "prog"))))
 (DTypeSig false "hasOrdering" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))

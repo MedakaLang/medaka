@@ -1,0 +1,8 @@
+-- Two constrained functions spelled like the prelude's.
+export
+maximum : Ord a => List a -> a -> a
+maximum _ x = if x < x then x else x
+
+export
+sum : Num a => List a -> a -> a
+sum _ x = x + x

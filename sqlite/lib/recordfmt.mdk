@@ -42,8 +42,8 @@ import string.{join, fromUtf8, toUtf8}
 -- A TEXT value is `CText` when its stored bytes are UTF-8 and `CTextRaw`, the
 -- bytes themselves, when they are not: SQLite does not validate TEXT, and a
 -- `String` cannot hold such bytes.  A rewrite that does not target the cell
--- stores the bytes back unchanged; rendering and comparing as text read them
--- as `string.fromUtf8` does.
+-- stores the bytes back unchanged, and a comparison reads the bytes; rendering
+-- and the string functions read them as `string.fromUtf8` does.
 public export data Cell =
   | CNull
   | CInt Int
@@ -226,14 +226,6 @@ textCell : Bytes -> Cell
 textCell bs = match decodeUtf8 bs
   Some s => CText s
   None => CTextRaw (toArray bs)
-
--- | A TEXT cell's value read as text, `CText` for `CTextRaw` too; every other
---   cell unchanged.  For code that compares or computes on text, where
---   ill-formed bytes read as U+FFFD.
-export
-textView : Cell -> Cell
-textView (CTextRaw b) = CText (fromUtf8 b)
-textView c = c
 
 -- | The bytes a TEXT cell stores; `None` for every other cell.
 export

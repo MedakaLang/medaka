@@ -18,10 +18,17 @@
 -- word 0) instead of the mandatory §2.4 copy: 3 + 5 + 7 + 9 = 24, not 10.
 -- `ffiByteLen` is the same shape for §2.3 — a cell pointer would count the
 -- header bytes, not the payload.
+--
+-- An attribute above an extern leaves it the extern it is, so four of the
+-- declarations carry one each (#4248).
 
+@noinline
 extern ffiAddInts : Int -> Int -> <FFI "c"> Int
+@inline
 extern ffiNegate : Bool -> <FFI "c"> Bool
+@must_use
 extern ffiCharNext : Char -> <FFI "c"> Char
+@deprecated "use ffiMix"
 extern ffiScale : Float -> Float -> <FFI "c"> Float
 extern ffiByteLen : String -> <FFI "c"> Int
 extern ffiEcho : String -> <FFI "c"> String

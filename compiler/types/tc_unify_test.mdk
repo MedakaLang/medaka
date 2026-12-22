@@ -9,8 +9,10 @@
 import list.{indexed, lookup, unique, zip}
 import test.{
   expectAll,
+  expectEach,
   expectEqual,
   expectFalse,
+  expectTrue,
 }
 import frontend.ast.{
   Decl(..), Loc(..), TyConOrigin(..), UseMember(..), UsePath(..)
@@ -30,9 +32,13 @@ import types.tc_mono_test.{
   genMTy,
   varsOf,
 }
-import types.tc_test_support.{codesOf, fresh, messagesOf, shownOf}
+import types.tc_test_support.{
+  codesOf, fresh, messagesOf, placeholderMarkSets, shownOf
+}
 import support.ordmap.{omEmpty, omInsert}
-import types.tc_types.{DynCtx(..), ModuleCtx(..), dynFor}
+import types.tc_types.{
+  DynCtx(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), dynFor
+}
 import types.tc_unify.{
   enterLevel,
   exitLevel,
@@ -40,6 +46,7 @@ import types.tc_unify.{
   generalize,
   instantiate,
   lowerToCurrent,
+  qualPredicateSlots,
   unify,
   unifyIn,
 }
@@ -205,6 +212,23 @@ test "a constructor clash is a type mismatch and binds nothing" =
   expectAll [
     expectEqual ["T-TYPE-MISMATCH", "T-TYPE-MISMATCH"] (codesOf m),
     expectEqual ["v0"] (shapes [a]),
+  ]
+
+test "a function with no recorded constraint row reads as unconstrained" =
+  let g = (fresh ()).mcGraph
+  let marks = { placeholderMarkSets |
+    msPreludeDictNames = omInsert "sum" () omEmpty,
+  }
+  g.markSetsRef := Some marks
+  g.crossRun.crossModuleFunPredicateSlotsQualRef := [(("", "sum"), [])]
+  let found src n = isSome (qualPredicateSlots g src n)
+  expectEach [
+    ("the prelude's recorded function", expectTrue (found "" "sum")),
+    ("the prelude's unconstrained function", expectFalse (found "" "fst")),
+    (
+      "another module's function of a prelude name",
+      expectFalse (found "lib" "sum"),
+    ),
   ]
 
 -- A module whose `take` is imported by name from `string`, with the cells the

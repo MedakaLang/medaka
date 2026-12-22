@@ -1,0 +1,104 @@
+-- A match guard that holds a match, a division, an index or a record update.  A failed
+-- guard goes on to the later arms, which read the scrutinee the guard was tested
+-- against, so nothing a guard computes may replace it.  Expected values, read from the
+-- source: a guard is `g`'s first arm only.
+--   tail      A 1 beside B 2 passes (1); beside A 7 fails, and the next arm is 1 + 100;
+--             B 2 is 1002.
+--   nonTail   one more than the same arms, the guard two matches deep: 102, 2, 1002.
+--   divides   10 / 2 > 1 keeps 2, so 3; 10 / 20 is 0, so 121.
+--   binds     `Some y` from A 7 is None (101), from A 2 has y = 2 (101), from B 7 is 8 (9).
+--   shares    either constructor: A 7 fails the guard, so 101 and 1001; B 7 passes, 1.
+--   indexes   xs[0] = 11 passes (1); [0..=1] is [0, 1] (51); 2 matches neither (103).
+--   updates   the guard's updated `a` is 9 only for the first record: 1, then b = 2.
+-- two like-typed cases, not a success and a failure
+-- lint-disable-next-line rule-clone-type
+data T = A Int | B Int
+
+data R = R { a : Int, b : Int }
+
+tail : T -> T -> Int
+tail t other = match t
+  A x if (match other
+    A _ => False
+    B _ => True) => x
+  A y => y + 100
+  B z => z + 1000
+
+nonTail : Option T -> Option T -> Int
+nonTail t other =
+  1
+    + (match t
+      Some (A x) if (match other
+        Some (A k) => match Some k
+          Some 7 => False
+          _ => k > 0
+        _ => True) => x
+      Some (A y) => y + 100
+      Some (B z) => z + 1000
+      None => 0)
+
+divides : Option Int -> Int
+divides o =
+  1
+    + (match o
+      Some k if 10 / k > 1 => k
+      Some k => k + 100
+      None => 0)
+
+binds : T -> T -> Int
+binds t other = match t
+  A x if (Some y) <- (match other
+    A 7 => None
+    A n => Some n
+    B n => Some (n + 1)), y > 2 => x + y
+  A y => y + 100
+  B z => z + 1000
+
+shares : T -> T -> Int
+shares t other = match t
+  A x | B x if (match other
+    A _ => False
+    B _ => True) => x
+  A y => y + 100
+  B z => z + 1000
+
+indexes : Option Int -> Array Int -> Int
+indexes o xs =
+  1
+    + (match o
+      Some i if xs[i] > 10 => i
+      Some i if [0..=i] == [0, 1] => 50
+      Some i => i + 100
+      None => 0)
+
+updates : Option (Option R) -> R -> Int
+updates o r = match o
+  Some (Some q) if { q |
+      a = match r
+        R { a = 1, b = b } => b
+        R { a = a, b = _ } => a,
+    }.a
+    == 9 => q.a
+  Some (Some q) => q.b
+  _ => 0
+
+main =
+  println (tail (A 1) (B 2), tail (A 1) (A 7), tail (B 2) (A 7))
+  println (
+    nonTail (Some (A 1)) (Some (A 7)),
+    nonTail (Some (A 1)) (Some (A 6)),
+    nonTail (Some (B 1)) None,
+  )
+  println (divides (Some 2), divides (Some 20))
+  println (binds (A 1) (A 7), binds (A 1) (A 2), binds (A 1) (B 7))
+  println (shares (A 1) (A 7), shares (B 1) (A 7), shares (B 1) (B 7))
+  println (
+    indexes (Some 0) [|11, 2|],
+    indexes (Some 1) [|11, 2|],
+    indexes (Some 2) [|11, 2, 3|],
+  )
+  let q = R { a = 1, b = 2 }
+  println (
+    updates (Some (Some q)) R { a = 9, b = 3 },
+    updates (Some (Some q)) R { a = 8, b = 3 },
+  )

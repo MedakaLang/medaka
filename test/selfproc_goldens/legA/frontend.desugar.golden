@@ -12,7 +12,6 @@ applyDeriveParams : String -> List String -> List (Option KindAnn) -> Decl -> De
 armChain : List Guard -> Expr -> Expr -> Expr
 armHasAnnot : Arm -> Bool
 assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
-attribHead : List Attr -> List Decl -> List Decl
 barePreludeRef : Expr -> Expr
 binMethod : String -> String -> String -> Expr -> ImplMethod
 binOp : String -> Expr -> Expr -> Expr
@@ -93,6 +92,8 @@ insertMethod : (Map String IfaceMethod, List String) -> IfaceMethod -> (Map Stri
 intLit : Int -> Expr
 interpPartToExpr : InterpPart -> Expr
 interpToCore : List InterpPart -> Expr
+isFunctionDecl : Decl -> Bool
+isNoInline : Attr -> Bool
 isVarExpr : Expr -> Bool
 joinLocs : List Loc -> Option Loc
 kvToTuple : (Expr, Expr) -> Expr
@@ -182,6 +183,7 @@ stampRecFieldBy : (String -> BinderId) -> RecPatField -> RecPatField
 stampStmt : String -> DoStmt -> DoStmt
 typeKindedParams : List String -> List (Option KindAnn) -> List String
 unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
+unwrapAttributes : Decl -> Decl
 widenLoc : Loc -> Loc -> Loc
 widenLocs : Loc -> List Loc -> Loc
 wrapDoOrigin : List DoStmt -> Expr -> Expr

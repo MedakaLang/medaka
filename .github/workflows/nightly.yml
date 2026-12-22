@@ -46,8 +46,9 @@ name: Nightly
 #
 #   compiler_breadth           the compiler gates whose merge-tier neighbours already
 #                              check the same path more narrowly: the edge corpus, the
-#                              VM split, the object fast paths and the whole interface
-#                              on/off sweep. PLAIN pass/fail.
+#                              VM split, the object fast paths, the whole interface
+#                              on/off sweep and the whole Core IR round-trip corpus.
+#                              PLAIN pass/fail.
 #
 #   macos_smoke                the one job here NOT on ubuntu-latest (#2533): a cold
 #                              bootstrap plus a check/run/build and dist smoke on
@@ -823,7 +824,7 @@ jobs:
   #   wasm_edge_corpus (nightly only)  the engines parts hold wasm == native over the same corpus on
   #       the node profile; target_fixtures, wasm_host_probes and wasm_edge_loader hold
   #       the edge profile's admission, host table and loader.
-  #   The other four also run at merge, without the variable their step sets here:
+  #   The others also run at merge, without the variable their step sets here:
   #   diff_compiler_vm_split  linkage, trap, refusal and tail-callback checks at merge,
   #       the program corpora here; the engines parts' vmlink arm also runs
   #       `medaka run --engine vm` over the typed and module corpora.
@@ -833,6 +834,9 @@ jobs:
   #       byte comparison here.
   #   diff_interface_onoff  every control and fallback row and a sample at merge, the
   #       whole sweep here.
+  #   compiler/ir/core_ir_sexp_test.mdk  (`make test`, not a registry gate) a sample that
+  #       carries every construct the engine fixtures' dumps do at merge; every engine
+  #       fixture here, with the check that the sample still drops no construct.
   # Every step runs even when an earlier one failed. PLAIN pass/fail.
   compiler-breadth:
     name: "compiler breadth gates (edge corpus, VM split, object fast paths, interface on/off)"
@@ -886,6 +890,12 @@ jobs:
         env:
           ONOFF_TIER: "full"
         run: sh test/diff_interface_onoff.sh
+
+      - name: Core IR dump round trip, every engine fixture
+        if: success() || failure()
+        env:
+          CORE_SEXP_DEEP: "1"
+        run: ./medaka test compiler/ir/core_ir_sexp_test.mdk
 
       - name: File or update the known-red issue on failure
         if: failure() || cancelled()

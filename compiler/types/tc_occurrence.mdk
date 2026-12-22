@@ -106,10 +106,10 @@ import types.tc_unify.{
   instantiateMethodTracked,
   instantiateTracked,
   instantiateValueTracked,
-  lookupQualPayload,
   openRow,
   qualConstraintDecl,
   qualConstraintKey,
+  qualPredicateSlots,
   recordObl,
   recordOblAt,
   unifyIn,
@@ -1049,12 +1049,7 @@ declaredConstraintIds mctx name = match qualConstraintIds mctx name
 qualConstraintIds : ModuleCtx -> String -> Option (List Int)
 qualConstraintIds mctx name = do
   (src, origin) <- qualConstraintKey mctx name
-  map
-    predicateSlotIds
-    (lookupQualPayload
-      src
-      origin
-      mctx.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+  map predicateSlotIds (qualPredicateSlots mctx.mcGraph src origin)
 
 export
 inferDictAtFound : ModuleCtx ->

@@ -3,6 +3,7 @@ frontend.ast_walk
 frontend.desugar
 frontend.exhaust
 frontend.import_qualifier
+frontend.let_order
 frontend.name_scope
 frontend.resolve
 frontend.runtime_constructors
@@ -63,6 +64,7 @@ types.tc_env
 types.tc_grants
 types.tc_groups
 types.tc_infer_records
+types.tc_init
 types.tc_mono
 types.tc_occurrence
 types.tc_pat

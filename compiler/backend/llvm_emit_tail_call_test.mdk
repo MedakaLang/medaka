@@ -94,13 +94,14 @@ sumWhereIf acc n = if n == 0 then acc else sumWhereIf next (n - 1)
   where
     next = acc + n
 
--- A function binding group in the match arm holding the self call (`fmt`
--- prints a `where` on an arm as this `let rec … in`).
+-- A `where` group in the match arm holding the self call.
 sumWhereMatch : Int -> Int -> Int
 -- lint-disable-next-line rule-match-on-param
 sumWhereMatch acc n = match n
   0 => acc
-  k => let rec plus x y = x + y in sumWhereMatch (plus acc k) (k - 1)
+  k => sumWhereMatch (plus acc k) next where
+    plus x y = x + y
+    next = k - 1
 
 -- A clause body under a `where` group of a function and a value binding.
 sumWhereClause : Int -> Int -> Int

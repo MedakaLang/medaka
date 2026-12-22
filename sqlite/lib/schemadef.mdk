@@ -54,11 +54,12 @@
 -- `AffInt`: the two differ only in an internal float-compaction detail that this
 -- writer does not expose.
 --
--- Residual (documented, not silent): sqlite3's text→number cast accepts a few
--- shapes Medaka's `Int.parse`/`Float.parse` do not (hex literals, `+5`).  `numFromText`
--- trims and then defers to the stdlib, so such a value stays TEXT here while
--- sqlite3 would store a number.  Everything the oracle exercises — `'5'`, `'2.0'`,
--- `'1.5'`, `' 7 '`, `'0012'`, `'1e3'`, `'.5'`, `'abc'` — agrees exactly.
+-- `numFromText` converts text only when the WHOLE text is one decimal number,
+-- ASCII whitespace around it aside; hex, `inf` and `nan` stay TEXT, as in sqlite3.
+--
+-- Residual: a REAL becomes TEXT through `floatToString`, which prints the
+-- shortest digits that round-trip; sqlite3 prints 15 significant digits and
+-- keeps a `.0` before an exponent (`1.0e+15`).
 
 import parsec.lib.parser.{
   Parser,
@@ -84,6 +85,7 @@ import string.{
   fromChars,
   trimAscii,
 }
+import char.{isAlphaNumAscii, isDigit}
 import float
 import int
 import list.{findIndex, reverse}
@@ -281,6 +283,94 @@ applyAffinity AffText c = textify c
 applyAffinity AffInt c = numify c
 applyAffinity AffReal c = realify c
 
+-- | The affinity a comparison applies to BOTH operands before it compares them,
+--   from each operand's own affinity (`None` for an expression that is not a
+--   column).  A numeric side wins; TEXT applies only against a side that has no
+--   affinity; two columns that are both non-numeric are compared as stored.
+--
+-- > comparisonAffinity (Some AffInt) (Some AffText)
+-- AffInt
+-- > comparisonAffinity (Some AffText) None
+-- AffText
+-- > comparisonAffinity (Some AffText) (Some AffBlob)
+-- AffBlob
+-- > comparisonAffinity None None
+-- AffBlob
+export
+comparisonAffinity : Option Affinity -> Option Affinity -> Affinity
+comparisonAffinity None None = AffBlob
+comparisonAffinity (Some a) None = a
+comparisonAffinity None (Some b) = b
+comparisonAffinity (Some a) (Some b)
+  | isNumericAffinity a = a
+  | isNumericAffinity b = b
+  | otherwise = AffBlob
+
+isNumericAffinity : Affinity -> Bool
+isNumericAffinity a = a == AffInt || a == AffReal
+
+-- | An operand under a `comparisonAffinity`.  Unlike `applyAffinity`, a numeric
+--   affinity converts only text: an INTEGER is never rounded to a REAL.
+--
+-- > comparisonCell AffReal (CText "1.5")
+-- CFloat 1.5
+-- > comparisonCell AffReal (CInt 9007199254740993)
+-- CInt 9007199254740993
+-- > comparisonCell AffInt (CText "abc")
+-- CText "abc"
+-- > comparisonCell AffText (CInt 5)
+-- CText "5"
+export
+comparisonCell : Affinity -> Cell -> Cell
+comparisonCell AffBlob c = c
+comparisonCell AffText c = textify c
+comparisonCell _ (CText s) = numFromText s
+comparisonCell _ c = c
+
+-- | The affinity of the column whose definition continues with this text, the
+--   part of a CREATE TABLE after the column's name (`lib.sqlite.columnDef`).
+--   Only the type name is read, so any constraint may follow it.
+--
+-- > affinityOfColumnDef " VARCHAR(20) DEFAULT 'INT', b INTEGER)"
+-- AffText
+-- > affinityOfColumnDef " DEFAULT 1, b INTEGER)"
+-- AffBlob
+-- > affinityOfColumnDef " unsigned big int)"
+-- AffInt
+export
+affinityOfColumnDef : String -> Affinity
+affinityOfColumnDef def =
+  affinityOfType (join " " (typeWords def (stringToChars def) 0 []))
+
+-- The words of a type name, which ends at a size, a constraint, or the end of
+-- the definition.
+typeWords : String -> Array Char -> Int -> List String -> List String
+typeWords def chars i0 acc0 = go i0 acc0
+  where
+    go i acc
+      | i >= arrayLength chars = reverse acc
+      | isTypeGap chars[i] = go (i + 1) acc
+      | otherwise =
+        let end = wordEnd chars i
+        let w = stringSlice i end def
+        if end == i || elem (toUpperAscii w) constraintWords then
+          reverse acc
+        else
+          go end (w :: acc)
+
+-- What may separate or quote the words of a type name.
+isTypeGap : Char -> Bool
+isTypeGap c = elem c [' ', '\t', '\n', '\r', '"', '\'', '`', '[', ']']
+
+wordEnd : Array Char -> Int -> Int
+wordEnd chars i0 = go i0
+  where
+    go i =
+      if i < arrayLength chars && isWordChar chars[i] then go (i + 1) else i
+
+isWordChar : Char -> Bool
+isWordChar c = isAlphaNumAscii c || c == '_'
+
 textify : Cell -> Cell
 textify (CInt n) = CText (intToString n)
 textify (CInt64 x) = CText (display x)
@@ -332,15 +422,24 @@ intFromText t s = match Int.parse t
     None => floatOrText t s
 
 floatOrText : String -> String -> Cell
-floatOrText t s = match Float.parse t
+floatOrText t s = match decimalFloat t
   Some f => intIfExact f
   None => CText s
+
+-- `Float.parse` also reads hex, `inf` and `nan`, which SQLite leaves as text.
+decimalFloat : String -> Option Float
+decimalFloat t =
+  let chars = stringToChars t
+  if any isDigit chars && all isNumberChar chars then Float.parse t else None
+
+isNumberChar : Char -> Bool
+isNumberChar c = isDigit c || elem c ['+', '-', '.', 'e', 'E']
 
 realFromText : String -> Cell
 realFromText s = realOfTrimmed (trimAscii s) s
 
 realOfTrimmed : String -> String -> Cell
-realOfTrimmed t s = match Float.parse t
+realOfTrimmed t s = match decimalFloat t
   Some f => CFloat f
   None => CText s
 

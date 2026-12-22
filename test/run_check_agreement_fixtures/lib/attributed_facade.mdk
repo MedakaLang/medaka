@@ -1,0 +1,2 @@
+@deprecated "import lib.attributed_decls"
+export import lib.attributed_decls.{Speak(..), speak, twice}
