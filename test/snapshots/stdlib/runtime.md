@@ -1,5 +1,5 @@
 # META
-source_lines=1434
+source_lines=1454
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -8,9 +8,11 @@ stages=DESUGAR,MARK
    the rest of the library is written in Medaka. A name that ends in Raw is
    the plumbing under a library module, and the module is the form to call.
 
-   An effect on a return type (`<Stdout>`, `<FileRead>`, `<Net>`,
-   `<IO>`) names what the primitive touches. A primitive with no effect is
-   pure. Mutation of a `Ref` or an array carries no effect. -}
+   An effect on a return type (`<Stdout>`, `<FileRead>`, `<Net>`) names what
+   the primitive touches. A primitive with no effect is pure. Mutation of a
+   `Ref` or an array carries no effect. No primitive writes `IO`: that is
+   shorthand for the labels a target grants, and a primitive that can do
+   anything the host allows names every label. -}
 
 -- Every name here must have a matching implementation in the native
 -- interpreter, compiler/eval/eval.mdk.  To add a new primitive: add an
@@ -444,21 +446,36 @@ extern stashRunStdout : String -> Unit
 extern enableRunStdoutFlush : Unit -> Unit
 
 -- Internal probes must prove the entry result type: Int or the supplied builtin scalar kind.
-extern vmLoadObject : ByteBlock -> List String -> <IO> Result String VmProgram
+extern vmLoadObject : ByteBlock ->
+  List String ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmProgram
 -- The interface text of the package linked into this binary, `None` when it
 -- links none. Internal: the CLI links a program against that package.
-extern vmPackageInterface : Unit -> <IO> Option String
-extern vmRunInt : VmProgram -> Int -> <IO> Result String Int
-extern vmRunScalar : VmProgram -> Int -> Int -> <IO> Result String String
+extern vmPackageInterface : Unit ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Option String
+extern vmRunInt : VmProgram ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String Int
+extern vmRunScalar : VmProgram ->
+  Int ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String String
 -- The session driver supplies each binding's checked scheme and source module.
-extern vmOpenSession : List String -> <IO> Result String VmSession
+extern vmOpenSession : List String ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmSession
 extern vmLoadInput : VmSession ->
   ByteBlock ->
   Array (String, String, VmValue) ->
-  <IO> Result String VmProgram
-extern vmRunValue : VmProgram -> Int -> <IO> Result String VmValue
-extern vmReadBinding : VmProgram -> Int -> <IO> Result String VmValue
-extern vmValueScalar : VmValue -> Int -> <IO> Result String String
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmProgram
+extern vmRunValue : VmProgram ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmValue
+extern vmReadBinding : VmProgram ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmValue
+extern vmValueScalar : VmValue ->
+  Int ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String String
 extern vmExecuteReported : ByteBlock ->
   List String ->
   Int ->
@@ -466,7 +483,7 @@ extern vmExecuteReported : ByteBlock ->
   String ->
   String ->
   String ->
-  <IO> Result String Unit
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String Unit
 
 -- Internal: hands the C runtime the human note and the `--json` envelope
 -- template an abort prints.  Not for general use: it only stores both
@@ -481,7 +498,9 @@ extern setAbortReport : String -> String -> Unit
 -- (Haskell semantics) instead of aborting.  Not meant for direct use.
 extern __fallthrough__ : Unit -> a
 
-extern assertSnapshot : String -> String -> <IO> Unit
+extern assertSnapshot : String ->
+  String ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit
 
 -- # Networking
 
@@ -675,7 +694,8 @@ extern sleepMs : Int -> <Clock> Unit
 extern fetchText : (url : String) -> <Net url> Result String String
 
 -- | The total number of bytes the program has allocated.
-extern allocBytes : Unit -> <IO> Float
+extern allocBytes : Unit ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 
 -- # Random numbers
 
@@ -1506,19 +1526,19 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "sliceError" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a"))))
 (DExtern false "stashRunStdout" (TyFun (TyCon "String") (TyCon "Unit")))
 (DExtern false "enableRunStdoutFlush" (TyFun (TyCon "Unit") (TyCon "Unit")))
-(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
-(DExtern false "vmPackageInterface" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
-(DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
-(DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
-(DExtern false "vmReadBinding" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
-(DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
+(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
+(DExtern false "vmPackageInterface" (TyFun (TyCon "Unit") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
+(DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
+(DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
+(DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmReadBinding" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DExtern false "$fallthrough" (TyFun (TyCon "Unit") (TyVar "a")))
-(DExtern false "assertSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DExtern false "assertSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyCon "Unit")))))
 (DExtern false "netResolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DExtern false "netTcpConnect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Socket") (TyVar "host")))))))
 (DExtern false "netTcpListen" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "ListenSocket") (TyVar "host")))))))
@@ -1551,7 +1571,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "monotonicSec" (TyFun (TyCon "Unit") (TyEffect ("Clock") None (TyCon "Float"))))
 (DExtern false "sleepMs" (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyCon "Unit"))))
 (DExtern false "fetchText" (TyFun (TyNamed "url" (TyCon "String")) (TyEffect ((atom "Net" (name "url"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DExtern false "allocBytes" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Float"))))
+(DExtern false "allocBytes" (TyFun (TyCon "Unit") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyCon "Float"))))
 (DExtern false "randomInt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyCon "Int")))))
 (DExtern false "randomBool" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Bool"))))
 (DExtern false "randomFloat" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Float"))))
@@ -1781,19 +1801,19 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "sliceError" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyVar "a"))))
 (DExtern false "stashRunStdout" (TyFun (TyCon "String") (TyCon "Unit")))
 (DExtern false "enableRunStdoutFlush" (TyFun (TyCon "Unit") (TyCon "Unit")))
-(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
-(DExtern false "vmPackageInterface" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
-(DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
-(DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
-(DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
-(DExtern false "vmReadBinding" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
-(DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
-(DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
+(DExtern false "vmLoadObject" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram"))))))
+(DExtern false "vmPackageInterface" (TyFun (TyCon "Unit") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DExtern false "vmRunInt" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
+(DExtern false "vmRunScalar" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
+(DExtern false "vmOpenSession" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmSession")))))
+(DExtern false "vmLoadInput" (TyFun (TyCon "VmSession") (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "Array") (TyTuple (TyCon "String") (TyCon "String") (TyCon "VmValue"))) (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmProgram")))))))
+(DExtern false "vmRunValue" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmReadBinding" (TyFun (TyCon "VmProgram") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "VmValue"))))))
+(DExtern false "vmValueScalar" (TyFun (TyCon "VmValue") (TyFun (TyCon "Int") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
+(DExtern false "vmExecuteReported" (TyFun (TyCon "ByteBlock") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))))
 (DExtern false "setAbortReport" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit"))))
 (DExtern false "$fallthrough" (TyFun (TyCon "Unit") (TyVar "a")))
-(DExtern false "assertSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DExtern false "assertSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyCon "Unit")))))
 (DExtern false "netResolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DExtern false "netTcpConnect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Socket") (TyVar "host")))))))
 (DExtern false "netTcpListen" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "ListenSocket") (TyVar "host")))))))
@@ -1826,7 +1846,7 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "monotonicSec" (TyFun (TyCon "Unit") (TyEffect ("Clock") None (TyCon "Float"))))
 (DExtern false "sleepMs" (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyCon "Unit"))))
 (DExtern false "fetchText" (TyFun (TyNamed "url" (TyCon "String")) (TyEffect ((atom "Net" (name "url"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
-(DExtern false "allocBytes" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Float"))))
+(DExtern false "allocBytes" (TyFun (TyCon "Unit") (TyEffect ("Clock" "Env" "Exec" "FileLink" "FileRead" "FileWrite" "Net" "Rand" "Signal" "Stderr" "Stdin" "Stdout") None (TyCon "Float"))))
 (DExtern false "randomInt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Rand") None (TyCon "Int")))))
 (DExtern false "randomBool" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Bool"))))
 (DExtern false "randomFloat" (TyFun (TyCon "Unit") (TyEffect ("Rand") None (TyCon "Float"))))

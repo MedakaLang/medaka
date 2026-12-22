@@ -1,5 +1,5 @@
-Ref : (Unit -> <IO> Unit) -> Ref (Unit -> <IO> Unit)
-arrayMakeWith : Int -> (Int -> <IO> a) -> <IO> Array a
+Ref : (Unit -> <Stdout> Unit) -> Ref (Unit -> <Stdout> Unit)
+arrayMakeWith : Int -> (Int -> <Stdout> a) -> <Stdout> Array a
 later : Unit -> <IO> Unit
 main : <Stdout> Unit
 numbered : Int -> <IO> Array Int

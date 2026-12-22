@@ -1,5 +1,5 @@
 # META
-source_lines=5994
+source_lines=5993
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -5912,9 +5912,8 @@ testCapableExterns _ = [
 ]
 
 -- `medaka run`'s output driver: evalModulesOutputFacts plus the real-I/O externs.
--- The row is the coarse `IO` alias: ioExternBindings now spans FileRead/FileWrite/
--- Env/Stdin/Stderr/Clock, and `IO` in a BOUND expands to exactly that join
--- (typecheck.expandIoInBound), so writing them out one by one would buy nothing.
+-- The row is `IO`: ioExternBindings spans FileRead/FileWrite/Env/Stdin/Stderr/
+-- Clock, and `IO` stands for every host label the target grants.
 export
 evalModulesOutputRunFacts : ProgramFacts ->
   List Decl ->

@@ -1,18 +1,19 @@
 appSpineArgCount : Expr -> Int
 calleeTakesGrants : GrantCallee -> Bool
 catalogCallee : GraphCtx -> String -> GrantCallee
-changesFileRow : GraphCtx -> EffRow -> EffRow -> Bool
-changesPackedFileBound : GraphCtx -> Mono -> Mono -> Bool
+changesFileRow : EffRow -> EffRow -> Bool
+changesPackedFileBound : Bool -> Mono -> Mono -> Bool
 checkFileValueFlow : ModuleCtx -> (Option Loc, Mono, Mono) -> Unit
 clausesAt : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
 clausesOf : String -> Map String (List (List Pat, Expr)) -> List (List Pat, Expr)
 evOrdinal : EvId -> Int
 externCallee : String -> GrantCallee
 fileBodyLoc : Expr -> Option Loc
-fileBoundAtoms : GraphCtx -> EffRow -> List Atom
 fileBoundKey : Loc -> String
 fileBoundSite : String -> Loc -> String
+fileUnplacedKey : String -> String
 fileValueKey : String -> Expr -> Option String
+fileValueShape : Expr -> String
 finishFileValueScope : ModuleCtx -> Unit -> Unit
 firstSpanAt : Expr -> Option (Loc, Int)
 firstSpanBelow : Expr -> Option (Loc, Int)
@@ -23,7 +24,7 @@ grantOccOf : GraphCtx -> EvId -> Option GrantOcc
 grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOrder : Scheme -> List Int
 grantsEnabled : GraphCtx -> Unit -> Bool
-hasFileBoundValue : GraphCtx -> Mono -> Bool
+hasFileBoundValue : Mono -> Bool
 markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
@@ -42,6 +43,7 @@ recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) 
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
+refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit

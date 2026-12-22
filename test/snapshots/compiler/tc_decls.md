@@ -1725,8 +1725,8 @@ paramRowAtomsFor gctx p tails labels =
   map (_ => atomsOfWritten gctx labels) (filterList (== p) tails)
 
 -- The atoms present at EVERY occurrence, under the same subsumption relation
--- the coverage check itself uses (`atomsEscape`, so `<IO>` at one occurrence
--- covers a narrow atom at another, and a parameterized atom is kept only where
+-- the coverage check itself uses (`atomsEscape`, so a whole label at one
+-- occurrence covers a narrow atom at another, and a parameterized atom is kept only where
 -- every occurrence's row admits it).  NO occurrences at all — a phantom
 -- parameter — guarantees nothing, hence `[]`: the conservative verdict, since
 -- nothing here may widen acceptance on a shape this pass cannot see.

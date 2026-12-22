@@ -41,7 +41,6 @@ effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
 exitLevel : ModuleCtx -> Unit -> Unit
-expandIoInBound : GraphCtx -> List Atom -> List Atom
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
 forceInstantiation : ModuleCtx -> String -> MethodTrackedInstantiation -> Mono
 freeAuthvars : ModuleCtx -> Mono -> List Int
@@ -84,7 +83,6 @@ instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
 instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
 instantiateValueTracked : ModuleCtx -> String -> Scheme -> MethodTrackedInstantiation
 ioJoinClause : GraphCtx -> List Atom -> String
-ioLabel : EffLabel
 isCovariantPolarity : Polarity -> Bool
 isOuterVariable : Int -> Mono -> Bool
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
@@ -113,7 +111,6 @@ monoHasNonCovariantSlot : ModuleCtx -> Mono -> Bool
 monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
 monoUnboundVarLevels : Mono -> List (Int, Int)
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
-narrowPerformedIo : GraphCtx -> List Atom -> List Atom -> List Atom
 newTyvarId : GraphCtx -> Unit -> Int
 noteNumlitCtx : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
