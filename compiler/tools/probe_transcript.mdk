@@ -118,11 +118,28 @@ seedAssignments _ = match !testSeedRef
   Some n => ["MEDAKA_SEED=\{intToString n}"]
   None => []
 
--- `env` run with the run's seed assignment ahead of [assignmentsAndCommand].
+-- The variable by which a caller asks `medaka test --json` for a record of the
+-- run (`tools/test_record.mdk`).
+export
+testRecordEnv : String
+testRecordEnv = "MEDAKA_TEST_RECORD"
+
+-- The assignment that keeps the record this run was asked for from the tests it
+-- spawns: a `medaka test` that one of them starts would write its own over it.
+-- An empty value asks for none.
+recordWithheld : Unit -> <IO> List String
+recordWithheld _ = match getEnv testRecordEnv
+  None => []
+  Some _ => ["\{testRecordEnv}="]
+
+-- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
+-- without the record this run was asked for.
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  runCommand "env" (seedAssignments () ++ assignmentsAndCommand)
+  runCommand
+    "env"
+    (seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand)
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.

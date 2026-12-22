@@ -31,7 +31,10 @@ describe form waiting job waited =
   let results = !job.results
   let verdict = if isOver job then Some (verdictOf !job.early results) else None
   let counts = totalCounts results
-  let partial = length results < length job.files || counts.unreported > 0
+  let partial =
+    length results < length job.files
+      || counts.unreported > 0
+      || any (r => not (hasFinished r) || not r.counted) results
   let took = match !job.ended
     Some (_, time) => time
     None => option (seconds 0) elapsed !job.began
@@ -109,13 +112,14 @@ outcomeName Report.Stopped = "cancelled"
 
 resultJson : FileResult -> Json
 resultJson r =
+  let number = n => if r.counted then JInt n else JNull
   jObject
     ([
         ("file", JString r.path),
         ("outcome", JString (outcomeName r.outcome)),
-        ("selected", JInt r.counts.selected),
-        ("executed", JInt r.counts.executed),
-        ("failed", JInt r.counts.failed),
+        ("selected", number r.counts.selected),
+        ("executed", number r.counts.executed),
+        ("failed", number r.counts.failed),
       ]
       ++ (if r.why == "" then [] else [("why", JString r.why)]))
 
@@ -173,6 +177,7 @@ remarksOn waiting job verdict partial waited =
   let whenever cond text = if cond then ["[medaka] " ++ text] else []
   let unchecked = filter (r => r.uncheckedTypes) results
   let empty = filter (r => r.outcome == Report.NothingRan) results
+  let uncounted = count (r => not r.counted) results
   let root = job.about.root
   let about = match (
     weakest (map fst !job.verdicts),
@@ -192,6 +197,9 @@ remarksOn waiting job verdict partial waited =
     ++ whenever
       (partial && isSome verdict)
       "This is a partial report: \{Int.toString (length job.files - count hasFinished results)} of the files did not finish, and \{Int.toString (totalCounts results).unreported} tests have no verdict; they may have failed. Tests of files that were not started are not counted."
+    ++ whenever
+      (uncounted > 0)
+      "\{Int.toString uncounted} of the files did not say how many tests they have, so those are in none of the numbers."
     ++ whenever
       (!job.omitted > 0)
       "\{Int.toString !job.omitted} more failures are not listed; a job keeps the first \{Int.toString failuresKept}."

@@ -1,6 +1,6 @@
 import json.{Json(..), jObject}
-import test.{expectAll, expectEqual, expectTrue}
-import test_jobs.{Request(..), Wanted(..), readRequest}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import test_jobs.{Request(..), Wanted(..), isPrompt, readRequest}
 
 -- What a call with these arguments asks for, in short.
 asks : List (String, Json) -> Result String String
@@ -50,4 +50,15 @@ test "a call that is not one of them is refused" = expectAll
     -- A misspelt argument would run something else than was meant.
     expectTrue
       (isErr (asks [("action", JString "start"), ("file", JString "x")])),
+  ]
+
+test "only a call that cancels, or looks without waiting, is prompt" =
+  let asked action more =
+    isPrompt (jObject ([("action", JString action)] ++ more))
+  let job = ("job", JString "1-a")
+  expectAll [
+    expectTrue (asked "cancel" [job]),
+    expectTrue (asked "status" [job]),
+    expectFalse (asked "status" [job, ("wait", JInt 1)]),
+    expectFalse (asked "start" []),
   ]

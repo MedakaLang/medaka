@@ -410,17 +410,24 @@ The answer has `job`, `state` (`waiting`, `running`, `finished`), and once finis
 | `cancelled` | the job was cancelled |
 
 - `tests` counts `selected`, `executed`, `passed`, `failed`, `knownRed`, `skipped` (did
-  not run, as after a type error) and `unreported` (the verdict was lost with the run).
+  not run, as after a type error, or under `eval` with an extern it lacks) and `unreported` (the verdict was lost with the run).
   `selected` is `executed`, `skipped` and `unreported` together. Files that were not
   started are not counted.
-- `partial` is true while the job runs, and in a finished job when a file did not finish
-  or a test has no verdict. The text says `PARTIAL`.
-- `files` has each file's outcome, and `failures` each failure with its 0-based `line`.
-- `seed` repeats the random draws of a job. A property that failed has its own `seed`.
-- `compiler` is `answeredBy` below, for the weakest of the files' runs.
-- `changedSince` names the sources that are no longer what the job read, the modules a
-  test file imports included. It is looked up at every answer, for finished jobs too.
-  Files that a test opens itself are not known.
+- `partial` is true while the job runs, and in a finished job when a file did not finish,
+  a test has no verdict, or a file's tests are not known. The text says `PARTIAL`.
+- `files` has each file's outcome. Its numbers are null when the run ended before it said
+  how many tests it selected; `tests` then leaves that file out, and a remark says so.
+- `failures` has each failure, with a 0-based `line` for a doctest or a `test` block and
+  null for a property. A line inside a `detail` is `medaka test`'s own, counted from 1.
+- `seed` repeats the random draws of a job: it is given to `medaka test` as `--seed`, for
+  properties, and as `MEDAKA_SEED`. A property that failed has its own `seed`; start a
+  job with that one and a `filter` for the property to repeat it.
+- `compiler` is `answeredBy` below, for the weakest of the files' runs, as it was when
+  they ran. It is not looked up again.
+- `changedSince` names the sources that are no longer what the job read, the prelude and
+  the modules a test file imports included. It is looked up at every answer, for finished
+  jobs too. Files that a test opens itself are not known, nor is a module that was missing
+  then and has been made since.
 - `remarks` names every limit that cut something.
 
 A job is one of the compilers that `MEDAKA_MCP_WORKERS` bounds, and one place is always

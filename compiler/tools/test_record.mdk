@@ -11,14 +11,14 @@
 --     "read": [{ "path", "sha256" }], "identity" }
 --
 -- once when it knows what it selected, and again at its end, when "finished" is
--- true. "read" holds the test file and the modules it imports, as the run parsed
--- them. "identity" is that of an MCP worker (`tools/mcp_identity.mdk`).
+-- true. "read" holds the test file, the modules it imports and the prelude, as the
+-- run parsed them. "identity" is that of an MCP worker (`tools/mcp_identity.mdk`).
 --
 -- The record has no verdicts. A compiled engine's tests run in one program, whose
 -- output `runCommand` hands over whole when it ends, so no verdict exists earlier.
 --
--- The variable reaches the tests as well. A `medaka test` that one of them starts
--- writes its own record to the same file, so a reader checks "file".
+-- The variable does not reach the tests (`runUnderSeed`), so no `medaka test` that
+-- one of them starts writes to the same file.
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import driver.version.{medakaVersion}
@@ -27,13 +27,12 @@ import support.content_digest.{sha256Hex}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 import support.path.{dirOf}
 import tools.mcp_identity.{workerIdentity}
-
-testRecordEnv : String
-testRecordEnv = "MEDAKA_TEST_RECORD"
+import tools.probe_transcript.{testRecordEnv}
 
 -- A run being recorded: the file to write, the target and the library directory
 -- as the run names them, how the build compared with its sources
--- when the run began, and how to compare them again.
+-- when the run began, and how to compare them again. [prelude] is what every load
+-- reads besides its imports, by path.
 data TestRecord = TestRecord {
   path : String,
   target : String,
@@ -41,6 +40,7 @@ data TestRecord = TestRecord {
   began : BuildSources,
   compare : Unit -> <IO> BuildSources,
   selected : Ref (Option (Int, Int, Int)),
+  prelude : Ref (List (String, String)),
 }
 
 -- The sources the target's load read, by path. None while no run is recorded.
@@ -65,6 +65,7 @@ openTestRecord stdlibDir target compare = match getEnv testRecordEnv
       began = compare (),
       compare = compare,
       selected = Ref None,
+      prelude = Ref [],
     }
 
 -- Notes what a load of the target read. The graph is loaded once, so this
@@ -76,14 +77,16 @@ noteTestSources sources = match !sourcesRead
   Some _ => sourcesRead := Some sources
 
 -- Records what the run of [src] selected: its doctests, properties and tests,
--- counted by [count] when a record was asked for.
+-- counted by [count] when a record was asked for. [prelude] is its text by path.
 export
 recordSelected : Option TestRecord ->
+  List (String, String) ->
   String ->
   (Unit -> (Int, Int, Int)) ->
   <IO> Unit
-recordSelected None _ _ = ()
-recordSelected (Some record) src count =
+recordSelected None _ _ _ = ()
+recordSelected (Some record) prelude src count =
+  record.prelude := prelude
   record.selected := Some (count ())
   sourcesRead := map (omInsert record.target src) !sourcesRead
   -- A run that dies after this never says which emitter compiled its tests.
@@ -109,12 +112,15 @@ writeRecord : TestRecord ->
   <IO> Unit
 writeRecord record finished sources emitter =
   let identity = workerIdentity medakaVersion record.stdlibDir sources emitter
+  let withPrelude =
+    sources =>
+      fold (sum (path, src) => omInsert path src sum) sources !record.prelude
   let document = jObject [
     ("recordVersion", JInt 1),
     ("file", JString record.target),
     ("finished", JBool finished),
     ("selected", option JNull countsJson !record.selected),
-    ("read", jArray (option [] readJson !sourcesRead)),
+    ("read", jArray (option [] (withPrelude >> readJson) !sourcesRead)),
     ("identity", identity),
   ]
   bestEffort

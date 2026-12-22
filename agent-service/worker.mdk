@@ -6,7 +6,7 @@
    back, and a late answer would be read as the next call's. Stop it and
    launch another. -}
 
-import async.{Async, liftIO, spawn}
+import async.{Async, liftIO, sleep, spawn}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
@@ -17,11 +17,12 @@ import json.{
 }
 import process.{
   ExitStatus(..), OutputStream(..), PipeChoice(..), GroupChoice(..),
-  StartError(..), closeStdin, dispose, pid, pollExit, spawnOptions
+  LaunchProgress(..), StartError(..), abortStart, closeStdin, dispose, pid,
+  pollExit, spawnOptions
 }
 import process_async.{
-  ReadResult(..), StartResult(..), WaitResult(..), WriteResult(..), readUntil,
-  startUntil, terminateUntil, waitUntil, writeUntil
+  LaunchStop(..), ReadResult(..), StartResult(..), WaitResult(..),
+  WriteResult(..), readUntil, startUntil, terminateUntil, waitUntil, writeUntil
 }
 import string.{drop, trim}
 import time.duration.{Duration, millis, seconds}
@@ -189,7 +190,8 @@ begin how stamp token = defer
         introduce w token
 
 {- | Starts the compiler of `how` with the given arguments, in a process group of
-   its own and with its output piped. `stopProcess` ends it. -}
+   its own and with its output piped. `stopProcess` ends it. An `Err` leaves no
+   process behind: a launch that is given up is waited for until it has ended. -}
 export
 startCompiler : Launch ->
   List String ->
@@ -208,11 +210,33 @@ startCompiler how arguments stdin deadline token = defer
     group = OwnGroup,
   }
   started <- startUntil how.program options deadline token
-  deferPure (match started
-    Err (StartRejected e) => Err (display e)
-    Err (StartCleanupPending e _) => Err (display e)
-    Ok (Started process) => Ok process
-    Ok _ => Err "\{how.program} did not start in time")
+  let late = Err "\{how.program} did not start in time"
+  match started
+    Ok (Started process) => deferPure (Ok process)
+    Ok (StartTimedOut left) => defer
+      endLaunch left
+      deferPure late
+    Ok (StartCancelled left) => defer
+      endLaunch left
+      deferPure late
+    Err (StartRejected e) => deferPure (Err (display e))
+    Err (StartCleanupPending e ticket) => defer
+      endLaunch (LaunchCleanupPending ticket (Some e))
+      deferPure (Err (display e))
+
+-- Waits until nothing is left of a launch that was given up. Its process may not
+-- exist yet, and once it does only `abortStart` can end it. No limit is set: a
+-- place freed earlier would be freed beside a compiler that is still coming.
+endLaunch : LaunchStop (LaunchTicket *) -> Async <Clock, Exec | e> Unit
+endLaunch (LaunchCleanupPending ticket _) = defer
+  progress <- liftIO (_ => abortStart ticket)
+  match progress
+    Ok LaunchPending | Err _ => defer
+      sleep (millis 2)
+      endLaunch (LaunchCleanupPending ticket None)
+    Ok (LaunchStarted process) => stopProcess process
+    Ok (LaunchFailed _) | Ok LaunchAborted => deferPure ()
+endLaunch _ = deferPure ()
 
 -- The handshake. A worker that does not complete it is stopped here.
 introduce : Worker ->
