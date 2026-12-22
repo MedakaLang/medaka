@@ -191,12 +191,6 @@ import support.util.{
 
 -- a synthetic binder for the lowered composition operators; constructed
 -- directly (never parsed) so the unusual name is harmless.
-composeLeftVar : String
-composeLeftVar = "$cl"
-
-composeRightVar : String
-composeRightVar = "$cr"
-
 composeVar : String
 composeVar = "$cf"
 
@@ -331,18 +325,18 @@ lowerBinop facts "&&" l r _ =
 lowerBinop facts "||" l r _ =
   CIf (lower facts l) (CLit (LBool True)) (lower facts r)
 lowerBinop facts "|>" l r _ = lower facts (EApp r l)
-lowerBinop facts ">>" l r _ = formedFirst composeLeftVar (lower
-  facts
-  l) (f => formedFirst composeRightVar (lower facts r) (g => composeLam f g))
-lowerBinop facts "<<" l r _ = formedFirst composeLeftVar (lower
-  facts
-  l) (g => formedFirst composeRightVar (lower facts r) (f => composeLam f g))
+lowerBinop facts ">>" l r _ = composition facts l r composeLam
+lowerBinop facts "<<" l r _ = composition facts l r (g f => composeLam f g)
 lowerBinop facts op l r tag =
   CBinPrim op (lower facts l) (lower facts r) tag (exprStartLoc l)
 
 -- An operand of a composition is evaluated once, where the composition is
 -- formed, and left operand first; one that is a name or a lambda is a function
 -- already.
+composition : ProgramFacts -> Expr -> Expr -> (CExpr -> CExpr -> CExpr) -> CExpr
+composition facts l r compose = formedFirst "$cl" (lower facts l) (left =>
+  formedFirst "$cr" (lower facts r) (compose left))
+
 formedFirst : String -> CExpr -> (CExpr -> CExpr) -> CExpr
 formedFirst _ (e@(CVar _ _ | CLam _ _)) body = body e
 formedFirst name e body =
