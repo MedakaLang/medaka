@@ -1,0 +1,8 @@
+-- A row bounds the calls of a function.  `s` is evaluated where it stands, so the row
+-- written on it would confine nothing.
+quiet : Unit -> <Stdout> Unit
+quiet _ =
+  let s = (putStrLn "x" : <> Unit)
+  s
+
+main = quiet ()

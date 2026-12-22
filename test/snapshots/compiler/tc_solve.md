@@ -1,5 +1,5 @@
 # META
-source_lines=2234
+source_lines=2235
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -2076,6 +2076,7 @@ goalSlotStillOpen mctx args =
 -- `funPredicateSlotsRef`, which both channels write (`registerMember` for a declared
 -- context, `registerInferredFor` for an inferred one), so the test does not distinguish
 -- them — the fixedness, not the channel, is what decides.
+export
 goalIdsClaimed : ModuleCtx -> List Int -> Bool
 goalIdsClaimed _mctx [] = False
 goalIdsClaimed mctx ids =
@@ -2580,7 +2581,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig false "goalSlotStillOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "goalSlotStillOpen" ((PVar "_mctx") (PList)) (EVar "False"))
 (DFunDef false "goalSlotStillOpen" ((PVar "mctx") (PVar "args")) (EApp (EVar "not") (EApp (EApp (EVar "goalIdsClaimed") (EVar "mctx")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "args")))))
-(DTypeSig false "goalIdsClaimed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
+(DTypeSig true "goalIdsClaimed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
 (DFunDef false "goalIdsClaimed" ((PVar "_mctx") (PList)) (EVar "False"))
 (DFunDef false "goalIdsClaimed" ((PVar "mctx") (PVar "ids")) (EApp (EApp (EVar "anyClaimRow") (EVar "ids")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funPredicateSlotsRef") "value")))
 (DTypeSig false "anyClaimRow" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "Bool"))))
@@ -2977,7 +2978,7 @@ methodReturnProbeOblIfaces (obl :: rest) =
 (DTypeSig false "goalSlotStillOpen" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "goalSlotStillOpen" ((PVar "_mctx") (PList)) (EVar "False"))
 (DFunDef false "goalSlotStillOpen" ((PVar "mctx") (PVar "args")) (EApp (EVar "not") (EApp (EApp (EVar "goalIdsClaimed") (EVar "mctx")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "args")))))
-(DTypeSig false "goalIdsClaimed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
+(DTypeSig true "goalIdsClaimed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
 (DFunDef false "goalIdsClaimed" ((PVar "_mctx") (PList)) (EVar "False"))
 (DFunDef false "goalIdsClaimed" ((PVar "mctx") (PVar "ids")) (EApp (EApp (EVar "anyClaimRow") (EVar "ids")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funPredicateSlotsRef") "value")))
 (DTypeSig false "anyClaimRow" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "PredicateSlot")))) (TyCon "Bool"))))

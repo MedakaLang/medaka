@@ -139,7 +139,7 @@ mapChildren g (CDecision scrut arms tree) =
   CDecision (g scrut) (map (mapArm g) arms) tree
 mapChildren g (CIf c t e) = CIf (g c) (g t) (g e)
 mapChildren g (CBinPrim op l r tag site) = CBinPrim op (g l) (g r) tag site
-mapChildren g (CUnOp op x loc) = CUnOp op (g x) loc
+mapChildren g (CUnOp op x tag loc) = CUnOp op (g x) tag loc
 mapChildren g (CTuple es) = CTuple (map g es)
 mapChildren g (CList es) = CList (map g es)
 mapChildren g (CRecord name fields) = CRecord name (map (mapField g) fields)
@@ -198,7 +198,7 @@ foldChildren f acc (CDecision scrut arms _) =
   fold (foldArm f) (foldExpr f acc scrut) arms
 foldChildren f acc (CIf c t e) = foldExpr f (foldExpr f (foldExpr f acc c) t) e
 foldChildren f acc (CBinPrim _ l r _ _) = foldExpr f (foldExpr f acc l) r
-foldChildren f acc (CUnOp _ x _) = foldExpr f acc x
+foldChildren f acc (CUnOp _ x _ _) = foldExpr f acc x
 foldChildren f acc (CTuple es) = foldExprs f acc es
 foldChildren f acc (CList es) = foldExprs f acc es
 foldChildren f acc (CRecord _ fields) =
@@ -349,7 +349,8 @@ mapChildrenScoped f s (CIf c t e) =
     (rewriteExprScoped f s e)
 mapChildrenScoped f s (CBinPrim op l r tag site) =
   CBinPrim op (rewriteExprScoped f s l) (rewriteExprScoped f s r) tag site
-mapChildrenScoped f s (CUnOp op x loc) = CUnOp op (rewriteExprScoped f s x) loc
+mapChildrenScoped f s (CUnOp op x tag loc) =
+  CUnOp op (rewriteExprScoped f s x) tag loc
 mapChildrenScoped f s (CTuple es) = CTuple (map (rewriteExprScoped f s) es)
 mapChildrenScoped f s (CList es) = CList (map (rewriteExprScoped f s) es)
 mapChildrenScoped f s (CRecord name fields) =
@@ -496,7 +497,7 @@ renameIn f s (CIf c t e) =
   CIf (renameIn f s c) (renameIn f s t) (renameIn f s e)
 renameIn f s (CBinPrim op l r tag site) =
   CBinPrim op (renameIn f s l) (renameIn f s r) tag site
-renameIn f s (CUnOp op x loc) = CUnOp op (renameIn f s x) loc
+renameIn f s (CUnOp op x tag loc) = CUnOp op (renameIn f s x) tag loc
 renameIn f s (CTuple es) = CTuple (map (renameIn f s) es)
 renameIn f s (CList es) = CList (map (renameIn f s) es)
 renameIn f s (CRecord name fields) =

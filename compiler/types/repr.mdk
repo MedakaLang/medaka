@@ -33,6 +33,7 @@ import frontend.ast.{
   Ty(..), Constraint(..), TyConOrigin(..), EffAtomTy(..), effAtomSurface,
   binderDomainSurface, qualifierSource, authTermsSurface
 }
+import string.{stripPrefix}
 import support.util.{listLen, filterList, isEmptyL, joinWith, sortUniqS, escStr}
 
 -- ── monotypes & schemes ───────────────────────────────────────────────────
@@ -275,13 +276,11 @@ public export data IfaceRef = IfaceRef {
 -- the convention `enclPreds` and its slot-argument zip already use for the slot channel, and
 -- it reproduces the pre-widening ids-only behaviour byte for byte.
 --
--- [voIds] IS NOT REDUNDANT WITH IT, AND MUST NOT BE DERIVED FROM IT.  Two
--- producers have only an id (one lifts a `CSlot`, whose payload is
--- `csId : Int`; `censusSuperCloseVec` maps typaram names positionally onto ids), and a
+-- [voIds] cannot be derived from it.  One
+-- producer has only an id (it lifts a `CSlot`, whose payload is `csId : Int`), and a
 -- `Mono` is a `Ref Tyvar` that cannot be minted from an id.  [voIds] also remains
--- the currency of the dict-slot cardinality (`leadInferredPred`) and of the coverage
--- subset test (`pairsOfVecObls`), neither of which has anything to say about a
--- ground argument.  When [voArgs] is non-empty, [voIds] holds the ids of exactly
+-- the currency of the dict-slot cardinality (`leadInferredPred`), which has nothing to
+-- say about a ground argument.  When [voArgs] is non-empty, [voIds] holds the ids of exactly
 -- its BARE-TYVAR positions, in order.
 public export data VecObl = VecObl {
   voIface : IfaceRef,
@@ -490,6 +489,16 @@ assignName ctx cnt id = go ()
         ctx := (id, s) :: !ctx
         s
 
+-- The name of the constant that stands in for signature variable [id] while an
+-- instance is matched with that variable rigid.  No type or type variable can
+-- spell it, and it prints as the variable it stands for.
+export
+standInName : Int -> String
+standInName id = "%sig\{intToString id}"
+
+standInId : String -> Option Int
+standInId n = andThen (stripPrefix "%sig" n) stringToInt
+
 export
 ppGo : Ref (List (Int, String)) -> Ref Int -> Int -> Mono -> String
 ppGo ctx cnt prec t = match normalize t
@@ -498,7 +507,9 @@ ppGo ctx cnt prec t = match normalize t
   -- Same renderer as `TCon`: a rigid prints as its own type-parameter name
   -- (`ppConName` is the tuple-tag de-mangler and is the identity on any name
   -- that is not a `__tupleN__` tag).  Byte-identical to the pre-split output.
-  TRigid n => ppConName n
+  TRigid n => match standInId n
+    Some id => nameOf ctx cnt id
+    None => ppConName n
   TApp a b => ppApp ctx cnt prec a b
   TFun a eff b => ppFun ctx cnt prec a eff b
   TEff r => ppEffArg ctx cnt r

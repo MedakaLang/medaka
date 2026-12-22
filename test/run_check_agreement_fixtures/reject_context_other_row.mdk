@@ -1,0 +1,18 @@
+-- A signature's context answers a goal only at the row it is written at.  `f` promises
+-- `Mk a (Unit -> <FileRead "cfg/*"> String)` and its body needs the pure one, whose
+-- instance the caller never supplies.
+interface Mk a b where
+  mk : a -> b
+
+impl Mk Int (Unit -> <Stdout> Int) where
+  mk n = _ =>
+    println "ran"
+    n
+
+pureOf : Mk a (Unit -> Int) => a -> Int
+pureOf x = mk x ()
+
+f : Mk a (Unit -> <Stdout> Int) => a -> Int
+f x = pureOf x
+
+main = println (f 1)

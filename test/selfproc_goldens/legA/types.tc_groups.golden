@@ -1,14 +1,9 @@
 abstractsOverOwn : ModuleCtx -> GoalMarks -> Mono -> Bool
 allEVars : Expr -> List String
-allPairsIn : IfaceRef -> List Int -> List (IfaceRef, Int) -> Bool
 armEVars : Arm -> List String
 bareDecl : Decl -> Decl
 buildAdj : List String -> Map String Unit -> Map String (List (List Pat, Expr)) -> Map String (List String) -> Map String (List String)
 calleeIsValue : TcEnv -> String -> NameRef -> Bool
-censusSuperClose : GraphCtx -> List (IfaceRef, Int) -> List (IfaceRef, Int)
-censusSuperCloseVec : GraphCtx -> List VecObl -> List VecObl
-censusSuperStep : List String -> Int -> Super -> Option Int
-censusVecSuperStep : List String -> (List Int, List Mono) -> Super -> Option (List Int, List Mono)
 checkAnnotTooGeneral : ModuleCtx -> Ty -> List Mono -> Unit
 checkLetBind : ModuleCtx -> String -> List FunClause -> Unit
 checkLetBinds : ModuleCtx -> List LetBind -> Unit
@@ -16,8 +11,6 @@ checkLetGroupCycles : ModuleCtx -> List LetBind -> Unit
 checkLetRecDecls : ModuleCtx -> List Decl -> Unit
 checkRecBindNonFunction : ModuleCtx -> String -> Expr -> Unit
 checkRecursiveValue : DynCtx -> BindingSummary -> Unit
-checkSigConstraintCoverage : ModuleCtx -> List ConstraintReg -> List (String, Ty) -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List (String, Scheme) -> Unit
-checkSigConstraintOne : ModuleCtx -> List ConstraintReg -> List (String, Ty) -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> String -> Scheme -> Unit
 checkSigEscaped : TcEnv -> Map String (List (List Pat, Expr)) -> ScopedMember -> Unit
 checkSigTooGeneral : ModuleCtx -> String -> Ty -> List (String, Mono) -> Unit
 checkSigsEscaped : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> Unit
@@ -42,21 +35,16 @@ constraintTyVarArgs : Constraint -> List (List Ty)
 constraintTyVars : Constraint -> List (IfaceRef, List String)
 constraintVarArgMonos : ModuleCtx -> List (IfaceRef, List String) -> List (List Ty) -> SigVars -> List (String, Mono) -> List (List Mono)
 constraintVarIfaceMonos : List (IfaceRef, List String) -> List (String, Mono) -> List (IfaceRef, List Mono)
-containsIfacePair : (IfaceRef, Int) -> List (IfaceRef, Int) -> Bool
-containsVecObl : VecObl -> List VecObl -> Bool
 contractSchemeOf : ScopedMember -> Option Scheme
 declRefNames : Decl -> List String
 declaredCtorIn : ModuleCtx -> String -> String -> Bool
 declaredOblMixed : ModuleCtx -> List Int -> IfaceRef -> SigVars -> List (String, Mono) -> List Ty -> List VecObl
 declaredOblOne : ModuleCtx -> List Int -> SigVars -> List (String, Mono) -> Constraint -> List VecObl
-declaredPairOne : (IfaceRef, List Mono) -> List (IfaceRef, Int)
-declaredPairsFor : String -> List ConstraintReg -> List (IfaceRef, Int)
 declaredRefIsValue : ModuleCtx -> Map String Unit -> String -> Expr -> Bool
 declaredSchemeOblsFor : ModuleCtx -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> String -> List Int -> List VecObl
 declaredTypeOf : ModuleCtx -> String -> Option Ty
 declaresUnconstrained : String -> Decl -> Bool
 declaringModule : ModuleCtx -> Int -> Option DeclEnvModule
-dedupIfacePairs : List (IfaceRef, Int) -> List (IfaceRef, Int)
 dedupVecObls : List VecObl -> List VecObl
 defaultMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (List Pat, Expr))
 depGraphMap : List String -> Map String (List (List Pat, Expr)) -> Map String (List String)
@@ -99,11 +87,9 @@ idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
 identIsValue : ModuleCtx -> Map String Unit -> Ident -> Bool
 ifaceDefault : String -> String -> Decl -> Option (List FunClause)
 ifaceMethodEVars : IfaceMethod -> List String
-ifacePairKey : (IfaceRef, Int) -> String
 implDeclMethods : Decl -> List (List ImplMethod)
 implMethodEVars : ImplMethod -> List String
 implRowMethods : ModuleCtx -> DeclEnvModule -> ImplRow -> Option (List ImplMethod)
-inferredIfacePairs : ModuleCtx -> String -> List Int -> List (IfaceRef, Int)
 instanceMethodClauses : ModuleCtx -> ImplRow -> String -> Option (String, List (List Pat, Expr))
 instanceMethodIsValue : ModuleCtx -> String -> IfaceRef -> List Mono -> Bool
 interpEVars : InterpPart -> List String
@@ -140,19 +126,13 @@ methodGoalIsValue : ModuleCtx -> String -> Obligation -> Bool
 nestedRequireGoals : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation
 nestedRequireGoalsGo : ModuleCtx -> Map String Unit -> Map String Unit -> List (UObligation, ReqWalk) -> List UObligation
 nestedRequireGoalsOnce : ModuleCtx -> Map String Unit -> Map String Unit -> List (UObligation, ReqWalk) -> List UObligation
-pairIface : ModuleCtx -> String -> Int -> List (IfaceRef, Int)
-pairsOfVecObls : List VecObl -> List (IfaceRef, Int)
 prerequisiteUnreported : ReqWalk -> UObligation -> List (UObligation, ReqWalk)
 quantifiableAuthorities : TcEnv -> Map String (List (List Pat, Expr)) -> List ScopedMember -> ScopeRoles
-quantifiedVecObls : List Int -> List VecObl -> List VecObl
 refIsValue : TcEnv -> Map Int (List Obligation) -> Expr -> Bool
 referenceText : Expr -> String
-regIfaceMonosFor : String -> List ConstraintReg -> List (IfaceRef, List Mono)
 regSigVarsFor : String -> List ConstraintReg -> Option SigVars
 registerSchemeObligations : ModuleCtx -> Map String Int -> List ConstraintReg -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, List Mono, Option Loc) -> List UObligation -> List (String, Scheme) -> Unit
 reportLocalCycle : ModuleCtx -> Map String (Option Loc) -> InitViolation -> Unit
-reportUncovered : ModuleCtx -> String -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, Int) -> List (IfaceRef, Int) -> Unit
-reportUncoveredVec : ModuleCtx -> String -> List (String, Ty, List (String, Mono)) -> List (IfaceRef, Int) -> List VecObl -> List VecObl -> Unit
 requireGoalAt : UObligation -> List Int -> (IfaceRef, List Mono) -> List UObligation
 requireGoalSeeds : GraphCtx -> List UObligation -> List (UObligation, ReqWalk)
 requireGoalsBelow : ModuleCtx -> (ReqWalk -> UObligation -> List (UObligation, ReqWalk)) -> Map String Unit -> Map String Unit -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
@@ -176,6 +156,5 @@ uOblGoalArgs : GraphCtx -> UObligation -> List Mono
 unifiedRowReqs : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (String, Mono), List Int, List Require)
 valueObstacle : TcEnv -> GoalMarks -> (Unit -> Bool) -> Mono -> List Expr -> Option Obstacle
 vecOblKey : VecObl -> String
-vecOblOfNode : SuperNode (List Int, List Mono) -> VecObl
 vecOblOfPred : ModuleCtx -> Bool -> List Int -> (IfaceRef, List Mono, Option Loc) -> List VecObl
 zeroParamBodies : List FunClause -> List Expr

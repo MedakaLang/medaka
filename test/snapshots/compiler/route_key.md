@@ -1,5 +1,5 @@
 # META
-source_lines=808
+source_lines=815
 stages=DESUGAR,MARK
 # SOURCE
 -- The SHARED ROUTE-WORD MINT (ARCH B-2, #1113) — the only mint of an impl route
@@ -380,6 +380,13 @@ evSiteRouteIn : EvIndex -> EvId -> Route
 evSiteRouteIn idx ev = match siteRouteResultIn idx ev
   Ok r => r
   Err message => panic message
+
+-- The scalar tag of the operands at operator site [ev], "" when its route is not one.
+export
+evSiteScalarIn : EvIndex -> EvId -> String
+evSiteScalarIn idx ev = match evSiteRouteIn idx ev
+  RScalar tag => tag
+  _ => ""
 
 siteRouteResultIn : EvIndex -> EvId -> Result String Route
 siteRouteResultIn idx ev
@@ -890,6 +897,8 @@ rkTyList =
 (DFunDef false "evRoutesOf" ((PCon "EvHead" PWild)) (EApp (EVar "panic") (ELit (LString "evidence table: a dictionary application answered by a record-head site"))))
 (DTypeSig true "evSiteRouteIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyCon "Route"))))
 (DFunDef false "evSiteRouteIn" ((PVar "idx") (PVar "ev")) (EMatch (EApp (EApp (EVar "siteRouteResultIn") (EVar "idx")) (EVar "ev")) (arm (PCon "Ok" (PVar "r")) () (EVar "r")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
+(DTypeSig true "evSiteScalarIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyCon "String"))))
+(DFunDef false "evSiteScalarIn" ((PVar "idx") (PVar "ev")) (EMatch (EApp (EApp (EVar "evSiteRouteIn") (EVar "idx")) (EVar "ev")) (arm (PCon "RScalar" (PVar "tag")) () (EVar "tag")) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "siteRouteResultIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Route")))))
 (DFunDef false "siteRouteResultIn" ((PVar "idx") (PVar "ev")) (EIf (EApp (EVar "isUnminted") (EVar "ev")) (EApp (EVar "Ok") (EVar "RNone")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "evidenceLookup") (EApp (EVar "Some") (EVar "idx"))) (ELit (LString "operator site"))) (EVar "ev")) (arm (PCon "Ok" (PCon "EvOne" (PVar "r"))) () (EApp (EVar "Ok") (EVar "r"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (ELit (LString "evidence table: an operator site answered by another kind of entry")))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EVar "message")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "evSiteLitIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyTuple (TyApp (TyCon "Option") (TyCon "Float")) (TyCon "Route")))))
@@ -1042,6 +1051,8 @@ rkTyList =
 (DFunDef false "evRoutesOf" ((PCon "EvHead" PWild)) (EApp (EVar "panic") (ELit (LString "evidence table: a dictionary application answered by a record-head site"))))
 (DTypeSig true "evSiteRouteIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyCon "Route"))))
 (DFunDef false "evSiteRouteIn" ((PVar "idx") (PVar "ev")) (EMatch (EApp (EApp (EVar "siteRouteResultIn") (EVar "idx")) (EVar "ev")) (arm (PCon "Ok" (PVar "r")) () (EVar "r")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
+(DTypeSig true "evSiteScalarIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyCon "String"))))
+(DFunDef false "evSiteScalarIn" ((PVar "idx") (PVar "ev")) (EMatch (EApp (EApp (EVar "evSiteRouteIn") (EVar "idx")) (EVar "ev")) (arm (PCon "RScalar" (PVar "tag")) () (EVar "tag")) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "siteRouteResultIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Route")))))
 (DFunDef false "siteRouteResultIn" ((PVar "idx") (PVar "ev")) (EIf (EApp (EVar "isUnminted") (EVar "ev")) (EApp (EVar "Ok") (EVar "RNone")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "evidenceLookup") (EApp (EVar "Some") (EVar "idx"))) (ELit (LString "operator site"))) (EVar "ev")) (arm (PCon "Ok" (PCon "EvOne" (PVar "r"))) () (EApp (EVar "Ok") (EVar "r"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (ELit (LString "evidence table: an operator site answered by another kind of entry")))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EVar "message")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "evSiteLitIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyTuple (TyApp (TyCon "Option") (TyCon "Float")) (TyCon "Route")))))

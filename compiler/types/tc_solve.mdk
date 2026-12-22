@@ -2072,6 +2072,7 @@ goalSlotStillOpen mctx args =
 -- `funPredicateSlotsRef`, which both channels write (`registerMember` for a declared
 -- context, `registerInferredFor` for an inferred one), so the test does not distinguish
 -- them — the fixedness, not the channel, is what decides.
+export
 goalIdsClaimed : ModuleCtx -> List Int -> Bool
 goalIdsClaimed _mctx [] = False
 goalIdsClaimed mctx ids =

@@ -1,0 +1,6 @@
+-- `Eq (List a)` in a context is not `Eq a`: the body compares elements with a
+-- dictionary for lists.
+f : Eq (List a) => a -> a -> Bool
+f x y = x == y
+
+main = println (f 2 2)

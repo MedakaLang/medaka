@@ -1,0 +1,20 @@
+-- `SubR a b` carries `Sup b`, its superinterface, and nothing for `a`.
+interface Sup a where
+  sup : a -> String
+
+interface SubR a b requires Sup b where
+  subr : a -> b -> String
+
+impl Sup String where
+  sup s = s
+
+impl SubR Int String where
+  subr _ s = s
+
+callSup : Sup a => a -> String
+callSup x = sup x
+
+f : SubR a b => a -> b -> String
+f x _ = callSup x
+
+main = println (f 1 "s")

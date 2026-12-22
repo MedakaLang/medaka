@@ -1,5 +1,5 @@
 # META
-source_lines=3904
+source_lines=3922
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -2296,7 +2296,7 @@ public export data ModuleCells = ModuleCells {
   quiescentGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals on such a variable, newest first, each with its boundary's rigid variables and window (`judgeQuiescentGoals`)
   heldLiveGoalsRef : Ref (List (OrdMap Unit, GoalWindow, UObligation)),  -- the goals a boundary held without a verdict because it owns none of their variables and one is such a variable, newest first, with the same boundary data (`recordLiveRoots`)
   determinedRowsRef : Ref (Map Int (List (ImplRow, List Mono))),  -- the instance each determination commit chose, with the committed goal's arguments, filed under the variable heading the goal (`fileDeterminedRow`)
-  declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's and a generalized local's quantified variables (an annotated local's included); `declareRigidVars` adds them. A method signature's and an expression annotation's variables are held only at their own close (`checkSigVarGoals`)
+  declaredSigVarIds : Ref (OrdMap Unit),  -- every variable a closed binder declares, which `matchEqPairs` and determination hold rigid: a top-level signature's and a generalized local's quantified variables (an annotated local's included); `declareRigidVars` adds them. A method signature's and an expression annotation's variables are held only at their own close (`checkWrittenContext`)
   tupleCallCandidates : Ref (List (Mono, String, Option (Loc, String))),
   numlitVarLocs : Ref (List (Mono, Loc)),  -- keeps every literal: `numlitReframeLoc` and `tagLitLocsWithRoot` need the complete list, and only the `numlitUntainted` worklist drops tainted ones
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
@@ -2391,7 +2391,7 @@ public export data ReqWalk =
 -- path, met G again and did not finish clean.  Only a subtree that raised no error
 -- (`erredDuring`) and, on the route walk, met no cut (`wmCuts`) is recorded.
 --
--- A solving walk (`residualPredsOf`, `implGoalResiduals`, superContextLeaves)
+-- A solving walk (`residualPredsOf`, `goalResiduals`, superContextLeaves)
 -- records the residuals below a goal (`wmSolved`).  Each such walk is run by one
 -- function whose other arguments are fixed for the walk, so the goal and the fuel are
 -- the whole key.  It also records only a subtree whose residuals hold no type or effect
@@ -2719,6 +2719,9 @@ public export data GrantState = GrantState {
   gsPassingModule : Ref String,
   -- the rows of `gsValueBounds` that are the passing module's
   gsPassingValueBounds : Ref (OrdMap (List (Mono, List GrantBinder))),
+  -- the sites of the passing module whose bound the pass has placed: of a value, of a body
+  gsPlacedValues : Ref (OrdMap Unit),
+  gsPlacedBodies : Ref (OrdMap Unit),
 }
 
 -- The key a top-level binder's grant ids are recorded under.
@@ -3218,11 +3221,27 @@ public export data GoalWindow = GoalWindow {
   gwByVar : Ref (Map Int (List Int)),
 }
 
--- Who wrote the variables a `checkSigVarGoals` run holds rigid: the signature of a
--- member or method (each entry's name is the member's), or an expression
--- annotation (its entry's type is the written annotation).
--- lint-disable-next-line rule-clone-type
-public export data DeclaringBinder = DeclaredBySignature | DeclaredByAnnotation
+-- Who wrote a context: a member's signature, a method's (with the words that name its
+-- body, and its declared type), or an expression annotation.
+public export data DeclaringBinder =
+  | DeclaredBySignature
+  | DeclaredByMethod String Ty
+  | DeclaredByAnnotation
+
+-- What a binder's written type gives its body, for `checkWrittenContext`.
+public export data WrittenContext = WrittenContext {
+  wcBinder : DeclaringBinder,
+  -- the member, its type and its variables, one entry per type the binder writes
+  wcVarMaps : List (String, Ty, List (String, Mono)),
+  -- the variables the type quantifies; a predicate over one is this binder's to give
+  wcVars : OrdMap Unit,
+  -- every variable the body's caller chooses, an impl head's included
+  wcRigid : OrdMap Unit,
+  -- the givens the body's scope does not hold yet
+  wcGivens : List PredicateSlot,
+  -- the goals another check of the body reports
+  wcReported : IfaceRef -> List Mono -> Bool,
+}
 
 -- A super goal a goal's construction builds, entered on the walk that reached the goal.
 public export data SuperGoalEntry = SuperGoalEntry {
@@ -3245,22 +3264,21 @@ public export data ScopedImplMethod = ScopedImplMethod {
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 
 -- An expression whose file bound waits for a row to be settled, with the scope
--- it was met in.  [FunctionInSlot] is a function-valued expression, the type of
--- the slot it flows into and its own; [CalledAtRow] is a callee, the row of the arrow it
+-- it was met in.  [FunctionInSlot] is a function-valued expression, the type it is
+-- used at and its own; [CalledAtRow] is a callee, the row of the arrow it
 -- is applied at, and whether the call is made while a top-level value is forced
--- (`dcForcing`); [ForcedBody] is the body of a top-level value and
--- the row forcing it performs.
+-- (`dcForcing`); [FunctionBody] is the body of a function of so many parameters and
+-- the function's type; [ForcedBody] is the body of a top-level value and
+-- the row forcing it performs; [InstanceOf] is a name, its scheme's body and the
+-- type it is used at; [ComposedOf] is a composition, its two functions' types and
+-- its own.
 public export data FileBoundCandidate =
-  | FunctionInSlot SlotUse Expr Mono Mono ScopeId
+  | FunctionInSlot Expr Mono Mono ScopeId
+  | InstanceOf Expr Mono Mono ScopeId
+  | ComposedOf Expr (List Mono) Mono ScopeId
   | CalledAtRow Expr EffRow ScopeId Bool
+  | FunctionBody Expr Int Mono ScopeId
   | ForcedBody Expr EffRow ScopeId
-
--- What happens next to a function that meets a slot.  [HandedOn]: it is used at the
--- slot's own type, by a call or another slot (a body's result, an annotation), or it is
--- a parameter or a container's member passed on, bound at that type when it was first
--- given.  [GivenAway]: it becomes an argument or a container's member, and what
--- receives it can call it at `<e>`.
-public export data SlotUse = HandedOn | GivenAway
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables
@@ -4118,7 +4136,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "GrantOcc" () ((variant "GrantOcc" (ConNamed (field "goCallee" (TyCon "String")) (field "goCells" (TyApp (TyCon "List") (TyCon "Authority"))) (field "goRecIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "goTrailing" (TyApp (TyCon "Option") (TyCon "Int"))) (field "goChain" (TyApp (TyCon "List") (TyCon "GrantBinder")))))) ())
 (DData Public "MethodGrant" () ((variant "MethodGrant" (ConNamed (field "mgArity" (TyCon "Int")) (field "mgNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "GrantCallee" () ((variant "SourceCallee" (ConPos)) (variant "FileExternCallee" (ConPos)) (variant "NoGrantCallee" (ConPos))) ())
-(DData Public "GrantState" () ((variant "GrantState" (ConNamed (field "gsOccs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantOcc")))) (field "gsGrantOnly" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTopIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsLocalIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsMethods" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "MethodGrant")))) (field "gsBodies" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantBinder")))) (field "gsLastInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsLastMethodInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsSourceless" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "gsBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPassingModule" (TyApp (TyCon "Ref") (TyCon "String"))) (field "gsPassingValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder")))))))))) ())
+(DData Public "GrantState" () ((variant "GrantState" (ConNamed (field "gsOccs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantOcc")))) (field "gsGrantOnly" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTopIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsLocalIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsMethods" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "MethodGrant")))) (field "gsBodies" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantBinder")))) (field "gsLastInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsLastMethodInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsSourceless" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "gsBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPassingModule" (TyApp (TyCon "Ref") (TyCon "String"))) (field "gsPassingValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPlacedValues" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "gsPlacedBodies" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
 (DTypeSig true "grantTopKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "grantTopKey" ((PVar "mid") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "setGrantIds" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit"))))
@@ -4151,12 +4169,12 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "GoalReach" () ((variant "ReachNone" (ConPos)) (variant "ReachOne" (ConPos (TyCon "ImplRow"))) (variant "ReachMany" (ConPos))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))) ())
-(DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByAnnotation" (ConPos))) ())
+(DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos))) ())
+(DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "wcReported" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))) ())
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
-(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "SlotUse") (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
-(DData Public "SlotUse" () ((variant "HandedOn" (ConPos)) (variant "GivenAway" (ConPos))) ())
+(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "InstanceOf" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "ComposedOf" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "FunctionBody" (ConPos (TyCon "Expr") (TyCon "Int") (TyCon "Mono") (TyCon "ScopeId"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
 (DData Public "HeadScope" () ((variant "HeadHolds" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "HeadShapeDiffers" (ConPos)) (variant "HeadRowsDiffer" (ConPos))) ())
 (DData Public "HeadUse" () ((variant "JudgesHead" (ConPos)) (variant "ReadsHead" (ConPos))) ())
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
@@ -4416,7 +4434,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "GrantOcc" () ((variant "GrantOcc" (ConNamed (field "goCallee" (TyCon "String")) (field "goCells" (TyApp (TyCon "List") (TyCon "Authority"))) (field "goRecIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "goTrailing" (TyApp (TyCon "Option") (TyCon "Int"))) (field "goChain" (TyApp (TyCon "List") (TyCon "GrantBinder")))))) ())
 (DData Public "MethodGrant" () ((variant "MethodGrant" (ConNamed (field "mgArity" (TyCon "Int")) (field "mgNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DData Public "GrantCallee" () ((variant "SourceCallee" (ConPos)) (variant "FileExternCallee" (ConPos)) (variant "NoGrantCallee" (ConPos))) ())
-(DData Public "GrantState" () ((variant "GrantState" (ConNamed (field "gsOccs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantOcc")))) (field "gsGrantOnly" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTopIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsLocalIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsMethods" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "MethodGrant")))) (field "gsBodies" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantBinder")))) (field "gsLastInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsLastMethodInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsSourceless" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "gsBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPassingModule" (TyApp (TyCon "Ref") (TyCon "String"))) (field "gsPassingValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder")))))))))) ())
+(DData Public "GrantState" () ((variant "GrantState" (ConNamed (field "gsOccs" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantOcc")))) (field "gsGrantOnly" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsTopIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsLocalIds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))))) (field "gsMethods" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "MethodGrant")))) (field "gsBodies" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "GrantBinder")))) (field "gsLastInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsLastMethodInst" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "Scheme") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) (field "gsSourceless" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "gsFresh" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "gsBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "EffRow") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPassingModule" (TyApp (TyCon "Ref") (TyCon "String"))) (field "gsPassingValueBounds" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "List") (TyCon "GrantBinder"))))))) (field "gsPlacedValues" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "gsPlacedBodies" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))) ())
 (DTypeSig true "grantTopKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "grantTopKey" ((PVar "mid") (PVar "n")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ""))))
 (DTypeSig true "setGrantIds" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))) (TyCon "Unit"))))
@@ -4449,12 +4467,12 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "GoalReach" () ((variant "ReachNone" (ConPos)) (variant "ReachOne" (ConPos (TyCon "ImplRow"))) (variant "ReachMany" (ConPos))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))) ())
-(DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByAnnotation" (ConPos))) ())
+(DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos))) ())
+(DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "wcReported" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))) ())
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
-(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "SlotUse") (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
-(DData Public "SlotUse" () ((variant "HandedOn" (ConPos)) (variant "GivenAway" (ConPos))) ())
+(DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "InstanceOf" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "Mono") (TyCon "ScopeId"))) (variant "ComposedOf" (ConPos (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono") (TyCon "ScopeId"))) (variant "CalledAtRow" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId") (TyCon "Bool"))) (variant "FunctionBody" (ConPos (TyCon "Expr") (TyCon "Int") (TyCon "Mono") (TyCon "ScopeId"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
 (DData Public "HeadScope" () ((variant "HeadHolds" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "HeadShapeDiffers" (ConPos)) (variant "HeadRowsDiffer" (ConPos))) ())
 (DData Public "HeadUse" () ((variant "JudgesHead" (ConPos)) (variant "ReadsHead" (ConPos))) ())
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())

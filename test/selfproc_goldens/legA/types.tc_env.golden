@@ -98,14 +98,12 @@ emptyMethodModulePredicateSlots : String -> List Decl -> List ((String, String),
 envAlphaLets : TcEnv -> List (String, AlphaBinder)
 envFor : ModuleCtx -> TcEnv
 envVarType : TcEnv -> String -> Option Mono
-extendArguments : TcEnv -> List (String, Scheme) -> TcEnv
 extendBindings : TcEnv -> List (String, EnvBinding) -> TcEnv
 extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
 extendMethodRows : TcEnv -> List MethodSchemeRow -> TcEnv
-extendPattern : TcEnv -> Pat -> List (String, Scheme) -> TcEnv
 extendTermBindings : TcEnv -> List (String, Scheme) -> TcEnv
 extendVar : TcEnv -> String -> Scheme -> TcEnv
 extendVars : TcEnv -> List (String, Scheme) -> TcEnv
@@ -192,7 +190,6 @@ importerReachIndex : List (String, List Decl) -> Map String (Map String Unit)
 insertUnlessEmpty : String -> List a -> List a -> Map String (List a) -> Map String (List a)
 instRefMid : InstRef -> String
 instRefSeq : InstRef -> Int
-isArgument : TcEnv -> String -> Bool
 isHeadArg : Ty -> Bool
 joinedKinds : List (String, Kind) -> List (String, Kind)
 keyEntryIdx : KeyEntry -> Int
@@ -318,6 +315,5 @@ varKindsOf : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> List 
 varKindsRound : KindReads -> List (String, Kind) -> List (Option Kind, Ty) -> List (String, Kind) -> List (String, Kind)
 varSlots : List (String, Kind) -> String -> List Kind
 variantNamed : String -> List Variant -> Bool
-wholeNames : Pat -> List String
 withCtors : ModuleCtx -> Map String Scheme -> TcEnv
 withPublicity : List (Option KindHead) -> List (Option (TabKey, List Kind)) -> List (Option (Bool, (TabKey, List Kind)))

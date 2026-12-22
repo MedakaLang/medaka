@@ -1,0 +1,77 @@
+-- A clause whose guards all fail goes on to the next clause, whether the function's
+-- file bound is written, inferred, or that of the function it returns.  The guards and
+-- the bindings around them run inside the bound too.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+name : String -> String
+name s = s
+
+inferred n
+  | n > 5 = readFile "cfg/a.txt"
+inferred n = Ok "next"
+
+written : Int -> String -> <FileRead "cfg/*"> Read
+written n p
+  | n > 5 = readFile "cfg/link/a.txt"
+  | n > 2 = Ok p
+written 0 _ = readFile "cfg/a.txt"
+written _ _ = Ok "last"
+
+byPattern : Option Int -> <FileRead "cfg/*"> Read
+byPattern o
+  | (Some n) <- o, n > 5 = readFile "cfg/link/a.txt"
+byPattern _ = Ok "next"
+
+-- What a guard and a `where` value read is inside the bound.
+inGuard : Int -> <FileRead "cfg/*"> String
+inGuard n
+  | (Err e) <- readFile "cfg/\{name "link/a.txt"}" = "guard \{e}"
+inGuard _ = "leaked"
+
+inWhere : Int -> <FileRead "cfg/*"> String
+inWhere n
+  | n > 5 = said early
+  where
+    early = readFile "cfg/\{name "link/a.txt"}"
+inWhere _ = "next"
+
+returned : Int -> Unit -> <FileRead "cfg/*"> Read
+returned n
+  | n > 5 = linked
+  | n > 2 = _ => Ok "lambda"
+returned _ = _ => readFile "cfg/a.txt"
+
+linked : Unit -> <FileRead "cfg/link/*"> Read
+linked () = readFile "cfg/link/a.txt"
+
+wide : (Unit -> <FileRead> Read) -> <FileRead> String
+wide k = said (k ())
+
+interface Pick a where
+  pick : a -> Int -> <FileRead "cfg/*"> Result String String
+
+data P = P
+
+impl Pick P where
+  pick _ n
+    | n > 5 = readFile "cfg/link/a.txt"
+  pick _ _ = Ok "next"
+
+main =
+  println "inferred: \{said (inferred 9)} \{said (inferred 1)}"
+  println
+    "written: \{said (written 3 "")} \{said (written 0 "")} \{said (written 1 "")}"
+  println "refused: \{said (written 9 "")}"
+  println "pattern: \{said (byPattern (Some 1))}"
+  println "in guard: \{inGuard 1}"
+  println "in where: \{inWhere 9}"
+  println "after where: \{inWhere 1}"
+  println "returned: \{wide (returned 9)}"
+  println "returned next: \{wide (returned 4)} \{wide (returned 1)}"
+  println "method: \{said (pick P 9)}"
+  println "method next: \{said (pick P 1)}"

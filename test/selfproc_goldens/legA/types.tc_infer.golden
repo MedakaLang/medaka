@@ -17,8 +17,10 @@ binopSpanLoc : Expr -> Expr -> Option Loc
 blockLet : TcEnv -> Pat -> Expr -> TcEnv
 blockRecLet : TcEnv -> String -> Option Loc -> BinderId -> Expr -> TcEnv
 boolOp : DynCtx -> Mono -> Mono -> Mono
+boundClause : TcEnv -> Int -> Mono -> Expr -> Mono -> Unit
 buildTupleCallHint : String -> List Expr -> Expr -> Expr -> (String, Option (Loc, String))
 callMeantHelp : TcEnv -> List Pat -> Option String
+checkAnnotationRow : ModuleCtx -> Ty -> Unit
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
 checkBinderPats : TcEnv -> List Mono -> List Pat -> Unit
 checkDeferredMatches : ModuleCtx -> List (Mono, List Arm, Option Loc) -> Unit
@@ -123,7 +125,6 @@ isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
 isExemptInPlaceSetIndex : Mono -> Expr -> Bool
 isOmittedElse : Expr -> Bool
-isPassedOn : TcEnv -> Expr -> Bool
 isTestExpectation : Mono -> Bool
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
@@ -132,6 +133,7 @@ nonExhaustiveMsg : ModuleCtx -> Oracle -> Mono -> List (List Pat) -> Bool -> (St
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
 noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono
+occurrenceName : Expr -> Option String
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 operandSpan : Expr -> Option Loc
@@ -152,12 +154,12 @@ readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
+recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
-slotUse : TcEnv -> Mono -> Expr -> SlotUse
 sourceBindingArity : Expr -> Int
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc

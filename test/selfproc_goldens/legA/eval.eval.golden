@@ -229,6 +229,7 @@ isClauseGroup : List (Value a) -> Bool
 isClosureClause : Value a -> Bool
 isDispatching : Value a -> Bool
 isInheritedEntry : String -> String -> Bool
+isLastParamClause : Value a -> Bool
 isMethodBinding : Value a -> Bool
 isNullary : List Pat -> Bool
 isPartial : Value a -> Bool

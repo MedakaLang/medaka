@@ -38,6 +38,7 @@ import types.tc_diag_text.{
   abstractFieldMsg,
   ambiguousFieldDeclsMsg,
   ambiguousFieldMsg,
+  existentialFieldReadMsg,
   fieldFixFrom,
   fieldNotInAllCtorsMsg,
   fieldPositionDiffersMsg,
@@ -55,7 +56,7 @@ import types.tc_env.{lookupRecordByName, recordCandInfo}
 import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt}
 import types.tc_unify.{
   freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
-  poisonMismatchVars, unifyIn
+  poisonMismatchVars, producedSlotCovariants, unifyIn
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
@@ -82,11 +83,13 @@ import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map}
 import support.util.{
+  anyList,
   contains,
   dedupBy,
   editDistance,
   filterList,
   isEmptyL,
+  isNonEmptyL,
   listLen,
   orElseOpt,
   sortUniqS,
@@ -199,8 +202,57 @@ inferFieldOfRecord dyn te rname ri fname =
   let sr = instantiateRecordShared dyn.dcModule ri
   unifyIn dyn te (snd sr)
   match omLookup fname (recordFieldMap ri)
-    Some fm => substRecordField dyn.dcModule.mcGraph (fst sr) fm
+    Some fm =>
+      checkFieldReadOpens dyn.dcModule rname fname ri fm
+      substRecordField dyn.dcModule.mcGraph (fst sr) fm
     None => unknownFieldFresh dyn.dcModule fname rname (recordFieldNames ri)
+
+-- A read hides nothing but opens nothing either: it sees a field under an
+-- existential binder at the domain's top, which is a larger type only where the
+-- field produces the binder (`String @p`, `<Net p>`).  A field that takes it, as
+-- a function's parameter or an index, would accept a value the binder never
+-- admitted.
+checkFieldReadOpens : ModuleCtx ->
+  String ->
+  String ->
+  RecordInfo ->
+  Mono ->
+  Unit
+checkFieldReadOpens mctx rname fname (RecordInfo _ authIds _ _ _) fm =
+  let hidden =
+    filterList
+      (id => IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value)
+      authIds
+  if isNonEmptyL hidden && not (onlyProduces mctx hidden fm) then
+    pushTypeError
+      mctx
+      TAuthorityExistentialScope
+      (existentialFieldReadMsg rname fname)
+
+-- Every occurrence of the authorities [ids] in [t] is one a value of that type
+-- produces.
+onlyProduces : ModuleCtx -> List Int -> Mono -> Bool
+onlyProduces mctx ids t = go True t
+  where
+    -- [produced] says whether a value of this part of [t] is produced.
+    go produced part = match normalize part
+      TFun a row b =>
+        go (not produced) a
+          && (produced || not (mentionsAuthority ids (TEff row)))
+          && go produced b
+      TApp f x =>
+        go produced f
+          && (match producedSlotCovariants mctx f
+            True :: _ => go produced x
+            _ => not (mentionsAuthority ids x))
+      TQual inner q =>
+        go produced inner && (produced || not (mentionsAuthority ids (TAuth q)))
+      other => produced || not (mentionsAuthority ids other)
+
+mentionsAuthority : List Int -> Mono -> Bool
+mentionsAuthority ids t =
+  let cells = authCellsIn t empty
+  anyList (id => IdMap.has id cells) ids
 
 -- ── #1468: `.f` on a type whose constructors DISAGREE about `f` is rejected ──
 --
@@ -1256,12 +1308,24 @@ firstFieldName ((FieldAssign fn _) :: _) = Some fn
 -- and those allocate no fresh tyvars, so tyvar numbering is byte-identical.
 export
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
-instantiateRecordShared mctx (RecordInfo paramIds authIds result fields _) =
+instantiateRecordShared mctx = instantiateRecordAt mctx (sharedAuthority mctx)
+
+-- A construction packs: an existential binder is whatever authority the fields
+-- supplied for it carry, as for positional arguments.
+export
+instantiateRecordPacking : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
+instantiateRecordPacking mctx = instantiateRecordAt mctx (id source =>
+  AVar (freshInferenceAuthvar mctx id source))
+
+instantiateRecordAt : ModuleCtx ->
+  (Int -> Option (Ref Authvar) -> Authority) ->
+  RecordInfo ->
+  (RecordSubst, Mono)
+instantiateRecordAt mctx authorityOf (RecordInfo paramIds authIds result fields _) =
   let subst = freshSubst mctx paramIds
   let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
-  let asub =
-    map (id => (id, sharedAuthority mctx id (IdMap.get id cells))) authIds
+  let asub = map (id => (id, authorityOf id (IdMap.get id cells))) authIds
   (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 -- An update repacks a field under an existential binder only where it

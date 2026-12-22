@@ -1,0 +1,63 @@
+-- Unary minus on operands whose syntax does not say their type: a call through
+-- a local function or a partial application, a record field, a tuple
+-- projection, a `Ref` read, an `if`, a `match` and a pipe.  Each negation must
+-- take the operand type typecheck gave it: `Int`, `Float` (signed zero
+-- included) or a fixed-width head.
+--
+-- Read with no engine in the loop: `f x = x * 2` and `g x = x * 2.0`, so the
+-- local calls are -6 and -5.0; `mk a b = a * 10 + b`, so `-mk 2 3` is -23; the
+-- `u8`, `u16` and `u32` negations wrap to `2^n - 1`; `-(-7)` is 7.
+
+import u8 as U8
+import u16 as U16
+import u32 as U32
+
+data P = { x : Int, y : Float }
+
+two : Int -> Int
+two n = n * 2
+
+pickInt : Bool -> Int
+pickInt b = -(if b then 2 else 3)
+
+pickFloat : Bool -> Float
+pickFloat b = -(if b then 2.5 else 0.0)
+
+pairZero : (Float, Int)
+pairZero = (0.0, 1)
+
+main : <Stdout> Unit
+main =
+  let f = x => x * 2
+  let g = x => x * 2.0
+  let mk = a b => a * 10 + b
+  let p = P { x = 7, y = 1.5 }
+  let ri = Ref 4
+  let rf = Ref 4.5
+  println (-f 3)
+  println (-g 2.5)
+  println (-two 3)
+  println (-mk 2 3)
+  println (-p.x)
+  println (-p.y)
+  println (-(fst (8, 1)))
+  println (-(fst (2.5, 1)))
+  println (-(fst pairZero))
+  println (-(fst (-7, 1)))
+  println (-ri.value)
+  println (-rf.value)
+  println (pickInt True)
+  println (pickInt False)
+  println (pickFloat True)
+  println (pickFloat False)
+  println (-(match Some 5
+    Some n => n
+    None => 0))
+  println (-(match Some 1.25
+    Some n => n
+    None => 0.0))
+  println (-(3 |> f))
+  println (-(2.5 |> g))
+  println (-(fst ((1 : U8), 0)))
+  println (-(fst ((1 : U16), 0)))
+  println (-(fst ((1 : U32), 0)))

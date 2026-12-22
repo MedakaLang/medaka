@@ -38,7 +38,6 @@ import types.tc_types.{
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
   ModuleCtx(..),
-  SlotUse(..),
 }
 import types.tc_effects.{beginEffectSummaryScope}
 import types.tc_unify.{freshVar, unify}
@@ -59,6 +58,8 @@ import types.tc_grants.{
   recordFileBound,
   recordForcedBound,
   recordGrantOcc,
+  recordCompositionFileBound,
+  recordInstanceFileBound,
   recordMethodGrants,
   recordTopGrants,
   recordValueFileBound,
@@ -274,12 +275,7 @@ test "a bound whose body has no span is refused when its module's bounds are pla
     (ELoc (Loc "" 1 0 1 0) (EVar "y"))
     (EffRow [narrowRead] None)
   let arrow = arrowOver (EffRow [narrowRead] None)
-  recordValueFileBound
-    m
-    GivenAway
-    (EVar "f")
-    arrow
-    (arrowOver (EffRow [topRead] None))
+  recordValueFileBound m (EVar "f") arrow (arrowOver (EffRow [topRead] None))
   let recorded = (boundKeys m, valueBoundKeys m, codesOf m)
   refuseUnplacedFileBounds m "probe"
   let refused = codesOf m
@@ -317,26 +313,83 @@ test "a file-bound value's type is recorded under its key" =
   let m = scoped ()
   let e = ELoc here (EVar "f")
   let arrow = arrowOver (EffRow [narrowRead] None)
-  recordValueFileBound m GivenAway e arrow (arrowOver (EffRow [topRead] None))
-  recordValueFileBound
-    m
-    GivenAway
-    (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g"))
-    intM
-    intM
+  recordValueFileBound m e arrow (arrowOver (EffRow [topRead] None))
+  recordValueFileBound m (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g")) intM intM
   expectEqual [fileValueKey "probe" e] (valueBoundKeys m)
 
--- Its calls are bounded by the row they are made at, which no slot changed.
-test "a function handed on at its own closed row is not bound again, and one given away is" =
+-- Its body runs in its own row's bound wherever the function goes.
+test "a function used at its own row is not bound again, and one used at another row is" =
   let e = ELoc here (EVar "f")
   let arrow = arrowOver (EffRow [narrowRead] None)
-  let keysOf use =
+  let wide = arrowOver (EffRow [topRead] None)
+  let keysOf ty actual =
     let m = scoped ()
-    recordValueFileBound m use e arrow arrow
+    recordValueFileBound m e ty actual
+    valueBoundKeys m
+  expectAll
+    [
+      expectEqual [] (keysOf arrow arrow),
+      expectEqual [fileValueKey "probe" e] (keysOf arrow wide),
+      -- one read out of a container may not have been bounded at its own row before
+      expectEqual [fileValueKey "probe" e] (keysOf wide arrow),
+    ]
+
+-- An instance is bounded where its row joins what the scheme kept apart: a tail and a
+-- file atom, or two tails.  One tail alone performs through bounded functions only.
+test "a name is bound at its instance only where its declared row can be joined there" =
+  let e = ELoc here (EVar "f")
+  let used = arrowOver (EffRow [narrowRead] None)
+  let keysOf scheme =
+    let m = scoped ()
+    recordInstanceFileBound m e scheme used
+    valueBoundKeys m
+  let tail n = Ref (EUnbound n 0)
+  let joinedTails =
+    arrowOver (EffRow [] (Some (Ref (EJoin 3 0 [tail 1, tail 2]))))
+  expectAll [
+    expectEqual
+      [fileValueKey "probe" e]
+      (keysOf (arrowOver (EffRow [narrowRead] (Some (tail 834))))),
+    expectEqual [fileValueKey "probe" e] (keysOf joinedTails),
+    expectEqual [] (keysOf (arrowOver (EffRow [] (Some (tail 834))))),
+    expectEqual [] (keysOf used),
+    expectEqual [] (keysOf (arrowOver (EffRow [topRead] None))),
+  ]
+
+-- No body has the row of a composition, so it is bounded unless both functions are
+-- bounded at that very row or perform nothing.
+test "a composition is bound where its row is wider than one of its functions'" =
+  let e = ELoc here (EVar "f")
+  let used = arrowOver (EffRow [narrowRead] None)
+  let keysOf parts =
+    let m = scoped ()
+    recordCompositionFileBound m e parts used
     valueBoundKeys m
   expectAll [
-    expectEqual [] (keysOf HandedOn),
-    expectEqual [fileValueKey "probe" e] (keysOf GivenAway),
+    expectEqual [] (keysOf [used, used]),
+    expectEqual [] (keysOf [arrowOver (EffRow [] None), used]),
+    expectEqual
+      [fileValueKey "probe" e]
+      (keysOf [used, arrowOver (EffRow [topRead] None)]),
+  ]
+
+-- An inferred row is a variable until the function's body settles it.
+test "a clause's inferred row is read when the scope around it closes" =
+  let m = scoped ()
+  let body = ELoc here (EVar "x")
+  let ty = freshVar m ()
+  beginEffectSummaryScope m ()
+  recordClauseFileBound
+    m
+    body
+    1
+    (TFun intM (EffRow [] (Some (Ref (EUnbound 835 0)))) ty)
+  recordClauseFileBound m body 1 (arrowOver (EffRow [narrowRead] None))
+  let unsettled = boundKeys m
+  finishFileValueScope m ()
+  expectAll [
+    expectEqual [] unsettled,
+    expectEqual (keyOf here) (boundKeys m),
   ]
 
 -- The bound is recorded once for a body desugaring copied.
@@ -361,7 +414,7 @@ test "a value met at a slot that is still a variable is bound by the arrow the s
   let e = ELoc here (EVar "f")
   let slot = freshVar m ()
   beginEffectSummaryScope m ()
-  recordValueFileBound m GivenAway e slot (freshVar m ())
+  recordValueFileBound m e slot (freshVar m ())
   let unshaped = valueBoundKeys m
   unify m slot (arrowOver (EffRow [narrowRead] None))
   finishFileValueScope m ()
@@ -373,7 +426,7 @@ test "a value met at a slot that is still a variable is bound by the arrow the s
 test "a value whose own type is not a function is not held for a variable slot" =
   let m = scoped ()
   beginEffectSummaryScope m ()
-  recordValueFileBound m GivenAway (ELoc here (EVar "n")) (freshVar m ()) intM
+  recordValueFileBound m (ELoc here (EVar "n")) (freshVar m ()) intM
   match m.mcCells.fileBoundCandidates.value
     [] => pass
     _ => fail "a candidate was held"

@@ -1,5 +1,5 @@
--- A function given away, to a container or as an argument, is bound by the row it has
--- there, though that row is its own: what receives it can call it at `<e>`.  Here
+-- A function is bound by its own row wherever it goes: to a container, as an argument,
+-- or through code whose type is inferred, though what receives it calls it at `<e>`.  Here
 -- `cfgReader`'s row is inferred `cfg/*`, and the call inside it that leads out through
 -- cfg/link is made at a narrower row.  `main` may read outdir/ itself.
 -- run.sh installs cfg/link -> ../outdir/sub.
@@ -51,7 +51,7 @@ through k = k cfgReader
 withOuter : (Unit -> <e> Read) -> <FileRead "outdir/*" | e> String
 withOuter f = run2 f outer
 
--- A parameter handed on was bound by whoever passed it, so a long loop wraps nothing.
+-- A function handed on at its own row is not bound again, so a long loop wraps nothing.
 loop : Cfg -> Int -> <FileRead "cfg/*"> String
 loop f n = if n == 0 then said (f ()) else loop f (n - 1)
 
@@ -73,6 +73,44 @@ cell = Ref (_ => Ok "")
 record : R Cfg
 record = R { run = _ => Ok "", n = 1 }
 
+-- `k`'s type is not known where `cfgReader` is passed to it.
+apply k = k cfgReader outer
+
+-- `h`'s parameter is not known where the function that returns `cfgReader` meets it.
+compose h = (_ => cfgReader) >> h
+
+-- A method returns the function at a variable of its interface, and `wrap` stores it at
+-- a variable of its own.
+interface Make a where
+  make : Int -> a
+
+impl Make (Unit -> <FileRead "cfg/*"> Result String String) where
+  make _ = cfgReader
+
+wrap : Make a => Int -> Option a
+wrap n = Some (make n)
+
+made : Int -> Option Cfg
+made n = wrap n
+
+useMade : Option (Unit -> <e> Read) -> (Unit -> <e2> Read) -> <e | e2> String
+useMade (Some f) g = run2 f g
+useMade None _ = "none"
+
+-- Neither branch is written at the row the two are joined at.
+joined : Int -> (Cfg, Unit -> <FileRead "outdir/*"> Read)
+joined n = (if n == 1 then linkReader else plainReader, outer)
+
+byClause 1 = linkReader
+byClause _ = plainReader
+
+-- `openLink`'s open tail closes where the two branches are joined.
+openLink : Unit -> <FileRead "cfg/link/*" | e> Read
+openLink () = linkReader ()
+
+closed : Int -> (Cfg, Unit -> <FileRead "outdir/*"> Read)
+closed n = (if n == 1 then openLink else plainReader, outer)
+
 main =
   println "outer: \{said (outer ())}"
   println "tuple: \{runPair (cfgReader, outer)}"
@@ -85,3 +123,9 @@ main =
   println "through: \{through withOuter}"
   println "loop: \{loop cfgReader 300000}"
   println "state loop: \{stateLoop (Some (cfgReader, 300000))}"
+  println "applied: \{apply run2}"
+  println "composed: \{compose (f => run2 f outer) ()}"
+  println "made: \{useMade (made 1) outer}"
+  println "joined: \{runPair (joined 1)}"
+  println "clauses: \{runPair (byClause 1, outer)}"
+  println "closed: \{runPair (closed 1)}"

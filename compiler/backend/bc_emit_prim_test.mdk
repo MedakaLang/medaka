@@ -131,7 +131,7 @@ test "framed scalar evidence follows binder identity through locals and captures
     expectEqual (Ok (37, 1, False)) (binaryFramed state "+" "" f f),
     expectEqual (Ok (38, 0, True)) (binaryFramed state "+" "" i i),
     expectEqual (Ok (37, 3, False)) (binaryFramed state "+" "" u u),
-    expectEqual (Ok (53, [1])) (unaryFramed state "-" f),
+    expectEqual (Ok (53, [1])) (unaryFramed state "-" "" f),
     expectErrContains
       "no scalar representation evidence"
       (binaryFramed state "+" "" generic generic),

@@ -35,7 +35,7 @@ exprLoc	Expr	2/43
 extensionBase	Expr	1/43
 fileValueShape	Expr	6/43
 firstSpanBelow	Expr	1/43
-grantExprInner	Expr	7/43
+grantExprInner	Expr	6/43
 grantSpine	Expr	2/43
 graphAliasRow	Decl	1/14
 ifaceMethodRowOf	Decl	2/14
@@ -48,7 +48,7 @@ importDeclNames	Decl	2/14
 importLocOf	Decl	1/14
 importLocReaching	Decl	1/14
 infer	Expr	30/43
-inferExpected	Expr	2/43
+inferExpected	Expr	1/43
 inferOneIfaceDefaults	Decl	2/14
 interfaceRow	Decl	2/14
 isAliasDecl	Decl	2/14
@@ -58,16 +58,17 @@ isDoLoweredAndThenCallee	Expr	1/43
 isDoLoweredAndThenCalleeExpr	Expr	2/43
 isEmptyStringLit	Expr	2/43
 isEvaluated	Expr	2/43
+isFallthrough	Expr	1/43
 isInterfaceDecl	Decl	2/14
+isLambda	Expr	2/43
 isOmittedElse	Expr	1/43
-isPassedOn	Expr	3/43
 isReference	Expr	1/43
-isSpine	Expr	2/43
 lamUnderLoc	Expr	2/43
 leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
-nameArguments	Expr	2/43
+nameArguments	Expr	4/43
 negatedI32Lit	Expr	3/43
+occurrenceName	Expr	1/43
 overlayCachedRows	Decl	1/14
 overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43
@@ -80,6 +81,7 @@ rewriteBinopExpr	Expr	4/43
 rewriteLocalDictExpr	Expr	4/43
 sourceBindingArity	Expr	6/43
 spineArguments	Expr	3/43
+spineNode	Expr	6/43
 stmtCalleeName	Expr	10/43
 tailDeclFaults	Decl	3/14
 takesEvidence	Expr	2/43

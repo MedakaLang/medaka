@@ -109,8 +109,9 @@ public export data CExpr =
   -- of the left operand, the span `types/expr_loc.exprStartLoc` names.  An
   -- engine that cannot print a location ignores it.
   | CBinPrim String CExpr CExpr String Loc
+  -- The 3rd field of a unary node is the operand's scalar tag, as CBinPrim's 4th is.
   -- A unary trap names the operator expression, after its operand has evaluated.
-  | CUnOp String CExpr Loc
+  | CUnOp String CExpr String Loc
   | CTuple (List CExpr)
   | CList (List CExpr)
   -- record create / field access / update (slice 3)
@@ -980,7 +981,7 @@ mapExprBinders f (CIf c t e) =
 mapExprBinders f (CBinPrim op l r tag site) =
   let l2 = mapExprBinders f l
   CBinPrim op l2 (mapExprBinders f r) tag site
-mapExprBinders f (CUnOp op x loc) = CUnOp op (mapExprBinders f x) loc
+mapExprBinders f (CUnOp op x tag loc) = CUnOp op (mapExprBinders f x) tag loc
 mapExprBinders f (CTuple es) = CTuple (map (mapExprBinders f) es)
 mapExprBinders f (CList es) = CList (map (mapExprBinders f) es)
 mapExprBinders f (CRecord name fields) =

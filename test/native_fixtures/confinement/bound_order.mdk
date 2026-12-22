@@ -22,6 +22,39 @@ bump r =
   r := r.value + 100
   1
 
+-- `0` at `V` is a call to `fromInt`, which writes the cell.
+clock : Ref Int
+clock = Ref 0
+
+data V = V Int deriving (Eq)
+
+impl Num V where
+  add (V a) (V b) = V (a + b)
+  sub (V a) (V b) = V (a - b)
+  mul (V a) (V b) = V (a * b)
+  div (V a) (V b) = V (a / b)
+  rem (V a) (V b) = V (a % b)
+  negate (V a) = V (0 - a)
+  abs (V a) = V (abs a)
+  signum (V a) = V (signum a)
+  fromInt n =
+    clock := clock.value + 100
+    V n
+
+boundedV : Unit -> (V -> <FileRead "cfg/*"> Int)
+boundedV () =
+  let k = clock.value
+  (V n) => n + k
+
+-- An operator at a function type is a call of its method, which takes the argument last.
+impl Semigroup (V -> <FileRead "cfg/*"> Int) where
+  append f _ =
+    clock := clock.value + 100
+    f
+
+plainV : V -> <FileRead "cfg/*"> Int
+plainV (V n) = n
+
 main =
   println "bounded: \{bounded (Ref 0) 1}"
   let r = Ref 0
@@ -34,3 +67,10 @@ main =
   println "piped: \{bump u |> bounded u}"
   let v = Ref 0
   println "head: \{(if v.value == 0 then bounded else both v |> (_ => bounded)) v (bump v)}"
+  let w = Ref 0
+  println "annotated: \{(bounded w : Int -> <FileRead "cfg/*"> Int) (bump w)}"
+  let x = Ref 0
+  println "piped head: \{(x |> bounded) (bump x)}"
+  println "literal: \{boundedV () 1}"
+  clock := 1
+  println "operator: \{(plainV ++ plainV) (V clock.value)}"

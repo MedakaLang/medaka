@@ -260,6 +260,54 @@ test "a property body is inferred and must be a Bool" = expectEach [
   ("a Bool", expectEqual [] (errorsOf "prop \"p\" (x : Int) = True")),
 ]
 
+-- `say` performs and `pureOnly` takes a function that does not.  [joins] folds `say` into a
+-- function that performs what its members do.
+performing : String
+performing =
+  """
+extern say : Int -> <Stdout> Int
+data L a = N | C a (L a)
+same : a -> a
+same x = x
+after : (a -> <e> b) -> (b -> <e> c) -> a -> <e> c
+after f g x = g (f x)
+foldL : (b -> a -> <e> b) -> b -> L a -> <e> b
+foldL _ z N = z
+foldL f z (C x xs) = foldL f (f z x) xs
+pureOnly : (Int -> <> Int) -> Int
+pureOnly f = f 0
+isOne : Int -> Bool
+isOne _ = True
+"""
+
+launders : String
+launders = "isOne (pureOnly (same (after say same)))"
+
+joins : String
+joins =
+  "isOne ((foldL (acc g => (u => same (g (acc u)))) (u => 0) (C say N)) 0)"
+
+test "a property's effects are judged as a function's body's are" = expectEach [
+  (
+    "function, pure argument",
+    expectEqual ["T-EFFECT-LEAK"] (errorsOf "\{performing}go _ = \{launders}\n"),
+  ),
+  (
+    "property, pure argument",
+    expectEqual
+      ["T-EFFECT-LEAK"]
+      (errorsOf "\{performing}prop \"p\" (x : Int) = \{launders}\n"),
+  ),
+  (
+    "function, joined row",
+    expectEqual [] (errorsOf "\{performing}go _ = \{joins}\n"),
+  ),
+  (
+    "property, joined row",
+    expectEqual [] (errorsOf "\{performing}prop \"p\" (x : Int) = \{joins}\n"),
+  ),
+]
+
 test "a call of an extern is checked against its declared type, which the module publishes" =
   expectEqual
     (Checked [("foo", "Int -> Int"), ("y", "Int")] ["T-TYPE-MISMATCH"] [])

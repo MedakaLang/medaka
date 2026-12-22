@@ -1,10 +1,12 @@
 addDefinitionOwners : String -> List String -> Map String (Map String Unit) -> Map String (Map String Unit) -> Map String (Map String Unit)
 addScopeOwner : String -> String -> Map String (Map String Unit) -> Map String (Map String Unit)
+appliesFirst : Expr -> Bool
 applyExprs : Expr -> List Expr -> Expr
 armDictSites : PassEvidence -> Arm -> List String
 binopMethodApp : ModuleCtx -> PassEvidence -> String -> Expr -> Expr -> Route -> Expr
 binopRouteSplit : Route -> (Route, List Route)
 bottomGrant : Expr
+boundAnswers : (Expr -> Expr) -> (Expr -> Expr) -> Expr -> Expr
 boundCalleeOutrunsArgument : GraphCtx -> Expr -> Bool
 boundSpine : GraphCtx -> PassEvidence -> Expr -> (List (String, Expr), Expr)
 builtinClassOfMethod : String -> Option BuiltinClass
@@ -67,6 +69,7 @@ implDictPassMethods : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> List ImplM
 implMethodDictArity : ModuleCtx -> IfaceRef -> String -> Int
 insertGrantArrows : Int -> Int -> Ty -> Ty
 isEvaluated : Expr -> Bool
+isOperation : Expr -> Bool
 isReference : Expr -> Bool
 isSourceless : GraphCtx -> Int -> Bool
 isSpine : Expr -> Bool
@@ -127,6 +130,7 @@ setOccurrenceArity : GraphCtx -> PassEvidence -> EvId -> Int -> Unit
 sigPredicateSlot : (IfaceRef, List String) -> PredicateSlot
 siteRDictName : Route -> List String
 siteRDictNamesL : List Route -> List String
+spineNode : Expr -> SpineNode
 topAbsorbs : String -> Expr -> Expr
 topGrantIds : GraphCtx -> String -> String -> List Int
 transitiveImporters : Map String (Map String Unit) -> String -> List (String, List Decl) -> List (String, List Decl)

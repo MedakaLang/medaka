@@ -152,7 +152,7 @@ ceval env (CDecision scrut arms tree) =
 ceval env (CIf c t e) = cevalIf env (ceval env c) t e
 ceval env (CBinPrim op l r tag _) =
   cevalBinPrim op tag (ceval env l) (ceval env r)
-ceval env (CUnOp op e loc) = evalUnopAt loc op (ceval env e)
+ceval env (CUnOp op e _ loc) = evalUnopAt loc op (ceval env e)
 ceval env (CTuple es) = VTuple (map (ceval env) es)
 ceval env (CList es) = VList (map (ceval env) es)
 ceval env (CBlock stmts) = cevalBlock env stmts
@@ -991,7 +991,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "ceval" ((PVar "env") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EApp (EVar "cevalDecision") (EVar "env")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "scrut"))) (EVar "arms")) (EVar "tree")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "cevalIf") (EVar "env")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "c"))) (EVar "t")) (EVar "e")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") PWild)) (EApp (EApp (EApp (EApp (EVar "cevalBinPrim") (EVar "op")) (EVar "tag")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "l"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "r"))))
-(DFunDef false "ceval" ((PVar "env") (PCon "CUnOp" (PVar "op") (PVar "e") (PVar "loc"))) (EApp (EApp (EApp (EVar "evalUnopAt") (EVar "loc")) (EVar "op")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))))
+(DFunDef false "ceval" ((PVar "env") (PCon "CUnOp" (PVar "op") (PVar "e") PWild (PVar "loc"))) (EApp (EApp (EApp (EVar "evalUnopAt") (EVar "loc")) (EVar "op")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CTuple" (PVar "es"))) (EApp (EVar "VTuple") (EApp (EApp (EVar "map") (EApp (EVar "ceval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CList" (PVar "es"))) (EApp (EVar "VList") (EApp (EApp (EVar "map") (EApp (EVar "ceval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "cevalBlock") (EVar "env")) (EVar "stmts")))
@@ -1206,7 +1206,7 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "ceval" ((PVar "env") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EApp (EVar "cevalDecision") (EVar "env")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "scrut"))) (EVar "arms")) (EVar "tree")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "cevalIf") (EVar "env")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "c"))) (EVar "t")) (EVar "e")))
 (DFunDef false "ceval" ((PVar "env") (PCon "CBinPrim" (PVar "op") (PVar "l") (PVar "r") (PVar "tag") PWild)) (EApp (EApp (EApp (EApp (EVar "cevalBinPrim") (EVar "op")) (EVar "tag")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "l"))) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "r"))))
-(DFunDef false "ceval" ((PVar "env") (PCon "CUnOp" (PVar "op") (PVar "e") (PVar "loc"))) (EApp (EApp (EApp (EVar "evalUnopAt") (EVar "loc")) (EVar "op")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))))
+(DFunDef false "ceval" ((PVar "env") (PCon "CUnOp" (PVar "op") (PVar "e") PWild (PVar "loc"))) (EApp (EApp (EApp (EVar "evalUnopAt") (EVar "loc")) (EVar "op")) (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "e"))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CTuple" (PVar "es"))) (EApp (EVar "VTuple") (EApp (EApp (EMethodRef "map") (EApp (EVar "ceval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CList" (PVar "es"))) (EApp (EVar "VList") (EApp (EApp (EMethodRef "map") (EApp (EVar "ceval") (EVar "env"))) (EVar "es"))))
 (DFunDef false "ceval" ((PVar "env") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "cevalBlock") (EVar "env")) (EVar "stmts")))

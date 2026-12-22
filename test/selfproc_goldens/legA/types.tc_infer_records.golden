@@ -1,5 +1,6 @@
 assignedFieldNames : List FieldAssign -> List String
 bestFieldCandidate : String -> Int -> List String -> Option (String, Int) -> Option (String, Int)
+checkFieldReadOpens : ModuleCtx -> String -> String -> RecordInfo -> Mono -> Unit
 checkMissingFields : ModuleCtx -> String -> List String -> Map String Unit -> Unit
 checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
 ctorFieldConflict : ModuleCtx -> HeadKey -> String -> String -> Option CtorFieldConflict
@@ -28,15 +29,19 @@ firstFieldName : List FieldAssign -> Option String
 firstSlotDisagreement : List (String, Int, RecordInfo) -> Option CtorFieldConflict
 firstTypeDisagreement : GraphCtx -> String -> List (String, Int, RecordInfo) -> Option CtorFieldConflict
 inferFieldOfRecord : DynCtx -> Mono -> String -> RecordInfo -> String -> Mono
+instantiateRecordAt : ModuleCtx -> (Int -> Option (Ref Authvar) -> Authority) -> RecordInfo -> (RecordSubst, Mono)
+instantiateRecordPacking : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordUpdate : ModuleCtx -> String -> RecordInfo -> List String -> (RecordSubst, Mono)
 keepBetterField : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyFieldDecls : ModuleCtx -> String -> String -> List (String, RecordInfo)
 knownReceiver : Mono -> Option String
 lookupRecordForReceiver : ModuleCtx -> Mono -> String -> Option RecordInfo
+mentionsAuthority : List Int -> Mono -> Bool
 narrowedPick : ModuleCtx -> List String -> List (String, RecordInfo) -> Option (String, RecordInfo)
 narrowingBlockedByCtorSibling : ModuleCtx -> Option HeadKey -> String -> String -> Bool
 noOwnerFieldMsg : String -> Mono -> String
+onlyProduces : ModuleCtx -> List Int -> Mono -> Bool
 ownerCandidates : ModuleCtx -> List String -> List (String, RecordInfo)
 ownerDeclMatches : GraphCtx -> Ident -> List String -> List (String, RecordInfo)
 ownerDeclOfReceiver : ModuleCtx -> Mono -> String -> List String -> Option (String, RecordInfo)

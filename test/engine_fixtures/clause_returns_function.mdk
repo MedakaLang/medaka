@@ -1,0 +1,51 @@
+-- A clause whose parameters are all supplied has run its body, so a function it
+-- returns is the call's answer: no later clause runs, neither its effects nor
+-- its panic.  A clause group still short of arguments keeps every candidate.
+--
+-- Read with no engine in the loop: `pick 0 3` prints "zero" and is 3; `pick 2 3`
+-- prints "other" and is 5.  `only 0 3` is 3 and never reaches the panic.
+-- `both 0 1 2` is 1 + 2 = 3 and `both 5 1 2` is 5 + 1 + 2 = 8.  `guarded 4 1`
+-- takes the first clause (41) and `guarded (-4) 1` falls through to the second
+-- (1 - 4 = -3).  `choose A 0 3` is an impl method's clause group and is 3.
+-- `k = pick 0` prints "zero" once for two calls.
+
+interface Choose a where
+  choose : a -> Int -> Int -> Int
+
+data T = A
+
+impl Choose T where
+  choose _ 0 = c => c
+  choose _ _ = panic "not for zero"
+
+pick : Int -> <Stdout> (Int -> Int)
+pick 0 =
+  println "zero"
+  c => c
+pick a =
+  println "other"
+  c => a + c
+
+only : Int -> Int -> Int
+only 0 = c => c
+only _ = panic "not for zero"
+
+both : Int -> Int -> Int -> Int
+both 0 b = c => b + c
+both a b = c => a + b + c
+
+guarded : Int -> Int -> Int
+guarded n
+  | n > 0 = c => n * 10 + c
+guarded n = c => c + n
+
+main : <Stdout> Unit
+main =
+  println "\{pick 0 3}"
+  println "\{pick 2 3}"
+  println "\{only 0 3}"
+  println "\{both 0 1 2} \{both 5 1 2}"
+  println "\{guarded 4 1} \{guarded (-4) 1}"
+  println "\{choose A 0 3}"
+  let k = pick 0
+  println "\{k 4} \{k 5}"

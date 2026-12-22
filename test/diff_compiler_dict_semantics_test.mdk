@@ -706,13 +706,13 @@ table = [
   Row {
     entry = "s-predicate-iface-decl-structured-negative/main.mdk",
     label =
-      "STRUCTURED REGISTRY IDENTITY: a structured `zmod.Same (Wrap a)` obligation cannot consume the same-spelled foreign `amod.Same a` evidence; both missing signature coverage and missing impl remain visible",
+      "STRUCTURED REGISTRY IDENTITY: a structured `zmod.Same (Wrap a)` obligation cannot consume the same-spelled foreign `amod.Same (Wrap a)` evidence, and is reported once, as having no instance",
     expCheck = "REJECT",
     expRun = "REJECT",
     expBuild = "REJECT",
     mode = NoValue,
     pinned = "",
-    codes = [Present "T-MISSING-CONSTRAINT", Present "T-NO-IMPL"],
+    codes = [Present "T-NO-IMPL", Absent "T-MISSING-CONSTRAINT"],
   },
   Row {
     entry = "s-predicate-iface-decl-positive/main.mdk",

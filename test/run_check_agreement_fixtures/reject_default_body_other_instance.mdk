@@ -1,0 +1,11 @@
+-- A default body is given its interface at the interface's own variables, and `tw x x`
+-- asks for it at `Tw a a`.
+interface Tw a b where
+  tw : a -> b -> String
+  twice : a -> b -> String
+  twice x _ = tw x x
+
+impl Tw Int String where
+  tw _ s = s
+
+main = println (twice 1 "s")

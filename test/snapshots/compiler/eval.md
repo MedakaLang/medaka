@@ -1,5 +1,5 @@
 # META
-source_lines=6020
+source_lines=6031
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1532,7 +1532,18 @@ collectPartials [v] [] _ = Some v
 collectPartials many [] _ = Some (VMulti (reverseL many))
 collectPartials acc (v :: rest) arg = match applyOpt v arg
   None => collectPartials acc rest arg
-  Some r => if isPartial r then collectPartials (r :: acc) rest arg else Some r
+  Some r =>
+    if isPartial r && not (isLastParamClause v) then
+      collectPartials (r :: acc) rest arg
+    else
+      Some r
+
+-- A clause taking one more argument has run its body once it accepts it, so a
+-- function it returns is the call's answer and no later clause may run.
+isLastParamClause : Value e -> Bool
+isLastParamClause (VClosure _ [_] _ _) = True
+isLastParamClause (VClosureF _ [_] _) = True
+isLastParamClause _ = False
 
 isPartial : Value e -> Bool
 isPartial (VClosure _ _ _ _) = True
@@ -6547,7 +6558,11 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "collectPartials" ((PList) (PList) PWild) (EVar "None"))
 (DFunDef false "collectPartials" ((PList (PVar "v")) (PList) PWild) (EApp (EVar "Some") (EVar "v")))
 (DFunDef false "collectPartials" ((PVar "many") (PList) PWild) (EApp (EVar "Some") (EApp (EVar "VMulti") (EApp (EVar "reverseL") (EVar "many")))))
-(DFunDef false "collectPartials" ((PVar "acc") (PCons (PVar "v") (PVar "rest")) (PVar "arg")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "v")) (EVar "arg")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "collectPartials") (EVar "acc")) (EVar "rest")) (EVar "arg"))) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EVar "isPartial") (EVar "r")) (EApp (EApp (EApp (EVar "collectPartials") (EBinOp "::" (EVar "r") (EVar "acc"))) (EVar "rest")) (EVar "arg")) (EApp (EVar "Some") (EVar "r"))))))
+(DFunDef false "collectPartials" ((PVar "acc") (PCons (PVar "v") (PVar "rest")) (PVar "arg")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "v")) (EVar "arg")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "collectPartials") (EVar "acc")) (EVar "rest")) (EVar "arg"))) (arm (PCon "Some" (PVar "r")) () (EIf (EBinOp "&&" (EApp (EVar "isPartial") (EVar "r")) (EApp (EVar "not") (EApp (EVar "isLastParamClause") (EVar "v")))) (EApp (EApp (EApp (EVar "collectPartials") (EBinOp "::" (EVar "r") (EVar "acc"))) (EVar "rest")) (EVar "arg")) (EApp (EVar "Some") (EVar "r"))))))
+(DTypeSig false "isLastParamClause" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "isLastParamClause" ((PCon "VClosure" PWild (PList PWild) PWild PWild)) (EVar "True"))
+(DFunDef false "isLastParamClause" ((PCon "VClosureF" PWild (PList PWild) PWild)) (EVar "True"))
+(DFunDef false "isLastParamClause" (PWild) (EVar "False"))
 (DTypeSig false "isPartial" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "isPartial" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isPartial" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
@@ -8496,7 +8511,11 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "collectPartials" ((PList) (PList) PWild) (EVar "None"))
 (DFunDef false "collectPartials" ((PList (PVar "v")) (PList) PWild) (EApp (EVar "Some") (EVar "v")))
 (DFunDef false "collectPartials" ((PVar "many") (PList) PWild) (EApp (EVar "Some") (EApp (EVar "VMulti") (EApp (EVar "reverseL") (EVar "many")))))
-(DFunDef false "collectPartials" ((PVar "acc") (PCons (PVar "v") (PVar "rest")) (PVar "arg")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "v")) (EVar "arg")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "collectPartials") (EVar "acc")) (EVar "rest")) (EVar "arg"))) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EVar "isPartial") (EVar "r")) (EApp (EApp (EApp (EVar "collectPartials") (EBinOp "::" (EVar "r") (EVar "acc"))) (EVar "rest")) (EVar "arg")) (EApp (EVar "Some") (EVar "r"))))))
+(DFunDef false "collectPartials" ((PVar "acc") (PCons (PVar "v") (PVar "rest")) (PVar "arg")) (EMatch (EApp (EApp (EVar "applyOpt") (EVar "v")) (EVar "arg")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "collectPartials") (EVar "acc")) (EVar "rest")) (EVar "arg"))) (arm (PCon "Some" (PVar "r")) () (EIf (EBinOp "&&" (EApp (EVar "isPartial") (EVar "r")) (EApp (EVar "not") (EApp (EVar "isLastParamClause") (EVar "v")))) (EApp (EApp (EApp (EVar "collectPartials") (EBinOp "::" (EVar "r") (EVar "acc"))) (EVar "rest")) (EVar "arg")) (EApp (EVar "Some") (EVar "r"))))))
+(DTypeSig false "isLastParamClause" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "isLastParamClause" ((PCon "VClosure" PWild (PList PWild) PWild PWild)) (EVar "True"))
+(DFunDef false "isLastParamClause" ((PCon "VClosureF" PWild (PList PWild) PWild)) (EVar "True"))
+(DFunDef false "isLastParamClause" (PWild) (EVar "False"))
 (DTypeSig false "isPartial" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "isPartial" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isPartial" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))

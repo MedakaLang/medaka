@@ -17,12 +17,11 @@ checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> String -> ImplBodySite -> List (String, HeadVarRoot) -> Option Loc -> Unit
 checkImplSuperContexts : ModuleCtx -> List Decl -> ClassEnv -> Int -> List ImplRow -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> IfaceRef -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> (Map Int Unit, Map Int Unit) -> Option Loc -> List Pat -> Expr -> MethodBodyCheck
-checkMethodRigidityCore : ModuleCtx -> String -> String -> Ty -> List Mono -> List (String, Mono) -> List String -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Option Loc -> Unit
+checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> Option Loc -> Bool
 checkMethodVarsEscaped : ModuleCtx -> String -> Ty -> MethodBodyInstance -> Option Loc -> Unit
 checkPhantomMethods : ModuleCtx -> ClassEnv -> Int -> Unit
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperInstanceContext : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (Unit -> Bool) -> Unit
-checkSurvivorCallObligations : ModuleCtx -> String -> String -> List String -> Ty -> List (String, Mono) -> List (IfaceRef, List Mono, Option Loc) -> Option Loc -> Unit
 cohClassify : CohSweep -> CohImpl -> List Mono -> List Mono -> String -> String -> CohScan -> CohScan
 cohFreshTys : ModuleCtx -> List Ty -> List Mono
 cohHardInScope : CohSweep -> String -> String -> Bool
@@ -64,6 +63,7 @@ firstImplMethodLoc : List ImplMethod -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
 globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
 graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
+headCheckReports : ModuleCtx -> MethodBodyKind -> IfaceRef -> List Mono -> Bool
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
@@ -98,11 +98,12 @@ instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 locatedImpls : Option Loc -> List Decl -> List (Option Loc, Decl)
 methodBodyContext : ModuleCtx -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
+methodBodyGivens : ModuleCtx -> IfaceRef -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyHeadMonos : MethodBodyKind -> List Mono
-methodBodyOwnTyparams : MethodBodyKind -> List String -> List String
 methodConstraintSlotIds : List String -> Ty -> List (String, Mono) -> List Int
 methodLevelConstraintMonos : List String -> Ty -> List (String, Mono) -> List Mono
 narrowedImplHead : String -> ImplBodySite -> String
+noInstanceUnifies : ModuleCtx -> IfaceRef -> List Mono -> Bool
 noteImplMethods : ModuleCtx -> List (String, Mono) -> List Ty -> ImplSource -> List ScopedImplMethod -> Unit
 numCallObls : GraphCtx -> List UObligation -> List UObligation
 numChannelRootSet : List UObligation -> List Mono -> Map String Unit
@@ -112,6 +113,7 @@ phantomMethodMsg : String -> List String -> (String, Ty, List (String, List Kind
 phantomMethodMsgs : CeRow -> List (Option Loc, String)
 pushCoherenceWarning : ModuleCtx -> Option Loc -> String -> Unit
 pushIncompleteImpl : ModuleCtx -> (Option Loc, String) -> Unit
+receiverSlot : IfaceRef -> List String -> MethodBodyInstance -> PredicateSlot
 registerMethodBodyGivens : GraphCtx -> IfaceRef -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> ScopeId -> Unit
 registerMethodBodyGrants : GraphCtx -> IfaceRef -> String -> List Mono -> MethodBodyInstance -> ScopeId -> Unit
 reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> Option Loc -> (IfaceRef, List Mono) -> Unit

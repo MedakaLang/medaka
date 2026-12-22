@@ -1342,7 +1342,7 @@ require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'OpNumLit _ => ()
 require_typecheck_arm liveNumVarGo generalizeGroup 'OpNumLit occ => match findTvarInMono occ id'
 require_typecheck_arm noteNumericObligationChecked checkOneCallObligation '(_, OpNumLit _) =>'
 require_typecheck_arm determineByUniqueInstanceGo determineGoal 'uOblArgs mctx.mcGraph o'
-require_typecheck_arm checkSurvivorObligations checkSurvivorCallObligations 'OpNumLit _ =>'
+require_typecheck_arm checkWrittenGoal fixesDeclaredVariable 'let args = map normalize (uOblArgs mctx.mcGraph o)'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpNumLit _ => match o.pred.args'
 require_typecheck_arm ifaceForConstraintIdGo registerActiveDictVars 'OpNumLit occ => match normalize occ'
 
@@ -1424,7 +1424,6 @@ require_typecheck_arm numObligIds finalizeNumBoundary 'monoUnboundIds request.mr
 require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpExactReturn request =>'
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'request.mrrScope'
 require_typecheck_arm liveNumVarGo generalizeGroup 'findTvarInMono request.mrrOccurrence id'
-require_typecheck_arm checkSurvivorObligations checkSurvivorCallObligations 'OpExactReturn request =>'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpExactReturn request => match methodReturnArgs gctx request'
 require_typecheck_arm ifaceForConstraintIdGo registerActiveDictVars 'OpExactReturn request => match normalize request.mrrOccurrence'
 
@@ -1521,7 +1520,7 @@ fi
 # their ambiguity owner; the one method-body driver captures it inside its own balanced
 # inference window. SCC defaulting remains explicitly unrestricted while its ambiguity channel owns
 # the just-exited level. A test or property body settles as a method body does, after
-# its caller (`inferPropBodiesGo`, `inferTestBodies`) has exited the body's level, so
+# its caller (`inferClosedBody`) has exited the body's level, so
 # its owner is the level just exited.
 numeric_boundaries='blockRecLet blockLet NumBoundaryOwnedMember
 blockLet inferRecordCreate NumBoundaryOwnedMember
@@ -1539,10 +1538,10 @@ printf '%s\n' "$numeric_boundaries" | while read -r reader next disposition; do
   require_typecheck_arm "$reader" "$next" 'nbMembers ='
   require_typecheck_arm "$reader" "$next" 'nbSurvivingIds ='
   if [ "$reader" = settleClosedBody ]; then
-    require_typecheck_arm inferPropBodiesGo inferTestBodies 'exitLevel env.teDyn.dcModule ()'
-    require_typecheck_arm_flat inferPropBodiesGo inferTestBodies 'settleClosedBody env.teDyn.dcModule (tconBuiltin "Bool")'
-    require_typecheck_arm inferTestBodies settleClosedBody 'exitLevel env.teDyn.dcModule ()'
-    require_typecheck_arm_flat inferTestBodies settleClosedBody 'settleClosedBody env.teDyn.dcModule (tconUnresolved "Expectation")'
+    require_typecheck_arm_flat inferTestBodies inferPropBodies 'inferClosedBody env (TestOwner name) [] body (tconUnresolved "Expectation")'
+    require_typecheck_arm_flat inferPropBodies inferClosedBody 'inferClosedBody env (PropOwner name) params body (tconBuiltin "Bool")'
+    require_typecheck_arm inferClosedBody settleClosedBody 'exitLevel mctx ()'
+    require_typecheck_arm_flat inferClosedBody settleClosedBody 'settleClosedBody mctx bodyTy'
     require_typecheck_arm "$reader" "$next" 'let level = mctx.mcCells.currentLevel.value + 1'
     require_typecheck_arm "$reader" "$next" 'NumBoundaryOwnedMethodBody level'
     continue

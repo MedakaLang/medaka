@@ -64,7 +64,8 @@ import types.tc_types.{
   PredicateSlotSeed(..),
   predicateSlotSeed,
   ConstraintReg,
-  DeclaringBinder,
+  DeclaringBinder(..),
+  WrittenContext(..),
   DynCtx,
   dynFor,
   GoalWindow,
@@ -126,7 +127,7 @@ import types.tc_diag_text.{
   qualifiedIfaceLabel,
   requiresUnroutedMsg,
   sigVarGoalMsg,
-  undeclaredConstraintMsg,
+  uncoveredGoalMsg,
 }
 import types.tc_state.{
   callUOblsWindow,
@@ -161,7 +162,7 @@ import types.tc_unify.{
   lowerOwnedRoot, monoUnboundVarLevels, recordOblAt, unifyIn
 }
 import types.tc_decls_types.{fromAstTypeE}
-import types.tc_decls.{constraintIface, constraintVarNames, methodDictArityOf}
+import types.tc_decls.{methodDictArityOf}
 import types.tc_solve_givens.{
   activeDictVarOf,
   givenAnswers,
@@ -201,7 +202,6 @@ import types.tc_solve_entail.{
   univHeadless,
 }
 import types.tc_solve.{
-  answeredOnlyByBindingHead,
   builtinClassPresent,
   collectByParam,
   currentModuleMarks,
@@ -210,6 +210,7 @@ import types.tc_solve.{
   enclosingVarIds,
   goalAnsweredBy,
   goalDefersOpenWorld,
+  goalIdsClaimed,
   goalsOnVar,
   goalWindowOf,
   ifaceRefBare,
@@ -308,7 +309,7 @@ predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 
 -- Project a `UObligation` to the tuple `(iface, argument vector, loc)` that the many
 -- downstream consumers (registerLocalScheme/registerSchemeObligations/
--- checkSigConstraintCoverage/checkMethodRigidityCore/numCallObls/…) read (#838 §5.2).
+-- checkWrittenContext/numCallObls/…) read (#838 §5.2).
 -- The interface keeps its identity: every consumer feeds `schemeObligationsRef` or the
 -- slot table, which are identity-keyed, and `forwardedVecObls` — an UNSIGNED
 -- constrained forwarder's whole scheme context — reaches `schemeObligationsRef`
@@ -1955,49 +1956,102 @@ undeterminedNoImplMsg gctx iface args =
 -- it generalizes (`improveLocalGoals`), its quantified variables turn rigid at
 -- generalization (`declareRigidVars`), each goal improvement leaves on them stays in
 -- its scheme, and each use poses that goal to the binder enclosing the use.
+--
+-- Every other goal over the declared variables must follow from the context (DICT §4
+-- gen-sig): each step of its reduction asks the givens first, exactly, then the
+-- instances, and a predicate left over the caller's variables alone is one the caller
+-- never supplies.
 export
-checkSigVarGoals : ModuleCtx ->
-  DeclaringBinder ->
-  OrdMap Unit ->
-  List (String, Ty, List (String, Mono)) ->
-  List UObligation ->
-  Unit
-checkSigVarGoals mctx binder sigIds sigTvMaps obls
-  | omSize sigIds == 0 = ()
-  | otherwise = each (o => checkSigVarGoal mctx binder sigIds sigTvMaps o) obls
+checkWrittenContext : ModuleCtx -> WrittenContext -> List UObligation -> Unit
+checkWrittenContext mctx ctx obls
+  | omSize ctx.wcRigid == 0 = ()
+  | otherwise = each (o => checkWrittenGoal mctx ctx o) obls
 
-checkSigVarGoal : ModuleCtx ->
-  DeclaringBinder ->
-  OrdMap Unit ->
-  List (String, Ty, List (String, Mono)) ->
-  UObligation ->
-  Unit
-checkSigVarGoal mctx binder sigIds sigTvMaps o =
+checkWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
+checkWrittenGoal mctx ctx o =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let cells = flatMap monoVarCells args
-  match sigCellsOf sigIds cells
-    [] => ()
-    own =>
-      let iface = o.pred.iface
-      let rows = filterList (ieRowOfIface iface) (improvementPool mctx args)
-      let rigidArgs =
-        map (substMono mctx.mcGraph (sigRigidBindings sigIds cells) [] []) args
-      if anyList (rowHeadMatches mctx args) rows
-        && not (anyList (rowHeadMatches mctx rigidArgs) rows)
-        && not (goalGivenAt mctx.mcGraph iface args o.uoScope) then
-        pushTypeErrorOnceAt
-          mctx
-          TMissingConstraint
-          o.loc
-          (sigVarGoalMsg binder sigTvMaps (map tyvarId own) iface args)
-        -- The goal's other variables are explained by this report, so no later
-        -- verdict on a goal over them reports it again.
-        let ownIds = map tyvarId own
-        mctx.mcCells.poisonedVars :=
-          filterList
-              (i => not (containsI i ownIds))
-              (flatMap monoUnboundIds args)
-            ++ mctx.mcCells.poisonedVars.value
+  let iface = o.pred.iface
+  let given =
+    goal vector =>
+      goalGivenAt mctx.mcGraph goal vector o.uoScope
+        || anyList (givenAnswers goal vector) ctx.wcGivens
+  if isEmptyL (sigCellsOf ctx.wcVars cells) || given iface args then
+    ()
+  else if fixesDeclaredVariable mctx ctx.wcVars iface args then
+    let own = map tyvarId (sigCellsOf ctx.wcVars cells)
+    pushTypeErrorOnceAt
+      mctx
+      TMissingConstraint
+      o.loc
+      (sigVarGoalMsg ctx.wcBinder ctx.wcVarMaps own iface args)
+    -- The goal's other variables are explained by this report, so no later
+    -- verdict on a goal over them reports it again.
+    mctx.mcCells.poisonedVars :=
+      filterList (i => not (containsI i own)) (flatMap monoUnboundIds args)
+        ++ mctx.mcCells.poisonedVars.value
+  else
+    each
+      (leaf => reportUncovered mctx ctx o.loc leaf)
+      (goalResiduals
+        { siteFor mctx | sxSite = o.loc }
+        (reqWalkStart ())
+        ctx.wcRigid
+        given
+        ctx.wcReported
+        iface
+        args)
+
+-- [gateRefutes] for a goal over a signature's variables.  The gate leaves such a goal
+-- to generalization while no context in scope claims them (`goalDefersOpenWorld`), and a
+-- signature that declares none never will.
+export
+gateRefutesSigned : ModuleCtx -> IfaceRef -> List Mono -> Bool
+gateRefutesSigned mctx iface args =
+  goalIdsClaimed mctx (flatMap monoUnboundIds args)
+    && gateRefutes mctx iface args
+
+-- The obligation gate reports this goal as having no instance.
+export
+gateRefutes : ModuleCtx -> IfaceRef -> List Mono -> Bool
+gateRefutes mctx iface args =
+  allConcreteHeads args
+    && not (implMatchesU mctx mctx.mcCells.residualUnivRef.value iface args)
+
+-- An instance head accepts the goal while [sigIds] are free and none does while they
+-- are rigid.
+fixesDeclaredVariable : ModuleCtx ->
+  OrdMap Unit ->
+  IfaceRef ->
+  List Mono ->
+  Bool
+fixesDeclaredVariable mctx sigIds iface args =
+  let rows = filterList (ieRowOfIface iface) (improvementPool mctx args)
+  let rigid = sigRigidBindings sigIds (flatMap monoVarCells args)
+  anyList (rowHeadMatches mctx args) rows
+    && not
+      (anyList
+        (rowHeadMatches mctx (map (substMono mctx.mcGraph rigid [] []) args))
+        rows)
+
+-- A predicate that mentions a variable of the body's own is the undetermined goal's.
+reportUncovered : ModuleCtx ->
+  WrittenContext ->
+  Option Loc ->
+  (IfaceRef, List Mono) ->
+  Unit
+reportUncovered mctx ctx loc (iface, args) =
+  let ids = map intToString (dedupI (flatMap monoUnboundIds args))
+  if allList (i => omHasKey i ctx.wcRigid) ids
+    && anyList (i => omHasKey i ctx.wcVars) ids then
+    let code = match ctx.wcBinder
+      DeclaredByMethod _ _ => TImplTooSpecific
+      DeclaredBySignature | DeclaredByAnnotation => TMissingConstraint
+    pushTypeErrorOnceAt
+      mctx
+      code
+      loc
+      (uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps iface args)
 
 -- After the impl head for (iface, args) matched, a CONDITIONAL instance's
 -- `requires` constraints must ALSO be satisfied (`impl Display (a, b) requires
@@ -2040,7 +2094,7 @@ checkNestedReqs sx univ walk iface args loc scope =
 -- by the instance that super goal selects, so that instance's `requires` is part of
 -- the goal's residual at every walk that reduces the goal: the end-of-body checker
 -- (`checkNestedReqs`), a generalizing or signed binder (`residualPredsOf`) and an impl
--- body (`implGoalResiduals`).  The declaration entails the context of the super
+-- body (`goalResiduals`).  The declaration entails the context of the super
 -- instance its head selects (`checkImplSuperContexts`), so only a strictly more
 -- specific super instance adds a goal.  A super goal is entered beside the goal, on the
 -- walk that reached it, as the route walk enters it (`superRoutesAt`), a cycle or
@@ -2330,74 +2384,6 @@ dispatchMonosOf typarams mty occ =
   let pairs = walkDispatch typarams (stripTyConstraints mty) occ
   collectByParam typarams pairs
 
--- the constraint axis of W3: a predicate the body records on a method-scheme
--- var must be entailed by a DECLARED method-level constraint on that var,
--- closed under `requires` (`foldMap : Monoid m => …` whose body's `++` infers
--- `Semigroup m` is entailed; `mk : a -> b` whose body's `42` infers `Num b` is
--- not — a caller instantiates b to a type with no Num impl and evaluation
--- dispatches into nothing).  Obligations on non-scheme vars (body-local
--- literals, impl-head `requires` vars, ground receivers) are skipped — the
--- existing checkImplObligations/defaulting machinery owns those.  [ownTyparams]
--- is non-empty only on the default path: an obligation on one of those
--- (receiver) vars is entailed by the interface itself + requires-closure.
-export
-checkSurvivorObligations : ModuleCtx ->
-  String ->
-  String ->
-  List String ->
-  Ty ->
-  List (String, Mono) ->
-  List UObligation ->
-  Option Loc ->
-  Unit
-checkSurvivorObligations mctx subj ownI ownTps mty extra l0 loc = go l0
-  where
-    go [] = ()
-    go (o :: rest) =
-      -- the obligation's occurrence mono is the FULL instantiated occurrence type (`Int -> a`
-      -- for a literal's `fromInt`); the constrained position is extracted by the
-      -- same declared-type walk checkImplObligations uses.  Dispatch (receiver)
-      -- typarams only, per the F0 stance: a non-receiver typaram is impl-determined.
-      match o.oblProj
-        OpProjected => ()
-        OpMethodOcc otyparams omty occ _ =>
-          checkSurvivorDispatchMonos
-            mctx
-            subj
-            ownI
-            ownTps
-            mty
-            extra
-            o.pred.iface.irName
-            (dispatchMonosOf (dispatchTyparams otyparams) omty occ)
-            loc
-        OpExactReturn request =>
-          checkSurvivorDispatchMonos
-            mctx
-            subj
-            ownI
-            ownTps
-            mty
-            extra
-            request.mrrIface.irName
-            (dispatchMonosOf
-              (dispatchTyparams request.mrrTyparams)
-              request.mrrType
-              request.mrrOccurrence)
-            loc
-        OpNumLit _ =>
-          checkSurvivorDispatchMonos
-            mctx
-            subj
-            ownI
-            ownTps
-            mty
-            extra
-            o.pred.iface.irName
-            o.pred.args
-            loc
-      go rest
-
 -- The head variables are matched as constants, the representation a declared
 -- signature's variables have in every instance matcher (`sigRigidBindings`): an
 -- instance that accepts the goal only by fixing a head variable does not reduce
@@ -2405,21 +2391,23 @@ checkSurvivorObligations mctx subj ownI ownTps mty extra l0 loc = go l0
 -- variables is its own residual, as in a signature's body: no instance reduces it,
 -- a blanket one included.  A reduced goal's super instances contribute their context
 -- too, as in `residualPredsOf`.  The walk is bounded by the shared `requires` measure
--- and solves each goal once (`solvedOnWalk`), as in `residualPredsOf`; [headIds] and
--- [givens] are fixed for the walk `checkImplHeadGoal` starts.
+-- and solves each goal once (`solvedOnWalk`), as in `residualPredsOf`.  The reduction
+-- ends at a goal [given] accepts, and leaves out a goal [reported] accepts, which has its
+-- report already.
 export
-implGoalResiduals : SiteCtx ->
+goalResiduals : SiteCtx ->
   ReqWalk ->
   OrdMap Unit ->
-  List PredicateSlot ->
+  (IfaceRef -> List Mono -> Bool) ->
+  (IfaceRef -> List Mono -> Bool) ->
   IfaceRef ->
   List Mono ->
   List (IfaceRef, List Mono)
-implGoalResiduals sx walk0 headIds givens iface0 args0 = go walk0 iface0 args0
+goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 args0
   where
     go walk iface args
-      | anyList (givenAnswers iface args) givens = []
-      | not (anyConcreteHead args) = [(iface, args)]
+      | given iface args = []
+      | not (anyConcreteHead args) = unreported iface args
       | otherwise =
         match (reqWalkReported
           sx.sxModule
@@ -2436,13 +2424,7 @@ implGoalResiduals sx walk0 headIds givens iface0 args0 = go walk0 iface0 args0
               univ
               iface
               (map (substMono sx.sxModule.mcGraph toRigid [] []) args))
-              None =>
-                if implMatchesU sx.sxModule univ iface args
-                  || answeredOnlyByBindingHead sx.sxModule headIds iface args
-                  || not (allConcreteHeads args) then
-                  [(iface, args)]
-                else
-                  []
+              None => unreported iface args
               Some (subst, reqs) =>
                 let own =
                   flatMap
@@ -2470,57 +2452,7 @@ implGoalResiduals sx walk0 headIds givens iface0 args0 = go walk0 iface0 args0
                       own
                       iface
                       args)))
-
-export
-checkSurvivorDispatchMonos : ModuleCtx ->
-  String ->
-  String ->
-  List String ->
-  Ty ->
-  List (String, Mono) ->
-  String ->
-  List Mono ->
-  Option Loc ->
-  Unit
-checkSurvivorDispatchMonos mctx subj ownI ownTps mty extra oi l0 loc = go l0
-  where
-    go [] = ()
-    go (dm :: rest) =
-      match survivorNameOf dm extra
-        Some vname =>
-          if survivorObligationEntailed mctx ownI ownTps oi vname mty then
-            ()
-          else
-            pushTypeErrorOnceAt
-              mctx
-              TImplTooSpecific
-              loc
-              (undeclaredConstraintMsg subj mty oi vname)
-        None => ()
-      go rest
-
--- entailment base per var kind: a RECEIVER typaram (default path only) is
--- entailed by the owning interface itself + requires-closure, and by the method's
--- declared `=>` constraints on it; a method-level var by its declared `=>`
--- constraints + requires-closure.
-survivorObligationEntailed : ModuleCtx ->
-  String ->
-  List String ->
-  String ->
-  String ->
-  Ty ->
-  Bool
-survivorObligationEntailed mctx ownIface ownTyparams oiface vname mty
-  | contains vname ownTyparams =
-    contains oiface (ifaceSelfAndSupers mctx ownIface)
-      || entailedByDeclared mctx oiface vname mty
-  | otherwise = entailedByDeclared mctx oiface vname mty
-
--- the method-scheme var name whose post-unify root [omono] resolves to, if any
-survivorNameOf : Mono -> List (String, Mono) -> Option String
-survivorNameOf omono extraMap = match normalize omono
-  TVar cell => survivorNameOfId (tyvarId cell) extraMap
-  _ => None
+    unreported iface args = if reported iface args then [] else [(iface, args)]
 
 export
 survivorNameOfId : Int -> List (String, Mono) -> Option String
@@ -2528,27 +2460,6 @@ survivorNameOfId _ [] = None
 survivorNameOfId id ((n, m) :: rest) = match normalize m
   TVar cell => if tyvarId cell == id then Some n else survivorNameOfId id rest
   _ => survivorNameOfId id rest
-
--- is [oiface] within the `requires`-closure of the method-level constraints
--- declared on var [vname] in [mty]?  ifaceSelfAndSupers — NOT expandSupersPairs,
--- whose WS-1b user-iface guard deliberately skips prelude chains (a dict-SLOT
--- policy), while entailment here must see them (`Monoid m =>` entails the
--- prelude `Semigroup m`).
-entailedByDeclared : ModuleCtx -> String -> String -> Ty -> Bool
-entailedByDeclared mctx oiface vname mty =
-  contains
-    oiface
-    (flatMap (ifaceSelfAndSupers mctx) (declaredIfacesOn vname mty))
-
--- the interfaces the method's own signature constrains [vname] with
-declaredIfacesOn : String -> Ty -> List String
-declaredIfacesOn vname (TyConstrained cs t) =
-  map
-      constraintIface
-      (filterList (c => contains vname (constraintVarNames c)) cs)
-    ++ declaredIfacesOn vname t
-declaredIfacesOn vname (TyEffect _ _ t) = declaredIfacesOn vname t
-declaredIfacesOn _ _ = []
 
 -- AFTER body inference: for each method of the impl that dispatches the element
 -- (return-position OR, on the emit path, argument-position), register the requires'
@@ -2742,6 +2653,12 @@ registerMember mctx m scope ifaceMonos argVecs =
 -- `registerEachActive`, which has keyed many ids onto one `requires` slot all along.
 --
 -- A predicate the context writes twice is one slot (`dedupPredicateSlots`).
+export
+withKnownSupers : ModuleCtx -> List PredicateSlot -> List PredicateSlot
+withKnownSupers mctx slots =
+  slots
+    ++ flatMap (s => map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
+
 export
 declaredPredicateSlots : List (IfaceRef, List Mono) ->
   List (List Mono) ->

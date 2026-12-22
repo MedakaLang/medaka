@@ -15,6 +15,7 @@ import types.route_key.{
   evSiteHeadIn,
   evSiteLitIn,
   evSiteRouteIn,
+  evSiteScalarIn,
   evidenceLookup,
   siteHeadResultIn,
   siteLitResultIn,
@@ -109,6 +110,8 @@ test "an operator site answers the route published under its id" =
   expectAll [
     expectEqual "scalar Float" (routeShape (evSiteRouteIn idx (EvId "m" 7))),
     expectEqual "key Num|V|" (routeShape (evSiteRouteIn idx (EvId "m" 8))),
+    expectEqual "Float" (evSiteScalarIn idx (EvId "m" 7)),
+    expectEqual "" (evSiteScalarIn idx (EvId "m" 8)),
   ]
 
 -- A node built after inference was never marked, so no table has an entry for it.

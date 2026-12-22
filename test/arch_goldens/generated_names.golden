@@ -262,6 +262,7 @@ tools.test_pins rowPrefix "\{pinOrigin}: [[pin]] #\{intToString i}" unspellable	
 tools.test_pins_io ledgerName "medaka-test-pins.toml" unspellable	1
 tools.test_report propRowPrefix "\{propRowLead}\{name}\" [\{engine}\{propRowArrow}" unspellable	1
 types.repr ppEffectPrefix "" unspellable	1
+types.repr standInName "%sig\{intToString id}" unspellable	1
 types.runtime_types runtimeTypeName "RTBool" unspellable	1
 types.runtime_types runtimeTypeName "RTChar" unspellable	1
 types.runtime_types runtimeTypeName "RTCon" unspellable	1

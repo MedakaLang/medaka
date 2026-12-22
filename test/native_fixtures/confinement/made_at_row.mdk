@@ -1,0 +1,131 @@
+-- A function is bounded at the row it is made at, whatever makes it: an instance of a
+-- name whose declared row is still open or keeps two rows apart, a composition, or an
+-- annotation inside a longer call.  Each function below has the row `cfg/*` and reads
+-- through cfg/link, and `wide` calls it where all of FileRead is allowed.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+wide : (Unit -> <FileRead> Read) -> <FileRead> String
+wide k = match k ()
+  Ok _ => "Ok"
+  Err e => "Err \{e}"
+
+name : String -> String
+name s = s
+
+warm : Unit -> <FileRead "cfg/*"> Unit
+warm () =
+  let _ = readFile "cfg/\{name "a.txt"}"
+  ()
+
+peek : Unit -> <FileRead "cfg/link/*"> Read
+peek () = readFile "cfg/link/a.txt"
+
+-- An open tail, on a name that also takes a dictionary, on a method, and on a function
+-- spelled like a method of the prelude.
+load : Eq a => a -> Unit -> <FileRead "cfg/*" | e> Read
+load _ () = readFile "cfg/link/a.txt"
+
+constrained : Unit -> <FileRead "cfg/*"> Read
+constrained = load 1
+
+interface Source a where
+  fetch : a ->
+    (Unit -> <e> Unit) ->
+    Unit ->
+    <FileRead "cfg/*" | e> Result String String
+  fetchAgain : a ->
+    (Unit -> <e> Unit) ->
+    Unit ->
+    <FileRead "cfg/*" | e> Result String String
+  fetchAgain _ k () =
+    k ()
+    readFile "cfg/link/a.txt"
+
+data Files = Files
+
+impl Source Files where
+  fetch _ k () =
+    k ()
+    readFile "cfg/link/a.txt"
+
+method : Unit -> <FileRead "cfg/*"> Read
+method = fetch Files (_ => ())
+
+defaultMethod : Unit -> <FileRead "cfg/*"> Read
+defaultMethod = fetchAgain Files (_ => ())
+
+hash : Unit -> <FileRead "cfg/*" | e> Read
+hash () = readFile "cfg/link/a.txt"
+
+shadow : Unit -> <FileRead "cfg/*"> Read
+shadow = hash
+
+-- Two rows that are one at the instance.
+after : (Unit -> <e> a) -> (Unit -> <f> b) -> Unit -> <e | f> b
+after j k () =
+  let _ = j ()
+  k ()
+
+twoTails : Unit -> <FileRead "cfg/*"> Read
+twoTails = after warm peek
+
+readBoth : (p : String) ->
+  (q : String) ->
+  Unit ->
+  <FileRead p, FileRead q> Result String String
+readBoth p q () =
+  let _ = readFile p
+  readFile q
+
+twoNamed : Unit -> <FileRead "cfg/*"> Read
+twoNamed = readBoth "cfg/\{name "a.txt"}" "cfg/link/a.txt"
+
+readNamed : (p : String) -> Unit -> <FileRead p> Result String String
+readNamed p () = readFile p
+
+named : Unit -> <FileRead "cfg/*"> Read
+named = readNamed "cfg/\{name "link/a.txt"}"
+
+composed : Unit -> <FileRead "cfg/*"> Read
+composed = warm >> peek
+
+composedBack : Unit -> <FileRead "cfg/*"> Read
+composedBack = (_ => readFile "cfg/link/a.txt") << warm
+
+-- The annotated part of a longer call begins with a pipe, or with a field.
+steps : Int -> Int -> Unit -> <FileRead "cfg/link/*"> Read
+steps _ _ () = readFile "cfg/link/a.txt"
+
+data Tool = Tool { run : Int -> Int -> Unit -> <FileRead "cfg/link/*"> Read }
+
+tool : Tool
+tool = Tool { run = steps }
+
+-- A function chosen by a guard has its bound, and the call that ends the guards has none.
+chosen : Int -> Unit -> <FileRead "cfg/*"> Read
+chosen n
+  | n == 0 = peek
+  | otherwise = _ => readFile "cfg/a.txt"
+
+-- One named authority is one grant however long the loop is.
+countDown : (p : String) -> Int -> <FileRead p> Read
+countDown p n = if n == 0 then readFile p else countDown p (n - 1)
+
+main =
+  println "constrained: \{wide constrained}"
+  println "method: \{wide method}"
+  println "default: \{wide defaultMethod}"
+  println "shadow: \{wide shadow}"
+  println "two tails: \{wide twoTails}"
+  println "two named: \{wide twoNamed}"
+  println "named: \{wide named}"
+  println "composed: \{wide composed}"
+  println "composed back: \{wide composedBack}"
+  let piped = (1 |> steps : Int -> Unit -> <FileRead "cfg/*"> Read) 2
+  println "piped: \{wide piped}"
+  let field = (tool.run 1 : Int -> Unit -> <FileRead "cfg/*"> Read) 2
+  println "field: \{wide field}"
+  println "chosen: \{wide (chosen 0)}"
+  println "chosen inside: \{wide (chosen 1)}"
+  println "count: \{wide (_ => countDown "cfg/a.txt" 300000)}"

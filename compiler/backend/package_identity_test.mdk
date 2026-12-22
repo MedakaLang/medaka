@@ -368,7 +368,7 @@ test "identity inventory allocation scales linearly" =
 
 test "a unary-only source file receives a native site identity" =
   let site = Loc "unary.mdk" 4 2 4 8
-  let body = CUnOp "-" (CLit (LInt 7)) site
+  let body = CUnOp "-" (CLit (LInt 7)) "" site
   let cp =
     CProgram
       [CBind "main" [CClause [] body] noDeclLoc noBinderId]

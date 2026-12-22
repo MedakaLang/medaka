@@ -409,30 +409,53 @@ against the directory that holds it, so renaming that directory changes what a
 host-made relative link names. A path through such a link is still checked
 against every bound as it was entered.
 
-The arrow a function is checked against is the arrow its slot ends with, not the
-one it has when the function is first met. A constructor field typed `Unit ->
-<e> a` takes its row from the `Effect` index the value is declared at, so a
-function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead
-"cfg/*"> a`, is bounded by `"cfg/*"` when it is later run, whoever runs it. A
-row still open when its scope closes is one a declaration quantifies, and the
-bound belongs to whoever instantiates it. In `half () = Pair reader`, with
-`reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is `<FileRead
-"cfg/link/*" | e>`, and `reader` is stored before any caller chooses `e`.
+**A function runs inside the file bound of its own row, from where it is made.** The body
+of a function, a lambda, a clause or a method runs inside the bound of the row its type
+ends with, whether that row is written or inferred, and a function of several clauses or
+branches bounds each of them by the joined row. So a function needs nothing from the place
+that calls it, stores it or passes it on: in `(cfgReader, other)`, handed whole to a
+function that takes a `(Unit -> <e> a, b)`, `cfgReader` reads what its own row admits.
+A clause whose guards all fail goes on to the next clause: the bound holds the guards, the
+clause's `where` values and its answers, and not the step to the next clause.
 
-The slot's shape is read as late as its row: a slot that is a type variable when
-the function is met, as the first parameter of `push : a -> List a -> List a` is
-in `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
-bound by that arrow. The members of a list or array literal, and the head of a
-cons, flow into the element type they are joined at. In a composition `g >> h`
-(and `h << g`) the result of `g` flows into the parameter of `h` as an argument
-does, so a function that `g` returns is bound by that parameter's arrow.
+**A row no body has is bounded where it is made.** Two expressions make one. A name's
+instance does when its declared row leaves something for the use to join:
 
-A function given away, as an argument or a member of a container, is bound by
-its slot's row even where that row is its own. What receives it can call it at
-an open row: a `(Unit -> <FileRead "cfg/*"> a, b)` is passed on whole where a
-`(Unit -> <e> a, b)` is taken, and the call inside, at `<e>`, has no bound of
-its own. A function that a parameter names needs none when it is handed on: the
-caller that passed it bound it at that type.
+- an open tail beside a file element. `openRead : Unit -> <FileRead "cfg/link/*" | e> a`,
+  used at `<FileRead "cfg/*">`, is bounded by `"cfg/*"`;
+- two tails. `after : (Unit -> <e> a) -> (Unit -> <f> b) -> Unit -> <e | f> b`, given a
+  function at `"cfg/*"` and one at `"cfg/link/*"`, returns a function at `"cfg/*"`;
+- a named authority: `readNamed : (p : String) -> Unit -> <FileRead p> a` at an argument the
+  checker knows only as `"cfg/*"`.
+
+This holds for a method, a default and a constrained name as for any other. A composition
+makes one too: `g >> h` has the join of the two rows and is bounded by it. A row that is one
+tail alone needs no bound of its own, since it performs only through functions bounded at
+that same row.
+
+**A function used at another row takes that row's bound as well as its own.** The use is an
+argument, a member of a container, a branch of an `if` or a `match`, a result checked
+against a signature, or an annotation, and the bound is the one of the arrow the
+expression ends with there, read when the scope around it closes. A constructor field typed
+`Unit -> <e> a` takes its row from the `Effect` index the value is declared at, so a
+function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead "cfg/*"> a`,
+is bounded by `"cfg/*"`. A slot that is a type variable when the function is met, as the
+first parameter of `push : a -> List a -> List a` is in `push (f x) rest`, is an arrow once
+`rest` settles `a`. The members of a list or array literal, and the head of a cons, are used
+at the element type they are joined at. In a composition `g >> h` (and `h << g`) the result
+of `g` is used at the parameter of `h`, as an argument is.
+
+**A function stored while its row is open is bounded where it is called.** A row still open
+when its scope closes is one a declaration quantifies. In `half () = Pair reader`, with
+`reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is `<FileRead "cfg/link/*" |
+e>`, and `reader` is stored before any caller chooses `e`. A use of `half` that makes the
+value a `Pair <FileRead "cfg/*">` has no expression left to bound, so the index says which
+calls the checker admits and does not by itself hold `reader` to the canonical files of
+`"cfg/*"`. What holds it is the row it is called at, every closed row around that call,
+`main`'s included (below), and the row it is read out at when it is then used at another.
+Taken out and handed at its own row to code that calls it at a wider one, it has only that
+wider bound. Write the index closed on the helper, or annotate the function before it is
+stored, to bound it there.
 
 **A call runs inside the file bound of the row it is called at**: the row of the
 arrow the callee is applied at, read when the scope around the call closes. This
@@ -453,7 +476,10 @@ the body an instance or a default gives it runs inside that row's file bound.
 
 A bound can refuse a call and changes nothing else. In `f a b`, where `f a`
 returns a bounded function, `a` and `b` are both evaluated before `f` is
-applied, as they are without the bound.
+applied, as they are without the bound. An annotation and a pipe are part of
+the application they stand in: `(f a : T) b` and `(a |> f) b` are evaluated in
+the same order. So is an operator whose method returns the function: `(f ++ g) b`
+evaluates `b` before it calls `append`.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -940,7 +966,11 @@ FileRead) = Tok Int (List (Handle p))` is refused as a phantom export, and a
 carrying head is applied anywhere and proves its index through the ordinary
 argument route, in any order of inference. Three further consequences: a
 field read outside a pattern of a field under an existential binder recovers
-the domain's top for that binder, since a read cannot open it; an update of
+the domain's top for that binder, since a read cannot open it, and is refused
+(`T-AUTHORITY-EXISTENTIAL-SCOPE`) where the field's type does not only produce
+the binder: in `look : String @p -> <Env p> String`, or under an index, the top
+would admit an argument the value never did, so such a field is reached by a
+pattern; an update of
 such a record replaces every field that mentions the binder or none of them,
 since one binder cannot name two values at different authorities; and an
 unsigned binding whose authority variable occurs in no argument position of
@@ -1022,9 +1052,10 @@ the scope's value type nor reach anything older than the scope
 (`T-AUTHORITY-ESCAPE`); a row the scope performs at it is checked against the
 enclosing declaration as any row is, so only the label bare admits it, and an
 inferred row publishes it as the domain's top — the safe over-approximation of
-§4. A `let` or `do` pattern cannot open an existential
+§4. A `let` pattern cannot open an existential
 (`T-AUTHORITY-EXISTENTIAL-SCOPE`): it has no end at which the escape could be
-checked. Only `Authority` existentials exist; a type or row existential is a
+checked. The pattern of a `do` bind is the clause of a function whose body is the
+rest of the block, and that body is its scope. Only `Authority` existentials exist; a type or row existential is a
 parse error.
 
 Each effect label has resolved declaration identity `(origin, name)`, independent
@@ -1130,6 +1161,10 @@ outermost effect annotation, such as `value : <Audit> Unit`, bounds the binding'
 forcing computation; an effect on an arrow instead bounds application. For an
 ordinary binding with no written forcing annotation, infer its forcing row
 independently of the annotated value type. An explicit `<>` promises pure forcing.
+An annotation on an expression or a local value bounds no forcing: the expression is
+evaluated where it stands, as part of the body around it. A row its type leads with,
+written or through an alias, is refused (`T-EFFECT-KIND-MISMATCH`). The body of a `test`
+or a `prop` is judged as a binding's body with no written row.
 An interface method without a forcing annotation also promises pure forcing:
 generic clients must not depend on inspecting the selected implementation. Method
 occurrences use the interface's declared forcing contract, shared with its value

@@ -40,9 +40,9 @@ import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   setFunConstraintDeclared, setMethodPredicateSlots, ScopeClass(..),
   BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
-  OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
-  GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
+  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
+  DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
   MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..), ModuleMarking(..),
   ModuleSeed(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..),
   ObligationSite(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
@@ -139,10 +139,12 @@ import types.tc_solve.{
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
+  beginEffectContract,
   beginEffectSummaryScope,
   borrowedEffectCells,
   checkEffectEscape,
   checkUndeterminedRetEffVars,
+  finishEffectContract,
   finishEffectSummaryScopeKeeping,
   flushPendingEscapes,
   freshEffectSummary,
@@ -159,11 +161,12 @@ import types.tc_state.{
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkSigVarGoals, finalizeNumBoundary,
-  liveNumVarGo, funSlotTableAfterPass, numConstrainedIds,
-  registerConstraintRegs, registerInferredConstraints,
-  rejectUndeterminedVectors, rejectWithheldAmbiguity, setModulePredicateSlots,
-  tiedSurvivors, undeterminedVectorVerdict
+  callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
+  declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
+  funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
+  registerInferredConstraints, rejectUndeterminedVectors,
+  rejectWithheldAmbiguity, setModulePredicateSlots, tiedSurvivors,
+  undeterminedVectorVerdict
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
@@ -182,16 +185,15 @@ import types.tc_decls_types.{
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
-  declareRigidVars, infer, inferExpected, inferMemberClauses, preunifySigsEx,
+  declareRigidVars, inferExpected, inferMemberClauses, preunifySigsEx,
   valueSpanLoc
 }
 import types.tc_groups.{
-  GoalMarks(..), checkLetRecDecls, checkRecursiveValue,
-  checkSigConstraintCoverage, checkSigsEscaped, checkSigsFixedByExpansive,
-  checkSigsOverExpansive, checkSigsTooGeneral, declRefNames, depGraphMap,
-  groupClauses, groupNames, isLetrecGroup, memberForce, memberVerdicts,
-  nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
-  sccProtectedSignatureIds, sccSchemes
+  GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
+  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
+  declRefNames, depGraphMap, groupClauses, groupNames, isLetrecGroup,
+  memberForce, memberVerdicts, nestedRequireGoals, quantifiableAuthorities,
+  registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1162,11 +1164,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
 -- prepass-marked EDictAt/EMethodAt route refs inside resolve.
 -- Runs unconditionally: the native property runner compiles props as well as
 -- the interpreter running them. Infer prop_body; unify t_bool.
--- A prop body is inferred and elaborated exactly as a `test` body is, so its
--- operators dispatch through the instance the typechecker chose.
-inferPropBodies : TcEnv -> List Decl -> Unit
-inferPropBodies env prog = inferPropBodiesGo env prog
-
 -- A scope opened under `parent`, at the module's current level, in `parent`'s module.
 childScope : ModuleCtx -> ScopeId -> ScopeOwner -> ScopeId
 childScope mctx parent owner =
@@ -1178,74 +1175,53 @@ childScope mctx parent owner =
     (Scopes.scopeFrame store parent).sfModuleId
     owner
 
-inferPropBodiesGo : TcEnv -> List Decl -> Unit
-inferPropBodiesGo _env [] = ()
-inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
-  -- The body's checks are located at the body (the declaration has no span),
-  -- and its type at the value it returns.
-  let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
-  let local = extendPropParams env params
-  enterLevel env.teDyn.dcModule ()
-  let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope = childScope env.teDyn.dcModule parentScope (PropOwner name)
-  openScope env.teDyn.dcModule bodyScope
-  let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
-  let callMark = wMark env.teDyn.dcModule.mcCells.obls
-  let dictMark = goalsMark env.teDyn.dcModule.mcGraph ()
-  unifyIn
-    (dynAtIfSome (valueSpanLoc body) env.teDyn)
-    (infer local body)
-    (tconBuiltin "Bool")
-  exitLevel env.teDyn.dcModule ()
-  settleClosedBody
-    env.teDyn.dcModule
-    (tconBuiltin "Bool")
-    oblMark
-    callMark
-    dictMark
-  closeScope env.teDyn.dcModule ()
-  inferPropBodiesGo outer rest
-inferPropBodiesGo env (_ :: rest) = inferPropBodiesGo env rest
-
--- Phase 127 (restored 2026-07-11): typecheck each `test "…" = body` body,
--- requiring it to have type `Expectation` (a nullary TCon, so a plain nominal
--- unify).  Unlike props, test bodies ARE dict-passed (their `expectEqual`/… calls
--- come from `import test`), so this runs on the normal inference path with binop
--- stamping enabled (no snapshot/restore).  Without this, `test "x" = 1 + "str"`
--- and `test "x" = 42` slipped through `check` with zero diagnostics.
+-- A `test` body has type `Expectation` and a `prop` body, over its parameters, `Bool`.
+-- #1110: `Expectation` is declared by `stdlib/test.mdk`, a user-space module the
+-- checker has no declaration of in view, so its head is `tconUnresolved`: §8 I6.2's
+-- program-global identity is the language's own types' alone.
 inferTestBodies : TcEnv -> List Decl -> Unit
-inferTestBodies _env [] = ()
-inferTestBodies outer ((DTest _ name body) :: rest) =
+inferTestBodies env prog = each go prog
+  where
+    go (DTest _ name body) =
+      inferClosedBody
+        env
+        (TestOwner name)
+        []
+        body
+        (tconUnresolved "Expectation")
+    go _ = ()
+
+inferPropBodies : TcEnv -> List Decl -> Unit
+inferPropBodies env prog = each go prog
+  where
+    go (DProp _ name params body) =
+      inferClosedBody env (PropOwner name) params body (tconBuiltin "Bool")
+    go _ = ()
+
+-- The body of a declaration nothing calls: a binding group of its own, whose rows and
+-- authorities are solved where it ends as a top-level binding's are.
+inferClosedBody : TcEnv -> ScopeOwner -> List PropParam -> Expr -> Mono -> Unit
+inferClosedBody outer owner params body bodyTy =
   -- The body's checks are located at the body (the declaration has no span),
   -- and its type at the value it returns.
   let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
-  enterLevel env.teDyn.dcModule ()
-  let parentScope = captureScope env.teDyn.dcModule ()
-  let bodyScope = childScope env.teDyn.dcModule parentScope (TestOwner name)
-  openScope env.teDyn.dcModule bodyScope
-  let oblMark = wMark env.teDyn.dcModule.mcCells.implObls
-  let callMark = wMark env.teDyn.dcModule.mcCells.obls
-  let dictMark = goalsMark env.teDyn.dcModule.mcGraph ()
-  -- #1110: `Expectation` is declared by `stdlib/test.mdk`, a USER-SPACE module —
-  -- the checker fabricates this head from a literal and has no decl in view, so
-  -- there is no identity to acquire.  `tconUnresolved`, not `tconBuiltin`: the
-  -- language does not provide `Expectation`, and claiming §8 I6.2's
-  -- program-global identity for a type some module declares would be a lie the
-  -- shared carrier type cannot object to.
+  let mctx = env.teDyn.dcModule
+  let local = extendPropParams env params
+  enterLevel mctx ()
+  let savedRoots = beginEffectContract mctx pureRow bodyTy
+  openScope mctx (childScope mctx (captureScope mctx ()) owner)
+  let oblMark = wMark mctx.mcCells.implObls
+  let callMark = wMark mctx.mcCells.obls
+  let dictMark = goalsMark mctx.mcGraph ()
   unifyIn
     (dynAtIfSome (valueSpanLoc body) env.teDyn)
-    (inferExpected env body (tconUnresolved "Expectation"))
-    (tconUnresolved "Expectation")
-  exitLevel env.teDyn.dcModule ()
-  settleClosedBody
-    env.teDyn.dcModule
-    (tconUnresolved "Expectation")
-    oblMark
-    callMark
-    dictMark
-  closeScope env.teDyn.dcModule ()
-  inferTestBodies outer rest
-inferTestBodies env (_ :: rest) = inferTestBodies env rest
+    (inferExpected local body bodyTy)
+    bodyTy
+  settleFieldReads mctx True
+  finishEffectContract env.teDyn savedRoots
+  exitLevel mctx ()
+  settleClosedBody mctx bodyTy oblMark callMark dictMark
+  closeScope mctx ()
 
 -- A test or property body is a numeric boundary that publishes no polymorphic
 -- result: nothing after it can determine its variables.  A variable below the
@@ -1799,11 +1775,26 @@ processSCC outer sigs grouped0 members =
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
   determineByUniqueInstance env.teDyn.dcModule unownedIds groupObls
-  checkSigVarGoals
+  -- Signed members' contexts are what callers supply, so a body that needs more would
+  -- run with a dictionary nobody passed.
+  checkWrittenContext
     env.teDyn.dcModule
-    DeclaredBySignature
-    protectedSigIds
-    sigTvMaps
+    WrittenContext {
+      wcBinder = DeclaredBySignature,
+      wcVarMaps = sigTvMaps,
+      wcVars = protectedSigIds,
+      wcRigid = protectedSigIds,
+      -- An unsigned member poses its goals over a signed one's variables outside
+      -- that signature's scope, and it is the signature that must give them.
+      wcGivens =
+        flatMap
+          (reg =>
+            withKnownSupers
+              env.teDyn.dcModule
+              (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
+          regs,
+      wcReported = gateRefutesSigned env.teDyn.dcModule,
+    }
     groupObls
   let verdicts =
     memberVerdicts
@@ -1844,19 +1835,6 @@ processSCC outer sigs grouped0 members =
     (callUOblsWindow env.teDyn.dcModule callN0
       ++ nestedRequireGoals env.teDyn.dcModule unownedIds liveIds groupObls)
   rejectWithheldAmbiguity env.teDyn.dcModule unownedIds withheld groupObls
-  -- Signature constraint soundness: a signed member whose body induces an
-  -- interface constraint on one of its own quantified vars that its declared `=>`
-  -- context (superclass-closed) does NOT cover severs the constraint for callers
-  -- → wrong-dictionary dispatch (a silent wrong answer).  Reject at the def-site.
-  -- Runs on every path; the census over compiler+stdlib+sqlite was 0 new failures.
-  checkSigConstraintCoverage
-    env.teDyn.dcModule
-    regs
-    sigs
-    sigTvMaps
-    callOblsDelta
-    addedObls
-    schemes
   registerInferredConstraints
     env.teDyn.dcModule
     sigs
@@ -1865,7 +1843,7 @@ processSCC outer sigs grouped0 members =
     scopedSchemes
   -- From here on every instance-head matcher holds this group's declared variables
   -- rigid; the group's own generalization above reads them as free variables, so a
-  -- goal `checkSigVarGoals` rejected is not reported a second time.
+  -- goal `checkWrittenContext` rejected is not reported a second time.
   declareRigidVars env.teDyn.dcModule (omKeys protectedSigIds)
   dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see

@@ -96,7 +96,7 @@ test "ordinary call modes" =
         CRangeList unit (var "f") False,
         CRangeArray (var "f") unit True,
         CIf unit (var "f") unit,
-        CUnOp "-" (var "f") noDeclLoc,
+        CUnOp "-" (var "f") "" noDeclLoc,
         CBinPrim "+" unit (var "f") "" noDeclLoc,
       ]),
     example

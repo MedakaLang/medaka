@@ -1,0 +1,18 @@
+-- `relay` has no signature, so the goals its call to `value` leaves are over `value`'s
+-- variables, and it is `value`'s context that gives them.
+interface Tweak a b where
+  tweak : b -> a -> a
+
+impl Tweak Float Int where
+  tweak _ x = x + 1.0
+
+impl Tweak Float Bool where
+  tweak _ x = x * 2.0
+
+value : (Tweak a Int, Tweak a Bool) => Int -> a -> a
+value n x = if n == 0 then x else tweak True (tweak 1 (relay (n - 1) x))
+
+-- lint-disable-next-line rule-missing-signature
+relay n x = value n x
+
+main = println (relay 1 2.5)

@@ -1,0 +1,15 @@
+-- `look` takes the authority `Job` hides.  A read does not open it, and seen at the
+-- domain's top the function would accept any name.
+data Job = Job (p : Authority Env) {
+  name : String @p,
+  look : String @p -> <Env {"HOME"}> String,
+}
+
+lookHome : String @({"HOME"}) -> <Env {"HOME"}> String
+lookHome s = optionOr "unset" (getEnv s)
+
+job : Job
+job = Job "HOME" lookHome
+
+main : <Env {"HOME"}, Stdout> Unit
+main = println (job.look "SECRET")

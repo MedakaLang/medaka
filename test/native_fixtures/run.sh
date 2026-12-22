@@ -734,13 +734,48 @@ ref write: $slot_refusal
 record: $slot_refusal
 through: $slot_refusal
 loop: $slot_refusal
-state loop: $slot_refusal"
+state loop: $slot_refusal
+applied: $slot_refusal
+composed: $slot_refusal
+made: $slot_refusal
+joined: $slot_refusal
+clauses: $slot_refusal
+closed: $slot_refusal"
+confine_case made_at_row . "constrained: $slot_refusal
+method: $slot_refusal
+default: $slot_refusal
+shadow: $slot_refusal
+two tails: $slot_refusal
+two named: $slot_refusal
+named: $slot_refusal
+composed: $slot_refusal
+composed back: $slot_refusal
+piped: $slot_refusal
+field: $slot_refusal
+chosen: $slot_refusal
+chosen inside: Ok
+count: Ok"
+confine_case guarded_bound . "inferred: Ok Ok
+written: Ok Ok Ok
+refused: $slot_refusal
+pattern: Ok
+in guard: guard ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
+in where: $slot_refusal
+after where: next
+returned: $slot_refusal
+returned next: Ok Ok
+method: $slot_refusal
+method next: Ok"
 confine_case bound_order . "bounded: 1
 bounded: 101
 plain: 101
 both: 402
 piped: 101
-head: 101" interp
+head: 101
+annotated: 101
+piped head: 101
+literal: 101
+operator: 1" interp
 confine_case local_function_first . "other granted
 other granted" interp
 confine_case stream_refusal . '("ENOTCAPABLE", "ENOTCAPABLE")'

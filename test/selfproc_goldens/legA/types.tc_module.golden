@@ -43,9 +43,9 @@ importedCtorTypeDeclsFirstWins : List Decl -> Int -> DeclEnvs -> List Decl
 importedCtorTypeDeclsLastWins : List Decl -> Int -> DeclEnvs -> List Decl
 importedMethodBindingNames : GraphCtx -> String -> List Decl -> List (String, String) -> List String
 importedSchemeOblEntries : List Decl -> List ((String, String), List VecObl) -> List (String, List VecObl)
+inferClosedBody : TcEnv -> ScopeOwner -> List PropParam -> Expr -> Mono -> Unit
 inferMembers : TcEnv -> List (String, Ty) -> Map String (List (List Pat, Expr)) -> List ScopedMember -> Unit
 inferPropBodies : TcEnv -> List Decl -> Unit
-inferPropBodiesGo : TcEnv -> List Decl -> Unit
 inferTestBodies : TcEnv -> List Decl -> Unit
 initStepOf : InitRules -> String -> ModuleSeed -> ModuleBindings -> List Decl -> ModuleCtx -> DeclEnvs -> (EvId -> Option (List Route)) -> (List TcDiag, List (String, List String) -> List (String, List String))
 initViolationDiag : Option Loc -> InitViolation -> TcDiag
