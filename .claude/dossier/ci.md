@@ -1,17 +1,26 @@
 # `ci.yml` — incident narrative and measurement history
 
-## ThinLTO intermediates in the single build job
+## Codegen caches in the single build job
 
-The single CI build opts into caching lld's content-addressed ThinLTO objects
-under runner scratch. This does not restore a compiler binary or its provenance
-stamps: the build still starts from the committed seed and lld decides each
-object's key from the current link. The namespace includes the actual compiler,
-linker and GC archive hashes, runner image, and partition/build scripts. If the
-identity cannot be established, the action builds without the cache. Scheduled
-and explicitly dispatched runs publish an archive capped at 256 MiB; PR and
-merge-queue runs can restore it without writing their own archives. The separate
-seed-health job does not opt in. The hosted build log records cache restore/save
-and link timings for checking the cache's benefit.
+The single CI build caches two directories under runner scratch: the partition
+cache (each partition's compiled bitcode, keyed by
+`test/build_native_medaka.sh` on the partition's IR, the toolchain and the
+flags) and lld's content-addressed ThinLTO objects. This does not restore a
+compiler binary or its provenance stamps: the build still starts from the
+committed seed, and each object's key comes from the current build. The
+namespace includes the actual compiler, linker and GC archive hashes and the
+runner image; a change to the build scripts prefers a matching archive and
+otherwise takes any archive of the same toolchain. If the identity cannot be
+established, the action builds without the caches. Scheduled and explicitly
+dispatched runs publish an archive (192 MiB of partition objects, 256 MiB of
+ThinLTO objects at most); PR and merge-queue runs can restore it without
+writing their own. The separate seed-health job does not opt in.
+
+Measured on the dev box on 2026-12-22 (4 codegen jobs, unchanged source, the
+CI starting state of a seed-bootstrapped emitter and no stamps): stage A plus
+stage B took 779 CPU-s with empty caches and 298 CPU-s with full ones. One
+build leaves about 90 MB of partition objects and 73 MB of ThinLTO objects.
+A PR that edits the compiler hits less than that.
 
 `.github/workflows/ci.yml` itself now carries only short, imperative, number-free invariant
 statements. This file holds the post-mortems, measurements, and dated-run-ID paragraphs that used
