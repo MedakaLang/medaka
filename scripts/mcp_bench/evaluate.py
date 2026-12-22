@@ -223,7 +223,8 @@ def grade(args, task, before, after, answer, name):
             given = {" ".join(m.groups()).removeprefix(PROJECT + "/")
                      for m in re.finditer(check["item"], blocks[-1] if blocks else answer, re.M)}
             expected = set(check["expected"])
-            wrong = expected - given if check["side"] == "missing" else given - expected
+            wrong = expected - given if check["side"] == "missing" else (
+                given - expected - set(check.get("optional", [])))
             passed, detail = bool(given) and not wrong, "\n".join(sorted(wrong))
             count = {"count": len(wrong), "of": len(expected)}
         elif kind == "words":

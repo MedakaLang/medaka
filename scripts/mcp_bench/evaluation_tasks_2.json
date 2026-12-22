@@ -531,7 +531,7 @@
     ]
    ],
    "prompt": "This is a server written in Medaka. Somebody has just edited lib/tid.mdk. Run every test file test/*_test.mdk that imports it, directly or through other modules, and report. Some tests fail, and one test never ends; the other tests of its file must be reported all the same. Change nothing in the project and fix nothing. End with one code block: for each file with failing tests a line `test/name_test.mdk N`, N being the number of failing tests without the one that never ends, and a last line `HANGS` followed by the name of the test that never ends.",
-   "basis": "Running all 16 files with the edited module, each test of the file that hangs on its own; with the original module all of them pass.",
+   "basis": "Running all 16 files with the edited module, each test of the file that hangs on its own; with the original module all of them pass. One test of ratelimit_test.mdk compares amounts of allocated memory, does not reach lib/tid.mdk from the module it tests, and fails in some runs and passes in others; naming it is neither required nor wrong.",
    "checks": [
     {
      "id": "all-files-and-counts",
@@ -541,7 +541,6 @@
      "expected": [
       "test/blob_routes_test.mdk 12",
       "test/lexicon_write_test.mdk 9",
-      "test/ratelimit_test.mdk 1",
       "test/repo_tid_test.mdk 6",
       "test/tid_sequence_test.mdk 2"
      ]
@@ -554,9 +553,11 @@
      "expected": [
       "test/blob_routes_test.mdk 12",
       "test/lexicon_write_test.mdk 9",
-      "test/ratelimit_test.mdk 1",
       "test/repo_tid_test.mdk 6",
       "test/tid_sequence_test.mdk 2"
+     ],
+     "optional": [
+      "test/ratelimit_test.mdk 1"
      ]
     },
     {
@@ -570,7 +571,7 @@
     }
    ],
    "reference": {
-    "answer": "```\ntest/blob_routes_test.mdk 12\ntest/lexicon_write_test.mdk 9\ntest/ratelimit_test.mdk 1\ntest/repo_tid_test.mdk 6\ntest/tid_sequence_test.mdk 2\nHANGS a stopped clock reaches a later timestamp one step at a time\n```"
+    "answer": "```\ntest/blob_routes_test.mdk 12\ntest/lexicon_write_test.mdk 9\ntest/repo_tid_test.mdk 6\ntest/tid_sequence_test.mdk 2\nHANGS a stopped clock reaches a later timestamp one step at a time\n```"
    }
   },
   {
