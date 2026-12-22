@@ -1,0 +1,52 @@
+-- Host text the system resolver would read as an IPv4 number that is not
+-- written as one is refused by every operation that takes a host, before any
+-- name lookup: `010.0.0.1` would reach 8.0.0.1, and the others 127.0.0.1. A
+-- dotted quad, an IPv6 address and a name go through.
+import async.{run}
+import io_error.{IoError}
+import net.{connect, listen, resolve}
+import net_async.{connectWithin}
+import time.duration.{seconds}
+
+outcome : Result IoError a -> String
+outcome (Ok _) = "ok"
+outcome (Err e) = "\{debug e.kind} \{debug e.subject}"
+
+refused : List String
+refused = [
+  "010.0.0.1",
+  "127.1",
+  "0x7f.0.0.1",
+  "2130706433",
+  "0x7f000001",
+  "127.0.0.01",
+  "1.2.3.256",
+  "1.2.3.4.5",
+  "127.0.0.1.",
+  "example.0x1",
+  "example.1",
+]
+
+main =
+  each (h => println "resolve \{h}: \{outcome (resolve h)}") refused
+  println "connect: \{outcome (connect "127.1" 1)}"
+  println "listen: \{outcome (listen "127.1" 0)}"
+  println
+    "connectWithin: \{outcome (run (connectWithin (seconds 1) "127.1" 1))}"
+  each
+    (h => println "resolve \{h}: \{outcome (resolve h)}")
+    [
+      "127.0.0.1",
+      "::1",
+      "::ffff:127.0.0.1",
+    ]
+  -- A name that only starts with digits, or ends in a part that is not a
+  -- number, is looked up. Which name-lookup error comes back depends on the
+  -- machine, so only the refusal is ruled out.
+  each
+    (h => println "\{h} is looked up: \{debug (not (isRefused (resolve h)))}")
+    ["127.0.0.1.invalid", "1a.0b1.invalid", "0xg"]
+
+isRefused : Result IoError a -> Bool
+isRefused (Ok _) = False
+isRefused (Err e) = e.code == "EINVAL"

@@ -1,5 +1,5 @@
 # META
-source_lines=394
+source_lines=400
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP connections and name resolution.
@@ -15,6 +15,12 @@ stages=DESUGAR,MARK
    Every operation returns `Result IoError a`. A failed `connect` or
    `listen` names the host and port it was given as the error's subject;
    a failed operation on a handle has no subject.
+
+   A host is a name or an address. An IPv4 address is written as four
+   decimal numbers with no leading zeros. The other spellings some systems
+   accept, such as `127.1`, `010.0.0.1` and `2130706433`, are an error of
+   kind `io_error.InvalidInput`: the system would read them as a different address
+   from the one they seem to name.
 
    Networking works only in a program built for the native backend: the
    interpreter does not bind the `net` primitives, and the WebAssembly
