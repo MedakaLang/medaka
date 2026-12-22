@@ -34,12 +34,25 @@ void mdk_gc_configure(void) {
 #endif
 
 /* A ./medaka linked or copied as `medaka_emitter` is the emitter: many scripts
- * run a file of that name.  compiler/driver/medaka_cli.mdk reads the variable. */
+ * run a file of that name.  compiler/driver/medaka_cli.mdk reads the variable.
+ * As the emitter it answers `buildFingerprint` with the emitter's digest, which
+ * the build writes into this file's translation unit beside ./medaka's own
+ * (test/build_native_medaka.sh, the provenance object). */
+extern const char mdk_emitter_fingerprint_str[];
+extern const char *mdk_build_fingerprint_said;
+
 void mdk_program_named(int argc, char **argv) {
-  if (argc < 1 || argv[0] == NULL) return;
-  const char *slash = strrchr(argv[0], '/');
-  if (strcmp(slash != NULL ? slash + 1 : argv[0], "medaka_emitter") == 0)
-    setenv("MEDAKA_EMITTER_MODE", "1", 1);
+  const char *mode = getenv("MEDAKA_EMITTER_MODE");
+  int emitter = mode != NULL && strcmp(mode, "1") == 0;
+  if (!emitter && argc >= 1 && argv[0] != NULL) {
+    const char *slash = strrchr(argv[0], '/');
+    if (strcmp(slash != NULL ? slash + 1 : argv[0], "medaka_emitter") == 0) {
+      setenv("MEDAKA_EMITTER_MODE", "1", 1);
+      emitter = 1;
+    }
+  }
+  if (emitter && mdk_emitter_fingerprint_str[0] != '\0')
+    mdk_build_fingerprint_said = mdk_emitter_fingerprint_str;
 }
 
 /* Whether stdin holds input it has already taken from the descriptor, which poll

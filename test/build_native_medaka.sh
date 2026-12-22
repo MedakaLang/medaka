@@ -86,6 +86,39 @@ FORCE_EMITTER_REBUILD="${FORCE_EMITTER_REBUILD:-0}"
 # re-link (~55 s) over the binary it just downloaded. See stage B below.
 SKIP_CLI_LINK_IF_FRESH="${SKIP_CLI_LINK_IF_FRESH:-0}"
 
+# ---- ONE STAGE: the developer's loop ---------------------------------------------
+# `medaka` runs as the emitter when started as `medaka_emitter` or under
+# MEDAKA_EMITTER_MODE=1, so a tree needs one binary, and the binary that compiles a
+# tree need not be built from it: an earlier `medaka` will do, as stage A's emitter
+# always was one. A default build keeps such a binary, the BUILDER, under
+# .medaka/builder/, has it compile the CLI graph, installs the result as ./medaka and
+# hard-links that as ./medaka_emitter. Stage A is not taken.
+#
+# What differs from two stages is the machine code of ./medaka: it is the work of the
+# builder's code generator, where two stages give the tree's own. So two stages are
+# taken whenever that could matter or one cannot be:
+#   MEDAKA_TWO_STAGE=1, or CI set (the fixpoint, the seed and a release are two-stage);
+#   FORCE_EMITTER_REBUILD=1, an explicit output path, MEDAKA_LINK_ENTRY;
+#   a source that decides generated code differs from the builder's: compiler/backend,
+#     compiler/ir and runtime/ (FP_CODEGEN);
+#   no builder is kept yet, or it crashed, or its IR does not fit the runtime's ABI.
+# A two-stage build leaves its ./medaka as the builder of the builds after it, so the
+# builder changes only then. That is deliberate: what the builder keeps between runs
+# is keyed on its identity.
+#
+# A tree the builder REJECTS (exit 1 or 3: a parse error, a diagnostic) fails the
+# build with its diagnostics, at once: no second emitter, no seed bootstrap. A tree
+# whose own compiler would accept what the builder rejects needs MEDAKA_TWO_STAGE=1
+# once, which also makes the result the builder.
+MEDAKA_TWO_STAGE="${MEDAKA_TWO_STAGE:-}"
+[ -z "$MEDAKA_TWO_STAGE" ] && [ -n "${CI:-}" ] && MEDAKA_TWO_STAGE=1
+BUILDER_DIR="$ROOT/.medaka/builder"
+BUILDER="$BUILDER_DIR/medaka_emitter"
+BUILDER_STAMP="$BUILDER_DIR/codegen.srcstamp"
+# The stdlib package object of the last build and the key it was emitted under: a
+# one-stage link needs a package before the binary that emits this tree's exists.
+PKG_KEEP_DIR="$ROOT/.medaka/package"
+
 # ---- PARALLEL CODEGEN: ThinLTO on BOTH links (issues #2681, #2725) --------------
 # ON BY DEFAULT where the LLVM tools it needs are actually present, and used for
 # BOTH links this script performs: stage A's emitter and stage B's ./medaka CLI.
@@ -503,6 +536,14 @@ BUILD_BEGAN="$WORK/began"
 FP_FULL="$(src_fingerprint_full)"
 FP_COMPILER="$(src_fingerprint_compiler)"
 FP_RUNTIME="$(src_fingerprint_runtime)"
+# The sources that decide what code is generated for a given program and what
+# runtime it is linked with. A builder kept from a tree where these differ does not
+# stand in for this tree's own emitter (see ONE STAGE).
+FP_CODEGEN="$( ( cd "$ROOT" && find -H compiler/backend compiler/ir -name '*.mdk' -not -name '*_test.mdk' -print \
+    | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s\n' "$f"
+      cat "$f"
+    done; printf 'runtime %s\n' "$FP_RUNTIME" ) | hash_stream | cut -d' ' -f1 )"
 
 # What the emitter and the CLI of this build may claim to be built from. Each is
 # replaced when the claim would be false, and is what the binary carries and its
@@ -685,6 +726,11 @@ cli_key_for() {
     "$(cache_tag "${CLI_OPT:--O2}")" "$(cache_tag "$1")" "$GC_LINK" "$(cache_tag "$BUILD_COMMIT")" "$(cache_tag "$BUILD_DATE")"
 }
 CLI_KEY="$(cli_key_for "$PCG_MODE")"
+# A one-stage ./medaka is the same compiler in other machine code. It is stored under
+# a key of its own, so a two-stage build is never served one; a one-stage build takes
+# either.
+CLI_KEY_ONE=""
+[ -n "$CLI_KEY" ] && CLI_KEY_ONE="$CLI_KEY-one"
 
 # Each entry is two files: <key>.bin (the binary) and <key>.sha (the digest of exactly
 # those stored bytes). Validation recomputes the digest BEFORE the entry is copied
@@ -812,6 +858,7 @@ fi
 # ---- COLD START: no native emitter yet -> bootstrap emitter_v0 from the seed ----
 # Tolerant: a lagging committed seed must NOT abort the build (it builds a working
 # emitter_v0 from the current-source re-emission, which then compiles current source).
+cold_start() {
 if [ ! -x "$EMITTER" ]; then
   rm -f "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
@@ -822,6 +869,18 @@ if [ ! -x "$EMITTER" ]; then
     echo "FAIL: cold bootstrap did not produce $EMITTER"; exit 1
   fi
 fi
+}
+
+# One stage or two (see ONE STAGE). Decided here, ahead of the cold start, which a
+# one-stage build has no use for: it never runs $EMITTER to compile.
+ONE_STAGE=0
+if [ "$MEDAKA_TWO_STAGE" != "1" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
+   && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] && [ -n "$PCG_BIN" ] \
+   && [ -x "$BUILDER" ] && [ -s "$PKG_KEEP_DIR/package.o" ] \
+   && [ "$(cat "$BUILDER_STAMP" 2>/dev/null)" = "$FP_CODEGEN" ]; then
+  ONE_STAGE=1
+fi
+[ "$ONE_STAGE" = "1" ] || cold_start
 
 # ---- Resolve section-level dead-code-elim flags (issue #120) --------------------
 # -ffunction-sections/-fdata-sections put each fn/global in its own section so the
@@ -1126,10 +1185,19 @@ case "$(uname -s)" in
 esac
 
 # pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
+# PKG_WITH, when set, is a `medaka` to emit it with in place of $EMITTER.
+PKG_WITH=""
+pkg_emit() {
+  if [ -n "$PKG_WITH" ]; then
+    MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
+  else
+    MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
+  fi
+}
 pkg_build() {
   _pk_dir="$1"; _pk_opt="$2"
   _pk_t0="$(date +%s)"
-  if ! MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB" > "$_pk_dir/package" 2>"$_pk_dir/error"; then
+  if ! pkg_emit > "$_pk_dir/package" 2>"$_pk_dir/error"; then
     return 1
   fi
   if ! abi_matches "$_pk_dir/package"; then
@@ -1188,10 +1256,28 @@ reseed_emitter() {
   [ "$_reseed_rc" = 0 ] && [ -x "$EMITTER" ]
 }
 
+# builder_emit BINARY OUT_LL ERR_FILE TARGET_MDK: a `medaka` as the emitter, over
+# a graph. 0: IR that fits the runtime. 3: it rejected the tree (a parse error or a
+# diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
+builder_emit() {
+  MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
+  case "$?" in
+    0) abi_matches "$2" && return 0
+       echo "the builder's IR does not match runtime ABI $ABI_VERSION" >> "$3"
+       return 4 ;;
+    1|3) return 3 ;;
+    *) return 4 ;;
+  esac
+}
+
 # emit_graph OUT_LL ERR_FILE TARGET_MDK — run the emitter over a graph; on
 # failure, reseed once and retry. Returns the (final) emitter exit status.
 emit_graph() {
   out_ll="$1"; err_file="$2"; target="$3"
+  if [ "$ONE_STAGE" = "1" ]; then
+    builder_emit "$BUILDER" "$out_ll" "$err_file" "$target"
+    return $?
+  fi
   if "$EMITTER" "$RUNTIME" "$CORE" "$target" "$SELFHOST" "$STDLIB" > "$out_ll" 2>"$err_file"; then
     abi_matches "$out_ll" && return 0
     echo "emitter IR does not match runtime ABI $ABI_VERSION" >> "$err_file"
@@ -1218,6 +1304,13 @@ emit_graph() {
 # A build-cache hit above already wrote $SRC_STAMP, so it lands in this same skip arm.
 STAMP_FP=""
 [ -f "$SRC_STAMP" ] && STAMP_FP="$(cat "$SRC_STAMP" 2>/dev/null)"
+# Whether ./medaka_emitter is this tree's: a one-stage build replaces it if not.
+EMITTER_CURRENT=0
+if [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
+  EMITTER_CURRENT=1
+fi
+# A function, unindented: a one-stage build whose builder fails takes it late.
+stage_a() {
 if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ -x "$EMITTER" ] && [ -n "$STAMP_FP" ] && [ "$STAMP_FP" = "$FP_FULL" ] && toolchain_matches "$EMITTER_TOOLCHAIN_STAMP"; then
   echo "stage A: emitter up-to-date (source and toolchain fingerprints unchanged) — skipping rebuild."
 else
@@ -1335,6 +1428,13 @@ else
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
 fi
+EMITTER_CURRENT=1
+}
+if [ "$ONE_STAGE" = "1" ]; then
+  echo "stage A: not taken — $BUILDER compiles this tree (one stage; MEDAKA_TWO_STAGE=1 for two)."
+else
+  stage_a
+fi
 
 # ---- ENTRY MODE: one compiler entry instead of the CLI ----------------------------
 # test/build_oracles.sh builds the multicall oracle here: a compiler-sized module
@@ -1385,7 +1485,8 @@ if [ "$FORCE_EMITTER_REBUILD" != "1" ] && [ "$SKIP_CLI_LINK_IF_FRESH" = "1" ] \
    && [ -n "$CLI_RUNTIME_STAMP_FP" ] && [ "$CLI_RUNTIME_STAMP_FP" = "$FP_RUNTIME" ] \
    && toolchain_matches "$CLI_TOOLCHAIN_STAMP"; then
   echo "stage B: medaka up-to-date (compiler, runtime and toolchain fingerprints unchanged) — skipping rebuild."
-elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && cache_get "$CLI_KEY" "$OUT" "$CLI_TOOLCHAIN_STAMP"; then
+elif [ "$FORCE_EMITTER_REBUILD" != "1" ] && { cache_get "$CLI_KEY" "$OUT" "$CLI_TOOLCHAIN_STAMP" \
+    || { [ "$ONE_STAGE" = "1" ] && cache_get "$CLI_KEY_ONE" "$OUT" "$CLI_TOOLCHAIN_STAMP"; }; }; then
   # Reached even with SKIP_CLI_LINK_IF_FRESH unset: a cache hit costs a file copy, so
   # there is nothing for the default "always relink" policy to buy here. The key pins
   # the compiler source, the runtime source, the -O level and the two provenance strings
@@ -1403,12 +1504,43 @@ else
   CLI_OPT="${CLI_OPT:--O2}"
   PKG_DIR="$WORK/package"
   mkdir -p "$PKG_DIR"
+  # The package a one-stage build links first is the last build's. PKG_KEPT says it
+  # was emitted from these sources by their own emitter (PKG_KEY: FP_FULL covers the
+  # emitter's closure, the stdlib and runtime/), so it is also the one to ship.
+  PKG_KEY="$(printf '%s\n' "$FP_FULL" "$ABI_VERSION" "$CLI_OPT" "$FP_TOOLCHAIN" | hash_stream | cut -d' ' -f1)"
+  PKG_KEPT=0
+  if [ "$ONE_STAGE" = "1" ]; then
+    echo "stage B: builder -> medaka_cli.ll ..."
+    emit_graph "$CLI_LL" "$WORK/emit.err" "$CLI"
+    _one_rc=$?
+    case "$_one_rc" in
+      0) if cp "$PKG_KEEP_DIR/package.o" "$PKG_DIR/kept.o" 2>/dev/null && [ -s "$PKG_DIR/kept.o" ]; then
+           [ "$(cat "$PKG_KEEP_DIR/key" 2>/dev/null)" = "$PKG_KEY" ] && PKG_KEPT=1
+         else
+           echo "stage B: the kept stdlib package is gone, so this build takes two stages."
+           ONE_STAGE=0
+         fi ;;
+      3) echo "FAIL: this tree does not compile. The builder, a medaka built from earlier source, says:"
+         cat "$WORK/emit.err"
+         echo "(If the compiler in this tree would accept it: MEDAKA_TWO_STAGE=1 make medaka.)"
+         exit 1 ;;
+      *) echo "stage B: the builder could not compile this tree, so this build takes two stages. It said:"
+         sed -n '1,12p' "$WORK/emit.err"
+         ONE_STAGE=0 ;;
+    esac
+    if [ "$ONE_STAGE" != "1" ]; then
+      cold_start
+      stage_a
+    fi
+  fi
+  if [ "$ONE_STAGE" != "1" ]; then
   echo "stage B: package: emitting the stdlib package beside the CLI emit ..."
   pkg_build "$PKG_DIR" "$CLI_OPT" &
   PKG_PID=$!
   echo "stage B: medaka_emitter -> medaka_cli.ll ..."
   if ! emit_graph "$CLI_LL" "$WORK/emit.err" "$CLI"; then
     echo "FAIL (emitter crashed compiling medaka_cli.mdk):"; cat "$WORK/emit.err"; exit 1
+  fi
   fi
   trim_unit "$CLI_LL"
   [ -s "$CLI_LL" ] || { echo "FAIL: empty IR for medaka_cli.mdk"; cat "$WORK/emit.err"; exit 1; }
@@ -1476,20 +1608,34 @@ else
     CLI_FP="$(printf 'moved %s\n' "$FP_COMPILER" | hash_stream | cut -d' ' -f1)"
     CLI_KEY=""
   fi
-  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\n#include "%s"\n' \
-    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
+  # The sixth is what this binary answers as the emitter (runtime/medaka_cli_gc.c):
+  # FP_FULL, the digest ./medaka_emitter's stamp is compared with. Empty when a source
+  # moved, as stage A leaves it.
+  CLI_EMITTER_FP="$FP_FULL"
+  [ "$CLI_FP" = "$FP_COMPILER" ] || CLI_EMITTER_FP=""
+  printf 'const char mdk_build_fingerprint_str[] = "%s";\nconst char mdk_build_commit_str[] = "%s";\nconst char mdk_build_date_str[] = "%s";\nconst long long mdk_gc_initial_heap_bytes = 134217728;\nconst char mdk_emitter_fingerprint_str[] = "%s";\n#include "%s"\n' \
+    "$CLI_FP" "$BUILD_COMMIT" "$BUILD_DATE" "$CLI_EMITTER_FP" "$ROOT/runtime/medaka_cli_gc.c" > "$PROV_C"
   if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$PROV_C" -o "$PROV_O" 2>"$WORK/prov.err"; then
     rm -f "$OUT_NEW"
     echo "FAIL (clang provenance.c): $(cat "$WORK/prov.err")"; exit 1
   fi
   # $PROV_O is pcg_link's trailing arg, which it threads to the final clang, so it
   # reaches the link identically on both paths.
+  if [ "$ONE_STAGE" = "1" ]; then
+    PKG_O="$PKG_DIR/kept.o"
+    if [ "$PKG_KEPT" = "1" ]; then
+      echo "stage B: package: kept (the emitter's sources and the stdlib are those it was emitted from)."
+    else
+      echo "stage B: package: linking the last build's; the new binary emits this tree's below."
+    fi
+  else
   if ! wait "$PKG_PID"; then
     rm -f "$OUT_NEW"
     echo "FAIL (stdlib package): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
   fi
   PKG_O="$PKG_DIR/package.o"
   echo "stage B: package: $(cat "$PKG_DIR/summary")."
+  fi
   LINK_B_T0="$(date +%s)"
   if [ -n "$PCG_BIN" ]; then
     echo "stage B: $PCG_MODE codegen ($MEDAKA_CODEGEN_JOBS jobs, $PCG_BIN) -> $OUT ..."
@@ -1509,6 +1655,31 @@ else
     CLI_KEY=""
   fi
   echo "stage B: link done ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}, $(( $(date +%s) - LINK_B_T0 ))s)."
+  # The package must be the work of this tree's emitter, which until now did not
+  # exist: the binary just linked is it. When its package differs from the one it
+  # was linked with, it is linked again with its own, from the caches of the first.
+  if [ "$ONE_STAGE" = "1" ] && [ "$PKG_KEPT" != "1" ]; then
+    PKG_WITH="$OUT_NEW"
+    if ! pkg_build "$PKG_DIR" "$CLI_OPT"; then
+      rm -f "$OUT_NEW"
+      echo "FAIL (stdlib package, emitted by the new binary): $(cat "$PKG_DIR/error" 2>/dev/null)"; exit 1
+    fi
+    PKG_WITH=""
+    echo "stage B: package: $(cat "$PKG_DIR/summary")."
+    if cmp -s "$PKG_DIR/package.o" "$PKG_O"; then
+      echo "stage B: package: the same object as the one linked."
+    else
+      PKG_O="$PKG_DIR/package.o"
+      LINK_B_T0="$(date +%s)"
+      echo "stage B: package: it differs from the one linked, so linking again with it ..."
+      rm -f "$OUT_NEW"
+      if ! pcg_link "$CLI_LL" "$OUT_NEW" "$CLI_OPT" "$WORK/cc.err" "$PROV_O" "$PKG_O" "$PKG_LDFLAG"; then
+        rm -f "$OUT_NEW"
+        echo "FAIL ($PCG_MODE codegen, medaka, second link): $(cat "$WORK/cc.err")"; exit 1
+      fi
+      echo "stage B: second link done ($(( $(date +%s) - LINK_B_T0 ))s)."
+    fi
+  fi
   if [ "$CLI_FP" = "$FP_COMPILER" ] && runtime_moved; then
     rm -f "$OUT_NEW"
     echo "FAIL: a file under runtime/ changed while ./medaka was linked, so its stamps would be false; run the build again."; exit 1
@@ -1519,7 +1690,35 @@ else
     mv "$OUT_NEW" "$OUT" || exit 1
   fi
   echo "stage B: built $OUT ($PCG_MODE_USED, $(( $(date +%s) - STAGE_B_T0 ))s for emit + link)."
-  [ -n "$CLI_KEY" ] && cache_put "$CLI_KEY" "$OUT"
+  if [ -n "$CLI_KEY" ]; then
+    if [ "$ONE_STAGE" = "1" ]; then cache_put "$CLI_KEY_ONE" "$OUT"; else cache_put "$CLI_KEY" "$OUT"; fi
+  fi
+  # Keep the package for the next one-stage link, under its key only when this
+  # tree's emitter made it from sources that did not move.
+  if [ "$CLI_STAMP_APPLIES" = "1" ] && [ -s "$PKG_O" ]; then
+    mkdir -p "$PKG_KEEP_DIR" && rm -f "$PKG_KEEP_DIR/key" \
+      && cp "$PKG_O" "$PKG_KEEP_DIR/package.o.new.$$" && mv "$PKG_KEEP_DIR/package.o.new.$$" "$PKG_KEEP_DIR/package.o" \
+      && if [ "$CLI_FP" = "$FP_COMPILER" ] && { [ "$ONE_STAGE" = "1" ] || [ "$EMITTER_FP" = "$FP_FULL" ]; }; then
+           printf '%s\n' "$PKG_KEY" > "$PKG_KEEP_DIR/key"
+         fi
+  fi
+fi
+
+# One stage: ./medaka is this tree's emitter too. Linked under that name unless the
+# file there already is this tree's (an edit outside the emitter's closure leaves it).
+if [ "$ONE_STAGE" = "1" ] && [ "$EMITTER_CURRENT" != "1" ]; then
+  if ! grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
+    echo "FAIL: $OUT cannot run as the emitter, and $EMITTER is not this tree's; run MEDAKA_TWO_STAGE=1 make medaka."; exit 1
+  fi
+  EMIT_NEW="$EMITTER.new.$$"
+  rm -f "$EMIT_NEW"
+  ln "$OUT" "$EMIT_NEW" 2>/dev/null || cp "$OUT" "$EMIT_NEW" || exit 1
+  promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
+  # It answers as the emitter with the digest baked beside its own, which is empty
+  # when a source moved during the build that linked it.
+  EMITTER_FP="$FP_FULL"
+  [ "$CLI_FP" = "$FP_COMPILER" ] || EMITTER_FP=""
+  echo "stage B: $EMITTER is now $OUT under the emitter's name."
 fi
 
 # Re-derive the .mdki, .mdke and .mdkd files of every
@@ -1564,6 +1763,18 @@ if [ "$CLI_STAMP_APPLIES" = "1" ]; then
   printf '%s\n' "$FP_RUNTIME" > "$CLI_RUNTIME_STAMP_NEW"
   mv "$CLI_RUNTIME_STAMP_NEW" "$CLI_RUNTIME_STAMP"
   stamp_toolchain "$CLI_TOOLCHAIN_STAMP"
+fi
+
+# A two-stage build leaves its ./medaka as the builder of the one-stage builds after
+# it (see ONE STAGE). Nothing else replaces the builder. CI keeps none: its builds
+# are all two-stage.
+if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ] && [ -z "${MEDAKA_LINK_ENTRY:-}" ] \
+   && [ "$CLI_FP" = "$FP_COMPILER" ] \
+   && grep -q MEDAKA_EMITTER_MODE "$OUT" 2>/dev/null; then
+  mkdir -p "$BUILDER_DIR" && rm -f "$BUILDER_STAMP" \
+    && cp "$OUT" "$BUILDER.new.$$" && mv "$BUILDER.new.$$" "$BUILDER" \
+    && printf '%s\n' "$FP_CODEGEN" > "$BUILDER_STAMP" \
+    && echo "builder: $OUT is kept as the builder of the one-stage builds after this one."
 fi
 
 pcg_evict_objects

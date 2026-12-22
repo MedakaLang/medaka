@@ -5908,9 +5908,16 @@ __attribute__((weak)) const char mdk_build_fingerprint_str[] = "";
 __attribute__((weak)) const char mdk_build_commit_str[] = "";
 __attribute__((weak)) const char mdk_build_date_str[] = "";
 
+/* What `buildFingerprint` answers when set. A ./medaka run as the emitter points
+ * it at the digest of the emitter's sources (runtime/medaka_cli_gc.c): the two
+ * digests cover different files, and a reader of the emitter's stamp compares it
+ * with the emitter's. */
+const char *mdk_build_fingerprint_said = NULL;
+
 long long mdk_build_fingerprint(long long unit_ignored) {
   (void)unit_ignored;
-  return mdk_str_cstr(mdk_build_fingerprint_str);
+  return mdk_str_cstr(mdk_build_fingerprint_said != NULL ? mdk_build_fingerprint_said
+                                                         : mdk_build_fingerprint_str);
 }
 
 long long mdk_build_commit(long long unit_ignored) {
