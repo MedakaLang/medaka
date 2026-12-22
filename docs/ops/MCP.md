@@ -7,7 +7,7 @@ each call. Sections 1, 2 and 5 hold for both. The design is in
 [MCP-AGENT-SERVICE.md](../design/MCP-AGENT-SERVICE.md).
 
 **Status:** IMPLEMENTED — 58d050a7, 2026-07-16 (7 tools); `medaka_references`
-added #870/#912. All 8 tools shipped and merged (#246/#247/#249/#250/#251/
+added #870/#912; `medaka_implementations` added for #850, `medaka_explain_dispatch` for #4774. The first 8 tools shipped and merged (#246/#247/#249/#250/#251/
 #252/#255/#870/#912), protocol-version negotiation in place, verified READY
 against the real MCP SDK. This doc covers wiring it into the Medaka repo for
 coding agents and how to use it.
@@ -22,7 +22,7 @@ over stdio — one newline-delimited JSON object per message, exactly the shape
 checks/queries to coding agents: think of it as an LSP, but shaped for an
 agent's tool-call loop instead of an editor's request/notification loop. It
 negotiates the client's requested protocol version (falling back to the
-newest it knows) and advertises 8 tools via `tools/list`.
+newest it knows) and advertises 9 tools via `tools/list`.
 
 **Prefer these over grep/Bash for the jobs they cover.** Each tool's own
 `description` (visible over `tools/list`) is written DIRECTIVELY — it says
@@ -35,7 +35,7 @@ and #847).
 A client that has to know which compiler answered can ask for it: see the
 [worker boundary](../design/MCP-WORKER-PROTOCOL.md).
 
-## 2. The 8 tools
+## 2. The 9 tools
 
 Each appears to an agent as `mcp__medaka__<tool>` once the server is wired in.
 Full argument schemas are self-described over `tools/list`; this is the
@@ -88,22 +88,113 @@ a tool error. The server continues handling subsequent requests.
 | `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document; inline `source` is checked in no project |
 | `medaka_type_at` | `file`, `line`, `col` \| `symbol` | Infer the type/scheme at a position (stateless hover) |
 | `medaka_symbols` | `file` | List top-level declarations with source ranges (document outline) |
-| `medaka_definition` | `file`, `line`, `col` \| `symbol` | Find the declaration defining the identifier at a position (intra-file only) |
-| `medaka_references` | `file`, `line`, `col`, `includeDeclaration?` | Find every use of the identifier at a position, project-wide — resolves by binder identity, not spelling |
+| `medaka_symbols` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's) for a name; each row has a signature, doc comment, location and `handle` |
+| `medaka_definition` | `file`, `line`, `col` \| `symbol`; or `handle` | Find the declaration a name resolves to, in any file of the project, its dependencies or the standard library |
+| `medaka_references` | `file`, `line`, `col` \| `symbol`; or `handle`; `includeDeclaration?`, `limit?` | Find every use of a name, project-wide, import members included — resolves by binder identity, not spelling |
+| `medaka_implementations` | `file`, `line`, `col` \| `symbol`; or `handle`; `limit?` | List the instances of an interface, of a type, or of one interface method, derived ones included |
+| `medaka_explain_dispatch` | `file`, `line`, `col` \| `symbol` | Say which `impl` an interface method, operator or literal uses at a position, and why, from the typechecker's record |
 | `medaka_fmt` | `file` \| `source`, `check?` | Format source with the canonical formatter; never writes to disk |
 | `medaka_lint` | `paths`, `deny?`, `only?`, `disable?` | Run the style linter over one or more files |
 | `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests (and property tests, if any) |
 
-**`medaka_type_at`/`medaka_definition` addressing (#849):** give `line` plus
+**Position addressing (#849), for `medaka_type_at` and the navigation tools:** give `line` plus
 EXACTLY ONE of `col` (0-based UTF-16 code-unit column) or
 `symbol` (a name to locate on that line, so a caller that can't reliably
-count characters doesn't have to). `symbol` is resolved server-side by
-scanning the queried line's own text; a name matching more than one
+count characters doesn't have to). `symbol` is resolved server-side against
+the identifier tokens of the queried line, so a word in a comment or a string
+is not one; a name matching more than one
 identifier on the line reports each match rather than guessing. Any miss —
 an off-identifier `col`, a `symbol` absent from the line, or a `line` past
 EOF — is a clean, actionable result naming the identifiers actually on that
 line (never a bare empty/`null` result indistinguishable from "there's
 nothing here").
+
+**Navigation (#850, #4772).** `medaka_definition`, `medaka_references`,
+`medaka_implementations` and a `medaka_symbols` search answer from one snapshot
+of the project: the text of its files and of the library it reads, as they are
+on disk at the call. What a name means is the reference index's answer
+(`compiler/tools/refindex.mdk`), never a match by spelling.
+
+- A **`handle`** (`<snapshot>:<number>:<name>`) from a search names one symbol.
+  Treat it as opaque. Once a file of the project or its library has changed, or
+  in another server, it is refused with the search to repeat.
+- **Definition** is one location: a function's signature (its first clause when
+  it has none), a method's declaration in its interface. `medaka_implementations`
+  lists the `impl`s.
+- **Several candidates** come back as `{"ambiguous": true, "note", "matches"}`.
+  This happens for a name two imports bind, and for a record field when
+  the file reaches more than one field of that name: the record's type decides,
+  and the index has no types. `.value` always does, since it also reads a `Ref`.
+- **An answer with `incomplete` may lack something; one without it does not.** The
+  text says `INCOMPLETE`, and the members say why:
+
+  | Member | What may be missing |
+  |--------|---------------------|
+  | `limitReached` | rows past the `limit` of the call |
+  | `unparsedFiles`, `unparsedCount` | anything in files that do not parse |
+  | `fileLimitReached` | files past the number one call reads |
+  | `unplacedUses` | nothing, but these uses are known only by the lines of their declaration |
+  | `possibleFieldUses` | accesses to a field of this name that may be another record's, or the read of a `Ref` |
+  | `unresolvedNames`, `unresolvedCount` | identifiers spelled as this symbol, under any name an import gives it, whose meaning is not known: an ambiguous import, a name nothing declares |
+  | `otherProjects` | uses and `impl`s in projects below this one that depend on it |
+  | `usesWithoutName` | uses in a form of syntax that does not write the name: `do` for `andThen`, `e[i]` for `index`, and the like |
+
+- **Every identifier of the project is accounted for** (`compiler/tools/token_account.mdk`).
+  Each one is matched to what the index recorded; one that is left over is an
+  `unresolvedNames` entry when it is spelled as the symbol asked about. `compiler/tools/token_account_test.mdk`
+  holds the list of leftovers in `compiler/`, `stdlib/` and `agent-service/`, which is
+  empty.
+- `medaka_references` lists uses in the project's own files. An operator is a use of the
+  method it calls (`==` and `/=` of `eq`), at the operator's token. It does not look in
+  dependencies or the standard library, nor in a project elsewhere on the disk that
+  depends on this one.
+- A search page has a `nextCursor` while there is more; pass it as `cursor` with
+  the same other arguments.
+- **A nested project is not searched** (`otherProjects` in `incomplete` names it; for
+  references and implementations, when it depends on this project). A
+  directory below with its own `medaka.toml`, unless the project depends on it, reads
+  its imports from its own place. In the compiler's repository, whose root is no
+  project, search with `file: "compiler"`.
+
+**Memory (#850).** The server keeps the last snapshot of up to two projects: the text
+of every file and the index packed into flat arrays, not the parsed trees. After a
+second without a request it collects its garbage and gives the free memory back to the
+system (`runtime/medaka_cli_gc.c`). The next call about unchanged sources needs no new
+index. On `compiler/` it holds about 320 MB between calls, and building the index
+peaks at about 1.6 GB.
+
+**Under the [agent service](../../agent-service/service.mdk)** a call with only a
+`handle` or a `query` is about the session's own checkout unless `workspace` is given;
+the answer then says which checkout it looked in. A handle does not outlive the
+compiler process that gave it: after a rebuild, an idle stop or a crash it is refused.
+A tool or an argument that a checkout's own compiler does not declare is refused with
+what to do, and that compiler is not asked.
+
+**`medaka_explain_dispatch`** checks the file from source, as `medaka_check` does, and
+reports what that check recorded; it decides nothing itself. `answer` says which kind of
+answer it is:
+
+| `answer` | Meaning |
+|----------|---------|
+| `dispatches` | every dispatch of the token there. An operator is at its own token, and a call with several constraints has one row for each. Where the token has none, `unplaced` lists uses of its name that the compiler records without a position, such as a recursive call among top-level functions |
+| `no_dispatch` | the program checks and dispatches nothing there; `dispatchesOnLine` lists what the line has |
+| `not_known` | the token may write a use the compiler records without its token: a method called for a notation (`x <- e`, `a[i]`, `arr[i] := v`, an interpolated string). `possible` lists those beside it, each with the range of an expression near it as `beside`, not `range` |
+| `not_observed` | the check recorded nothing for the file |
+| `withheld` | the program has errors and nothing was recorded there |
+| `no_such_position` | the line has no such column or token |
+
+A row's `status` is `impl` (with the impl's `requires` and what answered each), `given` (the
+caller supplies the impl; `constraint` is its index among those of the declaration `of`
+names, the index a call's `call_constraint` rows have), `builtin`, `not_decided` (with
+`unmet`: the goal, the reason and the candidate impls), or `withheld`. Type variables have
+the names the declaration around the use writes. In a program with errors only `not_decided`
+rows say more than `withheld`, which shows no goal either, since an error can change what
+the compiler chose anywhere; `errorCount` and `withheldBecause` say so. A `superinterfaces`
+entry can be `not_carried`: the call does not read it, which says nothing about whether it
+holds. An impl's `range` is the interface name in its header, or in the `deriving` clause
+when `derived` is true, which is also where the dispatches of a derived impl's own body are;
+an impl of the prelude has a `uri` and no `range`, because the prelude is parsed without
+positions.
 
 ### The form of a result
 
@@ -121,11 +212,15 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 |------|---------------------|
 | `medaka_check`, `medaka_lint` | `{"files": [{"file", "diagnostics"}]}` |
 | `medaka_test` | the report: `file`, `engine`, `typeError`?, `typeDiagnostics`?, `typecheckSkipped`?, `testDeclsSkipped`, `doctests`, `properties`, `summary` (the text form's `note` is left out) |
-| `medaka_symbols` | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
-| `medaka_definition` | a hit is `{"locations": [{"uri", "range"}]}`; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
-| `medaka_references` | `{"locations": [{"uri", "range"}]}` |
+| `medaka_symbols` with `file` alone | `{"symbols": […], "origin", "completeness", "stop", "invalidRegions", "diagnostics"}` |
+| `medaka_symbols` with `query` | `{"snapshot", "total", "symbols": [{"handle", "name", "kind", "module", "owner"?, "public", "uri", "range", "signature", "doc"?, "body"?}], "nextCursor"?, "incomplete"?}` |
+| `medaka_definition` | a hit is `{"locations": [{"uri", "range"}]}`; a miss is `{"matches": [], "note", "identifiersOnLine"?}`; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}`; several candidates for one name are `{"ambiguous", "note", "matches": [a symbol row]}` |
+| `medaka_references` | `{"locations": [{"uri", "range"}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
+| `medaka_implementations` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
+| `medaka_explain_dispatch` | `{"answer", …}` as above; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
 | `medaka_fmt` with `check` | `{"clean"}` |
 
+The agent service's `medaka_search` and `medaka_docs` follow the same rule (section 4).
 `medaka_type_at`, `medaka_fmt` without `check`, and argument and unreadable-file errors
 are plain text in every revision. `tools/list` declares no `outputSchema`, because
 `medaka_fmt` answers in both forms. A client may show its model only one of the two
@@ -159,7 +254,7 @@ from a release no C compiler either. It puts everything in
 
 | Path under the prefix | What it is |
 | --- | --- |
-| `versions/<time>-<n>/` | one installation: `supervisor`, `toolchain/` (a Medaka release), `docs/`, `manifest.json`, `tools.json` |
+| `versions/<time>-<n>/` | one installation: `supervisor`, `toolchain/` (a Medaka release), `docs/` (what is searched), `manifest.json`, `tools.json` |
 | `current` | a link to the newest |
 
 For a project outside this repository, give the MCP client the command
@@ -181,7 +276,9 @@ that answers for ordinary projects, or the supervisor itself.
 | --- | --- |
 | `no compiler is built in …` | `make medaka` there and call again, without reconnecting |
 | the answer is from sources that have changed since | the same |
+| `a medaka_emitter built from other sources`, or one that `did not say`, right after `make medaka` | the emitter was put there by hand: `FORCE_EMITTER_REBUILD=1 make medaka` |
 | `is not the compiler that was installed` | the installation is damaged: run the installer again and reconnect |
+| `unavailable:` from a documentation tool | in a checkout, restore the file it names under `docs/`; for the installed release, run the installer again and reconnect |
 | a call ended because the compiler exited or did not answer in time | call again; the next call starts a new compiler, and no call is ever repeated for you |
 | the server does not start | run `scripts/medaka-mcp-wrapper.sh < /dev/null` and read what it says |
 | you want the checkout's own `medaka mcp` instead | start the client with `MEDAKA_MCP_PREFIX=/nonexistent` |
@@ -201,8 +298,9 @@ rebuild, reconnect; until then results carry `staleBinary`, described below.
 
 ### With the agent service
 
-Two tools need no compiler: `medaka_status` and `medaka_docs` (the syntax reference
-and the standard library's pages). The tools of section 2 take two more arguments:
+Three tools need no compiler: `medaka_status`, and the two that answer from
+documentation, `medaka_search` and `medaka_docs`, described below. Those two and the
+tools of section 2 take two more arguments:
 
 - `workspace`: the absolute path of the checkout the call is about. Without it, the
   file named decides, and without a file it is the project the client was started in.
@@ -210,6 +308,41 @@ and the standard library's pages). The tools of section 2 take two more argument
 - `toolchain`: `"own"` for the compiler built in that checkout, `"installed"` for the
   installed release. The default is `own` in a checkout of the compiler and
   `installed` everywhere else.
+
+#### Searching the documentation
+
+| Tool | Args | What it does |
+|------|------|---------------|
+| `medaka_search` | `query`, `in?`, `module?`, `limit?` (1 to 50, 8 by default), `after?` | Find entries: library names, syntax, removed forms, diagnostic codes, Python and shell idioms, guide sections. `in` is a list of `stdlib`, `syntax`, `codes`, `guide`; `module` is a library module as imported (`hash_map`) or its qualifier (`HashMap`), and an unknown one is refused |
+| `medaka_docs` | `id?`, `after?` | One entry whole, with its examples, in parts of 12,000 characters. Without `id`, what there is |
+
+**Ask with a name or two to four words.** `filter`, `HashMap.get`, `T-NO-IMPL`, another
+language's name (`nub`, `getOrElse`) or `remove duplicates` find their entry. Matching is
+on words, not meaning, so a whole sentence is mostly matched on its common words; when no
+entry has all of its words in its name or summary, the answer says so and what to ask
+instead.
+
+The object is `{"state", "hits", "total", "next", "remarks"?, "docs"}`. A hit has `id`,
+`kind`, `name`, `import` (the line to write, or that none is needed), `signature`,
+`summary`, `matched` (why it was found) and `cite` (file, anchor and line). `medaka_docs`
+gives `id`, `kind`, `text`, `cite` and `next`. Pass `next` as `after` for the rest; it is
+refused once the documentation has changed, or for another query or entry.
+
+- `state` is `ready`, `refused` (a bad argument) or `unavailable` (documents missing or
+  damaged, with the file and the reason). No hits is `ready` with an empty list, so it is
+  never confused with documents that could not be read.
+- `docs` says whose documents answered: `source` is `checkout` or `installed`, with the
+  directory, the release and a digest. A checkout answers from its committed `docs/`, which
+  an edit of `stdlib/` leaves behind until `medaka doc` is run. The installed release
+  answers from pages its own compiler generated.
+
+Nothing is read until the first question. That one takes about half a second (0.43 to
+0.65 s on the busy development box) and about 30 MB, and so does the first about another
+checkout or after the documents change; other calls wait meanwhile. Later searches take a
+few milliseconds. At most three sets of documents are kept, so the supervisor grows from
+3 MB to 34 MB with one, 63 MB with two.
+
+#### Which compiler it was
 
 A subagent in its own worktree inherits the parent's connection, and that is enough:
 it passes `workspace` or absolute paths and is answered by the compiler built in its
@@ -219,14 +352,20 @@ Every result says who answered in `_meta["medaka-lang.dev/provenance"].answeredB
 
 | `answeredBy` | The answer is from |
 | --- | --- |
-| `matching` | the checkout's compiler, built from the `compiler/` and `stdlib/` sources now there |
-| `stale` | the checkout's compiler, but those sources have changed since; run `make medaka` |
+| `matching` | the checkout's compiler, built from the `compiler/` and `stdlib/` sources now there; for a native `medaka_test`, compiled by a `medaka_emitter` that was too |
+| `stale` | the checkout's compiler, but one of the two was built from other sources; run `make medaka` |
 | `installed` | the installed release, which knows nothing of the checkout's compiler changes |
 | `unproven` | a compiler, or an emitter behind it, that did not say what it was built from |
 
 Only `matching` checks a change to the compiler. When the answer could be taken for
 more than it is, its text says so too, in a line starting `[medaka]`. A change to
-`runtime/*.c` alone is not noticed.
+`runtime/*.c` alone makes a native `medaka_test` stale and is not noticed by the
+other tools.
+
+A native `medaka_test` rests on two programs, `medaka` and the `medaka_emitter` it
+compiles with. Each says which sources it was built from, and
+`worker.emitter.state` in the provenance has the emitter's part: `unused` when the
+call compiled nothing, as for a file with a type error.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -266,11 +405,12 @@ subagent's worktree and can report a failure while calls succeed. Make a call.
   "passes" (#81). Property tests always run under the interpreter. The
   payload's `engine` field says which engine produced a result, as does its text
   (the `note` field, or the summary's first line).
-- ⚠️ **`medaka_symbols`/`medaka_definition` ranges are LINE-granular** —
+- ⚠️ **The ranges of a `medaka_symbols` outline are LINE-granular** —
   `character` is always 0 (#331 tracks true name-column fidelity).
-- ⚠️ **`medaka_definition` is INTRA-FILE ONLY.** A use of a name defined in
-  another file returns a miss note (empty `matches` plus the identifiers on
-  that line, #849) rather than a wrong location.
+- **A lambda parameter used twice under one name in a declaration has no
+  definition location.** The parser does not place a pattern it reads from an
+  expression, so `medaka_definition` finds such a parameter only when it is the
+  one of its name in the declaration, and says so otherwise. Its uses are found.
 
 ## 6. The dogfooding ask
 

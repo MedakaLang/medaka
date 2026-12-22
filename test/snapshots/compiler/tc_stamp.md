@@ -1,5 +1,5 @@
 # META
-source_lines=901
+source_lines=817
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -7,8 +7,7 @@ stages=DESUGAR,MARK
 -- drain found (`enqueueStampCtx`, `stampCtxOf`, `drainStampQueue`, `runInitStep`,
 -- `DrainFinding`'s verdicts); the stamper order and its plural site resolution (`moduleStampOrder`,
 -- `stampNoting`, `stampEach`, `resolveSites`, `resolveArithSites`,
--- `resolveOpSites`), the evidence-observation writer (`noteEvidenceObservation` and its entry
--- builders), the live-goal and evidence judgments, and binder-type materialization.
+-- `resolveOpSites`), the live-goal and evidence judgments, and binder-type materialization.
 --
 -- Spec: TYPECHECK-CONTRACTS section 3 (scoped scheduling); DICT section 4.2, section 7.1; HM-CORE
 -- section 5 (owed, #2555).
@@ -31,9 +30,8 @@ import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DrainFinding(..),
-  EnvBinding(..), EvCell(..), EvDest(..), EvidenceObservationEntry(..),
-  EvidenceOutcomeKind(..), GoalKind(..), GoalPayload(..), GraphCtx(..),
-  GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
+  EnvBinding(..), EvCell(..), EvDest(..), GoalKind(..), GoalPayload(..),
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
   MethodPredicateSlot(..), MethodSchemeRow(..), ModuleBindings(..),
   ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
   NumBoundaryDisposition(..), NumGuard(..), Obligation(..), ObligationSite(..),
@@ -44,9 +42,7 @@ import types.tc_types.{
 import types.evidence_complete.{
   EvidenceRow(..), Inner(..), innerNone, innerOr, rowHoleWith
 }
-import types.repr.{
-  IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize, ppMono
-}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize}
 import map.{Map}
 import support.ordmap.{
   omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, OrdMap
@@ -55,13 +51,11 @@ import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..), tcLoc}
 import types.tc_diag.{recordTypeError}
 import types.tc_mono.{monoUnboundIds, resultAfterArrows}
-import support.util.{
-  anyList, dedupBy, filterList, isEmptyL, joinWith, lenKey, listLen, reverseL
-}
+import support.util.{anyList, dedupBy, filterList, isEmptyL, lenKey, reverseL}
 import types.tc_occurrence.{evIdModule}
 import types.tc_solve.{
-  arithEntry, currentModuleMarks, dictAppEntry, goalKindName, goalKindTag,
-  goalMonos, goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
+  arithEntry, currentModuleMarks, dictAppEntry, goalKindTag, goalMonos,
+  goalsOfKindIn, goalsSince, methodDictEntry, recDictAppEntry,
   refileDeterminedRows, returnPosMethodNames, siteEntry
 }
 import types.tc_state.{
@@ -80,96 +74,6 @@ import types.tc_elab.{
 import map as IdMap
 import types.effect_solver as EffectSolver
 import types.scopes as Scopes
-
--- Every route a goal carries, in slot order — one for a site, one per slot for
--- a dictionary application.
-obligationRoutes : Obligation -> List Route
-obligationRoutes o = match o.oDest
-  EvRoute r => [r.value]
-  EvRoutes rs => rs.value
-
--- The predicate mono behind each slot, aligned by position with
--- `obligationRoutes`'s answer for the SAME obligation. `GKMethodDict`'s slots
--- carry an `IfaceRef`/`PredicateSlotArgs` pair rather than a `Mono`, so it
--- answers `None` per slot rather than reconstructing one.
-obligationPredicateMonos : Obligation -> List (Option Mono)
-obligationPredicateMonos o = match o.oPayload
-  GPSite _ m _ => [Some m]
-  GPArith m => [Some m]
-  GPDictApp app => map Some app.pdaMonos
-  GPMethodDict pmd => map (_ => None) pmd.pmdSlots
-  GPRecDictApp (RecDictApp _ _ _ m _ _) => [Some m]
-
-routeOutcomeKind : Route -> EvidenceOutcomeKind
-routeOutcomeKind RNone = EOKNone
-routeOutcomeKind (RKey _ _ _) = EOKInstance
-routeOutcomeKind (RDict _) = EOKGiven
-routeOutcomeKind (RDictFwd _) = EOKGiven
-routeOutcomeKind (RScalar _) = EOKScalar
-routeOutcomeKind (RProj r _) = routeOutcomeKind r
-
-routeGivenBinder : Route -> Option String
-routeGivenBinder (RDict n) = Some n
-routeGivenBinder (RDictFwd n) = Some n
-routeGivenBinder (RProj r _) = routeGivenBinder r
-routeGivenBinder _ = None
-
-routeInstanceKey : Route -> Option String
-routeInstanceKey (RKey k _ _) = Some k
-routeInstanceKey _ = None
-
--- The nested route list an `RKey` packs at this slot: the packed
--- `requires`, exactly as `entailInst` produces them.
-routePrerequisiteRoutes : Route -> List Route
-routePrerequisiteRoutes (RKey _ rs _) = rs
-routePrerequisiteRoutes _ = []
-
-renderRouteIdentity : Route -> String
-renderRouteIdentity RNone = "RNone"
-renderRouteIdentity (RKey k _ _) = "RKey " ++ k
-renderRouteIdentity (RDict n) = "RDict " ++ n
-renderRouteIdentity (RDictFwd n) = "RDictFwd " ++ n
-renderRouteIdentity (RScalar n) = "RScalar " ++ n
-renderRouteIdentity (RProj r path) =
-  "RProj (\{renderRouteIdentity r}) \{joinWith "." (map intToString path)}"
-
-noteEvidenceObservation : GraphCtx -> Obligation -> Unit
-noteEvidenceObservation gctx o = match gctx.trace
-  Some sink =>
-    if sink.tsEvidenceObservationEnabled then
-      let routes = obligationRoutes o
-      let predicates = obligationPredicateMonos o
-      sink.tsEvidenceObservationEntries :=
-        evidenceObservationEntries o routes predicates
-          ++ sink.tsEvidenceObservationEntries.value
-  None => ()
-
-evidenceObservationEntries : Obligation ->
-  List Route ->
-  List (Option Mono) ->
-  List EvidenceObservationEntry
-evidenceObservationEntries o routes0 predicates0 = go routes0 predicates0 0
-  where
-    arity = listLen routes0
-    go [] _ _ = []
-    go (r :: rs) preds slot =
-      let (predHere, predsRest) = match preds
-        p :: ptail => (p, ptail)
-        [] => (None, [])
-      EvidenceObservationEntry {
-          eoeEv = o.oEv,
-          eoeGoalKind = goalKindName o.oKind,
-          eoeSlot = slot,
-          eoeArity = arity,
-          eoePredicate = map ppMono predHere,
-          eoeOutcome = routeOutcomeKind r,
-          eoeGivenBinder = routeGivenBinder r,
-          eoeInstanceKey = routeInstanceKey r,
-          eoePrerequisites =
-            map renderRouteIdentity (routePrerequisiteRoutes r),
-          eoeScope = o.oScope,
-        }
-        :: go rs predsRest (slot + 1)
 
 resolveSites : SiteCtx -> OrdMap Unit -> List PendingEntry -> Unit
 resolveSites _sx _ [] = ()
@@ -762,6 +666,7 @@ runStampCtx saved ctx =
   refileDeterminedRows stamp ()
   runStampSteps stamp ctx moduleStampOrder
   recordEvidence saved.mcGraph ctx.scGoals
+  noteDispatchSites stamp ctx.scGoals
   let inits = runInitStep stamp ctx
   let liveSpans = omFromNames ctx.scLiveLocs omEmpty
   (
@@ -841,7 +746,7 @@ siteRoutes unrouted sites i ev
   | i >= arrayLength sites = None
   | otherwise = match arrayGetUnsafe i sites
     Some (siteId, cell) if sameEvId siteId ev => match cell
-      OpSite r => Some (siteDictionaries unrouted r.value)
+      OpSite r _ => Some (siteDictionaries unrouted r.value)
       LitSite f r => match f.value
         Some _ => Some []
         None => Some [r.value]
@@ -894,8 +799,19 @@ dictAppRoutes goals =
 recordEvidence : GraphCtx -> List Obligation -> Unit
 recordEvidence gctx gs =
   let g = gctx.graphRun
-  each (noteEvidenceObservation gctx) gs
   g.evTable := evEntriesOf gs ++ g.evTable.value
+
+-- Hands a traced drive's recorder the module's solved goals, in the record [mctx] its
+-- stamp steps ran in.
+noteDispatchSites : ModuleCtx -> List Obligation -> Unit
+noteDispatchSites mctx gs = match mctx.mcGraph.trace
+  Some sink => match sink.tsDispatch
+    Some trace =>
+      let selections =
+        omLookup mctx.mcCells.currentModuleRef.value trace.dtSelections.value
+      trace.dtRecorder mctx (optionOr [] selections) gs
+    None => ()
+  None => ()
 
 evEntriesOf : List Obligation -> EvTable
 evEntriesOf gs = map (o => EvEntry o.oEv (evValueOf o.oDest)) gs
@@ -909,9 +825,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "addBinderRow" false) (mem "runtimeTypeOf" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "EvidenceObservationEntry" true) (mem "EvidenceOutcomeKind" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "EvidenceRow" true) (mem "Inner" true) (mem "innerNone" false) (mem "innerOr" false) (mem "rowHoleWith" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppMono" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
@@ -919,9 +835,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "resultAfterArrows" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindName" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "defaultLiveNumRoots" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
@@ -932,39 +848,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DTypeSig false "obligationRoutes" (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyCon "Route"))))
-(DFunDef false "obligationRoutes" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oDest") (arm (PCon "EvRoute" (PVar "r")) () (EListLit (EFieldAccess (EVar "r") "value"))) (arm (PCon "EvRoutes" (PVar "rs")) () (EFieldAccess (EVar "rs") "value"))))
-(DTypeSig false "obligationPredicateMonos" (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "obligationPredicateMonos" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPSite" PWild (PVar "m") PWild) () (EListLit (EApp (EVar "Some") (EVar "m")))) (arm (PCon "GPArith" (PVar "m")) () (EListLit (EApp (EVar "Some") (EVar "m")))) (arm (PCon "GPDictApp" (PVar "app")) () (EApp (EApp (EVar "map") (EVar "Some")) (EFieldAccess (EVar "app") "pdaMonos"))) (arm (PCon "GPMethodDict" (PVar "pmd")) () (EApp (EApp (EVar "map") (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "pmd") "pmdSlots"))) (arm (PCon "GPRecDictApp" (PCon "RecDictApp" PWild PWild PWild (PVar "m") PWild PWild)) () (EListLit (EApp (EVar "Some") (EVar "m"))))))
-(DTypeSig false "routeOutcomeKind" (TyFun (TyCon "Route") (TyCon "EvidenceOutcomeKind")))
-(DFunDef false "routeOutcomeKind" ((PCon "RNone")) (EVar "EOKNone"))
-(DFunDef false "routeOutcomeKind" ((PCon "RKey" PWild PWild PWild)) (EVar "EOKInstance"))
-(DFunDef false "routeOutcomeKind" ((PCon "RDict" PWild)) (EVar "EOKGiven"))
-(DFunDef false "routeOutcomeKind" ((PCon "RDictFwd" PWild)) (EVar "EOKGiven"))
-(DFunDef false "routeOutcomeKind" ((PCon "RScalar" PWild)) (EVar "EOKScalar"))
-(DFunDef false "routeOutcomeKind" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeOutcomeKind") (EVar "r")))
-(DTypeSig false "routeGivenBinder" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "routeGivenBinder" ((PCon "RDict" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "routeGivenBinder" ((PCon "RDictFwd" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "routeGivenBinder" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeGivenBinder") (EVar "r")))
-(DFunDef false "routeGivenBinder" (PWild) (EVar "None"))
-(DTypeSig false "routeInstanceKey" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "routeInstanceKey" ((PCon "RKey" (PVar "k") PWild PWild)) (EApp (EVar "Some") (EVar "k")))
-(DFunDef false "routeInstanceKey" (PWild) (EVar "None"))
-(DTypeSig false "routePrerequisiteRoutes" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
-(DFunDef false "routePrerequisiteRoutes" ((PCon "RKey" PWild (PVar "rs") PWild)) (EVar "rs"))
-(DFunDef false "routePrerequisiteRoutes" (PWild) (EListLit))
-(DTypeSig false "renderRouteIdentity" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "renderRouteIdentity" ((PCon "RNone")) (ELit (LString "RNone")))
-(DFunDef false "renderRouteIdentity" ((PCon "RKey" (PVar "k") PWild PWild)) (EBinOp "++" (ELit (LString "RKey ")) (EVar "k")))
-(DFunDef false "renderRouteIdentity" ((PCon "RDict" (PVar "n"))) (EBinOp "++" (ELit (LString "RDict ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RDictFwd" (PVar "n"))) (EBinOp "++" (ELit (LString "RDictFwd ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RScalar" (PVar "n"))) (EBinOp "++" (ELit (LString "RScalar ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RProj" (PVar "r") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RProj (")) (EApp (EVar "$core.display") (EApp (EVar "renderRouteIdentity") (EVar "r")))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EApp (EApp (EVar "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ""))))
-(DTypeSig false "noteEvidenceObservation" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
-(DFunDef false "noteEvidenceObservation" ((PVar "gctx") (PVar "o")) (EMatch (EFieldAccess (EVar "gctx") "trace") (arm (PCon "Some" (PVar "sink")) () (EIf (EFieldAccess (EVar "sink") "tsEvidenceObservationEnabled") (EBlock (DoLet false false (PVar "routes") (EApp (EVar "obligationRoutes") (EVar "o"))) (DoLet false false (PVar "predicates") (EApp (EVar "obligationPredicateMonos") (EVar "o"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "sink") "tsEvidenceObservationEntries")) (EBinOp "++" (EApp (EApp (EApp (EVar "evidenceObservationEntries") (EVar "o")) (EVar "routes")) (EVar "predicates")) (EFieldAccess (EFieldAccess (EVar "sink") "tsEvidenceObservationEntries") "value"))))) (ELit LUnit))) (arm (PCon "None") () (ELit LUnit))))
-(DTypeSig false "evidenceObservationEntries" (TyFun (TyCon "Obligation") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry"))))))
-(DFunDef false "evidenceObservationEntries" ((PVar "o") (PVar "routes0") (PVar "predicates0")) (ELetGroup ((lgb "arity" (clause () (EApp (EVar "listLen") (EVar "routes0")))) (lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PVar "r") (PVar "rs")) (PVar "preds") (PVar "slot")) (EBlock (DoLet false false (PTuple (PVar "predHere") (PVar "predsRest")) (EMatch (EVar "preds") (arm (PCons (PVar "p") (PVar "ptail")) () (ETuple (EVar "p") (EVar "ptail"))) (arm (PList) () (ETuple (EVar "None") (EListLit))))) (DoExpr (EBinOp "::" (ERecordCreate "EvidenceObservationEntry" ((fa "eoeEv" (EFieldAccess (EVar "o") "oEv")) (fa "eoeGoalKind" (EApp (EVar "goalKindName") (EFieldAccess (EVar "o") "oKind"))) (fa "eoeSlot" (EVar "slot")) (fa "eoeArity" (EVar "arity")) (fa "eoePredicate" (EApp (EApp (EVar "map") (EVar "ppMono")) (EVar "predHere"))) (fa "eoeOutcome" (EApp (EVar "routeOutcomeKind") (EVar "r"))) (fa "eoeGivenBinder" (EApp (EVar "routeGivenBinder") (EVar "r"))) (fa "eoeInstanceKey" (EApp (EVar "routeInstanceKey") (EVar "r"))) (fa "eoePrerequisites" (EApp (EApp (EVar "map") (EVar "renderRouteIdentity")) (EApp (EVar "routePrerequisiteRoutes") (EVar "r")))) (fa "eoeScope" (EFieldAccess (EVar "o") "oScope")))) (EApp (EApp (EApp (EVar "go") (EVar "rs")) (EVar "predsRest")) (EBinOp "+" (EVar "slot") (ELit (LInt 1)))))))))) (EApp (EApp (EApp (EVar "go") (EVar "routes0")) (EVar "predicates0")) (ELit (LInt 0)))))
 (DTypeSig false "resolveSites" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit")))))
 (DFunDef false "resolveSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveSites" ((PVar "sx") (PVar "rpNames") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "resultMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKReturn" (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKAdmittedReturn" (PVar "ifaceRef") (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveAdmittedSite") (EVar "sx")) (EVar "name")) (EVar "ifaceRef")) (EVar "tagRef")) (EVar "implRef")) (EVar "fullMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKExactReturn" (PVar "implRef") (PVar "request")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveExactReturnSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "request")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKNumReturn" (PVar "predicate") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveNumLitSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "predicate")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EVar "rest")))))
@@ -1072,7 +955,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "runStampCtxs" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "StampCtx")) (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "List") (TyCon "DrainFinding"))))))
 (DFunDef false "runStampCtxs" ((PVar "saved") (PVar "ctxs")) (EBlock (DoLet false false (PTuple (PVar "inits") (PVar "verdicts")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "ctx")) (EMatch (EApp (EApp (EVar "runStampCtx") (EVar "saved")) (EVar "ctx")) (arm (PTuple (PVar "i") (PVar "v")) () (ETuple (EBinOp "++" (EApp (EVar "reverseL") (EVar "i")) (EApp (EVar "fst") (EVar "acc"))) (EBinOp "++" (EApp (EVar "reverseL") (EVar "v")) (EApp (EVar "snd") (EVar "acc")))))))) (ETuple (EListLit) (EListLit))) (EVar "ctxs"))) (DoExpr (ETuple (EApp (EVar "reverseL") (EVar "inits")) (EApp (EVar "reverseL") (EVar "verdicts"))))))
 (DTypeSig false "runStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "List") (TyCon "DrainFinding"))))))
-(DFunDef false "runStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "stamp") (EApp (EApp (EVar "enterStampCtx") (EVar "saved")) (EVar "ctx"))) (DoExpr (EApp (EApp (EVar "refileDeterminedRows") (EVar "stamp")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runStampSteps") (EVar "stamp")) (EVar "ctx")) (EVar "moduleStampOrder"))) (DoExpr (EApp (EApp (EVar "recordEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EFieldAccess (EVar "ctx") "scGoals"))) (DoLet false false (PVar "inits") (EApp (EApp (EVar "runInitStep") (EVar "stamp")) (EVar "ctx"))) (DoLet false false (PVar "liveSpans") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "ctx") "scLiveLocs")) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "inits") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "ctx") "scModule")) (EApp (EApp (EVar "isLiveSpan") (EVar "liveSpans")) (EApp (EVar "tcLoc") (EVar "d")))) (EVar "d")))) (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "checkAdmittedOccObls") (EVar "stamp")) (ELit LUnit)))))))))
+(DFunDef false "runStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "stamp") (EApp (EApp (EVar "enterStampCtx") (EVar "saved")) (EVar "ctx"))) (DoExpr (EApp (EApp (EVar "refileDeterminedRows") (EVar "stamp")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runStampSteps") (EVar "stamp")) (EVar "ctx")) (EVar "moduleStampOrder"))) (DoExpr (EApp (EApp (EVar "recordEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EFieldAccess (EVar "ctx") "scGoals"))) (DoExpr (EApp (EApp (EVar "noteDispatchSites") (EVar "stamp")) (EFieldAccess (EVar "ctx") "scGoals"))) (DoLet false false (PVar "inits") (EApp (EApp (EVar "runInitStep") (EVar "stamp")) (EVar "ctx"))) (DoLet false false (PVar "liveSpans") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "ctx") "scLiveLocs")) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "inits") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "ctx") "scModule")) (EApp (EApp (EVar "isLiveSpan") (EVar "liveSpans")) (EApp (EVar "tcLoc") (EVar "d")))) (EVar "d")))) (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "checkAdmittedOccObls") (EVar "stamp")) (ELit LUnit)))))))))
 (DTypeSig false "runInitStep" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyApp (TyCon "List") (TyCon "DrainFinding")))))
 (DFunDef false "runInitStep" ((PVar "stamp") (PVar "ctx")) (EMatch (EFieldAccess (EVar "ctx") "scInit") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "step")) () (EBlock (DoLet false false (PTuple (PVar "diags") (PVar "place")) (EApp (EVar "step") (EApp (EApp (EVar "solvedRoutesOf") (EFieldAccess (EVar "stamp") "mcGraph")) (EFieldAccess (EVar "ctx") "scGoals")))) (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "stamp") "mcGraph") "crossRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EApp (EVar "place") (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value")))) (DoLet false false (PVar "notLive") (EVar "False")) (DoLet false false (PVar "found") (EApp (EApp (EVar "map") (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "ctx") "scModule")) (EVar "notLive"))) (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "each") (EApp (EVar "recordTypeError") (EVar "stamp"))) (EVar "diags")))))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "found")) (ELit LUnit) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "stamp") "mcGraph") "typeErrorsSticky")) (EVar "True")))) (DoExpr (EVar "found"))))))
 (DTypeSig true "solvedRoutesOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
@@ -1082,7 +965,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "cellRoutes" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvCell"))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
 (DFunDef false "cellRoutes" ((PVar "cells") (PVar "i") (PVar "ev")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cells"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cells"))) (ELam ((PVar "c")) (EMatch (EFieldAccess (EVar "c") "ecId") (arm (PVar "cellId") ((GBool (EApp (EApp (EVar "sameEvId") (EVar "cellId")) (EVar "ev")))) (EApp (EVar "Some") (EBinOp "::" (EFieldAccess (EFieldAccess (EVar "c") "ecTag") "value") (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "c") "ecImpl") "value") (EFieldAccess (EFieldAccess (EVar "c") "ecMeth") "value"))))) (arm PWild () (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "siteRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyTuple (TyCon "EvId") (TyCon "SiteCell")))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route"))))))))
-(DFunDef false "siteRoutes" ((PVar "unrouted") (PVar "sites") (PVar "i") (PVar "ev")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PVar "siteId") (PVar "cell"))) ((GBool (EApp (EApp (EVar "sameEvId") (EVar "siteId")) (EVar "ev")))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r")) () (EApp (EVar "Some") (EApp (EApp (EVar "siteDictionaries") (EVar "unrouted")) (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "siteRoutes" ((PVar "unrouted") (PVar "sites") (PVar "i") (PVar "ev")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PVar "siteId") (PVar "cell"))) ((GBool (EApp (EApp (EVar "sameEvId") (EVar "siteId")) (EVar "ev")))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r") PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "siteDictionaries") (EVar "unrouted")) (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "siteDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")))))
 (DFunDef false "siteDictionaries" ((PVar "unrouted") (PCon "RNone")) (EVar "unrouted"))
 (DFunDef false "siteDictionaries" (PWild (PVar "route")) (EListLit (EVar "route")))
@@ -1093,7 +976,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "dictAppRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))))
 (DFunDef false "dictAppRoutes" ((PVar "goals")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "o")) (EMatch (ETuple (EFieldAccess (EVar "o") "oPayload") (EFieldAccess (EVar "o") "oDest") (EFieldAccess (EVar "o") "oEv")) (arm (PTuple (PCon "GPDictApp" PWild) (PCon "EvRoutes" (PVar "rs")) (PCon "EvId" (PVar "mod") (PVar "n"))) () (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "n")) (ETuple (EVar "mod") (EFieldAccess (EVar "rs") "value"))) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "goals")))
 (DTypeSig false "recordEvidence" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyCon "Unit"))))
-(DFunDef false "recordEvidence" ((PVar "gctx") (PVar "gs")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "noteEvidenceObservation") (EVar "gctx"))) (EVar "gs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "++" (EApp (EVar "evEntriesOf") (EVar "gs")) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value"))))))
+(DFunDef false "recordEvidence" ((PVar "gctx") (PVar "gs")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "++" (EApp (EVar "evEntriesOf") (EVar "gs")) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value"))))))
+(DTypeSig false "noteDispatchSites" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyCon "Unit"))))
+(DFunDef false "noteDispatchSites" ((PVar "mctx") (PVar "gs")) (EMatch (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "trace") (arm (PCon "Some" (PVar "sink")) () (EMatch (EFieldAccess (EVar "sink") "tsDispatch") (arm (PCon "Some" (PVar "trace")) () (EBlock (DoLet false false (PVar "selections") (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EVar "trace") "dtSelections") "value"))) (DoExpr (EApp (EApp (EApp (EFieldAccess (EVar "trace") "dtRecorder") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "selections"))) (EVar "gs"))))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "evEntriesOf" (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyCon "EvTable")))
 (DFunDef false "evEntriesOf" ((PVar "gs")) (EApp (EApp (EVar "map") (ELam ((PVar "o")) (EApp (EApp (EVar "EvEntry") (EFieldAccess (EVar "o") "oEv")) (EApp (EVar "evValueOf") (EFieldAccess (EVar "o") "oDest"))))) (EVar "gs")))
 (DTypeSig false "evValueOf" (TyFun (TyCon "EvDest") (TyCon "EvVal")))
@@ -1105,9 +990,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "ConPayload" true) (mem "Decl" true) (mem "EvEntry" true) (mem "EvId" true) (mem "EvVal" true) (mem "Expr" true) (mem "ExternDecl" true) (mem "FunClause" true) (mem "Ident" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "PropParam" true) (mem "Route" true) (mem "Super" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "EvTable" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "BinderRow" true) (mem "RuntimeType" true) (mem "addBinderRow" false) (mem "runtimeTypeOf" false))))
 (DUse false (UseGroup ("types" "scopes") ((mem "ScopeOwner" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "EvidenceObservationEntry" true) (mem "EvidenceOutcomeKind" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClasses" true) (mem "CeRow" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DeclEnvModule" true) (mem "DrainFinding" true) (mem "EnvBinding" true) (mem "EvCell" true) (mem "EvDest" true) (mem "GoalKind" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "GraphMarks" true) (mem "GroupCtx" true) (mem "ImplEnv" true) (mem "LiveGoal" true) (mem "MethodPredicateSlot" true) (mem "MethodSchemeRow" true) (mem "ModuleBindings" true) (mem "ModuleCtx" true) (mem "ModuleMarking" true) (mem "ModuleSeed" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "Obligation" true) (mem "ObligationSite" true) (mem "PendingBinder" true) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "RecordInfo" true) (mem "ScopedMember" true) (mem "ScopedScheme" true) (mem "SiteCell" true) (mem "SiteCtx" true) (mem "SiteKind" true) (mem "StampCtx" true) (mem "StampStep" true) (mem "TcEnv" true) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "EvidenceRow" true) (mem "Inner" true) (mem "innerNone" false) (mem "innerOr" false) (mem "rowHoleWith" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppMono" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
@@ -1115,9 +1000,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "tcLoc" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "resultAfterArrows" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "joinWith" false) (mem "lenKey" false) (mem "listLen" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "dedupBy" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "lenKey" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "evIdModule" false))))
-(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindName" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
+(DUse false (UseGroup ("types" "tc_solve") ((mem "arithEntry" false) (mem "currentModuleMarks" false) (mem "dictAppEntry" false) (mem "goalKindTag" false) (mem "goalMonos" false) (mem "goalsOfKindIn" false) (mem "goalsSince" false) (mem "methodDictEntry" false) (mem "recDictAppEntry" false) (mem "refileDeterminedRows" false) (mem "returnPosMethodNames" false) (mem "siteEntry" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "blankModuleCtx" false) (mem "enterStampCtx" false) (mem "moduleCtxFrom" false) (mem "moduleWindow" false) (mem "wMark" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_solve_check") ((mem "defaultLiveNumRoots" false) (mem "undeterminedVectorVerdict" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "checkAdmittedOccObls" false))))
@@ -1128,39 +1013,6 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DTypeSig false "obligationRoutes" (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyCon "Route"))))
-(DFunDef false "obligationRoutes" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oDest") (arm (PCon "EvRoute" (PVar "r")) () (EListLit (EFieldAccess (EVar "r") "value"))) (arm (PCon "EvRoutes" (PVar "rs")) () (EFieldAccess (EVar "rs") "value"))))
-(DTypeSig false "obligationPredicateMonos" (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono")))))
-(DFunDef false "obligationPredicateMonos" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "oPayload") (arm (PCon "GPSite" PWild (PVar "m") PWild) () (EListLit (EApp (EVar "Some") (EVar "m")))) (arm (PCon "GPArith" (PVar "m")) () (EListLit (EApp (EVar "Some") (EVar "m")))) (arm (PCon "GPDictApp" (PVar "app")) () (EApp (EApp (EMethodRef "map") (EVar "Some")) (EFieldAccess (EVar "app") "pdaMonos"))) (arm (PCon "GPMethodDict" (PVar "pmd")) () (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "pmd") "pmdSlots"))) (arm (PCon "GPRecDictApp" (PCon "RecDictApp" PWild PWild PWild (PVar "m") PWild PWild)) () (EListLit (EApp (EVar "Some") (EVar "m"))))))
-(DTypeSig false "routeOutcomeKind" (TyFun (TyCon "Route") (TyCon "EvidenceOutcomeKind")))
-(DFunDef false "routeOutcomeKind" ((PCon "RNone")) (EVar "EOKNone"))
-(DFunDef false "routeOutcomeKind" ((PCon "RKey" PWild PWild PWild)) (EVar "EOKInstance"))
-(DFunDef false "routeOutcomeKind" ((PCon "RDict" PWild)) (EVar "EOKGiven"))
-(DFunDef false "routeOutcomeKind" ((PCon "RDictFwd" PWild)) (EVar "EOKGiven"))
-(DFunDef false "routeOutcomeKind" ((PCon "RScalar" PWild)) (EVar "EOKScalar"))
-(DFunDef false "routeOutcomeKind" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeOutcomeKind") (EVar "r")))
-(DTypeSig false "routeGivenBinder" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "routeGivenBinder" ((PCon "RDict" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "routeGivenBinder" ((PCon "RDictFwd" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "routeGivenBinder" ((PCon "RProj" (PVar "r") PWild)) (EApp (EVar "routeGivenBinder") (EVar "r")))
-(DFunDef false "routeGivenBinder" (PWild) (EVar "None"))
-(DTypeSig false "routeInstanceKey" (TyFun (TyCon "Route") (TyApp (TyCon "Option") (TyCon "String"))))
-(DFunDef false "routeInstanceKey" ((PCon "RKey" (PVar "k") PWild PWild)) (EApp (EVar "Some") (EVar "k")))
-(DFunDef false "routeInstanceKey" (PWild) (EVar "None"))
-(DTypeSig false "routePrerequisiteRoutes" (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))
-(DFunDef false "routePrerequisiteRoutes" ((PCon "RKey" PWild (PVar "rs") PWild)) (EVar "rs"))
-(DFunDef false "routePrerequisiteRoutes" (PWild) (EListLit))
-(DTypeSig false "renderRouteIdentity" (TyFun (TyCon "Route") (TyCon "String")))
-(DFunDef false "renderRouteIdentity" ((PCon "RNone")) (ELit (LString "RNone")))
-(DFunDef false "renderRouteIdentity" ((PCon "RKey" (PVar "k") PWild PWild)) (EBinOp "++" (ELit (LString "RKey ")) (EVar "k")))
-(DFunDef false "renderRouteIdentity" ((PCon "RDict" (PVar "n"))) (EBinOp "++" (ELit (LString "RDict ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RDictFwd" (PVar "n"))) (EBinOp "++" (ELit (LString "RDictFwd ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RScalar" (PVar "n"))) (EBinOp "++" (ELit (LString "RScalar ")) (EVar "n")))
-(DFunDef false "renderRouteIdentity" ((PCon "RProj" (PVar "r") (PVar "path"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "RProj (")) (EApp (EVar "$core.display") (EApp (EVar "renderRouteIdentity") (EVar "r")))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EVar "path"))))) (ELit (LString ""))))
-(DTypeSig false "noteEvidenceObservation" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Obligation") (TyCon "Unit"))))
-(DFunDef false "noteEvidenceObservation" ((PVar "gctx") (PVar "o")) (EMatch (EFieldAccess (EVar "gctx") "trace") (arm (PCon "Some" (PVar "sink")) () (EIf (EFieldAccess (EVar "sink") "tsEvidenceObservationEnabled") (EBlock (DoLet false false (PVar "routes") (EApp (EVar "obligationRoutes") (EVar "o"))) (DoLet false false (PVar "predicates") (EApp (EVar "obligationPredicateMonos") (EVar "o"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "sink") "tsEvidenceObservationEntries")) (EBinOp "++" (EApp (EApp (EApp (EVar "evidenceObservationEntries") (EVar "o")) (EVar "routes")) (EVar "predicates")) (EFieldAccess (EFieldAccess (EVar "sink") "tsEvidenceObservationEntries") "value"))))) (ELit LUnit))) (arm (PCon "None") () (ELit LUnit))))
-(DTypeSig false "evidenceObservationEntries" (TyFun (TyCon "Obligation") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry"))))))
-(DFunDef false "evidenceObservationEntries" ((PVar "o") (PVar "routes0") (PVar "predicates0")) (ELetGroup ((lgb "arity" (clause () (EApp (EVar "listLen") (EVar "routes0")))) (lgb "go" (clause ((PList) PWild PWild) (EListLit)) (clause ((PCons (PVar "r") (PVar "rs")) (PVar "preds") (PVar "slot")) (EBlock (DoLet false false (PTuple (PVar "predHere") (PVar "predsRest")) (EMatch (EVar "preds") (arm (PCons (PVar "p") (PVar "ptail")) () (ETuple (EVar "p") (EVar "ptail"))) (arm (PList) () (ETuple (EVar "None") (EListLit))))) (DoExpr (EBinOp "::" (ERecordCreate "EvidenceObservationEntry" ((fa "eoeEv" (EFieldAccess (EVar "o") "oEv")) (fa "eoeGoalKind" (EApp (EVar "goalKindName") (EFieldAccess (EVar "o") "oKind"))) (fa "eoeSlot" (EVar "slot")) (fa "eoeArity" (EVar "arity")) (fa "eoePredicate" (EApp (EApp (EMethodRef "map") (EVar "ppMono")) (EVar "predHere"))) (fa "eoeOutcome" (EApp (EVar "routeOutcomeKind") (EVar "r"))) (fa "eoeGivenBinder" (EApp (EVar "routeGivenBinder") (EVar "r"))) (fa "eoeInstanceKey" (EApp (EVar "routeInstanceKey") (EVar "r"))) (fa "eoePrerequisites" (EApp (EApp (EMethodRef "map") (EVar "renderRouteIdentity")) (EApp (EVar "routePrerequisiteRoutes") (EVar "r")))) (fa "eoeScope" (EFieldAccess (EVar "o") "oScope")))) (EApp (EApp (EApp (EVar "go") (EVar "rs")) (EVar "predsRest")) (EBinOp "+" (EVar "slot") (ELit (LInt 1)))))))))) (EApp (EApp (EApp (EVar "go") (EVar "routes0")) (EVar "predicates0")) (ELit (LInt 0)))))
 (DTypeSig false "resolveSites" (TyFun (TyCon "SiteCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit")))))
 (DFunDef false "resolveSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveSites" ((PVar "sx") (PVar "rpNames") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "resultMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKReturn" (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKAdmittedReturn" (PVar "ifaceRef") (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveAdmittedSite") (EVar "sx")) (EVar "name")) (EVar "ifaceRef")) (EVar "tagRef")) (EVar "implRef")) (EVar "fullMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKExactReturn" (PVar "implRef") (PVar "request")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveExactReturnSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "request")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKNumReturn" (PVar "predicate") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveNumLitSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "predicate")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EVar "rest")))))
@@ -1268,7 +1120,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "runStampCtxs" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "StampCtx")) (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "List") (TyCon "DrainFinding"))))))
 (DFunDef false "runStampCtxs" ((PVar "saved") (PVar "ctxs")) (EBlock (DoLet false false (PTuple (PVar "inits") (PVar "verdicts")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "ctx")) (EMatch (EApp (EApp (EVar "runStampCtx") (EVar "saved")) (EVar "ctx")) (arm (PTuple (PVar "i") (PVar "v")) () (ETuple (EBinOp "++" (EApp (EVar "reverseL") (EVar "i")) (EApp (EVar "fst") (EVar "acc"))) (EBinOp "++" (EApp (EVar "reverseL") (EVar "v")) (EApp (EVar "snd") (EVar "acc")))))))) (ETuple (EListLit) (EListLit))) (EVar "ctxs"))) (DoExpr (ETuple (EApp (EVar "reverseL") (EVar "inits")) (EApp (EVar "reverseL") (EVar "verdicts"))))))
 (DTypeSig false "runStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "List") (TyCon "DrainFinding"))))))
-(DFunDef false "runStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "stamp") (EApp (EApp (EVar "enterStampCtx") (EVar "saved")) (EVar "ctx"))) (DoExpr (EApp (EApp (EVar "refileDeterminedRows") (EVar "stamp")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runStampSteps") (EVar "stamp")) (EVar "ctx")) (EVar "moduleStampOrder"))) (DoExpr (EApp (EApp (EVar "recordEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EFieldAccess (EVar "ctx") "scGoals"))) (DoLet false false (PVar "inits") (EApp (EApp (EVar "runInitStep") (EVar "stamp")) (EVar "ctx"))) (DoLet false false (PVar "liveSpans") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "ctx") "scLiveLocs")) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "inits") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "ctx") "scModule")) (EApp (EApp (EVar "isLiveSpan") (EVar "liveSpans")) (EApp (EVar "tcLoc") (EVar "d")))) (EVar "d")))) (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "checkAdmittedOccObls") (EVar "stamp")) (ELit LUnit)))))))))
+(DFunDef false "runStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "stamp") (EApp (EApp (EVar "enterStampCtx") (EVar "saved")) (EVar "ctx"))) (DoExpr (EApp (EApp (EVar "refileDeterminedRows") (EVar "stamp")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "runStampSteps") (EVar "stamp")) (EVar "ctx")) (EVar "moduleStampOrder"))) (DoExpr (EApp (EApp (EVar "recordEvidence") (EFieldAccess (EVar "saved") "mcGraph")) (EFieldAccess (EVar "ctx") "scGoals"))) (DoExpr (EApp (EApp (EVar "noteDispatchSites") (EVar "stamp")) (EFieldAccess (EVar "ctx") "scGoals"))) (DoLet false false (PVar "inits") (EApp (EApp (EVar "runInitStep") (EVar "stamp")) (EVar "ctx"))) (DoLet false false (PVar "liveSpans") (EApp (EApp (EVar "omFromNames") (EFieldAccess (EVar "ctx") "scLiveLocs")) (EVar "omEmpty"))) (DoExpr (ETuple (EVar "inits") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "ctx") "scModule")) (EApp (EApp (EVar "isLiveSpan") (EVar "liveSpans")) (EApp (EVar "tcLoc") (EVar "d")))) (EVar "d")))) (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EVar "checkAdmittedOccObls") (EVar "stamp")) (ELit LUnit)))))))))
 (DTypeSig false "runInitStep" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyApp (TyCon "List") (TyCon "DrainFinding")))))
 (DFunDef false "runInitStep" ((PVar "stamp") (PVar "ctx")) (EMatch (EFieldAccess (EVar "ctx") "scInit") (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "step")) () (EBlock (DoLet false false (PTuple (PVar "diags") (PVar "place")) (EApp (EVar "step") (EApp (EApp (EVar "solvedRoutesOf") (EFieldAccess (EVar "stamp") "mcGraph")) (EFieldAccess (EVar "ctx") "scGoals")))) (DoLet false false (PVar "cross") (EFieldAccess (EFieldAccess (EVar "stamp") "mcGraph") "crossRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "cross") "initOrdersRef")) (EApp (EVar "place") (EFieldAccess (EFieldAccess (EVar "cross") "initOrdersRef") "value")))) (DoLet false false (PVar "notLive") (EVar "False")) (DoLet false false (PVar "found") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "verdictFinding") (EFieldAccess (EVar "ctx") "scModule")) (EVar "notLive"))) (EApp (EApp (EVar "captureTypeErrors") (EVar "stamp")) (ELam (PWild) (EApp (EApp (EDictApp "each") (EApp (EVar "recordTypeError") (EVar "stamp"))) (EVar "diags")))))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "found")) (ELit LUnit) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "stamp") "mcGraph") "typeErrorsSticky")) (EVar "True")))) (DoExpr (EVar "found"))))))
 (DTypeSig true "solvedRoutesOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
@@ -1278,7 +1130,7 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "cellRoutes" (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "EvCell"))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route")))))))
 (DFunDef false "cellRoutes" ((PVar "cells") (PVar "i") (PVar "ev")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "cells"))) (EVar "None") (EIf (EVar "otherwise") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cells"))) (ELam ((PVar "c")) (EMatch (EFieldAccess (EVar "c") "ecId") (arm (PVar "cellId") ((GBool (EApp (EApp (EVar "sameEvId") (EVar "cellId")) (EVar "ev")))) (EApp (EVar "Some") (EBinOp "::" (EFieldAccess (EFieldAccess (EVar "c") "ecTag") "value") (EBinOp "++" (EFieldAccess (EFieldAccess (EVar "c") "ecImpl") "value") (EFieldAccess (EFieldAccess (EVar "c") "ecMeth") "value"))))) (arm PWild () (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "siteRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyTuple (TyCon "EvId") (TyCon "SiteCell")))) (TyFun (TyCon "Int") (TyFun (TyCon "EvId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Route"))))))))
-(DFunDef false "siteRoutes" ((PVar "unrouted") (PVar "sites") (PVar "i") (PVar "ev")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PVar "siteId") (PVar "cell"))) ((GBool (EApp (EApp (EVar "sameEvId") (EVar "siteId")) (EVar "ev")))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r")) () (EApp (EVar "Some") (EApp (EApp (EVar "siteDictionaries") (EVar "unrouted")) (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "siteRoutes" ((PVar "unrouted") (PVar "sites") (PVar "i") (PVar "ev")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "sites"))) (EVar "None") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "sites")) (arm (PCon "Some" (PTuple (PVar "siteId") (PVar "cell"))) ((GBool (EApp (EApp (EVar "sameEvId") (EVar "siteId")) (EVar "ev")))) (EMatch (EVar "cell") (arm (PCon "OpSite" (PVar "r") PWild) () (EApp (EVar "Some") (EApp (EApp (EVar "siteDictionaries") (EVar "unrouted")) (EFieldAccess (EVar "r") "value")))) (arm (PCon "LitSite" (PVar "f") (PVar "r")) () (EMatch (EFieldAccess (EVar "f") "value") (arm (PCon "Some" PWild) () (EApp (EVar "Some") (EListLit))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit (EFieldAccess (EVar "r") "value")))))) (arm (PCon "HeadSite" PWild) () (EVar "None")))) (arm PWild () (EVar "None"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "siteDictionaries" (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")))))
 (DFunDef false "siteDictionaries" ((PVar "unrouted") (PCon "RNone")) (EVar "unrouted"))
 (DFunDef false "siteDictionaries" (PWild (PVar "route")) (EListLit (EVar "route")))
@@ -1289,7 +1141,9 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DTypeSig false "dictAppRoutes" (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Route"))))))
 (DFunDef false "dictAppRoutes" ((PVar "goals")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "o")) (EMatch (ETuple (EFieldAccess (EVar "o") "oPayload") (EFieldAccess (EVar "o") "oDest") (EFieldAccess (EVar "o") "oEv")) (arm (PTuple (PCon "GPDictApp" PWild) (PCon "EvRoutes" (PVar "rs")) (PCon "EvId" (PVar "mod") (PVar "n"))) () (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "n")) (ETuple (EVar "mod") (EFieldAccess (EVar "rs") "value"))) (EVar "acc"))) (arm PWild () (EVar "acc"))))) (EVar "Map.empty")) (EVar "goals")))
 (DTypeSig false "recordEvidence" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyCon "Unit"))))
-(DFunDef false "recordEvidence" ((PVar "gctx") (PVar "gs")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "noteEvidenceObservation") (EVar "gctx"))) (EVar "gs"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "++" (EApp (EVar "evEntriesOf") (EVar "gs")) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value"))))))
+(DFunDef false "recordEvidence" ((PVar "gctx") (PVar "gs")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "evTable")) (EBinOp "++" (EApp (EVar "evEntriesOf") (EVar "gs")) (EFieldAccess (EFieldAccess (EVar "g") "evTable") "value"))))))
+(DTypeSig false "noteDispatchSites" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyCon "Unit"))))
+(DFunDef false "noteDispatchSites" ((PVar "mctx") (PVar "gs")) (EMatch (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "trace") (arm (PCon "Some" (PVar "sink")) () (EMatch (EFieldAccess (EVar "sink") "tsDispatch") (arm (PCon "Some" (PVar "trace")) () (EBlock (DoLet false false (PVar "selections") (EApp (EApp (EVar "omLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EFieldAccess (EFieldAccess (EVar "trace") "dtSelections") "value"))) (DoExpr (EApp (EApp (EApp (EFieldAccess (EVar "trace") "dtRecorder") (EVar "mctx")) (EApp (EApp (EVar "optionOr") (EListLit)) (EVar "selections"))) (EVar "gs"))))) (arm (PCon "None") () (ELit LUnit)))) (arm (PCon "None") () (ELit LUnit))))
 (DTypeSig false "evEntriesOf" (TyFun (TyApp (TyCon "List") (TyCon "Obligation")) (TyCon "EvTable")))
 (DFunDef false "evEntriesOf" ((PVar "gs")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "o")) (EApp (EApp (EVar "EvEntry") (EFieldAccess (EVar "o") "oEv")) (EApp (EVar "evValueOf") (EFieldAccess (EVar "o") "oDest"))))) (EVar "gs")))
 (DTypeSig false "evValueOf" (TyFun (TyCon "EvDest") (TyCon "EvVal")))

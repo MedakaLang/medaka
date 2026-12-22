@@ -96,6 +96,7 @@ import types.tc_occurrence.{
 }
 import types.tc_groups.{sigConstraints}
 import frontend.ast.{
+  OpPlace(..),
   Arm(..),
   Decl(..),
   DoStmt(..),
@@ -127,7 +128,7 @@ import frontend.ast.{
   noDeclLoc,
   taggedFixedRange,
   tyConBuiltin,
-  unminted,
+  unwrittenOp,
 }
 import types.effect_authority.{
   Authority(..),
@@ -315,6 +316,7 @@ builtinMethodRef gctx method =
       "builtinMethodRef: no identity for the method of an operator or literal"
       ident)
 
+export
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinClassOfMethod "eq" = Some BEq
 builtinClassOfMethod "append" = Some BSemigroup
@@ -1141,7 +1143,7 @@ grantTerm gctx chain a = match authGrantShape a
             -- Generated after inference: the list identity supplies the operand
             -- representation that a hidden grant parameter alone cannot carry.
             (fold
-              (acc q => EBinOp "++" acc q unminted)
+              (acc q => EBinOp "++" acc q unwrittenOp)
               (EListLit [])
               (p :: rest))
             (dedup params)
@@ -1193,9 +1195,9 @@ grantParamFor gctx xs0 i = go xs0
 -- routes. RNone and scalar routes preserve primitive operations, so primitive
 -- Num method bodies do not recursively call their own dictionary methods.
 rewriteBinopExpr : ModuleCtx -> PassEvidence -> Expr -> Expr
-rewriteBinopExpr mctx pe (EBinOp op l r ev) =
+rewriteBinopExpr mctx pe (EBinOp op l r (place@(OpPlace _ ev))) =
   match evSiteRouteIn (passIndex pe) ev
-    RNone => EBinOp op l r ev
+    RNone => EBinOp op l r place
     -- SHARED-FLOAT-RESIDUAL §3(C): an RScalar route is NOT a typeclass dispatch — it
     -- is the scalar-type tag typecheck stamped on a monomorphic binop
     -- (its primitive head on arithmetic, an allowed comparison tag on comparison).
@@ -1218,7 +1220,7 @@ rewriteBinopExpr mctx pe (EBinOp op l r ev) =
     -- nothing else, so the origin is unobserved either way — but `OriginBuiltin` is
     -- the TRUE identity of a scalar tag, and leaving `OriginUnresolved` on a
     -- post-resolve node would keep the §8 I6.3 sentinel alive for no reason.
-    RScalar tag => EAnnot (EBinOp op l r ev) (tyConBuiltin tag None)
+    RScalar tag => EAnnot (EBinOp op l r place) (tyConBuiltin tag None)
     route => binopMethodApp mctx pe op l r route
 -- PLAN.md #11: re-tag a source integer literal to its inferred runtime rep, a 3-way
 -- decision.  setNumlitFloats already
@@ -1261,14 +1263,15 @@ rewriteBinopExpr mctx pe (ENumLit n ev _) = match evSiteLitIn (passIndex pe) ev
 -- route; Int/Float (RNone or a scalar tag) stay the literal EUnOp the eval builtin handles
 -- structurally (no recursion — Int's own `negate` body uses the BINOP `0 - a`, and
 -- Float's unary minus has a scalar operand).  `!` never routes (stays RNone).
-rewriteBinopExpr mctx pe (EUnOp op e ev) = match evSiteRouteIn (passIndex pe) ev
-  RNone => EUnOp op e ev
-  -- a primitive operand's scalar tag: the builtin negation, as for an unrouted site
-  RScalar _ => EUnOp op e ev
-  RKey word _ _ if op == "-"
-    && isI32Head (literalRouteHead word)
-    && isSome (negatedI32Lit e) => ELit (LInt (optionOr 0 (negatedI32Lit e)))
-  route => unopMethodApp mctx pe op e route
+rewriteBinopExpr mctx pe (EUnOp op e (place@(OpPlace _ ev))) =
+  match evSiteRouteIn (passIndex pe) ev
+    RNone => EUnOp op e place
+    -- a primitive operand's scalar tag: the builtin negation, as for an unrouted site
+    RScalar _ => EUnOp op e place
+    RKey word _ _ if op == "-"
+      && isI32Head (literalRouteHead word)
+      && isSome (negatedI32Lit e) => ELit (LInt (optionOr 0 (negatedI32Lit e)))
+    route => unopMethodApp mctx pe op e route
 -- A wide literal is a `U64` or `I64` constant (`checkWideLiterals` has refused it
 -- at any other type, so a program that reaches eval/emit only has it at those).
 -- At `I64` the halves are the pattern of the magnitude; a `-` around it is the

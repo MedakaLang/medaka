@@ -811,7 +811,10 @@ hasContextToken ts = any (t => elem t contextTypes) ts
 -- [sig] with every allowed `Ref` spelling removed, then any `Ref` left over.
 hasDisallowedRef : String -> Bool
 hasDisallowedRef sig =
-  allowedRefs |> fold (acc r => replaceFirst r "" acc) sig |> sigTokens |> elem "Ref"
+  allowedRefs
+    |> fold (acc r => replaceFirst r "" acc) sig
+    |> sigTokens
+    |> elem "Ref"
 
 diagTextSigs : Unit -> <IO> List (String, String)
 diagTextSigs () = topSigs (linesFor "types.tc_diag_text" (loadModules ()))
@@ -1745,6 +1748,7 @@ typecheckFamily = [
   "types.tc_stamp",
   "types.tc_init",
   "types.tc_module",
+  "types.tc_dispatch_evidence",
 ]
 
 -- The lines of module [m], empty when it is not loaded.

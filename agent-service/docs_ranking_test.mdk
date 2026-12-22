@@ -1,0 +1,121 @@
+-- How often a search answers questions nobody tuned it on.
+--
+-- The queries are the left column of the idiom table in
+-- `docs/guide/11-writing-scripts.md`, what an agent types in Python or shell,
+-- the task prompt of `scripts/mcp_bench/tasks.json`'s `stdlib-filter`, and the
+-- names #4269 reports as hand-rolled.  The answers come from the table's right
+-- column.  The idiom entries, which hold both columns, are left out of the
+-- index here.
+--
+-- Do not change the ranker to improve these numbers.  The library grows, and a new
+-- declaration can outrank an answer, so the floors sit below what is measured: a
+-- fault in the ranker costs many places, a new module one or two.
+
+import docs_catalog.{Catalog(..), DocEntry(..), DocKind(..), loadCheckout}
+import docs_search.{Hit(..), Page(..), Query(..), newIndex, search}
+import list.{findIndex}
+import test.{Expectation, expectAll, expectAtLeast, fail}
+import test_process.{underRoot}
+
+-- A query, and the ids of the entries that answer it.
+heldOut : List (String, List String)
+heldOut = [
+  ("os.environ.get(\"K\", \"d\")", ["env.getOr", "env.get"]),
+  ("${K:-d}", ["env.getOr", "env.get"]),
+  ("print(f\"total: {1 + 2}\")", ["core.println", "core.print"]),
+  ("echo \"total: $((1 + 2))\"", ["core.println", "core.print"]),
+  ("open(p, \"w\").write(t)", ["fs.writeFile"]),
+  ("echo t > p", ["fs.writeFile"]),
+  ("s.replace(\"a\", \"o\")", ["string.replaceAll"]),
+  ("s.strip()", ["string.trim"]),
+  ("s.split(\",\")", ["string.split"]),
+  ("open(p).read()", ["fs.readFile"]),
+  ("cat p", ["fs.readFile"]),
+  ("a | b", ["syntax/operators", "core.pipe"]),
+  ("cmd 2>&1", ["process.run", "runtime.runCommand"]),
+  ("subprocess.run(..., stderr=STDOUT)", ["process.run", "runtime.runCommand"]),
+  ("cd d && cmd", ["process.run", "runtime.runCommand"]),
+  ("$?", ["process.run", "runtime.runCommand"]),
+  ("proc.returncode", ["process.run", "runtime.runCommand"]),
+  ("for x in xs:", ["core.each"]),
+  ("$(cmd)", ["process.run", "runtime.runCommand"]),
+  ("subprocess.check_output", ["process.run", "runtime.runCommand"]),
+  ("grep beta file", ["core.filter", "string.contains"]),
+  ("tail -n 1 file", ["list.last"]),
+  ("head -n 2 file", ["list.take"]),
+  ("mkdir -p a/b/c", ["fs.makeDirAll"]),
+  ("os.makedirs(p, exist_ok=True)", ["fs.makeDirAll"]),
+  ("sys.argv[1:]", ["env.args", "runtime.args"]),
+  ("\"$@\"", ["env.args", "runtime.args"]),
+  ("sed 's/b+/B/g'", ["regex.replaceAll"]),
+  ("re.sub(r\"b+\", \"B\", s)", ["regex.replaceAll"]),
+  ("[x * x for x in xs if x % 2 == 0]", ["core.filter", "core.map"]),
+  ("rm f", ["fs.removeFile"]),
+  ("os.remove(f)", ["fs.removeFile"]),
+  ("re.findall(r\"\\d+\", s)", ["regex.findAll"]),
+  ("printf \"%.2f\"", ["float.toFixed"]),
+  ("f\"{x:.2f}\"", ["float.toFixed"]),
+  ("'%.6g' % x", ["float.toSignificant"]),
+  ("f\"{x:.6g}\"", ["float.toSignificant"]),
+  ("sorted(xs, key=len)", ["list.sortOn"]),
+  ("wc -l file", ["core.length", "fs.readLines"]),
+  ("cp a b", ["fs.copyFile"]),
+  ("shutil.copy(a, b)", ["fs.copyFile"]),
+  ("json.loads(s)[\"a\"][\"b\"]", ["json.atPath", "json.parse"]),
+  ("basename p", ["path.basename"]),
+  ("os.path.basename(p)", ["path.basename"]),
+  ("sort | uniq -c", ["map.countOn"]),
+  ("Counter(xs)", ["map.countOn"]),
+  ("diff -u a b", ["diff.unified"]),
+  ("difflib.unified_diff", ["diff.unified"]),
+  ("os.symlink(t, p)", ["fs.createSymlink"]),
+  ("ln -s t p", ["fs.createSymlink"]),
+  ("os.utime(p, (t, t))", ["fs.setModifiedTime"]),
+  ("touch -d @t p", ["fs.setModifiedTime"]),
+  (
+    "Find the standard library operation for retaining elements of a list matching a predicate. Give its name and origin.",
+    ["core.filter", "list.filter"],
+  ),
+  ("orElse", ["core.orElse"]),
+  ("traverse", ["core.traverse"]),
+  ("pure", ["core.pure"]),
+  ("andThen", ["core.andThen"]),
+  ("compare", ["core.compare"]),
+]
+
+-- The place, from 1, of the first answer among the first five hits.
+placeOfAnswer : (String -> List String) -> (String, List String) -> Option Int
+placeOfAnswer firstFive (query, answers) =
+  map (+ 1) (findIndex (id => elem id answers) (firstFive query))
+
+test "held-out queries find their answers about as often as measured" =
+  match loadCheckout (underRoot "")
+    Err why => fail why
+    Ok catalog => graded catalog
+
+graded : Catalog -> Expectation
+graded catalog =
+  let known = filter (e => e.kind /= Idiom) catalog.entries
+  let index = newIndex Catalog { catalog | entries = known }
+  let firstFive text = match search index Query {
+    text = text,
+    kinds = [],
+    module_ = None,
+    limit = 5,
+    after = None,
+  }
+    Ok page => map (h => h.entry.id) page.hits
+    Err _ => []
+  let places = filterMap (placeOfAnswer firstFive) heldOut
+  expectAll [
+    expectAtLeast floorFirst (count (== 1) places),
+    expectAtLeast floorFirstFive (length places),
+  ]
+
+-- Of the queries above, 14 had an answer first and 24 had one in the first five
+-- hits; four and five fewer are allowed.
+floorFirst : Int
+floorFirst = 10
+
+floorFirstFive : Int
+floorFirstFive = 19

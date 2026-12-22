@@ -14,6 +14,10 @@
 -- with no stamp or no compiler sources answers "unknown", which is not a match.
 -- "covers" lists the files that comparison is about. A change to any other file,
 -- `runtime/*.c` among them, leaves the state as it was.
+--
+-- "emitter" is about the other binary an answer can rest on, the
+-- medaka_emitter that compiled a native test, in the same words. "unused"
+-- says that the call ran none.
 import json.{Json(..), jArray, jObject, get}
 import driver.source_stamp.{BuildSources(..)}
 import types.target_profile.{TargetProfile(..), selectedProfile}
@@ -33,11 +37,15 @@ identityRequested params = match get "_meta" params
   None => False
 
 -- The identity of this process: [version] is the release it reports, [stdlibDir]
--- the library it reads, and [sources] how its stamp compares with the tree it
--- serves.
+-- the library it reads, [sources] how its stamp compares with the tree it
+-- serves, and [emitter] how that of the emitter the call ran does, if it ran one.
 export
-workerIdentity : String -> String -> BuildSources -> <IO> Json
-workerIdentity version stdlibDir sources = jObject [
+workerIdentity : String ->
+  String ->
+  BuildSources ->
+  Option BuildSources ->
+  <IO> Json
+workerIdentity version stdlibDir sources emitter = jObject [
   ("identityVersion", JInt identityVersion),
   ("version", JString version),
   ("build", stamp (buildFingerprint ())),
@@ -51,6 +59,13 @@ workerIdentity version stdlibDir sources = jObject [
     ],
   ),
   (
+    "emitter",
+    jObject [
+      ("state", JString (option "unused" sourcesState emitter)),
+      ("covers", jArray (map JString emitterStampedSources)),
+    ],
+  ),
+  (
     "profile",
     match !selectedProfile
       None => JNull
@@ -61,6 +76,15 @@ workerIdentity version stdlibDir sources = jObject [
 -- What the stamp is computed from, `*_test.mdk` files left out.
 stampedSources : List String
 stampedSources = ["compiler/**/*.mdk", "stdlib/**/*.mdk"]
+
+-- What the emitter's stamp is computed from: its entry, all that the entry
+-- imports, the library and the runtime.
+emitterStampedSources : List String
+emitterStampedSources = [
+  "compiler/entries/llvm_emit_modules_main.mdk and its imports",
+  "stdlib/**/*.mdk",
+  "runtime/**",
+]
 
 -- An empty stamp is one the build did not bake.
 stamp : String -> Json

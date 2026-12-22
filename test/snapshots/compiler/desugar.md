@@ -1,5 +1,5 @@
 # META
-source_lines=1682
+source_lines=1719
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -15,6 +15,9 @@ stages=DESUGAR,MARK
 import support.stage_count.{stageBump}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  OpPlace(..),
+  unwrittenOp,
+  ImplSource(..),
   TyConOrigin(..),
   patHasOr,
   patBoundNames,
@@ -26,7 +29,6 @@ import frontend.ast.{
   stripLocE,
   noBinderId,
   unminted,
-  EvId,
   BinderId(..),
   KindAnn(..),
   Lit(..),
@@ -67,7 +69,6 @@ import frontend.ast.{
   Attr(..),
   Decl(..),
   DeriveRef(..),
-  deriveRefName,
   Route(..),
 }
 import support.util.{
@@ -89,7 +90,7 @@ import frontend.ast_walk.{
   mapChildExprs,
   mapDeclBodies,
 }
-import string.{startsWith, stripPrefix}
+import string.{endsWith, startsWith, stripPrefix}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
 -- `mapExpr f e` rewrites every subexpression of `e` with `f`, post-order: the
@@ -130,8 +131,13 @@ callPrelude : String -> Expr -> Expr -> Expr
 callPrelude fn a b = EApp (EApp (preludeRef fn) a) b
 
 -- binary operator, not yet resolved: `a <op> b`
+-- An operator no operator token of the source spells.
 binOp : String -> Expr -> Expr -> Expr
-binOp op a b = EBinOp op a b unminted
+binOp op a b = EBinOp op a b unwrittenOp
+
+-- The operator of a section, whose token is at [at].
+sectionOp : Loc -> String -> Expr -> Expr -> Expr
+sectionOp at op a b = EBinOp op a b (OpPlace at unminted)
 
 -- an integer literal in EXPRESSION position.  `ENumLit`, never `ELit (LInt)` —
 -- that is the shape the parser emits and the only one dictPass rewrites away.
@@ -142,7 +148,15 @@ intLit n = ENumLit n unminted ""
 -- applyDeriveParams rewrites tys + reqs afterwards for the type's params.
 derivedImpl : String -> String -> List ImplMethod -> Decl
 derivedImpl iface tyName methods =
-  dImplUnresolved True iface [tyConUnresolved tyName None] [] methods
+  derivedAt
+    None
+    (dImplUnresolved True iface [tyConUnresolved tyName None] [] methods)
+
+-- The generated impl [d] as the one the name at [loc] in a `deriving` clause asks for.
+derivedAt : Option Loc -> Decl -> Decl
+derivedAt loc (d@(DImpl { implOrigin = _ })) =
+  DImpl { d | implSource = DerivedImpl loc }
+derivedAt _ d = d
 
 -- two-parameter impl method: `m a b = body`
 binMethod : String -> String -> String -> Expr -> ImplMethod
@@ -191,7 +205,7 @@ rewriteAssignIndex (EBinOp ":=" lhs v r) =
   assignIndexLhs (stripLocE lhs) lhs v r
 rewriteAssignIndex e = e
 
-assignIndexLhs : Expr -> Expr -> Expr -> EvId -> Expr
+assignIndexLhs : Expr -> Expr -> Expr -> OpPlace -> Expr
 assignIndexLhs (EIndex a i) _ v _ = EApp (callPrelude "setIndex" a i) v
 assignIndexLhs _ lhs v r = EBinOp ":=" lhs v r
 
@@ -472,15 +486,17 @@ annotGuard checks = GBool (annotChecks checks (ELit (LBool True)))
 
 -- operator sections → lambdas
 sectionToCore : Section -> Expr
-sectionToCore (SecBare op) =
+sectionToCore (SecBare op at) =
   ELam
     [
       genPVar secA,
       genPVar secB,
     ]
-    (binOp op (EVar secA) (EVar secB))
-sectionToCore (SecRight op e) = ELam [genPVar secS] (binOp op (EVar secS) e)
-sectionToCore (SecLeft e op) = ELam [genPVar secS] (binOp op e (EVar secS))
+    (sectionOp at op (EVar secA) (EVar secB))
+sectionToCore (SecRight op e at) =
+  ELam [genPVar secS] (sectionOp at op (EVar secS) e)
+sectionToCore (SecLeft e op at) =
+  ELam [genPVar secS] (sectionOp at op e (EVar secS))
 
 -- `"a\{e}b"` → `"a" ++ display e ++ "b"` (left-associated `++`)
 interpToCore : List InterpPart -> Expr
@@ -510,6 +526,27 @@ concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
 rewriteDo : Expr -> Expr
 rewriteDo (EDo deferred stmts) = wrapDoOrigin stmts (lowerDo deferred stmts)
 rewriteDo e = e
+
+-- The prelude methods the lowerings here call for a notation, by a token that writes it.
+-- Those calls carry the span of an expression beside the token, so a tool asked about the
+-- token can say what may belong to it and no more.
+export
+notationMethods : String -> List String
+notationMethods "<-" = ["andThen", "deferThen"]
+notationMethods "do" = ["andThen", "pure"]
+notationMethods "defer" = ["deferThen", "deferPure"]
+notationMethods "[" = ["index", "setIndex", "slice"]
+notationMethods "]" = ["index", "setIndex", "slice"]
+notationMethods ".." = ["slice"]
+notationMethods "..=" = ["slice"]
+notationMethods ":=" = ["setIndex"]
+notationMethods "{" = ["fromEntries"]
+notationMethods "}" = ["fromEntries"]
+notationMethods token
+  -- the pieces of an interpolated string; a whole literal ends at its own quote
+  | endsWith "\\{" token || token == "\"" || token == "\"\"\"" =
+    ["display", "append"]
+  | otherwise = []
 
 -- the bind and return-position method names for a do- vs defer-block
 bindMethodName : Bool -> String
@@ -687,8 +724,8 @@ expandDecl d = [d]
 
 deriveImpls : (String -> Option Decl) -> List DeriveRef -> List Decl
 deriveImpls _ [] = []
-deriveImpls f (d :: ds) = match f (deriveRefName d)
-  Some gen => gen :: deriveImpls f ds
+deriveImpls f ((DeriveRef name loc) :: ds) = match f name
+  Some gen => derivedAt loc gen :: deriveImpls f ds
   None => deriveImpls f ds
 
 -- Every `data` deriver, keyed by the name that selects it in `deriving (…)`.
@@ -1688,11 +1725,11 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "mapExpr" ((PVar "f") (PVar "e")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "x")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EVar "go")) (EVar "x"))))) (DoExpr (EApp (EVar "go") (EVar "e")))))
 (DTypeSig true "mapDecl" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -1706,11 +1743,16 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "callPrelude" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "callPrelude" ((PVar "fn") (PVar "a") (PVar "b")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "fn"))) (EVar "a"))) (EVar "b")))
 (DTypeSig false "binOp" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "binOp" ((PVar "op") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (EVar "op")) (EVar "a")) (EVar "b")) (EVar "unminted")))
+(DFunDef false "binOp" ((PVar "op") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (EVar "op")) (EVar "a")) (EVar "b")) (EVar "unwrittenOp")))
+(DTypeSig false "sectionOp" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "sectionOp" ((PVar "at") (PVar "op") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (EVar "op")) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "OpPlace") (EVar "at")) (EVar "unminted"))))
 (DTypeSig false "intLit" (TyFun (TyCon "Int") (TyCon "Expr")))
 (DFunDef false "intLit" ((PVar "n")) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "unminted")) (ELit (LString ""))))
 (DTypeSig false "derivedImpl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyCon "Decl")))))
-(DFunDef false "derivedImpl" ((PVar "iface") (PVar "tyName") (PVar "methods")) (EApp (EApp (EApp (EApp (EApp (EVar "dImplUnresolved") (EVar "True")) (EVar "iface")) (EListLit (EApp (EApp (EVar "tyConUnresolved") (EVar "tyName")) (EVar "None")))) (EListLit)) (EVar "methods")))
+(DFunDef false "derivedImpl" ((PVar "iface") (PVar "tyName") (PVar "methods")) (EApp (EApp (EVar "derivedAt") (EVar "None")) (EApp (EApp (EApp (EApp (EApp (EVar "dImplUnresolved") (EVar "True")) (EVar "iface")) (EListLit (EApp (EApp (EVar "tyConUnresolved") (EVar "tyName")) (EVar "None")))) (EListLit)) (EVar "methods"))))
+(DTypeSig false "derivedAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "derivedAt" ((PVar "loc") (PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "implSource" (EApp (EVar "DerivedImpl") (EVar "loc"))))))
+(DFunDef false "derivedAt" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "binMethod" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "ImplMethod"))))))
 (DFunDef false "binMethod" ((PVar "m") (PVar "a") (PVar "b") (PVar "body")) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "m")) (EListLit (EApp (EVar "genPVar") (EVar "a")) (EApp (EVar "genPVar") (EVar "b")))) (EVar "body")))
 (DTypeSig false "rewriteSugar" (TyFun (TyCon "Expr") (TyCon "Expr")))
@@ -1728,7 +1770,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "rewriteAssignIndex" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteAssignIndex" ((PCon "EBinOp" (PLit (LString ":=")) (PVar "lhs") (PVar "v") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "assignIndexLhs") (EApp (EVar "stripLocE") (EVar "lhs"))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DFunDef false "rewriteAssignIndex" ((PVar "e")) (EVar "e"))
-(DTypeSig false "assignIndexLhs" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "EvId") (TyCon "Expr"))))))
+(DTypeSig false "assignIndexLhs" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "OpPlace") (TyCon "Expr"))))))
 (DFunDef false "assignIndexLhs" ((PCon "EIndex" (PVar "a") (PVar "i")) PWild (PVar "v") PWild) (EApp (EApp (EVar "EApp") (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "setIndex"))) (EVar "a")) (EVar "i"))) (EVar "v")))
 (DFunDef false "assignIndexLhs" (PWild (PVar "lhs") (PVar "v") (PVar "r")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DTypeSig false "guardsToCore" (TyFun (TyApp (TyCon "List") (TyCon "GuardArm")) (TyCon "Expr")))
@@ -1847,9 +1889,9 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "annotGuard" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Guard")))
 (DFunDef false "annotGuard" ((PVar "checks")) (EApp (EVar "GBool") (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True"))))))
 (DTypeSig false "sectionToCore" (TyFun (TyCon "Section") (TyCon "Expr")))
-(DFunDef false "sectionToCore" ((PCon "SecBare" (PVar "op"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secA")) (EApp (EVar "genPVar") (EVar "secB")))) (EApp (EApp (EApp (EVar "binOp") (EVar "op")) (EApp (EVar "EVar") (EVar "secA"))) (EApp (EVar "EVar") (EVar "secB")))))
-(DFunDef false "sectionToCore" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EVar "binOp") (EVar "op")) (EApp (EVar "EVar") (EVar "secS"))) (EVar "e"))))
-(DFunDef false "sectionToCore" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EVar "binOp") (EVar "op")) (EVar "e")) (EApp (EVar "EVar") (EVar "secS")))))
+(DFunDef false "sectionToCore" ((PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secA")) (EApp (EVar "genPVar") (EVar "secB")))) (EApp (EApp (EApp (EApp (EVar "sectionOp") (EVar "at")) (EVar "op")) (EApp (EVar "EVar") (EVar "secA"))) (EApp (EVar "EVar") (EVar "secB")))))
+(DFunDef false "sectionToCore" ((PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EApp (EVar "sectionOp") (EVar "at")) (EVar "op")) (EApp (EVar "EVar") (EVar "secS"))) (EVar "e"))))
+(DFunDef false "sectionToCore" ((PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EApp (EVar "sectionOp") (EVar "at")) (EVar "op")) (EVar "e")) (EApp (EVar "EVar") (EVar "secS")))))
 (DTypeSig false "interpToCore" (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyCon "Expr")))
 (DFunDef false "interpToCore" ((PVar "parts")) (EApp (EVar "concatStrings") (EApp (EApp (EVar "map") (EVar "interpPartToExpr")) (EVar "parts"))))
 (DTypeSig false "interpPartToExpr" (TyFun (TyCon "InterpPart") (TyCon "Expr")))
@@ -1865,6 +1907,18 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "rewriteDo" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteDo" ((PCon "EDo" (PVar "deferred") (PVar "stmts"))) (EApp (EApp (EVar "wrapDoOrigin") (EVar "stmts")) (EApp (EApp (EVar "lowerDo") (EVar "deferred")) (EVar "stmts"))))
 (DFunDef false "rewriteDo" ((PVar "e")) (EVar "e"))
+(DTypeSig true "notationMethods" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "notationMethods" ((PLit (LString "<-"))) (EListLit (ELit (LString "andThen")) (ELit (LString "deferThen"))))
+(DFunDef false "notationMethods" ((PLit (LString "do"))) (EListLit (ELit (LString "andThen")) (ELit (LString "pure"))))
+(DFunDef false "notationMethods" ((PLit (LString "defer"))) (EListLit (ELit (LString "deferThen")) (ELit (LString "deferPure"))))
+(DFunDef false "notationMethods" ((PLit (LString "["))) (EListLit (ELit (LString "index")) (ELit (LString "setIndex")) (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString "]"))) (EListLit (ELit (LString "index")) (ELit (LString "setIndex")) (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString ".."))) (EListLit (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString "..="))) (EListLit (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString ":="))) (EListLit (ELit (LString "setIndex"))))
+(DFunDef false "notationMethods" ((PLit (LString "{"))) (EListLit (ELit (LString "fromEntries"))))
+(DFunDef false "notationMethods" ((PLit (LString "}"))) (EListLit (ELit (LString "fromEntries"))))
+(DFunDef false "notationMethods" ((PVar "token")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "\\{"))) (EVar "token")) (EBinOp "==" (EVar "token") (ELit (LString "\"")))) (EBinOp "==" (EVar "token") (ELit (LString "\"\"\"")))) (EListLit (ELit (LString "display")) (ELit (LString "append"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bindMethodName" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "bindMethodName" ((PCon "True")) (ELit (LString "deferThen")))
 (DFunDef false "bindMethodName" ((PCon "False")) (ELit (LString "andThen")))
@@ -1933,7 +1987,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "expandDecl" ((PVar "d")) (EListLit (EVar "d")))
 (DTypeSig false "deriveImpls" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "deriveImpls" (PWild (PList)) (EListLit))
-(DFunDef false "deriveImpls" ((PVar "f") (PCons (PVar "d") (PVar "ds"))) (EMatch (EApp (EVar "f") (EApp (EVar "deriveRefName") (EVar "d"))) (arm (PCon "Some" (PVar "gen")) () (EBinOp "::" (EVar "gen") (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))) (arm (PCon "None") () (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))))
+(DFunDef false "deriveImpls" ((PVar "f") (PCons (PCon "DeriveRef" (PVar "name") (PVar "loc")) (PVar "ds"))) (EMatch (EApp (EVar "f") (EVar "name")) (arm (PCon "Some" (PVar "gen")) () (EBinOp "::" (EApp (EApp (EVar "derivedAt") (EVar "loc")) (EVar "gen")) (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))) (arm (PCon "None") () (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))))
 (DTypeSig true "dataDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))))))))
 (DFunDef false "dataDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants")) (EListLit (ETuple (ELit (LString "Eq")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveEqData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Ord")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveOrdData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Debug")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Debug"))) (ELit (LString "debug"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Display")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Display"))) (ELit (LString "display"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Generic")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveGenericData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Hashable")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveHashData") (EVar "name")) (EVar "variants")))))))
 (DTypeSig false "lookupDeriver" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))) (TyApp (TyCon "Option") (TyCon "Decl")))))
@@ -2283,11 +2337,11 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "EvId" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "deriveRefName" false) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
-(DUse false (UseGroup ("string") ((mem "startsWith" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "mapExpr" ((PVar "f") (PVar "e")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "x")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EVar "go")) (EVar "x"))))) (DoExpr (EApp (EVar "go") (EVar "e")))))
 (DTypeSig true "mapDecl" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -2301,11 +2355,16 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "callPrelude" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "callPrelude" ((PVar "fn") (PVar "a") (PVar "b")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (EVar "fn"))) (EVar "a"))) (EVar "b")))
 (DTypeSig false "binOp" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "binOp" ((PVar "op") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (EVar "op")) (EVar "a")) (EVar "b")) (EVar "unminted")))
+(DFunDef false "binOp" ((PVar "op") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (EVar "op")) (EVar "a")) (EVar "b")) (EVar "unwrittenOp")))
+(DTypeSig false "sectionOp" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Expr"))))))
+(DFunDef false "sectionOp" ((PVar "at") (PVar "op") (PVar "a") (PVar "b")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (EVar "op")) (EVar "a")) (EVar "b")) (EApp (EApp (EVar "OpPlace") (EVar "at")) (EVar "unminted"))))
 (DTypeSig false "intLit" (TyFun (TyCon "Int") (TyCon "Expr")))
 (DFunDef false "intLit" ((PVar "n")) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "unminted")) (ELit (LString ""))))
 (DTypeSig false "derivedImpl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplMethod")) (TyCon "Decl")))))
-(DFunDef false "derivedImpl" ((PVar "iface") (PVar "tyName") (PVar "methods")) (EApp (EApp (EApp (EApp (EApp (EVar "dImplUnresolved") (EVar "True")) (EVar "iface")) (EListLit (EApp (EApp (EVar "tyConUnresolved") (EVar "tyName")) (EVar "None")))) (EListLit)) (EVar "methods")))
+(DFunDef false "derivedImpl" ((PVar "iface") (PVar "tyName") (PVar "methods")) (EApp (EApp (EVar "derivedAt") (EVar "None")) (EApp (EApp (EApp (EApp (EApp (EVar "dImplUnresolved") (EVar "True")) (EVar "iface")) (EListLit (EApp (EApp (EVar "tyConUnresolved") (EVar "tyName")) (EVar "None")))) (EListLit)) (EVar "methods"))))
+(DTypeSig false "derivedAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
+(DFunDef false "derivedAt" ((PVar "loc") (PAs "d" (PRec "DImpl" ((rf "implOrigin" PWild)) false))) (EVariantUpdate "DImpl" (EVar "d") ((fa "implSource" (EApp (EVar "DerivedImpl") (EVar "loc"))))))
+(DFunDef false "derivedAt" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "binMethod" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "ImplMethod"))))))
 (DFunDef false "binMethod" ((PVar "m") (PVar "a") (PVar "b") (PVar "body")) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "m")) (EListLit (EApp (EVar "genPVar") (EVar "a")) (EApp (EVar "genPVar") (EVar "b")))) (EVar "body")))
 (DTypeSig false "rewriteSugar" (TyFun (TyCon "Expr") (TyCon "Expr")))
@@ -2323,7 +2382,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "rewriteAssignIndex" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteAssignIndex" ((PCon "EBinOp" (PLit (LString ":=")) (PVar "lhs") (PVar "v") (PVar "r"))) (EApp (EApp (EApp (EApp (EVar "assignIndexLhs") (EApp (EVar "stripLocE") (EVar "lhs"))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DFunDef false "rewriteAssignIndex" ((PVar "e")) (EVar "e"))
-(DTypeSig false "assignIndexLhs" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "EvId") (TyCon "Expr"))))))
+(DTypeSig false "assignIndexLhs" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyCon "OpPlace") (TyCon "Expr"))))))
 (DFunDef false "assignIndexLhs" ((PCon "EIndex" (PVar "a") (PVar "i")) PWild (PVar "v") PWild) (EApp (EApp (EVar "EApp") (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "setIndex"))) (EVar "a")) (EVar "i"))) (EVar "v")))
 (DFunDef false "assignIndexLhs" (PWild (PVar "lhs") (PVar "v") (PVar "r")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "lhs")) (EVar "v")) (EVar "r")))
 (DTypeSig false "guardsToCore" (TyFun (TyApp (TyCon "List") (TyCon "GuardArm")) (TyCon "Expr")))
@@ -2442,9 +2501,9 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "annotGuard" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Guard")))
 (DFunDef false "annotGuard" ((PVar "checks")) (EApp (EVar "GBool") (EApp (EApp (EVar "annotChecks") (EVar "checks")) (EApp (EVar "ELit") (EApp (EVar "LBool") (EVar "True"))))))
 (DTypeSig false "sectionToCore" (TyFun (TyCon "Section") (TyCon "Expr")))
-(DFunDef false "sectionToCore" ((PCon "SecBare" (PVar "op"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secA")) (EApp (EVar "genPVar") (EVar "secB")))) (EApp (EApp (EApp (EVar "binOp") (EVar "op")) (EApp (EVar "EVar") (EVar "secA"))) (EApp (EVar "EVar") (EVar "secB")))))
-(DFunDef false "sectionToCore" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EVar "binOp") (EVar "op")) (EApp (EVar "EVar") (EVar "secS"))) (EVar "e"))))
-(DFunDef false "sectionToCore" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EVar "binOp") (EVar "op")) (EVar "e")) (EApp (EVar "EVar") (EVar "secS")))))
+(DFunDef false "sectionToCore" ((PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secA")) (EApp (EVar "genPVar") (EVar "secB")))) (EApp (EApp (EApp (EApp (EVar "sectionOp") (EVar "at")) (EVar "op")) (EApp (EVar "EVar") (EVar "secA"))) (EApp (EVar "EVar") (EVar "secB")))))
+(DFunDef false "sectionToCore" ((PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EApp (EVar "sectionOp") (EVar "at")) (EVar "op")) (EApp (EVar "EVar") (EVar "secS"))) (EVar "e"))))
+(DFunDef false "sectionToCore" ((PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EVar "ELam") (EListLit (EApp (EVar "genPVar") (EVar "secS")))) (EApp (EApp (EApp (EApp (EVar "sectionOp") (EVar "at")) (EVar "op")) (EVar "e")) (EApp (EVar "EVar") (EVar "secS")))))
 (DTypeSig false "interpToCore" (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyCon "Expr")))
 (DFunDef false "interpToCore" ((PVar "parts")) (EApp (EVar "concatStrings") (EApp (EApp (EMethodRef "map") (EVar "interpPartToExpr")) (EVar "parts"))))
 (DTypeSig false "interpPartToExpr" (TyFun (TyCon "InterpPart") (TyCon "Expr")))
@@ -2460,6 +2519,18 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "rewriteDo" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteDo" ((PCon "EDo" (PVar "deferred") (PVar "stmts"))) (EApp (EApp (EVar "wrapDoOrigin") (EVar "stmts")) (EApp (EApp (EVar "lowerDo") (EVar "deferred")) (EVar "stmts"))))
 (DFunDef false "rewriteDo" ((PVar "e")) (EVar "e"))
+(DTypeSig true "notationMethods" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "notationMethods" ((PLit (LString "<-"))) (EListLit (ELit (LString "andThen")) (ELit (LString "deferThen"))))
+(DFunDef false "notationMethods" ((PLit (LString "do"))) (EListLit (ELit (LString "andThen")) (ELit (LString "pure"))))
+(DFunDef false "notationMethods" ((PLit (LString "defer"))) (EListLit (ELit (LString "deferThen")) (ELit (LString "deferPure"))))
+(DFunDef false "notationMethods" ((PLit (LString "["))) (EListLit (ELit (LString "index")) (ELit (LString "setIndex")) (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString "]"))) (EListLit (ELit (LString "index")) (ELit (LString "setIndex")) (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString ".."))) (EListLit (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString "..="))) (EListLit (ELit (LString "slice"))))
+(DFunDef false "notationMethods" ((PLit (LString ":="))) (EListLit (ELit (LString "setIndex"))))
+(DFunDef false "notationMethods" ((PLit (LString "{"))) (EListLit (ELit (LString "fromEntries"))))
+(DFunDef false "notationMethods" ((PLit (LString "}"))) (EListLit (ELit (LString "fromEntries"))))
+(DFunDef false "notationMethods" ((PVar "token")) (EIf (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "endsWith") (ELit (LString "\\{"))) (EVar "token")) (EBinOp "==" (EVar "token") (ELit (LString "\"")))) (EBinOp "==" (EVar "token") (ELit (LString "\"\"\"")))) (EListLit (ELit (LString "display")) (ELit (LString "append"))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "bindMethodName" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "bindMethodName" ((PCon "True")) (ELit (LString "deferThen")))
 (DFunDef false "bindMethodName" ((PCon "False")) (ELit (LString "andThen")))
@@ -2528,7 +2599,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "expandDecl" ((PVar "d")) (EListLit (EVar "d")))
 (DTypeSig false "deriveImpls" (TyFun (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "DeriveRef")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "deriveImpls" (PWild (PList)) (EListLit))
-(DFunDef false "deriveImpls" ((PVar "f") (PCons (PVar "d") (PVar "ds"))) (EMatch (EApp (EVar "f") (EApp (EVar "deriveRefName") (EVar "d"))) (arm (PCon "Some" (PVar "gen")) () (EBinOp "::" (EVar "gen") (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))) (arm (PCon "None") () (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))))
+(DFunDef false "deriveImpls" ((PVar "f") (PCons (PCon "DeriveRef" (PVar "name") (PVar "loc")) (PVar "ds"))) (EMatch (EApp (EVar "f") (EVar "name")) (arm (PCon "Some" (PVar "gen")) () (EBinOp "::" (EApp (EApp (EVar "derivedAt") (EVar "loc")) (EVar "gen")) (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))) (arm (PCon "None") () (EApp (EApp (EVar "deriveImpls") (EVar "f")) (EVar "ds")))))
 (DTypeSig true "dataDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))))))))
 (DFunDef false "dataDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants")) (EListLit (ETuple (ELit (LString "Eq")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveEqData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Ord")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveOrdData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Debug")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Debug"))) (ELit (LString "debug"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Display")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Display"))) (ELit (LString "display"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Generic")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveGenericData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Hashable")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveHashData") (EVar "name")) (EVar "variants")))))))
 (DTypeSig false "lookupDeriver" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))) (TyApp (TyCon "Option") (TyCon "Decl")))))

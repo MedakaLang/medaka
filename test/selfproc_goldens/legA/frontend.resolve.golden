@@ -159,19 +159,13 @@ firstStmtLoc : List DoStmt -> Option Loc
 foldDeclProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
-foreignCtorAliases : List (String, String)
 foreignKeywordNotes : List (String, String)
-foreignTypeAliases : List (String, String)
-foreignValueAliases : List (String, String)
 funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 hasCtor : Env -> String -> Bool
 hasNullaryClause : List FunClause -> Bool
 hasType : Env -> String -> Bool
 hasValue : Env -> String -> Bool
-haskellCtorAliases : List (String, String)
 haskellNote : String -> String -> String
-haskellTypeAliases : List (String, String)
-haskellValueAliases : List (String, String)
 headCtorErrs : Env -> String -> Option Loc -> List ResError
 headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
 headOwner : Env -> String -> (String, String)
@@ -206,7 +200,6 @@ importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Opti
 indexOwners : List (String, (String, String)) -> Map String (List (String, String)) -> Map String (List (String, String))
 insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertPat : Pat -> StampEnv -> StampEnv
-interfaceAliases : List (String, String)
 internalAccessError : Env -> String -> Option Loc -> ResError
 internalExterns : List String
 internalGuardFor : Bool -> TrustClass -> InternalGuard
@@ -228,7 +221,6 @@ letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindBinderId : LetBind -> BinderId
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 letBinders : List LetBind -> List (String, BinderId)
-libraryRenames : List (String, (String, List String))
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
 localMember : String -> String -> String
@@ -242,7 +234,6 @@ mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> R
 mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 memberAfter : String -> String -> Option String
-memberAliases : List (String, String)
 memberGuesses : String -> List String
 memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
@@ -320,10 +311,8 @@ recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
 recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError
 refusedCtorOccurrence : Env -> String -> Bool
-renameMeantIn : String -> (String, (String, List String)) -> List (String, String)
 renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
 renamedIn : Env -> String -> Option (String, List String)
-renamesMeantIn : String -> List (String, String)
 renderBinderSet : List String -> String
 resErrorCode : ResError -> DiagCode
 resErrorDedupKey : ResError -> String

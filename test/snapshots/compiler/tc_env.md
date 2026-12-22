@@ -1,5 +1,5 @@
 # META
-source_lines=4327
+source_lines=4330
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -42,6 +42,8 @@ import types.tc_state.{
   emptyMethodEnv,
 }
 import frontend.ast.{
+  ImplSource,
+  implIfaceLoc,
   Constraint(..),
   DataVis(..),
   Decl(..),
@@ -808,9 +810,10 @@ export
 ieRowMethodNames : ImplRow -> List String
 ieRowMethodNames (ImplRow _ _ _ _ _ ms _) = ms
 
+-- The span of the interface name the impl writes: none for a derived impl.
 export
 ieRowLoc : ImplRow -> Option Loc
-ieRowLoc (ImplRow _ _ _ _ _ _ l) = l
+ieRowLoc (ImplRow _ _ _ _ _ _ source) = implIfaceLoc source
 
 emptyImplAcc : ImplAcc
 emptyImplAcc = ImplAcc {
@@ -853,19 +856,19 @@ buildImplEnvGo (m :: rest) ia =
 -- (`stampGraphDecls`); normalising here as well would give the engines, which
 -- read the same `DImpl`, a different head from the one selection chose.
 implDeclFacts : List Decl ->
-  List (IfaceRef, List Ty, List Require, List String, Option Loc)
+  List (IfaceRef, List Ty, List Require, List String, ImplSource)
 implDeclFacts prog = flatMap implDeclFact prog
 
 implDeclFact : Decl ->
-  List (IfaceRef, List Ty, List Require, List String, Option Loc)
+  List (IfaceRef, List Ty, List Require, List String, ImplSource)
 implDeclFact (DAttrib _ d) = implDeclFact d
-implDeclFact (DImpl { iface, tys, reqs, methods, implOrigin, implIfaceLoc, ... }) = [
+implDeclFact (DImpl { iface, tys, reqs, methods, implOrigin, implSource, ... }) = [
   (
     IfaceRef { irName = iface, irOrigin = implOrigin },
     tys,
     reqs,
     map implMethodNameTc methods,
-    implIfaceLoc,
+    implSource,
   ),
 ]
 implDeclFact _ = []
@@ -873,13 +876,13 @@ implDeclFact _ = []
 implRowsOf : String ->
   Int ->
   Int ->
-  List (IfaceRef, List Ty, List Require, List String, Option Loc) ->
+  List (IfaceRef, List Ty, List Require, List String, ImplSource) ->
   List ImplRow
 implRowsOf mid ord seq0 xs0 = go seq0 xs0
   where
     go _ [] = []
-    go seq ((iface, tys, reqs, ms, loc) :: rest) =
-      ImplRow ord (InstRef mid ord seq) iface tys reqs ms loc
+    go seq ((iface, tys, reqs, ms, source) :: rest) =
+      ImplRow ord (InstRef mid ord seq) iface tys reqs ms source
         :: go (seq + 1) rest
 
 -- Files each row in `ieRows` and the three index buckets.  `ieRows` is left newest
@@ -4333,7 +4336,7 @@ methodRowSameNameView rows =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconMono" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "recordResultMono" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -4433,7 +4436,7 @@ methodRowSameNameView rows =
 (DTypeSig true "ieRowMethodNames" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ieRowMethodNames" ((PCon "ImplRow" PWild PWild PWild PWild PWild (PVar "ms") PWild)) (EVar "ms"))
 (DTypeSig true "ieRowLoc" (TyFun (TyCon "ImplRow") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "ieRowLoc" ((PCon "ImplRow" PWild PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
+(DFunDef false "ieRowLoc" ((PCon "ImplRow" PWild PWild PWild PWild PWild PWild (PVar "source"))) (EApp (EVar "implIfaceLoc") (EVar "source")))
 (DTypeSig false "emptyImplAcc" (TyCon "ImplAcc"))
 (DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))))))
 (DTypeSig true "implAccFinish" (TyFun (TyCon "ImplAcc") (TyCon "ImplEnv")))
@@ -4441,14 +4444,14 @@ methodRowSameNameView rows =
 (DTypeSig true "buildImplEnvGo" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "ImplAcc") (TyCon "ImplAcc"))))
 (DFunDef false "buildImplEnvGo" ((PList) (PVar "ia")) (EVar "ia"))
 (DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows"))))))))))
-(DTypeSig false "implDeclFacts" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DTypeSig false "implDeclFacts" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "ImplSource")))))
 (DFunDef false "implDeclFacts" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "implDeclFact")) (EVar "prog")))
-(DTypeSig false "implDeclFact" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DTypeSig false "implDeclFact" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "ImplSource")))))
 (DFunDef false "implDeclFact" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "implDeclFact") (EVar "d")))
-(DFunDef false "implDeclFact" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "methods" None) (rf "implOrigin" None) (rf "implIfaceLoc" None)) true)) (EListLit (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EVar "iface")) (fa "irOrigin" (EVar "implOrigin")))) (EVar "tys") (EVar "reqs") (EApp (EApp (EVar "map") (EVar "implMethodNameTc")) (EVar "methods")) (EVar "implIfaceLoc"))))
+(DFunDef false "implDeclFact" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "methods" None) (rf "implOrigin" None) (rf "implSource" None)) true)) (EListLit (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EVar "iface")) (fa "irOrigin" (EVar "implOrigin")))) (EVar "tys") (EVar "reqs") (EApp (EApp (EVar "map") (EVar "implMethodNameTc")) (EVar "methods")) (EVar "implSource"))))
 (DFunDef false "implDeclFact" (PWild) (EListLit))
-(DTypeSig false "implRowsOf" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
-(DFunDef false "implRowsOf" ((PVar "mid") (PVar "ord") (PVar "seq0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seq") (PCons (PTuple (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "ms") (PVar "loc")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplRow") (EVar "ord")) (EApp (EApp (EApp (EVar "InstRef") (EVar "mid")) (EVar "ord")) (EVar "seq"))) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "ms")) (EVar "loc")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seq") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "seq0")) (EVar "xs0"))))
+(DTypeSig false "implRowsOf" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "ImplSource"))) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
+(DFunDef false "implRowsOf" ((PVar "mid") (PVar "ord") (PVar "seq0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seq") (PCons (PTuple (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "ms") (PVar "source")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplRow") (EVar "ord")) (EApp (EApp (EApp (EVar "InstRef") (EVar "mid")) (EVar "ord")) (EVar "seq"))) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "ms")) (EVar "source")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seq") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "seq0")) (EVar "xs0"))))
 (DTypeSig false "ieAddRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieAddRows" ((PList) (PVar "env")) (EVar "env"))
 (DFunDef false "ieAddRows" ((PCons (PVar "r") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "ieAddRows") (EVar "rest")) (EApp (EApp (EVar "ieInsertRow") (EVar "r")) (EVar "env"))))
@@ -5171,7 +5174,7 @@ methodRowSameNameView rows =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconMono" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "recordResultMono" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identModule" false) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -5271,7 +5274,7 @@ methodRowSameNameView rows =
 (DTypeSig true "ieRowMethodNames" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ieRowMethodNames" ((PCon "ImplRow" PWild PWild PWild PWild PWild (PVar "ms") PWild)) (EVar "ms"))
 (DTypeSig true "ieRowLoc" (TyFun (TyCon "ImplRow") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "ieRowLoc" ((PCon "ImplRow" PWild PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
+(DFunDef false "ieRowLoc" ((PCon "ImplRow" PWild PWild PWild PWild PWild PWild (PVar "source"))) (EApp (EVar "implIfaceLoc") (EVar "source")))
 (DTypeSig false "emptyImplAcc" (TyCon "ImplAcc"))
 (DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))))))
 (DTypeSig true "implAccFinish" (TyFun (TyCon "ImplAcc") (TyCon "ImplEnv")))
@@ -5279,14 +5282,14 @@ methodRowSameNameView rows =
 (DTypeSig true "buildImplEnvGo" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "ImplAcc") (TyCon "ImplAcc"))))
 (DFunDef false "buildImplEnvGo" ((PList) (PVar "ia")) (EVar "ia"))
 (DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows"))))))))))
-(DTypeSig false "implDeclFacts" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DTypeSig false "implDeclFacts" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "ImplSource")))))
 (DFunDef false "implDeclFacts" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "implDeclFact")) (EVar "prog")))
-(DTypeSig false "implDeclFact" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DTypeSig false "implDeclFact" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "ImplSource")))))
 (DFunDef false "implDeclFact" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "implDeclFact") (EVar "d")))
-(DFunDef false "implDeclFact" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "methods" None) (rf "implOrigin" None) (rf "implIfaceLoc" None)) true)) (EListLit (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EVar "iface")) (fa "irOrigin" (EVar "implOrigin")))) (EVar "tys") (EVar "reqs") (EApp (EApp (EMethodRef "map") (EVar "implMethodNameTc")) (EVar "methods")) (EVar "implIfaceLoc"))))
+(DFunDef false "implDeclFact" ((PRec "DImpl" ((rf "iface" None) (rf "tys" None) (rf "reqs" None) (rf "methods" None) (rf "implOrigin" None) (rf "implSource" None)) true)) (EListLit (ETuple (ERecordCreate "IfaceRef" ((fa "irName" (EVar "iface")) (fa "irOrigin" (EVar "implOrigin")))) (EVar "tys") (EVar "reqs") (EApp (EApp (EMethodRef "map") (EVar "implMethodNameTc")) (EVar "methods")) (EVar "implSource"))))
 (DFunDef false "implDeclFact" (PWild) (EListLit))
-(DTypeSig false "implRowsOf" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
-(DFunDef false "implRowsOf" ((PVar "mid") (PVar "ord") (PVar "seq0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seq") (PCons (PTuple (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "ms") (PVar "loc")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplRow") (EVar "ord")) (EApp (EApp (EApp (EVar "InstRef") (EVar "mid")) (EVar "ord")) (EVar "seq"))) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "ms")) (EVar "loc")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seq") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "seq0")) (EVar "xs0"))))
+(DTypeSig false "implRowsOf" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyCon "ImplSource"))) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
+(DFunDef false "implRowsOf" ((PVar "mid") (PVar "ord") (PVar "seq0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seq") (PCons (PTuple (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "ms") (PVar "source")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplRow") (EVar "ord")) (EApp (EApp (EApp (EVar "InstRef") (EVar "mid")) (EVar "ord")) (EVar "seq"))) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "ms")) (EVar "source")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seq") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "seq0")) (EVar "xs0"))))
 (DTypeSig false "ieAddRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieAddRows" ((PList) (PVar "env")) (EVar "env"))
 (DFunDef false "ieAddRows" ((PCons (PVar "r") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "ieAddRows") (EVar "rest")) (EApp (EApp (EVar "ieInsertRow") (EVar "r")) (EVar "env"))))

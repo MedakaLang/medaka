@@ -1,8 +1,8 @@
 import test.{expectAll, expectEqual, expectNotEqual}
 import frontend.parser.{parse}
 import frontend.ast.{
-  Decl(..), Ty(..), TyConOrigin(..), LetBind(..), FunClause(..), Expr(..),
-  Lit(..), Attr(..), noDeclLoc, noBinderId
+  ImplSource(..), Decl(..), Ty(..), TyConOrigin(..), LetBind(..), FunClause(..),
+  Expr(..), Lit(..), Attr(..), noDeclLoc, noBinderId
 }
 import support.ordmap.{omEmpty, omLookup, omSize}
 import types.symbol_origins.{
@@ -82,7 +82,7 @@ implDecl iface ifaceOrigin ty tyOrigin = DImpl {
   reqs = [],
   methods = [],
   implOrigin = ifaceOrigin,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 test "an orphan impl is owned by the module that writes it" =

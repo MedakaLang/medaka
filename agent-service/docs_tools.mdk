@@ -1,0 +1,581 @@
+{- | The documentation tools: `medaka_search` finds entries and `medaka_docs`
+   shows one whole.
+
+   They answer from the documents of a compiler checkout or of the installed
+   release, and say which on every result. Neither runs a compiler. -}
+
+import docs_catalog.{
+  Catalog(..), DocEntry(..), DocKind(..), Stamp, kindName, loadCheckout,
+  loadInstalled, stampOf
+}
+import docs_search.{
+  Hit(..), Index, Matched(..), Page(..), Query(..), largestPage, newIndex,
+  qualifierOf, search
+}
+import int as Int
+import json.{Json(..), jArray, jObject, asArray, asInt, asString, get, render}
+import list.{last, reverse, sortOn, take}
+import string as Str
+import supervisor.{Route(..), route, textArgument}
+import workspace.{Kind(..), Toolchain(..)}
+
+{- | The documents a server can answer from: those installed with it in the
+   directory `installed`, and those of any checkout. `home` is the directory a
+   call that names no path is about. -}
+export data Library = Library {
+  installed : String,
+  home : String,
+  loaded : Ref (List Shelf),
+}
+
+-- A catalog in memory, with the stamp of the files it was read from.
+data Shelf = Shelf {
+  source : Toolchain,
+  root : String,
+  stamp : Stamp,
+  catalog : Catalog,
+  index : Index,
+}
+
+{- | A library with nothing read yet. -}
+export
+newLibrary : String -> String -> Library
+newLibrary installed home =
+  Library { installed = installed, home = home, loaded = Ref [] }
+
+-- How many catalogs are kept in memory.
+shelves : Int
+shelves = 3
+
+-- The documents of a toolchain, read again when a file of theirs has changed.
+shelfFor : Library -> Toolchain -> String -> <FileRead> Result String Shelf
+shelfFor library source root =
+  let stamp = stampOf source root
+  let isIts shelf = shelf.source == source && shelf.root == root
+  let others = filter (not << isIts) !library.loaded
+  match find (s => isIts s && s.stamp == stamp) !library.loaded
+    Some shelf =>
+      library.loaded := shelf :: others
+      Ok shelf
+    None => do
+      let load = match source
+        Installed => loadInstalled
+        Own => loadCheckout
+      catalog <- load root
+      let shelf = Shelf {
+        source = source,
+        root = root,
+        stamp = stamp,
+        catalog = catalog,
+        index = newIndex catalog,
+      }
+      let _ = library.loaded := shelf :: take (shelves - 1) others
+      Ok shelf
+
+-- Which documents a call is about. A checkout of the compiler has its own, and
+-- any other project is told of the installed release's.
+consulted : Library -> Json -> <FileRead> Result String Shelf
+consulted library arguments = do
+  r <- route library.home arguments
+  match (r.toolchain, r.kind)
+    (Installed, _) =>
+      mapErr
+        (why =>
+          "the installed documentation is not available: \{why}. Reinstall the supervisor, or in a compiler checkout pass `toolchain: \"own\"`.")
+        (shelfFor library Installed library.installed)
+    (Own, CompilerCheckout) =>
+      mapErr
+        (why =>
+          "the documentation of \{r.root} is not available: \{why}. Pass `toolchain: \"installed\"` to ask the installed release's instead.")
+        (shelfFor library Own r.root)
+    (Own, Application) =>
+      Err
+        "\{r.root} is not a checkout of the Medaka compiler, so it has no Medaka documentation of its own; leave `toolchain` out"
+
+{- | How a result is sent. `Structured` has the answer as `structuredContent`
+   beside a text to read, and `JsonText` has it as a JSON document in the text,
+   for a client that does not know `structuredContent`. -}
+public export data ResultForm = JsonText | Structured
+
+{- | Answers a call to `medaka_search`. -}
+export
+searchDocs : Library -> ResultForm -> Json -> <FileRead> Json
+searchDocs library form arguments = answer library form arguments searchIn
+
+{- | Answers a call to `medaka_docs`. -}
+export
+showDocs : Library -> ResultForm -> Json -> <FileRead> Json
+showDocs library form arguments = answer library form arguments showFrom
+
+answer : Library ->
+  ResultForm ->
+  Json ->
+  (Shelf -> Json -> Result String (String, List (String, Json))) ->
+  <FileRead> Json
+answer library form arguments ask = match consulted library arguments
+  Err why => toolResult form True "unavailable: \{why}" [
+    ("state", JString "unavailable"),
+    ("reason", JString why),
+  ]
+  Ok shelf => match ask shelf arguments
+    Err why => toolResult form True "refused: \{why}" [
+      ("state", JString "refused"),
+      ("reason", JString why),
+    ]
+    Ok (text, members) =>
+      toolResult
+        form
+        False
+        "\{text}\n\n\{provenanceLine shelf.catalog}"
+        (("state", JString "ready")
+          :: members ++ [("docs", provenance shelf.catalog)])
+
+toolResult : ResultForm -> Bool -> String -> List (String, Json) -> Json
+toolResult Structured isError text members = jObject [
+  textContent text,
+  ("structuredContent", jObject members),
+  ("isError", JBool isError),
+]
+toolResult JsonText isError _ members =
+  jObject [textContent (render (jObject members)), ("isError", JBool isError)]
+
+textContent : String -> (String, Json)
+textContent text = (
+  "content",
+  jArray [jObject [("type", JString "text"), ("text", JString text)]],
+)
+
+-- # Where an answer is from
+
+provenance : Catalog -> Json
+provenance c = jObject [
+  ("source", JString (sourceName c.source)),
+  ("root", JString c.root),
+  ("version", JString c.version),
+  ("build", optionOr JNull (map JString c.build)),
+  ("catalog", JString c.digest),
+  ("stdlibPages", JString (pagesFrom c.source)),
+]
+
+sourceName : Toolchain -> String
+sourceName Installed = "installed"
+sourceName Own = "checkout"
+
+-- A release's pages are generated with its own compiler. A checkout's are
+-- committed files, which an edit of `stdlib/` leaves behind until they are
+-- generated again.
+pagesFrom : Toolchain -> String
+pagesFrom Installed = "generated-with-toolchain"
+pagesFrom Own = "committed"
+
+provenanceLine : Catalog -> String
+provenanceLine c = match c.source
+  Installed =>
+    "[docs of the installed release \{c.version}; files are in \{c.root}]"
+  Own =>
+    "[docs of the checkout \{c.root}, version \{c.version}; its library pages are as committed and may be behind an edit of stdlib/]"
+
+-- # medaka_search
+
+searchIn : Shelf -> Json -> Result String (String, List (String, Json))
+searchIn shelf arguments = do
+  text <- needText "query" arguments
+  kinds <- kindsArgument arguments
+  moduleName <- moduleArgument shelf.catalog arguments
+  limit <- limitArgument arguments
+  after <- textArgument "after" arguments
+  page <- mapErr
+    display
+    (search shelf.index Query {
+      text = text,
+      kinds = kinds,
+      module_ = moduleName,
+      limit = limit,
+      after = after,
+    })
+  Ok (
+    pageText text page,
+    [
+        ("hits", jArray (map hitJson page.hits)),
+        ("total", JInt page.total),
+        ("next", optionOr JNull (map JString page.next)),
+      ]
+      ++ map
+        (note => ("remarks", jArray [JString note]))
+        (toList (remark text page)),
+  )
+
+-- What to do about a sentence that found only entries sharing some of its words.
+remark : String -> Page -> Option String
+remark query page = match page.hits
+  hit :: _ if hit.matched == InText && length (Str.words query) > 4 =>
+    Some
+      "no entry's name or summary has all of these words, and the hits below share some of them. Search again with a name, or with two to four words that a summary would use."
+  _ => None
+
+pageText : String -> Page -> String
+pageText query page =
+  let shown = length page.hits
+  let end = match page.next
+    None => []
+    Some after => [
+      "\{intToString shown} of \{intToString page.total}; for more, pass after: \"\{after}\"",
+    ]
+  if shown == 0 then
+    "nothing in the documentation matches `\{query}`"
+  else
+    Str.join "\n\n" (toList (remark query page) ++ map hitText page.hits ++ end)
+
+hitText : Hit -> String
+hitText hit =
+  let e = hit.entry
+  let note = match hit.matched
+    ForeignName name => [" (what other languages call `\{name}`)"]
+    _ => []
+  let lines =
+    [
+        "\{e.id} [\{kindName e.kind}]\{Str.concat note}",
+        option "" shortSignature e.signature,
+        optionOr "" (importLine e),
+        shortened summaryLimit e.summary,
+        "\{e.file}:\{intToString e.line}",
+      ]
+      |> filter (/= "")
+  Str.join "\n  " lines
+
+hitJson : Hit -> Json
+hitJson hit =
+  let e = hit.entry
+  let some key value = match value
+    None => []
+    Some text => [(key, JString text)]
+  jObject
+    ([
+        ("id", JString e.id),
+        ("kind", JString (kindName e.kind)),
+        ("name", JString e.name),
+      ]
+      ++ some "module" e.module_
+      ++ some "parent" e.parent
+      ++ some "import" (importLine e)
+      ++ some "signature" (map shortSignature e.signature)
+      ++ [
+        ("summary", JString (shortened summaryLimit e.summary)),
+        ("matched", JString (matchedName hit.matched)),
+        ("cite", citation e),
+      ])
+
+citation : DocEntry -> Json
+citation e = jObject [
+  ("file", JString e.file),
+  ("anchor", JString e.anchor),
+  ("line", JInt e.line),
+]
+
+matchedName : Matched -> String
+matchedName Exact = "exact"
+matchedName (ForeignName name) = "foreign name `\{name}`"
+matchedName InName = "name"
+matchedName InSummary = "summary"
+matchedName InText = "text"
+
+-- The most characters of a summary, and of a signature, in a list of hits.
+summaryLimit : Int
+summaryLimit = 240
+
+signatureLimit : Int
+signatureLimit = 400
+
+shortSignature : String -> String
+shortSignature signature = shortened signatureLimit signature
+
+shortened : Int -> String -> String
+shortened limit text =
+  if Str.length text <= limit then text else "\{Str.take limit text}…"
+
+{- | What a program writes to use an entry of the standard library. -}
+export
+importLine : DocEntry -> Option String
+importLine e = match e.module_
+  None => None
+  Some "core" | Some "runtime" => Some "in the prelude: no import needed"
+  Some m => match e.kind
+    StdlibModule => Some "import \{m}"
+    StdlibInstance => Some "import \{m}"
+    StdlibType if any (Str.contains "\n  = ") e.signature =>
+      Some "import \{m}.{\{e.name}(..)}"
+    _ => Some "import \{m}.{\{e.name}}"
+
+-- # medaka_docs
+
+showFrom : Shelf -> Json -> Result String (String, List (String, Json))
+showFrom shelf arguments = do
+  id <- textArgument "id" arguments
+  match id
+    None => Ok (overview shelf.catalog)
+    Some wanted => do
+      e <- okOr
+        "there is no entry `\{wanted}`; find one with `medaka_search`"
+        (find (e => e.id == wanted) shelf.catalog.entries)
+      from <- partArgument shelf.catalog e arguments
+      Ok (partOf shelf.catalog e from)
+
+-- The most characters of an entry's text in one answer.
+partLimit : Int
+partLimit = 12000
+
+-- One part of an entry's text, from the character [from].
+partOf : Catalog -> DocEntry -> Int -> (String, List (String, Json))
+partOf catalog e from =
+  let whole = entryText e
+  let part = Str.take partLimit (Str.drop from whole)
+  let stop = from + partLimit
+  let next =
+    if stop < Str.length whole then Some (continuation catalog e stop) else None
+  let end =
+    option "" (after => "\n\nThere is more; pass after: \"\{after}\"") next
+  (
+    "\{part}\{end}",
+    [
+      ("id", JString e.id),
+      ("kind", JString (kindName e.kind)),
+      ("text", JString part),
+      ("cite", citation e),
+      ("next", optionOr JNull (map JString next)),
+    ],
+  )
+
+entryText : DocEntry -> String
+entryText e =
+  [
+      "# \{e.name}",
+      option "" (s => "```\n\{s}\n```") e.signature,
+      optionOr "" (importLine e),
+      e.body,
+      "\{e.file}:\{intToString e.line}",
+    ]
+    |> filter (/= "")
+    |> Str.join "\n\n"
+
+-- What asks for the part of an entry's text from the character [from].
+continuation : Catalog -> DocEntry -> Int -> String
+continuation catalog e from =
+  let mark = bitAnd (hash e.id) intMaxBound
+  "\{catalog.digest}-\{intToString mark}-\{intToString from}"
+
+-- Where the parts after the first begin.
+laterParts : DocEntry -> List Int
+laterParts e =
+  let size = Str.length (entryText e)
+  map (* partLimit) [1..=(size - 1) / partLimit]
+
+partArgument : Catalog -> DocEntry -> Json -> Result String Int
+partArgument catalog e arguments = do
+  after <- textArgument "after" arguments
+  match after
+    None => Ok 0
+    Some token =>
+      okOr
+        (refusal token)
+        (find (from => continuation catalog e from == token) (laterParts e))
+  where
+    refusal token = match Str.split "-" token
+      [digest, _, _] if digest /= catalog.digest =>
+        "stale-continuation: the documentation has changed since that part; ask for `\{e.id}` again without `after`"
+      _ => "`after` is not a continuation of `\{e.id}`"
+
+-- What there is, for a caller that named no entry.
+overview : Catalog -> (String, List (String, Json))
+overview catalog =
+  let counts =
+    filter
+      ((_, n) => n > 0)
+      (map
+        (k => (kindName k, count (e => e.kind == k) catalog.entries))
+        everyKind)
+  (
+    "Documentation of Medaka \{catalog.version}. Find an entry with `medaka_search`, then pass its `id` here.\n\{Str.join "\n" (map ((k, n) => "\{k}: \{intToString n}") counts)}",
+    [("entries", jObject (map ((k, n) => (k, JInt n)) counts))],
+  )
+
+-- # Arguments
+
+needText : String -> Json -> Result String String
+needText key arguments =
+  andThen (textArgument key arguments) (okOr "`\{key}` is missing")
+
+-- The library module a search is narrowed to, named as in an import or by the
+-- qualifier the import binds.
+moduleArgument : Catalog -> Json -> Result String (Option String)
+moduleArgument catalog arguments = do
+  asked <- textArgument "module" arguments
+  match asked
+    None => Ok None
+    Some name =>
+      let modules =
+        map (e => e.name) (filter (e => e.kind == StdlibModule) catalog.entries)
+      match find (m => m == name || qualifierOf m == name) modules
+        Some found => Ok (Some found)
+        None => Err (unknownModule name modules)
+
+unknownModule : String -> List String -> String
+unknownModule name modules =
+  let advice =
+    match take 5 (sortOn (distanceTo name) (filter (near name) modules))
+      [] => "leave `module` out to search everything"
+      close => "near it are \{Str.join ", " (map (m => "`\{m}`") close)}"
+  "there is no library module `\{name}`; \{advice}"
+
+-- Whether a module may be meant by [name]: one is part of the other, or they
+-- are a few letters apart.
+near : String -> String -> Bool
+near name module_ =
+  let asked = plain name
+  let partOf whole part = Str.length part >= 3 && Str.contains part whole
+  any
+      (form => partOf form asked || partOf asked form)
+      [plain module_, plain (qualifierOf module_)]
+    || distanceTo name module_ <= max 1 (Str.length asked / 3)
+
+distanceTo : String -> String -> Int
+distanceTo name module_ =
+  min
+    (editDistance (plain name) (plain module_))
+    (editDistance (plain name) (plain (qualifierOf module_)))
+
+-- A name without what tells `HashMap` from `hash_map`.
+plain : String -> String
+plain name = Str.toLower (Str.replaceAll "_" "" name)
+
+-- How many letters have to be added, dropped or changed to make one of the
+-- other.
+editDistance : String -> String -> Int
+editDistance a b =
+  let letters = Str.chars b
+  let nextRow above c = match above
+    [] => []
+    corner :: rest =>
+      reverse (snd (fold (step c) ((corner, rest), [corner + 1]) letters))
+  optionOr 0 (last (fold nextRow [0..=length letters] (Str.chars a)))
+  where
+    step c ((corner, above), row) d = match (above, row)
+      (up :: rest, left :: _) =>
+        let same = if c == d then corner else corner + 1
+        ((up, rest), min same (1 + min up left) :: row)
+      _ => ((corner, above), row)
+
+limitArgument : Json -> Result String Int
+limitArgument arguments = match get "limit" arguments
+  None | Some JNull => Ok 8
+  Some value => okOr "`limit` must be a whole number" (asInt value)
+
+-- The groups of kinds a search can be narrowed to.
+everyGroup : List (String, List DocKind)
+everyGroup = [
+  (
+    "stdlib",
+    [
+      StdlibValue,
+      StdlibMethod,
+      StdlibType,
+      StdlibInterface,
+      StdlibInstance,
+      StdlibModule,
+    ],
+  ),
+  ("syntax", [SyntaxSection, RemovedSyntax]),
+  ("codes", [DiagnosticCode]),
+  ("guide", [Idiom, GuideSection]),
+]
+
+everyKind : List DocKind
+everyKind = flatMap snd everyGroup
+
+kindsArgument : Json -> Result String (List DocKind)
+kindsArgument arguments =
+  let refusal = "`in` must be a list of \{Str.join ", " (map fst everyGroup)}"
+  match get "in" arguments
+    None | Some JNull => Ok []
+    Some value => do
+      names <- okOr refusal (asArray value)
+      groups <- okOr refusal (traverse groupNamed (toList names))
+      Ok (flat groups)
+
+groupNamed : Json -> Option (List DocKind)
+groupNamed value = do
+  name <- asString value
+  map snd (find ((g, _) => g == name) everyGroup)
+
+{- | The two tools as `tools/list` describes them, before the arguments every
+   tool shares. -}
+export
+docsTools : List Json
+docsTools = [
+  tool
+    "medaka_search"
+    "Searches Medaka's documentation: the standard library (by name, by what it does, or by the name another language has for it), the syntax, diagnostic codes, and Python and shell idioms. Look here before writing a helper. Ask with a name (`filter`, `nub`, `T-NO-IMPL`) or two to four words a summary would use (`remove duplicates`), not with a sentence. Each hit gives the import to write and the file and line it is documented at."
+    ["query"]
+    [
+      ("query", textProperty "A name, a diagnostic code, or two to four words"),
+      (
+        "in",
+        jObject [
+          ("type", JString "array"),
+          (
+            "items",
+            jObject [
+              ("type", JString "string"),
+              ("enum", jArray (map (JString << fst) everyGroup)),
+            ],
+          ),
+          ("description", JString "Search only these. Everything by default"),
+        ],
+      ),
+      (
+        "module",
+        textProperty
+          "Search only this library module, such as `list` or `HashMap`",
+      ),
+      (
+        "limit",
+        jObject [
+          ("type", JString "integer"),
+          ("minimum", JInt 1),
+          ("maximum", JInt largestPage),
+          ("description", JString "The most hits to return. 8 by default"),
+        ],
+      ),
+      ("after", textProperty "The `next` of the page before"),
+    ],
+  tool
+    "medaka_docs"
+    "Shows one entry of Medaka's documentation whole, with its examples. Without `id`, says what there is."
+    []
+    [
+      (
+        "id",
+        textProperty "The `id` of a `medaka_search` hit, such as `list.unique`",
+      ),
+      ("after", textProperty "The `next` of the part before"),
+    ],
+]
+
+tool : String -> String -> List String -> List (String, Json) -> Json
+tool name description required properties = jObject [
+  ("name", JString name),
+  ("description", JString description),
+  (
+    "inputSchema",
+    jObject [
+      ("type", JString "object"),
+      ("properties", jObject properties),
+      ("required", jArray (map JString required)),
+    ],
+  ),
+]
+
+{- | The schema of an argument that is a string. -}
+export
+textProperty : String -> Json
+textProperty description =
+  jObject [("type", JString "string"), ("description", JString description)]

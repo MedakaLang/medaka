@@ -593,13 +593,8 @@ count = 2
 
 [[entry]]
 file = "compiler/tools/refindex.mdk"
-rule = "rule-comment-emoji"
-count = 3
-
-[[entry]]
-file = "compiler/tools/refindex.mdk"
 rule = "rule-comment-shout"
-count = 5
+count = 3
 
 [[entry]]
 file = "compiler/tools/refindex.mdk"

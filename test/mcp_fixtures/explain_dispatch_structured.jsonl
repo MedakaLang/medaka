@@ -1,0 +1,9 @@
+{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}
+{"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}
+{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 12, "symbol": "tag"}}}
+{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 15, "col": 11}}}
+{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 12, "symbol": "b"}}}
+{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch.mdk", "line": 12, "symbol": "tga"}}}
+{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch_rejected.mdk", "line": 9, "symbol": "tag"}}}
+{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "medaka_explain_dispatch", "arguments": {"file": "test/mcp_fixtures/explain_dispatch_rejected.mdk", "line": 7, "symbol": "tag"}}}
+{"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": {}}

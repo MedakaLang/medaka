@@ -1,0 +1,99 @@
+-- Sibling test module for `compiler/tools/token_account.mdk` ([P-TEST-SIBLING]).
+--
+-- The property that lets a navigation answer be called complete: over the repository's
+-- own sources, the reference index accounts for every identifier.  A form of syntax the
+-- walk forgets shows here as the places it is written.
+
+import hash_map.{get, insertInPlace, new}
+import list.{unique}
+import support.path.{canonicalOrSelf}
+import test.{Expectation, expectEach, expectEqual, expectTrue}
+import frontend.ast.{Loc(..)}
+import tools.agent_symbols.{
+  Filter(..), References(..), Scope(..), Site(..), Snapshot, Symbol(..),
+  Target(..), leftOver, newSession, openSnapshot, references, search,
+  snapshotRoot
+}
+import tools.source_tokens.{operatorTokens}
+
+-- The identifiers of each source tree the index may leave over, with a reason each.
+-- There are none.
+excused : List String
+excused = []
+
+shown : String -> Site -> String
+shown root (Site path (Loc _ line col _ _)) =
+  let inRoot = stringSlice (stringLength root) (stringLength path) path
+  "\{inRoot}:\{intToString line}:\{intToString col}"
+
+everyName : Filter
+everyName = Filter { fiText = "", fiKind = None, fiScope = InProject }
+
+-- The methods the operators of `alwaysApplied` call.
+operatorMethods : List String
+operatorMethods = ["eq", "lte", "gte", "append", "add", "rem"]
+
+-- The operators whose token is never anything but a call of a method: a `<` may open an
+-- effect row, a `*` may end an import and a `-` may start a literal.
+alwaysApplied : List String
+alwaysApplied = ["==", "/=", "<=", ">=", "++", "+", "%"]
+
+-- The operator tokens of the project's files that no answer about their methods lists,
+-- and how many tokens there are.
+unlistedOperators : Snapshot -> <IO> (List String, Int)
+unlistedOperators snap =
+  let listed = new ()
+  each
+    (s =>
+      if s.syModule == "core" && any (== s.syName) operatorMethods then
+        each
+          (at => insertInPlace (shown "" at) () listed)
+          (references snap False (OfSymbol s)).rfOperators)
+    (search snap everyName
+      ++ search snap Filter { fiText = "", fiKind = None, fiScope = InLibrary })
+  let paths =
+    unique
+      (map
+        (s =>
+          let (Site path _) = s.sySite
+          path)
+        (search snap everyName))
+  let tokensIn path = match readFile path
+    Ok text =>
+      operatorTokens text
+        |> filter ((op, _) => any (== op) alwaysApplied)
+        |> map ((_, loc) => shown "" (Site path loc))
+    Err _ => ["\{path} was not read"]
+  let written = flatMap tokensIn paths
+  (filter (at => isNone (get at listed)) written, length written)
+
+-- [least] is a floor on the names declared and [operators] on the operators written, so
+-- that an index of nothing does not pass.
+accounted : String -> Int -> Int -> <IO> Expectation
+accounted entry least operators =
+  let snap =
+    openSnapshot
+      (newSession ())
+      (canonicalOrSelf "stdlib")
+      (canonicalOrSelf entry)
+  let (unlisted, written) = unlistedOperators snap
+  expectEach [
+    (
+      "every identifier",
+      expectEqual excused (map (shown (snapshotRoot snap)) (leftOver snap)),
+    ),
+    ("every operator", expectEqual [] unlisted),
+    (
+      "the sources were read",
+      expectTrue (length (search snap everyName) > least && written > operators),
+    ),
+  ]
+
+test "every identifier of the standard library is accounted for" =
+  accounted "stdlib/list.mdk" 2000 1000
+
+test "every identifier of the agent service is accounted for" =
+  accounted "agent-service/main.mdk" 200 100
+
+test "every identifier of the compiler is accounted for" =
+  accounted "compiler/tools/refindex.mdk" 10000 5000

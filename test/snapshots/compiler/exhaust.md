@@ -1282,15 +1282,15 @@ collectLetBinds (EDo _ stmts) = flatMap doStmtBinds stmts
 collectLetBinds (EAnnot e0 _) = collectLetBinds e0
 collectLetBinds (EStringInterp parts) = flatMap interpBinds parts
 collectLetBinds (EGuards arms) = flatMap guardArmBinds arms
-collectLetBinds (ESection (SecRight _ e0)) = collectLetBinds e0
-collectLetBinds (ESection (SecLeft e0 _)) = collectLetBinds e0
+collectLetBinds (ESection (SecRight _ e0 _)) = collectLetBinds e0
+collectLetBinds (ESection (SecLeft e0 _ _)) = collectLetBinds e0
 collectLetBinds (ELoc _ e) = collectLetBinds e
 collectLetBinds (EDoOrigin _ e) = collectLetBinds e
 collectLetBinds (EHeadAnnot e0 _) = collectLetBinds e0
 collectLetBinds (EMapLit _ kvs) =
   flatMap (kv => collectLetBinds (fst kv) ++ collectLetBinds (snd kv)) kvs
 collectLetBinds (ESetLit _ es) = flatMap collectLetBinds es
-collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectLetBinds (ELit _ | EVar _ | EAsPat _ _ | EOrPat _ | ESection (SecBare _ _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectLetBindInner : LetBind -> List LetBind
@@ -1848,14 +1848,14 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "collectLetBinds" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EVar "interpBinds")) (EVar "parts")))
 (DFunDef false "collectLetBinds" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EVar "guardArmBinds")) (EVar "arms")))
-(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0")))) (EApp (EVar "collectLetBinds") (EVar "e0")))
-(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild))) (EApp (EVar "collectLetBinds") (EVar "e0")))
+(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild))) (EApp (EVar "collectLetBinds") (EVar "e0")))
+(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild))) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "collectLetBinds" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "collectLetBinds" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "kv")) (EBinOp "++" (EApp (EVar "collectLetBinds") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "collectLetBinds") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs")))
 (DFunDef false "collectLetBinds" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectLetBinds")) (EVar "es")))
-(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
+(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "collectLetBindInner" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "collectLetBindInner" ((PCon "LetBind" PWild (PVar "funclauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseBinds")) (EVar "funclauses")))
 (DTypeSig false "funClauseBinds" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "LetBind"))))
@@ -2324,14 +2324,14 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DFunDef false "collectLetBinds" ((PCon "EAnnot" (PVar "e0") PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EVar "interpBinds")) (EVar "parts")))
 (DFunDef false "collectLetBinds" ((PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EVar "guardArmBinds")) (EVar "arms")))
-(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0")))) (EApp (EVar "collectLetBinds") (EVar "e0")))
-(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild))) (EApp (EVar "collectLetBinds") (EVar "e0")))
+(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecRight" PWild (PVar "e0") PWild))) (EApp (EVar "collectLetBinds") (EVar "e0")))
+(DFunDef false "collectLetBinds" ((PCon "ESection" (PCon "SecLeft" (PVar "e0") PWild PWild))) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "collectLetBinds" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectLetBinds") (EVar "e")))
 (DFunDef false "collectLetBinds" ((PCon "EHeadAnnot" (PVar "e0") PWild)) (EApp (EVar "collectLetBinds") (EVar "e0")))
 (DFunDef false "collectLetBinds" ((PCon "EMapLit" PWild (PVar "kvs"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "kv")) (EBinOp "++" (EApp (EVar "collectLetBinds") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "collectLetBinds") (EApp (EVar "snd") (EVar "kv")))))) (EVar "kvs")))
 (DFunDef false "collectLetBinds" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectLetBinds")) (EVar "es")))
-(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
+(DFunDef false "collectLetBinds" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "ESection" (PCon "SecBare" PWild PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "collectLetBindInner" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "LetBind"))))
 (DFunDef false "collectLetBindInner" ((PCon "LetBind" PWild (PVar "funclauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseBinds")) (EVar "funclauses")))
 (DTypeSig false "funClauseBinds" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "LetBind"))))

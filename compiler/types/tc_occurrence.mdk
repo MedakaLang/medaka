@@ -15,6 +15,9 @@ import support.diag_codes.{codeText, DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
 import types.tc_types.{
+  DeclarationNote(..),
+  TraceSink(..),
+  DispatchTrace(..),
   methodPredicateSlotsFor,
   PredicateSlotIndex,
   predicateSlotIndexLookup,
@@ -151,6 +154,7 @@ import types.tc_shadow.{
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
 import frontend.ast.{
+  ImplSource,
   FieldAssign(..),
   Constraint(..),
   Decl(..),
@@ -187,11 +191,12 @@ import types.publish.{tcCode}
 import map as IdMap
 import types.scopes as Scopes
 
-siteObligation : GoalKind -> Ref Inner -> PendingEntry -> Obligation
-siteObligation k inner (PendingEntry name tagRef m encl site loc scope ev) = Obligation {
+siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
+siteObligation k inner node (PendingEntry name tagRef m encl site loc scope ev) = Obligation {
   oKind = k,
   oDest = EvRoute tagRef,
   oEv = ev,
+  oNode = node,
   oEncl = encl,
   oLoc = loc,
   oScope = scope,
@@ -200,17 +205,18 @@ siteObligation k inner (PendingEntry name tagRef m encl site loc scope ev) = Obl
 }
 
 -- [inner] is the destination's summary: the method cell's `ecInner` when [e]'s route
--- ref is a cell's, a fresh one otherwise.
+-- ref is a cell's, a fresh one otherwise.  [node] is the tree node the goal is for.
 export
-pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> PendingEntry -> Unit
-pushSiteGoal gctx k inner e = pushGoal gctx (siteObligation k inner e)
+pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> EvId -> PendingEntry -> Unit
+pushSiteGoal gctx k inner node e = pushGoal gctx (siteObligation k inner node e)
 
 -- an arithmetic operator site: only its operand mono and its route cell
-pushArithGoal : ModuleCtx -> Ref Route -> Mono -> EvId -> Unit
-pushArithGoal mctx dref m ev = pushGoal mctx.mcGraph Obligation {
+pushArithGoal : ModuleCtx -> EvId -> Ref Route -> Mono -> EvId -> Unit
+pushArithGoal mctx node dref m ev = pushGoal mctx.mcGraph Obligation {
   oKind = GKArithSite,
   oDest = EvRoute dref,
   oEv = ev,
+  oNode = node,
   oEncl = "",
   oLoc = None,
   oScope = captureScope mctx (),
@@ -218,11 +224,12 @@ pushArithGoal mctx dref m ev = pushGoal mctx.mcGraph Obligation {
   oInner = Ref innerNone,
 }
 
-pushMethodDictGoal : GraphCtx -> PendingMethodDict -> Unit
-pushMethodDictGoal gctx pmd = pushGoal gctx Obligation {
+pushMethodDictGoal : GraphCtx -> EvId -> PendingMethodDict -> Unit
+pushMethodDictGoal gctx node pmd = pushGoal gctx Obligation {
   oKind = GKMethodDict,
   oDest = EvRoutes pmd.pmdRoutesRef,
   oEv = pmd.pmdEv,
+  oNode = node,
   oEncl = pmd.pmdEncl,
   oLoc = None,
   oScope = pmd.pmdScope,
@@ -238,6 +245,7 @@ pushRecDictAppGoal gctx (r@(RecDictApp routesRef _ encl _ scope ev)) = pushGoal
     oKind = GKRecDictApp,
     oDest = EvRoutes routesRef,
     oEv = ev,
+    oNode = ev,
     oEncl = encl,
     oLoc = None,
     oScope = scope,
@@ -440,6 +448,7 @@ firstDispatchIdx typarams i (ty :: rest)
 -- also carry [name] + the impl-dicts ref so a concrete-head site can thread the
 -- element dict for a parametric `requires` impl.
 recordArgStamp : ModuleCtx ->
+  EvId ->
   String ->
   Ref Route ->
   Ref (List Route) ->
@@ -448,13 +457,14 @@ recordArgStamp : ModuleCtx ->
   Mono ->
   List (String, Mono) ->
   Unit
-recordArgStamp mctx name tagRef implRef innerRef idx mono omitted =
+recordArgStamp mctx node name tagRef implRef innerRef idx mono omitted =
   match nthFunDomain idx mono
     Some am =>
       pushSiteGoal
         mctx.mcGraph
         GKArgStamp
         innerRef
+        node
         (PendingEntry
           name
           tagRef
@@ -534,6 +544,7 @@ indexWithSlot index i =
 -- The cell minted for site [ev].  Inference reaching a site the mark pass never
 -- visited is a gap in marking coverage, so it panics rather than writing a cell no
 -- reader would find.
+export
 siteCellOf : GraphCtx -> EvId -> SiteCell
 siteCellOf gctx ev = match siteCellLookup gctx ev
   Ok c => c
@@ -560,7 +571,7 @@ siteCellLookup gctx ev =
 export
 siteRouteCell : GraphCtx -> EvId -> Ref Route
 siteRouteCell gctx ev = match siteCellOf gctx ev
-  OpSite r => r
+  OpSite r _ => r
   LitSite _ r => r
   HeadSite _ => notAnOpSite ev
 
@@ -569,20 +580,37 @@ export
 siteHeadCell : GraphCtx -> EvId -> Ref String
 siteHeadCell gctx ev = match siteCellOf gctx ev
   HeadSite h => h
-  OpSite _ => notAnOpSite ev
+  OpSite _ _ => notAnOpSite ev
   LitSite _ _ => notAnOpSite ev
 
 -- The defaulted-float cell of numeric literal site [ev].
 siteFloatCell : GraphCtx -> EvId -> Ref (Option Float)
 siteFloatCell gctx ev = match siteCellOf gctx ev
   LitSite f _ => f
-  OpSite _ => notAnOpSite ev
+  OpSite _ _ => notAnOpSite ev
   HeadSite _ => notAnOpSite ev
 
 notAnOpSite : EvId -> a
 notAnOpSite ev =
   panic
     "site cell \{evIdModule ev}#\{intToString (evOrdinal ev)} is not an operator site"
+
+-- Hands a drive that records dispatches what the source calls the declaration whose body is
+-- checked in [scope].
+export
+noteDeclaration : ModuleCtx ->
+  ScopeId ->
+  List (String, Mono) ->
+  Option (List Ty, ImplSource) ->
+  Unit
+noteDeclaration mctx scope vars written = match mctx.mcGraph.trace
+  None => ()
+  Some sink => match sink.tsDispatch
+    None => ()
+    Some trace =>
+      let note = DeclarationNote { dnVars = vars, dnImpl = written }
+      trace.dtDeclarations :=
+        IdMap.insert (Scopes.scopeOrdinal scope) note trace.dtDeclarations.value
 
 -- The next evidence id for the module currently being inferred.  The
 -- module component comes from the module's record, which `checkBodyImpl` mints once per
@@ -719,6 +747,7 @@ recordDeclaredBindingCall mctx dc subst =
 -- not the result, so queue recordArgStamp on the arg-position mono instead — it is
 -- NOT a pendingSites/methodSiteFns return-position site.
 inferMethodAt : TcEnv ->
+  EvId ->
   String ->
   Ref String ->
   Ref (Option Int) ->
@@ -739,6 +768,7 @@ inferMethodAtCell env name c =
   let t =
     inferMethodAt
       env
+      c.ecId
       name
       c.ecIface
       c.ecArity
@@ -763,7 +793,7 @@ moduleRejected : ModuleCtx -> Bool
 moduleRejected mctx =
   contains mctx.mcCells.currentModuleRef.value mctx.mcGraph.graphRejected
 
-inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
+inferMethodAt env node name ifaceRef arityRef tagRef implRef methodRef innerRef =
   match lookupVar env name
     None =>
       -- A miss in a module resolve rejected, or one that imports such a module
@@ -787,6 +817,7 @@ inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
         Some idx =>
           recordMethodDicts
             env.teDyn.dcModule
+            node
             name
             methodRef
             innerRef
@@ -796,6 +827,7 @@ inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
           let _ = recordMethodObligationGuarded env name s occurrence omitted
           recordArgStamp
             env.teDyn.dcModule
+            node
             name
             tagRef
             implRef
@@ -808,6 +840,7 @@ inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
         None =>
           recordSite
             env
+            node
             name
             s
             ifaceRef
@@ -826,12 +859,13 @@ inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
 -- resolveMethodDicts can route them after inference.  A method with no method-level
 -- constraint records nothing — methodRef stays [], eval's fold is a no-op.
 recordMethodDicts : ModuleCtx ->
+  EvId ->
   String ->
   Ref (List Route) ->
   Ref Inner ->
   List (Int, Mono) ->
   Unit
-recordMethodDicts mctx name methodRef innerRef subst =
+recordMethodDicts mctx node name methodRef innerRef subst =
   match methodIfaceHere mctx name
     None => ()
     Some iface =>
@@ -840,20 +874,22 @@ recordMethodDicts mctx name methodRef innerRef subst =
         (methodSlotKey iface (originMethodName mctx name)))
         None => ()
         Some slots =>
-          recordMethodDictsFromSlots mctx slots methodRef innerRef subst
+          recordMethodDictsFromSlots mctx node slots methodRef innerRef subst
 
 -- Instantiate the authoritative method carrier for THIS occurrence.  The carrier's
 -- stable positions index the occurrence's ordered substitution, avoiding any reliance
 -- on allocation-local ids from an earlier discovery sweep.  A re-exported method keeps
 -- its original scheme order, so the same positional projection is diamond-safe.
 recordMethodDictsFromSlots : ModuleCtx ->
+  EvId ->
   List MethodPredicateSlot ->
   Ref (List Route) ->
   Ref Inner ->
   List (Int, Mono) ->
   Unit
-recordMethodDictsFromSlots mctx slots methodRef innerRef subst = pushMethodDictGoal
+recordMethodDictsFromSlots mctx node slots methodRef innerRef subst = pushMethodDictGoal
   mctx.mcGraph
+  node
   PendingMethodDict {
     pmdRoutesRef = methodRef,
     pmdEv = freshEvId mctx (),
@@ -938,6 +974,7 @@ nthMethodMono i (_ :: xs) = nthMethodMono (i - 1) xs
 -- (`admittedSetOccurrence`) records the set's obligation and a site its commit
 -- stamps (`resolveAdmittedSite`), both decided by the one test here.
 recordSite : TcEnv ->
+  EvId ->
   String ->
   Scheme ->
   Ref String ->
@@ -948,7 +985,7 @@ recordSite : TcEnv ->
   Mono ->
   MethodInstantiationSubst ->
   Mono
-recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType subst =
+recordSite env node name scheme ifaceRef tagRef implRef methodRef innerRef methodType subst =
   let stripped = stripArrows methodType
   let ev = freshEvId env.teDyn.dcModule ()
   let exactRow = exactReturnRow env name scheme
@@ -972,6 +1009,7 @@ recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType
       else
         recordMethodDictsFromSlots
           env.teDyn.dcModule
+          node
           row.msrMethodSlots
           methodRef
           innerRef
@@ -984,6 +1022,7 @@ recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType
         ()
       recordMethodDicts
         env.teDyn.dcModule
+        node
         name
         methodRef
         innerRef
@@ -995,6 +1034,7 @@ recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType
     env.teDyn.dcModule.mcGraph
     GKReturnSite
     innerRef
+    node
     (PendingEntry
       name
       tagRef
@@ -1018,18 +1058,20 @@ recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType
   methodType
 
 recordNumLitSite : ModuleCtx ->
+  EvId ->
   ClassPredicate ->
   Ref Route ->
   Mono ->
   Option Loc ->
   ScopeId ->
   Mono
-recordNumLitSite mctx predicate tagRef occurrence origin scope =
+recordNumLitSite mctx node predicate tagRef occurrence origin scope =
   let stripped = stripArrows occurrence
   pushSiteGoal
     mctx.mcGraph
     GKReturnSite
     (Ref innerNone)
+    node
     (PendingEntry
       "fromInt"
       tagRef
@@ -1160,6 +1202,7 @@ inferDictAtFound mctx name ev occurrence =
       pdaArgVecs = [],
       pdaEncl = mctx.mcCells.currentFn.value,
       pdaLoc = mctx.mcLoc,
+      pdaAt = mctx.mcLoc,
       pdaScope = captureScope mctx (),
       pdaCallee = localSourceName name,
     }
@@ -1211,6 +1254,7 @@ inferDeclaredDictAt mctx name ev dc inst =
     pdaArgVecs = argVecs,
     pdaEncl = mctx.mcCells.currentFn.value,
     pdaLoc = mctx.mcLoc,
+    pdaAt = mctx.mcLoc,
     pdaScope = captureScope mctx (),
     pdaCallee = localSourceName name,
   }
@@ -1338,13 +1382,14 @@ bareVectorLeads (m :: ms) (v :: vs)
 -- binop site; non-comparison operators record nothing.  G4: snapshot
 -- currentImplBody so resolveBinopSite gates the RDict element-dict route to genuine
 -- in-impl-body sites (a top-level operand may collide with stale activeDictVars ids).
-recordBinopSite : ModuleCtx -> String -> Ref Route -> Mono -> Unit
-recordBinopSite mctx op dref m = match binopMethod op
+recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
+recordBinopSite mctx node op dref m = match binopMethod op
   Some method =>
     pushSiteGoal
       mctx.mcGraph
       GKBinopSite
       (Ref innerNone)
+      node
       (PendingEntry
         method
         dref
@@ -1369,9 +1414,10 @@ arithDispatchMethod "/" = Some "div"
 arithDispatchMethod "%" = Some "rem"
 arithDispatchMethod _ = None
 
+-- [node] is the operator's own node, whose route cell [dref] is.
 export
-recordBinopGoals : ModuleCtx -> String -> Ref Route -> Mono -> Unit
-recordBinopGoals mctx op dref m = match arithDispatchMethod op
+recordBinopGoals : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
+recordBinopGoals mctx node op dref m = match arithDispatchMethod op
   Some method =>
     if builtinClassPresent mctx.mcGraph BNum then
       let predicate = ClassPredicate {
@@ -1392,6 +1438,7 @@ recordBinopGoals mctx op dref m = match arithDispatchMethod op
         mctx.mcGraph
         GKBinopSite
         (Ref innerNone)
+        node
         (PendingEntry
           method
           dref
@@ -1403,8 +1450,8 @@ recordBinopGoals mctx op dref m = match arithDispatchMethod op
           (freshEvId mctx ()))
       ()
     else
-      pushArithGoal mctx dref m (freshEvId mctx ())
-  None => recordBinopSite mctx op dref m
+      pushArithGoal mctx node dref m (freshEvId mctx ())
+  None => recordBinopSite mctx node op dref m
 
 -- Roadmap #18a: `++` is the surface operator for `Semigroup`'s `append`, so it
 -- joins the comparison operators on the recordBinopSite/resolveBinopSites seam —
@@ -1445,8 +1492,8 @@ unopMethod _ = None
 -- its complete `Num` predicate and is answered by predicate identity, which also
 -- reaches a dictionary-abstracted local's generalized operand.
 export
-recordUnopSite : ModuleCtx -> String -> Ref Route -> Mono -> Unit
-recordUnopSite mctx op dref m = match unopMethod op
+recordUnopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
+recordUnopSite mctx node op dref m = match unopMethod op
   Some method =>
     let inImpl = mctx.mcCells.currentImplBody.value
     let kind =
@@ -1461,6 +1508,7 @@ recordUnopSite mctx op dref m = match unopMethod op
       mctx.mcGraph
       GKUnopSite
       (Ref innerNone)
+      node
       (PendingEntry
         method
         dref
@@ -1547,6 +1595,7 @@ inferNumLit env n ev =
   let a =
     inferNumLitVar
       env
+      ev
       n
       (siteFloatCell env.teDyn.dcModule.mcGraph ev)
       (siteRouteCell env.teDyn.dcModule.mcGraph ev)
@@ -1565,6 +1614,7 @@ inferWideLit env hi lo ev lx =
   let a =
     inferNumLitVar
       env
+      ev
       lo
       (Ref None)
       (siteRouteCell env.teDyn.dcModule.mcGraph ev)
@@ -1573,15 +1623,15 @@ inferWideLit env hi lo ev lx =
       :: env.teDyn.dcModule.mcCells.wideLitRanges.value
   a
 
-inferNumLitVar : TcEnv -> Int -> Ref (Option Float) -> Ref Route -> Mono
-inferNumLitVar env n fref dref
+inferNumLitVar : TcEnv -> EvId -> Int -> Ref (Option Float) -> Ref Route -> Mono
+inferNumLitVar env node n fref dref
   | builtinClassPresent
     env.teDyn.dcModule.mcGraph
     BNum = match env.teDyn.dcModule.mcCells.numLitFromIntAnchorRef.value
     None => inferNumLitBare env.teDyn.dcModule n fref
     Some anchor =>
       -- records the Num impl obligation + a pendingSite on [dref].
-      let fromIntTy = inferNumLitMethod env.teDyn.dcModule anchor dref
+      let fromIntTy = inferNumLitMethod env.teDyn.dcModule node anchor dref
       let a = freshVar env.teDyn.dcModule ()
       unifyIn
         env.teDyn
@@ -1606,8 +1656,8 @@ inferNumLitVar env n fref dref
 -- A literal always records the prelude `Num` obligation (DICT §8 I7); no binding
 -- spelled `fromInt`, local or standalone, suppresses it.  Only a mono-scheme anchor
 -- (nothing to instantiate) skips it.
-inferNumLitMethod : ModuleCtx -> MethodSchemeRow -> Ref Route -> Mono
-inferNumLitMethod mctx anchor tagRef =
+inferNumLitMethod : ModuleCtx -> EvId -> MethodSchemeRow -> Ref Route -> Mono
+inferNumLitMethod mctx node anchor tagRef =
   let inst = instantiateTracked mctx anchor.msrScheme
   let occurrence = fst inst
   let predicate = ClassPredicate {
@@ -1628,13 +1678,14 @@ inferNumLitMethod mctx anchor tagRef =
     []
   recordMethodDictsFromSlots
     mctx
+    node
     anchor.msrMethodSlots
     (Ref [])
     (Ref innerNone)
     (snd inst).misTypeSubst
   let _ =
     recordNumLitObligationGuarded mctx anchor predicate occurrence origin scope
-  recordNumLitSite mctx predicate tagRef occurrence origin scope
+  recordNumLitSite mctx node predicate tagRef occurrence origin scope
 
 -- no-prelude fallback: a fresh var, no route (dref untouched ⇒ stays RNone ⇒ Int).
 -- PLAN.md #11 (locked §0.2): a numeric literal is ALWAYS a `fromInt n` occurrence,

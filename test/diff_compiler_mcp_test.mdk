@@ -538,7 +538,12 @@ main = f 2
             (
               "definitions",
               expectTextContainsAll
-                ["\"col\":2", "\"col\":7", "\"col\":14", "\"character\":1"]
+                [
+                  "\"col\":2",
+                  "\"col\":7",
+                  "\"col\":14",
+                  "{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":1,\"character\":3}}",
+                ]
                 defs,
             ),
             ("global", expectEqual "x : Bool" global),
@@ -1816,6 +1821,7 @@ pathKeyReply work request = match boundedVerbSeconds 60 "sh" [
           "a colon in the first segment is a directory, not a scheme: references",
           expectEqual
             (pathKeyLocations [
+              pathKeyLocation "file://./proj%3Ax/main.mdk" 0 13,
               pathKeyLocation "file://./proj%3Ax/main.mdk" 3 29,
               pathKeyLocation "file://./proj%3Ax/util.mdk" 1 0,
               pathKeyLocation "file://./proj%3Ax/util.mdk" 2 0,

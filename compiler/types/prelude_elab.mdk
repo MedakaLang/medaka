@@ -32,10 +32,11 @@
 -- `frontend.ast_codec` and the binder reader below take it off the bytes.
 
 import frontend.ast.{
-  Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..), EvTable,
-  Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..)
+  OpPlace(..), Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..),
+  EvId(..), EvTable, Expr(..), FieldAssign(..), FunClause(..), Guard(..),
+  GuardArm(..), NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..),
+  LetBind(..), MethodDefault(..), Pat(..), PropParam(..), RecPatField(..),
+  Section(..)
 }
 import frontend.ast_codec.{
   declsSExp, evEntriesSExp, readBinderId, readBool, readDecls, readEvEntries,
@@ -141,7 +142,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 12
+formatVersion = 14
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -525,9 +526,10 @@ relocExpr h (ELoc l x) = ELoc l (relocExpr h x)
 relocExpr h (EDoOrigin l x) = EDoOrigin l (relocExpr h x)
 relocExpr h (EApp a b) = EApp (relocExpr h a) (relocExpr h b)
 relocExpr h (EIf c t el) = EIf (relocExpr h c) (relocExpr h t) (relocExpr h el)
-relocExpr h (EBinOp op a b r) =
-  EBinOp op (relocExpr h a) (relocExpr h b) (h.bhEvidence r)
-relocExpr h (EUnOp op a r) = EUnOp op (relocExpr h a) (h.bhEvidence r)
+relocExpr h (EBinOp op a b (OpPlace at ev)) =
+  EBinOp op (relocExpr h a) (relocExpr h b) (OpPlace at (h.bhEvidence ev))
+relocExpr h (EUnOp op a (OpPlace at ev)) =
+  EUnOp op (relocExpr h a) (OpPlace at (h.bhEvidence ev))
 relocExpr h (EInfix op a b) = EInfix op (relocExpr h a) (relocExpr h b)
 relocExpr h (EFieldAccess x n r) =
   EFieldAccess (relocExpr h x) n (h.bhEvidence r)
@@ -550,8 +552,10 @@ relocExpr h (ESlice x lo hi incl) =
 relocExpr h (EAnnot x t) = EAnnot (relocExpr h x) t
 relocExpr h (EHeadAnnot x t) = EHeadAnnot (relocExpr h x) t
 relocExpr h (EStringInterp parts) = EStringInterp (map (relocInterp h) parts)
-relocExpr h (ESection (SecRight op x)) = ESection (SecRight op (relocExpr h x))
-relocExpr h (ESection (SecLeft x op)) = ESection (SecLeft (relocExpr h x) op)
+relocExpr h (ESection (SecRight op x at)) =
+  ESection (SecRight op (relocExpr h x) at)
+relocExpr h (ESection (SecLeft x op at)) =
+  ESection (SecLeft (relocExpr h x) op at)
 relocExpr h (EMapLit n kvs) =
   EMapLit n (map ((k, v) => (relocExpr h k, relocExpr h v)) kvs)
 relocExpr h (ESetLit n es) = ESetLit n (map (relocExpr h) es)
@@ -559,7 +563,7 @@ relocExpr h (EAsPat n x) = EAsPat n (relocExpr h x)
 relocExpr h (EOrPat es) = EOrPat (map (relocExpr h) es)
 relocExpr _ (e@(ELit _)) = e
 relocExpr _ (e@(EVar _)) = e
-relocExpr _ (e@(ESection (SecBare _))) = e
+relocExpr _ (e@(ESection (SecBare _ _))) = e
 relocExpr _ (e@(EMethodRef _)) = e
 relocExpr _ (e@(EDictApp _)) = e
 relocExpr _ (e@(EVarAt _ _)) = e

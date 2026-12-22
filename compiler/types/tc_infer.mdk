@@ -205,6 +205,7 @@ import types.tc_occurrence.{
   inferMethodAtCell,
   inferNumLit,
   inferWideLit,
+  noteDeclaration,
   instantiateVarTrackedId,
   instantiateVarTrackedWithSubst,
   isGrantOnlyEv,
@@ -273,6 +274,7 @@ import types.tc_infer_records.{
   valueReadWaits,
 }
 import frontend.ast.{
+  OpPlace(..),
   Arm(..),
   BinderId(..),
   DoStmt(..),
@@ -392,16 +394,11 @@ infer env (EMatch scrut arms) = inferMatch env (infer env scrut) arms
 infer env (ETuple es) = tupleMono (inferEach env es)
 infer env (EListLit es) = inferListLit env es
 infer env (EAnnot e ty) = inferAnnot env e ty
-infer env (EBinOp op l r ev) =
-  inferBinopE env op l r (siteRouteCell env.teDyn.dcModule.mcGraph ev)
+infer env (EBinOp op l r (OpPlace _ ev)) = inferBinopE env ev op l r
 -- An operator or a field access the parser leaves unwrapped names its own span
 -- (its operand's: the operator and the field name carry none).
-infer env (EUnOp op e ev) =
-  inferUnopE
-    (envAtIfSome (exprSpanLoc e) env)
-    op
-    e
-    (siteRouteCell env.teDyn.dcModule.mcGraph ev)
+infer env (EUnOp op e (OpPlace _ ev)) =
+  inferUnopE (envAtIfSome (exprSpanLoc e) env) ev op e
 infer env (EInfix op l r) = inferInfix env op l r
 infer env (ERecordCreate name org fields) =
   inferRecordCreate env name org fields
@@ -524,6 +521,7 @@ inferLocalDictAt env name ev =
           la
           inst.mtiSubstitution.misTypeSubst
           (captureScope env.teDyn.dcModule ())
+          env.teDyn.dcModule.mcLoc
         inst.mtiBody
       None => unboundVarFresh env.teDyn.dcModule name
     Some None => inferVarId env name 0
@@ -535,7 +533,7 @@ recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 recordLocalRecOcc mctx name ev =
   let st = mctx.mcGraph.graphRun.localAbs
   let occs =
-    (ev, captureScope mctx ())
+    (ev, captureScope mctx (), mctx.mcLoc)
       :: optionOr [] (omLookup name st.lasRecOccs.value)
   st.lasRecOccs := omInsert name occs st.lasRecOccs.value
 
@@ -1145,8 +1143,9 @@ inferRecordUpdateWith env rname base fields ri =
 
 -- Operator predicates use language-fixed prelude interfaces, independent of
 -- term-level method lookup. Their residuals can appear in inferred schemes.
-inferBinopE : TcEnv -> String -> Expr -> Expr -> Ref Route -> Mono
-inferBinopE env op l r dref =
+inferBinopE : TcEnv -> EvId -> String -> Expr -> Expr -> Mono
+inferBinopE env ev op l r =
+  let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
   let lt = infer env l
   let rt = infer env r
   -- The binop node carries no `ELoc`, so its own checks name the whole
@@ -1154,7 +1153,7 @@ inferBinopE env op l r dref =
   -- comparison/Eq/Ord `typeMismatch` binop errors squiggle the operator
   -- expression rather than a lone operand.
   let at = envAtIfSome (binopSpanLoc l r) env
-  recordBinopGoals at.teDyn.dcModule op dref lt
+  recordBinopGoals at.teDyn.dcModule ev op dref lt
   if op == "|>" then
     pipeOp at l r lt rt
   else
@@ -1226,10 +1225,11 @@ operandSpan e = exprLoc e
 -- The EUnOp analogue of inferBinopE: infer the single operand, record its
 -- pending unop site (for `-`), then dispatch to inferUnop for the actual
 -- obligation/unification work (negateOp for `-`, Bool-unify for `!`).
-inferUnopE : TcEnv -> String -> Expr -> Ref Route -> Mono
-inferUnopE env op e dref =
+inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
+inferUnopE env ev op e =
+  let dref = siteRouteCell env.teDyn.dcModule.mcGraph ev
   let t = infer env e
-  recordUnopSite env.teDyn.dcModule op dref t
+  recordUnopSite env.teDyn.dcModule ev op dref t
   if op == "-" then recordNegatedLitRange env.teDyn.dcModule t e
   inferUnop env.teDyn op t
 
@@ -3076,6 +3076,7 @@ preunifySigsEx mctx xs0 = go xs0
         Some ty =>
           member.smSigned := True
           let (signedMono, tvs, forceBound) = instantiateSigTracked mctx ty
+          noteDeclaration mctx member.smScope tvs None
           member.smDeclaredRoots :=
             effectRowRoots
               (optionOr pureRow forceBound)

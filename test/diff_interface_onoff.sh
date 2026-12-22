@@ -537,7 +537,7 @@ fbdrow dtruncated
 fbdcheck dtruncated file
 
 mkroot dversion
-sed -i '1s/^(medaka-decls [0-9]* /(medaka-decls 9 /' "$FB/root.dversion/stdlib/core.mdkd"
+sed -i '1s/^(medaka-decls [0-9]* /(medaka-decls 99 /' "$FB/root.dversion/stdlib/core.mdkd"
 fbdrow dversion
 fbdcheck dversion format
 

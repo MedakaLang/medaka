@@ -32,6 +32,7 @@
 --     checks the ones a declaration writes outside its bodies.
 
 import frontend.ast.{
+  implIfaceLoc,
   Arm(..),
   BinderId(..),
   Constraint,
@@ -536,13 +537,13 @@ declTyOrigins (DInterface { typaramKinds, supers, methods }) acc =
       None
       (map ((IfaceMethod _ t _ _) => t) methods)
       (supersOrigins supers acc))
-declTyOrigins (DImpl { iface, tys, reqs, implOrigin, implIfaceLoc }) acc =
+declTyOrigins (DImpl { iface, tys, reqs, implOrigin, implSource }) acc =
   requiresOrigins
     reqs
     (tysOrigins
       None
       tys
-      (originFault "interface" iface implOrigin implIfaceLoc acc))
+      (originFault "interface" iface implOrigin (implIfaceLoc implSource) acc))
 declTyOrigins (DTypeAlias { tyAliasParamKinds, tyAliasRhs }) acc =
   optKindsOrigins tyAliasParamKinds (tyOrigins None tyAliasRhs acc)
 declTyOrigins (DNewtype { newtypeParamKinds, newtypeCtorBinders, newtypeFieldTy }) acc =

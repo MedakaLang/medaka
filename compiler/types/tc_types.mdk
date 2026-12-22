@@ -6,6 +6,7 @@
 -- `tc_infer_*` or `tc_solve` module.  Everything here sits below them.
 
 import frontend.ast.{
+  ImplSource,
   BinderId(..),
   NameRef(..),
   Ns,
@@ -292,6 +293,10 @@ public export data Obligation = Obligation {
   -- cell it is written through.  Carried in from the goal's carrier rather than
   -- minted here, so the id names the site and not the moment the goal was queued.
   oEv : EvId,
+  -- The tree node the goal answers for: a method occurrence, operator, literal or
+  -- constrained call.  Several goals share one node (a method occurrence's dispatch and
+  -- its method-level constraints), so it is not the id the solution is published under.
+  oNode : EvId,
   oEncl : String,
   oLoc : Option Loc,
   oScope : ScopeId,
@@ -634,11 +639,10 @@ public export data InstRef = InstRef String Int Int
 -- reader of it expands an alias); the context; and the explicit/synthesized impl
 -- method table.  The table is not a selection key;
 -- after exact row selection it also supplies the method route-word collision set.
--- The last field is the declaration's `implIfaceLoc`: coherence runs over rows
--- with no construct around it, so a conflict is located at the impl's interface
--- name.  A synthesized impl (a derived one) has none.
+-- The last field is what wrote the impl: coherence runs over rows with no construct
+-- around it, so a conflict is located at the interface name a written impl holds.
 public export data ImplRow =
-  ImplRow Int InstRef IfaceRef (List Ty) (List Require) (List String) (Option Loc)
+  ImplRow Int InstRef IfaceRef (List Ty) (List Require) (List String) ImplSource
 
 -- The registry.  `ieRows` is the POPULATION in build order (ordinal order across
 -- modules, `implDeclsWithReqs` order within one); the rest are INDEXES over it.
@@ -927,6 +931,37 @@ public export data TcConfig = TcConfig {
   tcSibling : List SiblingPair,
 }
 
+-- One instance selection (DICT section 3, rule inst): the goal, the impls whose heads match
+-- it in declaration order, and the most specific of them, absent when there is none.
+public export data SelectionNote = SelectionNote {
+  snIface : IfaceRef,
+  snArgs : List Mono,
+  snCandidates : List ImplRow,
+  snChosen : Option ImplRow,
+}
+
+-- What a drain calls for each module once the module's stamp steps have run: the
+-- module's record, the selections made in it, latest first, and its goals, whose cells
+-- hold their final routes.  The recorder is supplied with the sink, so the drain names no
+-- reader of the evidence (`tc_dispatch_evidence`).
+export type DispatchRecorder = ModuleCtx -> List SelectionNote -> List Obligation -> Unit
+
+-- What the source calls the parts of a declaration whose body is checked in a scope: its
+-- type variables, by the names its signature or head writes, and for an impl's method the
+-- impl's head and what wrote it.
+public export data DeclarationNote = DeclarationNote {
+  dnVars : List (String, Mono),
+  dnImpl : Option (List Ty, ImplSource),
+}
+
+public export data DispatchTrace = DispatchTrace {
+  dtRecorder : DispatchRecorder,
+  -- by the id of the module each was made in
+  dtSelections : Ref (OrdMap (List SelectionNote)),
+  -- by the ordinal of the scope each is about
+  dtDeclarations : Ref (Map Int DeclarationNote),
+}
+
 -- The trace gates and buffers a test builds before a drive and reads after it.
 -- A gate is a plain `Bool` fixed when the sink is built; each buffer is a `Ref` so a
 -- `note*` call appends in place.
@@ -937,8 +972,7 @@ public export data TraceSink = TraceSink {
   tsNumericPredicateEntries : Ref (List NumericPredicateTraceEntry),
   tsMethodReturnEnabled : Bool,
   tsMethodReturnEntries : Ref (List MethodReturnTraceEntry),
-  tsEvidenceObservationEnabled : Bool,
-  tsEvidenceObservationEntries : Ref (List EvidenceObservationEntry),
+  tsDispatch : Option DispatchTrace,
 }
 
 -- What a driver hands a drive as its first argument: the stdlib ownership of the
@@ -1736,6 +1770,9 @@ public export data PendingDictApp = PendingDictApp {
   pdaArgVecs : List (List Mono),
   pdaEncl : String,
   pdaLoc : Option Loc,
+  -- the occurrence's own span.  A recursive use of a local is queued only when its
+  -- binder generalizes, so there [pdaLoc] is the span of the binding around it.
+  pdaAt : Option Loc,
   pdaScope : ScopeId,
   -- the callee as written, which the completeness judgment's diagnostic names
   pdaCallee : String,
@@ -1938,47 +1975,6 @@ public export data MethodReturnMemoView = MethodReturnMemoView {
   mrmvEvidence : String,
 } deriving (Eq, Debug)
 
--- #2095: the classification of one solved route, over every family `entail` and the
--- return family answer — not a solver concept, a reading of the `Route` shape the
--- goal already carries.
--- `EOKGiven`/`EOKInstance` are `RDict`/`RDictFwd` and `RKey` respectively;
--- `EOKScalar` is the
--- arithmetic/comparison builtin bypass (`RScalar`); `EOKNone` is `RNone`,
--- including a default body's sibling/super call and an entailment that found
--- nothing.
-public export data EvidenceOutcomeKind =
-  | EOKGiven
-  | EOKInstance
-  | EOKScalar
-  | EOKNone
-  deriving (Eq, Debug)
-
--- One observation per solved route a published `EvId` carries: a method
--- occurrence (`GKReturnSite`/`GKArgStamp`/`GKBinopSite`/
--- `GKUnopSite`/`GKArithSite`) publishes exactly one, a dictionary application
--- (`GKDictApp`/`GKMethodDict`/`GKRecDictApp`) publishes one per slot, `eoeSlot`-
--- indexed, all sharing `eoeArity` (the goal's total slot count). `eoePredicate`
--- is the slot's own constraint, rendered (`ppMono`) rather than carried as a raw
--- `Mono`, because a solved `Mono`'s tyvars are not meaningfully comparable across
--- two typecheck runs. `eoeGivenBinder`/`eoeInstanceKey` name the binder or the
--- instance's route key when the outcome is `EOKGiven`/`EOKInstance`;
--- `eoePrerequisites` is the nested-route list `RKey` packs at this slot,
--- rendered the same way: the family's packed-requires or element-dict list.  A
--- superclass projection of a given is visible here only as the flat slot's binder
--- it lowers to (`givenEvidenceBinder`).
-public export data EvidenceObservationEntry = EvidenceObservationEntry {
-  eoeEv : EvId,
-  eoeGoalKind : String,
-  eoeSlot : Int,
-  eoeArity : Int,
-  eoePredicate : Option String,
-  eoeOutcome : EvidenceOutcomeKind,
-  eoeGivenBinder : Option String,
-  eoeInstanceKey : Option String,
-  eoePrerequisites : List String,
-  eoeScope : ScopeId,
-}
-
 public export data AssumAnswer =
   | SemanticGiven SolverEvidence
   | LegacyScalar EvidenceBinderId
@@ -2081,8 +2077,9 @@ public export data EvCell = EvCell {
 -- carried before it carried an id; `cellEntriesFrom` reads each back into the
 -- published table, under the node's id, for the readers in `types/route_key.mdk`.
 public export data SiteCell =
-  -- an operator or wide literal: its dispatch route
-  | OpSite (Ref Route)
+  -- an operator or wide literal: its dispatch route, and the operator's token as its
+  -- `OpPlace` has it, `noDeclLoc` for a literal
+  | OpSite (Ref Route) Loc
   -- a numeric literal: its defaulted float and its `fromInt` route
   | LitSite (Ref (Option Float)) (Ref Route)
   -- a field access or record update: its resolved record head
@@ -2715,8 +2712,8 @@ public export data LocalAbs = LocalAbs {
 public export data LocalAbsState = LocalAbsState {
   -- binder -> its abstraction (None: generalized without predicates)
   lasBinders : Ref (OrdMap (Option LocalAbs)),
-  -- binder -> occurrences inferred before the binder generalized
-  lasRecOccs : Ref (OrdMap (List (EvId, ScopeId))),
+  -- binder -> occurrences inferred before the binder generalized, each with its span
+  lasRecOccs : Ref (OrdMap (List (EvId, ScopeId, Option Loc))),
   -- the module being marked and the next suffix it mints, reset at each module's
   -- `beginModuleMarking`: a name is a function of its module and marking order
   lasNext : Ref (String, Int),

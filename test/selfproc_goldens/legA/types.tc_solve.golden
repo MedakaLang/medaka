@@ -1,4 +1,5 @@
 admittedDeclAnswer : SiteCtx -> ImplEnv -> List MethodRow -> Mono -> IfaceRef -> AdmittedAnswer
+admittedDeclGoal : List MethodRow -> Mono -> IfaceRef -> Option (IfaceRef, List Mono)
 admittedSelection : SiteCtx -> ImplEnv -> String -> Mono -> AdmittedAnswer
 answeredOnlyByBindingHead : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
 anyClaimRow : List Int -> List (String, List PredicateSlot) -> Bool
@@ -107,7 +108,7 @@ predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
 prerequisiteEvidence : (IfaceRef, List Mono) -> PrerequisiteEvidence
 pushDictApp : GraphCtx -> PendingDictApp -> Unit
 pushGoal : GraphCtx -> Obligation -> Unit
-pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Unit
+pushLocalDictApp : ModuleCtx -> String -> EvId -> LocalAbs -> List (Int, Mono) -> ScopeId -> Option Loc -> Unit
 recDictAppEntry : Obligation -> List RecDictApp
 recPredicateArgs : GraphCtx -> Mono -> PredicateSlot -> Option (List Mono)
 recRoute : SiteCtx -> String -> ScopeId -> Mono -> PredicateSlot -> Route

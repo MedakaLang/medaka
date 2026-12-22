@@ -137,7 +137,7 @@ import types.typecheck.{
   tcMsg,
 }
 import types.tc_types.{
-  DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
+  DriveInputs(..), DriveOutputs(..), StepKeys(..), TraceSink, emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
@@ -3804,10 +3804,12 @@ checkJsonFile files allowInternal rsrc csrc target stdlibDir =
 -- load hands the graph and its stdlib ownership to the interface reader.
 -- [cfSeed] answers which modules a fresh interface file serves; [cfHeads] hands
 -- those on as their declaration heads, or `None` where the door reads their bodies.
+-- [cfTrace] observes the drive; a trace sees only the modules the drive checks.
 public export data CheckFiles = CheckFiles {
   cfParse : ModuleParser,
   cfSeed : List String -> List LoadedDecls -> <IO> ServedLibraries,
   cfHeads : DriveInputs -> ServedLibraries -> List LoadedDecls -> Option (List LoadedDecls),
+  cfTrace : Option TraceSink,
 }
 
 export
@@ -3816,6 +3818,7 @@ sourceCheckFiles = CheckFiles {
   cfParse = _ src => parseLocatedResult src,
   cfSeed = _ _ => noServedLibraries,
   cfHeads = _ _ _ => None,
+  cfTrace = None,
 }
 
 -- The same check, one step before serialization — see `CheckJson`.  `medaka
@@ -3849,6 +3852,7 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
         diOwnershipKnown = True,
         diSibling = siblingPairsOf roots modsWithPath,
+        diTrace = files.cfTrace,
       }
       let headed = files.cfHeads inputs served modsWithPath
       let loaded = optionOr modsWithPath headed

@@ -8,7 +8,7 @@
 -- imports this file.
 
 import support.diag_codes.{codeText}
-import list.{sort, filter, sortOn, indexed}
+import list.{sort, sortOn, indexed}
 import test.{Expectation, expectEqual}
 import frontend.ast.{
   EvEntry(..), EvVal(..), Route(..), TyConOrigin(..), EvId(..), Loc(..)
@@ -18,11 +18,11 @@ import frontend.parser.{parse, parseLocated}
 import support.util.{joinNl, listLen, reverseL}
 import string.{join}
 import types.tc_types.{
-  AssumptionTraceEntry(..), DriveInputs(..), EvidenceObservationEntry(..),
-  GraphCtx(..), TraceSink(..), MethodReturnMemoView(..), ModuleCtx(..),
-  NumericPredicateTraceEntry(..), DriveOutputs(..), InvocationView(..),
-  TcConfig(..), ElabFacts(..)
+  AssumptionTraceEntry(..), DriveInputs(..), GraphCtx(..), TraceSink(..),
+  MethodReturnMemoView(..), ModuleCtx(..), NumericPredicateTraceEntry(..),
+  DriveOutputs(..), InvocationView(..), TcConfig(..), ElabFacts(..)
 }
+import types.dispatch_evidence.{DispatchSite, ModuleDispatches(..)}
 import types.evidence.{ScopeId(..)}
 import types.scopes as Scopes
 import types.tc_state.{currentScopeStore}
@@ -176,12 +176,6 @@ modErrorCount ((_, (_, errors, _)) :: rest) =
   listLen errors + modErrorCount rest
 
 export
-evidenceEntriesOfKind : String ->
-  List EvidenceObservationEntry ->
-  List EvidenceObservationEntry
-evidenceEntriesOfKind kind = filter (e => e.eoeGoalKind == kind)
-
-export
 drive : String -> String -> List (String, PubScheme)
 drive mid src =
   let (_, own) =
@@ -266,8 +260,7 @@ offTraceSink _ = TraceSink {
   tsNumericPredicateEntries = Ref [],
   tsMethodReturnEnabled = False,
   tsMethodReturnEntries = Ref [],
-  tsEvidenceObservationEnabled = False,
-  tsEvidenceObservationEntries = Ref [],
+  tsDispatch = None,
 }
 
 -- The trace builders and readers: a test builds a sink with `begin*`, passes it as
@@ -293,19 +286,10 @@ export
 beginMethodReturnTrace : Unit -> TraceSink
 beginMethodReturnTrace _ = { offTraceSink () | tsMethodReturnEnabled = True }
 
--- Trace-gated, zero cost when off, the same discipline as the method-return trace. It covers
--- every `Obligation` `recordEvidence` publishes (a method occurrence and a dictionary
--- application alike, whatever family produced the goal), read back from the very cells the
--- stampers wrote and never re-derived, so it cannot disagree with the published `EvTable`.
+-- Every dispatch a drive traced by `dispatchTrace record` settled.
 export
-beginEvidenceObservation : Unit -> TraceSink
-beginEvidenceObservation _ =
-  { offTraceSink () | tsEvidenceObservationEnabled = True }
-
-export
-finishEvidenceObservation : TraceSink -> List EvidenceObservationEntry
-finishEvidenceObservation sink =
-  reverseL sink.tsEvidenceObservationEntries.value
+dispatchSites : Ref (List ModuleDispatches) -> List DispatchSite
+dispatchSites record = flatMap (m => m.mdSites) record.value
 
 -- Test visibility (`typecheck_test.mdk`): the length of [gctx]'s method-cell index,
 -- which spans only its graph lineage.

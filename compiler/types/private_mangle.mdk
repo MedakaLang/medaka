@@ -1755,10 +1755,10 @@ renameScoped rm bound (EStringInterp parts) =
   EStringInterp (map (renameInterp rm bound) parts)
 renameScoped rm bound (EGuards arms) =
   EGuards (map (renameGuardArm rm bound) arms)
-renameScoped rm bound (ESection (SecRight op e0)) =
-  ESection (SecRight op (renameScoped rm bound e0))
-renameScoped rm bound (ESection (SecLeft e0 op)) =
-  ESection (SecLeft (renameScoped rm bound e0) op)
+renameScoped rm bound (ESection (SecRight op e0 at)) =
+  ESection (SecRight op (renameScoped rm bound e0) at)
+renameScoped rm bound (ESection (SecLeft e0 op at)) =
+  ESection (SecLeft (renameScoped rm bound e0) op at)
 renameScoped rm bound (EMapLit n kvs) = EMapLit n (map (renameKv rm bound) kvs)
 renameScoped rm bound (ESetLit n es) =
   ESetLit n (map (renameScoped rm bound) es)
@@ -1798,7 +1798,7 @@ renameScoped _ _ (e@(ENumLit _ _ _)) = e
 renameScoped _ _ (e@(EWideLit _ _ _ _)) = e
 renameScoped _ _ (e@(EMethodRef _)) = e
 renameScoped _ _ (e@(EDictApp _)) = e
-renameScoped _ _ (e@(ESection (SecBare _))) = e
+renameScoped _ _ (e@(ESection (SecBare _ _))) = e
 
 renameField : RenamePlan -> OrdMap Unit -> FieldAssign -> FieldAssign
 renameField rm bound (FieldAssign n e) = FieldAssign n (renameScoped rm bound e)

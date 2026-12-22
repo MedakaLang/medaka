@@ -2,6 +2,7 @@
 
 import test.{expectAll, expectEqual, expectNotEqual}
 import frontend.ast.{
+  ImplSource(..),
   noBinderId,
   Addr(..),
   Lit(..),
@@ -80,7 +81,7 @@ implDecl iface origin count = DImpl {
   reqs = [],
   methods = [methodWithDicts "fromInt" count],
   implOrigin = origin,
-  implIfaceLoc = None,
+  implSource = WrittenImpl None,
 }
 
 lookupCount : (String, String) -> List ((String, String), Int) -> Option Int

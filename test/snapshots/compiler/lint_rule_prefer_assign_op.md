@@ -6,7 +6,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{
   Loc(..),
-  unminted,
+  unwrittenOp,
   Pat(..),
   DoStmt(..),
   Expr(..),
@@ -115,7 +115,7 @@ preferAssignOf _ _ _ = None
 setRefWriteOf : StdlibIndex -> FileFacts -> Expr -> Expr -> Option Expr
 setRefWriteOf idx facts (EApp hd r) v =
   if isEVarNamed "setRef" hd && usesPreludeName idx facts hd then
-    Some (EBinOp ":=" r v unminted)
+    Some (EBinOp ":=" r v unwrittenOp)
   else
     None
 setRefWriteOf _ _ _ _ = None
@@ -227,7 +227,7 @@ collapseEdit _ = []
 rhsStart : Expr -> Option Loc
 rhsStart e = tightSpan (unwrapLoc e)
 # DESUGAR
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "unminted" false) (mem "Pat" true) (mem "DoStmt" true) (mem "Expr" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "unwrittenOp" false) (mem "Pat" true) (mem "DoStmt" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
@@ -241,7 +241,7 @@ rhsStart e = tightSpan (unwrapLoc e)
 (DFunDef false "preferAssignOf" (PWild PWild (PCon "EBlock" (PVar "stmts"))) (EApp (EVar "collapsedBlockOf") (EVar "stmts")))
 (DFunDef false "preferAssignOf" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "setRefWriteOf" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))))
-(DFunDef false "setRefWriteOf" ((PVar "idx") (PVar "facts") (PCon "EApp" (PVar "hd") (PVar "r")) (PVar "v")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (ELit (LString "setRef"))) (EVar "hd")) (EApp (EApp (EApp (EVar "usesPreludeName") (EVar "idx")) (EVar "facts")) (EVar "hd"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "r")) (EVar "v")) (EVar "unminted"))) (EVar "None")))
+(DFunDef false "setRefWriteOf" ((PVar "idx") (PVar "facts") (PCon "EApp" (PVar "hd") (PVar "r")) (PVar "v")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (ELit (LString "setRef"))) (EVar "hd")) (EApp (EApp (EApp (EVar "usesPreludeName") (EVar "idx")) (EVar "facts")) (EVar "hd"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "r")) (EVar "v")) (EVar "unwrittenOp"))) (EVar "None")))
 (DFunDef false "setRefWriteOf" (PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "collapsedBlockOf" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Expr"))))
 (DFunDef false "collapsedBlockOf" ((PVar "stmts")) (EBlock (DoLet false false (PVar "stmts2") (EApp (EApp (EVar "map") (EVar "collapseWildWrite")) (EVar "stmts"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "exprSexp") (EApp (EVar "EBlock") (EVar "stmts2"))) (EApp (EVar "exprSexp") (EApp (EVar "EBlock") (EVar "stmts")))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "EBlock") (EVar "stmts2")))))))
@@ -272,7 +272,7 @@ rhsStart e = tightSpan (unwrapLoc e)
 (DTypeSig false "rhsStart" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "rhsStart" ((PVar "e")) (EApp (EVar "tightSpan") (EApp (EVar "unwrapLoc") (EVar "e"))))
 # MARK
-(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "unminted" false) (mem "Pat" true) (mem "DoStmt" true) (mem "Expr" true) (mem "Decl" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true) (mem "unwrittenOp" false) (mem "Pat" true) (mem "DoStmt" true) (mem "Expr" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "Positions" true))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("tools" "printer") ((mem "exprToString" false))))
@@ -286,7 +286,7 @@ rhsStart e = tightSpan (unwrapLoc e)
 (DFunDef false "preferAssignOf" (PWild PWild (PCon "EBlock" (PVar "stmts"))) (EApp (EVar "collapsedBlockOf") (EVar "stmts")))
 (DFunDef false "preferAssignOf" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "setRefWriteOf" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "Expr")))))))
-(DFunDef false "setRefWriteOf" ((PVar "idx") (PVar "facts") (PCon "EApp" (PVar "hd") (PVar "r")) (PVar "v")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (ELit (LString "setRef"))) (EVar "hd")) (EApp (EApp (EApp (EVar "usesPreludeName") (EVar "idx")) (EVar "facts")) (EVar "hd"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "r")) (EVar "v")) (EVar "unminted"))) (EVar "None")))
+(DFunDef false "setRefWriteOf" ((PVar "idx") (PVar "facts") (PCon "EApp" (PVar "hd") (PVar "r")) (PVar "v")) (EIf (EBinOp "&&" (EApp (EApp (EVar "isEVarNamed") (ELit (LString "setRef"))) (EVar "hd")) (EApp (EApp (EApp (EVar "usesPreludeName") (EVar "idx")) (EVar "facts")) (EVar "hd"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "r")) (EVar "v")) (EVar "unwrittenOp"))) (EVar "None")))
 (DFunDef false "setRefWriteOf" (PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "collapsedBlockOf" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Expr"))))
 (DFunDef false "collapsedBlockOf" ((PVar "stmts")) (EBlock (DoLet false false (PVar "stmts2") (EApp (EApp (EMethodRef "map") (EVar "collapseWildWrite")) (EVar "stmts"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "exprSexp") (EApp (EVar "EBlock") (EVar "stmts2"))) (EApp (EVar "exprSexp") (EApp (EVar "EBlock") (EVar "stmts")))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "EBlock") (EVar "stmts2")))))))

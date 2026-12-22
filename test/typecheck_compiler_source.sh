@@ -338,6 +338,7 @@ compiler/types/prelude_elab_test.mdk
 compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
 compiler/types/tc_diag_text.mdk
+compiler/types/tc_dispatch_evidence.mdk
 compiler/types/tc_env.mdk
 compiler/types/tc_env_test.mdk
 compiler/types/tc_mono.mdk
@@ -629,10 +630,13 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
 # files that build the constructor-origin nodes as inputs import that name, so their
 # pattern and record fixtures add one line here rather than one per fixture.
+# `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
+# module name an explanation shows; without a module the name is left out.
 tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
 (OriginUnresolved, _) => givenAnswerResidual g
 (_, OriginUnresolved) => a.irName == b.irName
 (_, OriginUnresolved) => givenAnswerResidual g
+OriginBuiltin | OriginUnresolved => None,
 OriginUnresolved => \"<unresolved>\"
 OriginUnresolved => [TkBare NsIface ir.irName]
 bcEq = OriginUnresolved,
@@ -1286,8 +1290,8 @@ done || exit 1
 # slots under the instantiation's substitution; arguments between the slots and the
 # substitution (the destination refs) are not part of the contract.
 numlit_method_flat="$(sed -n '/^inferNumLitMethod :/,/^inferNumLitBare :/p' "$tc_occurrence_src" | tr '\n' ' ' | tr -s ' ')"
-if ! printf '%s\n' "$numlit_method_flat" | grep -Eq 'recordMethodDictsFromSlots mctx anchor\.msrMethodSlots( \([^()]*\))* \(snd inst\)'; then
-  echo "FAIL: inferNumLitMethod no longer records the anchor's method dictionaries: recordMethodDictsFromSlots mctx anchor.msrMethodSlots ... (snd inst)"
+if ! printf '%s\n' "$numlit_method_flat" | grep -Eq 'recordMethodDictsFromSlots mctx node anchor\.msrMethodSlots( \([^()]*\))* \(snd inst\)'; then
+  echo "FAIL: inferNumLitMethod no longer records the anchor's method dictionaries: recordMethodDictsFromSlots mctx node anchor.msrMethodSlots ... (snd inst)"
   exit 1
 fi
 
@@ -1488,7 +1492,7 @@ fi
 # Arithmetic with a prelude Num declaration carries that exact predicate through
 # its single route goal. The scalar-only recorder remains only as the fallback
 # inside recordBinopGoals for prelude-free arithmetic.
-numeric_operator_required='  recordBinopGoals at.teDyn.dcModule op dref lt
+numeric_operator_required='  recordBinopGoals at.teDyn.dcModule ev op dref lt
 goalRequestOfKind _mctx _ (EKPredicateOp _ _ predicate) = Some
 entailAssumVar mctx request m encl _ useScope (EKPredicateOp _ _ _) =
 entailInst sx name m encl useScope _ (EKPredicateOp _ _ predicate) =

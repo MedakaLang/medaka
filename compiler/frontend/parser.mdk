@@ -36,6 +36,7 @@ import support.ordmap.{omEmpty, omHasKey, omInsert}
 import support.source_index.{SourceIndex, indexSource}
 import support.stage_count.{stageBump}
 import frontend.ast.{
+  OpPlace(..),
   TyConOrigin(..),
   noBinderId,
   unminted,
@@ -222,9 +223,17 @@ assignTail lhs = located (assignTailRaw lhs)
 -- `parseAssign` did not; that matches every other RHS position.)
 assignTailRaw : Expr -> Parser Expr
 assignTailRaw lhs = defer
+  op <- operatorPlace
   expectTok TColonEq
   rhs <- parseRhsExpr
-  deferPure (EBinOp ":=" lhs rhs unminted)
+  deferPure (EBinOp ":=" lhs rhs op)
+
+-- The place of the operator that is the next token.
+operatorPlace : Parser OpPlace
+operatorPlace = ParserE (ctx pos => POk (placeOfToken ctx pos) pos)
+
+placeOfToken : ParseContext -> Int -> OpPlace
+placeOfToken ctx pos = OpPlace (locOfSpan ctx pos (pos + 1)) unminted
 
 -- Each optional tail is taken only when its introducing token is next.  Any
 -- other next token makes the tail fail without consuming (at this same pos), so
@@ -333,7 +342,7 @@ lamTailRaw start e = defer
 -- lambda (one pattern per spine element); an uppercase head is a single
 -- constructor pattern; anything else is a single pattern.
 exprToParams : Expr -> Option (List Pat)
-exprToParams (ELoc _ e) = exprToParams e
+exprToParams (ELoc _ (e@(EApp _ _))) = exprToParams e
 exprToParams (EApp f x) = appToParams (EApp f x)
 exprToParams e = map (p => [p]) (exprToPat e)
 
@@ -368,14 +377,17 @@ spineList : Expr -> List Expr
 spineList e = spineOnto e []
 
 spineOnto : Expr -> List Expr -> List Expr
-spineOnto (ELoc _ e) acc = spineOnto e acc
+spineOnto (ELoc _ (e@(ELoc _ _ | EApp _ _))) acc = spineOnto e acc
 spineOnto (EApp f x) acc = spineOnto f (x :: acc)
 spineOnto e acc = e :: acc
 
 exprToPat : Expr -> Option Pat
+-- A name read as an expression keeps its token as the binder's.
+exprToPat (ELoc loc (EVar x)) = Some (ctorOrVar loc x)
+exprToPat (ELoc loc (EAsPat x sub)) =
+  map (PAs x (nameAtStart x loc) noBinderId) (exprToPat sub)
 exprToPat (ELoc _ e) = exprToPat e
-exprToPat (EVar "_") = Some PWild
-exprToPat (EVar x) = Some (ctorOrVar x)
+exprToPat (EVar x) = Some (ctorOrVar unplaced x)
 exprToPat (ELit l) = Some (PLit l)
 -- PLAN.md #11 §0.4: an integer in pattern (binding-LHS) position stays a
 -- monomorphic `Int` pattern; only EXPRESSION-position integers go polymorphic.
@@ -387,9 +399,8 @@ exprToPat (EBinOp "::" a b _) = map2 PCons (exprToPat a) (exprToPat b)
 -- `(x :: _)` in a binding LHS: the `_` was eaten by the left-section rewrite
 -- (parenResult/leftSectionOrExpr); recover it as a cons pattern (mirrors the
 -- reference expr_to_pat's `SecLeft (a, "::")` case).
-exprToPat (ESection (SecLeft a "::")) = map (p => PCons p PWild) (exprToPat a)
-exprToPat (EAsPat x sub) =
-  map (PAs x (Loc "" 0 0 0 0) noBinderId) (exprToPat sub)
+exprToPat (ESection (SecLeft a "::" _)) = map (p => PCons p PWild) (exprToPat a)
+exprToPat (EAsPat x sub) = map (PAs x unplaced noBinderId) (exprToPat sub)
 exprToPat (EOrPat es) = map orPatOf (traverse exprToPat es)
 exprToPat (EApp f x) = appToPat (EApp f x)
 exprToPat (EAnnot e t) = map (p => PAnn p t) (exprToPat e)
@@ -399,35 +410,44 @@ exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
 exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _) =
   None
 
+-- the position of a name the parse read without one.
+unplaced : Loc
+unplaced = Loc "" 0 0 0 0
+
+-- the span of [name] where [loc] starts.
+nameAtStart : String -> Loc -> Loc
+nameAtStart name (Loc file line col _ _) =
+  Loc file line col line (col + stringLength name)
+
 -- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
 -- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
-setLitToPat : String -> Option (List String) -> Option Pat
+setLitToPat : String -> Option (List (String, Loc)) -> Option Pat
 setLitToPat c (Some ns) = Some (PRec c OriginUnresolved (map punField ns) False)
 setLitToPat _ _ = None
 
-punLabels : List Expr -> Option (List String)
+punLabels : List Expr -> Option (List (String, Loc))
 punLabels [] = Some []
 punLabels (e :: es) = match (punLabel e, punLabels es)
   (Some x, Some xs) => Some (x :: xs)
   _ => None
 
-punLabel : Expr -> Option String
+punLabel : Expr -> Option (String, Loc)
+punLabel (ELoc loc (EVar x)) = Some (x, loc)
 punLabel (ELoc _ e) = punLabel e
-punLabel (EVar x) = Some x
+punLabel (EVar x) = Some (x, unplaced)
 punLabel _ = None
 
-punField : String -> RecPatField
-punField n = RecPatField n (Loc "" 0 0 0 0) noBinderId None
+punField : (String, Loc) -> RecPatField
+punField (n, loc) = RecPatField n loc noBinderId None
 
 -- A pun `{ k }` reaches here as `k = k`; both forms bind `k`, so it maps to the pun field.
 fieldAssignToPat : FieldAssign -> Option RecPatField
-fieldAssignToPat (FieldAssign n e) = recPatFieldOf n (stripLoc e)
+fieldAssignToPat (FieldAssign n e) = recPatFieldOf n e
 
 recPatFieldOf : String -> Expr -> Option RecPatField
-recPatFieldOf n (EVar m)
-  | n == m = Some (punField n)
-recPatFieldOf n e =
-  map (p => RecPatField n (Loc "" 0 0 0 0) noBinderId (Some p)) (exprToPat e)
+recPatFieldOf n e = match punLabel e
+  Some (m, loc) if n == m => Some (punField (n, loc))
+  _ => map (p => RecPatField n unplaced noBinderId (Some p)) (exprToPat e)
 
 -- Alternatives joined into one pattern; nested or-patterns are flattened so a
 -- POr never sits directly inside a POr.
@@ -439,10 +459,11 @@ orAlts : Pat -> List Pat
 orAlts (POr qs) = qs
 orAlts p = [p]
 
-ctorOrVar : String -> Pat
-ctorOrVar x
+ctorOrVar : Loc -> String -> Pat
+ctorOrVar loc x
+  | x == "_" = PWild
   | isCtorName x = PCon x OriginUnresolved []
-  | otherwise = PVar x (Loc "" 0 0 0 0) noBinderId
+  | otherwise = PVar x loc noBinderId
 
 -- constructor-application pattern: the spine head must be uppercase
 appToPat : Expr -> Option Pat
@@ -613,8 +634,8 @@ binRhs : ParseMark ->
   Token ->
   PR Expr ->
   PR Expr
-binRhs _ lvl ctx x _ t (POk y q) =
-  binNext lvl ctx (POk (EBinOp (binOpName t) x y unminted) q)
+binRhs _ lvl ctx x pos t (POk y q) =
+  binNext lvl ctx (POk (EBinOp (binOpName t) x y (placeOfToken ctx pos)) q)
 binRhs saved _ ctx _ pos _ (PErr _ q)
   | q == pos + 1
     && (isLineEndTok (peekTok (contextTokens ctx) q)
@@ -699,9 +720,10 @@ unaryFor : Token -> Parser Expr
 unaryFor TMinus = negUnary
 unaryFor TMinusTight = negUnary
 unaryFor TBang = defer
+  op <- operatorPlace
   advance
   e <- parseUnary
-  deferPure (EUnOp "!" e unminted)
+  deferPure (EUnOp "!" e op)
 unaryFor _ = parseInfix
 
 -- `-` in operand position.  A directly-following 2^62 literal is FUSED into a
@@ -722,9 +744,10 @@ negUnaryFor (TInt n lx)
     advance
     deferPure (ENumLit n unminted ("-" ++ lx)))
 negUnaryFor _ = located (defer
+  op <- operatorPlace
   advance
   e <- parseUnary
-  deferPure (EUnOp "-" e unminted))
+  deferPure (EUnOp "-" e op))
 
 -- backtick infix application (``a `div` b``) has been removed.  The lexer still
 -- produces `TBacktickIdent` as a sentinel; a pre-grammar scan surfaces a located
@@ -804,9 +827,10 @@ derefArg = defer
 
 derefArgFor : Token -> Parser Expr
 derefArgFor TBang = defer
+  op <- operatorPlace
   advance
   e <- parseAspat
-  deferPure (EUnOp "!" e unminted)
+  deferPure (EUnOp "!" e op)
 derefArgFor _ = failP "not a tight deref argument"
 
 -- The numeric-head test (`headIsNumeric`) walks the head's ELoc chain, so it runs
@@ -835,9 +859,10 @@ negLitArgFor TMinusTight (TInt n lx) = defer
   advance
   deferPure (ENumLit (negateLiteral n) unminted ("-" ++ lx))
 negLitArgFor TMinusTight (TWideInt hi lo lx) = located (defer
+  op <- operatorPlace
   advance
   advance
-  deferPure (EUnOp "-" (EWideLit hi lo unminted lx) unminted))
+  deferPure (EUnOp "-" (EWideLit hi lo unminted lx) op))
 negLitArgFor TMinusTight (TFloat f) = defer
   advance
   advance
@@ -1206,7 +1231,7 @@ braceOf name kind build fit items =
 
 itemField : KvItem -> Option FieldAssign
 itemField (KvField n e) = Some (FieldAssign n e)
-itemField (KvElem e) = map (n => FieldAssign n (EVar n)) (punName e)
+itemField (KvElem e) = map (n => FieldAssign n e) (punName e)
 itemField (KvKV _ _) = None
 
 itemEntry : KvItem -> Option (Expr, Expr)
@@ -1271,11 +1296,13 @@ data PathAssign = PathAssign {
 -- (a dotted-path update field).
 recordFieldExpr : Parser PathAssign
 recordFieldExpr = defer
+  ctx <- contextP
   start <- getPos
   field <- identNameP
+  end <- getPos
   inner <- many innerFieldName
   t <- peekP
-  value <- recordFieldValue field inner t
+  value <- recordFieldValue (locOfSpan ctx start end) field inner t
   deferPure PathAssign {
     start = start,
     written = joinWith "." (field :: inner),
@@ -1289,12 +1316,12 @@ innerFieldName = defer
   expectTok TDot
   identNameP
 
-recordFieldValue : String -> List String -> Token -> Parser Expr
-recordFieldValue _ _ TEqual = defer
+recordFieldValue : Loc -> String -> List String -> Token -> Parser Expr
+recordFieldValue _ _ _ TEqual = defer
   advance
   committedExpr "expected a record field value after `=`" parseBracketElem
-recordFieldValue field [] _ = deferPure (EVar field)
-recordFieldValue _ _ _ =
+recordFieldValue loc field [] _ = deferPure (ELoc loc (EVar field))
+recordFieldValue _ _ _ _ =
   failP "expected `=` after the field name in a record update"
 
 -- An update's assignments, dotted paths expanded against the update base:
@@ -1460,9 +1487,10 @@ parenSectionOr t = match sectionOpStr t
 -- through). MINUS is excluded from the SecRight form, matching the grammar.
 bareMinusSection : Parser Expr
 bareMinusSection = defer
+  op <- operatorPlace
   expectMinus
   expectTok TRParen
-  deferPure (ESection (SecBare "-"))
+  deferPure (ESection (SecBare "-" (operatorToken op)))
 
 -- Accept either spacing of bare minus (TMinus or the asymmetric-spaced
 -- TMinusTight) wherever a `-` operator token is required.
@@ -1478,18 +1506,22 @@ expectMinusGo _ = failP "expected `-`"
 
 parseSectionOp : String -> Parser Expr
 parseSectionOp op = defer
+  place <- operatorPlace
   advance
   t <- peekP
-  sectionTail op t
+  sectionTail op (operatorToken place) t
 
-sectionTail : String -> Token -> Parser Expr
-sectionTail op TRParen = defer
+operatorToken : OpPlace -> Loc
+operatorToken (OpPlace at _) = at
+
+sectionTail : String -> Loc -> Token -> Parser Expr
+sectionTail op at TRParen = defer
   advance
-  deferPure (ESection (SecBare op))
-sectionTail op _ = defer
+  deferPure (ESection (SecBare op at))
+sectionTail op at _ = defer
   e <- parseExpr
   expectTok TRParen
-  deferPure (ESection (SecRight op e))
+  deferPure (ESection (SecRight op e at))
 
 parseParenExpr : Parser Expr
 parseParenExpr = ParserE (ctx pos =>
@@ -1539,13 +1571,13 @@ leftSectionOrExpr : Expr -> Expr
 leftSectionOrExpr e = leftSectionGo e (stripLoc1 e)
 
 leftSectionGo : Expr -> Expr -> Expr
-leftSectionGo orig (EBinOp op lhs rhs _) =
-  leftSectionRhs orig op lhs (stripLoc1 rhs)
+leftSectionGo orig (EBinOp op lhs rhs place) =
+  leftSectionRhs orig op lhs (operatorToken place) (stripLoc1 rhs)
 leftSectionGo orig _ = orig
 
-leftSectionRhs : Expr -> String -> Expr -> Expr -> Expr
-leftSectionRhs _ op lhs (EVar "_") = ESection (SecLeft lhs op)
-leftSectionRhs orig _ _ _ = orig
+leftSectionRhs : Expr -> String -> Expr -> Loc -> Expr -> Expr
+leftSectionRhs _ op lhs at (EVar "_") = ESection (SecLeft lhs op at)
+leftSectionRhs orig _ _ _ _ = orig
 
 -- section_op (no MINUS): tokens that can head an operator section
 sectionOpStr : Token -> Option String
@@ -5107,15 +5139,10 @@ bindStmts lhs rhs = match stripLoc lhs
   _ => map (p => [DoBind p rhs]) (exprToPat lhs)
 
 bindAnnot : Expr -> Ty -> Expr -> Option (List DoStmt)
-bindAnnot inner ty rhs = match stripLoc inner
-  EVar x => Some [
-    DoBind (PVar x (Loc "" 0 0 0 0) noBinderId) rhs,
-    DoLet
-      False
-      False
-      (PVar x (Loc "" 0 0 0 0) noBinderId)
-      (EAnnot (EVar x) ty)
-      noDeclLoc,
+bindAnnot inner ty rhs = match punLabel inner
+  Some (x, loc) => Some [
+    DoBind (PVar x unplaced noBinderId) rhs,
+    DoLet False False (PVar x loc noBinderId) (EAnnot (EVar x) ty) noDeclLoc,
   ]
   _ => map (p => [DoBind (PAnn p ty) rhs]) (exprToPat inner)
 

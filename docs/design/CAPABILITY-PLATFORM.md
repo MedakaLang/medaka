@@ -493,7 +493,7 @@ fastest way to lose a technical audience.
 §7c's demo is complete and runnable, but its plugin is a fictional edge transform.
 The agent-tool framing above has a strictly cheaper and more credible artifact
 available, because **the tree already contains an agent tool server written in
-Medaka**: `compiler/tools/mcp.mdk` (`medaka mcp`, 8 tools over stdio).
+Medaka**: `compiler/tools/mcp.mdk` (`medaka mcp`, 9 tools over stdio).
 
 The demo is therefore not a mock:
 1. `medaka manifest compiler/tools/mcp.mdk --fn <tool>` — emit the compiler-derived

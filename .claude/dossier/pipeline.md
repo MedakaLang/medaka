@@ -165,7 +165,7 @@ Support files:
 | `compiler/types/repr.mdk` | The type representation (`Mono`/`Tyvar`/`EffRow`/`Scheme`/`IfaceRef`), `normalize`, the row-atom algebra and every renderer (`ppMono`/`ppScheme`/`ppTy`) — reads no typechecker state; the first extraction under #2586 |
 | `compiler/tools/printer.mdk` / `fmt.mdk` | AST→source round-trip / comment-preserving formatter |
 | `compiler/tools/lsp.mdk` | LSP/stdio: diagnostics/fmt/symbols/hover/definition/highlight/completion/inlay |
-| `compiler/tools/mcp.mdk` | `medaka mcp` — MCP stdio, 8 tools (check/type_at/symbols/definition/references/fmt/lint/test). **Prefer over grep/Bash.** `docs/ops/MCP.md` |
+| `compiler/tools/mcp.mdk` | `medaka mcp` — MCP stdio, 9 tools (check/type_at/explain_dispatch/symbols/definition/references/fmt/lint/test). **Prefer over grep/Bash.** `docs/ops/MCP.md` |
 | `compiler/tools/lint.mdk` | `medaka lint` — AST linter, RAW pre-desugar AST; `Rule`/`ProjectRule`; `--fix`/`--deny`/`--disable`/`--only` |
 | `compiler/tools/doctest.mdk` | Doctest extraction. **[P-DOCTEST-RESIDUAL]** #1223 OPEN: no-import FIXED (`singleRootId` → `canonicalPathId`, last-root), import-bearing NOT — `prepareMulti` loads through `loadProgramFilesLocatedE`, which stamps the entry first-root. Unpinned; listed in `test/MUST-FAIL-NOT-PINNABLE.txt`. Derive: `grep -n 'FIRST containing root' compiler/driver/loader.mdk` |
 | `compiler/tools/check.mdk` / `check_policy.mdk` | `medaka check` entry + policy checker |

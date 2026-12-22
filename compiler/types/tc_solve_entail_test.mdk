@@ -19,7 +19,7 @@ import test.{
   fail,
   pass,
 }
-import frontend.ast.{Ty, TyConOrigin(..)}
+import frontend.ast.{ImplSource(..), Ty, TyConOrigin(..)}
 import types.evidence.{ScopeId(..)}
 import frontend.parser.{parse}
 import support.util.{joinNl, splitOnChar}
@@ -83,7 +83,7 @@ rowOf ordinal iface src =
     (headsOf src)
     []
     []
-    None
+    (WrittenImpl None)
 
 -- ── the route walk ────────────────────────────────────────────────────────
 

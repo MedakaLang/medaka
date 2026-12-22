@@ -280,9 +280,9 @@ leafNames (ESection s) = sectionNames s
 leafNames _ = []
 
 sectionNames : Section -> List String
-sectionNames (SecBare op) = [op]
-sectionNames (SecRight op _) = [op]
-sectionNames (SecLeft _ op) = [op]
+sectionNames (SecBare op _) = [op]
+sectionNames (SecRight op _ _) = [op]
+sectionNames (SecLeft _ op _) = [op]
 
 patNames : Pat -> List String
 patNames (PCon n _ ps) = n :: flatMap patNames ps

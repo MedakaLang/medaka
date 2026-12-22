@@ -5,7 +5,7 @@
 -- ranges, messages and fixes. Nothing is cut off. Two things are shortened, and
 -- are whole in the document: files with no diagnostics are counted, not named,
 -- and doctests that passed are listed by line.
-import json.{Json(..), asArray, asInt, asString, get, render}
+import json.{Json(..), asArray, asInt, asString, get, jObject, render}
 import list.{groupBy, partition}
 import string.{contains, replaceAll}
 import support.util.{joinWith}
@@ -24,6 +24,7 @@ intField key j = andThen (get key j) asInt
 countField : String -> Json -> Int
 countField key j = optionOr 0 (intField key j)
 
+export
 items : String -> Json -> List Json
 items key j = option [] toList (andThen (get key j) asArray)
 
@@ -36,6 +37,7 @@ counted : Int -> String -> String
 counted 1 noun = "1 \{noun}"
 counted n noun = "\{n} \{noun}s"
 
+export
 positionsNote : String
 positionsNote = "Lines and columns are zero-based (UTF-16)."
 
@@ -272,27 +274,185 @@ symbolKind other = "symbol kind \{other}"
    entry per column. -}
 export
 definitionSummary : Json -> String
-definitionSummary doc = match get "locations" doc
-  Some _ =>
-    "Defined at \{joinWith ", " (map locationText (items "locations" doc))}. \{positionsNote}"
-  None if isSet "ambiguous" doc =>
-    joinWith
-      "\n"
-      ("'\{textOr "?" "symbol" doc}' is on the line more than once. \{positionsNote}"
-        :: map matchLine (items "matches" doc))
-  None =>
-    let hint = match get "identifiersOnLine" doc
-      None => ""
-      Some _ =>
-        " Identifiers on the line: \{identifiersText (items "identifiersOnLine" doc)}."
-    "\{textOr "no definition found" "note" doc}.\{hint}"
+definitionSummary doc =
+  joinWith "\n" (answerLines definitionLines doc ++ [positionsNote])
 
-matchLine : Json -> String
-matchLine found =
-  let place = match items "result" found
-    [] => "no definition in this file"
-    locations => joinWith ", " (map locationText locations)
-  "col \{countField "col" found}: \{place}"
+{- | A medaka_references answer, one line per run of uses in one file. -}
+export
+referencesSummary : Json -> String
+referencesSummary doc =
+  joinWith "\n" (answerLines referencesLines doc ++ [positionsNote])
+
+{- | A medaka_implementations answer, one line per instance. -}
+export
+implementationsSummary : Json -> String
+implementationsSummary doc =
+  joinWith "\n" (answerLines implementationsLines doc ++ [positionsNote])
+
+-- An answer about a position. [found] says what was found; the other cases, which
+-- every navigation tool has, are several identifiers of the name asked for, several
+-- candidates for one identifier, and nothing.
+answerLines : (Json -> List String) -> Json -> List String
+answerLines found doc
+  | not (isSet "ambiguous" doc) =
+    (if isSome (get "matches" doc) then missLines doc else found doc)
+      ++ incompleteLines doc
+  | isSome (get "symbol" doc) =
+    "'\{textOr "?" "symbol" doc}' is on the line more than once."
+      :: flatMap (columnLines found) (items "matches" doc)
+  | otherwise =
+    "AMBIGUOUS: \{textOr "" "note" doc}."
+      :: flatMap (symbolRowLines False) (items "matches" doc)
+        ++ incompleteLines doc
+
+columnLines : (Json -> List String) -> Json -> List String
+columnLines found entry =
+  let result = match get "result" entry
+    Some (locations@(JArray _)) => jObject [("locations", locations)]
+    Some answer => answer
+    None => jObject []
+  match answerLines found result
+    [] => []
+    first :: rest =>
+      "col \{countField "col" entry}: \{first}" :: map (l => "  \{l}") rest
+
+missLines : Json -> List String
+missLines doc =
+  let hint = match get "identifiersOnLine" doc
+    None => ""
+    Some _ =>
+      " Identifiers on the line: \{identifiersText (items "identifiersOnLine" doc)}."
+  ["\{textOr "nothing found" "note" doc}.\{hint}"]
+
+definitionLines : Json -> List String
+definitionLines doc =
+  ["Defined at \{joinWith ", " (map locationText (items "locations" doc))}."]
+
+referencesLines : Json -> List String
+referencesLines doc =
+  let locations = items "locations" doc
+  let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
+  "\{counted (length locations) "reference"}." :: map referenceLine runs
+
+implementationsLines : Json -> List String
+implementationsLines doc = match textField "note" doc
+  Some note => ["No implementations: \{note}."]
+  None =>
+    let subject = "\{textOr "?" "kind" doc} `\{textOr "?" "name" doc}`"
+    "\{counted (countField "total" doc) "implementation"} for \{subject}."
+      :: map implementationLine (items "implementations" doc)
+
+implementationLine : Json -> String
+implementationLine row =
+  let clause = option "" (r => ", the method at \{r}") (methodRange row)
+  let inherited =
+    if isSet "usesDefault" row then
+      ", which uses the interface's default"
+    else
+      ""
+  let library = if isSet "library" row then " (library)" else ""
+  "\{locationText row} \{textOr "?" "header" row}\{library}\{clause}\{inherited}"
+
+methodRange : Json -> Option String
+methodRange row = andThen (get "method" row) rangeText
+
+-- What an answer may lack, one line for each reason.
+incompleteLines : Json -> List String
+incompleteLines doc = match get "incomplete" doc
+  None => []
+  Some why =>
+    map
+      (reason => "INCOMPLETE: \{reason}")
+      (limitReason why
+        ++ unparsedReason why
+        ++ (if isSet "fileLimitReached" why then
+          ["the project has more files than one call reads"]
+        else
+          [])
+        ++ otherProjectsReason why
+        ++ unresolvedReason why
+        ++ withoutNameReason why
+        ++ map unplacedReason (items "unplacedUses" why)
+        ++ possibleReason why)
+
+limitReason : Json -> List String
+limitReason why = match intField "limitReached" why
+  None => []
+  Some shown => ["these are the first \{shown}; pass a larger `limit` for more"]
+
+unparsedReason : Json -> List String
+unparsedReason why = match items "unparsedFiles" why
+  [] => []
+  files =>
+    let total = countField "unparsedCount" why
+    let more =
+      if total > length files then " and \{total - length files} more" else ""
+    [
+      "nothing is known of what is in files that do not parse: \{joinWith ", " (filterMap asString files)}\{more}",
+    ]
+
+otherProjectsReason : Json -> List String
+otherProjectsReason why = match items "otherProjects" why
+  [] => []
+  dirs => [
+    "these directories are projects of their own and were not searched; pass one as `file`: \{joinWith ", " (filterMap asString dirs)}",
+  ]
+
+unresolvedReason : Json -> List String
+unresolvedReason why = match items "unresolvedNames" why
+  [] => []
+  places => [
+    "what this name means at these places is not known, so they may be further uses: \{joinWith ", " (map locationText places)}",
+  ]
+
+withoutNameReason : Json -> List String
+withoutNameReason why = match items "usesWithoutName" why
+  [] => []
+  forms => [
+    "uses that do not write the name are not listed: \{joinWith ", " (filterMap asString forms)}",
+  ]
+
+unplacedReason : Json -> String
+unplacedReason row =
+  "\{counted (countField "count" row) "more use"} somewhere in \{textOr "?" "uri" row} lines \{countField "firstLine" row}-\{countField "lastLine" row}"
+
+possibleReason : Json -> List String
+possibleReason why = match intField "possibleFieldUses" why
+  None => []
+  Some n => [
+    "\{counted n "access"} to a field of this name may read this one or another: \{textOr "" "note" why}",
+  ]
+
+{- | A medaka_symbols search: each symbol with its place, handle, signature, doc
+   comment and body. -}
+export
+searchSummary : Json -> String
+searchSummary doc =
+  let rows = items "symbols" doc
+  let next =
+    option
+      []
+      (cursor => ["More: repeat the call with `cursor` \{cursor}."])
+      (textField "nextCursor" doc)
+  joinWith
+    "\n"
+    ("\{counted (countField "total" doc) "symbol"} found, \{length rows} here. \{positionsNote}"
+      :: flatMap (symbolRowLines True) rows ++ next ++ incompleteLines doc)
+
+-- A symbol on a line of its own, with what the row says of it below when [whole].
+symbolRowLines : Bool -> Json -> List String
+symbolRowLines whole row =
+  let owner = option "" (o => " of \{o}") (textField "owner" row)
+  let place = match textField "uri" row
+    None => ""
+    Some _ => " in \{textOr "?" "module" row} at \{locationText row}"
+  let secret =
+    if get "public" row == Some (JBool False) then ", private" else ""
+  let handle = option "" (h => ", handle \{h}") (textField "handle" row)
+  let below key =
+    option [] (text => ["  \{key}: \{indented text}"]) (textField key row)
+  "\{textOr "?" "name" row} (\{textOr "?" "kind" row}\{owner}\{secret})\{place}\{handle}"
+    :: (if whole then flatMap below ["signature", "doc", "body"] else [])
 
 identifiersText : List Json -> String
 identifiersText [] = "(none)"
@@ -300,17 +460,6 @@ identifiersText ids =
   joinWith
     ", "
     (map (i => "\{textOr "?" "name" i} (col \{countField "col" i})") ids)
-
-{- | A medaka_references answer, one line per run of uses in one file. -}
-export
-referencesSummary : Json -> String
-referencesSummary doc =
-  let locations = items "locations" doc
-  let runs = groupBy (a b => textField "uri" a == textField "uri" b) locations
-  joinWith
-    "\n"
-    ("\{counted (length locations) "reference"}. \{positionsNote}"
-      :: map referenceLine runs)
 
 referenceLine : List Json -> String
 referenceLine [] = ""

@@ -34,10 +34,12 @@
 
 import json.{Json, parse, get, asString, asArray}
 import regex.{Regex, compileOrPanic, isMatch}
-import string.{trim, stripPrefix}
-import list.{unique}
+import string.{lines, trim, startsWith, stripPrefix, words}
+import list.{head, unique}
 import test_process.{underRoot}
-import test.{Expectation, expectAll, expectAtLeast, expectNoFindings, fail}
+import test.{
+  Expectation, expectAll, expectAtLeast, expectEqual, expectNoFindings, fail
+}
 
 -- Rule (a): the xToY shape, kept exactly as the script's regex.
 xtoy : Regex
@@ -152,3 +154,34 @@ check () = match readFile (underRoot "docs/stdlib/inventory.json")
 
 test "diff_compiler_stdlib_conventions: ratified stdlib API conventions (rules 8 and 9)" =
   check ()
+
+-- The methods [source] declares in its exported interfaces, read off the text:
+-- each indented `name : type` line up to the next line that is not indented.
+interfaceMethods : List String -> List String
+interfaceMethods source = go False source
+  where
+    go _ [] = []
+    go inside (line :: rest)
+      | startsWith "export interface " line = go True rest
+      | not (startsWith "  " line) && line /= "" = go False rest
+      | inside && isMatch methodLine line =
+        optionOr line (head (words line)) :: go inside rest
+      | otherwise = go inside rest
+
+methodLine : Regex
+methodLine = compileOrPanic "^  [a-z][A-Za-z0-9_']* : "
+
+test "the inventory names every interface method of the prelude" = match (
+  readFile (underRoot "stdlib/core.mdk"),
+  readFile (underRoot "docs/stdlib/inventory.json"),
+)
+  (Ok source, Ok text) => match inventory text
+    Err e => fail e
+    Ok es =>
+      let named = map ((_, n, _) => n) (filter (e => rowMod e == "core") es)
+      let methods = interfaceMethods (lines source)
+      expectAll [
+        expectAtLeast 50 (length methods),
+        expectEqual [] (filter (m => not (elem m named)) methods),
+      ]
+  _ => fail "stdlib/core.mdk or docs/stdlib/inventory.json is unreadable"

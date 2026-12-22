@@ -594,6 +594,11 @@ test/lib/pcg_partition         shell library, not a script (#2780): sourced by
                                observable, so there is nothing for a shard to assert. Its behavior
                                IS asserted — by diff_compiler_partition_stability.sh, which is
                                enrolled in test/gates.toml with a shard.
+test/lib/emitter_fingerprint   shell library, not a script: sourced by test/build_native_medaka.sh
+                               and by the shell compiler/driver/emitter_stamp.mdk runs, so the
+                               fingerprint baked into the emitter and the live one it is compared
+                               with come from one definition. Running it does nothing observable.
+                               Its behavior is asserted by test/check_fingerprint_parity.sh.
 test/lib_engines_differential  the BODY of the three-engine differential, not a gate in its own
                                right (#3946): test/diff_compiler_engines_part{1,2,3}.sh each exec
                                it with ENGINE_PART=<k>, and those three are the registry gates,

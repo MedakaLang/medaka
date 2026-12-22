@@ -1,0 +1,101 @@
+-- compiler/driver/emitter_stamp.mdk — which sources the emitter that ran was
+-- built from.
+--
+-- `medaka` compiles by running a second program, medaka_emitter, so an
+-- answer about native code rests on two binaries. The emitter's stamp is baked
+-- in when it is linked, and each emitter process writes its own to the file
+-- `emitterStampEnv` names. The word is therefore that of the process that did
+-- the compiling, whatever stands at its path before or after.
+--
+-- The stamp covers less than `medaka`'s own: the emitter's import closure,
+-- `stdlib/` and `runtime/`. An edit elsewhere in `compiler/` does not rebuild the
+-- emitter, and does not make it stale. `test/lib/emitter_fingerprint.sh`
+-- computes it, for the build that bakes it and for the comparison here.
+--
+-- "Built from" is about source. The machine code of a fresh emitter is the
+-- work of the emitter before it.
+import driver.source_stamp.{BuildSources(..)}
+import path as Path
+import string.{trim}
+
+emitterStampEnv : String
+emitterStampEnv = "MEDAKA_EMITTER_STAMP"
+
+-- # The emitter
+
+-- Writes this process's stamp where the parent asked for it, if it did.
+export
+sayEmitterStamp : Unit -> <IO> Unit
+sayEmitterStamp _ = match getEnv emitterStampEnv
+  None | Some "" => ()
+  Some path =>
+    bestEffort
+      "a parent that finds no stamp takes the emitter's sources for unknown"
+      (writeFile path (buildFingerprint ()))
+
+-- # The process that runs it
+
+-- What each emitter run since `listenForEmitters` said, the latest first, ""
+-- for one that said nothing. None while nobody listens.
+heard : Ref (Option (List String))
+heard = Ref None
+
+-- Forgets what was heard and starts to listen.
+export
+listenForEmitters : Unit -> Unit
+listenForEmitters _ = heard := Some []
+
+-- What was heard since `listenForEmitters`; it stops the listening.
+export
+emittersHeard : Unit -> List String
+emittersHeard _ =
+  let said = optionOr [] !heard
+  heard := None
+  said
+
+-- Runs an emitter by [run], which is given the assignment to put in its
+-- environment, and notes what it says. The assignment is there, and empty, when
+-- nobody listens, so an inherited one does not reach the emitter. [dir] is
+-- private to the build. Each run gets a file of its own, so one that says
+-- nothing is not credited with the word of the run before it.
+export
+hearingEmitter : String -> (String -> <IO> a) -> <IO> a
+hearingEmitter dir run = match !heard
+  None => run "\{emitterStampEnv}="
+  Some said =>
+    let path = Path.join dir "emitter-\{intToString (length said)}.stamp"
+    let result = run "\{emitterStampEnv}=\{path}"
+    heard := Some (resultOr "" (readFile path) :: said)
+    result
+
+-- How the stamps [said] compare with the sources now under [root]; None when no
+-- emitter ran. The sources are hashed anew, since a record of an earlier hash
+-- could outlive what it describes.
+export
+emitterSources : String -> List String -> <IO> Option BuildSources
+emitterSources _ [] = None
+emitterSources root said = match liveFingerprint root
+  None => Some UnknownSources
+  Some live => Some (compareStamps (Path.join root "compiler") live said)
+
+-- The verdict on every run together: one stale emitter makes it stale, and one
+-- that did not say makes it unknown.
+compareStamps : String -> String -> List String -> BuildSources
+compareStamps compilerDir live said
+  | any (stamp => isDigest stamp && stamp /= live) said =
+    StaleSources compilerDir
+  | all (== live) said = MatchingSources
+  | otherwise = UnknownSources
+
+liveFingerprint : String -> <IO> Option String
+liveFingerprint root =
+  let script =
+    "ROOT=$1; . \"$ROOT/test/lib/emitter_fingerprint.sh\" && src_fingerprint_full"
+  match runCommand "sh" ["-c", script, "sh", root]
+    Ok (0, out, _) if isDigest (trim out) => Some (trim out)
+    _ => None
+
+-- Whether [text] is as long as a SHA-256 digest. The checksum a machine without
+-- one falls back to is too weak to prove a match.
+isDigest : String -> Bool
+isDigest text = stringLength text == 64

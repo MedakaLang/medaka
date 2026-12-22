@@ -1,0 +1,10 @@
+interface Tag a where
+  tag : a -> Int
+
+impl Tag Int where
+  tag n = n
+
+fine : Int -> Int
+fine n = tag n
+
+unmet = tag True

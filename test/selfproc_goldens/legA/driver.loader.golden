@@ -183,6 +183,7 @@ readStdinProgram : Unit -> <Stdin> Result String String
 readVerbTarget : String -> String -> <FileRead> Result String String
 readsFile : List (String, String) -> List String -> String -> String -> <IO> Bool
 readsOther : List (String, String) -> List String -> String -> <IO> String
+rekeyImports : (String -> <IO> Option String) -> List Decl -> <IO> List Decl
 relUnderRoots : List String -> String -> String
 renameEither : DepLine -> DepLine -> String
 renameOwn : DepLine -> String

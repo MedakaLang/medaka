@@ -341,8 +341,8 @@ collectVars (EDo _ stmts) = flatMap doStmtVars stmts
 collectVars (EAnnot e0 _) = collectVars e0
 collectVars (EStringInterp parts) = flatMap interpVars parts
 collectVars (EGuards arms) = flatMap guardArmVars arms
-collectVars (ESection (SecRight _ e0)) = collectVars e0
-collectVars (ESection (SecLeft e0 _)) = collectVars e0
+collectVars (ESection (SecRight _ e0 _)) = collectVars e0
+collectVars (ESection (SecLeft e0 _ _)) = collectVars e0
 -- Post-typecheck elaborated reference nodes (EVarAt/EMethodAt/EDictAt all carry
 -- the referenced name as their first field).  These never appear in marker's own
 -- pre-elaboration input, so adding them is inert for marking — but it makes
@@ -364,7 +364,7 @@ collectVars (ESetLit _ es) = flatMap collectVars es
 collectVars (ELoc _ e) = collectVars e
 collectVars (EDoOrigin _ e) = collectVars e
 collectVars (ERef x _) = [x]
-collectVars (ELit _ | ESection (SecBare _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
+collectVars (ELit _ | ESection (SecBare _ _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 letBindVars : LetBind -> List String
@@ -441,8 +441,8 @@ localBoundExpr (EDo _ stmts) = flatMap doStmtBound stmts
 localBoundExpr (EAnnot e0 _) = localBoundExpr e0
 localBoundExpr (EStringInterp parts) = flatMap interpBound parts
 localBoundExpr (EGuards arms) = flatMap guardArmBound arms
-localBoundExpr (ESection (SecRight _ e0)) = localBoundExpr e0
-localBoundExpr (ESection (SecLeft e0 _)) = localBoundExpr e0
+localBoundExpr (ESection (SecRight _ e0 _)) = localBoundExpr e0
+localBoundExpr (ESection (SecLeft e0 _ _)) = localBoundExpr e0
 localBoundExpr (EHeadAnnot e0 _) = localBoundExpr e0
 localBoundExpr (EAsPat _ e0) = localBoundExpr e0
 localBoundExpr (EOrPat es) = flatMap localBoundExpr es
@@ -450,7 +450,7 @@ localBoundExpr (EMapLit _ kvs) = flatMap mapLitPairBound kvs
 localBoundExpr (ESetLit _ es) = flatMap localBoundExpr es
 localBoundExpr (ELoc _ e) = localBoundExpr e
 localBoundExpr (EDoOrigin _ e) = localBoundExpr e
-localBoundExpr (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+localBoundExpr (ELit _ | EVar _ | ESection (SecBare _ _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 letBindBound : LetBind -> List String
@@ -562,8 +562,8 @@ exprBindsLocal name (EDo _ stmts) = anyList (stmtBinds name) stmts
 exprBindsLocal name (EAnnot e0 _) = exprBindsLocal name e0
 exprBindsLocal name (EStringInterp parts) = anyList (interpBinds name) parts
 exprBindsLocal name (EGuards arms) = anyList (guardArmBinds name) arms
-exprBindsLocal name (ESection (SecRight _ e0)) = exprBindsLocal name e0
-exprBindsLocal name (ESection (SecLeft e0 _)) = exprBindsLocal name e0
+exprBindsLocal name (ESection (SecRight _ e0 _)) = exprBindsLocal name e0
+exprBindsLocal name (ESection (SecLeft e0 _ _)) = exprBindsLocal name e0
 exprBindsLocal name (EHeadAnnot e0 _) = exprBindsLocal name e0
 exprBindsLocal name (EAsPat _ e0) = exprBindsLocal name e0
 exprBindsLocal name (EOrPat es) = anyList (exprBindsLocal name) es
@@ -571,7 +571,7 @@ exprBindsLocal name (EMapLit _ kvs) = anyList (mapLitPairBinds name) kvs
 exprBindsLocal name (ESetLit _ es) = anyList (exprBindsLocal name) es
 exprBindsLocal name (ELoc _ e) = exprBindsLocal name e
 exprBindsLocal name (EDoOrigin _ e) = exprBindsLocal name e
-exprBindsLocal _ (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+exprBindsLocal _ (ELit _ | EVar _ | ESection (SecBare _ _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
 letBindBinds : String -> LetBind -> Bool

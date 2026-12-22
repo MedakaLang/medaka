@@ -12,7 +12,7 @@
 
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEqual}
-import frontend.ast.{Decl(..), Loc(..), TabKey, Ty(..)}
+import frontend.ast.{ImplSource(..), Decl(..), Loc(..), TabKey, Ty(..)}
 import types.tc_global.{
   checkCoherence,
   checkGradedImplHeads,
@@ -312,8 +312,8 @@ spanRecorded d = map isSome (implDeclLoc d)
 -- has none.
 derivedImpl : String -> Option Decl
 derivedImpl src = match firstImpl src
-  Some (d@(DImpl { implIfaceLoc = _ })) =>
-    Some DImpl { d | implIfaceLoc = None }
+  Some (d@(DImpl { implSource = _ })) =>
+    Some DImpl { d | implSource = DerivedImpl None }
   _ => None
 
 test "an impl records the span of its interface name unless it is derived, and any other declaration has none" =
