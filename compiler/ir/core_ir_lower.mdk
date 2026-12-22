@@ -88,7 +88,7 @@ import types.route_key.{
   evDictRoutesIn,
   evMethodRoutesIn,
   evSiteHeadIn,
-  evSiteRouteIn,
+  evSiteScalarIn,
   numFloatWord,
 }
 import ir.core_ir.{
@@ -242,8 +242,8 @@ lower facts (EInfix op l r) =
 -- `EFieldAccess e "value"` lowers with on a `Ref`: `inferValueField` stamps a head
 -- only where the receiver is a record that declares `value`.
 lower facts (EUnOp "!" e _) = CFieldAccess (lower facts e) "value" "" (-1)
-lower facts (EUnOp op e place) =
-  CUnOp op (lower facts e) (unopTag facts place) noDeclLoc
+lower facts (EUnOp op e (OpPlace _ ev)) =
+  CUnOp op (lower facts e) (evSiteScalarIn facts.pfEvidence ev) noDeclLoc
 lower facts (ETuple es) = CTuple (map (lower facts) es)
 lower facts (EListLit es) = CList (map (lower facts) es)
 lower facts (EArrayLit es) = CArray (map (lower facts) es)
@@ -300,18 +300,11 @@ lower facts (EDictAt name _ ev) = match evDictRoutesIn facts.pfEvidence ev
 -- Core expressions carry locations on traps and applications.
 lower facts (ELoc l (EMatch scrut arms)) =
   lowerMatch facts l (lower facts scrut) arms
-lower facts (ELoc loc (EUnOp "-" e place)) =
-  CUnOp "-" (lower facts e) (unopTag facts place) loc
+lower facts (ELoc loc (EUnOp "-" e (OpPlace _ ev))) =
+  CUnOp "-" (lower facts e) (evSiteScalarIn facts.pfEvidence ev) loc
 lower facts (ELoc _ e) = lower facts e
 lower facts (EDoOrigin _ e) = lower facts e
 lower _ other = panic ("core_ir lower: unsupported node " ++ nodeTag other)
-
--- The scalar tag typecheck published for a unary operator's operand, "" when the
--- site has none.
-unopTag : ProgramFacts -> OpPlace -> String
-unopTag facts (OpPlace _ ev) = match evSiteRouteIn facts.pfEvidence ev
-  RScalar tag => tag
-  _ => ""
 
 -- Collect a source application spine before lowering its head and arguments.
 lowerApp : ProgramFacts -> Loc -> Expr -> List Expr -> CExpr
@@ -2283,8 +2276,7 @@ callsExpr env scope (CIf c t e) =
   CIf (callsExpr env scope c) (callsExpr env scope t) (callsExpr env scope e)
 callsExpr env scope (CBinPrim op l r tag site) =
   CBinPrim op (callsExpr env scope l) (callsExpr env scope r) tag site
-callsExpr env scope (CUnOp op x tag loc) =
-  CUnOp op (callsExpr env scope x) tag loc
+callsExpr env scope (CUnOp op x t loc) = CUnOp op (callsExpr env scope x) t loc
 callsExpr env scope (CTuple es) = CTuple (map (callsExpr env scope) es)
 callsExpr env scope (CList es) = CList (map (callsExpr env scope) es)
 callsExpr env scope (CRecord name fields) =

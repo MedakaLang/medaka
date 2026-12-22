@@ -377,6 +377,13 @@ evSiteRouteIn idx ev = match siteRouteResultIn idx ev
   Ok r => r
   Err message => panic message
 
+-- The scalar tag of the operands at operator site [ev], "" when its route is not one.
+export
+evSiteScalarIn : EvIndex -> EvId -> String
+evSiteScalarIn idx ev = match evSiteRouteIn idx ev
+  RScalar tag => tag
+  _ => ""
+
 siteRouteResultIn : EvIndex -> EvId -> Result String Route
 siteRouteResultIn idx ev
   | isUnminted ev = Ok RNone
