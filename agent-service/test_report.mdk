@@ -1,0 +1,410 @@
+{- | What a run of `medaka test --json` over one file says, read from outside.
+
+   The report is the only source of verdicts: nothing here decides whether a
+   test passed. What is added is what a report cannot say of itself: that the
+   run crashed, was stopped or printed no report, and that a report of no tests
+   at all is not a pass. -}
+
+import int as Int
+import json.{Json(..), asArray, asBool, asInt, asString, atPath, get, parse}
+import list.{take}
+import string as Str
+
+{- | How the process that ran one file ended. -}
+public export data Ending =
+  -- | By itself, with a status or by a signal, in words, and whether the
+  -- status was 0.
+  | Ended String Bool
+  -- | It could not be started, or its end was lost.
+  | NotRun String
+  -- | Stopped at the job's time limit.
+  | OutOfTime
+  -- | Stopped because the job was cancelled.
+  | Cancelled
+  -- | Stopped because its report was longer than this many bytes.
+  | TooLong Int
+  deriving (Eq, Debug)
+
+{- | A run of one file: how it ended, what it wrote to its two streams, and the
+   record it left when it was asked for one. -}
+public export data FileRun = FileRun {
+  path : String,
+  ending : Ending,
+  report : String,
+  complaints : String,
+  record : Option Json,
+}
+
+{- | Numbers of tests: doctests, properties and `test` blocks together.
+
+   `selected` is `executed`, `skipped` and `unreported` together. A `skipped`
+   test did not run, as when its file has a type error. An `unreported` one may
+   have run, and its verdict was lost with the run. `failed` includes the tests
+   that crashed. `knownRed` ones failed as a ledger says they do. -}
+public export data Counts = Counts {
+  selected : Int,
+  executed : Int,
+  passed : Int,
+  failed : Int,
+  knownRed : Int,
+  skipped : Int,
+  unreported : Int,
+} deriving (Eq, Debug)
+
+{- | No tests. -}
+export
+noTests : Counts
+noTests = Counts {
+  selected = 0,
+  executed = 0,
+  passed = 0,
+  failed = 0,
+  knownRed = 0,
+  skipped = 0,
+  unreported = 0,
+}
+
+{- | Two sets of tests together. -}
+export
+addCounts : Counts -> Counts -> Counts
+addCounts a b = Counts {
+  selected = a.selected + b.selected,
+  executed = a.executed + b.executed,
+  passed = a.passed + b.passed,
+  failed = a.failed + b.failed,
+  knownRed = a.knownRed + b.knownRed,
+  skipped = a.skipped + b.skipped,
+  unreported = a.unreported + b.unreported,
+}
+
+{- | What became of one file.
+
+   `Errored` is anything but a failed assertion: a type error, a panic, a crash,
+   a report that is missing. `NothingRan` is a run that found no test to run. -}
+public export data Outcome =
+  | Passed
+  | Failed
+  | Errored
+  | NothingRan
+  | TimedOut
+  | Stopped
+  deriving (Eq, Debug)
+
+{- | A test that did not pass: its file, whether it is a `doctest`, a `property`
+   or a `test`, its name or input, its line from 0 when the report gives one, the
+   report's status for it, what went wrong, and the seed of a property. -}
+public export data Failure = Failure {
+  path : String,
+  kind : String,
+  name : String,
+  line : Option Int,
+  status : String,
+  detail : String,
+  seed : Option Int,
+} deriving (Eq, Debug)
+
+{- | A file's outcome, why when that is not in its failures, and its tests.
+   `counted` is false when the run did not say how many tests it selected;
+   `counts` then has none of them. -}
+public export data FileResult = FileResult {
+  path : String,
+  outcome : Outcome,
+  why : String,
+  counted : Bool,
+  counts : Counts,
+  failures : List Failure,
+  uncheckedTypes : Bool,
+} deriving (Eq, Debug)
+
+{- | The most characters kept of any one text of a report. -}
+export
+textLimit : Int
+textLimit = 2000
+
+{- | A text of at most `textLimit` characters, which says when it was longer.
+
+   > shortened "short"
+   "short" -}
+export
+shortened : String -> String
+shortened text =
+  let size = stringLength text
+  if size <= textLimit then
+    text
+  else
+    "\{stringSlice 0 textLimit text}… [cut: \{Int.toString textLimit} of \{Int.toString size} characters]"
+
+{- | What a run says of its file. -}
+export
+readRun : FileRun -> FileResult
+readRun run = match run.ending
+  Cancelled => withoutReport run Stopped "stopped because the job was cancelled"
+  OutOfTime =>
+    withoutReport run TimedOut "still running at the job's time limit"
+  TooLong limit =>
+    withoutReport
+      run
+      Errored
+      "its report was longer than \{Int.toString limit} bytes"
+  NotRun why => withoutReport run Errored why
+  Ended how clean => match andThen (toOption (parse run.report)) readReport
+    Some told => judged run how clean told
+    None =>
+      if selectedNothing run then
+        blank run NothingRan "the filter matched nothing in it"
+      else
+        withoutReport run Errored (crashText how run.complaints)
+
+-- A file whose run gave no report. Its tests are known only by the record.
+withoutReport : FileRun -> Outcome -> String -> FileResult
+withoutReport run outcome why =
+  let selected = recordedSelection run
+  let n = optionOr 0 selected
+  { blank run outcome why |
+    counted = isSome selected,
+    counts = { noTests | selected = n, unreported = n },
+  }
+
+blank : FileRun -> Outcome -> String -> FileResult
+blank run outcome why = FileResult {
+  path = run.path,
+  outcome = outcome,
+  why = shortened why,
+  counted = True,
+  counts = noTests,
+  failures = [],
+  uncheckedTypes = False,
+}
+
+-- How many tests the run said it had selected.
+recordedSelection : FileRun -> Option Int
+recordedSelection run = do
+  selected <- andThen run.record (get "selected")
+  doctests <- andThen (get "doctests" selected) asInt
+  properties <- andThen (get "properties" selected) asInt
+  tests <- andThen (get "tests" selected) asInt
+  Some (doctests + properties + tests)
+
+-- `medaka test` refuses a file its filter matches nothing in. A compiler that
+-- leaves no record says so in words alone.
+selectedNothing : FileRun -> Bool
+selectedNothing run = match recordedSelection run
+  Some n => n == 0
+  None => Str.contains "--filter matched no" run.complaints
+
+-- The members of a report that are read here.
+data Report = Report {
+  typeError : Option String,
+  uncheckedTypes : Bool,
+  rows : List Row,
+  passed : Int,
+  knownRed : Int,
+  ok : Bool,
+}
+
+-- A test's row, with the kind of test it is.
+data Row = Row String Json
+
+readReport : Json -> Option Report
+readReport report = do
+  passed <- andThen (at ["summary", "passed"] report) asInt
+  knownRed <- andThen (at ["summary", "knownRed"] report) asInt
+  ok <- andThen (at ["summary", "ok"] report) asBool
+  doctests <- andThen (at ["doctests", "examples"] report) asArray
+  properties <- andThen (get "properties" report) asArray
+  tests <- andThen (get "tests" report) asArray
+  Some Report {
+    typeError = textOf "typeError" report,
+    uncheckedTypes = get "typecheckSkipped" report == Some (JBool True),
+    rows =
+      map (Row "doctest") (toList doctests)
+        ++ map (Row "property") (toList properties)
+        ++ map (Row "test") (toList tests),
+    passed = passed,
+    knownRed = knownRed,
+    ok = ok,
+  }
+
+at : List String -> Json -> Option Json
+at keys j = toOption (atPath keys j)
+
+textOf : String -> Json -> Option String
+textOf key j = andThen (get key j) asString
+
+judged : FileRun -> String -> Bool -> Report -> FileResult
+judged run how clean told = match told.typeError
+  Some why =>
+    let selected = recordedSelection run
+    let n = optionOr 0 selected
+    { blank run Errored why |
+      counted = isSome selected,
+      counts = { noTests | selected = n, skipped = n },
+    }
+  None =>
+    let (reached, unreached) = partitionRows told.rows
+    let failures =
+      map (failureOf run.path) (filter isFailure (reached ++ unreached))
+    let rows = length told.rows
+    let selected = max rows (optionOr rows (recordedSelection run))
+    let counts = Counts {
+      selected = selected,
+      executed = length reached,
+      passed = told.passed,
+      failed = count isFailure reached,
+      knownRed = told.knownRed,
+      skipped = length unreached,
+      unreported = selected - rows,
+    }
+    let (outcome, why) = conclusion how clean told counts failures
+    FileResult {
+      path = run.path,
+      outcome = outcome,
+      why = why,
+      counted = True,
+      counts = counts,
+      failures = failures,
+      uncheckedTypes = told.uncheckedTypes,
+    }
+
+-- A pass needs the report to say so, the process to agree, every selected test
+-- to be in the report, and at least one to have run.
+conclusion : String ->
+  Bool ->
+  Report ->
+  Counts ->
+  List Failure ->
+  (Outcome, String)
+conclusion how clean told counts failures
+  | any (f => f.status == "error") failures = (Errored, "")
+  | not told.ok = (Failed, "")
+  | not clean = (Errored, "it reported a pass and then \{how}")
+  | counts.unreported > 0 = (
+    Errored,
+    "its report leaves out \{Int.toString counts.unreported} of the tests it selected",
+  )
+  | counts.executed == 0 = (NothingRan, "it has no tests")
+  | otherwise = (Passed, "")
+
+-- The rows of tests that ran, and of those that did not.
+partitionRows : List Row -> (List Row, List Row)
+partitionRows rows =
+  (filter (wasNotReached >> not) rows, filter wasNotReached rows)
+
+-- `medaka test` reports a test it did not run as an error, and only the detail
+-- says so. A native run that ends early words the tests after that point one way,
+-- and the evaluator the tests of a file that needs an extern it has not another.
+wasNotReached : Row -> Bool
+wasNotReached (Row _ row) =
+  textOf "status" row == Some "error"
+    && any
+      (detail =>
+        Str.startsWith "not run:" detail
+          || Str.contains
+            "does not provide under the interpreter, so no test was run"
+            detail)
+      (textOf "detail" row)
+
+-- A test that passes though a ledger pins it as failing is reported as a pass
+-- with the issue it is pinned to, and counted as a failure.
+isFailure : Row -> Bool
+isFailure (Row _ row) = match textOf "status" row
+  Some "pass" => isSome (get "issue" row)
+  Some "known-red" => False
+  _ => True
+
+failureOf : String -> Row -> Failure
+failureOf path (Row kind row) =
+  let name = if kind == "doctest" then "input" else "name"
+  Failure {
+    path = path,
+    kind = kind,
+    name = shortened (optionOr "" (textOf name row)),
+    line = map (n => n - 1) (andThen (get "line" row) asInt),
+    status = optionOr "unknown" (textOf "status" row),
+    detail = shortened (detailOf row),
+    seed = andThen (get "seed" row) asInt,
+  }
+
+detailOf : Json -> String
+detailOf row = match (textOf "pin" row, textOf "detail" row)
+  (Some pin, _) => pin
+  (None, Some detail) if detail /= "" => detail
+  _ => match (textOf "expected" row, textOf "actual" row)
+    (Some expected, Some actual) => "expected \{expected} but got \{actual}"
+    _ => ""
+
+-- What to say of a process that ended without a report: the runtime's own error
+-- when it wrote one as JSON, else the end of what it wrote.
+crashText : String -> String -> String
+crashText how complaints =
+  let said = Str.trim complaints
+  let told = findMapLine abortOf (Str.lines said)
+  match told
+    Some why => "it \{how}: \{why}"
+    None if said == "" => "it \{how} without a report"
+    None => "it \{how}: \{said}"
+
+findMapLine : (String -> Option String) -> List String -> Option String
+findMapLine _ [] = None
+findMapLine f (line :: rest) = match f line
+  None => findMapLine f rest
+  found => found
+
+-- `{"files":[{"diagnostics":[{"code", "message"}]}]}`, what a run that aborts
+-- leaves on standard error.
+abortOf : String -> Option String
+abortOf line = do
+  envelope <- toOption (parse line)
+  files <- andThen (get "files" envelope) asArray
+  file <- first files
+  diagnostics <- andThen (get "diagnostics" file) asArray
+  diagnostic <- first diagnostics
+  message <- textOf "message" diagnostic
+  Some (match textOf "code" diagnostic
+    Some code => "[\{code}] \{message}"
+    None => message)
+
+first : Array Json -> Option Json
+first xs = match toList xs
+  x :: _ => Some x
+  [] => None
+
+-- # The files of a job together
+
+{- | What became of a job. `Broken` is an error of any kind, no test at all
+   included, with the reason when it is not one file's. -}
+public export data Verdict =
+  | AllPassed
+  | SomeFailed
+  | Broken String
+  | WasCancelled
+  deriving (Eq, Debug)
+
+{- | The verdict on a finished job, from its files' results and from what ended
+   it early, when something did. -}
+export
+verdictOf : Option Verdict -> List FileResult -> Verdict
+verdictOf (Some early) _ = early
+verdictOf None results
+  | any (r => r.outcome == Errored || r.outcome == TimedOut) results = Broken ""
+  | any (r => r.outcome == Failed) results = SomeFailed
+  | (totalCounts results).executed == 0 = Broken "no test ran"
+  | otherwise = AllPassed
+
+{- | The tests of several files together. -}
+export
+totalCounts : List FileResult -> Counts
+totalCounts results = fold (sum r => addCounts sum r.counts) noTests results
+
+{- | `results` with at most `most` failures among them, and how many were left
+   out. -}
+export
+withFailuresUpTo : Int -> List FileResult -> (List FileResult, Int)
+withFailuresUpTo _ [] = ([], 0)
+withFailuresUpTo most (r :: rest) =
+  let kept = take most r.failures
+  let (others, omitted) = withFailuresUpTo (most - length kept) rest
+  (
+    { r | failures = kept } :: others,
+    omitted + length r.failures - length kept,
+  )

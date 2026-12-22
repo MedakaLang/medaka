@@ -2015,6 +2015,15 @@ importSpelling : String -> UsePath -> ImportSpelling
 importSpelling m (UseName (ns@(_ :: _ :: _))) = ModuleElseName (joinDot ns) m
 importSpelling m _ = ReadsModule m
 
+-- The modules each import of [prog] may read, as written: the first that exists is the
+-- one it reads.  A tool that asks what a load would read without making one uses this.
+export
+importSpellings : List Decl -> List (List String)
+importSpellings prog = map spelled (directImports prog)
+  where
+    spelled (ReadsModule m) = [m]
+    spelled (ModuleElseName whole m) = [whole, m]
+
 -- One import of a module as the walk carries it, with the spelling it was
 -- written with and whether that spelling is the whole of an `import a.b`
 -- ([nested]): the module it resolved to, with its id, its file, the root

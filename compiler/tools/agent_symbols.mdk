@@ -23,18 +23,20 @@ import driver.loader.{
   DerivedProject(..),
   canonicalPathId,
   deriveProject,
+  importSpellings,
   moduleFileOf,
   projectDirOf,
   readDeps,
   rekeyImports,
 }
+import driver.diagnostic_value.{Diag}
 import frontend.ast.{Decl(..), Loc(..), locLine}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parser.{parseWithPositionsOptPairs}
 import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
 import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
-  new as hmNew, deleteInPlace as hmRemove
+  new as hmNew, deleteInPlace as hmRemove, values as hmValues
 }
 import list.{
   findMap, head, indexed, reverse, sort, sortOn, take, takeWhile, unique
@@ -76,7 +78,7 @@ import tools.refindex.{
   nsTy,
 }
 export import tools.source_tokens.{Tok(..), identifierTokens}
-import tools.source_tokens.{identifiersAmong}
+import tools.source_tokens.{identifiersAmong, lastLineOf}
 import tools.token_account.{
   Accounts, accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
@@ -96,8 +98,10 @@ public export data Source = Source {
 -- be read.  [snOthers] are the directories below [snRoot] that are projects of their
 -- own, and [snDependents] those of them that read this project.  [snWhole] is False
 -- when the directory walk stopped at its limit.  [snLeft] are the identifiers of
--- project files that nothing in the index accounts for, by name.  The last three keep one file each, the last one asked
--- about.
+-- project files that nothing in the index accounts for, by name.  The last three keep
+-- one file each, the last one asked about.  [snFiles] is what was read, for `withTexts`.
+-- [snWritten] are the imports of each project file, as `importSpellings` gives them, and
+-- [snChecks] the results of checks of these sources, by what was checked.
 export data Snapshot = Snapshot {
   snId : String,
   snRoot : String,
@@ -115,10 +119,37 @@ export data Snapshot = Snapshot {
   snAliases : HashMap String String,
   snRenames : HashMap String (List String),
   snLeft : HashMap String (List Site),
+  snFiles : Files,
+  snWritten : HashMap String (List (List String)),
+  snChecks : HashMap String Checked,
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
 }
+
+-- Whether a program could be loaded, and the diagnostics of each file read.
+export type Checked = (Bool, List (String, List Diag))
+
+-- What [check] finds in the sources of [snap], which is the same whenever it is asked
+-- under one [key].
+export
+checkedOnce : Snapshot -> String -> (Unit -> <e> Checked) -> <e> Checked
+checkedOnce snap key check = match hmGet key snap.snChecks
+  Some held => held
+  None =>
+    let found = check ()
+    hmSet key found snap.snChecks
+    found
+
+-- The imports of a project file as it writes them (`importSpellings`).
+export
+writtenImports : Snapshot -> String -> List (List String)
+writtenImports snap path = optionOr [] (hmGet path snap.snWritten)
+
+-- The manifests read, as (path, text).
+export
+manifests : Snapshot -> List (String, String)
+manifests snap = snap.snFiles.flManifests
 
 -- A value made from the text of one file, with the file's path.
 type Recent a = Ref (Option (String, a))
@@ -244,6 +275,24 @@ snapshotOf session stdlibDir root =
       session := snap :: !session
       snap
 
+-- Whether the project's files still hold what [snap] read from them.
+export
+isCurrent : String -> Snapshot -> <IO> Bool
+isCurrent stdlibDir snap =
+  digestOf snap.snRoot (gatherFiles stdlibDir snap.snRoot) == snap.snId
+
+-- The snapshot of the same files with other texts for some, by path.  No session holds
+-- it, and nothing is written.
+export
+withTexts : String -> HashMap String String -> Snapshot -> <IO> Snapshot
+withTexts stdlibDir texts snap =
+  let edited f = match hmGet f.gaPath texts
+    Some text => { f | gaText = Some text }
+    None => f
+  let rows = map edited snap.snFiles.flRows
+  let files = { snap.snFiles | flRows = rows }
+  buildSnapshot stdlibDir snap.snRoot (digestOf snap.snRoot files) files
+
 -- A package of the load: its directory and the dependencies its manifest names.
 data Package = Package { pkRoot : String, pkDeps : List (String, String) }
 
@@ -297,7 +346,7 @@ gatherFiles stdlibDir root =
       map
         (dir =>
           let path = "\{dir}/medaka.toml"
-          (path, optionOr "" (okOf (readFile path))))
+          (path, optionOr "" (toOption (readFile path))))
         (root :: map (p => p.pkRoot) deps ++ nested),
     flWhole = !whole,
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
@@ -360,13 +409,9 @@ filesOf seen whole closed isLibrary pkg =
           gaReal = real,
           gaPackage = pkg,
           gaLibrary = isLibrary,
-          gaText = okOf (readFile path),
+          gaText = toOption (readFile path),
         })
     paths
-
-okOf : Result e a -> Option a
-okOf (Ok x) = Some x
-okOf (Err _) = None
 
 digestOf : String -> Files -> String
 digestOf root files =
@@ -408,6 +453,8 @@ buildSnapshot stdlibDir root id files =
   let keyOf = importKeys stdlibDir sources byReal
   let tally = newTally ()
   let isOwn = path => any (s => not s.scLibrary) (hmGet path sources)
+  let written = hmNew ()
+  let lastLines = hmNew ()
   let parse =
     path src =>
       let (tokens, offsets) = tokenizeWithOffsetPairs src
@@ -417,7 +464,9 @@ buildSnapshot stdlibDir root id files =
           None
         Some (decls, positions) =>
           if isOwn path then
+            hmSet path (importSpellings decls) written
             hmSet path (identifiersAmong src tokens offsets) tally.tlTokens
+          hmSet path (lastLineOf src tokens offsets) lastLines
           Some (
             rekeyImports (keyOf (hmGet path packages) path decls) decls,
             positions,
@@ -432,7 +481,8 @@ buildSnapshot stdlibDir root id files =
   }
   applyMoves tally.tlAccounts index
   addUndeclared index tally.tlFiles tally.tlLeft
-  let symbols = symbolsOf sources index
+  let lastLine path = optionOr identity (hmGet path lastLines)
+  let symbols = symbolsOf sources lastLine index
   Snapshot {
     snId = id,
     snRoot = root,
@@ -450,6 +500,9 @@ buildSnapshot stdlibDir root id files =
     snRenames = index.renames,
     snLeft = tally.tlLeft,
     snWhole = files.flWhole,
+    snFiles = files,
+    snWritten = written,
+    snChecks = hmNew (),
     snLines = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
@@ -568,11 +621,14 @@ declaresMain _ = False
 -- ── symbols ──────────────────────────────────────────────────────────────────
 
 -- The declared names, the project's before the library's, in source order.
-symbolsOf : HashMap String Source -> RefIndex -> List Symbol
-symbolsOf sources index =
+symbolsOf : HashMap String Source ->
+  (String -> Int -> Int) ->
+  RefIndex ->
+  List Symbol
+symbolsOf sources lastLine index =
   let groups = hmNew ()
   let order = Ref []
-  each (addDeclared sources groups order) (reverse index.declared)
+  each (addDeclared sources lastLine groups order) (reverse index.declared)
   let found = filterMap (group => hmGet group groups) !order
   map
     ((i, s) => { s | syOrdinal = i })
@@ -587,19 +643,22 @@ projectFirst : Bool -> Int
 projectFirst isLibrary = if isLibrary then 1 else 0
 
 -- The clauses of a function, its signature, and the variants repeating one field are
--- one symbol.  The first site in the file is its definition.
+-- one symbol.  The first site in the file is its definition.  [lastLine] is where what
+-- starts on a line of a file ends.
 addDeclared : HashMap String Source ->
+  (String -> Int -> Int) ->
   HashMap String Symbol ->
   Ref (List String) ->
   Declared ->
   Unit
-addDeclared sources groups order d =
+addDeclared sources lastLine groups order d =
+  let end = lastLine d.dcUri d.dcLast
   let group = "\{d.dcKey}\t\{optionOr "" d.dcOwner}"
   match hmGet group groups
     Some s =>
       let (Site path _) = s.sySite
       let rows =
-        if path == d.dcUri then (d.dcFirst, d.dcLast) :: s.syRows else s.syRows
+        if path == d.dcUri then (d.dcFirst, end) :: s.syRows else s.syRows
       hmSet
         group
         { s | syPublic = s.syPublic || d.dcPublic, syRows = rows }
@@ -620,8 +679,8 @@ addDeclared sources groups order d =
           syPublic = d.dcPublic,
           syLibrary = option False (s => s.scLibrary) (hmGet d.dcUri sources),
           syFirst = d.dcFirst,
-          syLast = d.dcLast,
-          syRows = [(d.dcFirst, d.dcLast)],
+          syLast = end,
+          syRows = [(d.dcFirst, end)],
         }
         groups
 
@@ -658,8 +717,34 @@ inProject snap path =
 
 -- The path the snapshot names the caller's [file] by.
 export
-pathInSnapshot : Snapshot -> String -> <IO> Option String
+pathInSnapshot : Snapshot -> String -> <FileRead> Option String
 pathInSnapshot snap file = hmGet (canonicalOrSelf file) snap.snByReal
+
+-- Every declared name, the project's before the library's.
+export
+allSymbols : Snapshot -> List Symbol
+allSymbols snap = toList snap.snSymbols
+
+export
+packedIndexOf : Snapshot -> PackedIndex
+packedIndexOf snap = snap.snIndex
+
+export
+implSites : Snapshot -> List ImplSite
+implSites snap = snap.snImpls
+
+-- The project's files, in path order, without its library's.
+export
+projectSources : Snapshot -> List Source
+projectSources snap =
+  sortOn
+    (s => s.scPath)
+    (filter (s => not s.scLibrary) (hmValues snap.snSources))
+
+-- The modules each module imports, by module id.
+export
+importsByModule : Snapshot -> HashMap String (List String)
+importsByModule snap = snap.snImports
 
 -- The text of a file as the snapshot read it.
 export
@@ -834,6 +919,19 @@ declares path line s =
   let (Site at _) = s.sySite
   at == path && s.syFirst <= line && line <= s.syLast
 
+-- Those of [others] that some file of the project reaches which reaches [s] too.
+export
+reachedWith : Snapshot -> Symbol -> List Symbol -> List Symbol
+reachedWith _ _ [] = []
+reachedWith snap s others =
+  let beside = hmNew ()
+  each
+    (file =>
+      let reached = modulesReached snap file.scPath
+      if any (== s.syModule) reached then each (m => hmSet m () beside) reached)
+    (projectSources snap)
+  filter (t => isSome (hmGet t.syModule beside)) others
+
 -- The module of [path] and every module its imports reach, the prelude included.
 modulesReached : Snapshot -> String -> List String
 modulesReached snap path = match hmGet path snap.snSources
@@ -914,7 +1012,7 @@ memberSite snap s = optionOr s.sySite (head (memberSites snap s))
 -- ── references ───────────────────────────────────────────────────────────────
 
 -- [rfSites] are certain.  [rfUnplaced] counts uses by the declaration they are in,
--- whose own position is not known; [rfPossible] counts field accesses that may read
+-- whose own position is not known; [rfPossible] are field accesses that may read
 -- this field or another of its name.  [rfImports] are the import members naming it.
 -- [rfUnaccounted] are identifiers spelled as the target whose meaning is not known, and
 -- [rfSpellings] the forms of syntax that apply it without its name.  [rfOperators] are
@@ -924,7 +1022,7 @@ public export data References = References {
   rfOperators : List Site,
   rfImports : List Site,
   rfUnplaced : List (Site, Int),
-  rfPossible : Int,
+  rfPossible : List Site,
   rfUnaccounted : List Site,
   rfSpellings : List String,
 }
@@ -935,7 +1033,7 @@ noReferences = References {
   rfOperators = [],
   rfImports = [],
   rfUnplaced = [],
-  rfPossible = 0,
+  rfPossible = [],
   rfUnaccounted = [],
   rfSpellings = [],
 }
@@ -992,6 +1090,7 @@ isBuiltinName ns name
     contains' x xs = any (== x) xs
 
 -- The field that reads a `Ref`.
+export
 refField : String
 refField = "value"
 
@@ -1042,6 +1141,7 @@ usesOfKey snap withDefinition symbol key =
     rfUnplaced = map (s => (s, 1)) unnamed ++ unplaced,
   }
 
+export
 ordered : List Site -> List Site
 ordered sites =
   map ((_, s) => s) (dedupe (sortOn fst (map (s => (siteOrder s, s)) sites)))
@@ -1185,9 +1285,11 @@ fieldReferences snap withDefinition s =
       filter
         ((Site path _, _) => any (== s.syOrdinal) (certain path))
         (flatMap (r => r.rfUnplaced) filed),
-    rfPossible = length shared,
+    rfPossible = ordered shared,
   }
 
+-- Whether the name at a site is read from the value before a `.`.
+export
 followsDot : Snapshot -> Site -> Bool
 followsDot snap (Site path loc) =
   any

@@ -1,5 +1,5 @@
 # META
-source_lines=153
+source_lines=157
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_selection.mdk — which doctests, properties and
@@ -19,7 +19,7 @@ import tools.test_pins.{
 }
 import tools.test_pins_io.{loadPinContext}
 import tools.test_runner.{collectTests, hasTests}
-import support.util.{isNonEmptyL, filterList}
+import support.util.{filterList, listLen}
 import tools.test_options.{PhaseScope(..), TestOptions}
 
 -- `medaka test --filter <substring>`: does `needle` occur anywhere in
@@ -37,13 +37,17 @@ substringMatch needle haystack = isSome (stringIndexOf needle haystack)
 export
 filterMatchedNothing : Option String -> TestTarget -> Bool
 filterMatchedNothing None _ = False
-filterMatchedNothing (Some sub) target =
-  not
-    (isNonEmptyL
-        (filterExamplesByName (Some sub) (targetExamples target.source))
-      || isNonEmptyL (filterPropsByName (Some sub) (filterProps target.decls))
-      || isNonEmptyL
-        (filterTestsByName (Some sub) (nativeRawTests target.source)))
+filterMatchedNothing filterOpt target =
+  selectedCounts filterOpt target == (0, 0, 0)
+
+-- How many doctests, properties and `test "…"` declarations a run selects.
+export
+selectedCounts : Option String -> TestTarget -> (Int, Int, Int)
+selectedCounts filterOpt target = (
+  listLen (filterExamplesByName filterOpt (targetExamples target.source)),
+  listLen (filterPropsByName filterOpt (filterProps target.decls)),
+  listLen (filterTestsByName filterOpt (nativeRawTests target.source)),
+)
 
 export
 filterMatchedNothingText : String -> String
@@ -164,13 +168,15 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" true) (mem "PinKind" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "targetPin" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "hasTests" false))))
-(DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "listLen" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false))))
 (DTypeSig true "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "substringMatch" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "filterMatchedNothing" ((PCon "None") PWild) (EVar "False"))
-(DFunDef false "filterMatchedNothing" ((PCon "Some" (PVar "sub")) (PVar "target")) (EApp (EVar "not") (EBinOp "||" (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterExamplesByName") (EApp (EVar "Some") (EVar "sub"))) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterPropsByName") (EApp (EVar "Some") (EVar "sub"))) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls"))))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterTestsByName") (EApp (EVar "Some") (EVar "sub"))) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source")))))))
+(DFunDef false "filterMatchedNothing" ((PVar "filterOpt") (PVar "target")) (EBinOp "==" (EApp (EApp (EVar "selectedCounts") (EVar "filterOpt")) (EVar "target")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)))))
+(DTypeSig true "selectedCounts" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "selectedCounts" ((PVar "filterOpt") (PVar "target")) (ETuple (EApp (EVar "listLen") (EApp (EApp (EVar "filterExamplesByName") (EVar "filterOpt")) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source"))))))
 (DTypeSig true "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "filterMatchedNothingText" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": --filter matched no doctests, props, or `test \"…\"` decls"))))
 (DTypeSig true "filterMatchedNothingNotice" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -214,13 +220,15 @@ pinCasesOr fallback pin = optionOr fallback pin.pinCases
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" true) (mem "PinKind" true) (mem "TestPin" false) (mem "buildPinIndex" false) (mem "targetPin" false) (mem "validatePinNames" false))))
 (DUse false (UseGroup ("tools" "test_pins_io") ((mem "loadPinContext" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "collectTests" false) (mem "hasTests" false))))
-(DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "filterList" false))))
+(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "listLen" false))))
 (DUse false (UseGroup ("tools" "test_options") ((mem "PhaseScope" true) (mem "TestOptions" false))))
 (DTypeSig true "substringMatch" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "substringMatch" ((PVar "needle") (PVar "haystack")) (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (EVar "needle")) (EVar "haystack"))))
 (DTypeSig true "filterMatchedNothing" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyCon "Bool"))))
 (DFunDef false "filterMatchedNothing" ((PCon "None") PWild) (EVar "False"))
-(DFunDef false "filterMatchedNothing" ((PCon "Some" (PVar "sub")) (PVar "target")) (EApp (EVar "not") (EBinOp "||" (EBinOp "||" (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterExamplesByName") (EApp (EVar "Some") (EMethodRef "sub"))) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterPropsByName") (EApp (EVar "Some") (EMethodRef "sub"))) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls"))))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "filterTestsByName") (EApp (EVar "Some") (EMethodRef "sub"))) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source")))))))
+(DFunDef false "filterMatchedNothing" ((PVar "filterOpt") (PVar "target")) (EBinOp "==" (EApp (EApp (EVar "selectedCounts") (EVar "filterOpt")) (EVar "target")) (ETuple (ELit (LInt 0)) (ELit (LInt 0)) (ELit (LInt 0)))))
+(DTypeSig true "selectedCounts" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "TestTarget") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
+(DFunDef false "selectedCounts" ((PVar "filterOpt") (PVar "target")) (ETuple (EApp (EVar "listLen") (EApp (EApp (EVar "filterExamplesByName") (EVar "filterOpt")) (EApp (EVar "targetExamples") (EFieldAccess (EVar "target") "source")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EFieldAccess (EVar "target") "decls")))) (EApp (EVar "listLen") (EApp (EApp (EVar "filterTestsByName") (EVar "filterOpt")) (EApp (EVar "nativeRawTests") (EFieldAccess (EVar "target") "source"))))))
 (DTypeSig true "filterMatchedNothingText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "filterMatchedNothingText" ((PVar "target")) (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ": --filter matched no doctests, props, or `test \"…\"` decls"))))
 (DTypeSig true "filterMatchedNothingNotice" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))

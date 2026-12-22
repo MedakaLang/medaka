@@ -227,7 +227,7 @@ inlang-support-util-test:
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
-	./medaka test compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk
+	./medaka test compiler/tools/mcp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/agent_rename_test.mdk
 
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
@@ -427,7 +427,7 @@ inlang-driver-build-cmd-test:
 
 inlang-tools-test-cmd-test:
 	./medaka test compiler/tools/test_cmd_test.mdk
-	./medaka test compiler/tools/test_options_test.mdk compiler/tools/test_seed_test.mdk compiler/tools/test_report_test.mdk compiler/tools/test_json_test.mdk compiler/tools/test_trees_test.mdk compiler/tools/test_walk_test.mdk compiler/tools/test_decls_test.mdk compiler/tools/test_worker_test.mdk
+	./medaka test compiler/tools/test_options_test.mdk compiler/tools/test_seed_test.mdk compiler/tools/test_report_test.mdk compiler/tools/test_json_test.mdk compiler/tools/test_trees_test.mdk compiler/tools/test_walk_test.mdk compiler/tools/test_decls_test.mdk compiler/tools/test_worker_test.mdk compiler/tools/test_record_test.mdk
 
 ## S-two-way-draws-are-random (#2344): compiler/tools/prop_runner_test.mdk
 ## is outside every entry's import closure ([W-MODULE-BLIND]), so without

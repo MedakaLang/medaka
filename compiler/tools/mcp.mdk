@@ -1,4 +1,4 @@
-import support.path.{dirOf, hostText, hostTextAt}
+import support.path.{canonicalOrSelf, dirOf, hostText, hostTextAt}
 import tools.source_snapshot.{
   SourceRevision(..), SourceSnapshot(..), SnapshotId(..)
 }
@@ -53,11 +53,19 @@ import json.{
   asInt,
   asArray,
 }
+import hash_map as H
+import list.{unique}
 import string.{stripCR, byteLength}
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}
 import driver.source_stamp.{BuildSources(..)}
 import tools.agent_symbols.{Session, newSession}
 import tools.mcp_dispatch.{explainDescription, explainReply, explainSchema}
+import tools.change_check.{Toolchain(..)}
+import tools.mcp_edits.{
+  fileEditJson, fileEditLines, previewDescription, previewReply, previewSchema,
+  renameDescription, renameReply, renameSchema
+}
+import tools.text_edits.{editFile, lineEdits}
 import tools.mcp_navigation.{
   asksForSearch, definitionReply, definitionSchema, identifiersOnLine,
   implementationsReply, implementationsSchema, referencesReply,
@@ -404,7 +412,7 @@ mcpTools : List McpTool
 mcpTools = [
   McpTool
     "medaka_check"
-    "FIRST CHOICE over shelling out to `medaka check` for any type-check/diagnostic query: returns structured JSON using zero-based UTF-16 positions (stable `code`, `range`, `severity`, `help`, and a machine-applicable `fix` where available) — act on it directly instead of parsing CLI text. Provide exactly one of `file` or `source`."
+    "FIRST CHOICE over shelling out to `medaka check` for any type-check/diagnostic query: returns structured JSON using zero-based UTF-16 positions (stable `code`, `range`, `severity`, `help`, and a machine-applicable `fix` where available) — act on it directly instead of parsing CLI text. Provide exactly one of `file`, `paths` (after changing several files: each is checked with what it imports) or `source`. What imports a file is not checked; `medaka_preview_edit` does that."
     medakaCheckSchema
     runCheckTool,
   McpTool
@@ -438,8 +446,18 @@ mcpTools = [
     implementationsSchema
     (stateless ImplementationsAnswer implementationsReply),
   McpTool
+    "medaka_preview_edit"
+    previewDescription
+    previewSchema
+    (proposing previewReply),
+  McpTool
+    "medaka_rename"
+    renameDescription
+    renameSchema
+    (proposing renameReply),
+  McpTool
     "medaka_fmt"
-    "FIRST CHOICE for formatting Medaka source instead of shelling out to `medaka fmt`. Provide exactly one of `file` or `source`. NEVER writes to disk — apply the returned text yourself. Pass `check: true` for a clean/dirty verdict only (no full text)."
+    "FIRST CHOICE for formatting Medaka source instead of shelling out to `medaka fmt`. Provide exactly one of `file` or `source`. NEVER writes to disk — apply the returned text yourself. Pass `check: true` for a clean/dirty verdict only (no full text), or `edits: true` with `file` for the changed lines only, as edits with the file's `digest`."
     medakaFmtSchema
     runFmtTool,
   McpTool
@@ -473,6 +491,23 @@ navigated : (Json -> ReplyBody) -> Result String Json -> ToolReply
 navigated body (Ok json) = succeeded (body json)
 navigated _ (Err message) = toolArgError message
 
+-- A proposing tool as a table handler, over a session of its own.
+proposing : (Session -> Toolchain -> Json -> <IO> ToolReply) ->
+  String ->
+  String ->
+  String ->
+  Json ->
+  <IO> ToolReply
+proposing reply runtimeSrc coreSrc stdlibDir args =
+  reply
+    (newSession ())
+    Toolchain {
+      tcStdlibDir = stdlibDir,
+      tcRuntimeSrc = runtimeSrc,
+      tcCoreSrc = coreSrc,
+    }
+    args
+
 -- Dispatch a tools/call by tool name against `mcpTools`.  `None` ⇒ no such tool
 -- (caller emits JSON-RPC -32601).
 callTool : Ref McpSyntaxState ->
@@ -483,6 +518,11 @@ callTool : Ref McpSyntaxState ->
   Json ->
   <IO> Option ToolReply
 callTool state runtimeSrc coreSrc stdlibDir name args =
+  let toolchain = Toolchain {
+    tcStdlibDir = stdlibDir,
+    tcRuntimeSrc = runtimeSrc,
+    tcCoreSrc = coreSrc,
+  }
   map
     ((McpTool _ _ _ handler) =>
       let (McpSyntaxState _ _ _ session) = !state
@@ -496,6 +536,10 @@ callTool state runtimeSrc coreSrc stdlibDir name args =
         navigated
           ImplementationsAnswer
           (implementationsReply session stdlibDir args)
+      else if name == "medaka_preview_edit" then
+        previewReply session toolchain args
+      else if name == "medaka_rename" then
+        renameReply session toolchain args
       else
         handler runtimeSrc coreSrc stdlibDir args)
     (lookupTool name mcpTools)
@@ -572,6 +616,18 @@ medakaCheckSchema = jObject [
         ],
       ),
       (
+        "paths",
+        jObject [
+          ("type", JString "array"),
+          ("items", jObject [("type", JString "string")]),
+          (
+            "description",
+            JString
+              "Paths to several .mdk files to check; a file that more than one of them imports is reported once.",
+          ),
+        ],
+      ),
+      (
         "source",
         jObject [
           ("type", JString "string"),
@@ -628,53 +684,123 @@ cannotReadFile tool path e =
 runCheckTool : String -> String -> String -> Json -> <IO> ToolReply
 runCheckTool runtimeSrc coreSrc stdlibDir args = match (
   fieldStr "file" args,
+  get "paths" args,
   fieldStr "source" args,
 )
-  (Some _, Some _) =>
+  (None, None, None) =>
     toolArgError
-      "medaka_check: provide exactly one of 'file' or 'source', not both"
-  (None, None) =>
-    toolArgError
-      "medaka_check: missing argument — provide exactly one of 'file' or 'source'"
-  (Some path, None) => match readFile path
-    Err e => cannotReadFile "medaka_check" path e
-    Ok _ =>
-      bestEffort
-        "an unreadable [target] leaves no profile selected, and the load reports the manifest"
-        (carryManifestProfile stdlibDir path)
-      let notices = Ref []
-      let note = msg => notices := msg :: !notices
-      let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
-      let files = CheckFiles {
-        cfParse = stdlibModuleParser True note prelude,
-        cfSeed =
-          owned loaded =>
-            let (served, notice) = seedCheckedNotice prelude owned loaded
-            option () note notice
-            served,
-        cfHeads = servedHeadsUnlessProfile,
-        cfTrace = None,
-      }
-      let (json, hasErr) =
-        checkJsonFile files False runtimeSrc coreSrc path stdlibDir
-      match !notices
-        [] => judged (DiagnosticFiles json) hasErr
-        messages =>
-          let reason = joinWith "\n" (reverse messages)
-          if envOr "MEDAKA_STRICT" "" /= "" then
-            toolArgError reason
-          else
-            ToolReply {
-              body = DiagnosticFiles json,
-              isError = hasErr,
-              notices = [("staleStdlibInterfaces", JString reason)],
-            }
-  (None, Some src) =>
+      "medaka_check: missing argument — provide exactly one of 'file', 'paths' or 'source'"
+  (Some path, None, None) => checkPaths runtimeSrc coreSrc stdlibDir [path]
+  (None, Some _, None) => match pathsArg args
+    None | Some [] =>
+      toolArgError "medaka_check: 'paths' is a non-empty array of strings"
+    Some paths => checkPaths runtimeSrc coreSrc stdlibDir paths
+  (None, None, Some src) =>
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
     let (cj, hasErr) = checkJsonText stdlibDir runtimeSrc coreSrc src
     judged (DiagnosticFiles (ppCheckJson cj)) hasErr
+  _ =>
+    toolArgError
+      "medaka_check: provide exactly one of 'file', 'paths' or 'source'"
+
+-- Each of [paths] checked as a program of its own, under its own project's profile.
+checkPaths : String -> String -> String -> List String -> <IO> ToolReply
+checkPaths runtimeSrc coreSrc stdlibDir paths = match firstUnreadable paths
+  Some (path, e) => cannotReadFile "medaka_check" path e
+  None =>
+    let notices = Ref []
+    let note = msg => notices := msg :: !notices
+    let checked =
+      map (checkPath runtimeSrc coreSrc stdlibDir note) (distinctFiles paths)
+    let body = match checked
+      [(json, _)] => json
+      _ => mergedFiles (map fst checked)
+    let hasErr = any snd checked
+    match reverse !notices |> unique
+      [] => judged (DiagnosticFiles body) hasErr
+      messages =>
+        let reason = joinWith "\n" messages
+        if envOr "MEDAKA_STRICT" "" /= "" then
+          toolArgError reason
+        else
+          ToolReply {
+            body = DiagnosticFiles body,
+            isError = hasErr,
+            notices = [("staleStdlibInterfaces", JString reason)],
+          }
+
+-- [paths] without a second spelling of a file.
+distinctFiles : List String -> <IO> List String
+distinctFiles paths =
+  let seen = H.new ()
+  filter
+    (path =>
+      let key = canonicalOrSelf path
+      let isFirst = isNone (H.get key seen)
+      H.insertInPlace key () seen
+      isFirst)
+    paths
+
+checkPath : String ->
+  String ->
+  String ->
+  (String -> Unit) ->
+  String ->
+  <IO> (String, Bool)
+checkPath runtimeSrc coreSrc stdlibDir note path =
+  bestEffort
+    "an unreadable [target] leaves no profile selected, and the load reports the manifest"
+    (carryManifestProfile stdlibDir path)
+  let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
+  let files = CheckFiles {
+    cfParse = stdlibModuleParser True note prelude,
+    cfSeed =
+      owned loaded =>
+        let (served, notice) = seedCheckedNotice prelude owned loaded
+        option () note notice
+        served,
+    cfHeads = servedHeadsUnlessProfile,
+    cfTrace = None,
+  }
+  checkJsonFile files False runtimeSrc coreSrc path stdlibDir
+
+-- Several `{"files": [...]}` documents as one, with one entry for each file.  What a
+-- check says of a file can depend on the program that loaded it, since an import may read
+-- another file there and only a program's own check warns of the shape of its `main`: the
+-- entry holds every diagnostic that some document has.
+mergedFiles : List String -> <IO> String
+mergedFiles documents =
+  let entries =
+    flatMap
+      (text => match parse text
+        Ok doc => option [] toList (andThen (get "files" doc) asArray)
+        Err _ => [])
+      documents
+  let held = H.new ()
+  let seen = H.new ()
+  let order = Ref []
+  each
+    (entry =>
+      let name = optionOr "" (andThen (get "file" entry) asString)
+      let key = canonicalOrSelf name
+      if isNone (H.get key held) then
+        order := (key, name) :: !order
+        H.insertInPlace key [] held
+      each
+        (d =>
+          let mark = "\{key}\t\{render d}"
+          if isNone (H.get mark seen) then
+            H.insertInPlace mark () seen
+            H.insertInPlace key (d :: optionOr [] (H.get key held)) held)
+        (option [] toList (andThen (get "diagnostics" entry) asArray)))
+    entries
+  let entryOf (key, name) = jObject [
+    ("file", JString name),
+    ("diagnostics", jArray (reverse (optionOr [] (H.get key held)))),
+  ]
+  render (jObject [("files", jArray (map entryOf (reverse !order)))])
 
 -- ── symbol-name addressing ──────────────────────────────────────────────────
 -- `medaka_type_at` accepts an alternative to a numeric `col`: a `symbol` name to
@@ -1077,6 +1203,17 @@ medakaFmtSchema = jObject [
           ),
         ],
       ),
+      (
+        "edits",
+        jObject [
+          ("type", JString "boolean"),
+          (
+            "description",
+            JString
+              "With 'file': if true, return only the changed lines as {range, replacement} edits, with the digest of the text they are for (default false).",
+          ),
+        ],
+      ),
     ],
   ),
 ]
@@ -1133,6 +1270,23 @@ fmtFileResult check path src = match pinnedRefusal path
     _ => fmtResult check src
   _ => fmtResult check src
 
+-- The changed lines alone.
+fmtEditsResult : String -> String -> <IO> ToolReply
+fmtEditsResult path src = match (fmtOutcome src, pinnedRefusal path)
+  (Err failure, _) => failure
+  (Ok formatted, Some refusal) if formatted /= src => toolArgError refusal
+  (Ok formatted, _) => match editFile path src (lineEdits src formatted)
+    Err _ => toolArgError "medaka_fmt: the changed lines of '\{path}' overlap"
+    Ok edit =>
+      let file = fileEditJson edit
+      let lines =
+        if formatted == src then
+          ["Already formatted."]
+        else
+          "Nothing was written. To format:" :: fileEditLines file
+      succeeded
+        (Worded (joinWith "\n" lines) (jObject [("files", jArray [file])]))
+
 -- medaka_fmt handler: format `file` XOR `source` and return either the
 -- formatted text (default) or a `{"clean": bool}` verdict (`check: true`).
 -- NEVER writes to disk: `file` is only ever passed to `readFile`, never opened
@@ -1143,7 +1297,11 @@ fmtFileResult check path src = match pinnedRefusal path
 runFmtTool : String -> String -> String -> Json -> <IO> ToolReply
 runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
   let check = fieldBoolOr "check" False args
+  let edits = fieldBoolOr "edits" False args
   match (fieldStr "file" args, fieldStr "source" args)
+    _ if check && edits =>
+      toolArgError "medaka_fmt: give 'check' or 'edits', not both"
+    (None, Some _) if edits => toolArgError "medaka_fmt: 'edits' needs 'file'"
     (Some _, Some _) =>
       toolArgError
         "medaka_fmt: provide exactly one of 'file' or 'source', not both"
@@ -1152,6 +1310,7 @@ runFmtTool _runtimeSrc _coreSrc _stdlibDir args =
         "medaka_fmt: missing argument — provide exactly one of 'file' or 'source'"
     (Some path, None) => match readFile path
       Err e => cannotReadFile "medaka_fmt" path e
+      Ok src if edits => fmtEditsResult path src
       Ok src => fmtFileResult check path src
     (None, Some src) => fmtResult check src
 

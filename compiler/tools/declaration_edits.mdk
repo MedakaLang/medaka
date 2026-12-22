@@ -1,0 +1,146 @@
+-- compiler/tools/declaration_edits.mdk — an edit of a file said by the declaration it
+-- is about: replace it, put text after it, or remove it.
+--
+-- A declaration is whole lines: a signature with its clauses, or a `data`, `interface`
+-- or other declaration.  The comment above it stays when it is replaced and goes when it
+-- is removed, since it would otherwise be read as the next declaration's.
+
+import frontend.lexer.{Comment, collectComments, commentLine, commentText}
+import list.{sort}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
+import string.{
+  contains, lines as textLines, replaceAll, startsWith, trim, trimRight
+}
+import support.source_index.{SourceIndex, indexSource, sourcePositionToOffset}
+import tools.agent_symbols.{
+  Site(..), Snapshot, Symbol(..), SymbolKind(..), kindName, sourceText
+}
+import tools.source_tokens.{tokenLines}
+import tools.text_edits.{FileEdit, editFile}
+
+public export data Action = Replace | InsertAfter | Remove deriving (Eq)
+
+-- The edit of [action] on the declaration of [s] with the new source [text], or why it
+-- cannot be made.
+export
+declarationEdit : Snapshot ->
+  Symbol ->
+  Action ->
+  String ->
+  Result String FileEdit
+declarationEdit snap s action text =
+  let (Site path _) = s.sySite
+  match (s.syOwner, sort s.syRows, sourceText snap path)
+    _ if s.syLibrary =>
+      Err "`\{s.syName}` is declared outside the project, in `\{s.syModule}`"
+    (Some owner, _, _) =>
+      Err
+        "`\{s.syName}` is a \{kindName s.syKind} of `\{owner}`; edit the declaration of `\{owner}`"
+    (_, (first, firstEnd) :: rest, Some source) =>
+      let end = fold (top row => max top (snd row)) firstEnd rest
+      let opening = trim (rowAt (arrayFromList (textLines source)) first)
+      let dropsAttribute =
+        action == Replace
+          && startsWith "@" opening
+          && not (startsWith "@" (trim text))
+      if any (gapHolds source) (gaps firstEnd rest) then
+        Err
+          "the clauses of `\{s.syName}` have other declarations between them; edit by range"
+      else if dropsAttribute then
+        Err
+          "the declaration of `\{s.syName}` starts with an attribute, `\{opening}`; begin 'text' with it, or edit by range to take it away"
+      else
+        edited path source first end action (trimRight text)
+    _ => Err "the declaration of `\{s.syName}` is not known"
+
+-- The lines strictly between one part of a declaration and the next.
+gaps : Int -> List (Int, Int) -> List (Int, Int)
+gaps _ [] = []
+gaps end ((first, next) :: rest) = (end + 1, first - 1) :: gaps next rest
+
+gapHolds : String -> (Int, Int) -> Bool
+gapHolds source (from, to) =
+  from <= to && any (line => from <= line && line <= to) (tokenLines source)
+
+edited : String ->
+  String ->
+  Int ->
+  Int ->
+  Action ->
+  String ->
+  Result String FileEdit
+edited path source first end action text =
+  let index = indexSource source
+  let rows = arrayFromList (textLines source)
+  let from = lineStart index source first
+  let to = lineStart index source end + lengthAt rows end
+  let written = asLinesOf source
+  let part = match action
+    Replace => (from, to, written text)
+    InsertAfter => (to, to, written "\n\n\{text}")
+    Remove =>
+      let top = commentAbove (ownCommentLines rows source) first
+      (
+        lineStart index source top,
+        lineStart index source (afterBlank rows end),
+        "",
+      )
+  mapErr
+    (_ => "the declaration has no place in '\{path}'")
+    (editFile path source [part])
+
+-- [text] with the line ends of [source].
+asLinesOf : String -> String -> String
+asLinesOf source text =
+  if contains "\r\n" source then
+    replaceAll "\n" "\r\n" (replaceAll "\r\n" "\n" text)
+  else
+    text
+
+-- The offset of a 1-based line, or the end of the text past its last one.
+lineStart : SourceIndex -> String -> Int -> Int
+lineStart index source line =
+  optionOrElse (_ => stringLength source) (sourcePositionToOffset index line 0)
+
+lengthAt : Array String -> Int -> Int
+lengthAt rows line = stringLength (rowAt rows line)
+
+rowAt : Array String -> Int -> String
+rowAt rows line =
+  if 1 <= line && line <= arrayLength rows then
+    arrayGetUnsafe (line - 1) rows
+  else
+    ""
+
+-- The first line past [end] that is not blank.
+afterBlank : Array String -> Int -> Int
+afterBlank rows end = go (end + 1)
+  where
+    go line
+      | line <= arrayLength rows && trim (rowAt rows line) == "" = go (line + 1)
+      | otherwise = line
+
+-- The first line of the comment that touches line [first] from above.
+commentAbove : OrdMap Unit -> Int -> Int
+commentAbove held first =
+  if omHasKey (intToString (first - 1)) held then
+    commentAbove held (first - 1)
+  else
+    first
+
+-- The lines that hold a comment and nothing else.
+ownCommentLines : Array String -> String -> OrdMap Unit
+ownCommentLines rows source =
+  fold (addComment rows) omEmpty (collectComments source)
+
+addComment : Array String -> OrdMap Unit -> Comment -> OrdMap Unit
+addComment rows held c =
+  let first = commentLine c
+  let opening = trim (rowAt rows first)
+  if startsWith "--" opening || startsWith "{-" opening then
+    fold
+      (acc n => omInsert (intToString (first + n)) () acc)
+      held
+      [0..length (textLines (commentText c))]
+  else
+    held
