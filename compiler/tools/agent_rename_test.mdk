@@ -843,19 +843,31 @@ test "a manifest that names the label is not left behind" =
 -- ── the tool ─────────────────────────────────────────────────────────────────
 
 askTool : String -> String -> String -> String -> Int -> <IO> Json
-askTool dir file symbol new line =
+askTool = askWith []
+
+askWith : List (String, Json) ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  <IO> Json
+askWith more dir file symbol new line =
   let stdlibDir = library ()
   let toolchain = Toolchain {
     tcStdlibDir = stdlibDir,
     tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
     tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
   }
-  let args = jObject [
-    ("file", JString "\{dir}/\{file}"),
-    ("line", JInt line),
-    ("symbol", JString symbol),
-    ("newName", JString new),
-  ]
+  let args =
+    jObject
+      ([
+          ("file", JString "\{dir}/\{file}"),
+          ("line", JInt line),
+          ("symbol", JString symbol),
+          ("newName", JString new),
+        ]
+        ++ more)
   toolResult Structured (renameReply (newSession ()) toolchain args)
 
 field : String -> Json -> Json
@@ -883,6 +895,21 @@ test "medaka_rename answers with the edits, their digests and the delta, or refu
           (field "code" (field "structuredContent" broken)),
       ),
       ("is an error", expectEqual (JBool True) (field "isError" broken)),
+      (
+        "a bound leaves the fewest programs that reach every changed file",
+        expectEqual
+          (jArray
+            (map
+              (f => JString "\{dir}/\{f}")
+              ["main.mdk", "member.mdk", "wild.mdk"]))
+          (field
+            "entries"
+            (field
+              "checked"
+              (field
+                "structuredContent"
+                (askWith [("limit", JInt 1)] dir "lib.mdk" "scale" "grown" 1)))),
+      ),
       (
         "where an exported name is not looked for is said",
         expectTextContainsAll

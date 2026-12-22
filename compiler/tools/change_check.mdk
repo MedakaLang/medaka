@@ -25,7 +25,7 @@ import frontend.ast.{Decl, Loc(..)}
 import frontend.parser.{parseLocatedResult}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
 import hash_map as H
-import list.{head, reverse, sort, sortOn, take, unique}
+import list.{head, reverse, sort, sortOn, unique}
 import string.{endsWith, replaceAll, split}
 import support.ordmap.{OrdMap, omEmpty}
 import support.path.{dirOf}
@@ -212,8 +212,7 @@ data Scope = Scope {
 }
 
 -- The checks for a change of the files [changed], loading about [limit] files in all.
--- Every changed file is checked, whatever the bound: through its test file when it has
--- one, else through the program that loads the fewest files.
+-- Every changed file is checked, whatever the bound (`coverChanged`).
 scopeIn : Graph -> Int -> List String -> Scope
 scopeIn graph limit changed =
   let mayDepend = closure (importedBy graph.grImporters) changed
@@ -248,7 +247,7 @@ scopeIn graph limit changed =
     chSettled = hmNew (),
     chEntries = Ref [],
   }
-  each (coverChanged state entries) changed
+  coverChanged state entries changed
   each
     (coverWithin state)
     (sortOn (e => (0 - length e.enCovers, e.enPath)) entries)
@@ -316,19 +315,27 @@ choose state e =
   each (p => hmSet p () state.chDone) e.enCovers
   each (p => hmSet p () state.chSettled) e.enAlike
 
-coverChanged : Chosen -> List Entry -> String -> Unit
-coverChanged state entries path =
-  if isNone (hmGet path state.chDone) then
-    let holding = filter (e => any (== path) e.enCovers) entries
-    let isOwnTest e =
-      e.enPath == "\{stringSlice 0 (stringLength path - 4) path}_test.mdk"
-    each
-      (choose state)
-      (take
-        1
-        (sortOn
-          (e => (if isOwnTest e then 0 else 1, e.enWeight, e.enPath))
-          holding))
+-- Entries until every file of [changed] is reached: each time the one that reaches the
+-- most of the files left, and of several the test of one of them, then the lightest.
+coverChanged : Chosen -> List Entry -> List String -> Unit
+coverChanged state entries changed = go ()
+  where
+    go _ =
+      let left = setOf (filter (p => isNone (hmGet p state.chDone)) changed)
+      match sortOn fst (filterMap (rankOf (p => isSome (hmGet p left))) entries)
+        [] => ()
+        (_, e) :: _ =>
+          choose state e
+          go ()
+
+rankOf : (String -> Bool) -> Entry -> Option ((Int, Int, Int, String), Entry)
+rankOf isLeft e =
+  let reached = count isLeft e.enCovers
+  let plain = if isNone (subjectOf isLeft e.enPath) then 1 else 0
+  if reached == 0 then
+    None
+  else
+    Some ((0 - reached, plain, e.enWeight, e.enPath), e)
 
 brings : Chosen -> Entry -> Bool
 brings state e = any (p => isNone (hmGet p state.chSettled)) e.enAlike
