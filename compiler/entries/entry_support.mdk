@@ -15,8 +15,8 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 -- The ONLY per-probe difference is that terminal call, so the scaffolding lives
 -- here once and each probe collapses to its unique terminal + a one-line `main`.
 --
--- These are `medaka run` scripts — NOT compiled into the `medaka` binary and NOT
--- in the emitter seed graph — so this module may freely import the whole compiler.
+-- The emit drivers here are also part of the `medaka` binary and the emitter seed
+-- graph, through compiler/tools/emitter_cmd.mdk.
 
 import frontend.ast.{Decl(..)}
 import types.publish.{CheckedProgram(..), TcReport(..)}

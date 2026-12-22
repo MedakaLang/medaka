@@ -237,6 +237,11 @@ __attribute__((weak)) void mdk_gc_configure(void) {}
  * memory back here; every other link keeps this no-op. */
 __attribute__((weak)) void mdk_awaiting_line(int argc, char **argv) { (void)argc; (void)argv; }
 
+/* Called first thing in main, before any Medaka code, with the command line.
+ * runtime/medaka_cli_gc.c overrides it for ./medaka, which answers to more than
+ * one program name; every other link keeps this no-op. */
+__attribute__((weak)) void mdk_program_named(int argc, char **argv) { (void)argc; (void)argv; }
+
 /* Initialize Boehm once before main().  This runtime owns `int main` (bottom of
  * this file); the emitted IR's entry is `mdk_program_main`, which we run on a
  * GC_pthread_create'd large-stack worker thread.  A constructor runs first, near
@@ -7382,6 +7387,7 @@ int main(int argc, char **argv) {
   /* A stale emitter must not link its incompatible closure layout. */
   (void)MDK_PROGRAM_ABI_SYMBOL;
   if (mdk_process_submission_init) mdk_process_submission_init();
+  mdk_program_named(argc, argv);
   struct mdk_main_args a;
   a.argc = argc;
   a.argv = argv;
