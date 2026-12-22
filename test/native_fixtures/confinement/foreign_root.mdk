@@ -11,13 +11,20 @@ said (Err e) = if contains "cannot be resolved" e then "refused" else "Err \{e}"
 under : String -> <FileRead "cfg/*"> Result String String
 under s = readFile ("cfg/" ++ s)
 
+linked : String ->
+  <FileWrite "cfg/*", FileRead "cfg/*", FileLink> Result String String
+linked there = do
+  _ <- makeDir "cfg/a:["
+  _ <- createSymlink "a:[/../\{there}/n.txt" "cfg/l"
+  under "l"
+
 up : String
 up = "../../../../../../../../../../../../../../"
 
-main =
-  match (under "pid", canonicalizePath "cfg")
-    (Ok pid, Ok here) =>
-      let there = "\{up}proc/\{trim pid}/root\{here}/priv"
-      println "a file there: \{said (under "\{there}/n.txt")}"
-      println "a new name there: \{said (under "\{there}/none/n.txt")}"
-    _ => println "setup failed"
+main = match (under "pid", canonicalizePath "cfg")
+  (Ok pid, Ok here) =>
+    let there = "\{up}proc/\{trim pid}/root\{here}/priv"
+    println "a file there: \{said (under "\{there}/n.txt")}"
+    println "a new name there: \{said (under "\{there}/none/n.txt")}"
+    println "a link with a descriptor's text: \{said (linked there)}"
+  _ => println "setup failed"

@@ -3923,7 +3923,10 @@ static int mdk_realpath(const char *p, char *out) {
 /* Linux names the file of an open descriptor that has no place in the
  * filesystem (a pipe, a socket, an anonymous inode) by a link whose target is
  * no path, such as `pipe:[4026]`; `/dev/stdin` reaches one through
- * `/proc/self/fd/0` when a pipe is on it.  Such a link names a file the process
+ * `/proc/self/fd/0` when a pipe is on it.  The text alone does not show one,
+ * since a program can make a link with any text: a descriptor's link reaches a
+ * file while its text, read as a path, reaches none, and a link in the
+ * filesystem reaches what its text reaches.  Such a link names a file the process
  * already holds, so the canonical form of a path that ends at one is the last
  * link on the way, in its canonical directory: `/proc/<pid>/fd/0`.  Into `out`,
  * or 0 when `p` does not end at one.  canonPath in compiler/eval/eval.mdk
@@ -3949,14 +3952,17 @@ static int mdk_canon_fd_link(const char *p, char *out) {
     target[n] = '\0';
     if (target[0] == '/') {
       strcpy(cur, target);
-    } else if (strstr(target, ":[") != 0 || strncmp(target, "anon_inode:", 11) == 0) {
-      strcpy(out, link);
-      return 1;
     } else {
-      char *end = strrchr(link, '/');
-      end[end == link ? 1 : 0] = '\0';
-      if (!mdk_path_append(link, target)) return 0;
+      struct stat held, named;
       strcpy(cur, link);
+      char *end = strrchr(cur, '/');
+      end[end == cur ? 1 : 0] = '\0';
+      if (!mdk_path_append(cur, target)) return 0;
+      if ((strstr(target, ":[") != 0 || strncmp(target, "anon_inode:", 11) == 0)
+          && stat(link, &held) == 0 && stat(cur, &named) != 0) {
+        strcpy(out, link);
+        return 1;
+      }
     }
   }
   return 0;

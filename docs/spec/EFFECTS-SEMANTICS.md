@@ -267,6 +267,11 @@ refuses a path unless some granted element admits the path's canonical form:
   not the file its canonical name reaches. On Linux a link such as
   `/proc/<pid>/root` leads into the file tree another process sees, and its
   text names a place in the program's own.
+- A pipe, a socket or an anonymous inode the process holds open has no place in
+  the filesystem, and Linux names it by a link such as `/proc/self/fd/0`, whose
+  text is no path (`pipe:[4026]`). A path that ends at one has the canonical form
+  of that link itself. Such a link reaches a file while its text, read as a path,
+  reaches none; a link a program makes with text of that shape is an ordinary one.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An

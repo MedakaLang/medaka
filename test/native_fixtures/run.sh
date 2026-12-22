@@ -723,6 +723,9 @@ confine_case stream_refusal . '("ENOTCAPABLE", "ENOTCAPABLE")'
 # Only a built binary starts a child process.
 confine_case link_after_entry . "during: Err ENOTCAPABLE: new/a.txt $outside [\"new/*\"]
 next entry: Ok" native
+confine_case descriptor_text . "refused
+Ok
+refused" interp
 # Another process's file tree is reached by a path whose text names a place in
 # this one.  Making such a process takes a mount namespace, which a machine may
 # refuse; the arm is then NOT RUN.
@@ -737,7 +740,8 @@ if unshare -m true 2>/dev/null; then
   (cd "$FIX" && "$M" build "$CONFINE/foreign_root.mdk" -o "$tree/bin" >/dev/null 2>&1)
   detail=""
   want="a file there: refused
-a new name there: refused"
+a new name there: refused
+a link with a descriptor's text: refused"
   for engine in vm eval build; do
     case "$engine" in
       build) out="$(cd "$tree" && ./bin 2>&1)" ;;
