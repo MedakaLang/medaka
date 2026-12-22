@@ -11,6 +11,8 @@
 #
 #   pcg_partition <in.ll> <outdir> <n>     -> writes <outdir>/p0 .. p<k-1>,
 #                                             prints "<k> mod" or "<k> nomark"
+#   pcg_partition <in.ll> <outdir> <n> named -> the same partitions, each written
+#                                             under its line of <outdir>/names
 #
 # <n> empty means DERIVE k: one partition per scope, `program` at the end. <n>
 # nonzero coalesces to exactly n instead (see MEDAKA_CODEGEN_PARTS).
@@ -69,8 +71,14 @@
 # Both halves of that promise depend on every entity carrying a marker: an entity
 # that reached the preamble instead would be BROADCAST, i.e. defined n times over.
 # That is why an unreadable marker is refused rather than skipped.
+# Any awk gives the same partitions; mawk gives them in half gawk's time. The C
+# locale is part of that (gawk decodes UTF-8 otherwise) and makes a scope name's
+# bytes, not its characters, what the file name is made from.
+if [ -z "${PCG_AWK:-}" ]; then
+  if command -v mawk >/dev/null 2>&1; then PCG_AWK=mawk; else PCG_AWK=awk; fi
+fi
 pcg_partition() {
-  awk -v PARTS="$3" -v DIR="$2" '
+  LC_ALL=C "$PCG_AWK" -v PARTS="$3" -v DIR="$2" -v NAMED="${4:-}" '
   # The type of a global, as the balanced prefix of the text after `constant`/
   # `global`: `{ i64, i64, i64, [2 x i8] }` before its initializer, `[2 x i64]`
   # before its elements, or a bare `i64`.
@@ -123,7 +131,6 @@ pcg_partition() {
       NPARTS = PARTS
     }
     part[""] = 0
-    for (i = 0; i < NPARTS; i++) OF[i] = DIR "/p" i
     if (PARTS == "") {
       for (i = 1; i <= nord; i++) {
         s = ord[i]
@@ -131,6 +138,11 @@ pcg_partition() {
         NAME[part[s]] = stable(s)
       }
     }
+    for (i = 0; i < NPARTS; i++) {
+      if (!(i in NAME) || (NAME[i] in taken)) { for (i = 0; i < NPARTS; i++) NAME[i] = "p" i; break }
+      taken[NAME[i]] = 1
+    }
+    for (i = 0; i < NPARTS; i++) OF[i] = DIR "/" (NAMED == "" ? "p" i : NAME[i])
   }
   # A name for a scope that depends on the scope alone: two 31-bit polynomial
   # hashes of its word.  awk has no ord(), hence the table.
@@ -254,10 +266,6 @@ pcg_partition() {
     }
     # One line per partition, in order: the name it is compiled under.  Two scopes
     # with one name, or any partition without one, leave every partition its ordinal.
-    for (q = 0; q < NPARTS; q++) {
-      if (!(q in NAME) || (NAME[q] in taken)) { for (q = 0; q < NPARTS; q++) NAME[q] = "p" q; break }
-      taken[NAME[q]] = 1
-    }
     NAMES = DIR "/names"
     printf "" > NAMES
     for (q = 0; q < NPARTS; q++) print NAME[q] >> NAMES

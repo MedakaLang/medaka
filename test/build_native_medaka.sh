@@ -998,6 +998,11 @@ pcg_digest() {
 # the stdlib package, which links as a native object beside the ThinLTO modules,
 # shares the cache and its validation. It is an empty word for a plain object.
 # PCG_LAST says whether the last call was served from the cache or compiled.
+# The text a partition's cache key is the digest of: $1 the digest of its IR, the
+# rest clang's arguments for it.
+pcg_key_text() {
+  printf '%s\n' 'partition-bitcode-v1' "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" "$@"
+}
 pcg_cached_compile() {
   _pcg_input="$1"; _pcg_opt="$2"; _pcg_err="$3"; _pcg_lto="${4--flto=thin}"
   _pcg_obj="$_pcg_input.o"
@@ -1006,7 +1011,7 @@ pcg_cached_compile() {
   _pcg_key=
   if [ -n "$PCG_OBJECT_CACHE_DIR" ] \
      && _pcg_input_digest="$(pcg_digest < "$_pcg_input")" \
-     && _pcg_key="$(printf '%s\n' 'partition-bitcode-v1' "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" "$_pcg_input_digest" "$@" | pcg_digest)"; then
+     && _pcg_key="$(pcg_key_text "$_pcg_input_digest" "$@" | pcg_digest)"; then
     _pcg_cached="$PCG_OBJECT_CACHE_DIR/$_pcg_key.o"
     _pcg_sum="$PCG_OBJECT_CACHE_DIR/$_pcg_key.sha"
     if [ -f "$_pcg_cached" ] && [ -f "$_pcg_sum" ] \
@@ -1057,6 +1062,61 @@ pcg_evict_objects() {
   }
 }
 
+# Digests of the files named on stdin, one `<digest>  <name>` line each, from as few
+# hasher processes as their names fit in.
+pcg_hash_files() {
+  case "$HASH_KIND" in
+    sha256sum) xargs sha256sum ;;
+    shasum) xargs shasum -a 256 ;;
+    *) return 1 ;;
+  esac
+}
+
+# pcg_fetch_hits OPT: in a directory of partitions listed in ./names, copy in every
+# object the partition cache holds and write the names it does not hold to ./misses.
+# It answers what pcg_cached_compile would for each, with a constant number of
+# processes where that takes a dozen a partition: a build that changed one module
+# was spending more time finding its 1,500 other objects than compiling. Whatever it
+# cannot settle it leaves in ./misses, and pcg_cached_compile settles those.
+pcg_fetch_hits() {
+  _pf_opt="$1"
+  : > fetch; : > expect; : > hits
+  cp names misses || return 1
+  [ -n "$PCG_OBJECT_CACHE_DIR" ] || return 0
+  # xargs splits its input at blanks and quotes.
+  case "$PCG_OBJECT_CACHE_DIR" in *[!A-Za-z0-9_./+,:@=-]*) return 0 ;; esac
+  pcg_hash_files < names > in.sums 2>/dev/null || return 0
+  mkdir keys || return 0
+  while read -r _pf_digest _pf_name; do
+    case "$_pf_digest" in *[!0-9a-f]*|'') return 0 ;; esac
+    [ "${#_pf_digest}" = 64 ] || return 0
+    pcg_key_text "$_pf_digest" -x ir "$_pf_opt" -flto=thin -c $GC_SECTION_CFLAGS "$_pf_name" -o "$_pf_name.o" > "keys/$_pf_name"
+  done < in.sums
+  ( cd keys && pcg_hash_files < ../names ) > key.sums 2>/dev/null || return 0
+  : > misses
+  while read -r _pf_key _pf_name; do
+    _pf_cached="$PCG_OBJECT_CACHE_DIR/$_pf_key.o"
+    _pf_expected=
+    if [ "${#_pf_key}" = 64 ] && [ -f "$_pf_cached" ] && [ -f "$PCG_OBJECT_CACHE_DIR/$_pf_key.sha" ] \
+       && read -r _pf_expected < "$PCG_OBJECT_CACHE_DIR/$_pf_key.sha" && [ "${#_pf_expected}" = 64 ]; then
+      printf '%s\n%s\n' "$_pf_cached" "$_pf_name.o" >> fetch
+      printf '%s  %s\n' "$_pf_expected" "$_pf_name.o" >> expect
+    else
+      printf '%s\n' "$_pf_name" >> misses
+    fi
+  done < key.sums
+  [ -s fetch ] || return 0
+  xargs -n 2 -P "$MEDAKA_CODEGEN_JOBS" cp < fetch 2>/dev/null
+  # An object that is not the one stored (or did not arrive) is compiled instead.
+  sed 's/^[0-9a-f]*  //' expect | pcg_hash_files > got.sums 2>/dev/null
+  awk 'NR == FNR { got[$2] = $1; next }
+       { name = substr($2, 1, length($2) - 2)
+         if (got[$2] == $1) print name > "hits"; else print name >> "misses" }' got.sums expect
+  while read -r _pf_name; do rm -f "$_pf_name.o"; done < misses
+  # A hit is the newest entry of the cache, as pcg_cached_compile leaves one.
+  awk 'NR % 2 == 1' fetch | xargs touch 2>/dev/null || true
+}
+
 pcg_link() {
   _ll="$1"; _pout="$2"; _popt="$3"; _perr="$4"
   shift 4
@@ -1073,7 +1133,7 @@ pcg_link() {
   # than from $MEDAKA_CODEGEN_PARTS and $PCG_MODE, which are decided before any IR
   # exists.
   _pcg_t0="$(date +%s)"
-  _pinfo="$(pcg_partition "$_ll" "$_pdir" "$MEDAKA_CODEGEN_PARTS" 2>>"$_perr")"
+  _pinfo="$(pcg_partition "$_ll" "$_pdir" "$MEDAKA_CODEGEN_PARTS" named 2>>"$_perr")"
   _pcg_t1="$(date +%s)"
   PCG_PARTS_USED="${_pinfo% *}"
   case "$PCG_PARTS_USED" in
@@ -1101,32 +1161,32 @@ pcg_link() {
     # module is a hash of its scope: the bitcode carries the input's name, so under
     # p<i> adding one module would move every later partition off its cache entry.
     # n<i> holds partition i's name; a missing or short list keeps the ordinals.
-    _i=0
-    if [ "$(wc -l < names 2>/dev/null | tr -d ' ')" = "$PCG_PARTS_USED" ]; then
-      while IFS= read -r _pcg_name; do
-        [ "$_pcg_name" = "p$_i" ] || mv "p$_i" "$_pcg_name" || exit 1
-        printf '%s' "$_pcg_name" > "n$_i"
-        _i=$(( _i + 1 ))
-      done < names
-    else
+    # ./names lists the partitions as the partitioner named their files; an IR
+    # without markers is the one file p0.
+    if [ "$(wc -l < names 2>/dev/null | tr -d ' ')" != "$PCG_PARTS_USED" ]; then
+      _i=0
+      : > names
       while [ "$_i" -lt "$PCG_PARTS_USED" ]; do
-        printf 'p%s' "$_i" > "n$_i"
+        printf 'p%s\n' "$_i" >> names
         _i=$(( _i + 1 ))
       done
     fi
 
+    pcg_fetch_hits "$_popt" || cp names misses || exit 1
+
     _j=0
     while [ "$_j" -lt "$MEDAKA_CODEGEN_JOBS" ]; do
       (
-        _k=$_j
-        while [ "$_k" -lt "$PCG_PARTS_USED" ]; do
-          _pcg_part="$(cat "n$_k")"
-          if pcg_cached_compile "$_pcg_part" "$_popt" "$_pcg_part.err"
-          then printf 'ok' > "$_pcg_part.status"; : > "$_pcg_part.$PCG_LAST"
-          else printf 'fail' > "$_pcg_part.status"
+        _k=0
+        while IFS= read -r _pcg_part; do
+          if [ $(( _k % MEDAKA_CODEGEN_JOBS )) = "$_j" ]; then
+            if pcg_cached_compile "$_pcg_part" "$_popt" "$_pcg_part.err"
+            then : > "$_pcg_part.$PCG_LAST"
+            else rm -f "$_pcg_part.o"
+            fi
           fi
-          _k=$(( _k + MEDAKA_CODEGEN_JOBS ))
-        done
+          _k=$(( _k + 1 ))
+        done < misses
       ) &
       _j=$(( _j + 1 ))
     done
@@ -1134,22 +1194,18 @@ pcg_link() {
 
     _objs=""
     _i=0
-    while [ "$_i" -lt "$PCG_PARTS_USED" ]; do
-      _pcg_part="$(cat "n$_i")"
-      if [ "$(cat "$_pcg_part.status" 2>/dev/null)" != "ok" ] || [ ! -s "$_pcg_part.o" ]; then
+    while IFS= read -r _pcg_part; do
+      if [ ! -s "$_pcg_part.o" ]; then
         echo "pcg: partition $_i ($_pcg_part) produced no ThinLTO object:" >>"$_perr"
         cat "$_pcg_part.err" >>"$_perr" 2>/dev/null
         exit 1
       fi
       _objs="$_objs $_pcg_part.o"
       _i=$(( _i + 1 ))
-    done
+    done < names
 
-    # Where the time went, and how much of it the partition cache saved: the three
-    # steps scale differently (partitioning with the IR, compiles with what an edit
-    # changed, the link with what imports it), so one "link" figure hides which moved.
     _pcg_t2="$(date +%s)"
-    _pcg_hits="$(ls | grep -c '\.hit$')"
+    _pcg_hits=$(( $(wc -l < hits | tr -d ' ') + $(ls | grep -c '\.hit$') ))
     # $_objs, $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           $_objs "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
