@@ -53,6 +53,7 @@ import frontend.resolve.{
   resolveFile,
   resolveGraph,
   resolvedCore,
+  resolvedPreludeKey,
   resolvedModules,
   resolvedRuntime,
 }
@@ -65,6 +66,11 @@ import driver.interface_files.{
   shippedInputsFor,
   shippedModuleParser,
   reportStaleLine,
+}
+import driver.module_store.{
+  ModuleStore, ParsedMiss, StorePending(..), moduleStoreOfEnv,
+  storeModuleParser, storePreludeInputs, holdStorePrelude, seedStore,
+  persistStore
 }
 import driver.front_gate.{
   JsonFront(..),
@@ -82,7 +88,9 @@ import driver.front_gate.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{anyList, splitLast, startsWith, joinNl, filterList}
-import types.tc_types.{ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys}
+import types.tc_types.{
+  ElabResult, DriveInputs(..), DriveOutputs(..), StepKeys(..)
+}
 import types.typecheck.{
   defaultDriveInputs,
   driveInputsFor,
@@ -104,6 +112,8 @@ import driver.diagnostics.{
   FrontPolicy(..),
   ChainSteps(..),
   FrontProgram(..),
+  GraphId(..),
+  graphIdOf,
   frontNamedFile,
   chainKeyOf,
   emitDiagExitCode,
@@ -250,7 +260,12 @@ public export data EmitAsk = EmitAsk {
   askFront : EmitFront,
   askOwnership : (Bool, List String),
   askSibling : List SiblingPair,
+  askStore : Option EmitStore,
 }
+
+-- The module store of an emit, with the parses its loader made that the store did
+-- not hold.
+public export data EmitStore = EmitStore ModuleStore (Ref (List ParsedMiss))
 
 -- `EmitResolved resolved`: the graph as `build`'s gate resolved it, or as an
 -- ungated run resolved it: the emitter child has refused (`refuseResolved`)
@@ -363,9 +378,22 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
   match r
     Err e => failWith e
     Ok (rsrc, csrc) =>
-      let shipped = childPreludeInputs (dirOf coreP) rsrc csrc
-      let emit = emitLoaded runEmit (rsrc, csrc) shipped
-      match (frontGateOfEnv (), diagJsonPathOfEnv ())
+      let gate = (frontGateOfEnv (), diagJsonPathOfEnv ())
+      -- The `--json` route owns its diagnostics envelope and uses the source
+      -- drive, and an oracle probe runs what it is given.
+      let store = match (role, gate)
+        (OracleProbe, _) => None
+        (_, (Some _, Some _)) => None
+        _ => emitStoreOfEnv ()
+      let shipped = match store
+        Some (EmitStore held _) => Some (storePreludeInputs held rsrc csrc)
+        None => childPreludeInputs (dirOf coreP) rsrc csrc
+      let parserFor =
+        notice => match store
+          Some (EmitStore held misses) => storeModuleParser held misses
+          None => shippedModuleParser notice shipped
+      let emit = emitLoaded runEmit (rsrc, csrc) shipped store
+      match gate
         -- `medaka build --json` asked for the gate's verdict as `check --json`'s
         -- envelope, written to `path` (`driver/front_gate.mdk`).
         (Some allowInternal, Some path) =>
@@ -387,9 +415,7 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
         -- whose graph is the one elaborated (`driver/front_gate.mdk`).
         (Some allowInternal, None) =>
           let parser =
-            shippedModuleParser
-              (msg => reportStaleLine refuseBuild None (Some msg))
-              shipped
+            parserFor (msg => reportStaleLine refuseBuild None (Some msg))
           let verdict =
             frontGateUsing parser allowInternal (dirOf coreP) rsrc csrc entry
           writeGateAck ()
@@ -414,7 +440,7 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
         (None, _) =>
           -- The test supervisor owns file notices. Its probe forces strict
           -- emitter provenance even when the user allows source fallback.
-          let parser = shippedModuleParser (_ => ()) shipped
+          let parser = parserFor (_ => ())
           match loadProgramFilesUsing parser (_ => None) entry roots
             Err e => failWith (moduleLoadHint (loadErrorMessage e))
             Ok (mods, _) =>
@@ -434,6 +460,14 @@ driveModulesGo role runEmit runtimeP coreP entry roots =
                 runtimeD
                 coreD
                 modsD
+
+-- The store `MEDAKA_MODULE_STORE` names, if it names one this binary can use.
+emitStoreOfEnv : Unit -> <IO> Option EmitStore
+emitStoreOfEnv () = match moduleStoreOfEnv ()
+  Err msg =>
+    refuseBuild msg
+    None
+  Ok held => map (st => EmitStore st (Ref [])) held
 
 -- The ungated emitter child's verdict on its one resolve: the refusal `build`'s
 -- gate prints for the same program, under the same exit code.  An oracle probe
@@ -469,6 +503,7 @@ refuseJson path cj =
 emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List Decl -> List (String, List Decl) -> <IO> Unit) ->
   (String, String) ->
   Option PreludeInputs ->
+  Option EmitStore ->
   (List SiblingPair -> <IO> EmitFront) ->
   String ->
   String ->
@@ -478,8 +513,9 @@ emitLoaded : (EmitAsk -> List (String, String, List Decl) -> List Decl -> List D
   List Decl ->
   List (String, List Decl) ->
   <IO> Unit
-emitLoaded runEmit srcs shipped frontOf coreP entry roots mods runtimeD coreD modsD =
-  holdShippedPrelude shipped
+emitLoaded runEmit srcs shipped store frontOf coreP entry roots mods runtimeD coreD modsD =
+  -- A store's prelude is held inside the drive, once its profile is selected.
+  if isNone store then holdShippedPrelude shipped
   -- Only a `medaka test` scratch entry stands for another file: the
   -- `scratchEntryName` prefixes of native_test_decls, native_props and
   -- native_doctest.
@@ -514,6 +550,7 @@ emitLoaded runEmit srcs shipped frontOf coreP entry roots mods runtimeD coreD mo
     askFront = front,
     askOwnership = ownership,
     askSibling = sibling,
+    askStore = store,
   }
   runEmit ask mods runtimeD coreD modsD
 
@@ -650,19 +687,34 @@ selectTargetProfileOfEnv _ = match selectProfile (getEnv targetProfileEnv) None
 
 -- The module files carry the same compiler identity as the held prelude.
 -- A JSON build owns its diagnostics envelope and uses the source drive.
-emitTreeKeys : EmitAsk -> FrontDriveIn -> <IO> Option StepKeys
+-- With a store the drive serves what it can of every module and records the
+-- rest, returning what it owes the store.
+emitTreeKeys : EmitAsk ->
+  FrontDriveIn ->
+  <IO> (Option StepKeys, Option StorePending)
 emitTreeKeys ask d = match (ask.askShipped, ask.askFront)
-  (Some inputs, EmitResolved _) =>
-    let (_, owned) = ask.askOwnership
-    let seeded =
-      seedStdlibTreeFiles
-        refuseBuild
-        inputs
-        owned
-        d.fdMods
-        (resolvedModules d.fdResolved)
-    servingTreeKeys (omKeys seeded) d
-  _ => None
+  (Some inputs, EmitResolved _) => match ask.askStore
+    Some (EmitStore store misses) =>
+      holdStorePrelude inputs
+      let pending =
+        seedStore store inputs d.fdMods (resolvedModules d.fdResolved) !misses
+      let keys =
+        map
+          (_ =>
+            RecordingWithTrees (graphIdOf d.fdMods).giSteps pending.spSeeded)
+          (resolvedPreludeKey d.fdResolved)
+      (keys, map (_ => pending) keys)
+    None =>
+      let (_, owned) = ask.askOwnership
+      let seeded =
+        seedStdlibTreeFiles
+          refuseBuild
+          inputs
+          owned
+          d.fdMods
+          (resolvedModules d.fdResolved)
+      (servingTreeKeys (omKeys seeded) d, None)
+  _ => (None, None)
 
 refuseBuild : String -> <IO> Unit
 refuseBuild msg =
@@ -785,6 +837,7 @@ runEmitWith requirement asyncDriver emitTail ask modsWithPath runtimeDecls coreD
 data EmitKept = EmitKept {
   ekRefusal : List Diag,
   ekProfile : Option TargetProfile,
+  ekStore : Option StorePending,
 }
 
 -- `runEmitWith` on the route `ask` names: one `frontEnd` run whose drive is the
@@ -823,9 +876,10 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
   let drive =
     d =>
       let profile = selectTargetProfileOfEnv ()
+      let (keys, pending) = emitTreeKeys ask d
       let (_, report, outputs, refusal) =
         elaborateForTarget
-          (emitTreeKeys ask d)
+          keys
           requirement
           (emitDriveInputs profile ask)
           asyncDriver
@@ -834,7 +888,11 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           reported
           d.fdResolved
       (
-        EmitKept { ekRefusal = refusal, ekProfile = profile },
+        EmitKept {
+          ekRefusal = refusal,
+          ekProfile = profile,
+          ekStore = pending,
+        },
         report,
         outputs,
       )
@@ -888,6 +946,11 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
       emitFullGate modsWithPath out.foDiags out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       emitAsked ()
+      -- Every gate above exits on a failure, so only a clean drive and a
+      -- finished emit reach the store.
+      match kept.ekStore
+        Some pending => persistStore pending
+        None => ()
     (EmitJson path front, Some kept) =>
       let cj =
         emitJsonGate
