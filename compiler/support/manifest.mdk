@@ -19,8 +19,8 @@
 
    The ruling that put it here is "manifest-schema accessors do not live in a
    general TOML module", so this file stays correct whichever general module
-   supplies `Toml` and its reading — `stdlib/toml.mdk` today, parsec if #2240
-   retires it. -}
+   supplies `Toml` and its reading: `stdlib/toml.mdk`, or a reader built on
+   `stdlib/parser.mdk` (#2240). -}
 
 import toml.{Toml(..), TomlValue(..), parseKeepingRepeats}
 import list as L

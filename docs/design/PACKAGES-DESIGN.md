@@ -47,8 +47,8 @@ a module means what its imports say, so a source package can be compiled once.
 `medaka.toml` has a `[dependencies]` section whose values are paths. `readDeps` in
 `compiler/driver/loader.mdk` reads it; `resolveDepFile` resolves an import whose first
 segment is a dependency's name under that dependency's root; `childDeps` adds a
-dependency's own dependencies when the walk crosses into it. `sqlite/` depends on
-`parsec/` this way.
+dependency's own dependencies when the walk crosses into it. `sqlite/` depended on
+`parsec/` this way until 2026-12-21, when `parsec` became the standard library's `parser`.
 
 Probed with scratch projects on `check`, `run` and `build`:
 
@@ -182,8 +182,8 @@ Each of these is a later addition, not a redesign.
   candidate: it needs no solver.
 - **A registry.** A registry is an index from a name and a version to a git URL and a
   commit. The cache, P1 to P8 and `medaka fetch` are unchanged underneath it.
-- **A package in a subdirectory of a repository.** `parsec/` inside this repository is
-  the first case, so this is probably the first addition. Its spelling is not chosen.
+- **A package in a subdirectory of a repository.** This repository holds
+  several projects itself, so this is probably the first addition. Its spelling is not chosen.
 - **A content hash.** The commit id is the only integrity check in v0; git verifies
   objects as it fetches. A hash of the fetched tree belongs in the lockfile.
 - **A declared public surface.** Any module of a dependency can be imported. An

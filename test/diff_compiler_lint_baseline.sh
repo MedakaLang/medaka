@@ -427,12 +427,16 @@ hookgit merge -q --no-commit --no-ff paired >/dev/null 2>&1
 hookcase "l (a merge bringing in a pair the merged commit has passes)" 0 "$HOOK_PASSED"
 hookgit merge --abort
 
-# The live row: parsec/lib/parser.mdk as the staged file outside the roots, its
+# The live row: agent-service/supervisor.mdk as the staged file outside the roots, its
 # HEAD blob as the HEAD side. It asserts no block and that every cross-file
 # error printed was passed over, not their number.
-live=parsec/lib/parser.mdk
-if [ -f "$ROOT/$live" ] && git cat-file -e "HEAD:$live" 2>/dev/null; then
-  mkdir -p "$rdir/head/parsec/lib"
+live=agent-service/supervisor.mdk
+if [ ! -f "$ROOT/$live" ]; then
+  echo "FAIL: the live row's file $live is gone; name another file outside the cross-file roots"
+  exit 1
+fi
+if git cat-file -e "HEAD:$live" 2>/dev/null; then
+  mkdir -p "$rdir/head/$(dirname "$live")"
   git show "HEAD:$live" >"$rdir/head/$live"
   # shellcheck disable=SC2086
   "$MEDAKA" lint --cache --internal --baseline="$BASELINE" --exempt="$EXEMPT" \

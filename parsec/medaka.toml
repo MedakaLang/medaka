@@ -1,4 +1,0 @@
-[package]
-name = "parsec"
-version = "0.1.0"
-entry = "main.mdk"

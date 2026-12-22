@@ -1713,7 +1713,7 @@ export impl Debug Toml where
   debug (Toml kvs) = stringConcat ["Toml [", debugKvList kvs, "]"]
 
 -- `Display` is not a TOML renderer.  Emitting a document `parse` could read
--- back is deferred behind #2240 (the `toml`-onto-parsec consolidation);
+-- back is deferred behind #2240 (rebuilding `toml` on `parser`);
 -- shipping one here under the `Display` name would be that deferred work
 -- wearing a disguise.  What `Display` owes is a stable, legible rendering of
 -- the value, in the same `T { … }` shape `Display (Map k v)` and

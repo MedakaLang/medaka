@@ -780,7 +780,7 @@ first-hour-census: medaka
 ##           The rule list comes from `./medaka lint --list-rules`. Needs a
 ##           built ./medaka. A census, not a gate: the enforcing check is each
 ##           rule's per-file row in test/lint_baseline.toml.
-COMMENT_CENSUS_ROOTS = compiler stdlib pds sqlite gzip parsec
+COMMENT_CENSUS_ROOTS = compiler stdlib pds sqlite gzip
 comment-census: medaka
 	@rules="$$(./medaka lint --list-rules --names | grep '^rule-comment-' | paste -sd, -)"; \
 	[ -n "$$rules" ] || { echo "comment-census: ./medaka lists no rule-comment-* rule" >&2; exit 1; }; \

@@ -20,9 +20,7 @@
 --
 -- This module is the single owner of all four.  It is deliberately BELOW
 -- `lib.sqlstmt` (which imports it) so the model has no dependency on the
--- statement grammar; the committed-loop combinators `commaSep1` / `afterKeyword`
--- live here too, because both grammars need them and duplicating them would be a
--- cross-file `rule-duplicate-body` finding as well as a divergence hazard.
+-- statement grammar.
 --
 -- ## Grammar
 --
@@ -61,30 +59,31 @@
 -- shortest digits that round-trip; sqlite3 prints 15 significant digits and
 -- keeps a `.0` before an exponent (`1.0e+15`).
 
-import parsec.lib.parser.{
+import parser.{
   Parser,
-  runParser,
+  run,
+  char,
+  sepBy1,
   optional,
+  takeWhile1,
   spaces,
-  eof,
   failWith,
-  attempt,
   label,
-  many1,
-  digit,
-  orElse,
 }
-import lib.sqltoken.{sqlIdent, keyword, symbol, lexeme, word}
+import lib.sqltoken.{
+  sqlIdent,
+  keyword,
+  symbol,
+  token,
+  lexeme,
+  word,
+  refuse,
+  refuseWord,
+}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import i64
-import string.{
-  toUpperAscii,
-  contains,
-  join,
-  fromChars,
-  trimAscii,
-}
+import string.{toUpperAscii, contains, join, trimAscii}
 import char.{isAlphaNumAscii, isDigit}
 import float
 import int
@@ -498,50 +497,42 @@ nnText True = " NOT NULL"
 -- A `PRIMARY KEY` that is not an `INTEGER` needs an index we cannot write:
 --
 -- > parseCreateTable "CREATE TABLE t(k TEXT PRIMARY KEY, v INTEGER)"
--- Err "PRIMARY KEY on column 'k' is supported only when its declared type is INTEGER (the rowid alias) — any other PRIMARY KEY needs a UNIQUE index, which this writer cannot emit at 45"
+-- Err "line 1, column 46: PRIMARY KEY on column 'k' is supported only when its declared type is INTEGER (the rowid alias) — any other PRIMARY KEY needs a UNIQUE index, which this writer cannot emit"
 --
 -- Anything past `[PRIMARY KEY] [NOT NULL]` is an error, never a dropped clause:
 --
 -- > parseCreateTable "CREATE TABLE t(a INTEGER DEFAULT 1)"
--- Err "unsupported column constraint 'DEFAULT' on column 'a' — only PRIMARY KEY and NOT NULL are supported at 33"
+-- Err "line 1, column 26: unsupported column constraint 'DEFAULT' on column 'a' — only PRIMARY KEY and NOT NULL are supported"
 -- > parseCreateTable "CREATE TABLE t(a INTEGER, UNIQUE(a))"
--- Err "table-level constraint 'UNIQUE' is not supported — only per-column PRIMARY KEY and NOT NULL are at 32"
+-- Err "line 1, column 33: table-level constraint 'UNIQUE' is not supported — only per-column PRIMARY KEY and NOT NULL are"
 -- > parseCreateTable "CREATE TABLE t(a INTEGER) WITHOUT ROWID"
--- Err "unsupported SQL after CREATE TABLE: 'WITHOUT' at 34"
+-- Err "line 1, column 27: unsupported SQL after CREATE TABLE: 'WITHOUT'"
 export
 parseCreateTable : String -> Result String CreateTable
-parseCreateTable s = runParser createStatement s
+parseCreateTable s = mapErr display (run createStatement s)
 
 createStatement : Parser CreateTable
 createStatement = defer
   _ <- spaces
   ct <- createTableP
   _ <- optional (symbol ";")
-  _ <- endOfCreate
+  _ <- refuseWord (w => "unsupported SQL after CREATE TABLE: '\{w}'")
   deferPure ct
-
-endOfCreate : Parser Unit
-endOfCreate = orElse eof createTail
-
-createTail : Parser Unit
-createTail = defer
-  w <- lexeme word
-  failWith "unsupported SQL after CREATE TABLE: '\{w}'"
 
 -- | The `CREATE TABLE` parser WITHOUT the end-of-input demand — the statement
 --   dispatcher in `lib.sqlstmt` drops this into a `choice`.
 --
--- > map ctTable (runParser createTableP "CREATE TABLE t(a INTEGER)")
+-- > mapErr display (map ctTable (run createTableP "CREATE TABLE t(a INTEGER)"))
 -- Ok "t"
 export
 createTableP : Parser CreateTable
 createTableP = defer
   _ <- keyword "CREATE"
   _ <- keyword "TABLE"
-  name <- sqlIdent
+  name <- label "a table name" sqlIdent
   _ <- tableNameOk name
   _ <- symbol "("
-  cols <- commaSep1 colDefP
+  cols <- sepBy1 colDefP (symbol ",")
   _ <- symbol ")"
   buildCreate name cols
 
@@ -606,7 +597,8 @@ colDefP = defer
   t <- optional typeNameP
   pk <- optional primaryKeyP
   nn <- optional notNullP
-  _ <- noMoreConstraints n
+  _ <- refuseWord (w =>
+    "unsupported column constraint '\{toUpperAscii w}' on column '\{n}' — only PRIMARY KEY and NOT NULL are supported")
   deferPure (ColDef n (optOr "" t) (isSome pk) (isSome nn))
 
 -- A column-list entry that STARTS with a table-constraint keyword is a
@@ -615,14 +607,10 @@ colDefP = defer
 -- column called `UNIQUE` and then blamed on the stray `(`.
 notATableConstraint : String -> Parser Unit
 notATableConstraint n =
-  refuseWordIn
-    tableConstraintWords
-    n
-    "table-level constraint '\{toUpperAscii n}' is not supported — only per-column PRIMARY KEY and NOT NULL are"
-
--- Fail with `msg` when `w`, upper-cased, is one of `ws`.
-refuseWordIn : List String -> String -> String -> Parser Unit
-refuseWordIn ws w msg = deferWhen (elem (toUpperAscii w) ws) (failWith msg)
+  deferWhen
+    (elem (toUpperAscii n) tableConstraintWords)
+    (failWith
+      "table-level constraint '\{toUpperAscii n}' is not supported — only per-column PRIMARY KEY and NOT NULL are")
 
 tableConstraintWords : List String
 tableConstraintWords = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"]
@@ -633,25 +621,21 @@ optOr _ (Some s) = s
 
 -- A declared type: a word that is not a constraint keyword, plus an optional
 -- `(n)` / `(n,m)` size, which SQLite keeps in the text but which does not affect
--- affinity.  `attempt` makes the whole thing rewind, so `a PRIMARY KEY` (a
--- typeless PK column) parses as "no type".
+-- affinity.
 typeNameP : Parser String
-typeNameP = attempt (defer
-  w <- lexeme word
-  _ <- notAConstraint w
-  sz <- optional typeSizeP
-  deferPure "\{toUpperAscii w}\{optOr "" sz}")
+typeNameP = defer
+  name <- token "a type name" typeWord word
+  size <- optional typeSizeP
+  deferPure "\{name}\{optOr "" size}"
 
-notAConstraint : String -> Parser Unit
-notAConstraint w =
-  refuseWordIn
-    constraintWords
-    w
-    "'\{w}' is a constraint keyword, not a type name"
+typeWord : String -> Option String
+typeWord w =
+  let name = toUpperAscii w
+  if elem name constraintWords then None else Some name
 
 -- | The words that may FOLLOW a column's type.  `PRIMARY` and `NOT` are handled;
 --   the rest exist so `typeNameP` does not mistake one of them for a type name
---   and so `noMoreConstraints` can name what it refused.
+--   and so `colDefP` can name what it refused.
 export
 constraintWords : List String
 constraintWords = [
@@ -684,31 +668,17 @@ secondSize = defer
   deferPure ", \{d}"
 
 intDigits : Parser String
-intDigits =
-  label "expected a number" (lexeme (deferMap fromChars (many1 digit)))
+intDigits = label "a number" (lexeme (takeWhile1 isDigit))
 
 primaryKeyP : Parser Unit
-primaryKeyP = attempt (defer
+primaryKeyP = label "PRIMARY KEY" (defer
   _ <- keyword "PRIMARY"
   keyword "KEY")
 
 notNullP : Parser Unit
-notNullP = attempt (defer
+notNullP = label "NOT NULL" (defer
   _ <- keyword "NOT"
   keyword "NULL")
-
--- After `[PRIMARY KEY] [NOT NULL]` the only legal next tokens are `,` and `)`.
--- Anything word-shaped is an unsupported constraint — named, never dropped.
-noMoreConstraints : String -> Parser Unit
-noMoreConstraints col = defer
-  w <- optional (attempt (lexeme word))
-  constraintReject col w
-
-constraintReject : String -> Option String -> Parser Unit
-constraintReject _ None = deferPure ()
-constraintReject col (Some w) =
-  failWith
-    "unsupported column constraint '\{toUpperAscii w}' on column '\{col}' — only PRIMARY KEY and NOT NULL are supported"
 
 -- ---------------------------------------------------------------------------
 -- The IPK cross-check
@@ -804,175 +774,82 @@ renderCreateIndex (CreateIndex n t c) = "CREATE INDEX \{n} ON \{t} (\{c})"
 -- Every v1-unsupported form is named, not silently dropped:
 --
 -- > parseCreateIndex "CREATE UNIQUE INDEX u ON t(a)"
--- Err "UNIQUE indexes are not supported — v1 emits a plain (non-unique) secondary index at 14"
+-- Err "line 1, column 8: UNIQUE indexes are not supported — v1 emits a plain (non-unique) secondary index"
 -- > parseCreateIndex "CREATE INDEX i ON t(a, b)"
--- Err "multi-column indexes are not supported — v1 indexes a single column at 23"
+-- Err "line 1, column 22: multi-column indexes are not supported — v1 indexes a single column"
 -- > parseCreateIndex "CREATE INDEX i ON t(a) WHERE a > 0"
--- Err "partial indexes (a WHERE clause) are not supported — v1 indexes every row at 29"
+-- Err "line 1, column 24: partial indexes (a WHERE clause) are not supported — v1 indexes every row"
 -- > parseCreateIndex "CREATE INDEX i ON t(a COLLATE NOCASE)"
--- Err "COLLATE in an index is not supported — v1 uses the default (BINARY) collation at 30"
+-- Err "line 1, column 23: COLLATE in an index is not supported — v1 uses the default (BINARY) collation"
 -- > parseCreateIndex "CREATE INDEX i ON t(a DESC)"
--- Err "DESC ordering in an index is not supported — v1 indexes ascending only at 26"
+-- Err "line 1, column 23: DESC ordering in an index is not supported — v1 indexes ascending only"
 -- > parseCreateIndex "CREATE INDEX i ON t(lower(a))"
--- Err "expression / function indexes are not supported — v1 indexes a single bare column name at 26"
+-- Err "line 1, column 26: expression / function indexes are not supported — v1 indexes a single bare column name"
 export
 parseCreateIndex : String -> Result String CreateIndex
-parseCreateIndex s = runParser createIndexStatement s
+parseCreateIndex s = mapErr display (run createIndexStatement s)
 
 createIndexStatement : Parser CreateIndex
 createIndexStatement = defer
   _ <- spaces
   ci <- createIndexP
   _ <- optional (symbol ";")
-  _ <- eof
   deferPure ci
 
 -- | The `CREATE INDEX` parser WITHOUT the end-of-input demand.
 --
--- > map ixName (runParser createIndexP "CREATE INDEX i ON t(a)")
+-- > mapErr display (map ixName (run createIndexP "CREATE INDEX i ON t(a)"))
 -- Ok "i"
 export
 createIndexP : Parser CreateIndex
 createIndexP = defer
   _ <- keyword "CREATE"
-  _ <- rejectUniqueIndex
+  -- An enforced uniqueness constraint is beyond v1, so `UNIQUE` is refused
+  -- rather than silently emitted as a plain index.
+  _ <- refuse
+    (keyword "UNIQUE")
+    "UNIQUE indexes are not supported — v1 emits a plain (non-unique) secondary index"
   _ <- keyword "INDEX"
   _ <- optional ifNotExistsP
-  name <- sqlIdent
+  name <- label "an index name" sqlIdent
   _ <- keyword "ON"
-  table <- sqlIdent
+  table <- label "a table name" sqlIdent
   _ <- symbol "("
   col <- sqlIdent
-  _ <- rejectFuncIndex
-  _ <- rejectExtraColumn
-  _ <- rejectColSuffix col
+  _ <- refuse
+    (char '(')
+    "expression / function indexes are not supported — v1 indexes a single bare column name"
+  _ <- refuse
+    (char ',')
+    "multi-column indexes are not supported — v1 indexes a single column"
+  _ <- refuseWord colSuffixRefusal
   _ <- symbol ")"
-  _ <- rejectPartial
+  _ <- refuseWord indexTailRefusal
   deferPure (CreateIndex name table col)
 
--- `UNIQUE` before `INDEX` needs an enforced uniqueness constraint v1 cannot
--- provide, so it is refused rather than silently emitted as a plain index.
-rejectUniqueIndex : Parser Unit
-rejectUniqueIndex = defer
-  u <- optional (keyword "UNIQUE")
-  deferWhen
-    (isSome u)
-    (failWith
-      "UNIQUE indexes are not supported — v1 emits a plain (non-unique) secondary index")
-
 ifNotExistsP : Parser Unit
-ifNotExistsP = attempt (defer
+ifNotExistsP = label "IF NOT EXISTS" (defer
   _ <- keyword "IF"
   _ <- keyword "NOT"
   keyword "EXISTS")
 
--- An indexed column immediately followed by `(` is a function/expression index
--- (`lower(a)`, `substr(a,1)`), which v1 does not support.
-rejectFuncIndex : Parser Unit
-rejectFuncIndex = defer
-  p <- optional (symbol "(")
-  deferWhen
-    (isSome p)
-    (failWith
-      "expression / function indexes are not supported — v1 indexes a single bare column name")
-
--- A `,` after the first column is a multi-column index.
-rejectExtraColumn : Parser Unit
-rejectExtraColumn = defer
-  c <- optional (symbol ",")
-  deferWhen
-    (isSome c)
-    (failWith
-      "multi-column indexes are not supported — v1 indexes a single column")
-
--- After the column, the only legal token is `)`.  `DESC`/`ASC` (ordering) and
--- `COLLATE` are named explicitly; any other trailing word is an expression index.
-rejectColSuffix : String -> Parser Unit
-rejectColSuffix col = defer
-  w <- optional (attempt (lexeme word))
-  rejectColSuffixWord col w
-
-rejectColSuffixWord : String -> Option String -> Parser Unit
-rejectColSuffixWord _ None = deferPure ()
-rejectColSuffixWord col (Some w) = colSuffixReject col (toUpperAscii w) w
-
-colSuffixReject : String -> String -> String -> Parser Unit
-colSuffixReject _ "DESC" _ =
-  failWith
+-- Why the word `w` may not follow the indexed column, where only `)` is legal.
+colSuffixRefusal : String -> String
+colSuffixRefusal w = match toUpperAscii w
+  "DESC" =>
     "DESC ordering in an index is not supported — v1 indexes ascending only"
-colSuffixReject _ "ASC" _ =
-  failWith
+  "ASC" =>
     "ASC ordering in an index is not supported — v1 indexes ascending only"
-colSuffixReject _ "COLLATE" _ =
-  failWith
+  "COLLATE" =>
     "COLLATE in an index is not supported — v1 uses the default (BINARY) collation"
-colSuffixReject _ _ w =
-  failWith
+  _ =>
     "expression / function indexes are not supported — v1 indexes a single bare column name (got '\{w}')"
 
--- A `WHERE` after the `)` is a partial index.
-rejectPartial : Parser Unit
-rejectPartial = defer
-  w <- optional (attempt (lexeme word))
-  rejectPartialWord w
-
-rejectPartialWord : Option String -> Parser Unit
-rejectPartialWord None = deferPure ()
-rejectPartialWord (Some w) = partialReject (toUpperAscii w) w
-
-partialReject : String -> String -> Parser Unit
-partialReject "WHERE" _ =
-  failWith
+-- Why the word `w` may not follow the closing `)`; a `WHERE` there is a partial
+-- index.
+indexTailRefusal : String -> String
+indexTailRefusal w =
+  if toUpperAscii w == "WHERE" then
     "partial indexes (a WHERE clause) are not supported — v1 indexes every row"
-partialReject _ w = failWith "unsupported SQL after CREATE INDEX: '\{w}'"
-
--- ---------------------------------------------------------------------------
--- Committed combinators (shared with lib.sqlstmt)
--- ---------------------------------------------------------------------------
-
--- | `optional (keyword kw)` followed by a MANDATORY `p`.  Once the keyword has
---   matched, a failure in `p` propagates instead of being swallowed by the
---   `optional` and re-surfacing far away as "expected end of input".
---
--- > runParser (afterKeyword "WHERE" intDigits) "WHERE 42"
--- Ok (Some "42")
--- > runParser (afterKeyword "WHERE" intDigits) ""
--- Ok None
--- > runParser (afterKeyword "WHERE" intDigits) "WHERE x"
--- Err "expected a number at 6"
-export
-afterKeyword : String -> Parser a -> Parser (Option a)
-afterKeyword kw p = defer
-  k <- optional (keyword kw)
-  afterKeywordStep k p
-
-afterKeywordStep : Option Unit -> Parser a -> Parser (Option a)
-afterKeywordStep None _ = deferPure None
-afterKeywordStep (Some _) p = deferMap Some p
-
--- | One-or-more `p`, comma separated, COMMITTED: a `,` obliges another `p`.
---   (parsec's `sepBy1` uses `many`, which swallows the failure after a trailing
---   comma and leaves the `,` to surface far away as "expected end of input".)
---
--- > runParser (commaSep1 intDigits) "1, 2,3"
--- Ok ["1", "2", "3"]
--- > runParser (commaSep1 intDigits) "1,"
--- Err "expected a number at 2"
-export
-commaSep1 : Parser a -> Parser (List a)
-commaSep1 p = defer
-  x <- p
-  xs <- commaSepRest p
-  deferPure (x :: xs)
-
-commaSepRest : Parser a -> Parser (List a)
-commaSepRest p = defer
-  c <- optional (symbol ",")
-  commaSepStep p c
-
-commaSepStep : Parser a -> Option String -> Parser (List a)
-commaSepStep _ None = deferPure []
-commaSepStep p (Some _) = defer
-  x <- p
-  xs <- commaSepRest p
-  deferPure (x :: xs)
+  else
+    "unsupported SQL after CREATE INDEX: '\{w}'"

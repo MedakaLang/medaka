@@ -13,7 +13,7 @@
 import test.{expectEqual}
 import test.dbfix.{q}
 import lib.recordfmt.{Cell(..)}
-import lib.sqlstmt.{parseSelect, renderSelect}
+import lib.sqlstmt.{parseSelect, parseStmt, renderSelect, renderStmt}
 
 -- ── Column output alias (`AS` and the bare form) ────────────────────────────
 test "SELECT … AS alias renames the output column" =
@@ -89,4 +89,10 @@ test "NATURAL JOIN is rejected, not swallowed as a table alias" =
     (map
       renderSelect
       (parseSelect "SELECT a FROM t NATURAL JOIN u ON t.x = u.y"))
-    (Err "unsupported SQL: 'NATURAL' at 24")
+    (Err "line 1, column 17: unsupported SQL: 'NATURAL'")
+
+test "an unsupported statement kind is refused by naming the supported ones" =
+  expectEqual
+    (map renderStmt (parseStmt "DROP TABLE users"))
+    (Err
+      "line 1, column 1: unexpected 'D', expected SELECT, INSERT, UPDATE, DELETE or CREATE TABLE")
