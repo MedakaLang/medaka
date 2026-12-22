@@ -657,12 +657,12 @@ k = 3
 g : Int -> Int
 g k =
   let j = k
-  let k = 7
-  k + j - j
-main = g 1
+  let k = j - j
+  k + j
+main = g 7
 """
-    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k\" AGlobal)) (CSLet false (PVar \"k\") (CApp (CMethod \"fromInt\" \"core::Num\" 1 (RKey \"core::Num|Int|\") () ()) ((CLit (LInt 7))) CallExact false)) (CSExpr (CBinPrim \"-\" (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\") (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
-    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k$rn\" AGlobal)) (CSLet false (PVar \"k$rn\") (CApp (CMethod \"fromInt\" \"core::Num\" 1 (RKey \"core::Num|Int|\") () ()) ((CLit (LInt 7))) CallExact false)) (CSExpr (CBinPrim \"-\" (CBinPrim \"+\" (CVar \"k$rn\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\") (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k\" AGlobal)) (CSLet false (PVar \"k\") (CBinPrim \"-\" (CVar \"j$passcase$0$lb\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"k\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"j$passcase$0$lb\") (CVar \"k$rn\" AGlobal)) (CSLet false (PVar \"k$rn\") (CBinPrim \"-\" (CVar \"j$passcase$0$lb\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")) (CSExpr (CBinPrim \"+\" (CVar \"k$rn\" AGlobal) (CVar \"j$passcase$0$lb\" AGlobal) \"Int\")))"
 
 test "a free occurrence of a global is untouched" =
   renameCase

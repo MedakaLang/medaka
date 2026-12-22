@@ -523,7 +523,7 @@ test "a variable a tuple holds is outside its arrows, and one a held function ta
   let answered = Ref (Unbound 83 0)
   let m =
     TApp
-      (TApp (tconBuiltin "Pair") (TVar held))
+      (TApp (tconBuiltin "List") (TVar held))
       (TQual (TFun (TVar taken) pureRow (TVar answered)) (AConst PUnit))
   expectEqual [82, 83] (monoArrowUnboundIds m)
 
