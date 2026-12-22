@@ -54,6 +54,7 @@ errorKind 4 = InvalidInput
 errorKind 5 = IsADirectory
 errorKind 6 = Closed
 errorKind 8 = NotADirectory
+errorKind 9 = NotCapable
 errorKind _ = Other
 
 -- > map errorKind [5, 8]

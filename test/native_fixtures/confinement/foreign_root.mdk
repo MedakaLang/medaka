@@ -1,0 +1,23 @@
+-- `/proc/<pid>/root` leads into the file tree another process sees.  Its text,
+-- `/`, names a place in this one, so a path through it has no canonical name.
+-- run.sh starts a process with a file system of its own on cfg/priv and writes
+-- its id to cfg/pid.
+import string.{contains, trim}
+
+said : Result String String -> String
+said (Ok s) = "Ok \{s}"
+said (Err e) = if contains "cannot be resolved" e then "refused" else "Err \{e}"
+
+under : String -> <FileRead "cfg/*"> Result String String
+under s = readFile ("cfg/" ++ s)
+
+up : String
+up = "../../../../../../../../../../../../../../"
+
+main =
+  match (under "pid", canonicalizePath "cfg")
+    (Ok pid, Ok here) =>
+      let there = "\{up}proc/\{trim pid}/root\{here}/priv"
+      println "a file there: \{said (under "\{there}/n.txt")}"
+      println "a new name there: \{said (under "\{there}/none/n.txt")}"
+    _ => println "setup failed"
