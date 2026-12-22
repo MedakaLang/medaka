@@ -1,0 +1,8 @@
+-- A `let` or a decided `if` applied to further arguments: the head it leaves is
+-- an application of its own.
+add3 : Int -> Int -> Int -> Int
+add3 a b c = a * 100 + b * 10 + c
+
+main =
+  println ((let k = 1 in add3 k 2) 3)
+  println ((if 1 < 2 then add3 4 5 else add3 7 8) 6)

@@ -7,6 +7,8 @@ import ir.constructor_facts.{
   planConstructors,
 }
 import ir.core_ir.{
+  CallMode(..),
+  CallSite(..),
   CArm(..),
   CBind(..),
   CClause(..),
@@ -317,6 +319,9 @@ step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
     (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
+-- A rule below can leave an application where a head stood.
+step _ fires _ (CApp (CApp f inner _) args (CallSite _ tail loc)) =
+  fired fires (CApp f (inner ++ args) (CallSite CallDynamic tail loc))
 step _ fires _ (e@(CApp (CLam pats body) args _)) =
   optionOr e (map (out => fired fires out) (boundBlock pats args body))
 step _ fires _ (CLet False (PVar y _ _) rhs (CDecision (CVar x _) arms tree))
