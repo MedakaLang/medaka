@@ -362,9 +362,8 @@ prop "an equation between a type and a proper part of itself is rejected" (v : V
   cycleModel v cycle inner == Occurs
     && fst (checkFlat (cycleProgram v cycle inner alias)) == Rejected
 
--- A generated shape projected onto the values with no integer literal, so
--- the polymorphism laws are neither satisfied nor defeated by #3949
--- (integer literal classified expansive); the literal law below covers it.
+-- A generated shape projected onto the values with no integer literal; the
+-- literal law below adds one.
 pureShape : Shape -> Shape
 pureShape SInt = SStr
 pureShape SStr = SStr

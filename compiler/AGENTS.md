@@ -214,7 +214,7 @@ measured its own **2.2× win as a 2.5× SLOWDOWN** and nearly abandoned it.
 - **`FORCE_EMITTER_REBUILD=1 make medaka`** for any emitter change. `make medaka`'s
   `find -newer` short-circuit can otherwise leave `./medaka_emitter` NOT carrying your change,
   and `medaka build` shells out to it. You will chase a ghost.
-- **The decisive gate is `test/selfcompile_fixpoint.sh`** (C3a/C3b). C3b — the emitter
+- **The decisive gate is `test/selfcompile_build_fixpoint.sh`** (C3a/C3b; `test/selfcompile_fixpoint.sh`, the bootstrap driver's, is nightly). C3b — the emitter
   reproducing its own IR byte-for-byte — is what proves determinism. A C3a "lagging seed"
   **warning** is expected on a codegen change and is **not** a break.
 - **`test/lib_engines_differential.sh` is the silent-miscompile net** (346 fixtures × 3 engines).

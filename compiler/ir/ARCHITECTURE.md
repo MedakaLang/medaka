@@ -14,6 +14,7 @@ AST S-expression dump (`sexp.mdk`), kept here with the Core IR dumpers.
 | `core_ir.mdk` | The Core IR itself: a serializable, backend-neutral representation that lives above any ISA; its `DeclFacts` carry the rows of a library the program links instead of lowering, with their lookup tables and the library's trivial unfoldings | `CProgram`, `CExpr`, `LinkedRows`, `linkedRowsOf`, `withLinkedRows`, `Unfolding` |
 | `core_specialize.mdk` | Bounded specialization of small recursive functions for closed dictionaries; preserves generic ABI and library bodies | `specializeDictionaries`, `specializeWith` |
 | `core_ir_lower.mdk` | Elaborated AST to Core IR lowering; reads the typechecker's dispatch cells out into immutable nodes | `lowerProgramWithFacts`, `lowerProgramEmitWith`, `lowerProgramEmitLinked`, `definedArityOf` |
+| `let_group.mdk` | A `where` group as nested groups of functions or of values; a value read before it is bound goes through a reference cell | `nestLetGroup` |
 | `core_ir_sexp.mdk` | Structural S-expression dump of the Core IR, the frozen serialization contract | `cprogramToSexp` |
 | `core_ir_sexp_parse.mdk` | Round-trip deserializer for that format back into a `CProgram` | `parseCProgram` |
 | `core_ir_eval.mdk` | Core IR interpreter that reuses the AST evaluator's runtime, diffed against it as the equivalence oracle | `cevalModules` |

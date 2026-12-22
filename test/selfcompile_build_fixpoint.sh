@@ -2,7 +2,8 @@
 # shell-because: trust-anchor — circular: checks the machinery a native gate would run inside
 # SELF-COMPILE C3 for the BUILD DRIVER — verify the STRICT multi-module emit driver
 # (compiler/entries/llvm_emit_modules_main.mdk, the one `medaka build` actually shells out to)
-# fixpoints, not just the gap-tolerant bootstrap driver.
+# fixpoints. This is the fixpoint check that gates a merge; the same check over the
+# gap-tolerant bootstrap driver (test/selfcompile_fixpoint.sh) runs nightly.
 #
 # ── OCaml-FREE (REROOT-PLAN Phase 0, §2f) ──────────────────────────────────────
 # Reference emission is bootstrapped from the COMMITTED gzipped seed
@@ -58,6 +59,17 @@ trim_unit() {
   if [ "$(tail -c 3 "$f" | od -An -tx1 | tr -d ' \n')" = "28290a" ]; then
     head -c $(( $(wc -c < "$f") - 3 )) "$f" > "$f.trim" && mv "$f.trim" "$f"
   fi
+}
+
+# OrdMap delegates to generic map functions. Pin the String workers in the
+# compiler closure so source-order budget competition cannot silently undo it.
+assert_string_workers() {
+  for target in 6d3664363137305f5f676574 6d3664363137305f5f686173; do
+    if ! grep -Eq "^define .*@mdk.user.247370656369616c697a652431323a${target}31373a636f72653a3a4f72647c537472696e677c" "$1"; then
+      echo "FAIL: compiler lost a String map.get/map.has dictionary worker"
+      return 1
+    fi
+  done
 }
 
 emit() { "$1" "$RUNTIME" "$CORE" "$DRIVER" "$SELFHOST" "$STDLIB"; }
@@ -127,6 +139,7 @@ if ! emit "$EMITA" > "$REF" 2>"$WORK/ref.err"; then
   echo "FAIL (emitA emit):"; cat "$WORK/ref.err"; exit 1
 fi
 trim_unit "$REF"
+assert_string_workers "$REF" || exit 1
 
 EMITB="$WORK/emitB"; IR1="$WORK/IR1.ll"
 echo "step 2: clang(REF) -> emitB ..."

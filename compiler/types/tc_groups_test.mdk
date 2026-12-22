@@ -23,6 +23,7 @@ import test.{
 }
 import types.effect_authority.{Authority(..)}
 import frontend.ast.{
+  unminted,
   Decl(..),
   Expr(..),
   FieldAssign(..),
@@ -377,6 +378,18 @@ test "literals, variables, lambdas and tuples of them are non-expansive" =
       (isNonexpansive env (ELam [pvar "x"] (EApp (EVar "f") (EVar "x")))),
     expectTrue (isNonexpansive env (ETuple [ELit (LInt 1), EVar "y"])),
     expectTrue (isNonexpansive env (EListLit [])),
+  ]
+
+test "an integer literal is non-expansive however it is spelled, but not beside a call or an array" =
+  let env = envFor (fresh ())
+  let one = ENumLit 1 unminted "1"
+  let wide = EWideLit 1073741824 0 unminted "4611686018427387904"
+  expectAll [
+    expectTrue (isNonexpansive env one),
+    expectTrue (isNonexpansive env wide),
+    expectTrue (isNonexpansive env (ETuple [one, ELam [pvar "x"] (EVar "x")])),
+    expectFalse (isNonexpansive env (ETuple [one, EApp (EVar "f") one])),
+    expectFalse (isNonexpansive env (ETuple [one, EArrayLit []])),
   ]
 
 test "a call is expansive, alone or inside a tuple, and an annotation does not change that" =

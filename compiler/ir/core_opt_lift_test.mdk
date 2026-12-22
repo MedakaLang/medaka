@@ -115,13 +115,13 @@ main = shadow 1
 
 test "a call under a binder that rebinds a capture is left alone" =
   expectKept
-    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CLet false (PVar \"d\") (CLit (LInt 100)) (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 1))) CallExact true)))"
+    "(CLetGroup ((CBind \"go$passcase$0$lb\" (CClause ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"d\" AGlobal) \"Int\")))) (CLet false (PVar \"d\") (CBinPrim \"+\" (CLit (LInt 99)) (CLit (LInt 1)) \"Int\") (CApp (CVar \"go$passcase$0$lb\" AGlobal) ((CLit (LInt 1))) CallExact true)))"
     "2"
     (liftCase
       "f"
       """
 f : Int -> Int
-f d = (let d = 100 in go 1)
+f d = (let d = 99 + 1 in go 1)
   where
     go x = x + d
 main = f 1
