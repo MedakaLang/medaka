@@ -887,9 +887,9 @@ guardArmEVars (GuardArm guards body) =
   flatMap guardEVars guards ++ allEVars body
 
 sectionEVars : Section -> List String
-sectionEVars (SecBare op) = [op]
-sectionEVars (SecRight op e) = op :: allEVars e
-sectionEVars (SecLeft e op) = op :: allEVars e
+sectionEVars (SecBare op _) = [op]
+sectionEVars (SecRight op e _) = op :: allEVars e
+sectionEVars (SecLeft e op _) = op :: allEVars e
 
 letBindEVars : LetBind -> List String
 letBindEVars (LetBind _ clauses _ _) = flatMap funClauseEVars clauses
@@ -972,10 +972,10 @@ freeEVars bound (ESetLit _ es) = flatMap (freeEVars bound) es
 freeEVars bound (EDo _ stmts) = freeStmtsEVars bound stmts
 freeEVars bound (EStringInterp parts) = flatMap (freeInterpEVars bound) parts
 freeEVars bound (EGuards arms) = flatMap (freeGuardArmEVars bound) arms
-freeEVars bound (ESection (SecBare op)) = freeName bound op
-freeEVars bound (ESection (SecRight op e)) =
+freeEVars bound (ESection (SecBare op _)) = freeName bound op
+freeEVars bound (ESection (SecRight op e _)) =
   freeName bound op ++ freeEVars bound e
-freeEVars bound (ESection (SecLeft e op)) =
+freeEVars bound (ESection (SecLeft e op _)) =
   freeName bound op ++ freeEVars bound e
 -- Leaves.  `EMethodRef` and `EVarAt` never reach the dependency graph (see
 -- `allEVars`'s catch-all), and are not counted there either.
@@ -2285,9 +2285,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "guardArmEVars" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardArmEVars" ((PCon "GuardArm" (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "guardEVars")) (EVar "guards")) (EApp (EVar "allEVars") (EVar "body"))))
 (DTypeSig false "sectionEVars" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op"))) (EListLit (EVar "op")))
-(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
-(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op") PWild)) (EListLit (EVar "op")))
+(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
 (DTypeSig false "letBindEVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindEVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseEVars")) (EVar "clauses")))
 (DTypeSig false "funClauseEVars" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2342,9 +2342,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "freeStmtsEVars") (EVar "bound")) (EVar "stmts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "freeInterpEVars") (EVar "bound"))) (EVar "parts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EGuards" (PVar "arms"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "freeGuardArmEVars") (EVar "bound"))) (EVar "arms")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op")))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op") PWild))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
 (DFunDef false "freeEVars" (PWild (PCon "ELit" PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "ENumLit" PWild PWild PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "EWideLit" PWild PWild PWild PWild)) (EListLit))
@@ -2746,9 +2746,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DTypeSig false "guardArmEVars" (TyFun (TyCon "GuardArm") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "guardArmEVars" ((PCon "GuardArm" (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "guardEVars")) (EVar "guards")) (EApp (EVar "allEVars") (EVar "body"))))
 (DTypeSig false "sectionEVars" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op"))) (EListLit (EVar "op")))
-(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
-(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecBare" (PVar "op") PWild)) (EListLit (EVar "op")))
+(DFunDef false "sectionEVars" ((PCon "SecRight" (PVar "op") (PVar "e") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
+(DFunDef false "sectionEVars" ((PCon "SecLeft" (PVar "e") (PVar "op") PWild)) (EBinOp "::" (EVar "op") (EApp (EVar "allEVars") (EVar "e"))))
 (DTypeSig false "letBindEVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindEVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseEVars")) (EVar "clauses")))
 (DTypeSig false "funClauseEVars" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -2803,9 +2803,9 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "freeStmtsEVars") (EVar "bound")) (EVar "stmts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EStringInterp" (PVar "parts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "freeInterpEVars") (EVar "bound"))) (EVar "parts")))
 (DFunDef false "freeEVars" ((PVar "bound") (PCon "EGuards" (PVar "arms"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "freeGuardArmEVars") (EVar "bound"))) (EVar "arms")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op")))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
-(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op")))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecBare" (PVar "op") PWild))) (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecRight" (PVar "op") (PVar "e") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
+(DFunDef false "freeEVars" ((PVar "bound") (PCon "ESection" (PCon "SecLeft" (PVar "e") (PVar "op") PWild))) (EBinOp "++" (EApp (EApp (EVar "freeName") (EVar "bound")) (EVar "op")) (EApp (EApp (EVar "freeEVars") (EVar "bound")) (EVar "e"))))
 (DFunDef false "freeEVars" (PWild (PCon "ELit" PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "ENumLit" PWild PWild PWild)) (EListLit))
 (DFunDef false "freeEVars" (PWild (PCon "EWideLit" PWild PWild PWild PWild)) (EListLit))
