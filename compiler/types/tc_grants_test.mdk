@@ -58,6 +58,7 @@ import types.tc_grants.{
   recordFileBound,
   recordForcedBound,
   recordGrantOcc,
+  recordCompositionFileBound,
   recordInstanceFileBound,
   recordMethodGrants,
   recordTopGrants,
@@ -320,31 +321,56 @@ test "a file-bound value's type is recorded under its key" =
 test "a function used at its own row is not bound again, and one used at another row is" =
   let e = ELoc here (EVar "f")
   let arrow = arrowOver (EffRow [narrowRead] None)
-  let keysFrom actual =
+  let wide = arrowOver (EffRow [topRead] None)
+  let keysOf ty actual =
     let m = scoped ()
-    recordValueFileBound m e arrow actual
+    recordValueFileBound m e ty actual
     valueBoundKeys m
-  expectAll [
-    expectEqual [] (keysFrom arrow),
-    expectEqual
-      [fileValueKey "probe" e]
-      (keysFrom (arrowOver (EffRow [topRead] None))),
-  ]
+  expectAll
+    [
+      expectEqual [] (keysOf arrow arrow),
+      expectEqual [fileValueKey "probe" e] (keysOf arrow wide),
+      -- one read out of a container may not have been bounded at its own row before
+      expectEqual [fileValueKey "probe" e] (keysOf wide arrow),
+    ]
 
--- `openRead : Unit -> <FileRead "cfg/link/*" | e> a` names no bound its body can run
--- in, so the instance a use closes it at places one.
-test "a name is bound at its instance only where its declared row has an open tail" =
+-- An instance is bounded where its row joins what the scheme kept apart: a tail and a
+-- file atom, or two tails.  One tail alone performs through bounded functions only.
+test "a name is bound at its instance only where its declared row can be joined there" =
   let e = ELoc here (EVar "f")
   let used = arrowOver (EffRow [narrowRead] None)
   let keysOf scheme =
     let m = scoped ()
     recordInstanceFileBound m e scheme used
     valueBoundKeys m
-  let open = arrowOver (EffRow [narrowRead] (Some (Ref (EUnbound 834 0))))
+  let tail n = Ref (EUnbound n 0)
+  let joinedTails =
+    arrowOver (EffRow [] (Some (Ref (EJoin 3 0 [tail 1, tail 2]))))
   expectAll [
-    expectEqual [fileValueKey "probe" e] (keysOf open),
+    expectEqual
+      [fileValueKey "probe" e]
+      (keysOf (arrowOver (EffRow [narrowRead] (Some (tail 834))))),
+    expectEqual [fileValueKey "probe" e] (keysOf joinedTails),
+    expectEqual [] (keysOf (arrowOver (EffRow [] (Some (tail 834))))),
     expectEqual [] (keysOf used),
     expectEqual [] (keysOf (arrowOver (EffRow [topRead] None))),
+  ]
+
+-- No body has the row of a composition, so it is bounded unless both functions are
+-- bounded at that very row or perform nothing.
+test "a composition is bound where its row is wider than one of its functions'" =
+  let e = ELoc here (EVar "f")
+  let used = arrowOver (EffRow [narrowRead] None)
+  let keysOf parts =
+    let m = scoped ()
+    recordCompositionFileBound m e parts used
+    valueBoundKeys m
+  expectAll [
+    expectEqual [] (keysOf [used, used]),
+    expectEqual [] (keysOf [arrowOver (EffRow [] None), used]),
+    expectEqual
+      [fileValueKey "probe" e]
+      (keysOf [used, arrowOver (EffRow [topRead] None)]),
   ]
 
 -- An inferred row is a variable until the function's body settles it.

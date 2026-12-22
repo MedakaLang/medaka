@@ -2715,6 +2715,9 @@ public export data GrantState = GrantState {
   gsPassingModule : Ref String,
   -- the rows of `gsValueBounds` that are the passing module's
   gsPassingValueBounds : Ref (OrdMap (List (Mono, List GrantBinder))),
+  -- the sites of the passing module whose bound the pass has placed: of a value, of a body
+  gsPlacedValues : Ref (OrdMap Unit),
+  gsPlacedBodies : Ref (OrdMap Unit),
 }
 
 -- The key a top-level binder's grant ids are recorded under.
@@ -3260,9 +3263,13 @@ public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 -- is applied at, and whether the call is made while a top-level value is forced
 -- (`dcForcing`); [FunctionBody] is the body of a function of so many parameters and
 -- the function's type; [ForcedBody] is the body of a top-level value and
--- the row forcing it performs.
+-- the row forcing it performs; [InstanceOf] is a name, its scheme's body and the
+-- type it is used at; [ComposedOf] is a composition, its two functions' types and
+-- its own.
 public export data FileBoundCandidate =
   | FunctionInSlot Expr Mono Mono ScopeId
+  | InstanceOf Expr Mono Mono ScopeId
+  | ComposedOf Expr (List Mono) Mono ScopeId
   | CalledAtRow Expr EffRow ScopeId Bool
   | FunctionBody Expr Int Mono ScopeId
   | ForcedBody Expr EffRow ScopeId

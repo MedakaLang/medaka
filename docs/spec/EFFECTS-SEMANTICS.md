@@ -415,8 +415,25 @@ ends with, whether that row is written or inferred, and a function of several cl
 branches bounds each of them by the joined row. So a function needs nothing from the place
 that calls it, stores it or passes it on: in `(cfgReader, other)`, handed whole to a
 function that takes a `(Unit -> <e> a, b)`, `cfgReader` reads what its own row admits.
+A clause whose guards all fail goes on to the next clause: the bound holds the guards, the
+clause's `where` values and its answers, and not the step to the next clause.
 
-**A function used at another row takes that row's bound as well.** The use is an
+**A row no body has is bounded where it is made.** Two expressions make one. A name's
+instance does when its declared row leaves something for the use to join:
+
+- an open tail beside a file element. `openRead : Unit -> <FileRead "cfg/link/*" | e> a`,
+  used at `<FileRead "cfg/*">`, is bounded by `"cfg/*"`;
+- two tails. `after : (Unit -> <e> a) -> (Unit -> <f> b) -> Unit -> <e | f> b`, given a
+  function at `"cfg/*"` and one at `"cfg/link/*"`, returns a function at `"cfg/*"`;
+- a named authority: `readNamed : (p : String) -> Unit -> <FileRead p> a` at an argument the
+  checker knows only as `"cfg/*"`.
+
+This holds for a method, a default and a constrained name as for any other. A composition
+makes one too: `g >> h` has the join of the two rows and is bounded by it. A row that is one
+tail alone needs no bound of its own, since it performs only through functions bounded at
+that same row.
+
+**A function used at another row takes that row's bound as well as its own.** The use is an
 argument, a member of a container, a branch of an `if` or a `match`, a result checked
 against a signature, or an annotation, and the bound is the one of the arrow the
 expression ends with there, read when the scope around it closes. A constructor field typed
@@ -426,9 +443,7 @@ is bounded by `"cfg/*"`. A slot that is a type variable when the function is met
 first parameter of `push : a -> List a -> List a` is in `push (f x) rest`, is an arrow once
 `rest` settles `a`. The members of a list or array literal, and the head of a cons, are used
 at the element type they are joined at. In a composition `g >> h` (and `h << g`) the result
-of `g` is used at the parameter of `h`, as an argument is. A name whose declared row has an
-open tail beside a file element (`openRead : Unit -> <FileRead "cfg/link/*" | e> a`) is
-bounded by the row its use closes it at.
+of `g` is used at the parameter of `h`, as an argument is.
 
 **A function stored while its row is open is bounded where it is called.** A row still open
 when its scope closes is one a declaration quantifies. In `half () = Pair reader`, with
@@ -436,9 +451,11 @@ when its scope closes is one a declaration quantifies. In `half () = Pair reader
 e>`, and `reader` is stored before any caller chooses `e`. A use of `half` that makes the
 value a `Pair <FileRead "cfg/*">` has no expression left to bound, so the index says which
 calls the checker admits and does not by itself hold `reader` to the canonical files of
-`"cfg/*"`: what holds it is the row it is called at, and every closed row around that call,
-`main`'s included (below). Write the index closed on the helper, or annotate the function
-before it is stored, to bound it there.
+`"cfg/*"`. What holds it is the row it is called at, every closed row around that call,
+`main`'s included (below), and the row it is read out at when it is then used at another.
+Taken out and handed at its own row to code that calls it at a wider one, it has only that
+wider bound. Write the index closed on the helper, or annotate the function before it is
+stored, to bound it there.
 
 **A call runs inside the file bound of the row it is called at**: the row of the
 arrow the callee is applied at, read when the scope around the call closes. This
@@ -461,7 +478,8 @@ A bound can refuse a call and changes nothing else. In `f a b`, where `f a`
 returns a bounded function, `a` and `b` are both evaluated before `f` is
 applied, as they are without the bound. An annotation and a pipe are part of
 the application they stand in: `(f a : T) b` and `(a |> f) b` are evaluated in
-the same order.
+the same order. So is an operator whose method returns the function: `(f ++ g) b`
+evaluates `b` before it calls `append`.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest

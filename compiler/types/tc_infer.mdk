@@ -180,7 +180,7 @@ import types.tc_solve_check.{
   memberTiedSurvivors,
   numConstrainedIds,
 }
-import types.tc_shadow.{methodCellOf}
+import types.tc_shadow.{methodCellOf, standaloneValueBinding}
 import types.tc_effects.{
   finishValueEffectsKeeping,
   beginEffectSummaryScope,
@@ -197,6 +197,7 @@ import types.tc_grants.{
   appSpineArgCount,
   grantOnlyBindingId,
   recordCallFileBound,
+  recordCompositionFileBound,
   rowMayBoundCall,
   recordClauseFileBound,
   recordGrantOcc,
@@ -282,6 +283,7 @@ import types.tc_infer_records.{
 }
 import frontend.ast.{
   OpPlace(..),
+  noDeclLoc,
   Arm(..),
   BinderId(..),
   DoStmt(..),
@@ -363,7 +365,7 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc}
 import types.module_interface.{forgetLocalRows}
-import list.{last}
+import list.{last, somes}
 import types.effect_values.{joinProducedEnvelope}
 import types.scopes as Scopes
 import map as IdMap
@@ -430,7 +432,13 @@ infer env (ERangeArray lo hi _) = inferIntRange env lo hi (tconBuiltin "Array")
 infer env (EHeadAnnot e ty) = inferHeadAnnot env e ty
 -- ELoc is transparent: the wrapped expression and every check inside it are
 -- located at this span, until a nested construct names its own.
-infer env (ELoc l e) = infer (envAt (Some l) env) e
+infer env (ELoc l e) =
+  let at = envAt (Some l) env
+  let ty = infer at e
+  each
+    (name => recordOccurrenceFileBound at (ELoc l e) name ty)
+    (occurrenceName e)
+  ty
 -- A do-lowered chain.  Record the do-block loc so a monad-shape
 -- mismatch during inference is retargeted to the tailored "do requires a monad"
 -- error (see typeMismatch).  The chain's walk gets its own context; an inline
@@ -1181,6 +1189,11 @@ inferBinopE env ev op l r =
     if op == ">>" || op == "<<" then
       composedCallAt at l lt
       composedCallAt at r rt
+      recordCompositionFileBound
+        at.teDyn.dcModule
+        (EBinOp op l r (OpPlace noDeclLoc ev))
+        [lt, rt]
+        result
     result
 
 -- The composite calls each operand, at the row of that operand's own arrow, from
@@ -1610,6 +1623,21 @@ inferInfix env op l r =
   settleFieldReads env.teDyn.dcModule False
   res
 
+-- The name an occurrence spells, whichever form marking gave it.
+occurrenceName : Expr -> Option String
+occurrenceName (EVar x | ERef x _ | EMethodAt x _ _ | EDictAt x _ _) = Some x
+occurrenceName _ = None
+
+-- [e] is an occurrence of [x] at the type [ty].  A name that is both a method and a
+-- value of the module has two schemes, and either may be the one it was typed by.
+recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
+recordOccurrenceFileBound env e x ty =
+  let own = map (v => v.vsScheme) (standaloneValueBinding env x)
+  each
+    ((Forall _ _ _ _ _ body) =>
+      recordInstanceFileBound env.teDyn.dcModule e body ty)
+    (somes [own, lookupVar env x])
+
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
 
@@ -1636,17 +1664,7 @@ inferVarPlainId env x id = match lookupVar env x
   None => unboundVarFresh env.teDyn.dcModule x
 
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
-inferVarSchemeId env x id s =
-  let ty = instantiateOccurrence env x id s
-  let (Forall _ _ _ _ _ body) = s
-  each
-    (loc =>
-      recordInstanceFileBound env.teDyn.dcModule (ELoc loc (EVar x)) body ty)
-    env.teDyn.dcModule.mcLoc
-  ty
-
-instantiateOccurrence : TcEnv -> String -> Int -> Scheme -> Mono
-instantiateOccurrence env x id s = match lookupMethodRow env x
+inferVarSchemeId env x id s = match lookupMethodRow env x
   Some _ =>
     let inst = instantiateVarTrackedWithSubst env x id s
     recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
@@ -1718,8 +1736,9 @@ beginsWithSpan None _ = False
 -- other program is inferred in the plain order, so no diagnostic moves.
 export
 inferExpected : TcEnv -> Expr -> Mono -> Mono
-inferExpected env (ELoc l e) expected =
-  inferExpected (envAt (Some l) env) e expected
+inferExpected env (located@(ELoc l e)) expected
+  | isSome (occurrenceName e) = infer env located
+  | otherwise = inferExpected (envAt (Some l) env) e expected
 -- A lambda meeting a known arrow takes the arrow's domains as its parameters
 -- before its body is inferred, so a signed `f = p => …` sees `String @κ` the
 -- way a clause `f p = …` does.

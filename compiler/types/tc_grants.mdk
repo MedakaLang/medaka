@@ -51,6 +51,7 @@ import types.effect_authority.{
   Authority(..),
   Authvar(..),
   authHasVars,
+  authNorm,
   authSub,
   authvarName,
 }
@@ -62,6 +63,7 @@ import types.effect_rows.{
   atomAuth,
   atomKey,
   narrowFileAtom,
+  pureRow,
   rowFlat,
 }
 import types.repr.{
@@ -87,12 +89,13 @@ import frontend.ast.{
   TyConOrigin(..),
   Lit(..),
 }
-import map.{Map, split}
+import map.{Map, entries, split}
 import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
 import support.util.{
-  anyList, filterList, isEmptyL, isNonEmptyL, lookupAssoc, reverseL
+  anyList, fallthroughName, filterList, isEmptyL, isNonEmptyL, listLen,
+  lookupAssoc, reverseL
 }
 import list.{reverse}
 import types.route_key.{ifaceWordOf}
@@ -495,6 +498,10 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
       (candidate => match candidate
         FunctionInSlot e ty actual scope =>
           recordSlotBoundAt mctx scope e ty actual
+        InstanceOf e scheme ty scope =>
+          recordInstanceBoundAt mctx scope e scheme ty
+        ComposedOf e parts ty scope =>
+          recordCompositionBoundAt mctx scope e parts ty
         FunctionBody body arity ty scope =>
           recordFunctionBoundAt mctx scope body arity ty
         CalledAtRow callee row scope forcing =>
@@ -596,20 +603,42 @@ hasFileBoundValue t = match normalize t
 export
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 recordValueFileBound mctx e ty actual =
-  match mctx.mcCells.openEffectScopes.value
-    [] => recordSlotBoundAt mctx (captureScope mctx ()) e ty actual
-    _ =>
-      if mayBeFunction ty && mayBeFunction actual then
-        mctx.mcCells.fileBoundCandidates :=
-          FunctionInSlot e ty actual (captureScope mctx ())
-            :: mctx.mcCells.fileBoundCandidates.value
+  if mayBeFunction ty && mayBeFunction actual && not (isFallthrough e) then
+    let scope = captureScope mctx ()
+    if isEmptyL mctx.mcCells.openEffectScopes.value then
+      recordSlotBoundAt mctx scope e ty actual
+    else
+      holdFileBound mctx (FunctionInSlot e ty actual scope)
 
--- A function is bounded by its own type from where it is made
--- (`recordClauseFileBound`), so only a use at another row bounds it again.
+holdFileBound : ModuleCtx -> FileBoundCandidate -> Unit
+holdFileBound mctx candidate =
+  mctx.mcCells.fileBoundCandidates :=
+    candidate :: mctx.mcCells.fileBoundCandidates.value
+
+-- The arm desugaring adds after a clause's last guard: it returns to no slot.
+export
+isFallthrough : Expr -> Bool
+isFallthrough (EApp (EVar name) _) = name == fallthroughName
+isFallthrough (EApp (ERef name _) _) = name == fallthroughName
+isFallthrough _ = False
+
+-- A function is bounded at its own row wherever that row is made: at its body
+-- (`recordClauseFileBound`), at an instance (`recordInstanceFileBound`) and at a
+-- composition (`recordCompositionFileBound`).  So only a use at another row bounds it
+-- again, at that row.  A function read out of a container can have been stored before its
+-- row was closed, so the use bounds it at the row it had there too.
 recordSlotBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
 recordSlotBoundAt mctx scope e ty actual =
-  if hasFileBoundValue ty && not (sameRows ty actual) then
-    recordValueBoundAt mctx scope e ty
+  if not (sameRows ty actual) then
+    if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
+    if hasFileBoundValue actual && not (isLambda e) then
+      recordValueBoundAt mctx scope e actual
+
+export
+isLambda : Expr -> Bool
+isLambda (ELoc _ e) = isLambda e
+isLambda (ELam _ _) = True
+isLambda _ = False
 
 -- The arrows a function of type [a] ends with have the rows of [b]'s.
 sameRows : Mono -> Mono -> Bool
@@ -619,20 +648,89 @@ sameRows a b = match (normalize a, normalize b)
   (TFun _ r x, TFun _ s y) => rowSame r s && sameRows x y
   (x, y) => not (mayBeFunction x) && not (mayBeFunction y)
 
--- A name of the scheme body [scheme] is used at its instance [ty].  An open tail beside
--- a file atom takes its bound from the instance: no row bounded the function before.
+-- The name [e], of scheme body [scheme], is used at the instance [ty].  A row of [ty]
+-- that no body was bounded at is bounded here (`madeByInstance`).
 export
 recordInstanceFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 recordInstanceFileBound mctx e scheme ty =
-  if hasOpenFileRow scheme then recordValueFileBound mctx e ty scheme
+  if rowsMayAbsorb scheme then
+    let scope = captureScope mctx ()
+    if isEmptyL mctx.mcCells.openEffectScopes.value then
+      recordInstanceBoundAt mctx scope e scheme ty
+    else
+      holdFileBound mctx (InstanceOf e scheme ty scope)
 
-hasOpenFileRow : Mono -> Bool
-hasOpenFileRow t = match normalize t
-  TFun _ row result =>
-    let (atoms, tails) = rowFlat row
-    isNonEmptyL tails && anyList narrowFileAtom atoms || hasOpenFileRow result
-  TQual inner _ => hasOpenFileRow inner
+recordInstanceBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
+recordInstanceBoundAt mctx scope e scheme ty =
+  if hasFileBoundValue ty && madeByInstance scheme ty then
+    recordValueBoundAt mctx scope e ty
+
+-- Some arrow of a scheme has a row an instance can make narrower than its body's own
+-- bound: a named authority, or a tail beside a file atom or another tail.
+rowsMayAbsorb : Mono -> Bool
+rowsMayAbsorb scheme = match normalize scheme
+  TFun _ row result => rowMayAbsorb row || rowsMayAbsorb result
+  TQual inner _ => rowsMayAbsorb inner
   _ => False
+
+rowMayAbsorb : EffRow -> Bool
+rowMayAbsorb row =
+  let (atoms, tails) = rowFlat row
+  let files = filterList narrowFileAtom atoms
+  anyList (a => authHasVars (atomAuth a)) files
+    || isNonEmptyL tails && (isNonEmptyL files || listLen tails > 1)
+
+-- An instance joins what the scheme kept apart: `<e | f>` at `cfg/*` and
+-- `cfg/link/*` is `cfg/*`, which bounds neither the body nor the callbacks.  Two
+-- schemes keep nothing apart.  A row that is one tail performs through callbacks
+-- alone, each bounded at that row; and one named authority that is still one at the
+-- instance is the same grant.
+madeByInstance : Mono -> Mono -> Bool
+madeByInstance scheme ty = match (normalize scheme, normalize ty)
+  (TQual s _, t) => madeByInstance s t
+  (s, TQual t _) => madeByInstance s t
+  (TFun _ r s, TFun _ u t) =>
+    rowMayAbsorb r && not (oneAuthorityEach r u) || madeByInstance s t
+  _ => False
+
+oneAuthorityEach : EffRow -> EffRow -> Bool
+oneAuthorityEach r u = match (rowFlat r, rowFlat u)
+  (([a], []), ([b], [])) => isOneAuthority a && isOneAuthority b
+  _ => False
+
+isOneAuthority : Atom -> Bool
+isOneAuthority atom = match authNorm (atomAuth atom)
+  AVar _ => True
+  _ => False
+
+-- The composition [e] of functions of types [parts] has the type [ty].  Its row joins
+-- theirs, and no body has the joined row.
+export
+recordCompositionFileBound : ModuleCtx -> Expr -> List Mono -> Mono -> Unit
+recordCompositionFileBound mctx e parts ty =
+  let scope = captureScope mctx ()
+  if isEmptyL mctx.mcCells.openEffectScopes.value then
+    recordCompositionBoundAt mctx scope e parts ty
+  else
+    holdFileBound mctx (ComposedOf e parts ty scope)
+
+recordCompositionBoundAt : ModuleCtx ->
+  ScopeId ->
+  Expr ->
+  List Mono ->
+  Mono ->
+  Unit
+recordCompositionBoundAt mctx scope e parts ty =
+  let own = performedRow 1 ty
+  if hasFileBoundValue ty
+    && not (all (part => performsWithin own part) parts) then
+    recordValueBoundAt mctx scope e ty
+
+-- A function of type [part] performs nothing, or the row [own] exactly.
+performsWithin : Option EffRow -> Mono -> Bool
+performsWithin own part = match (own, performedRow 1 part)
+  (Some row, Some r) => rowSame r row || rowSame r pureRow
+  _ => True
 
 -- A call runs inside the file bound of the row it performs, the row of the
 -- arrow [callee] is applied at (EFFECTS-SEMANTICS §2.3), whatever that function
@@ -753,6 +851,29 @@ refuseUnplacedFileBounds mctx mid =
     (optionOr [] (omLookup key st.gsValueBounds.value))
   st.gsBounds := omDelete key st.gsBounds.value
   st.gsValueBounds := omDelete key st.gsValueBounds.value
+
+-- The grant pass has rebuilt module [mid].  A bound whose site it never met would leave
+-- its expression running unbound, so each is an error.
+export
+refuseLostFileBounds : ModuleCtx -> String -> Unit
+refuseLostFileBounds mctx mid =
+  let st = mctx.mcGraph.graphRun.grants
+  each
+    ((_, held) =>
+      each ((row, _) => unplacedFileBound mctx (ppMonosShared [TEff row])) held)
+    (unplacedSites
+      st.gsPlacedBodies.value
+      (moduleValueBounds mid st.gsBounds.value))
+  each
+    ((_, held) =>
+      each ((ty, _) => unplacedFileBound mctx (ppMonosShared [ty])) held)
+    (unplacedSites
+      st.gsPlacedValues.value
+      (moduleValueBounds mid st.gsValueBounds.value))
+
+unplacedSites : OrdMap Unit -> OrdMap a -> List (String, a)
+unplacedSites placed recorded =
+  filterList (entry => not (omHasKey (fst entry) placed)) (entries recorded)
 
 unplacedFileBound : ModuleCtx -> String -> Unit
 unplacedFileBound mctx bound =
