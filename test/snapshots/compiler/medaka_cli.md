@@ -1,5 +1,5 @@
 # META
-source_lines=3847
+source_lines=3835
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
