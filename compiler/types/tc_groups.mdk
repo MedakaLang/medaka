@@ -1388,22 +1388,18 @@ checkSigsOverExpansive : TcEnv ->
   OrdMap (List (List Pat, Expr)) ->
   List ScopedMember ->
   Unit
--- Bound: the where-go form does not check here: the module's `import map as`
--- alias makes the local Foldable receiver resolve to Map (#4894); keep the threaded form.
--- lint-disable-next-line rule-threaded-invariant
-checkSigsOverExpansive _env _ [] = ()
-checkSigsOverExpansive env grouped (member :: rest) =
-  let m = member.smName
-  if isNonEmptyL member.smDeclaredVars.value
-    && not (memberIsValue env grouped member) then
-    each
-      (ty =>
-        pushTypeError
-          env.teDyn.dcModule
-          TSigOverExpansive
-          (sigOverExpansiveMsg m ty))
-      (declaredTypeOf env.teDyn.dcModule m)
-  checkSigsOverExpansive env grouped rest
+checkSigsOverExpansive env grouped members = each check members
+  where
+    check member =
+      if isNonEmptyL member.smDeclaredVars.value
+        && not (memberIsValue env grouped member) then
+        each
+          (ty =>
+            pushTypeError
+              env.teDyn.dcModule
+              TSigOverExpansive
+              (sigOverExpansiveMsg member.smName ty))
+          (declaredTypeOf env.teDyn.dcModule member.smName)
 
 memberIsValue : TcEnv -> OrdMap (List (List Pat, Expr)) -> ScopedMember -> Bool
 memberIsValue env grouped member =
