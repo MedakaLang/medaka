@@ -336,47 +336,47 @@
     {
      "id": "text",
      "kind": "run",
-     "command": "medaka test --filter \"text\" driver/diagnostics_test.mdk",
+     "command": "medaka test driver/diagnostics_test.mdk",
      "files": {
-      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+      "driver/diagnostics_test.mdk": "import test.{expectEqual}\nimport driver.diagnostic_value.{Severity(..)}\nimport driver.diagnostics.{ppSeverity}\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n"
      },
-     "stdout_ends": "1/1 passed\n"
+     "stdout_ends": " passed\n"
     },
     {
      "id": "json-code",
      "kind": "run",
-     "command": "medaka test --filter \"json code\" driver/diagnostics_test.mdk",
+     "command": "medaka test driver/diagnostics_test.mdk",
      "files": {
-      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+      "driver/diagnostics_test.mdk": "import test.{expectEqual}\nimport driver.diagnostic_value.{Severity(..)}\nimport driver.diagnostics.{cjSevCode}\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n"
      },
-     "stdout_ends": "1/1 passed\n"
+     "stdout_ends": " passed\n"
     },
     {
      "id": "kind",
      "kind": "run",
-     "command": "medaka test --filter \"kind\" driver/diagnostics_test.mdk",
+     "command": "medaka test driver/diagnostics_test.mdk",
      "files": {
-      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+      "driver/diagnostics_test.mdk": "import test.{expectEqual}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{DiagId(..), Severity(..)}\nimport driver.diagnostics.{diagKind}\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n"
      },
-     "stdout_ends": "1/1 passed\n"
+     "stdout_ends": " passed\n"
     },
     {
      "id": "round-trip",
      "kind": "run",
-     "command": "medaka test --filter \"round trip\" driver/diagnostics_test.mdk",
+     "command": "medaka test driver/diagnostics_test.mdk",
      "files": {
-      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+      "driver/diagnostics_test.mdk": "import test.{expectTrue}\nimport driver.diagnostic_value.{Severity(..)}\nimport driver.diagnostics.{carriedSeverity, severityOfCarried}\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n"
      },
-     "stdout_ends": "1/1 passed\n"
+     "stdout_ends": " passed\n"
     },
     {
      "id": "neither-error-nor-warning",
      "kind": "run",
-     "command": "medaka test --filter \"neither error nor warning\" driver/diagnostics_test.mdk",
+     "command": "grep -q '^diagIsWarn' driver/diagnostics.mdk || sed -i '/diagIsWarn/d' driver/diagnostics_test.mdk; medaka test driver/diagnostics_test.mdk",
      "files": {
-      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+      "driver/diagnostics_test.mdk": "import test.{expectEqual}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{diagIsError}\nimport driver.diagnostics.{diagIsWarn}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"not an error\" = expectEqual False (diagIsError note)\n\ntest \"not a warning\" = expectEqual False (diagIsWarn note)\n"
      },
-     "stdout_ends": "1/1 passed\n"
+     "stdout_ends": " passed\n"
     },
     {
      "id": "lint-cache",

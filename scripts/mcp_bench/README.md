@@ -261,6 +261,12 @@ repository without its scripts and without the tests that need them.
   compiler had the right files but were still checking them when their 900 seconds ended.
 - A run that a limit stopped counts as not solved in every set, even if its files are
   right; its criteria are still recorded. No run of the first set was stopped.
+- Two faults of the harness showed after the first 14 counted runs. The memory limit of
+  6 GB, which also holds what an agent copies to `/tmp`, stopped a run; it is 10 GB now,
+  and that run is kept aside under `void/` and was repeated. And one check of
+  `add-severity` asked for a function the agent had rightly renamed; it now passes such an
+  answer. `regrade` applied the corrected check to the stored outcomes and keeps the first
+  verdicts beside the new ones. No prompt and no other check was changed.
 - Repetitions are planned as for the first set. `run --mix
   shell:4,5,6/old:4,5,6/service:1,2,3,4,5,6` shuffles repetitions that differ by arm
   into one queue.

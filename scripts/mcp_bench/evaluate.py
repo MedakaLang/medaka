@@ -5,6 +5,7 @@
     evaluate.py isolation  show from inside a trial what it can and cannot reach
     evaluate.py run        run trials: --arms, --reps, --tasks, --jobs, --label
     evaluate.py judge      have a separate model judge the criteria that need reading
+    evaluate.py regrade    grade stored outcomes again, after a check was corrected
     evaluate.py report     write the results JSON and print the table
 
 Everything it reads and writes besides the task files is under --root:
@@ -35,7 +36,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 CREDENTIALS = pathlib.Path("/root/.claude/.credentials.json")
 MODEL, JUDGE_MODEL, EFFORT = "claude-sonnet-5-6", "claude-opus-5-6", "medium"
-SECONDS, DOLLARS, MEMORY = 900, 1.25, "6G"
+SECONDS, DOLLARS, MEMORY = 900, 1.25, 10  # MEMORY in GB
 BUILTIN = "Bash,Read,Grep,Glob,Edit,Write"
 API_HOSTS = {"api.anthropic.com"}
 PROJECT = "/home/dev/project"
@@ -175,7 +176,7 @@ def sandbox(root, name, work, command, *, seconds, model=False, service=False, e
             "/root", "/home", "/opt", "/var", "/var/tmp", "/tmp", "/srv", "/mnt", "/media", "/run")),
         *(f"InaccessiblePaths={p}" for p in strangers), *binds,
         "ProtectSystem=strict", "PrivateNetwork=yes", "PrivatePIDs=yes",
-        "NoNewPrivileges=yes", "CapabilityBoundingSet=", f"MemoryMax={MEMORY}", "MemorySwapMax=0", "TasksMax=512",
+        "NoNewPrivileges=yes", "CapabilityBoundingSet=", f"MemoryMax={MEMORY}G", "OOMPolicy=continue", "MemorySwapMax=0", "TasksMax=512",
         f"RuntimeMaxSec={seconds}", "KillMode=control-group", f"WorkingDirectory={PROJECT}", "Nice=5",
     ]
     env = ["HOME=/home/dev", "TMPDIR=/tmp", "PATH=/opt/medaka:/opt/claude:/usr/bin:/bin", "LANG=C.UTF-8", *env]
@@ -330,14 +331,18 @@ def spent(root):
     return total
 
 
+def free_gigabytes():
+    return int(re.search(r"MemAvailable:\s+(\d+)", pathlib.Path("/proc/meminfo").read_text())[1]) / 1e6
+
+
 def wait_for_room(args, seconds):
-    """Waits until the box is quiet enough and the CLI's sign-in outlasts a trial."""
+    """Waits until the box has room for a trial and the CLI's sign-in outlasts it."""
     while True:
         left = json.loads(CREDENTIALS.read_text())["claudeAiOauth"]["expiresAt"] / 1000 - time.time()
         if left < seconds + 120:
             # A call outside the sandbox lets the CLI renew its own sign-in; a trial cannot write it.
             print(f"sign-in ends in {left:.0f}s, waiting for the CLI to renew it", flush=True)
-        elif os.getloadavg()[0] < args.max_load:
+        elif os.getloadavg()[0] < args.max_load and free_gigabytes() > MEMORY:
             return
         time.sleep(20)
 
@@ -412,6 +417,25 @@ def run(args, tasks, projects):
             if one.exception():
                 print("harness error:", repr(one.exception()), flush=True)
     print(f"spent so far: ${spent(args.root):.2f}")
+
+
+def regrade(args, tasks, projects):
+    """Grades the stored outcomes again after a check was corrected, and keeps the first verdicts."""
+    for path in sorted((args.root / "results" / args.label).glob("*/result.json")):
+        result = json.loads(path.read_text())
+        for task in (t for t in tasks if t["id"] == result["task"]):
+            with tempfile.TemporaryDirectory(dir=args.root / "run") as scratch:
+                work = pathlib.Path(scratch) / "work"
+                materialize(task, projects, args.root, work)
+                before = snapshot(work)
+            after = {k: v for k, v in before.items() if k not in result["deleted"]}
+            after |= {k: v.encode() for k, v in result["changed"].items()}
+            verdicts = grade(args, task, before, after, result["answer"], f"again-{result['run']}")
+            if [mark(v) for v in verdicts] != [mark(v) for v in result["verdicts"]]:
+                result.setdefault("first_verdicts", result["verdicts"])
+                result["verdicts"] = verdicts
+                path.write_text(json.dumps(result, indent=1))
+            print(result["run"], " ".join(mark(v) for v in verdicts), flush=True)
 
 
 def blind(text):
@@ -563,7 +587,7 @@ def isolation(args, _tasks, _projects):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("verb", choices=["check", "isolation", "run", "judge", "report"])
+    parser.add_argument("verb", choices=["check", "isolation", "run", "judge", "regrade", "report"])
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path("/var/tmp/mcp-eval"))
     parser.add_argument("--label", default="main", help="the directory of these results")
     parser.add_argument("--arms", type=lambda s: s.split(","), default=["shell", "old"])
