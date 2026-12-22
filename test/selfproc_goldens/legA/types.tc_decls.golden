@@ -11,6 +11,8 @@ aliasDfsVisit : Map String (List String) -> Ref (Map String Unit) -> Ref (List S
 aliasDfsVisitAll : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
 aliasDfsVisitNeighbors : Map String (List String) -> Ref (Map String Unit) -> Ref (List String) -> Ref (Map String Unit) -> Ref (List String) -> List String -> Unit
 aliasExpansionStep : List (TabKey, (List String, Ty)) -> Ty -> Option (TabKey, Ty)
+aliasNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
+aliasNormalMethod : List (TabKey, (List String, Ty)) -> IfaceMethod -> IfaceMethod
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
 ambiguousExportRows : String -> Map String (List (String, String)) -> List (String, List String)
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
@@ -73,7 +75,6 @@ graphAliasRow : Decl -> List (TabKey, (List String, Ty))
 groupDefinerPairs : Map String (List (String, String)) -> List (String, (String, String)) -> Map String (List (String, String))
 headAnnotTy : ModuleCtx -> Ty -> Mono
 ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
-implHeadNormalDecl : List (TabKey, (List String, Ty)) -> Decl -> Decl
 implHeadScope : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono)
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
 inferParamRowAtoms : GraphCtx -> List String -> List Variant -> List (List Atom)

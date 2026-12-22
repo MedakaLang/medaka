@@ -69,6 +69,7 @@ noteRouteWalkCut : ReqWalk -> Unit
 noteSelection : SiteCtx -> ImplEnv -> Option IfaceRef -> List Mono -> List KeyEntry -> Option KeyEntry -> Unit
 occurrenceGoalOf : ModuleCtx -> String -> Mono -> List (String, Mono) -> Option ClassPredicate
 occurrenceParamMonos : ModuleCtx -> String -> Mono -> List (String, Mono) -> Option (List Mono)
+occurrenceVector : ModuleCtx -> String -> Mono -> Mono -> List (String, Mono) -> List Mono
 paramMonoOf : List (String, Mono) -> String -> Mono
 pickMostSpecificEntry : SiteCtx -> ImplEnv -> Option IfaceRef -> List Mono -> List KeyEntry -> Option KeyEntry
 positionBindings : List Ty -> List Mono -> List (String, Mono) -> Option (List (String, Mono))
