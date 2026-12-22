@@ -157,6 +157,8 @@ import types.tc_unify.{
 }
 import types.tc_decls.{
   astTypeFreshTbl,
+  declaredVarMonos,
+  sigVarsIn,
   instantiateSigTracked,
   sigToSchemeTvs,
   headAnnotTy,
@@ -3079,14 +3081,14 @@ preunifySigsEx mctx xs0 = go xs0
           member.smSigned := True
           let (signedMono, tvs, sigVars, forceBound) =
             instantiateSigTracked mctx ty
+          let valueRows = effectRoots signedMono Map.empty
+          let valueAuths = authRoots signedMono Map.empty
+          member.smDeclaredVars :=
+            declaredVarMonos tvs (sigVarsIn valueRows valueAuths sigVars)
           member.smDeclaredRoots :=
-            effectRowRoots
-              (optionOr pureRow forceBound)
-              (effectRoots signedMono Map.empty)
+            effectRowRoots (optionOr pureRow forceBound) valueRows
           member.smDeclaredAuths :=
-            authRowRoots
-              (optionOr pureRow forceBound)
-              (authRoots signedMono Map.empty)
+            authRowRoots (optionOr pureRow forceBound) valueAuths
           member.smForceBound := forceBound
           let (declaredScheme, declaredTvs, declaredSigVars) =
             sigToSchemeTvs mctx ty

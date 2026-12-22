@@ -65,6 +65,7 @@ import types.tc_diag_text.{
   letRecNonFunctionMsg,
   missingConstraintMsg,
   missingConstraintVecMsg,
+  escapedSigVarsMsg,
   sigOverExpansiveMsg,
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
@@ -85,6 +86,7 @@ import types.tc_diag.{
   boundaryOwnsOpen, pushTypeError, pushTypeErrorAt, pushTypeErrorOnceAt
 }
 import types.tc_unify.{
+  escapedVariables,
   generalizeBindingDeclared,
   lowerAuthLevels,
   lowerRowLevels,
@@ -176,6 +178,7 @@ import support.util.{
   dedupBy,
   filterList,
   isEmptyL,
+  isNonEmptyL,
   joinWith,
   lenKey,
   listLen,
@@ -1439,18 +1442,27 @@ sccSchemes env _sigs grouped _isLetrec residuals index0 members = go index0 memb
     go _ [] = []
     go index (member :: rest) =
       let m = member.smName
-      let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
-      (
-          m,
-          genBindingRestricted
-            env.teDyn
-            member.smDeclaredAuths.value
-            (residualsOf index residuals)
-            isVal
-            (memberForce member)
-            member.smMono,
-        )
-        :: go (index + 1) rest
+      let isVal = memberIsValue env grouped member
+      let inferred =
+        genBindingRestricted
+          env.teDyn
+          member.smDeclaredAuths.value
+          (residualsOf index residuals)
+          isVal
+          (memberForce member)
+          member.smMono
+      let published =
+        if isVal && isNonEmptyL (escapedSigVariables env member) then
+          optionOr inferred (contractSchemeOf member)
+        else
+          inferred
+      (m, published) :: go (index + 1) rest
+
+-- The scheme a signature states.  A member `checkSigsEscaped` rejects is
+-- published at it, so its uses are not reported for the same mistake.
+contractSchemeOf : ScopedMember -> Option Scheme
+contractSchemeOf member =
+  map (binding => binding.ebValue.vsScheme) member.smRecursive.value
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value
@@ -1494,7 +1506,8 @@ memberClauseIsValue _env (_, _) = True
 
 -- ── polymorphic signature over an expansive body ─────────────────────────────
 -- HM-CORE-SEMANTICS §1 clause 4 / DICT-SEMANTICS §4.1 G2.  A signed member whose
--- signature quantifies a type variable but whose clauses are not syntactic values
+-- signature declares a variable (a type, a row or an authority: the value
+-- restriction keeps all three) but whose clauses are not syntactic values
 -- cannot generalize to what it declares: `sccSchemes` keeps it monomorphic, and
 -- the declared scheme would otherwise be exported over a body that carries no
 -- dictionary parameter — `check` narrowed it silently to its first use while
@@ -1504,20 +1517,66 @@ memberClauseIsValue _env (_, _) = True
 export
 checkSigsOverExpansive : TcEnv ->
   OrdMap (List (List Pat, Expr)) ->
-  List (String, Ty, List (String, Mono)) ->
+  List ScopedMember ->
   Unit
 -- Bound: the where-go form does not check here: the module's `import map as`
 -- alias makes the local Foldable receiver resolve to Map (#4894); keep the threaded form.
 -- lint-disable-next-line rule-threaded-invariant
 checkSigsOverExpansive _env _ [] = ()
-checkSigsOverExpansive env grouped ((m, ty, tvs) :: rest) =
-  if not (isEmpty tvs)
-    && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
-    pushTypeError
-      env.teDyn.dcModule
-      TSigOverExpansive
-      (sigOverExpansiveMsg m ty)
+checkSigsOverExpansive env grouped (member :: rest) =
+  let m = member.smName
+  if isNonEmptyL member.smDeclaredVars.value
+    && not (memberIsValue env grouped member) then
+    each
+      (ty =>
+        pushTypeError
+          env.teDyn.dcModule
+          TSigOverExpansive
+          (sigOverExpansiveMsg m ty))
+      (declaredTypeOf env.teDyn.dcModule m)
   checkSigsOverExpansive env grouped rest
+
+memberIsValue : TcEnv -> OrdMap (List (List Pat, Expr)) -> ScopedMember -> Bool
+memberIsValue env grouped member =
+  allList (memberClauseIsValue env) (clausesOf member.smName grouped)
+
+declaredTypeOf : ModuleCtx -> String -> Option Ty
+declaredTypeOf mctx name = omLookup name mctx.mcCells.sigTyMapRef.value
+
+-- A value member's declared variable that an older binding holds
+-- (`escapedVariables`): the body passed it to a binding evaluated once, whose
+-- one type every use shares.  Runs once the group's level is closed.  An
+-- expansive member is `checkSigsOverExpansive`'s case.
+export
+checkSigsEscaped : TcEnv ->
+  OrdMap (List (List Pat, Expr)) ->
+  List ScopedMember ->
+  Unit
+checkSigsEscaped env grouped members =
+  each (checkSigEscaped env grouped) members
+
+escapedSigVariables : TcEnv -> ScopedMember -> List String
+escapedSigVariables env member =
+  escapedVariables env.teDyn.dcModule member.smDeclaredVars.value
+
+checkSigEscaped : TcEnv ->
+  OrdMap (List (List Pat, Expr)) ->
+  ScopedMember ->
+  Unit
+checkSigEscaped env grouped member =
+  let mctx = env.teDyn.dcModule
+  match escapedSigVariables env member
+    [] => ()
+    escaped if memberIsValue env grouped member =>
+      each
+        (ty =>
+          pushTypeErrorOnceAt
+            mctx
+            TTypeTooGeneral
+            (firstTyLoc ty)
+            (escapedSigVarsMsg member.smName escaped))
+        (declaredTypeOf mctx member.smName)
+    _ => ()
 
 -- ── signature-too-general check ──────────────────────────────────────────────
 -- After body inference, the declared signature's type variables must map to

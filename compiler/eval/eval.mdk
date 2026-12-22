@@ -2948,9 +2948,13 @@ nulRefused : Confine -> Value e
 nulRefused (Presence _) = VBool False
 nulRefused _ = tokenErr "EINVAL" nulMessage
 
--- The stream answer to a NUL path: kind 4 is `mdk_file_error_kind(EINVAL)`.
+-- `mdk_file_error_kind(EINVAL)`.
+einvalKind : Int
+einvalKind = 4
+
+-- The stream answer to a NUL path.
 nulStreamErr : Value e
-nulStreamErr = VCon "Err" [VTuple [VInt 4, VString nulMessage]]
+nulStreamErr = VCon "Err" [VTuple [VInt einvalKind, VString nulMessage]]
 
 confinedBy : Bool ->
   Confine ->

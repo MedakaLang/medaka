@@ -54,6 +54,7 @@ import types.tc_mono.{
   cellIdSet,
   containsI,
   dedupI,
+  effectRoots,
   effvarLevel,
   headTyconMono,
   headTyconNameMono,
@@ -490,10 +491,18 @@ unifyJoinRows mctx isIndex r1 r2 =
     v3 :: _ => recordAbsorptions mctx (dA ++ dB) v3
     [] => ()
 
+-- Solves a flexible cell.  The solution takes the cell's level, as a type
+-- variable's does (`occursAdjust`): a row that reaches an older binding belongs
+-- to that binding, so no inner scope quantifies what it holds.
+bindRow : Ref Effvar -> EffRow -> Unit
+bindRow cell row =
+  lowerRowLevels (effvarLevel cell) row
+  linkRow cell row
+
 bindEach : List (Ref Effvar) -> EffRow -> Unit
 bindEach [] _ = ()
 bindEach (c :: cs) row =
-  linkRow c row
+  bindRow c row
   bindEach cs row
 
 -- the open side's atoms [dOpen] escaping the closed side's bound: the plain
@@ -553,7 +562,7 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
             "a caller-chosen effect row cannot be required to contain <\{renderAtoms missing}>; declare those effects as labels beside the row variable"
         else
           let next = freshEffvarAt dyn.dcModule.mcGraph (effvarLevel v1)
-          linkRow v1 (EffRow missing (Some next))
+          bindRow v1 (EffRow missing (Some next))
           recordAbsorptions dyn.dcModule missing next
   -- BOTH-OPEN arm (v1 /= v2): two distinct open tails.  Merges each side's
   -- missing atoms (atomsDiff l2 l1, atomsDiff l1 l2) into a shared fresh tail v3
@@ -585,11 +594,10 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
     if isRigidCell dyn.dcModule v1 || isRigidCell dyn.dcModule v2 then
       dyn.dcModule.mcCells.rigidEffvarsRef :=
         IdMap.insert (effvarId v3) () dyn.dcModule.mcCells.rigidEffvarsRef.value
-    linkRow v1 (EffRow d21 (Some v3))
-    linkRow v2 (EffRow d12 (Some v3))
+    bindRow v1 (EffRow d21 (Some v3))
+    bindRow v2 (EffRow d12 (Some v3))
     -- #839 2a: both diffs vanish into the shared fresh tail v3; record them
-    -- against v3 (the surviving tail).  The setRef links above are UNCHANGED —
-    -- d21/d12 are the same values inlined before, so unification is byte-identical.
+    -- against v3 (the surviving tail).
     recordAbsorptions dyn.dcModule (d21 ++ d12) v3
 -- OPEN~CLOSED / CLOSED~OPEN arms: GUARDED — each runs effectLeakCheck (atomsEscape …),
 -- §5's binding-boundary escape check (:339-351), checking the OPEN side's labels against
@@ -597,10 +605,10 @@ unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 (Some v2))
 -- the guarded direction.)
 unifyRowPlain dyn (EffRow l1 (Some v1)) (EffRow l2 None) =
   effectLeakCheck dyn.dcModule (atomsEscape dyn.dcModule.mcGraph l1 l2) l2
-  linkRow v1 (EffRow (atomsDiff l2 l1) None)
+  bindRow v1 (EffRow (atomsDiff l2 l1) None)
 unifyRowPlain dyn (EffRow l1 None) (EffRow l2 (Some v2)) =
   effectLeakCheck dyn.dcModule (atomsEscape dyn.dcModule.mcGraph l2 l1) l1
-  linkRow v2 (EffRow (atomsDiff l1 l2) None)
+  bindRow v2 (EffRow (atomsDiff l1 l2) None)
 -- CLOSED~CLOSED arm: EQUALITY, via `closedRowEqCheck` (#2557).  Two written rows
 -- have no tail to bind and this unifier has no expected/actual role, so the only
 -- sound symmetric verdict is that the atom sets match.  A silent no-op here is wrong:
@@ -735,7 +743,7 @@ indexOpenClosed mctx lOpen v lClosed =
     mctx
     (indexAtomsCovered mctx (atomsEscape mctx.mcGraph lOpen lClosed) lClosed)
     lClosed
-  linkRow v (EffRow (atomsDiff lClosed lOpen) None)
+  bindRow v (EffRow (atomsDiff lClosed lOpen) None)
 
 -- The atoms of [escaping] whose label [bound] does not carry.  An escaping
 -- atom whose label the bound does carry is not missing from it: its
@@ -835,6 +843,7 @@ ioJoinClause gctx atoms =
 -- as local to the arm after it escaped through the row).
 export
 lowerRowLevels : Int -> EffRow -> Unit
+lowerRowLevels _ (EffRow [] None) = ()
 lowerRowLevels level r =
   let (atoms, members) = rowFlat r
   lowerMembers level members
@@ -1827,6 +1836,28 @@ lowerToCurrent mctx t = match normalize t
     lowerAuthLevels mctx.mcCells.currentLevel.value q
     lowerToCurrent mctx a
 
+-- The declared variables among [vars], a type variable, a row or an authority
+-- each, that a binding older than the just-closed scope now holds.  That
+-- binding has one type, so such a variable is no longer the caller's to choose
+-- (EFFECTS-SEMANTICS §5.1).  One solved to anything but a variable is not
+-- listed: the checks of what a body requires report it.
+export
+escapedVariables : ModuleCtx -> List (String, Mono) -> List String
+escapedVariables mctx vars =
+  let outer = mctx.mcCells.currentLevel.value
+  map fst (filterList (p => variableEscaped outer (snd p)) vars)
+
+variableEscaped : Int -> Mono -> Bool
+variableEscaped outer m = match normalize m
+  TVar cell => tyvarLevel cell <= outer
+  TEff row => match rowFlat row
+    ([], [cell]) => effvarLevel cell <= outer
+    _ => False
+  TAuth q => match authNorm q
+    AVar cell => authvarLevel cell <= outer
+    _ => False
+  _ => False
+
 freeGenVars : Int -> Mono -> List Int
 freeGenVars lvl t = match normalize t
   TVar cell => if tyvarLevel cell > lvl then [tyvarId cell] else []
@@ -1914,6 +1945,13 @@ freshEffSubst _mctx [] = []
 freshEffSubst mctx (id :: rest) =
   let cell = freshInferenceEffvar mctx ()
   (id, cell) :: freshEffSubst mctx rest
+
+-- A record's row parameters, freshened for one use.  Each is a slot of the
+-- record's own type [result], so they are read off it.
+export
+freshRecordRows : ModuleCtx -> Mono -> List (Int, Ref Effvar)
+freshRecordRows mctx result =
+  freshEffSubst mctx (IdMap.keys (effectRoots result Map.empty))
 
 -- A use freshens each quantified authority to a flexible variable of the
 -- current scope.  The fresh cell copies the binder's domain and name from the

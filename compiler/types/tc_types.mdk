@@ -2929,7 +2929,7 @@ public export data ExistentialScope = ExistentialScope (List (Ref Authvar)) Int
 -- One record instantiation's substitution: its type params and its
 -- authorities, applied together to any field on demand.
 public export data RecordSubst =
-  RecordSubst (List (Int, Mono)) (List (Int, Authority))
+  RecordSubst (List (Int, Mono)) (List (Int, Ref Effvar)) (List (Int, Authority))
 
 -- One explicit description of a numeric-defaulting boundary.  Member and local-group
 -- boundaries carry the just-exited HM level used by BOTH defaulting and ambiguity
@@ -3392,6 +3392,7 @@ public export data MethodBodyInstance = MethodBodyInstance {
   mbiCheckedForce : Unit -> EffRow,
   mbiSigVars : SigVars,
   mbiSurvivors : List (String, Mono),
+  mbiDeclared : List (String, Mono),
   mbiNamedVars : List (String, Mono),
   mbiDictSlots : List Int,
   mbiTypeSubst : List (Int, Mono),
@@ -3417,12 +3418,16 @@ public export data MethodBodyCheck = MethodBodyCheck {
 -- lint-disable-next-line rule-clone-type
 public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 
+-- [smDeclaredVars]: every variable the member's declared type leaves to a caller,
+-- under its written name: a type variable, a row (`TEff`) or an authority
+-- (`TAuth`).
 public export data ScopedMember = ScopedMember {
   smName : String,
   smMono : Mono,
   smOwned : BindingSummary,
   smDeclaredRoots : Ref (Map Int Unit),
   smDeclaredAuths : Ref (Map Int Unit),
+  smDeclaredVars : Ref (List (String, Mono)),
   smSigned : Ref Bool,
   smRecursive : Ref (Option EnvBinding),
   smForce : Option EffRow,

@@ -188,9 +188,9 @@ import types.tc_infer.{
 }
 import types.tc_groups.{
   checkLetRecDecls, checkRecursiveValue, checkSigConstraintCoverage,
-  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  declRefNames, depGraphMap, groupClauses, groupNames, isLetrecGroup,
-  memberForce, nestedRequireGoals, quantifiableAuthorities,
+  checkSigsEscaped, checkSigsFixedByExpansive, checkSigsOverExpansive,
+  checkSigsTooGeneral, declRefNames, depGraphMap, groupClauses, groupNames,
+  isLetrecGroup, memberForce, nestedRequireGoals, quantifiableAuthorities,
   registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
@@ -1746,6 +1746,7 @@ processSCC outer sigs grouped0 members =
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
+  checkSigsEscaped env2 grouped scopedMembers
   -- PLAN.md #11 (locked §0.2): GROUP-LEVEL + per-binding Num defaulting.  Ground
   -- every ambiguous Num-only var to Int before this group generalizes.  A live var
   -- carried by a declared signature stays caller-determined across both passes;
@@ -1815,7 +1816,7 @@ processSCC outer sigs grouped0 members =
       0
       scopedMembers
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
-  checkSigsOverExpansive env2 grouped sigTvMaps
+  checkSigsOverExpansive env2 grouped scopedMembers
   -- #23 two-hop forward: also record constraints FORWARDED from a constrained
   -- callee (living on the call delta, never in addedObls) into schemeObligationsRef,
   -- so a caller of this group re-instantiates them and its own group can ground the
@@ -1935,6 +1936,7 @@ scopeMembers mctx parent grouped members0 = go members0
           smOwned = owned,
           smDeclaredRoots = Ref Map.empty,
           smDeclaredAuths = Ref Map.empty,
+          smDeclaredVars = Ref [],
           smSigned = Ref False,
           smRecursive = Ref None,
           smForce = force,

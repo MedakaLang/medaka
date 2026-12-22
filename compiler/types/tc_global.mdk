@@ -88,6 +88,8 @@ import types.tc_diag_text.{
   cohPreludeOverlapMsg,
   collapsesTyvarsMsg,
   derivableIface,
+  escapedHeadVarsMsg,
+  escapedMethodVarsMsg,
   implGoalFixesHeadMsg,
   implHeadIndexMsg,
   implHeadQualifierMsg,
@@ -159,6 +161,7 @@ import types.tc_unify.{
   captureScope,
   closeScope,
   enterLevel,
+  escapedVariables,
   exitLevel,
   freshTvMap,
   instantiateMethodTracked,
@@ -176,6 +179,7 @@ import types.tc_decls_types.{
   sigConstraintsOf,
 }
 import types.tc_decls.{
+  declaredVarMonos,
   implHeadScope,
   methodSchemesPure,
   sigToSchemeTvsIn,
@@ -1798,6 +1802,9 @@ inferPlainImpl : TcEnv ->
   List ImplMethod ->
   Unit
 inferPlainImpl env ce cur iface tys methods =
+  -- The head's variables live at a level of their own, below the module's
+  -- bindings and above each body, so one that leaves the impl shows it.
+  enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   inferImplMethods
     env
@@ -1812,6 +1819,8 @@ inferPlainImpl env ce cur iface tys methods =
       env.teDyn.dcModule
       (captureScope env.teDyn.dcModule ())
       methods)
+  exitLevel env.teDyn.dcModule ()
+  checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
 
 -- one impl `impl Iface (List a) requires Iface a where …`: build ONE tyvar map
 -- shared between the head (`List a`) and the requires (`Iface a`) so the body's
@@ -1828,6 +1837,7 @@ inferRequiresImpl : TcEnv ->
   List ImplMethod ->
   Unit
 inferRequiresImpl env rpNames ce cur iface tys reqs methods =
+  enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   let scopedMethods =
     scopeImplMethods
@@ -1854,6 +1864,8 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods =
     rpNames
     reqs
     scopedMethods
+  exitLevel env.teDyn.dcModule ()
+  checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
 
 scopeImplMethods : ModuleCtx ->
   ScopeId ->
@@ -2143,6 +2155,12 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         addedCallObls
     DefaultBody => ()
   exitLevel env.teDyn.dcModule ()
+  checkMethodVarsEscaped
+    env.teDyn.dcModule
+    subject
+    mty
+    inst
+    (orElseLoc (firstExprLoc body) loc)
   -- #518 (S0, silent wrongness): PLAN.md #11 Num defaulting NEVER RAN over a method
   -- body — this path is not a let-group, so nothing grounded its ambiguous
   -- Num vars.  A literal consumed entirely inside the body (`t _ = s [1, 2]`) left
@@ -2309,6 +2327,7 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
     mbiCheckedForce = _ => bindingForceFromAst mctx effMap mtvs mty,
     mbiSigVars = effMap,
     mbiSurvivors = extraMap,
+    mbiDeclared = declaredVarMonos extraMap effMap,
     mbiNamedVars = mtvs,
     mbiDictSlots = [],
     mbiTypeSubst = [],
@@ -2330,12 +2349,15 @@ instantiateMethodBody mctx DefaultBody typarams mty dscope =
   let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx dscope mty
   let descriptor = instantiateMethodTracked mctx scheme
   let subst = descriptor.mtiSubstitution.misTypeSubst
+  let survivors = defaultSurvivorMap tvs subst
+  let instanceVars = instantiateSigVars sigVars descriptor.mtiSubstitution
   MethodBodyInstance {
     mbiExpected = descriptor.mtiBody,
     mbiContractForce = descriptor.mtiForce,
     mbiCheckedForce = _ => effrowNorm descriptor.mtiForce,
-    mbiSigVars = instantiateSigVars sigVars descriptor.mtiSubstitution,
-    mbiSurvivors = defaultSurvivorMap tvs subst,
+    mbiSigVars = instanceVars,
+    mbiSurvivors = survivors,
+    mbiDeclared = declaredVarMonos survivors instanceVars,
     mbiNamedVars = instantiateNamedMonos mctx.mcGraph tvs subst,
     mbiDictSlots = methodConstraintSlotIds typarams mty tvs,
     mbiTypeSubst = subst,
@@ -2824,6 +2846,41 @@ checkImplHeadRigidity mctx subject iface site before loc =
         TImplTooSpecific
         loc
         (narrowsImplHeadMsg subject narrowed (narrowedImplHead iface site))
+
+-- A method variable an older binding now holds (`escapedVariables`): each use
+-- chooses it afresh, but that binding has one type.
+checkMethodVarsEscaped : ModuleCtx ->
+  String ->
+  Ty ->
+  MethodBodyInstance ->
+  Option Loc ->
+  Unit
+checkMethodVarsEscaped mctx subject mty inst loc =
+  match escapedVariables mctx inst.mbiDeclared
+    [] => ()
+    escaped =>
+      pushTypeErrorOnceAt
+        mctx
+        TImplTooSpecific
+        loc
+        (escapedMethodVarsMsg subject mty escaped)
+
+-- The same for the variables of the impl's head, once every body is checked and
+-- the head's own level is closed.
+checkHeadVarsEscaped : ModuleCtx ->
+  IfaceRef ->
+  List (String, Mono) ->
+  SigVars ->
+  Unit
+checkHeadVarsEscaped mctx iface implTvMap headSig =
+  match escapedVariables mctx (declaredVarMonos implTvMap headSig)
+    [] => ()
+    escaped =>
+      pushTypeErrorOnceAt
+        mctx
+        TImplTooSpecific
+        mctx.mcLoc
+        (escapedHeadVarsMsg iface.irName escaped)
 
 -- The head the body actually supports, each still-free head variable under its
 -- written name.

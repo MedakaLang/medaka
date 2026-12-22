@@ -1315,6 +1315,92 @@ test "declared result protection preserves missing-context and value-restriction
       (declaredNumErrorCodes "value : Num a => a\nvalue = 0\n"),
   ]
 
+handlerDecls : String
+handlerDecls = joinNl [
+  "data Handler (e : Effect) = Handler (Unit -> <e> Unit)",
+  "run : Int -> Handler e -> <e> Unit",
+  "run _ (Handler f) = f ()",
+  "",
+]
+
+test "the value restriction covers a declared row and a declared authority" = expectEach
+  [
+    (
+      "row",
+      expectEqual
+        ["T-SIG-OVER-EXPANSIVE"]
+        (declaredNumErrorCodes
+          (handlerDecls
+            ++ joinNl ["once : Handler e -> <e> Unit", "once = run 1"])),
+    ),
+    (
+      "authority",
+      expectEqual
+        ["T-SIG-OVER-EXPANSIVE"]
+        (declaredNumErrorCodes
+          (joinNl [
+            "extern fetch : (p : String) -> <FileRead p> Int",
+            "pick : Int -> (p : String) -> <FileRead p> Int",
+            "pick _ p = fetch p",
+            "load : (p : String) -> <FileRead p> Int",
+            "load = pick 1",
+          ])),
+    ),
+    (
+      "a value at a declared row generalizes",
+      expectEqual
+        []
+        (declaredNumErrorCodes
+          (handlerDecls
+            ++ joinNl ["idle : Handler e", "idle = Handler (_ => ())"])),
+    ),
+  ]
+
+test "a declared variable does not reach a binding evaluated once" = expectEach
+  [
+    (
+      "row",
+      expectEqual
+        ["T-TYPE-TOO-GENERAL"]
+        (declaredNumErrorCodes
+          (handlerDecls
+            ++ joinNl [
+              "bus = run 1",
+              "send : Handler e -> <e> Unit",
+              "send h = bus h",
+            ])),
+    ),
+    (
+      "the shared evaluation behind a parameter",
+      expectEqual
+        []
+        (declaredNumErrorCodes
+          (handlerDecls
+            ++ joinNl [
+              "bus : Int -> Handler e -> <e> Unit",
+              "bus n = run n",
+              "send : Handler e -> <e> Unit",
+              "send h = bus 1 h",
+            ])),
+    ),
+  ]
+
+test "each use of a record chooses its row parameter" =
+  expectEqual
+    []
+    (declaredNumErrorCodes
+      (joinNl [
+        "data Job (e : Effect) = Job { start : Unit -> <e> Unit, tag : Int }",
+        "loud : Job <Stdout> -> Int",
+        "loud j = j.tag",
+        "warn : Job <Stderr> -> Int",
+        "warn j = j.tag",
+        "relabel : Job <Stderr> -> Int -> Job <Stderr>",
+        "relabel j n = { j | tag = n }",
+        "begin : Job <Stdout> -> <Stdout> Unit",
+        "begin (Job { start, tag }) = start ()",
+      ]))
+
 test "inferred numeric results still default without a declared caller channel" =
   let literal = declaredNumSchemeObserved None "value = 1\n"
   let helper = declaredNumSchemeObserved None "value n = fromInt n\n"

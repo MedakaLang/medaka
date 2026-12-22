@@ -623,7 +623,7 @@ typecheckErrorFixturesDir = "test/typecheck_error_fixtures"
    rules out an EMPTY scan — a corpus that lost fifty fixtures still reports
    nothing. -}
 typecheckErrorFixtureCount : Int
-typecheckErrorFixtureCount = 163
+typecheckErrorFixtureCount = 166
 
 {- | Fixtures whose documented error depends on the prelude (#11: an integer
    literal desugars to `fromInt`, so the no-prelude driver structurally
@@ -994,7 +994,10 @@ reportDiagAs word sev l = match stripPrefix "\{word}@" l
 
 locatedReportDiag : Int -> String -> Option ProjectDiag
 locatedReportDiag sev rest = match split ":" rest
-  lineText :: colText :: msgParts => match (Int.parse lineText, Int.parse colText)
+  lineText :: colText :: msgParts => match (
+    Int.parse lineText,
+    Int.parse colText,
+  )
     (Some line, Some col) =>
       map
         (msg => ProjectDiag {

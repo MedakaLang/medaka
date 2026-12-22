@@ -247,6 +247,7 @@ import frontend.visibility.{
   viewFor,
 }
 import frontend.resolve.{stampGraphTyOrigins}
+import map.{Map}
 import map as IdMap
 
 -- Fold rows into the accumulator, one row at a time, through each table's OWN
@@ -2375,6 +2376,25 @@ kindIsDeclared : Kind -> Bool
 kindIsDeclared KType = False
 kindIsDeclared (KArrow d r) = kindIsDeclared d || kindIsDeclared r
 kindIsDeclared (KRow | KAuth _ _) = True
+
+-- The variables a signature or an impl head declares, of every sort, under
+-- their written names.
+export
+declaredVarMonos : List (String, Mono) -> SigVars -> List (String, Mono)
+declaredVarMonos tvs vars =
+  tvs
+    ++ map ((n, cell) => (n, TEff (EffRow [] (Some cell)))) vars.svRows
+    ++ map ((n, cell) => (n, TAuth (AVar cell))) vars.svAuths
+
+-- [vars] without a variable the signature writes only on its leading row.  That
+-- row bounds evaluating the binding and is no part of the value's type, so
+-- nothing instantiates its tail (EFFECTS-SEMANTICS §4.1).
+export
+sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
+sigVarsIn rows auths vars = SigVars {
+  svRows = filterList (p => IdMap.has (effvarIdOf p) rows) vars.svRows,
+  svAuths = filterList (p => IdMap.has (authvarIdOf p) auths) vars.svAuths,
+}
 
 -- like astTypeFresh but also returns the variables of the instance, as
 -- `sigToSchemeTvs` does

@@ -1176,6 +1176,7 @@ memberOf m name = ScopedMember {
   smOwned = summaryOf m 1,
   smDeclaredRoots = Ref IdMap.empty,
   smDeclaredAuths = Ref IdMap.empty,
+  smDeclaredVars = Ref [],
   smSigned = Ref False,
   smRecursive = Ref None,
   smForce = None,

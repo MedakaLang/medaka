@@ -1,0 +1,27 @@
+-- The escape rule at an impl's own contract: `keep` is declared for every `b`
+-- and the second impl for every `a`, but each body hands its variable to a value
+-- evaluated once.  Accepting either lets two uses read one cell at two types.
+interface Keep k where
+  keep : k -> b -> b
+
+interface Same t where
+  same : t -> t
+
+data K = K
+data Box a = Box a
+
+second : Int -> a -> a
+second _ x = x
+
+keptOnce = second 1
+
+boxedOnce = second 2
+
+impl Keep K where
+  keep _ x = keptOnce x
+
+impl Same (Box a) where
+  same b = boxedOnce b
+
+main : Unit
+main = ()

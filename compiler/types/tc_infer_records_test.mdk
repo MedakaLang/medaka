@@ -314,7 +314,7 @@ authRecord cell =
 
 -- Whether the authority an update gives variable 5 is a fresh variable, not the domain's top.
 isFresh : RecordSubst -> Bool
-isFresh (RecordSubst _ asub) = match filter (p => fst p == 5) asub
+isFresh (RecordSubst _ _ asub) = match filter (p => fst p == 5) asub
   (_, AVar _) :: _ => True
   _ => False
 
