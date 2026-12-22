@@ -43,6 +43,7 @@ checkEffectParams : ModuleCtx -> List Decl -> Unit
 checkEffectParamsDecl : ModuleCtx -> Decl -> Unit
 checkEffectParamsTy : ModuleCtx -> Ty -> Unit
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
+checkExternAtom : ModuleCtx -> EffAtomTy -> Unit
 checkHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List Ty -> Unit
 checkHeadKindsGo : ModuleCtx -> String -> List String -> List Ty -> List String -> List (Option KindAnn) -> Unit
 checkIfaceHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List IfaceMethod -> Unit
@@ -156,6 +157,9 @@ tyVarTypeOcc : ModuleCtx -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> String -> List Kind -> List Ty -> Bool
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError
+writesIo : EffAtomTy -> Bool
+writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
+writtenAtomsOf : Ty -> List EffAtomTy
 writtenAxisTerm : SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
 writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option EffRow
 writtenElement : Param -> EffAtomTy -> List Param

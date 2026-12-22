@@ -20,7 +20,7 @@ mixed a b = a == b
 purePoly x = x
 # TYPES
 emit : Int -> <IO> Unit
-gen : a -> <IO, Rand> a
+gen : a -> <IO> a
 pureVal : Unit -> <IO> Int
 higher : (a -> <IO> b) -> a -> <IO> b
 runTwice : (Unit -> <IO> a) -> <IO> Unit

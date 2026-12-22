@@ -38,7 +38,8 @@ test "pattern names preserve source order, puns, aliases and first alternatives"
       (patBoundNames (PTuple [name "same", name "same"])),
   ]
 
-extern allocBytes : Unit -> <IO> Float
+extern allocBytes : Unit ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 
 patternNameAllocation : (Pat -> Pat -> Pat) -> Int -> <IO> Float
 patternNameAllocation pair n =

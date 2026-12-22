@@ -1186,15 +1186,40 @@ IDENT "vmLoadObject"
 COLON
 UPPER "ByteBlock"
 ARROW
+INDENT
 UPPER "List"
 UPPER "String"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "VmProgram"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "vmPackageInterface"
@@ -1202,7 +1227,29 @@ COLON
 UPPER "Unit"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Option"
 UPPER "String"
@@ -1212,30 +1259,81 @@ IDENT "vmRunInt"
 COLON
 UPPER "VmProgram"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "Int"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "vmRunScalar"
 COLON
 UPPER "VmProgram"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
+NEWLINE
 UPPER "Int"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "String"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "vmOpenSession"
@@ -1244,7 +1342,29 @@ UPPER "List"
 UPPER "String"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
@@ -1269,7 +1389,29 @@ UPPER "VmValue"
 RPAREN
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
@@ -1282,42 +1424,117 @@ IDENT "vmRunValue"
 COLON
 UPPER "VmProgram"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "VmValue"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "vmReadBinding"
 COLON
 UPPER "VmProgram"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "VmValue"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "vmValueScalar"
 COLON
 UPPER "VmValue"
 ARROW
+INDENT
 UPPER "Int"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
 UPPER "String"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "vmExecuteReported"
@@ -1345,7 +1562,29 @@ NEWLINE
 UPPER "String"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Result"
 UPPER "String"
@@ -1374,12 +1613,37 @@ IDENT "assertSnapshot"
 COLON
 UPPER "String"
 ARROW
+INDENT
 UPPER "String"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Unit"
+NEWLINE
+DEDENT
 NEWLINE
 EXTERN
 IDENT "netResolve"
@@ -1956,7 +2220,29 @@ COLON
 UPPER "Unit"
 ARROW
 LT
-UPPER "IO"
+UPPER "Clock"
+COMMA
+UPPER "Env"
+COMMA
+UPPER "Exec"
+COMMA
+UPPER "FileLink"
+COMMA
+UPPER "FileRead"
+COMMA
+UPPER "FileWrite"
+COMMA
+UPPER "Net"
+COMMA
+UPPER "Rand"
+COMMA
+UPPER "Signal"
+COMMA
+UPPER "Stderr"
+COMMA
+UPPER "Stdin"
+COMMA
+UPPER "Stdout"
 GT
 UPPER "Float"
 NEWLINE

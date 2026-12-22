@@ -1,0 +1,2 @@
+TYPE ERROR: the signature of `keep` leaves `a` to its caller, but its body passes `a` to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here
+TYPE ERROR: the signature of `send` leaves `e` to its caller, but its body passes `e` to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here

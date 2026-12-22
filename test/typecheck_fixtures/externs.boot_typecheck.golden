@@ -1,6 +1,6 @@
 strLen : String -> <FFI "c"> Int
 charAt : String -> Int -> <FFI "c"> Char
-emit : String -> <FFI "c", IO> Unit
+emit : String -> <FFI "c", Stdout> Unit
 rng : Unit -> <FFI "c", Rand> Int
 useLen : String -> <FFI "c"> Int
 firstOf : String -> <FFI "c"> Char

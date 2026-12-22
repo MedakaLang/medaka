@@ -1415,9 +1415,7 @@ require_typecheck_arm checkCallObligationsU noteNumericObligationChecked 'let oc
 require_typecheck_arm recordSite recordNumLitSite 'Some request => SKExactReturn implRef request'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => optionOr ev request.mrrGoalEv'
 require_typecheck_arm recordSite recordNumLitSite '      siteEv)'
-require_typecheck_arm recordSite recordNumLitSite '        recordMethodDictsFromSlots'
-require_typecheck_arm recordSite recordNumLitSite '          row.msrMethodSlots'
-require_typecheck_arm recordSite recordNumLitSite '          subst.misTypeSubst'
+require_typecheck_arm_flat recordSite recordNumLitSite 'recordMethodDictsFromSlots env.teDyn.dcModule node row.msrMethodSlots methodRef innerRef subst _ =>'
 require_typecheck_arm recordMethodLevelSlotsOwned recordInstantiatedMethodLevelSlots 'instantiateMethodPredicateSlots mctx.mcGraph row.msrMethodSlots subst'
 
 # The other projection readers retain their own policies; presence in one reader

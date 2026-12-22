@@ -31,6 +31,7 @@ import string.{contains, split}
 import list.{last, unique}
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.capability_manifest.{FrozenAtom(..)}
+import types.capability_policy.{ioNotGranted}
 import types.effect_domain.{Param(..)}
 import types.effect_param_decode.{dtopIn, writtenParam}
 import types.effect_authority.{Authority(..), GrantShape(..), authGrantShape}
@@ -82,6 +83,7 @@ grantsOf rows0 = go rows0 empty
     go ((key, value) :: rest) grants = match keySegments key
       "agent" :: "capabilities" :: label :: _ if contains "." label =>
         Err (qualifiedLabel label)
+      "agent" :: "capabilities" :: "IO" :: _ => Err ioNotGranted
       ["agent", "capabilities", label] => do
         grant <- labelGrant label value
         if M.has label grants then

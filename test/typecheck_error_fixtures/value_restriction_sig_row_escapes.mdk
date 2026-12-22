@@ -1,0 +1,28 @@
+-- A declared variable may not reach an older binding that is evaluated once.
+-- `bus` has one row for the whole program; `send` is a function, but its body
+-- hands `bus` the caller's `e`, so `send` cannot be used at two rows.  The type
+-- half (`keep`) is the same rule at a type variable.
+data Handler (e : Effect) = Handler (Unit -> <e> Unit)
+
+run : Int -> Handler e -> <e> Unit
+run _ (Handler f) = f ()
+
+second : Int -> a -> a
+second _ x = x
+
+bus = run 1
+
+send : Handler e -> <e> Unit
+send h = bus h
+
+same = second 1
+
+keep : a -> a
+keep x = same x
+
+-- Accepted: the shared evaluation is behind a parameter.
+sendAny : Handler e -> <e> Unit
+sendAny h = run 1 h
+
+main : Unit
+main = ()

@@ -15,7 +15,9 @@ There are three statements, and they are not equally strong.
 2. **File paths.** A `FileRead` or `FileWrite` parameter bounds which files the
    program touches. The compiler checks it on the strings the program writes,
    and the runtime checks each call again against the real path, with `..` and
-   symbolic links resolved. The exceptions are listed under
+   symbolic links resolved. A row that also writes `IO` has no such limit, because
+   `IO` is shorthand for every host label, both file labels included, over every
+   file. The exceptions are listed under
    [Known holes](#known-holes).
 3. **`Net` and `Exec` parameters.** The compiler checks them, on strings. Nothing
    checks them again when the program runs. `<Net "api.example.com/*">` tells you
@@ -104,7 +106,8 @@ gives in full:
   does not move the bound: the bound still names the directory that was there.
 - Making a symbolic link, or moving one, is a permission of its own,
   `FileLink`. A program whose manifest has no `FileLink` makes no link and
-  moves none, so the only links it meets are ones the host made.
+  moves none, so the only links it meets are ones the host made, or ones an
+  earlier program made that you gave `FileLink`.
 - A dangling link is refused, wherever it points, because it has no real path to
   compare. A name that simply does not exist inside the bound is `ENOENT`.
 - The refusal is an `Err` whose text begins `ENOTCAPABLE`. `fileExists` returns a
@@ -150,7 +153,7 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 
 ## What is allowed on purpose
 
-- **`FFI`.** A foreign call needs the `FFI` label, which is not part of `IO`, so
+- **`FFI`.** A foreign call needs the `FFI` label, which `IO` does not stand for, so
   a policy has to grant it by name. Past that point nothing is known: C code can
   do anything the process can. See
   [Calling C](foreign-functions.md#the-label-and-what-it-does-not-promise).
@@ -172,7 +175,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   real binary and run with no policy, so a test performs whatever its row
   says, a started program included. The `medaka_test` tool of `medaka mcp` runs
   them the same way. `medaka test --engines vm --policy <file>` holds a run to
-  a policy.
+  a policy. The verb writes its report, marks each test and draws the cases
+  of a property itself, so under a policy a test may still perform `Stdout`,
+  `Stderr` and `Rand` when the file grants none of them.
 - **An opened existential, and an instance head's index.** Neither has a caller
   to supply an authority, so at run time each grants its whole domain. The
   declaration that reaches one is still held to its declared row by the
@@ -217,6 +222,14 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   row, and its row's bound is where `notes/link` leads. `medaka run --policy`
   refuses the same reads, because there the policy's paths bound the run.
   Before you build, read the manifest for paths that go through a link.
+- **A link an earlier run left behind.** A write bound over a directory also
+  covers the directory's own entry, so a program with `FileLink` and
+  `FileWrite "work/*"` can make `work` itself a link, or any name a later row
+  spells out. Within that run nothing moves: its bounds were fixed first. The
+  next run whose row or policy names `work/*` is bounded by where the link
+  then leads. Give `FileLink` together with a write bound only to a program
+  you would trust with what later runs reach through the same names, or check
+  those names before each run.
 - **A link the host re-points while the program runs.** A bound that was
   already entered keeps naming the old target, so a path through the new one
   is refused until the function is entered again.
@@ -262,22 +275,19 @@ also writes the child's output to temporary files.
   not, and one that stays out is refused in different words for the two cases.
   The program learns that the directory exists, and nothing of what it holds.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
-Three more are places where the system refuses a program it should accept, or
+
+Two more are places where the system refuses a program it should accept, or
 accepts one that it then refuses at run time. None lets a program do more than
 its row says:
 
-- A row variable written in a signature's context is read as the empty row.
-  [#5320](https://github.com/MedakaLang/medaka/issues/5320)
-- One literal file read in an unannotated `main` confines every `<IO>` helper to
-  that file. [#5393](https://github.com/MedakaLang/medaka/issues/5393)
 - A `..` in a suffix chosen at run time is not seen by the compiler, and the
   runtime refuses it, as in the example above.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 
 ## How this differs from a sandbox
 
-A sandbox, a container, or a permission flag on a runtime confines a process
-while it runs. It answers "what may this process do", for the whole process, and
+A sandbox, a container, or a permission flag on a runtime (Deno's
+`--allow-read` and `--allow-net`, for one) confines a process while it runs. It answers "what may this process do", for the whole process, and
 it finds out what the code wanted when the code asks.
 
 An effect row is known before the program runs, and it is known for every

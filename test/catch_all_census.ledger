@@ -28,8 +28,8 @@ directIfaceSchemeRows	Decl	1/14
 doChainIsDeferred	Expr	3/43
 exprLoc	Expr	2/43
 extensionBase	Expr	1/43
-fileValueShape	Expr	4/43
-firstSpan	Expr	1/43
+fileValueShape	Expr	6/43
+firstSpanBelow	Expr	1/43
 grantExprInner	Expr	6/43
 grantSpine	Expr	2/43
 graphAliasRow	Decl	1/14
@@ -58,7 +58,6 @@ lamUnderLoc	Expr	2/43
 leftmostPart	Expr	1/43
 methodConstraintNamesOfDecl	Decl	2/14
 negatedI32Lit	Expr	3/43
-operatorDepth	Expr	1/43
 overlayCachedRows	Decl	1/14
 overlayUnattributed	Decl	1/14
 plainAppHead	Expr	4/43

@@ -1,0 +1,17 @@
+-- The value restriction on a declared EFFECT ROW variable (HM-CORE-SEMANTICS §1
+-- clause 4, EFFECTS-SEMANTICS §6).  `quietly` is a partial application, so it is
+-- evaluated once and has one row; its signature offers every caller a choice of
+-- `e`.  The one use agrees with itself, so only the binding can be reported.
+data Handler (e : Effect) = Handler (Unit -> <e> Unit)
+
+run : Int -> Handler e -> <e> Unit
+run _ (Handler f) = f ()
+
+quietly : Handler e -> <e> Unit
+quietly = run 1
+
+pureHandler : Handler <>
+pureHandler = Handler (_ => ())
+
+main : Unit
+main = quietly pureHandler

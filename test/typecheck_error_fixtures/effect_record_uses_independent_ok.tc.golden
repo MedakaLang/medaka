@@ -1,0 +1,11 @@
+emit : Int -> Logger a -> String -> <a> Unit
+emitInferred : Logger a -> String -> <a> Unit
+errLog : Logger <Stderr>
+mute : Logger a -> Logger <>
+outLog : Logger <Stdout>
+raise : Logger a -> Logger a
+raiseVariant : Logger a -> Logger a
+runErr : Unit -> <Stderr> Unit
+runMuted : Unit -> Unit
+runOut : Unit -> <Stdout> Unit
+viaPattern : Logger a -> String -> <a> Unit

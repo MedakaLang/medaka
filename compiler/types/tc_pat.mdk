@@ -53,6 +53,7 @@ import types.tc_unify.{
   freshAuthSubstOpening,
   freshAuthSubstOpeningIn,
   freshEffSubst,
+  freshRecordRows,
   freshSubst,
   freshVar,
   raiseAuthvarLevel,
@@ -81,6 +82,7 @@ import types.effect_bindings.{BindingSummary(..)}
 import types.repr.{Mono(..), Scheme(..), normalize, ppMono}
 import types.publish.{TcDiag(..)}
 import support.util.{anyList, i64HalvesLiteral, lookupAssoc, u64HalvesHex}
+import types.effect_rows.{Effvar}
 import map as IdMap
 import map.{Map}
 
@@ -603,22 +605,25 @@ instantiateRecordOpening : ModuleCtx ->
   ((Mono, List (String, Mono)), List (Ref Authvar))
 instantiateRecordOpening mctx (RecordInfo paramIds authIds result fields _) =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let (asub, opened) =
     freshAuthSubstOpeningIn mctx authIds (recordAuthCells authIds result fields)
   (
     (
-      substMono mctx.mcGraph subst [] asub result,
-      map (substField mctx.mcGraph subst asub) fields,
+      substMono mctx.mcGraph subst esub asub result,
+      map (substField mctx.mcGraph subst esub asub) fields,
     ),
     opened,
   )
 
 substField : GraphCtx ->
   List (Int, Mono) ->
+  List (Int, Ref Effvar) ->
   List (Int, Authority) ->
   (String, Mono) ->
   (String, Mono)
-substField gctx subst asub (fn, fm) = (fn, substMono gctx subst [] asub fm)
+substField gctx subst esub asub (fn, fm) =
+  (fn, substMono gctx subst esub asub fm)
 
 -- A where/let group member's own type cell, the one its clauses are inferred
 -- into, published with the member's declared parameter count.  A member is never

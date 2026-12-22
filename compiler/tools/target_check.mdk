@@ -41,8 +41,8 @@ import types.target_profile.{
   profileNames,
   profileGrants,
   profileBindingHost,
+  hostLabels,
   isGatedLabel,
-  reachesLabel,
   runProfile,
 }
 import ir.dce.{ReachRoots(..), reachedExternChains, reachedExternRoutes}
@@ -229,25 +229,13 @@ manifestCapabilityRefusal : TargetProfile ->
 manifestCapabilityRefusal profile analysis manifest =
   let summary = manifest.atoms
   let atoms = filter isGatedAtom summary
-  let unjoined = filter (unjoinedIo profile) summary
-  let ioLabels = match unjoined
-    [] => []
-    _ => ["IO"]
   match (manifestAllowed
     analysis.tiOutputs.doEffectDomains
     { manifest | atoms = atoms }
     (profileGrants profile))
-    PolicyAdmitted => match unjoined
-      [] => None
-      _ => Some (refusalDiag profile analysis unjoined ioLabels [])
+    PolicyAdmitted => None
     PolicyRefused labels lines =>
-      Some
-        (refusalDiag
-          profile
-          analysis
-          (atoms ++ unjoined)
-          (dedup labels ++ ioLabels)
-          lines)
+      Some (refusalDiag profile analysis atoms (dedup labels) lines)
 
 -- ── the policy rule ─────────────────────────────────────────────────────────
 -- Everything the entry performs, a label of the program's own included, must
@@ -304,10 +292,7 @@ testPolicyLines analysis =
     analysis.tiOutputs.doManifests)
     Published manifest =>
       let harness = map fst (harnessGrants TestVerb)
-      let wanted =
-        filter
-          (a => a.label /= "IO" && not (contains a.label harness))
-          manifest.atoms
+      let wanted = filter (a => not (contains a.label harness)) manifest.atoms
       dedup (map snd (capabilityGrants manifest.atoms wanted))
     _ => []
 
@@ -344,7 +329,7 @@ policyDiag TestVerb policy entries analysis atoms labels lines =
     (grantHelp
       entries
       (wideSignatures analysis refused)
-      (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
+      (capabilityGrants atoms refused))
     (mkDiag
       SevError
       runPolicyCode
@@ -370,7 +355,7 @@ policyDiag RunVerb policy entries analysis atoms labels lines =
     (grantHelp
       entries
       (wideSignatures analysis refused)
-      (capabilityGrants atoms (filter (a => a.label /= "IO") refused)))
+      (capabilityGrants atoms refused))
     (mkDiag
       SevError
       runPolicyCode
@@ -385,8 +370,7 @@ withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
 -- value beside its own, and a line that says `true` is the narrowest there is:
 -- the effect's argument is not a value the check can compare.  When that
 -- argument is missing because a signature on the route names the label alone,
--- the note says so, since narrowing the signature is the other remedy.  `IO`
--- has no line, because the remedy for it is the program's.
+-- the note says so, since narrowing the signature is the other remedy.
 grantHelp : List (String, EffParamTy) ->
   List (String, List String) ->
   List (String, String) ->
@@ -451,7 +435,10 @@ declaresWhole : String -> String -> Decl -> Bool
 declaresWhole name label (DTypeSig _ n t _) =
   n == name
     && anyList
-      (a => a.eatLabel == label && isWhole a.eatParam)
+      (a =>
+        isWhole a.eatParam
+          && (a.eatLabel == label
+            || a.eatLabel == "IO" && contains label hostLabels))
       (performedAtoms t)
 declaresWhole _ _ _ = False
 
@@ -479,8 +466,7 @@ declaredText policy entries labels =
       "; `[package.capabilities]` names \{joinWith ", " named}, and that table states what a program needs: a policy grants under `[agent.capabilities]`"
 
 -- What the policy says of the refused labels: its entries for them, and the
--- labels it has none for.  `IO` is every host effect, so no entry names it
--- short of `IO` itself, and the remedy is the program's.
+-- labels it has none for.
 grantedText : List (String, EffParamTy) -> List String -> String
 grantedText entries labels =
   let held = filter (e => contains (fst e) labels) entries
@@ -488,19 +474,10 @@ grantedText entries labels =
   let grants = match held
     [] => []
     _ => ["grants \{joinWith ", " (policyLabels held)}"]
-  let lacks = match filter (/= "IO") missing
+  let lacks = match missing
     [] => []
     named => ["has no entry for \{joinWith ", " named}"]
-  let io =
-    if contains "IO" missing then
-      [
-        "`IO` stands for every host effect, so write the labels performed in its place: with `<IO>` taken off a signature, `medaka check` names the labels its body performs",
-      ]
-    else
-      []
-  joinWith "; " (match grants ++ lacks
-    [] => io
-    said => "the policy \{joinWith " and " said}" :: io)
+  "the policy \{joinWith " and " (grants ++ lacks)}"
 
 -- ── the binding rule ────────────────────────────────────────────────────────
 -- Every user extern of every module that the program reaches (`dce`'s reach,
@@ -977,22 +954,11 @@ inFile (Some f) (Loc _ sl sc el ec) = Loc f sl sc el ec
 inFile None l = l
 
 -- A label a user module declares is never a host capability, whatever it is
--- spelled: only a builtin host label or `FFI` is gated.  An `IO` atom is left
--- to the typechecker: `check`, `run` and `build` select the profile before
--- they typecheck, and the typechecker bounds every `IO` by that profile's join
--- (`ioJoinGrants`).  `unjoinedIo` is the one exception.
+-- spelled: only a builtin host label or `FFI` is gated.
 isGatedAtom : FrozenAtom -> Bool
 isGatedAtom a = match a.origin
   OriginModule _ => False
   _ => isGatedLabel a.label
-
--- The one `IO` the typechecker cannot refuse: an `IO` performed under an `IO`
--- bound, on a profile whose join is empty.  Nothing performed as `IO` runs
--- there.
-unjoinedIo : TargetProfile -> FrozenAtom -> Bool
-unjoinedIo profile a = match a.origin
-  OriginModule _ => False
-  _ => a.label == "IO" && not (reachesLabel profile "IO")
 
 refusalDiag : TargetProfile ->
   TargetInputs ->
@@ -1019,13 +985,8 @@ refusalDiag profile analysis atoms labels lines =
   mkDiag
     SevError
     targetCapabilityCode
-    "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, and the target `\{profileName profile}` does not grant \{joinWith ", " (map withheldName labels)}\{notProven}\{printed}"
+    "`main` performs <\{joinWith ", " (map frozenAtomText refused)}>\{route}, and the target `\{profileName profile}` does not grant \{joinWith ", " labels}\{notProven}\{printed}"
     (entryLoc analysis.tiEntryDecls)
-
--- `IO` is refused only when the profile grants no host label for it to join.
-withheldName : String -> String
-withheldName "IO" = "any host label for `IO` to join"
-withheldName label = label
 
 missingEntryDiag : TargetProfile -> String -> Diag
 missingEntryDiag profile file =
