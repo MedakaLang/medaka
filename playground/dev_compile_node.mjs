@@ -53,11 +53,14 @@ if (extraPaths.length) {
 }
 const source = fs.readFileSync(userPath, 'utf8');
 
+// A write to a pipe is asynchronous, so the exit waits for it to finish.
+function finish(text, code) {
+  process.stdout.write(text, () => process.exit(code));
+}
+
 const r = await compile(source, { wasm, stdlib });
 if (r.ok) {
-  process.stdout.write(r.wat);
-  process.exit(0);
+  finish(r.wat, 0);
 } else {
-  process.stdout.write(JSON.stringify(r.diagnostics, null, 2) + '\n');
-  process.exit(1);
+  finish(JSON.stringify(r.diagnostics, null, 2) + '\n', 1);
 }

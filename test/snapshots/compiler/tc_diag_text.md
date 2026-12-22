@@ -1,5 +1,5 @@
 # META
-source_lines=1880
+source_lines=1890
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -882,6 +882,16 @@ abstractFieldMsg tname fname =
   "`\{tname}` is exported abstractly, so its field `\{fname}` is not accessible; declare it `public export` to expose its fields"
 
 -- TYPECHECK-AUDIT OBS4.
+export
+patternArityMsg : String -> Int -> Int -> String
+patternArityMsg name takes got =
+  "constructor `\{name}` takes \{argumentCount takes} but this pattern gives it \{intToString got}"
+
+export
+repeatedFieldMsg : String -> String -> String
+repeatedFieldMsg fname rname =
+  "field `\{fname}` of `\{rname}` is given a value twice; keep one of them"
+
 export
 missingFieldMsg : String -> String -> String
 missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
@@ -2119,6 +2129,10 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "fieldOfFunctionMsg" ((PVar "fname") (PVar "receiver")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "receiver"))) (ELit (LString "`: a function has no fields; to use a name a module exports, import it (`import m.{"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "}`) or qualify it through an alias (`import m as M`, then `M."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`)"))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
+(DTypeSig true "patternArityMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "patternArityMsg" ((PVar "name") (PVar "takes") (PVar "got")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but this pattern gives it "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "got")))) (ELit (LString ""))))
+(DTypeSig true "repeatedFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "repeatedFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` is given a value twice; keep one of them"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "missing field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "ambiguousFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
@@ -2690,6 +2704,10 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "fieldOfFunctionMsg" ((PVar "fname") (PVar "receiver")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "receiver"))) (ELit (LString "`: a function has no fields; to use a name a module exports, import it (`import m.{"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "}`) or qualify it through an alias (`import m as M`, then `M."))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "`)"))))
 (DTypeSig true "abstractFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "abstractFieldMsg" ((PVar "tname") (PVar "fname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "tname"))) (ELit (LString "` is exported abstractly, so its field `"))) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` is not accessible; declare it `public export` to expose its fields"))))
+(DTypeSig true "patternArityMsg" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
+(DFunDef false "patternArityMsg" ((PVar "name") (PVar "takes") (PVar "got")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "constructor `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` takes "))) (EApp (EVar "$core.display") (EApp (EVar "argumentCount") (EVar "takes")))) (ELit (LString " but this pattern gives it "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "got")))) (ELit (LString ""))))
+(DTypeSig true "repeatedFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "repeatedFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` is given a value twice; keep one of them"))))
 (DTypeSig true "missingFieldMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "missingFieldMsg" ((PVar "fname") (PVar "rname")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "missing field `")) (EApp (EVar "$core.display") (EVar "fname"))) (ELit (LString "` in `"))) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "`"))))
 (DTypeSig true "ambiguousFieldMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))

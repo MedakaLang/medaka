@@ -36,7 +36,7 @@ import types.module_tree_sexp.{treeFileCodec}
 import types.tc_state.{probeGraphCtx, raiseHighWaterTo, reserveModuleEvidence}
 import types.tc_decls_types.{populateEffectDomainsGraph}
 import types.target_profile.{selectedProfile}
-import types.typecheck.{driveInputsFor, tcConfigOf}
+import types.typecheck.{driveInputsFor, ioJoinAtoms}
 import frontend.desugar_cache.{
   desugaredPrelude, preludeGeneration, registerPreludeDecls
 }
@@ -777,17 +777,17 @@ syntaxVerdict key path = match readFile (path ++ "d")
 -- its file's header alone is read, for the stale line.
 
 -- The IO join a drive of this process checks under: the selected profile's grants
--- over the builtin effect domains, as the drive's configuration computes it
--- (`tcConfigOf`).  A label a program declares registers under its module's name,
+-- over the builtin effect domains, as the drive's preamble computes it
+-- (`ioJoinAtoms`).  A label a program declares registers under its module's name,
 -- so no declaration moves it; a join that differed anyway would only miss.
 export
 driveJoin : Unit -> List Atom
 driveJoin _ =
   let gctx = probeGraphCtx ()
   populateEffectDomainsGraph gctx [] []
-  (tcConfigOf
+  ioJoinAtoms
     gctx.effectDomains.value
-    (driveInputsFor !selectedProfile False [])).tcIoJoin
+    (driveInputsFor !selectedProfile False []).diIoJoinGrants
 
 -- A facts section was written after the module and its imports passed
 -- resolution; the reader of the facts doors does not decode two of its fields
@@ -1172,7 +1172,7 @@ staleModule _ = None
 (DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false) (mem "reserveModuleEvidence" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "tcConfigOf" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "ioJoinAtoms" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -1315,7 +1315,7 @@ staleModule _ = None
 (DTypeSig false "syntaxVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
 (DFunDef false "syntaxVerdict" ((PVar "key") (PVar "path")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "d")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "parsed declarations (.mdkd) missing")))) (arm (PCon "Ok" (PVar "syntax")) () (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EFieldAccess (EVar "key") "fkModule")) (EFieldAccess (EVar "key") "fkSource")) (EFieldAccess (EVar "key") "fkCompiler"))) (EVar "syntax")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "parsed declarations (.mdkd) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded"))))))
 (DTypeSig true "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
-(DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EFieldAccess (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) "tcIoJoin"))))
+(DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EApp (EApp (EVar "ioJoinAtoms") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EFieldAccess (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit)) "diIoJoinGrants")))))
 (DTypeSig true "seedCheckedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "ServedLibraries")))))))
 (DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PTuple (PVar "served") (PVar "notice")) (EApp (EApp (EApp (EVar "seedCheckedNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EVar "notice"))) (DoExpr (EVar "served"))))
 (DTypeSig true "seedCheckedNotice" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "ServedLibraries") (TyApp (TyCon "Option") (TyCon "String"))))))))
@@ -1386,7 +1386,7 @@ staleModule _ = None
 (DUse false (UseGroup ("types" "tc_state") ((mem "probeGraphCtx" false) (mem "raiseHighWaterTo" false) (mem "reserveModuleEvidence" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "tcConfigOf" false))))
+(DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "ioJoinAtoms" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false) (mem "registerPreludeDecls" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "reserveBinderOrdinals" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
@@ -1529,7 +1529,7 @@ staleModule _ = None
 (DTypeSig false "syntaxVerdict" (TyFun (TyCon "FileKey") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "FileVerdict")))))
 (DFunDef false "syntaxVerdict" ((PVar "key") (PVar "path")) (EMatch (EApp (EVar "readFile") (EBinOp "++" (EVar "path") (ELit (LString "d")))) (arm (PCon "Err" PWild) () (EApp (EVar "FileStale") (ELit (LString "parsed declarations (.mdkd) missing")))) (arm (PCon "Ok" (PVar "syntax")) () (EMatch (EApp (EApp (EVar "readModuleDecls") (EApp (EApp (EApp (EVar "moduleDeclsGate") (EFieldAccess (EVar "key") "fkModule")) (EFieldAccess (EVar "key") "fkSource")) (EFieldAccess (EVar "key") "fkCompiler"))) (EVar "syntax")) (arm (PCon "Err" (PVar "fault")) () (EApp (EVar "FileStale") (EBinOp "++" (EBinOp "++" (ELit (LString "parsed declarations (.mdkd) ")) (EApp (EVar "$core.display") (EApp (EVar "faultComponent") (EVar "fault")))) (ELit (LString ""))))) (arm (PCon "Ok" PWild) () (EVar "FileLoaded"))))))
 (DTypeSig true "driveJoin" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "Atom"))))
-(DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EFieldAccess (EApp (EApp (EVar "tcConfigOf") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) "tcIoJoin"))))
+(DFunDef false "driveJoin" (PWild) (EBlock (DoLet false false (PVar "gctx") (EApp (EVar "probeGraphCtx") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "populateEffectDomainsGraph") (EVar "gctx")) (EListLit)) (EListLit))) (DoExpr (EApp (EApp (EVar "ioJoinAtoms") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value")) (EFieldAccess (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit)) "diIoJoinGrants")))))
 (DTypeSig true "seedCheckedLibraries" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyCon "ServedLibraries")))))))
 (DFunDef false "seedCheckedLibraries" ((PVar "stop") (PVar "inputs") (PVar "owned") (PVar "loaded")) (EBlock (DoLet false false (PTuple (PVar "served") (PVar "notice")) (EApp (EApp (EApp (EVar "seedCheckedNotice") (EVar "inputs")) (EVar "owned")) (EVar "loaded"))) (DoExpr (EApp (EApp (EApp (EVar "reportStaleLine") (EVar "stop")) (EVar "None")) (EVar "notice"))) (DoExpr (EVar "served"))))
 (DTypeSig true "seedCheckedNotice" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "LoadedDecls")) (TyEffect ("IO") None (TyTuple (TyCon "ServedLibraries") (TyApp (TyCon "Option") (TyCon "String"))))))))

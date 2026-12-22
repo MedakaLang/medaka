@@ -10,8 +10,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omInsert, omLookup, omHasKey
 }
 import support.util.{
-  allList, anyList, dedup, initList, filterList, isNonEmptyL, joinNl, listLen,
-  zipL
+  allList, anyList, dedup, initList, filterList, joinNl, listLen, zipL
 }
 import types.chain_key.{chainGraphKey, interfaceRows}
 import types.invocation_basis.{readInvocationView}
@@ -171,7 +170,7 @@ generationLine chain = match lines chain
 -- A keyed diagnostics drive's serve policy.  A module before the entry whose
 -- `ModuleKey` matches its interface's is served from it.  A miss is checked, and it
 -- is left unrecorded when its own check leaves a live root open, which a later
--- module is to ground, or when a module it imports is unrecorded: either could not
+-- module is to ground (`ownRootsOpen`), or when a module it imports is unrecorded: either could not
 -- be replayed without a module outside its interface.  Every other miss records,
 -- including one after an unrecorded module, which does not import it.  A recording
 -- module is drained at its own end before its row is frozen and its interface taken,
@@ -258,7 +257,7 @@ serveChecked st mid prog prev next =
                 || anyList
                   (m => omHasKey m st.ssUnrecorded)
                   (map fst key.mkImports)
-                || ownRootsOpen st.ssOps mctx.mcGraph mark then
+                || ownRootsOpen st.ssOps mctx.mcGraph mid mark then
                 unrecorded done
               else
                 recordScoped next key before mctx own private done mark))
@@ -280,7 +279,7 @@ lookupStep st prev mid source imports =
         mkModule = mid,
         mkSource = source,
         mkImports = importIdentities policy imports,
-        mkGraph = graphPart policy prev,
+        mkGraph = graphPart policy prev mid,
       }
       (key, servable st (moduleCacheHit key))
   match omLookup mid st.ssSeeded
@@ -375,13 +374,18 @@ isSubject prev mid = isSubjectIn prev.mcGraph.config.value.tcSibling mid
 -- bare name whether or not it imports their declarer.  A read-only drive's is the
 -- drive's IO join alone, rendered as the interface file's section it was read
 -- from was stamped (`interface_files.seedModuleFiles`): a module's file content is
--- a function of its import closure and the join it was checked under.
-graphPart : ServeState -> ModuleCtx -> String
-graphPart st prev
+-- a function of its import closure and the join it was checked under.  A module
+-- compiled at once says so, since its numeric roots were defaulted at its own end.
+graphPart : ServeState -> ModuleCtx -> String -> String
+graphPart st prev mid
   | not st.ssRecords = joinKey prev.mcGraph.config.value.tcIoJoin
   | otherwise =
     let graph = joinNl (st.ssGraph :: st.ssIfaces)
-    if st.ssTrees then "\{graph}\ntrees" else graph
+    let kept = if st.ssTrees then "\{graph}\ntrees" else graph
+    if omHasKey mid prev.mcGraph.config.value.tcCompiled then
+      "\{kept}\ncompiled"
+    else
+      kept
 
 -- A drive that replays a body needs its recording to carry the marked tree.
 servable : ServeState -> Option ModuleInterface -> Option ModuleInterface
@@ -446,13 +450,19 @@ queueMarkOf gctx =
   }
 
 -- Some live root the module's own check queued still has a variable a later module
--- could ground.
-ownRootsOpen : ServeOps -> GraphCtx -> QueueMark -> Bool
-ownRootsOpen ops gctx mark =
-  let roots = gctx.graphRun.liveRoots.value
+-- could ground.  In a module compiled at once (`DriveInputs.diCompiled`) a numeric
+-- root is not one: the drain that records the module defaults it.
+ownRootsOpen : ServeOps -> GraphCtx -> String -> QueueMark -> Bool
+ownRootsOpen ops gctx mid mark =
+  let g = gctx.graphRun
+  let settled =
+    if omHasKey mid gctx.config.value.tcCompiled then
+      flatMap ops.soUnboundIds (queueNewer mark.qmNumRoots g.liveNumRoots.value)
+    else
+      []
   anyList
-    (m => isNonEmptyL (ops.soUnboundIds m))
-    (take (listLen roots - mark.qmRoots) roots)
+    (m => anyList (i => not (elem i settled)) (ops.soUnboundIds m))
+    (queueNewer mark.qmRoots g.liveRoots.value)
 
 -- The queue's entries from before [n] entries were held, and the [n] newest.
 queueOlder : Int -> List a -> List a

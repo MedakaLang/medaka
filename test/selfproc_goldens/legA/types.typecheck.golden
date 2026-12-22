@@ -138,7 +138,6 @@ setDictEligible : GraphCtx -> List String -> Unit
 setMainSchemeIfEntry : GraphCtx -> ModulePlace -> List (String, PubScheme) -> Unit
 stampedGraph : DriveInputs -> ResolvedProgram -> (List Decl, List (String, List Decl))
 suppliedBy : Option String -> (String, a) -> (String, (Option String, a))
-tcConfigOf : List (String, Param) -> DriveInputs -> TcConfig
 treeArmElab : DriveInputs -> List Decl -> Option PreludeElab
 treeArmHit : DriveInputs -> List Decl -> GraphCtx -> Option (PreludeElab, PreludeInterface)
 typeErrorLines : List String -> List String

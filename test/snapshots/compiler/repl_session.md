@@ -1,5 +1,5 @@
 # META
-source_lines=846
+source_lines=852
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -282,6 +282,12 @@ inputIncrements input =
         not (elem mid state.sessionLibraries)
           && not (elem mid state.sourceModules))
       (map fst state.history.codeUnits)
+
+-- The modules the session compiles from source: its inputs and the source
+-- modules they import.
+export
+inputCompiled : ReplInput -> List String
+inputCompiled input = inputIncrements input ++ input.prior.sourceModules
 
 -- Whether the session compiled the module [mid] from its source file.
 export
@@ -903,6 +909,8 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DFunDef false "inputLibraries" ((PVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sessionLibraries"))
 (DTypeSig true "inputIncrements" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "inputIncrements" ((PVar "input")) (EBlock (DoLet false false (PVar "state") (EFieldAccess (EVar "input") "prior")) (DoExpr (EBinOp "::" (EFieldAccess (EVar "input") "owner") (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sessionLibraries"))) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))))) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EFieldAccess (EVar "state") "history") "codeUnits")))))))
+(DTypeSig true "inputCompiled" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "inputCompiled" ((PVar "input")) (EBinOp "++" (EApp (EVar "inputIncrements") (EVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sourceModules")))
 (DTypeSig true "holdsModule" (TyFun (TyCon "String") (TyFun (TyCon "ReplSession") (TyCon "Bool"))))
 (DFunDef false "holdsModule" ((PVar "mid") (PVar "state")) (EApp (EApp (EVar "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))
 (DTypeSig false "compilationKey" (TyFun (TyCon "LibraryModule") (TyCon "String")))
@@ -1073,6 +1081,8 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DFunDef false "inputLibraries" ((PVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sessionLibraries"))
 (DTypeSig true "inputIncrements" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "inputIncrements" ((PVar "input")) (EBlock (DoLet false false (PVar "state") (EFieldAccess (EVar "input") "prior")) (DoExpr (EBinOp "::" (EFieldAccess (EVar "input") "owner") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sessionLibraries"))) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EFieldAccess (EVar "state") "history") "codeUnits")))))))
+(DTypeSig true "inputCompiled" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "inputCompiled" ((PVar "input")) (EBinOp "++" (EApp (EVar "inputIncrements") (EVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sourceModules")))
 (DTypeSig true "holdsModule" (TyFun (TyCon "String") (TyFun (TyCon "ReplSession") (TyCon "Bool"))))
 (DFunDef false "holdsModule" ((PVar "mid") (PVar "state")) (EApp (EApp (EDictApp "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))
 (DTypeSig false "compilationKey" (TyFun (TyCon "LibraryModule") (TyCon "String")))
