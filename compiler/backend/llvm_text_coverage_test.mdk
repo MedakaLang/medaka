@@ -1069,3 +1069,35 @@ fastPairCall = do
     at
     (enterDefine "f" emptyCoverage)
   Ok text
+
+test "LLVM a module longer than one audit chunk is judged as a whole" =
+  match registry
+    Err d => fail (codeText (defectCode d))
+    Ok reg =>
+      let filler = repeat 5000 "  %t = add i64 %x, 1\n"
+      let header = "define i64 @g(i64 %x) {\n"
+      let footer = "  ret i64 %x\n}\n"
+      match (defineSymbol
+        (Generated "g")
+        (FuncProto CCall "i64" [LlvmParam "i64" "%x"] "")
+        at
+        reg)
+        Err d => fail (codeText (defectCode d))
+        Ok two =>
+          let first = moduleText filler
+          let clean = first ++ header ++ filler ++ footer
+          let bare =
+            "\{first}\{header}\{filler}  %r = call i64 @f(i64 1)\n\{footer}"
+          let unknown =
+            "\{first}\{header}\{filler}  store ptr @h, ptr null\n\{footer}"
+          expectAll [
+            expectEqual
+              (Ok clean)
+              (codes (finishCheckedText ClosedOutput two emptyCoverage clean)),
+            expectEqual
+              (Err ["E-PHYS-UNCHECKED"])
+              (codes (finishCheckedText ClosedOutput two emptyCoverage bare)),
+            expectEqual
+              (Err ["E-PHYS-UNDEFINED"])
+              (codes (finishCheckedText ClosedOutput two emptyCoverage unknown)),
+          ]

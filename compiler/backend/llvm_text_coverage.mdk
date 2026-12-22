@@ -42,6 +42,11 @@ public export data CoveragePolicy =
   | RecordedGaps (List LlvmSymbol)
 
 data Token = Token String Bool SymbolOrigin
+
+-- What `scan` reads: an instruction's own text (no receipts), a module in full,
+-- or a module for the verdict alone, which omits tokens the audit cannot fail
+-- on: an inert line's, and every token of a receipt but its global names.
+data ScanMode = Instruction | Module | Verdict deriving (Eq)
 -- `text` is the instruction as emitted and as its marker encloses it; `output` is
 -- what the module's text carries in its place, which differs from `text` only
 -- for a call of a function `fastDefines` chose. `caller` is the define the call
@@ -53,7 +58,7 @@ data Receipt = Receipt {
   shape : CallShape,
   modifier : CallModifier,
   origin : SymbolOrigin,
-  tokens : List Token,
+  brief : List Token,
   caller : String,
 }
 
@@ -135,7 +140,7 @@ checkedCallWithConvention reg modifier convention sym ret ops origin (CallCovera
         shape = shape,
         modifier = modifier,
         origin = origin,
-        tokens = tokens,
+        brief = briefTokens tokens,
         caller = caller,
       }
       Ok (
@@ -197,7 +202,7 @@ checkedNativeIndirectCall modifier pointer ret ops origin (CallCoverage next ent
         shape = CallShape TailCC ret (map fst ops),
         modifier = modifier,
         origin = origin,
-        tokens = tokens,
+        brief = briefTokens tokens,
         caller = caller,
       }
       Ok (
@@ -308,7 +313,7 @@ rawTokens text = do
     text
     (byteBlockFromString text)
     omEmpty
-    False
+    Instruction
     None
     0
     0
@@ -321,7 +326,7 @@ rawTokens text = do
 scan : String ->
   ByteBlock ->
   OrdMap Receipt ->
-  Bool ->
+  ScanMode ->
   Option (SymbolRegistry, OrdMap Expected) ->
   Int ->
   Int ->
@@ -330,7 +335,7 @@ scan : String ->
   Result SymbolDefect (List Token, String)
 -- Bound: a where-local go would take 9 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
-scan text bytes entries markers registry i copied tokens chunks =
+scan text bytes entries mode registry i copied tokens chunks =
   let c = byte bytes i
   if c == -1 then
     Ok (
@@ -338,7 +343,7 @@ scan text bytes entries markers registry i copied tokens chunks =
       joinWith "" (reverseL (stringSliceBytes copied i text :: chunks)),
     )
   else if c == 30 then
-    if not markers
+    if mode == Instruction
       || byte bytes (i + 1) /= 76
       || not (boundary (byte bytes (i - 1))) then
       Err (UncheckedText "malformed or nested receipt" moduleOrigin)
@@ -360,34 +365,38 @@ scan text bytes entries markers registry i copied tokens chunks =
             Err (UncheckedText "changed receipt text" receipt.origin)
           else match recheck registry receipt
             Err d => Err d
-            Ok _ =>
-              scan
-                text
-                bytes
-                entries
-                markers
-                registry
-                (end + 1)
-                (end + 1)
-                (prependChecked receipt.tokens receipt.origin tokens)
-                (receipt.output :: stringSliceBytes copied i text :: chunks)
+            Ok _ => match receiptTokens mode receipt
+              Err d => Err d
+              Ok written =>
+                scan
+                  text
+                  bytes
+                  entries
+                  mode
+                  registry
+                  (end + 1)
+                  (end + 1)
+                  (prependChecked written receipt.origin tokens)
+                  (receipt.output :: stringSliceBytes copied i text :: chunks)
   else if c == 31 then
     Err (UncheckedText "unmatched receipt end" moduleOrigin)
   else if space c then
-    scan text bytes entries markers registry (i + 1) copied tokens chunks
+    let next =
+      if c == 10 && mode == Verdict then inertLineEnd bytes (i + 1) else i + 1
+    scan text bytes entries mode registry next copied tokens chunks
   else if c == 59 then
     let end = lineEnd bytes i
-    if not markers && end == byteBlockLength bytes then
+    if mode == Instruction && end == byteBlockLength bytes then
       Err (UncheckedText "receipt ends inside a line comment" moduleOrigin)
     else
-      scan text bytes entries markers registry end copied tokens chunks
+      scan text bytes entries mode registry end copied tokens chunks
   else if c == 34 then do
     end <- quotedEnd bytes (i + 1)
     scan
       text
       bytes
       entries
-      markers
+      mode
       registry
       end
       copied
@@ -405,7 +414,7 @@ scan text bytes entries markers registry i copied tokens chunks =
         text
         bytes
         entries
-        markers
+        mode
         registry
         end
         copied
@@ -418,7 +427,7 @@ scan text bytes entries markers registry i copied tokens chunks =
       text
       bytes
       entries
-      markers
+      mode
       registry
       end
       copied
@@ -431,6 +440,61 @@ scan text bytes entries markers registry i copied tokens chunks =
           moduleOrigin
         :: tokens)
       chunks
+
+receiptTokens : ScanMode -> Receipt -> Result SymbolDefect (List Token)
+receiptTokens Verdict receipt = Ok receipt.brief
+receiptTokens _ receipt = rawTokens receipt.output
+
+-- An instruction's share of a verdict: that it is a call, and the globals it
+-- names.
+briefTokens : List Token -> List Token
+briefTokens tokens =
+  Token "call" False moduleOrigin
+    :: filter (token => isGlobal (tokenText token)) tokens
+
+-- [start] unless an inert line begins there, else that line's newline. An inert
+-- line is indented, balances its parentheses, and holds no global name, quote,
+-- receipt, call or header word, so no verdict can turn on its tokens.
+inertLineEnd : ByteBlock -> Int -> Int
+inertLineEnd bytes start =
+  if byte bytes start == 32 && byte bytes (start + 1) == 32 then
+    let end = inertEnd bytes start 0
+    if end < 0 then start else end
+  else
+    start
+
+-- The newline ending an inert line, or -1 when the line is not inert.
+inertEnd : ByteBlock -> Int -> Int -> Int
+inertEnd bytes i depth =
+  let c = byte bytes i
+  if c == -1 || c == 10 then
+    if depth == 0 then i else -1
+  else if c == 64 || c == 33 || c == 34 || c == 30 || c == 31 then
+    -1
+  else if c == 40 then
+    inertEnd bytes (i + 1) (depth + 1)
+  else if c == 41 then
+    if depth == 0 then -1 else inertEnd bytes (i + 1) (depth - 1)
+  else if opensAuditedWord bytes i c then
+    -1
+  else
+    inertEnd bytes (i + 1) depth
+
+-- Whether `call`, `callbr`, `invoke`, `tail`, `define` or `declare` may start
+-- at [i], judged by its first bytes.
+opensAuditedWord : ByteBlock -> Int -> Int -> Bool
+opensAuditedWord bytes i 99 =
+  byte bytes (i + 1) == 97
+    && byte bytes (i + 2) == 108
+    && byte bytes (i + 3) == 108
+opensAuditedWord bytes i 105 =
+  byte bytes (i + 1) == 110 && byte bytes (i + 2) == 118
+opensAuditedWord bytes i 116 =
+  byte bytes (i + 1) == 97
+    && byte bytes (i + 2) == 105
+    && byte bytes (i + 3) == 108
+opensAuditedWord bytes i 100 = byte bytes (i + 1) == 101
+opensAuditedWord _ _ _ = False
 
 recheck : Option (SymbolRegistry, OrdMap Expected) ->
   Receipt ->
@@ -860,9 +924,11 @@ wholeDeclarations WholeModule entries gaps =
       _ => [])
     entries
 
+-- `named` holds the `fastcc` names met outside a receipt, `define`s included.
 data UseDefects = UseDefects {
   uncovered : List SymbolDefect,
   undefined : List SymbolDefect,
+  named : OrdMap Unit,
 }
 
 useOrigin : String ->
@@ -895,8 +961,8 @@ useDefects : List Token ->
   UseDefects
 -- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
-useDefects [] _ _ _ _ _ uncovered undefined =
-  UseDefects (reverseL uncovered) (reverseL undefined)
+useDefects [] _ _ _ fastNamed _ uncovered undefined =
+  UseDefects (reverseL uncovered) (reverseL undefined) fastNamed
 useDefects ((Token text checked receiptOrigin) :: rest) expected seen gaps fastNamed current uncovered undefined =
   let next = useOrigin text rest expected current
   let origin = if checked then receiptOrigin else next
@@ -946,29 +1012,134 @@ finishCheckedText policy reg (CallCoverage _ entries _) text =
   match expectedMap (declarations reg) omEmpty
     Err d => Err [d]
     Ok expected =>
-      match (scan
-        text
-        (byteBlockFromString text)
-        entries
-        True
-        (Some (reg, expected))
-        0
-        0
-        []
-        [])
-        Err d => Err [d]
-        Ok (raw, stripped) => match inventory raw expected omEmpty
-          Err d => Err [d]
-          Ok seen =>
-            let gaps = gapNames policy reg
-            let uses =
-              useDefects raw expected seen gaps omEmpty moduleOrigin [] []
-            let defects =
-              uses.uncovered
-                ++ missingDeclarations expected seen gaps
-                ++ uses.undefined
-                ++ wholeDeclarations (registryScope reg) (declarations reg) gaps
-            if isEmpty defects then Ok stripped else Err defects
+      let audit = Audit {
+        moduleText = text,
+        moduleBytes = byteBlockFromString text,
+        entries = entries,
+        registry = reg,
+        expected = expected,
+        declared = omMapValues (_ => ()) expected,
+        gaps = gapNames policy reg,
+      }
+      match auditChunks audit 0 omEmpty omEmpty []
+        Some stripped => Ok stripped
+        None => finishWholeText audit
+
+data Audit = Audit {
+  moduleText : String,
+  moduleBytes : ByteBlock,
+  entries : OrdMap Receipt,
+  registry : SymbolRegistry,
+  expected : OrdMap Expected,
+  declared : OrdMap Unit,
+  gaps : OrdMap Unit,
+}
+
+-- Tokens cost many times the text they come from, so an accepted module is
+-- audited a chunk at a time. A chunk ends before a `define` or `declare` line,
+-- where no lookahead of a balanced chunk can cross. Any doubt answers None, and
+-- `finishWholeText` then produces the diagnostics.
+auditChunks : Audit ->
+  Int ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  List String ->
+  Option String
+auditChunks audit start seen named done =
+  if start >= byteBlockLength audit.moduleBytes then
+    if isEmpty (missingDeclarations audit.expected seen audit.gaps)
+      && isEmpty
+        (wholeDeclarations
+          (registryScope audit.registry)
+          (declarations audit.registry)
+          audit.gaps) then
+      Some (joinWith "" (reverseL done))
+    else
+      None
+  else
+    let end = chunkEnd audit.moduleBytes (start + 65536)
+    let chunk = stringSliceBytes start end audit.moduleText
+    match (scan
+      chunk
+      (byteBlockFromString chunk)
+      audit.entries
+      Verdict
+      (Some (audit.registry, audit.expected))
+      0
+      0
+      []
+      [])
+      Err _ => None
+      Ok (raw, stripped) => match inventory raw audit.expected seen
+        Err _ => None
+        Ok seen2 =>
+          -- Every declared name counts as present: one that no chunk
+          -- materializes is a missing declaration at the end.
+          let uses =
+            useDefects
+              raw
+              audit.expected
+              audit.declared
+              audit.gaps
+              named
+              moduleOrigin
+              []
+              []
+          if balanced raw 0
+            && isEmpty uses.uncovered
+            && isEmpty uses.undefined then
+            auditChunks audit end seen2 uses.named (stripped :: done)
+          else
+            None
+
+-- The offset of the first `define` or `declare` line after [i], else the end.
+chunkEnd : ByteBlock -> Int -> Int
+chunkEnd bytes i =
+  if i >= byteBlockLength bytes then
+    byteBlockLength bytes
+  else if byte bytes i == 10
+    && byte bytes (i + 1) == 100
+    && byte bytes (i + 2) == 101
+    && (byte bytes (i + 3) == 102 || byte bytes (i + 3) == 99) then
+    i + 1
+  else
+    chunkEnd bytes (i + 1)
+
+balanced : List Token -> Int -> Bool
+balanced [] depth = depth == 0
+balanced ((Token text _ _) :: rest) depth
+  | text == "(" = balanced rest (depth + 1)
+  | text == ")" = depth > 0 && balanced rest (depth - 1)
+  | otherwise = balanced rest depth
+
+finishWholeText : Audit -> Result (List SymbolDefect) String
+finishWholeText audit =
+  let expected = audit.expected
+  let gaps = audit.gaps
+  match (scan
+    audit.moduleText
+    audit.moduleBytes
+    audit.entries
+    Module
+    (Some (audit.registry, expected))
+    0
+    0
+    []
+    [])
+    Err d => Err [d]
+    Ok (raw, stripped) => match inventory raw expected omEmpty
+      Err d => Err [d]
+      Ok seen =>
+        let uses = useDefects raw expected seen gaps omEmpty moduleOrigin [] []
+        let defects =
+          uses.uncovered
+            ++ missingDeclarations expected seen gaps
+            ++ uses.undefined
+            ++ wholeDeclarations
+              (registryScope audit.registry)
+              (declarations audit.registry)
+              gaps
+        if isEmpty defects then Ok stripped else Err defects
 
 -- ── fastcc for functions only this module calls ─────────────────────────────
 
@@ -1084,10 +1255,5 @@ retuneReceipt fast r = match (r.sym, r.shape)
             (stringByteLength r.text)
             r.text,
       shape = CallShape FastCC ret operands,
-      tokens = map retuneToken r.tokens,
     }
   _ => r
-
-retuneToken : Token -> Token
-retuneToken (Token "tailcc" checked at) = Token "fastcc" checked at
-retuneToken token = token
