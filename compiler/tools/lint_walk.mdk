@@ -473,23 +473,23 @@ walkDecls : List ExprHook ->
   List (Int, Finding) ->
   List (Decl, Option Loc) ->
   List (Int, Finding)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-walkDecls _ _ acc [] = acc
-walkDecls exprHooks declHooks acc ((d, loc) :: rest) =
-  let bodies = declBodies d
-  let acc2 = match declHooks
-    [] => acc
-    _ =>
-      runDeclHooks
-        (scopeCtx (declScope bodies loc) KLoc loc None)
-        d
-        acc
-        declHooks
-  let acc3 = match exprHooks
-    [] => acc2
-    _ => walkBodies exprHooks loc acc2 bodies
-  walkDecls exprHooks declHooks acc3 rest
+walkDecls exprHooks declHooks acc0 xs0 = go acc0 xs0
+  where
+    go acc [] = acc
+    go acc ((d, loc) :: rest) =
+      let bodies = declBodies d
+      let acc2 = match declHooks
+        [] => acc
+        _ =>
+          runDeclHooks
+            (scopeCtx (declScope bodies loc) KLoc loc None)
+            d
+            acc
+            declHooks
+      let acc3 = match exprHooks
+        [] => acc2
+        _ => walkBodies exprHooks loc acc2 bodies
+      go acc3 rest
 
 -- A declaration's own `Ctx` reads its first body's owner, so a function clause
 -- carries its name and parameters and a test or prop is in a test.
@@ -641,12 +641,12 @@ visitHooks : Ctx ->
   List (Int, Finding) ->
   List ExprHook ->
   List (Int, Finding)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-visitHooks _ _ _ acc [] = acc
-visitHooks ctx k e acc ((ExprHook i kinds cb) :: rest)
-  | hookWants k kinds = visitHooks ctx k e (pushTagged i (cb ctx e) acc) rest
-  | otherwise = visitHooks ctx k e acc rest
+visitHooks ctx k e acc0 xs0 = go acc0 xs0
+  where
+    go acc [] = acc
+    go acc ((ExprHook i kinds cb) :: rest)
+      | hookWants k kinds = go (pushTagged i (cb ctx e) acc) rest
+      | otherwise = go acc rest
 
 hookWants : ExprKind -> Option (List ExprKind) -> Bool
 hookWants _ None = True
@@ -1437,30 +1437,30 @@ collectSplices : Option FileFacts ->
   List Rule ->
   List (Decl, DeclPos) ->
   List ((Int, Int, String), List String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-collectSplices _ _ _ _ _ [] = []
-collectSplices facts live cmtLines orc rules ((d, dp) :: rest) =
-  let liveRules =
-    filterList (ruleLiveIn live (declPosLine dp, declPosEndLine dp)) rules
-  match firstFix orc liveRules d
-    Some newDecls =>
-      let delta = testVerbDelta d newDecls
-      if spanHasComment cmtLines (declPosLine dp) (declPosEndLine dp)
-        || not
-          (testFixAllowed
-            facts
-            (declPosLine dp, declPosEndLine dp)
-            delta.stopped
-            delta.started) then
-        collectSplices facts live cmtLines orc rules rest
-      else
-        (
-            (declPosLine dp, declPosEndLine dp, renderDecls newDecls),
-            delta.started,
-          )
-          :: collectSplices facts live cmtLines orc rules rest
-    None => collectSplices facts live cmtLines orc rules rest
+collectSplices facts live cmtLines orc rules decls0 = go decls0
+  where
+    go [] = []
+    go ((d, dp) :: rest) =
+      let liveRules =
+        filterList (ruleLiveIn live (declPosLine dp, declPosEndLine dp)) rules
+      match firstFix orc liveRules d
+        Some newDecls =>
+          let delta = testVerbDelta d newDecls
+          if spanHasComment cmtLines (declPosLine dp) (declPosEndLine dp)
+            || not
+              (testFixAllowed
+                facts
+                (declPosLine dp, declPosEndLine dp)
+                delta.stopped
+                delta.started) then
+            go rest
+          else
+            (
+                (declPosLine dp, declPosEndLine dp, renderDecls newDecls),
+                delta.started,
+              )
+              :: go rest
+        None => go rest
 
 -- True iff some comment line falls within the inclusive span `[startLine, endLine]`.
 spanHasComment : List Int -> Int -> Int -> Bool

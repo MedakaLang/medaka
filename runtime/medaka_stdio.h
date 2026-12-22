@@ -18,6 +18,18 @@
    `release` restore when main returns or exit() runs with the channel still
    open. abort, _exit and fatal signals leave the descriptors repointed.
 
+   While the channel is open, the first SIGHUP, SIGINT or SIGTERM does not
+   end the process: every read of the channel from then on reports end of
+   input, so the program ends the way it does when its peer hangs up. When it
+   exits, the hook above raises the signal again, and the process is seen to
+   have been terminated by it, whatever status it exited with. Clients
+   repeat themselves and send SIGINT and then SIGTERM, so any further one is
+   ignored for three seconds; one that comes later than that has its default
+   effect at once. A signal that is
+   ignored, or has a handler, when `open` runs is left alone. The request
+   outlasts the channel: one opened later reads end of input too, and takes no
+   signals over.
+
    Every entry returns a Result whose Err payload is (kind, errno, message).
    Kinds: */
 #define MDK_STDIO_BUSY 1    /* a channel is already open */

@@ -75,7 +75,7 @@ command -v python3 >/dev/null 2>&1 || { echo "python3 not found (needed for this
 command -v git >/dev/null 2>&1 || { echo "git not found (needed for this gate)"; exit 2; }
 
 python3 - "$ROOT" <<'PY'
-import sys, os, re, subprocess, pathlib
+import functools, sys, os, re, subprocess, pathlib
 
 root = sys.argv[1]
 
@@ -206,10 +206,13 @@ def content(f):
     return _cache[f]
 
 def refs(f, d):
+    if d not in content(f):
+        return False        # the regex holds this literal, and is slow
     pat = re.compile(r'(^|[^A-Za-z0-9_])' + re.escape(d) + r'([^A-Za-z0-9_]|$)', re.M)
     return bool(pat.search(content(f)))
 
 # one hop through another *.sh this gate invokes (preflight's `sh "$ROOT/...` idiom)
+@functools.cache
 def invokes_sh(f):
     pat = re.compile(r'sh "\$ROOT/([A-Za-z0-9_./]+\.sh)')
     return set(pat.findall(content(f)))
@@ -217,6 +220,7 @@ def invokes_sh(f):
 # one hop through a .mdk this gate builds/runs (the lsp_harness extension — see
 # header). Anchored to a line containing "build" or "run" so an unrelated .mdk
 # mention elsewhere in the gate (e.g. a usage/help string) cannot false-positive.
+@functools.cache
 def invokes_mdk(f):
     out = set()
     for line in content(f).splitlines():

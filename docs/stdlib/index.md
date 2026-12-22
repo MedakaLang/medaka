@@ -112,10 +112,11 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`waitRead`](async.md#waitread): `Int -> Wait <Clock | e>`
 - [`waitWrite`](async.md#waitwrite): `Int -> Wait <Clock | e>`
 - [`waitFlag`](async.md#waitflag): `Ref Bool -> Wait e`
-- [`deadlineAfter`](async.md#deadlineafter): `Duration -> Async <Clock | e> (Wait <Clock | e>)`
-- [`expired`](async.md#expired): `Wait e -> Async e Bool`
-- [`expiredNow`](async.md#expirednow): `Wait e -> <e> Bool`
+- [`waitAnyFlag`](async.md#waitanyflag): `List (Ref Bool) -> Wait e`
+- [`waitAt`](async.md#waitat): `Instant -> Wait <Clock | e>`
 - [`await`](async.md#await): `Task a -> Async e a`
+- [`waitTask`](async.md#waittask): `Task a -> Wait e`
+- [`finished`](async.md#finished): `Task a -> Option a`
 - [`concurrent`](async.md#concurrent): `List (Async e a) -> Async e (List a)`
 - [`concurrentAtMost`](async.md#concurrentatmost): `Int -> List (Async e a) -> Async e (List a)`
 - [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
@@ -123,6 +124,54 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
 - [`run`](async.md#run): `Async e a -> <e> a`
 - [`runMain`](async.md#runmain): `Async e Unit -> <e> Unit`
+
+## [`async.cancel_token`](async.cancel_token.md)
+
+Cancellation for tasks: a `CancelToken` is a flag that asks operations to stop.
+
+- [`CancelToken`](async.cancel_token.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
+- [`new`](async.cancel_token.md#new): `Unit -> Async e CancelToken`
+- [`never`](async.cancel_token.md#never): `CancelToken`
+- [`child`](async.cancel_token.md#child): `CancelToken -> Async e CancelToken`
+- [`cancel`](async.cancel_token.md#cancel): `CancelToken -> Async e Unit`
+- [`isCancelled`](async.cancel_token.md#iscancelled): `CancelToken -> Async e Bool`
+- [`isCancelledNow`](async.cancel_token.md#iscancellednow): `CancelToken -> Bool`
+- [`wait`](async.cancel_token.md#wait): `CancelToken -> Wait e`
+
+## [`async.channel`](async.channel.md)
+
+Channels between tasks: a `Channel` is a bounded first-in first-out queue that one task sends values into and another receives them from.
+
+- [`Channel`](async.channel.md#channel): `data Channel a  -- abstract: the constructors are not exported`
+- [`ChannelClosed`](async.channel.md#channelclosed): `data ChannelClosed`
+- [`SendResult`](async.channel.md#sendresult): `data SendResult`
+- [`RecvResult`](async.channel.md#recvresult): `data RecvResult a`
+- [`new`](async.channel.md#new): `Int -> Async e (Channel a)`
+- [`send`](async.channel.md#send): `Channel a -> a -> Async e (Result ChannelClosed Unit)`
+- [`recv`](async.channel.md#recv): `Channel a -> Async e (Option a)`
+- [`sendUntil`](async.channel.md#senduntil): `Channel a -> a -> Deadline -> CancelToken -> Async <Clock | e> SendResult`
+- [`recvUntil`](async.channel.md#recvuntil): `Channel a -> Deadline -> CancelToken -> Async <Clock | e> (RecvResult a)`
+- [`close`](async.channel.md#close): `Channel a -> Async e Unit`
+
+## [`async.deadline`](async.deadline.md)
+
+Time limits for tasks: a `Deadline` is a moment after which an operation gives up.
+
+- [`Deadline`](async.deadline.md#deadline): `data Deadline  -- abstract: the constructors are not exported`
+- [`after`](async.deadline.md#after): `Duration -> Async <Clock | e> Deadline`
+- [`at`](async.deadline.md#at): `Instant -> Deadline`
+- [`never`](async.deadline.md#never): `Deadline`
+- [`wait`](async.deadline.md#wait): `Deadline -> Wait <Clock | e>`
+- [`expired`](async.deadline.md#expired): `Deadline -> Async <Clock | e> Bool`
+- [`expiredNow`](async.deadline.md#expirednow): `Deadline -> <Clock> Bool`
+- [`remaining`](async.deadline.md#remaining): `Deadline -> <Clock> Option Duration`
+
+## [`async.task`](async.task.md)
+
+Waiting for a spawned task with a limit.
+
+- [`AwaitResult`](async.task.md#awaitresult): `data AwaitResult a`
+- [`awaitUntil`](async.task.md#awaituntil): `Task a -> Deadline -> CancelToken -> Async <Clock | e> (AwaitResult a)`
 
 ## [`base32`](base32.md)
 
@@ -652,6 +701,15 @@ The file primitives under a second name, for `fs` to call.
 - [`setModifiedTimeRaw`](fs_host.md#setmodifiedtimeraw): `(path : String) -> Float -> <FileWrite path> Result String Unit`
 - [`fsyncRaw`](fs_host.md#fsyncraw): `(path : String) -> <FileWrite path> Result String Unit`
 
+## [`graph`](graph.md)
+
+Directed graphs held in a `Map k (List k)`, each key mapped to the nodes it has an edge to.
+
+- [`reachable`](graph.md#reachable): `Ord k => List k -> Map k (List k) -> Set k`
+- [`stronglyConnected`](graph.md#stronglyconnected): `Ord k => Map k (List k) -> List (List k)`
+- [`topologicalSort`](graph.md#topologicalsort): `Ord k => Map k (List k) -> Result (List k) (List k)`
+- [`transpose`](graph.md#transpose): `Ord k => Map k (List k) -> Map k (List k)`
+
 ## [`grapheme`](grapheme.md)
 
 Unicode extended grapheme clusters.
@@ -966,6 +1024,40 @@ Composable decoders from JSON values to application types.
 - [`oneOf`](json.decoder.md#oneof): `List (DecoderE e a) -> DecoderE e a`
 - [`failWith`](json.decoder.md#failwith): `String -> DecoderE e a`
 
+## [`json.encoder`](json.encoder.md)
+
+Builders that turn application values into JSON values.
+
+- [`nullable`](json.encoder.md#nullable): `(a -> <e> Json) -> Option a -> <e> Json`
+- [`list`](json.encoder.md#list): `(a -> <e> Json) -> List a -> <e> Json`
+- [`array`](json.encoder.md#array): `(a -> <e> Json) -> Array a -> <e> Json`
+- [`fromMap`](json.encoder.md#frommap): `(v -> <e> Json) -> Map String v -> <e> Json`
+- [`Member`](json.encoder.md#member): `data Member  -- abstract: the constructors are not exported`
+- [`field`](json.encoder.md#field): `String -> Json -> Member`
+- [`optionalField`](json.encoder.md#optionalfield): `String -> (a -> <e> Json) -> Option a -> <e> Member`
+- [`object`](json.encoder.md#object): `List Member -> Json`
+
+## [`keyed_heap`](keyed_heap.md)
+
+A persistent priority queue in which every entry has a key.
+
+- [`KeyedHeap`](keyed_heap.md#keyedheap): `data KeyedHeap k p v  -- abstract: the constructors are not exported`
+- [`empty`](keyed_heap.md#empty): `KeyedHeap k p v`
+- [`singleton`](keyed_heap.md#singleton): `k -> p -> v -> KeyedHeap k p v`
+- [`fromList`](keyed_heap.md#fromlist): `(Ord k, Ord p) => List (k, p, v) -> KeyedHeap k p v`
+- [`size`](keyed_heap.md#size): `KeyedHeap k p v -> Int`
+- [`get`](keyed_heap.md#get): `(Ord k, Ord p) => k -> KeyedHeap k p v -> Option (p, v)`
+- [`has`](keyed_heap.md#has): `Ord k => k -> KeyedHeap k p v -> Bool`
+- [`getMin`](keyed_heap.md#getmin): `KeyedHeap k p v -> Option (k, p, v)`
+- [`entries`](keyed_heap.md#entries): `KeyedHeap k p v -> List (k, p, v)`
+- [`insert`](keyed_heap.md#insert): `(Ord k, Ord p) => k -> p -> v -> KeyedHeap k p v -> KeyedHeap k p v`
+- [`insertIfLower`](keyed_heap.md#insertiflower): `(Ord k, Ord p) => k -> p -> v -> KeyedHeap k p v -> KeyedHeap k p v`
+- [`delete`](keyed_heap.md#delete): `(Ord k, Ord p) => k -> KeyedHeap k p v -> KeyedHeap k p v`
+- [`alter`](keyed_heap.md#alter): `(Ord k, Ord p) => (Option (p, v) -> <e> Option (p, v)) -> k -> KeyedHeap k p v -> <e> KeyedHeap k p v`
+- [`minView`](keyed_heap.md#minview): `Ord k => KeyedHeap k p v -> Option (k, p, v, KeyedHeap k p v)`
+- [`deleteMin`](keyed_heap.md#deletemin): `Ord k => KeyedHeap k p v -> KeyedHeap k p v`
+- [`atMostView`](keyed_heap.md#atmostview): `(Ord k, Ord p) => p -> KeyedHeap k p v -> (List (k, p, v), KeyedHeap k p v)`
+
 ## [`list`](list.md)
 
 Operations on `List a`.
@@ -1064,6 +1156,31 @@ Operations on `List a`.
 - [`zipWith3`](list.md#zipwith3): `(a -> b -> c -> <e> d) -> List a -> List b -> List c -> <e> List d`
 - [`unzip`](list.md#unzip): `List (a, b) -> (List a, List b)`
 - [`unzip3`](list.md#unzip3): `List (a, b, c) -> (List a, List b, List c)`
+
+## [`log`](log.md)
+
+Structured logging through a logger that the caller passes in as a value.
+
+- [`Level`](log.md#level): `data Level`
+- [`parseLevel`](log.md#parselevel): `String -> Option Level`
+- [`Record`](log.md#record): `data Record`
+- [`Handler`](log.md#handler): `type Handler (e : Effect) = Record -> <e> Unit`
+- [`Logger`](log.md#logger): `data Logger (e : Effect)  -- abstract: the constructors are not exported`
+- [`fromHandler`](log.md#fromhandler): `Handler e -> Logger e`
+- [`stderr`](log.md#stderr): `Logger <Stderr>`
+- [`stderrJson`](log.md#stderrjson): `Logger <Stderr>`
+- [`silent`](log.md#silent): `Logger e`
+- [`atLevel`](log.md#atlevel): `Level -> Logger e -> Logger e`
+- [`withFields`](log.md#withfields): `List (String, Json) -> Logger e -> Logger e`
+- [`timed`](log.md#timed): `Logger e -> Logger <Clock | e>`
+- [`enabled`](log.md#enabled): `Level -> Logger e -> Bool`
+- [`emit`](log.md#emit): `Level -> Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`debug`](log.md#debug): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`info`](log.md#info): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`warn`](log.md#warn): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`error`](log.md#error): `Logger e -> String -> List (String, Json) -> <e> Unit`
+- [`textLine`](log.md#textline): `Record -> String`
+- [`jsonLine`](log.md#jsonline): `Record -> String`
 
 ## [`map`](map.md)
 
@@ -1185,12 +1302,15 @@ TCP under the async scheduler: the `net` operations in a form that parks the tas
 
 - [`connect`](net_async.md#connect): `(host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
 - [`connectWithin`](net_async.md#connectwithin): `Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
+- [`connectUntil`](net_async.md#connectuntil): `Deadline -> CancelToken -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
 - [`accept`](net_async.md#accept): `Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))`
 - [`recv`](net_async.md#recv): `Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
 - [`recvWithin`](net_async.md#recvwithin): `Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
+- [`recvUntil`](net_async.md#recvuntil): `Deadline -> CancelToken -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
 - [`send`](net_async.md#send): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)`
 - [`sendAll`](net_async.md#sendall): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`sendAllWithin`](net_async.md#sendallwithin): `Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
+- [`sendAllUntil`](net_async.md#sendalluntil): `Deadline -> CancelToken -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`sendString`](net_async.md#sendstring): `Connection h -> String -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result IoError Unit)`
 - [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result IoError Unit)`
@@ -1292,27 +1412,19 @@ Child processes: starting a program, exchanging bytes with it, and collecting it
 
 Child processes under the async scheduler: reads, writes, waits and launches that park the task until they finish, a deadline passes, or they are cancelled.
 
-- [`Deadline`](process_async.md#deadline): `data Deadline (e : Effect)  -- abstract: the constructors are not exported`
-- [`CancelToken`](process_async.md#canceltoken): `data CancelToken  -- abstract: the constructors are not exported`
 - [`ReadResult`](process_async.md#readresult): `data ReadResult`
 - [`DrainResult`](process_async.md#drainresult): `data DrainResult`
 - [`WriteResult`](process_async.md#writeresult): `data WriteResult`
 - [`WaitResult`](process_async.md#waitresult): `data WaitResult`
-- [`newCancelToken`](process_async.md#newcanceltoken): `Unit -> CancelToken`
-- [`cancel`](process_async.md#cancel): `CancelToken -> Unit`
-- [`cancelled`](process_async.md#cancelled): `CancelToken -> Bool`
-- [`cancelWait`](process_async.md#cancelwait): `CancelToken -> Wait e`
-- [`after`](process_async.md#after): `Duration -> Async <Clock | e> (Deadline <Clock | e>)`
-- [`deadlineWait`](process_async.md#deadlinewait): `Deadline e -> Wait e`
-- [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
-- [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
-- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
-- [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
+- [`readUntil`](process_async.md#readuntil): `Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)`
+- [`writeUntil`](process_async.md#writeuntil): `Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)`
+- [`drainUntil`](process_async.md#drainuntil): `Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)`
+- [`waitUntil`](process_async.md#waituntil): `Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)`
 - [`LaunchStop`](process_async.md#launchstop): `data LaunchStop ticket`
 - [`StartResult`](process_async.md#startresult): `data StartResult process ticket`
-- [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline <Clock, Exec program | e> -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
+- [`startUntil`](process_async.md#startuntil): `(program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))`
 - [`StopResult`](process_async.md#stopresult): `data StopResult`
-- [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
+- [`terminateUntil`](process_async.md#terminateuntil): `Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)`
 
 ## [`random`](random.md)
 
@@ -1328,6 +1440,22 @@ Random values: integers and floats in a range, choices, shuffles and samples fro
 - [`bytes`](random.md#bytes): `Int -> <Rand> Bytes`
 - [`secureBytes`](random.md#securebytes): `Int -> <Rand> Bytes`
 - [`secureToken`](random.md#securetoken): `Int -> <Rand> String`
+
+## [`random.generator`](random.generator.md)
+
+Random values from a generator that is a value.
+
+- [`Generator`](random.generator.md#generator): `data Generator  -- abstract: the constructors are not exported`
+- [`fromSeed`](random.generator.md#fromseed): `Int -> Generator`
+- [`split`](random.generator.md#split): `Generator -> (Generator, Generator)`
+- [`intBetween`](random.generator.md#intbetween): `Int -> Int -> Generator -> (Int, Generator)`
+- [`float`](random.generator.md#float): `Generator -> (Float, Generator)`
+- [`floatBetween`](random.generator.md#floatbetween): `Float -> Float -> Generator -> (Float, Generator)`
+- [`bool`](random.generator.md#bool): `Generator -> (Bool, Generator)`
+- [`choice`](random.generator.md#choice): `List a -> Generator -> (Option a, Generator)`
+- [`shuffle`](random.generator.md#shuffle): `List a -> Generator -> (List a, Generator)`
+- [`sample`](random.generator.md#sample): `Int -> List a -> Generator -> (List a, Generator)`
+- [`bytes`](random.generator.md#bytes): `Int -> Generator -> (Bytes, Generator)`
 
 ## [`regex`](regex.md)
 
@@ -1627,8 +1755,8 @@ The program's own standard input and output as a byte channel, for the async sch
 - [`StdioError`](stdio_async.md#stdioerror): `data StdioError`
 - [`open`](stdio_async.md#open): `Unit -> <Stdin, Stdout> Result StdioError Stdio`
 - [`release`](stdio_async.md#release): `Stdio -> <Stdin, Stdout> Result StdioError Unit`
-- [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline <Clock, Stdin | e> -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
-- [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline <Clock, Stdout | e> -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
+- [`readUntil`](stdio_async.md#readuntil): `Stdio -> Int -> Deadline -> CancelToken -> Async <Clock, Stdin | e> (Result StdioError ReadResult)`
+- [`writeUntil`](stdio_async.md#writeuntil): `Stdio -> Bytes -> Deadline -> CancelToken -> Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)`
 
 ## [`string`](string.md)
 
@@ -1791,9 +1919,31 @@ The host clock: the time now, intervals, and waiting.
 - [`now`](time.md#now): `Unit -> <Clock> Float`
 - [`nowEpochSeconds`](time.md#nowepochseconds): `Unit -> <Clock> Int`
 - [`nowEpochMillis`](time.md#nowepochmillis): `Unit -> <Clock> Int`
-- [`monotonic`](time.md#monotonic): `Unit -> <Clock> Float`
-- [`elapsedSince`](time.md#elapsedsince): `Float -> <Clock> Float`
 - [`sleep`](time.md#sleep): `Duration -> <Clock> Unit`
+
+## [`time.date`](time.date.md)
+
+A calendar date, with no time of day.
+
+- [`Date`](time.date.md#date): `data Date  -- abstract: the constructors are not exported`
+- [`Weekday`](time.date.md#weekday): `data Weekday`
+- [`isLeapYear`](time.date.md#isleapyear): `Int -> Bool`
+- [`fromYmd`](time.date.md#fromymd): `Int -> Int -> Int -> Option Date`
+- [`year`](time.date.md#year): `Date -> Int`
+- [`month`](time.date.md#month): `Date -> Int`
+- [`day`](time.date.md#day): `Date -> Int`
+- [`fromEpochDays`](time.date.md#fromepochdays): `Int -> Date`
+- [`toEpochDays`](time.date.md#toepochdays): `Date -> Int`
+- [`addDays`](time.date.md#adddays): `Int -> Date -> Date`
+- [`addMonths`](time.date.md#addmonths): `Int -> Date -> Date`
+- [`addYears`](time.date.md#addyears): `Int -> Date -> Date`
+- [`daysBetween`](time.date.md#daysbetween): `Date -> Date -> Int`
+- [`weekday`](time.date.md#weekday-1): `Date -> Weekday`
+- [`dayOfYear`](time.date.md#dayofyear): `Date -> Int`
+- [`daysInMonth`](time.date.md#daysinmonth): `Date -> Int`
+- [`formatIso`](time.date.md#formatiso): `Date -> String`
+- [`parseIso`](time.date.md#parseiso): `String -> Option Date`
+- [`today`](time.date.md#today): `Unit -> <Clock> Date`
 
 ## [`time.date_time`](time.date_time.md)
 
@@ -1801,6 +1951,9 @@ A date and time in UTC, to the millisecond.
 
 - [`Components`](time.date_time.md#components): `data Components`
 - [`DateTime`](time.date_time.md#datetime): `data DateTime  -- abstract: the constructors are not exported`
+- [`combine`](time.date_time.md#combine): `Date -> TimeOfDay -> DateTime`
+- [`date`](time.date_time.md#date): `DateTime -> Date`
+- [`timeOfDay`](time.date_time.md#timeofday): `DateTime -> TimeOfDay`
 - [`fromComponents`](time.date_time.md#fromcomponents): `Components -> Option DateTime`
 - [`toComponents`](time.date_time.md#tocomponents): `DateTime -> Components`
 - [`year`](time.date_time.md#year): `DateTime -> Int`
@@ -1814,33 +1967,80 @@ A date and time in UTC, to the millisecond.
 - [`toEpochSeconds`](time.date_time.md#toepochseconds): `DateTime -> Int`
 - [`shift`](time.date_time.md#shift): `Duration -> DateTime -> DateTime`
 - [`durationBetween`](time.date_time.md#durationbetween): `DateTime -> DateTime -> Duration`
-- [`Weekday`](time.date_time.md#weekday): `data Weekday`
-- [`weekday`](time.date_time.md#weekday-1): `DateTime -> Weekday`
+- [`addMonths`](time.date_time.md#addmonths): `Int -> DateTime -> DateTime`
+- [`addYears`](time.date_time.md#addyears): `Int -> DateTime -> DateTime`
+- [`weekday`](time.date_time.md#weekday): `DateTime -> Weekday`
 - [`dayOfYear`](time.date_time.md#dayofyear): `DateTime -> Int`
 - [`formatIso`](time.date_time.md#formatiso): `DateTime -> String`
 - [`parseIso`](time.date_time.md#parseiso): `String -> Option DateTime`
 - [`parseRfc3339`](time.date_time.md#parserfc3339): `String -> Option DateTime`
+- [`parseRfc3339WithOffset`](time.date_time.md#parserfc3339withoffset): `String -> Option (DateTime, Offset)`
+- [`formatRfc3339`](time.date_time.md#formatrfc3339): `Offset -> DateTime -> String`
+- [`toComponentsAt`](time.date_time.md#tocomponentsat): `Offset -> DateTime -> Components`
+- [`fromComponentsAt`](time.date_time.md#fromcomponentsat): `Offset -> Components -> Option DateTime`
+- [`formatHttp`](time.date_time.md#formathttp): `DateTime -> String`
+- [`parseHttp`](time.date_time.md#parsehttp): `String -> Option DateTime`
 - [`now`](time.date_time.md#now): `Unit -> <Clock> DateTime`
 
 ## [`time.duration`](time.duration.md)
 
-Spans of time, in whole milliseconds.
+Spans of time, to the nanosecond.
 
 - [`Duration`](time.duration.md#duration): `data Duration  -- abstract: the constructors are not exported`
+- [`nanos`](time.duration.md#nanos): `Int -> Duration`
+- [`micros`](time.duration.md#micros): `Int -> Duration`
 - [`millis`](time.duration.md#millis): `Int -> Duration`
 - [`seconds`](time.duration.md#seconds): `Int -> Duration`
 - [`minutes`](time.duration.md#minutes): `Int -> Duration`
 - [`hours`](time.duration.md#hours): `Int -> Duration`
 - [`days`](time.duration.md#days): `Int -> Duration`
+- [`toNanos`](time.duration.md#tonanos): `Duration -> Int`
+- [`toMicros`](time.duration.md#tomicros): `Duration -> Int`
 - [`toMillis`](time.duration.md#tomillis): `Duration -> Int`
 - [`toSeconds`](time.duration.md#toseconds): `Duration -> Int`
 - [`toMinutes`](time.duration.md#tominutes): `Duration -> Int`
 - [`toHours`](time.duration.md#tohours): `Duration -> Int`
 - [`toDays`](time.duration.md#todays): `Duration -> Int`
+- [`toSecondsFloat`](time.duration.md#tosecondsfloat): `Duration -> Float`
 - [`add`](time.duration.md#add): `Duration -> Duration -> Duration`
 - [`sub`](time.duration.md#sub): `Duration -> Duration -> Duration`
 - [`scale`](time.duration.md#scale): `Int -> Duration -> Duration`
 - [`negate`](time.duration.md#negate): `Duration -> Duration`
+
+## [`time.instant`](time.instant.md)
+
+Readings of the monotonic clock, for measuring how long something took.
+
+- [`Instant`](time.instant.md#instant): `data Instant  -- abstract: the constructors are not exported`
+- [`now`](time.instant.md#now): `Unit -> <Clock> Instant`
+- [`elapsed`](time.instant.md#elapsed): `Instant -> <Clock> Duration`
+- [`durationBetween`](time.instant.md#durationbetween): `Instant -> Instant -> Duration`
+- [`shift`](time.instant.md#shift): `Duration -> Instant -> Instant`
+
+## [`time.offset`](time.offset.md)
+
+A fixed offset from UTC.
+
+- [`Offset`](time.offset.md#offset): `data Offset  -- abstract: the constructors are not exported`
+- [`utc`](time.offset.md#utc): `Offset`
+- [`fromMinutes`](time.offset.md#fromminutes): `Int -> Option Offset`
+- [`toMinutes`](time.offset.md#tominutes): `Offset -> Int`
+
+## [`time.time_of_day`](time.time_of_day.md)
+
+A time of day, to the millisecond, with no date.
+
+- [`TimeOfDay`](time.time_of_day.md#timeofday): `data TimeOfDay  -- abstract: the constructors are not exported`
+- [`fromHms`](time.time_of_day.md#fromhms): `Int -> Int -> Int -> Option TimeOfDay`
+- [`fromHmsMilli`](time.time_of_day.md#fromhmsmilli): `Int -> Int -> Int -> Int -> Option TimeOfDay`
+- [`midnight`](time.time_of_day.md#midnight): `TimeOfDay`
+- [`hour`](time.time_of_day.md#hour): `TimeOfDay -> Int`
+- [`minute`](time.time_of_day.md#minute): `TimeOfDay -> Int`
+- [`second`](time.time_of_day.md#second): `TimeOfDay -> Int`
+- [`millisecond`](time.time_of_day.md#millisecond): `TimeOfDay -> Int`
+- [`sinceMidnight`](time.time_of_day.md#sincemidnight): `TimeOfDay -> Duration`
+- [`formatIso`](time.time_of_day.md#formatiso): `TimeOfDay -> String`
+- [`parseIso`](time.time_of_day.md#parseiso): `String -> Option TimeOfDay`
 
 ## [`toml`](toml.md)
 

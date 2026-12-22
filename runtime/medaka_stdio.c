@@ -2,10 +2,13 @@
 #include "medaka_stdio.h"
 #include "medaka_runtime.h"
 #include <errno.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -18,6 +21,55 @@ static long long generation, live;
 static int pins[2] = {-1, -1};
 static int saved_flags[2];
 static int exit_hook_registered;
+
+/* Termination while the channel is open (the contract is in medaka_stdio.h).
+   The handler runs on whichever thread the kernel picks. It uses a lock-free
+   atomic, clock_gettime, signal and raise, all allowed in a handler. Nothing
+   wakes the reader: `readUntil` parks for at most 10 ms at a time, so it sees
+   the request on its next attempt. */
+#if ATOMIC_LLONG_LOCK_FREE != 2
+#error "the termination handler needs a lock-free atomic long long"
+#endif
+static const int ending[] = {SIGHUP, SIGINT, SIGTERM};
+#define ENDING_COUNT ((int)(sizeof ending / sizeof ending[0]))
+#define ENDING_GRACE_MS 3000
+/* The first such signal, with the monotonic millisecond it came at above its
+   low byte, or 0. One word, so no handler sees the one without the other. */
+static atomic_llong asked_to_end;
+
+static void note_ending(int sig) {
+  int saved = errno;
+  struct timespec t = {0, 0};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  long long now = (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000, first = 0;
+  if (!atomic_compare_exchange_strong(&asked_to_end, &first, now << 8 | sig) &&
+      now - (first >> 8) >= ENDING_GRACE_MS) {
+    /* Blocked while its handler runs, so it ends the process on return. */
+    signal(sig, SIG_DFL);
+    raise(sig);
+  }
+  errno = saved;
+}
+/* Only a default disposition is taken: an ignored signal stays ignored, and a
+   handler the program installed stays in charge. Without the exit hook a
+   signal held back could not be delivered, so none is. */
+static void take_signals(void) {
+  if (!exit_hook_registered || atomic_load(&asked_to_end)) return;
+  struct sigaction ours, now;
+  memset(&ours, 0, sizeof ours);
+  ours.sa_handler = note_ending;
+  sigemptyset(&ours.sa_mask);
+  ours.sa_flags = SA_RESTART;
+  for (int i = 0; i < ENDING_COUNT; ++i)
+    if (!sigaction(ending[i], NULL, &now) && now.sa_handler == SIG_DFL)
+      sigaction(ending[i], &ours, NULL);
+}
+static void give_signals_back(void) {
+  struct sigaction now;
+  for (int i = 0; i < ENDING_COUNT; ++i)
+    if (!sigaction(ending[i], NULL, &now) && now.sa_handler == note_ending)
+      signal(ending[i], SIG_DFL);
+}
 
 static long long box_int(long long n) { return n * 2 + 1; }
 static long long fail(int kind, int err, const char *message) {
@@ -75,6 +127,7 @@ long long mdk_stdio_open(long long unit) {
   if (dup2(2, 1) < 0) { err = errno; goto unwind; }
   close(null_in);
   if (!exit_hook_registered && atexit(restore_at_exit) == 0) exit_hook_registered = 1;
+  take_signals();
   live = box_int(++generation);
   return mdk_ok(live);
 unwind:
@@ -92,7 +145,7 @@ long long mdk_stdio_try_read(long long token, long long limit_word) {
   long long limit = limit_word >> 1;
   if (limit < 1 || limit > STDIO_CALL_CAP) return invalid("invalid read limit");
   unsigned char buf[STDIO_CALL_CAP];
-  ssize_t n = read(pins[0], buf, (size_t)limit);
+  ssize_t n = atomic_load(&asked_to_end) ? 0 : read(pins[0], buf, (size_t)limit);
   if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return mdk_ok(mdk_none());
   if (n < 0) return fail(MDK_STDIO_FAILED, errno, "read stdio channel");
   size_t size = 16 + ((size_t)n + 7) / 8 * 8;
@@ -129,6 +182,7 @@ long long mdk_stdio_fd(long long token, long long direction_word) {
 
 static int restore(void) {
   int err = 0;
+  give_signals_back();
   mdk_flushstdout(0);
   if (dup2(pins[0], 0) < 0) err = errno;
   if (dup2(pins[1], 1) < 0) err = errno;
@@ -145,6 +199,13 @@ static int restore(void) {
 
 static void restore_at_exit(void) {
   if (live) restore();
+  int sig = (int)(atomic_load(&asked_to_end) & 0xff);
+  if (!sig) return;
+  /* The program has finished; now the signal has the effect it was sent for,
+     so whoever waits for this process sees that it was terminated. libc has
+     yet to flush its streams, and a killed process never does. */
+  mdk_flushstdout(0);
+  raise(sig);
 }
 
 long long mdk_stdio_release(long long token) {

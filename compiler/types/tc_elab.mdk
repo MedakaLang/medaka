@@ -177,8 +177,8 @@ import support.util.{
 import list.{drop, elemIndex, range, replicate, reverse, take}
 import types.runtime_grants.{fileGrantExterns}
 import types.chain_key.{isConstrainedTy}
-import frontend.ast_walk.{mapDeclBodies}
-import frontend.desugar.{mapChildren, mapProg}
+import frontend.ast_walk.{mapChildExprs, mapDeclBodies}
+import frontend.desugar.{mapProg}
 import map as IdMap
 
 -- The `dictPass` mints: a node constructed AFTER the drain, from a route another
@@ -279,14 +279,14 @@ wholeDomainExpr st (e@(EApp _ _)) = match grantSpine e []
         arity
         (replicate paths (EListLit []))
         (map (wholeDomainExpr st) args)
-    None => mapChildren (wholeDomainExpr st) e
-  _ => mapChildren (wholeDomainExpr st) e
+    None => mapChildExprs (wholeDomainExpr st) e
+  _ => mapChildExprs (wholeDomainExpr st) e
 wholeDomainExpr st (EVar n) = match omLookup n fileGrantExterns
   Some (arity, paths) =>
     saturateGrants st (EVar n) arity (replicate paths (EListLit [])) []
   None => EVar n
 -- every other node: its children, through the one traversal every pass shares
-wholeDomainExpr st e = mapChildren (wholeDomainExpr st) e
+wholeDomainExpr st e = mapChildExprs (wholeDomainExpr st) e
 
 isSourceless : GraphCtx -> Int -> Bool
 isSourceless gctx i = IdMap.has i gctx.graphRun.grants.gsSourceless.value
@@ -872,8 +872,8 @@ grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
           arity
           (grantTerms gctx occ)
           (map (grantExpr gctx pe) args)
-      None => mapChildren (grantExpr gctx pe) e
-    None => mapChildren (grantExpr gctx pe) e
+      None => mapChildExprs (grantExpr gctx pe) e
+    None => mapChildExprs (grantExpr gctx pe) e
   (EMethodAt n r ev, args) => match methodGrantUse gctx pe n ev
     MethodGrants arity grants =>
       saturateGrants
@@ -882,8 +882,8 @@ grantExprInner gctx pe (e@(EApp _ _)) = match grantSpine e []
         arity
         grants
         (map (grantExpr gctx pe) args)
-    NoGrants => mapChildren (grantExpr gctx pe) e
-  _ => mapChildren (grantExpr gctx pe) e
+    NoGrants => mapChildExprs (grantExpr gctx pe) e
+  _ => mapChildExprs (grantExpr gctx pe) e
 grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
 grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
@@ -910,7 +910,7 @@ grantExprInner gctx pe (ELetGroup binds body) =
     (grantExpr gctx pe body)
 grantExprInner gctx pe (EBlock stmts) = EBlock (map (grantStmt gctx pe) stmts)
 -- every other node: its children, through the one traversal every pass shares
-grantExprInner gctx pe e = mapChildren (grantExpr gctx pe) e
+grantExprInner gctx pe e = mapChildExprs (grantExpr gctx pe) e
 
 grantStmt : GraphCtx -> PassEvidence -> DoStmt -> DoStmt
 grantStmt gctx pe (DoLet m r (PVar x xloc bid) e site) =

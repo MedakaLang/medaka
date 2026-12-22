@@ -17,7 +17,7 @@
    carries one of them.
    The expected output is the program's run under the VM (`medaka run
    --engine vm`, as the engines gate's vmlink arm runs it), which the engines
-   gate holds to the native build over this same corpus in the same run. A
+   gate holds to the native build over this same corpus on every merge. A
    program the engines gate does not hold there is built and run natively
    instead: one with a `link:` row in test/engine_vm_divergence.txt, or one
    whose native arm does not run (an `na` native column in

@@ -162,7 +162,7 @@ engineName EngVm = "vm"
 -- summary suffix.  These live HERE, beside `RunResult`, rather than in a driver:
 -- a `RunResult` is engine-agnostic (Stage 1 raised `buildDetailsFrom` above the
 -- interpreter), so every engine's report must look identical or the two engines'
--- output could not be compared.  `compiler/tools/test_cmd.mdk` (interpreter) and
+-- output could not be compared.  `compiler/tools/test_report.mdk` (`medaka test`) and
 -- `compiler/entries/native_doctest_probe_main.mdk` (native) both render through
 -- these — they were three duplicated bodies until #81 Stage 2.
 
@@ -427,7 +427,7 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 --
 -- Each example is parsed located, on its own doctest line (the source is padded to
 -- it), so a diagnostic the typechecker raises on the example's binding names the
--- example (`test_cmd`'s `exampleDiagLines`).
+-- example (`exampleDiagLines`, tools/test_trees.mdk).
 --
 -- `targetDecls` is the tested file's own decls (the user decls at the call
 -- site) — each example is parsed and desugared as its own tiny standalone
@@ -450,6 +450,21 @@ buildSynthResults targetDecls examples = go 0 examples
     aliases = moduleAliases targetDecls
     go _ [] = []
     go i (ex :: rest) = synthOne targetDecls aliases i ex :: go (i + 1) rest
+
+-- The examples one run selected, each beside the binding made for it or the
+-- error that kept it from having one.  The two lists align.
+public export data DoctestBatch = DoctestBatch {
+  examples : List Example,
+  bindings : List (Result String (List Decl)),
+}
+
+-- [examples] of a file that declares [targetDecls], with their bindings.
+export
+doctestBatch : List Decl -> List Example -> DoctestBatch
+doctestBatch targetDecls examples = DoctestBatch {
+  examples = examples,
+  bindings = buildSynthResults targetDecls examples,
+}
 
 -- A qualifier the module's imports derive and only the example writes is bound
 -- by an `import m as Q` carried with the example (`qualifierAliases`); desugar
@@ -534,16 +549,16 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 -- (Ok) one Result String String per example, positionally aligned with
 -- `examples`: Ok (the debug-rendered actual) or Err (that example's own
 -- run/lookup failure, e.g. "could not evaluate: <expr>"). A native engine
--- implements this contract directly; the interpreter arm (test_cmd.mdk) is a
+-- implements this contract directly; the interpreter arm (test_doctests.mdk) is a
 -- thin adapter over `lookupBinding (synthBinderName i) env`, applying it to `()`.
 
 export
 buildDetailsFrom : Result String (List (Result String String)) ->
-  List (Result String (List Decl)) ->
-  List Example ->
+  DoctestBatch ->
   RunResult
-buildDetailsFrom renderedResult synthResults examples =
-  let details = detailsGoFrom renderedResult synthResults examples
+buildDetailsFrom renderedResult batch =
+  let DoctestBatch { examples, bindings } = batch
+  let details = detailsGoFrom renderedResult bindings examples
   let passed = countResult isPass details
   let failed = countResult isFail details
   let errors = countResult isErrored details

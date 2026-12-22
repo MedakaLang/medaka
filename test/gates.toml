@@ -176,7 +176,7 @@
 # it was explicitly deferred. S-charter-and-inventory (#2181) made the call:
 # DEMOTED to `tiers = ["nightly"]` — the merge-path run was the identical
 # invocation already covered nightly (no `/mode` delta, unlike
-# `diff_compiler_perf_scaling`'s genuine `nightly/PERF_DEEP=1` breadth arm),
+# `diff_interface_onoff`'s genuine `nightly/ONOFF_TIER=full` breadth arm),
 # so the merge-tier copy paid full cost for zero additional coverage. Charter
 # clause N1 (docs/ops/CI-ARCHITECTURE.md §3.6): cost above threshold, the
 # gate's own nightly job comment already called it "lower per-PR value" before
@@ -366,6 +366,25 @@ link = "production"
 # were wrong because of it. It is now `tiers` and it is DERIVED-AND-CHECKED —
 # see the `tiers` section above and test/diff_compiler_tier_drift.sh.
 
+# A gate name may not hold '-' (`medaka gate verify`), so a project directory's is
+# spelled '_' here; `test/preflight.sh`'s project arm matches either.
+[[gate]]
+name = "agent_service/test/check"
+area = "infra"
+shard = "gates_7"
+project = "agent-service"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "agent-service/test/check_test.mdk"
+oracles = []
+sources = ["agent-service/*", "scripts/make_dist.sh", "scripts/medaka-mcp-wrapper.sh", ".mcp.json", "compiler/tools/mcp.mdk", "compiler/tools/mcp_identity.mdk"]
+corpus = []
+toolchain = ["clang"]
+prepare = []
+link = "production"
+
 [[gate]]
 name = "gzip/test/deflate_oracle"
 area = "engines"
@@ -403,7 +422,7 @@ link = "production"
 [[gate]]
 name = "parsec/test/check"
 area = "engines"
-shard = "gates_4"
+shard = "gates_6"
 project = "parsec"
 tiers = ["merge"]
 cost = "cheap"
@@ -640,7 +659,7 @@ link = "production"
 [[gate]]
 name = "pds/test/constant_time_reductions"
 area = "engines"
-shard = "gates_8"
+shard = "gates_1"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -657,7 +676,7 @@ link = "production"
 [[gate]]
 name = "pds/test/constant_time_signing"
 area = "engines"
-shard = "gates_2"
+shard = "gates_6"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -753,7 +772,7 @@ link = "production"
 [[gate]]
 name = "pds/test/field_vectors"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -826,7 +845,7 @@ link = "production"
 [[gate]]
 name = "pds/test/mst_vectors"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -860,7 +879,7 @@ link = "production"
 [[gate]]
 name = "pds/test/pbkdf2"
 area = "engines"
-shard = "gates_7"
+shard = "gates_2"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -906,7 +925,7 @@ link = "production"
 [[gate]]
 name = "pds/test/read_routes_all_engines"
 area = "engines"
-shard = "gates_8"
+shard = "gates_1"
 project = "pds"
 tiers = ["merge"]
 # Repository-free by construction (see the test's module doc): no signing, so
@@ -966,7 +985,7 @@ link = "production"
 [[gate]]
 name = "pds/test/scalar_vectors"
 area = "engines"
-shard = "gates_3"
+shard = "gates_8"
 project = "pds"
 tiers = ["merge"]
 cost = "medium"
@@ -1051,7 +1070,7 @@ link = "production"
 [[gate]]
 name = "pds/test/signing_parity"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "pds"
 tiers = ["merge", "nightly/SIGNING_DEEP=1"]
 cost = "medium"
@@ -1192,7 +1211,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1323,7 +1342,7 @@ link = "production"
 [[gate]]
 name = "sqlite3/test/differential"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite3"
 tiers = ["merge"]
 cost = "medium"
@@ -1459,7 +1478,7 @@ link = "production"
 [[gate]]
 name = "build_construct_coverage"
 area = "backend"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -1680,7 +1699,7 @@ link = "production"
 [[gate]]
 name = "cross_project_deps"
 area = "infra"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1688,7 +1707,7 @@ kind = "native"
 migration = "done"
 run = "test/cross_project_deps_test.mdk"
 oracles = []
-sources = ["compiler/driver/build_cmd.mdk", "compiler/driver/link_libraries.mdk", "compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/driver/profile_select.mdk", "compiler/support/manifest.mdk", "compiler/support/path.mdk", "compiler/tools/add_cmd.mdk", "compiler/tools/fetch_cmd.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk", "compiler/tools/native_doctest.mdk", "compiler/tools/native_probe.mdk", "compiler/tools/native_props.mdk", "compiler/tools/native_test_decls.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/repl.mdk", "compiler/tools/test_cmd.mdk", "docs/spec/MANIFEST.md", "test/compiler_cli_test_support.mdk", "test/cross_project_deps_test.mdk"]
+sources = ["compiler/driver/build_cmd.mdk", "compiler/driver/link_libraries.mdk", "compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/driver/profile_select.mdk", "compiler/support/manifest.mdk", "compiler/support/path.mdk", "compiler/tools/add_cmd.mdk", "compiler/tools/fetch_cmd.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk", "compiler/tools/native_doctest.mdk", "compiler/tools/native_probe.mdk", "compiler/tools/native_props.mdk", "compiler/tools/native_test_decls.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/repl.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_gate.mdk", "compiler/tools/test_trees.mdk", "docs/spec/MANIFEST.md", "test/compiler_cli_test_support.mdk", "test/cross_project_deps_test.mdk"]
 corpus = ["test/cross_project_fixtures"]
 toolchain = ["clang"]
 prepare = []
@@ -1716,7 +1735,7 @@ name = "diff_compiler_vm_split"
 area = "backend"
 shard = "gates_1"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/VM_SPLIT_DEEP=1"]
 cost = "heavy"
 kind = "native"
 migration = "done"
@@ -1731,7 +1750,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_vm_parity"
 area = "backend"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -1800,7 +1819,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_check_json"
 area = "types"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1817,7 +1836,7 @@ link = "differential"
 [[gate]]
 name = "stdlib_import_profiles"
 area = "types"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -1957,7 +1976,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_dict_semantics"
 area = "infra"
-shard = "gates_7"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2006,7 +2025,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_dict_semantics_permute"
 area = "infra"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2074,7 +2093,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_doc_stdlib_reference"
 area = "tools"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2125,7 +2144,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_engines_part1"
 area = "engines"
-shard = "gates_1"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2142,7 +2161,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_engines_part2"
 area = "engines"
-shard = "gates_8"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2176,7 +2195,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_eval_json"
 area = "eval"
-shard = "gates_7"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2193,7 +2212,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_error_quality_baseline"
 area = "diagnostics"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2244,7 +2263,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_fixture_corpus_coverage"
 area = "infra"
-shard = "gates_4"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2346,7 +2365,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_import_order"
 area = "infra"
-shard = "gates_2"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2405,7 +2424,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_internal_extern_test.mdk"
 oracles = []
-sources = ["compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/frontend/resolve.mdk", "compiler/support/manifest.mdk", "compiler/tools/test_cmd.mdk"]
+sources = ["compiler/driver/loader.mdk", "compiler/driver/manifest_keys.mdk", "compiler/driver/package_graph.mdk", "compiler/frontend/resolve.mdk", "compiler/support/manifest.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_gate.mdk", "compiler/tools/test_trees.mdk"]
 corpus = []
 toolchain = ["clang"]
 prepare = []
@@ -2414,7 +2433,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_ir_scaling"
 area = "infra"
-shard = "gates_5"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -2465,7 +2484,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_variant_update"
 area = "infra"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2499,7 +2518,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_cache_soundness"
 area = "tools"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2533,7 +2552,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_rule_fixtures"
 area = "tools"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2567,7 +2586,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_comment_shout_diff"
 area = "docs"
-shard = "gates_7"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2605,7 +2624,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_llvm_ffi"
 area = "backend"
-shard = "gates_5"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2656,7 +2675,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_llvm_symbol_collision"
 area = "backend"
-shard = "gates_3"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2707,7 +2726,7 @@ link = "differential"
 [[gate]]
 name = "diff_compiler_lsp"
 area = "tools"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2724,7 +2743,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_mcp"
 area = "tools"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2732,7 +2751,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_mcp_test.mdk"
 oracles = []
-sources = ["compiler/driver/diagnostics.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_diagnostics.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk"]
+sources = ["compiler/driver/diagnostics.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_diagnostics.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk", "compiler/tools/mcp_reply.mdk", "compiler/tools/mcp_summary.mdk"]
 corpus = ["test/mcp_fixtures"]
 toolchain = []
 prepare = []
@@ -2741,7 +2760,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_os_entropy"
 area = "infra"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2792,9 +2811,9 @@ link = "production"
 [[gate]]
 name = "wasm_edge_corpus"
 area = "wasm"
-shard = "gates_3"
+shard = "other-job"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["nightly"]
 cost = "heavy"
 kind = "native"
 migration = "done"
@@ -2826,9 +2845,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_perf_scaling"
 area = "infra"
-shard = "gates_2"
+shard = "other-job"
 project = "compiler"
-tiers = ["merge", "nightly/PERF_DEEP=1"]
+tiers = ["nightly/PERF_DEEP=1"]
 cost = "heavy"
 kind = "exec"
 migration = "shell:instrumentation"
@@ -2843,7 +2862,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_perf_stage_census"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2902,9 +2921,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prelude_obj"
 area = "infra"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/PRELUDE_OBJ_DEEP=1"]
 cost = "cheap"
 kind = "native"
 migration = "done"
@@ -2919,7 +2938,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_prelude_shadow_census"
 area = "infra"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3106,9 +3125,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_rt_obj"
 area = "infra"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/RT_OBJ_DEEP=1"]
 cost = "cheap"
 kind = "native"
 migration = "done"
@@ -3123,7 +3142,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_run_check_agreement"
 area = "infra"
-shard = "gates_5"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 # Measured 183-292s per run; the cheap class's 300s kill timeout sits inside that spread.
@@ -3136,7 +3155,7 @@ sources = ["test/compiler_cli_test_support.mdk"]
 corpus = ["test/fixed_width_refusal_fixtures", "test/run_check_agreement_fixtures"]
 toolchain = []
 prepare = []
-link = "production"
+link = "differential"
 
 [[gate]]
 name = "diff_compiler_run_entry_subdir"
@@ -3192,7 +3211,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_shadow_semantics"
 area = "infra"
-shard = "gates_6"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3204,7 +3223,7 @@ sources = ["compiler/backend/*", "compiler/driver/diagnostics.mdk", "compiler/dr
 corpus = ["test/import_order_fixtures", "test/must_fail_fixtures", "test/shadow_fixtures"]
 toolchain = []
 prepare = []
-link = "production"
+link = "differential"
 
 [[gate]]
 name = "diff_compiler_slice_oob"
@@ -3243,7 +3262,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_frontend"
 area = "frontend"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3260,7 +3279,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_wasm_input"
 area = "frontend"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3280,7 +3299,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_wasm_single_traversal"
 area = "wasm"
-shard = "gates_8"
+shard = "gates_3"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3331,9 +3350,9 @@ link = "production"
 [[gate]]
 name = "diff_compiler_stage_ir_scaling"
 area = "infra"
-shard = "gates_7"
+shard = "other-job"
 project = "compiler"
-tiers = ["merge", "nightly/STAGE_IR_TIER=full"]
+tiers = ["nightly/STAGE_IR_TIER=full"]
 cost = "heavy"
 kind = "exec"
 migration = "shell:instrumentation"
@@ -3348,7 +3367,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_test_native"
 area = "infra"
-shard = "gates_5"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3365,7 +3384,7 @@ link = "production"
 [[gate]]
 name = "effect_containment"
 area = "soundness"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3467,7 +3486,7 @@ link = "production"
 [[gate]]
 name = "diff_native_cli"
 area = "infra"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3484,7 +3503,7 @@ link = "differential"
 [[gate]]
 name = "diff_native_stack"
 area = "infra"
-shard = "gates_1"
+shard = "gates_5"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3535,7 +3554,7 @@ link = "production"
 [[gate]]
 name = "effect_builtin_param_domain"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3671,7 +3690,7 @@ link = "production"
 [[gate]]
 name = "native_fixtures/run"
 area = "infra"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3756,7 +3775,7 @@ link = "production"
 [[gate]]
 name = "selfcompile_build_fixpoint"
 area = "backend"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -3766,23 +3785,6 @@ run = "test/selfcompile_build_fixpoint.sh"
 oracles = []
 sources = []
 corpus = []
-toolchain = ["clang"]
-prepare = []
-link = "production"
-
-[[gate]]
-name = "selfcompile_emit"
-area = "backend"
-shard = "gates_5"
-project = "compiler"
-tiers = ["merge"]
-cost = "heavy"
-kind = "exec"
-migration = "shell:trust-anchor"
-run = "test/selfcompile_emit.sh"
-oracles = ["llvm_bootstrap_lex_main", "llvm_emit_modules_main"]
-sources = []
-corpus = ["test/llvm_fixtures_modules"]
 toolchain = ["clang"]
 prepare = []
 link = "production"
@@ -3800,23 +3802,6 @@ run = "test/selfcompile_fixpoint.sh"
 oracles = []
 sources = ["compiler/backend/*"]
 corpus = []
-toolchain = ["clang"]
-prepare = []
-link = "production"
-
-[[gate]]
-name = "selfcompile_lex"
-area = "backend"
-shard = "gates_5"
-project = "compiler"
-tiers = ["merge"]
-cost = "heavy"
-kind = "exec"
-migration = "shell:trust-anchor"
-run = "test/selfcompile_lex.sh"
-oracles = ["lex_main", "llvm_bootstrap_lex_main"]
-sources = []
-corpus = ["test/diff_fixtures"]
 toolchain = ["clang"]
 prepare = []
 link = "production"
@@ -4054,7 +4039,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_tier_drift"
 area = "infra"
-shard = "gates_2"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4220,7 +4205,7 @@ kind = "exec"
 migration = "shell:instrumentation"
 run = "test/diff_compiler_check_ir_floor.sh"
 oracles = []
-sources = ["test/diff_compiler_check_ir_floor.sh", "compiler/backend/llvm_emit.mdk", "compiler/eval/eval.mdk", "compiler/tools/test_cmd.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "compiler/tools/mcp.mdk", "compiler/tools/check_policy.mdk"]
+sources = ["test/diff_compiler_check_ir_floor.sh", "compiler/backend/llvm_emit.mdk", "compiler/eval/eval.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_trees.mdk", "compiler/tools/test_decls.mdk", "compiler/tools/test_worker.mdk", "compiler/frontend/name_scope.mdk", "compiler/frontend/resolve.mdk", "compiler/frontend/visibility.mdk", "compiler/tools/lint*.mdk", "compiler/driver/medaka_cli.mdk", "compiler/tools/mcp.mdk", "compiler/tools/check_policy.mdk"]
 corpus = []
 toolchain = ["clang", "valgrind"]
 prepare = []
@@ -4288,7 +4273,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_cli_help_conformance_test.mdk"
 oracles = []
-sources = ["compiler/driver/medaka_cli.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "stdlib/args.mdk"]
+sources = ["compiler/driver/medaka_cli.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_options.mdk", "stdlib/args.mdk"]
 corpus = []
 toolchain = ["clang"]
 prepare = []
@@ -4320,7 +4305,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_cli_reject_floor"
 area = "cli"
-shard = "gates_6"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4328,7 +4313,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_cli_reject_floor_test.mdk"
 oracles = []
-sources = ["test/compiler_cli_test_support.mdk", "compiler/driver/medaka_cli.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "stdlib/args.mdk"]
+sources = ["test/compiler_cli_test_support.mdk", "compiler/driver/medaka_cli.mdk", "compiler/tools/gate_cmd.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_options.mdk", "stdlib/args.mdk"]
 corpus = []
 toolchain = ["clang"]
 prepare = []
@@ -4385,7 +4370,7 @@ link = "production"
 [[gate]]
 name = "stdlib_wasm_suite"
 area = "wasm"
-shard = "gates_1"
+shard = "gates_8"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4393,7 +4378,7 @@ kind = "native"
 migration = "done"
 run = "test/stdlib_wasm_suite_test.mdk"
 oracles = ["wasm_emit_modules_main"]
-sources = ["stdlib/*.mdk", "stdlib/crypto/*.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/native_*.mdk", "compiler/tools/probe_transcript.mdk", "compiler/tools/prop_*.mdk", "compiler/tools/doctest.mdk", "compiler/driver/build_cmd.mdk", "compiler/backend/wasm_*.mdk", "compiler/entries/entry_support.mdk", "test/wasm/run.js", "playground/medaka_host.mjs", "test/stdlib_wasm_suite_test.mdk", "test/compiler_cli_test_support.mdk"]
+sources = ["stdlib/*.mdk", "stdlib/crypto/*.mdk", "compiler/tools/test_*.mdk", "compiler/tools/probe_backend.mdk", "compiler/tools/native_*.mdk", "compiler/tools/probe_transcript.mdk", "compiler/tools/prop_*.mdk", "compiler/tools/doctest.mdk", "compiler/driver/build_cmd.mdk", "compiler/backend/wasm_*.mdk", "compiler/entries/entry_support.mdk", "test/wasm/run.js", "playground/medaka_host.mjs", "test/stdlib_wasm_suite_test.mdk", "test/compiler_cli_test_support.mdk"]
 corpus = []
 toolchain = ["clang", "wasm-tools", "node>=24"]
 prepare = []
@@ -4635,13 +4620,13 @@ name = "diff_interface_onoff"
 area = "types"
 shard = "gates_6"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["merge", "nightly/ONOFF_TIER=full"]
 cost = "medium"
 kind = "exec"
 migration = "shell:instrumentation"
 run = "test/diff_interface_onoff.sh"
 oracles = []
-sources = ["compiler/types/prelude_interface.mdk", "compiler/types/interface_sexp.mdk", "compiler/support/sexp_value.mdk", "compiler/driver/loader.mdk", "compiler/driver/diagnostics.mdk", "compiler/driver/build_cmd.mdk", "compiler/driver/medaka_cli.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/tools/interface_cmd.mdk", "compiler/driver/interface_files.mdk", "compiler/types/module_interface.mdk", "compiler/types/module_interface_sexp.mdk", "compiler/types/module_tree_sexp.mdk", "compiler/types/module_tree_ids.mdk", "compiler/types/serve_policy.mdk", "compiler/types/interface_frame.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/build_native_medaka.sh", "test/diff_interface_onoff.sh", "compiler/types/prelude_elab.mdk", "compiler/frontend/ast_codec.mdk", "compiler/tools/test_cmd.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "compiler/entries/entry_support.mdk", "compiler/types/route_key.mdk", "compiler/types/evidence_coverage.mdk", "compiler/types/prelude_decls.mdk", "compiler/frontend/desugar_cache.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/parser.mdk", "compiler/tools/run_finish.mdk", "compiler/tools/run_drive.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/check_policy.mdk", "compiler/backend/package_interface.mdk", "compiler/tools/stdlib_fingerprint.mdk", "compiler/types/program_facts.mdk", "compiler/ir/core_ir_lower.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/decl_heads.mdk", "compiler/frontend/resolve.mdk", "compiler/tools/mcp.mdk", "compiler/tools/run_cmd.mdk"]
+sources = ["compiler/types/prelude_interface.mdk", "compiler/types/interface_sexp.mdk", "compiler/support/sexp_value.mdk", "compiler/driver/loader.mdk", "compiler/driver/diagnostics.mdk", "compiler/driver/build_cmd.mdk", "compiler/driver/medaka_cli.mdk", "compiler/types/typecheck.mdk", "compiler/types/tc_types.mdk", "compiler/types/tc_mono.mdk", "compiler/types/tc_state.mdk", "compiler/types/tc_env.mdk", "compiler/types/tc_diag_text.mdk", "compiler/types/tc_diag.mdk", "compiler/types/tc_scope.mdk", "compiler/types/tc_unify.mdk", "compiler/types/tc_decls_variance.mdk", "compiler/types/tc_decls_types.mdk", "compiler/types/tc_decls.mdk", "compiler/types/tc_foreign.mdk", "compiler/types/tc_solve_givens.mdk", "compiler/types/tc_solve_entail.mdk", "compiler/types/tc_solve.mdk", "compiler/types/tc_solve_check.mdk", "compiler/types/tc_shadow.mdk", "compiler/types/tc_grants.mdk", "compiler/types/tc_effects.mdk", "compiler/types/tc_occurrence.mdk", "compiler/types/tc_groups.mdk", "compiler/types/tc_pat.mdk", "compiler/types/tc_infer_records.mdk", "compiler/types/tc_infer.mdk", "compiler/types/tc_elab.mdk", "compiler/types/tc_global.mdk", "compiler/types/tc_mark.mdk", "compiler/types/tc_stamp.mdk", "compiler/types/tc_module.mdk", "compiler/tools/interface_cmd.mdk", "compiler/driver/interface_files.mdk", "compiler/types/module_interface.mdk", "compiler/types/module_interface_sexp.mdk", "compiler/types/module_tree_sexp.mdk", "compiler/types/module_tree_ids.mdk", "compiler/types/serve_policy.mdk", "compiler/types/interface_frame.mdk", "stdlib/core.mdk", "stdlib/runtime.mdk", "test/build_native_medaka.sh", "test/diff_interface_onoff.sh", "compiler/types/prelude_elab.mdk", "compiler/frontend/ast_codec.mdk", "compiler/tools/test_cmd.mdk", "compiler/tools/test_trees.mdk", "compiler/entries/llvm_emit_modules_main.mdk", "compiler/entries/entry_support.mdk", "compiler/types/route_key.mdk", "compiler/types/evidence_coverage.mdk", "compiler/types/prelude_decls.mdk", "compiler/frontend/desugar_cache.mdk", "compiler/frontend/desugar.mdk", "compiler/frontend/parser.mdk", "compiler/tools/run_finish.mdk", "compiler/tools/run_drive.mdk", "compiler/tools/vm_run.mdk", "compiler/tools/check_policy.mdk", "compiler/backend/package_interface.mdk", "compiler/tools/stdlib_fingerprint.mdk", "compiler/types/program_facts.mdk", "compiler/ir/core_ir_lower.mdk", "compiler/backend/core_validate.mdk", "compiler/frontend/decl_heads.mdk", "compiler/frontend/resolve.mdk", "compiler/tools/mcp.mdk", "compiler/tools/run_cmd.mdk"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4675,7 +4660,7 @@ kind = "exec"
 migration = "shell:external-harness"
 run = "test/diff_compiler_mcp_prototypes.sh"
 oracles = []
-sources = ["scripts/mcp_bench/*"]
+sources = ["scripts/mcp_bench/*", "agent-service/test/offline.py"]
 corpus = []
 toolchain = []
 prepare = []
@@ -4684,7 +4669,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_package_identity"
 area = "backend"
-shard = "gates_8"
+shard = "gates_1"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4701,7 +4686,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_gc_stress"
 area = "backend"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"

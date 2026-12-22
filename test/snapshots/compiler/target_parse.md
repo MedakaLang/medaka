@@ -1,5 +1,5 @@
 # META
-source_lines=72
+source_lines=93
 stages=DESUGAR,MARK
 # SOURCE
 -- One parse, one desugar and one comment scan of a `medaka test` target per process.
@@ -23,7 +23,19 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse, parseLocatedResult, ParseError}
 import frontend.desugar.{desugar}
 import frontend.lexer.{collectComments}
+import driver.loader.{targetSearchRoots}
 import tools.doctest.{Example, extractExamples}
+
+-- The file under test: its path, its text, its desugared declarations and the
+-- roots its imports resolve against.  [decls] is the caller's own desugaring of
+-- [source]: `medaka mcp` builds it from an unlocated parse, so a reader that
+-- reports a position reads `targetDesugared` instead.
+public export data TestTarget = TestTarget {
+  path : String,
+  source : String,
+  decls : List Decl,
+  roots : List String,
+}
 
 targetRef : Ref (Option (String, List Decl, Option (List Decl)))
 targetRef = Ref None
@@ -62,6 +74,15 @@ targetDesugared src =
       targetRef := Some (src, raw, Some ds)
       ds
 
+-- The target at [path], whose text [source] has parsed, as every verb resolves
+-- its imports (`targetSearchRoots`).
+export
+parsedTarget : String -> String -> String -> <IO> TestTarget
+parsedTarget stdlibDir path source =
+  let decls = targetDesugared source
+  let roots = targetSearchRoots stdlibDir path
+  TestTarget { path, source, decls, roots }
+
 examplesRef : Ref (Option (String, List Example))
 examplesRef = Ref None
 
@@ -80,7 +101,9 @@ targetExamples src = match !examplesRef
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocatedResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "extractExamples" false))))
+(DData Public "TestTarget" () ((variant "TestTarget" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "roots" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "targetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "targetRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "cachedFor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))
@@ -91,6 +114,8 @@ targetExamples src = match !examplesRef
 (DFunDef false "targetRaw" ((PVar "src")) (EMatch (EApp (EVar "parseTargetResult") (EVar "src")) (arm (PCon "Ok" (PVar "decls")) () (EVar "decls")) (arm (PCon "Err" PWild) () (EApp (EVar "parse") (EVar "src")))))
 (DTypeSig true "targetDesugared" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "targetDesugared" ((PVar "src")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "targetRaw") (EVar "src"))) (DoExpr (EMatch (EApp (EVar "cachedFor") (EVar "src")) (arm (PCon "Some" (PTuple PWild (PCon "Some" (PVar "ds")))) () (EVar "ds")) (arm PWild () (EBlock (DoLet false false (PVar "ds") (EApp (EVar "desugar") (EVar "raw"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "targetRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "raw") (EApp (EVar "Some") (EVar "ds")))))) (DoExpr (EVar "ds"))))))))
+(DTypeSig true "parsedTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "TestTarget"))))))
+(DFunDef false "parsedTarget" ((PVar "stdlibDir") (PVar "path") (PVar "source")) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "targetDesugared") (EVar "source"))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))) (DoExpr (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EVar "decls")) (fa "roots" (EVar "roots")))))))
 (DTypeSig false "examplesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))))
 (DFunDef false "examplesRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "targetExamples" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))
@@ -101,7 +126,9 @@ targetExamples src = match !examplesRef
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false) (mem "parseLocatedResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "collectComments" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "extractExamples" false))))
+(DData Public "TestTarget" () ((variant "TestTarget" (ConNamed (field "path" (TyCon "String")) (field "source" (TyCon "String")) (field "decls" (TyApp (TyCon "List") (TyCon "Decl"))) (field "roots" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "targetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "targetRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig false "cachedFor" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Decl")))))))
@@ -112,6 +139,8 @@ targetExamples src = match !examplesRef
 (DFunDef false "targetRaw" ((PVar "src")) (EMatch (EApp (EVar "parseTargetResult") (EVar "src")) (arm (PCon "Ok" (PVar "decls")) () (EVar "decls")) (arm (PCon "Err" PWild) () (EApp (EVar "parse") (EVar "src")))))
 (DTypeSig true "targetDesugared" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "targetDesugared" ((PVar "src")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "targetRaw") (EVar "src"))) (DoExpr (EMatch (EApp (EVar "cachedFor") (EVar "src")) (arm (PCon "Some" (PTuple PWild (PCon "Some" (PVar "ds")))) () (EVar "ds")) (arm PWild () (EBlock (DoLet false false (PVar "ds") (EApp (EVar "desugar") (EVar "raw"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "targetRef")) (EApp (EVar "Some") (ETuple (EVar "src") (EVar "raw") (EApp (EVar "Some") (EVar "ds")))))) (DoExpr (EVar "ds"))))))))
+(DTypeSig true "parsedTarget" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "TestTarget"))))))
+(DFunDef false "parsedTarget" ((PVar "stdlibDir") (PVar "path") (PVar "source")) (EBlock (DoLet false false (PVar "decls") (EApp (EVar "targetDesugared") (EVar "source"))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "path"))) (DoExpr (ERecordCreate "TestTarget" ((fa "path" (EVar "path")) (fa "source" (EVar "source")) (fa "decls" (EVar "decls")) (fa "roots" (EVar "roots")))))))
 (DTypeSig false "examplesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))))
 (DFunDef false "examplesRef" () (EApp (EVar "Ref") (EVar "None")))
 (DTypeSig true "targetExamples" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Example"))))

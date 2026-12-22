@@ -328,7 +328,7 @@ scan : String ->
   List Token ->
   List String ->
   Result SymbolDefect (List Token, String)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 9 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 scan text bytes entries markers registry i copied tokens chunks =
   let c = byte bytes i
@@ -893,7 +893,7 @@ useDefects : List Token ->
   List SymbolDefect ->
   List SymbolDefect ->
   UseDefects
--- Bound: token traversal avoids a recursive closure until lambda lifting (#4878).
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 useDefects [] _ _ _ _ _ uncovered undefined =
   UseDefects (reverseL uncovered) (reverseL undefined)

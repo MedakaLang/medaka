@@ -17,6 +17,15 @@ import list.{sort}
 import string.{endsWith, join, split}
 import support.content_digest.{sha256Hex}
 
+-- How the fingerprint baked into a binary compares with the sources it serves.
+-- An absent stamp or source tree leaves the identity unknown; `StaleSources`
+-- carries the compiler directory that differs.
+public export data BuildSources =
+  | UnknownSources
+  | MatchingSources
+  | StaleSources String
+  deriving (Eq)
+
 -- The rows a walk has gathered, one per source, and the newest modification
 -- time among them.
 data Rows = Rows { gathered : List String, newest : Float }

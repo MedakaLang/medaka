@@ -34,8 +34,9 @@ import string.{
   trim,
 }
 import int
-import time.{elapsedSince, monotonic, sleep}
-import time.duration.{Duration, millis, seconds, toMillis}
+import time.{sleep}
+import time.duration.{Duration, millis, seconds, toMillis, toSecondsFloat}
+import time.instant.{Instant}
 import test.request_support.{deleteBody}
 import test.response_support.{
   closeAll, findHeaderEnd, recvChunks, report, textOrHex
@@ -648,9 +649,9 @@ runIdle port =
     resultOrPanic
       "test setup: setTimeout on a fresh connection"
       (setTimeout conn idleWaitCeiling)
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let result = recv conn 1
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let () = match result
     Ok bytes =>
       report
@@ -1365,13 +1366,13 @@ probeOnce port = match connect "127.0.0.1" port
 
 -- | Probe until one attempt is answered or `budgetSeconds` have passed since
 -- `t0`, reporting the status and how long it took.
-probeWithin : Int -> Float -> Int -> <Net, Clock> Option (Int, Float)
+probeWithin : Int -> Instant -> Int -> <Net, Clock> Option (Int, Float)
 probeWithin port t0 budgetSeconds = go ()
   where
     go () = match probeOnce port
-      Some status => Some (status, elapsedSince t0)
+      Some status => Some (status, toSecondsFloat (Instant.elapsed t0))
       None =>
-        if elapsedSince t0 >= intToFloat budgetSeconds then
+        if toSecondsFloat (Instant.elapsed t0) >= intToFloat budgetSeconds then
           None
         else
           let () = sleep probeInterval
@@ -1391,7 +1392,7 @@ probeWithin port t0 budgetSeconds = go ()
 runUnframedFlood : Int -> Int -> Int -> <IO, Net, Clock> Unit
 runUnframedFlood port sockets budgetSeconds =
   let held = holdUnframed port sockets
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let outcome = probeWithin port t0 budgetSeconds
   let () = match outcome
     Some (status, elapsed) =>
@@ -1457,7 +1458,7 @@ holdBodyStallGo port count held =
 runBodyStallFlood : Int -> Int -> Int -> <IO, Net, Clock> Unit
 runBodyStallFlood port sockets budgetSeconds =
   let held = holdBodyStall port sockets
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let outcome = probeWithin port t0 budgetSeconds
   let () = match outcome
     Some (status, elapsed) =>
@@ -1721,9 +1722,9 @@ timedProxyRead : Int ->
 timedProxyRead port token service path =
   let conn = mustConnect port
   let () = mustSend conn (proxyRequest "" token service path)
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let result = readResponse conn empty
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let () = ignoreResult (close conn)
   match result
     Err message => (0, "read failed: \{message}", elapsed)
@@ -2073,10 +2074,10 @@ statusOnly (Err _) = 0
 timedGetRecord : Int -> String -> String -> String -> <Net, Clock> (Int, Float)
 timedGetRecord port did collection rkey =
   let conn = mustConnect port
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let () = mustSend conn (getRequest (getRecordPath did collection rkey))
   let status = statusOnly (readResponse conn empty)
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let () = ignoreResult (close conn)
   (status, elapsed)
 
@@ -2104,12 +2105,12 @@ runKdfYield : Int ->
   String ->
   <IO, Net, Clock> Unit
 runKdfYield port identifier password did collection rkey =
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let login = sendLogin port identifier password
   let () = sleep derivationHeadStart
   let (readStatus, readSeconds) = timedGetRecord port did collection rkey
   let loginStatus = statusOnly (readResponse login empty)
-  let loginSeconds = elapsedSince t0
+  let loginSeconds = toSecondsFloat (Instant.elapsed t0)
   let () = ignoreResult (close login)
   let detail =
     "getRecord \{intToString readStatus} in \{floatToString readSeconds}s during a login answered \{intToString loginStatus} in \{floatToString loginSeconds}s"
@@ -2182,12 +2183,12 @@ runKdfFlood : Int ->
   String ->
   <IO, Net, Clock> Unit
 runKdfFlood port identifier password attempts did collection rkey =
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let logins = map (_ => sendLogin port identifier password) [1..=attempts]
   let () = sleep derivationHeadStart
   let (readStatus, readSeconds) = timedGetRecord port did collection rkey
   let results = map (conn => readResponse conn empty) logins
-  let floodSeconds = elapsedSince t0
+  let floodSeconds = toSecondsFloat (Instant.elapsed t0)
   let () = closeAll logins
   let refused = count isCeilingRefusal results
   let derived = count isAuthRefusal results
@@ -2535,9 +2536,9 @@ runSlowUpload port token mimeType =
       conn
       (encodeUtf8
         "POST \{uploadBlobPath} HTTP/1.1\r\n\{hostHeader}\{authHeader token}Content-Type: \{mimeType}\r\nContent-Length: \{intToString slowUploadBytes}\r\n\r\n")
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let () = sendInPieces conn body 0 (slowUploadBytes / slowUploadPieces)
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let () = match readResponse conn empty
     Err message =>
       report

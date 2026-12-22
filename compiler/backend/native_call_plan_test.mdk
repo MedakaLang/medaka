@@ -1,7 +1,10 @@
 import backend.native_call_plan.*
-import backend.extern_catalog.{ExternRow(..), Disposition(..), LlvmFamily(..)}
+import backend.extern_catalog.{
+  Disposition(..), ExternRow(..), LlvmFamily(..), catalogRows, rowLlvm, rowName
+}
 import backend.runtime_c_abi.{AbiType(..), RuntimeAbiRow(..)}
 import types.runtime_abi_types.{CallableShape(..)}
+import list.{zip}
 import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 
 spec : NativeCallSpec
@@ -370,3 +373,45 @@ test "the allocation counter is a native leaf and the sentinel is not an extern"
       [prototype]
       [("probe", shape)],
   ]
+
+-- The families whose C calls the LLVM emitter lowers from the plan.
+isPlanned : LlvmFamily -> Bool
+isPlanned (LlvmIo | LlvmArrLeaf | LlvmByteBlock | LlvmStrChar) = True
+isPlanned (LlvmUnicode | LlvmAdt | LlvmEnv | LlvmFile | LlvmRng) = True
+isPlanned (LlvmHash | LlvmDebugLit | LlvmPerf | LlvmNet) = True
+isPlanned _ = False
+
+rowsIn : (LlvmFamily -> Bool) -> List ExternRow
+rowsIn inFamily = filter (r => symbolIn inFamily (rowLlvm r)) catalogRows
+
+symbolIn : (LlvmFamily -> Bool) -> Disposition LlvmFamily -> Bool
+symbolIn inFamily (CSymbol family _) = inFamily family
+symbolIn _ _ = False
+
+-- The names among `rows` that the emitter has no plan for.
+unplanned : List ExternRow -> Result NativeCallFault (List String)
+unplanned rows = do
+  calls <- traverse (r => emitterCall (rowName r)) rows
+  Ok
+    (filterMap
+      ((r, call) => if isSome call then None else Some (rowName r))
+      (zip rows calls))
+
+test "every C call of a planned family has a plan" =
+  let planned = rowsIn isPlanned
+  expectAll [
+    expectTrue (length planned > 100),
+    expectEqual (Ok []) (unplanned planned),
+  ]
+
+test "the emitter calls sockets the VM does not bind" = expectAll [
+  expectEqual (Ok None) (nativeCall "netSend"),
+  expectEqual
+    (Ok (Some ([PassWord, PassWord], ReturnWord, "mdk_net_send")))
+    (map
+      (map (call => ((call : NativeCall).arguments, call.result, call.symbol)))
+      (emitterCall "netSend")),
+  expectEqual
+    (map isSome (nativeCall "ioPoll"))
+    (map isSome (emitterCall "ioPoll")),
+]

@@ -54,7 +54,10 @@ mkdir -p "$DIST"
 native_fresh() {
   [ -x "$MEDAKA" ] && [ -x "$EMITBIN" ] || return 1
   # A failing find (missing dir, unsupported primary) must read as stale, not fresh.
-  newer=$(find "$ROOT/compiler" "$ROOT/stdlib" "$ROOT/runtime" -type f \
+  # runtime/bdwgc/prefix is build output: CI unpacks it from the artifact that holds
+  # `medaka`, so its headers can land after the binary they were built with.
+  newer=$(find "$ROOT/compiler" "$ROOT/stdlib" "$ROOT/runtime" \
+            -path "$ROOT/runtime/bdwgc/prefix" -prune -o -type f \
             \( -name '*.mdk' -o -name '*.c' -o -name '*.h' \) \
             \( -newer "$MEDAKA" -o -newer "$EMITBIN" \) -print) || return 1
   [ -z "$newer" ]

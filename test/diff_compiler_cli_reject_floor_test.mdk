@@ -216,26 +216,29 @@ coveredSpecs files = uniq (fold (acc ls => acc ++ specsIn ls) [] files)
 -- four after it, because the formatter may break the spec across lines. The
 -- start line is `S = spec`/`S = withStrictDash (spec`, or `S =` alone.
 specStartRe : String -> R.Regex
-specStartRe s = R.compileOrPanic "^\{s} = (withStrictDash \\()?spec|^\{s} =( *)$"
+specStartRe s =
+  R.compileOrPanic "^\{s} = (withStrictDash \\()?spec|^\{s} =( *)$"
 
-windowsOf : R.Regex -> List String -> List (List String)
-windowsOf _ [] = []
-windowsOf re (l :: rest) =
-  if R.isMatch re l then
-    take 5 (l :: rest) :: windowsOf re rest
+-- `head` starts every line `re` matches; testing it first keeps the regex off the
+-- rest of compiler/.
+windowsOf : String -> R.Regex -> List String -> List (List String)
+windowsOf _ _ [] = []
+windowsOf head re (l :: rest) =
+  if S.startsWith head l && R.isMatch re l then
+    take 5 (l :: rest) :: windowsOf head re rest
   else
-    windowsOf re rest
+    windowsOf head re rest
 
 windowVerb : List String -> String
 windowVerb w = firstNonEmpty (map (l => capture verbRe l) w)
 
-verbFromWindows : R.Regex -> List (List String) -> String
-verbFromWindows re files =
+verbFromWindows : String -> R.Regex -> List (List String) -> String
+verbFromWindows head re files =
   firstNonEmpty
-    (map windowVerb (fold (acc ls => acc ++ windowsOf re ls) [] files))
+    (map windowVerb (fold (acc ls => acc ++ windowsOf head re ls) [] files))
 
 verbForSpec : List (List String) -> String -> String
-verbForSpec files s = verbFromWindows (specStartRe s) files
+verbForSpec files s = verbFromWindows "\{s} =" (specStartRe s) files
 
 sourceVerbs : List (List String) -> List String
 sourceVerbs files =

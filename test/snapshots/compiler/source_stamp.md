@@ -1,5 +1,5 @@
 # META
-source_lines=130
+source_lines=139
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/source_stamp.mdk — the staleness guard's stat cache.
@@ -20,6 +20,15 @@ import path as Path
 import list.{sort}
 import string.{endsWith, join, split}
 import support.content_digest.{sha256Hex}
+
+-- How the fingerprint baked into a binary compares with the sources it serves.
+-- An absent stamp or source tree leaves the identity unknown; `StaleSources`
+-- carries the compiler directory that differs.
+public export data BuildSources =
+  | UnknownSources
+  | MatchingSources
+  | StaleSources String
+  deriving (Eq)
 
 -- The rows a walk has gathered, one per source, and the newest modification
 -- time among them.
@@ -138,6 +147,8 @@ sourceFingerprintAt startedAt root hashContents =
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
+(DData Public "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Private "Rows" () ((variant "Rows" (ConNamed (field "gathered" (TyApp (TyCon "List") (TyCon "String"))) (field "newest" (TyCon "Float"))))) ())
 (DTypeSig false "maxDepth" (TyCon "Int"))
 (DFunDef false "maxDepth" () (ELit (LInt 16)))
@@ -166,6 +177,8 @@ sourceFingerprintAt startedAt root hashContents =
 (DUse false (UseGroup ("list") ((mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "split" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
+(DData Public "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Private "Rows" () ((variant "Rows" (ConNamed (field "gathered" (TyApp (TyCon "List") (TyCon "String"))) (field "newest" (TyCon "Float"))))) ())
 (DTypeSig false "maxDepth" (TyCon "Int"))
 (DFunDef false "maxDepth" () (ELit (LInt 16)))

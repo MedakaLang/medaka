@@ -943,7 +943,7 @@ while IFS= read -r f; do
     compiler/tools/*test*|compiler/tools/doctest.mdk|compiler/tools/prop_runner.mdk)
       add 'diff_compiler_fmt'; add 'diff_compiler_ported'
       # #1229: diff_compiler_test_typecheck.sh pins the typecheck-first gate in
-      # test_cmd.mdk (`typecheckExempt` + the two `prepareMulti` arms) — including
+      # test_gate.mdk (`typecheckExempt`) and test_trees.mdk (`prepareMulti`) — including
       # the zero-doctest cell, whose whole failure mode is exit 0 with no output,
       # i.e. invisible to every golden gate, and cell n, which pins that `medaka
       # test` and `medaka check` cannot reach different verdicts on one tree.
@@ -1584,7 +1584,8 @@ while IFS= read -r f; do
         # any gzip/ change) — see the "PROJECT-GRAPH EDGES" block above.
         _proj_set="$(_affected_projects "$_proj")"
         for _ap in $_proj_set; do
-          add "$_ap/test/*"
+          # A gate name spells a directory's '-' as '_'; '?' matches both.
+          add "$(printf '%s' "$_ap" | tr - '?')/test/*"
         done
         for _cg in $(_corpus_gates_for_set "$_proj_set"); do
           add "$_cg"
@@ -1727,8 +1728,7 @@ fi
 # That matters more than the saved keystrokes: the Makefile's own comment instructs
 # "Add a line here for every call-site-free compiler module", so this list is expected
 # to GROW, and a copy here would silently stop covering whatever was added. Scoped to
-# the `./medaka test` lines only — the recipe's `sh test/diff_compiler_ported.sh` line
-# is a gate and already has arms in the table above.
+# the `./medaka test` lines only.
 #
 # Cost: measured 0.5s for compiler/types/registry.mdk (144 doctests) on the dev box,
 # against a preflight that spends ~1m41s building ./medaka before it runs anything. It
@@ -2335,7 +2335,7 @@ $engines_line
 $([ "$need_fixpoint" -eq 1 ] || echo "  selfcompile_fixpoint       (not a backend change) — the \`compiler-soundness\` job runs it (narrowed on \`compiler_touched\`/\`soundness_corpora\`).")
 $([ -n "$inlang_run" ] && echo "  make test                  PARTIAL — ran only the modules THIS diff touched ($(echo $inlang_run)).
                              The \`inlang\` check runs the whole recipe, doctests of every
-                             module it names plus diff_compiler_ported." \
+                             module it names." \
                        || echo "  make test                  the in-language suite (doctests/props). No module this diff
                              touches is named in the Makefile's \`test:\` recipe, so nothing
                              here would run it; the \`inlang\` check runs it in full.")

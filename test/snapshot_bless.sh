@@ -105,6 +105,8 @@ stdlib desugar,mark dir:stdlib
 stdlib_crypto desugar,mark dir:stdlib/crypto
 stdlib_time desugar,mark dir:stdlib/time
 stdlib_json desugar,mark dir:stdlib/json
+stdlib_random desugar,mark dir:stdlib/random
+stdlib_async desugar,mark dir:stdlib/async
 prelude types file:stdlib/core.mdk
 compiler desugar,mark compiler
 EOF

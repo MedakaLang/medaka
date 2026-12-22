@@ -591,14 +591,14 @@ mstInsert key value tree = do
       Ok (rebuildAround key tree (insertSorted fresh entries))
 
 replaceEntry : Bytes -> Cid -> List MstEntry -> List MstEntry
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-replaceEntry _ _ [] = []
-replaceEntry key value ((entry@(MstEntry candidate _ depth)) :: rest) =
-  if bytesCompare key candidate == Eq then
-    MstEntry candidate value depth :: rest
-  else
-    entry :: replaceEntry key value rest
+replaceEntry key value xs0 = go xs0
+  where
+    go [] = []
+    go ((entry@(MstEntry candidate _ depth)) :: rest) =
+      if bytesCompare key candidate == Eq then
+        MstEntry candidate value depth :: rest
+      else
+        entry :: go rest
 
 -- | Replace the value at an existing key.
 export
@@ -842,7 +842,7 @@ walkEntryChildren : List DecodedEntry ->
   Int ->
   Int ->
   Result String (Set String)
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 walkEntryChildren [] _ _ _ _ visited _ _ = Ok visited
 walkEntryChildren (entry :: rest) expected upper blocks active visited traversal limit =
@@ -1212,13 +1212,12 @@ nodeItems : Int -> MstNode -> List DiffItem -> List DiffItem
 nodeItems layer (MstNode _ _ entries) rest = entryItems layer entries rest
 
 entryItems : Int -> List NodeEntry -> List DiffItem -> List DiffItem
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-entryItems _ [] rest = rest
-entryItems layer ((NodeLeaf key value) :: entries) rest =
-  DiffLeaf key value :: entryItems layer entries rest
-entryItems layer ((NodeSubtree child) :: entries) rest =
-  DiffSubtree (layer - 1) child :: entryItems layer entries rest
+entryItems layer xs0 rest = go xs0
+  where
+    go [] = rest
+    go ((NodeLeaf key value) :: entries) = DiffLeaf key value :: go entries
+    go ((NodeSubtree child) :: entries) =
+      DiffSubtree (layer - 1) child :: go entries
 
 -- A node's layer is the depth of any key it holds as a leaf; a node holding
 -- none has exactly one child, one layer below it. Only the root needs this:

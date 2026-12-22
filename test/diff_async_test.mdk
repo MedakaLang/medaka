@@ -81,7 +81,8 @@ import test_process.{
   medakaRoot,
   withScratchDir,
 }
-import time.{monotonic}
+import time.duration.{toSecondsFloat}
+import time.instant.{Instant}
 
 corpus : Unit -> <IO> String
 corpus () = "\{medakaRoot ()}/test/async_fixtures"
@@ -442,12 +443,12 @@ test "diff_async: `times` output parses to child CPU milliseconds" =
 -- Runs the wasm module under Node and returns (wall ms, child CPU ms).
 measureWasm : String -> <Exec, IO, Clock> Result String (Float, Float)
 measureWasm wasmPath =
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let ran = boundedVerbSeconds 60 "sh" [
     "-c",
     "node \{medakaRoot ()}/test/wasm/run.js \{wasmPath} >/dev/null; rc=$?; times; exit $rc",
   ]
-  let t1 = monotonic ()
+  let t1 = Instant.now ()
   match ran
     Err e => Err "could not run the wasm module: \{e}"
     Ok (code, out, err) =>
@@ -456,7 +457,8 @@ measureWasm wasmPath =
           "the wasm module exited \{intToString code}: stdout=\{debug out} stderr=\{debug err}"
       else match childCpuMs out
         None => Err "could not parse `times` output: \{debug out}"
-        Some cpu => Ok ((t1 - t0) * 1000.0, cpu)
+        Some cpu =>
+          Ok (toSecondsFloat (Instant.durationBetween t0 t1) * 1000.0, cpu)
 
 -- Grades the two bounds on (wall ms, CPU ms beyond the baseline).
 gradeDetector : Float -> Float -> Expectation
@@ -686,6 +688,5 @@ gradeLookalike param dir =
 test "diff_async: a main of a local `async` module's type is an ordinary value main" =
   expectEach
     (map
-      (param =>
-        ("runMain : \{param}", withScratchDir (gradeLookalike param)))
+      (param => ("runMain : \{param}", withScratchDir (gradeLookalike param)))
       lookalikeDrivers)

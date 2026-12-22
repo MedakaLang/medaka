@@ -141,6 +141,7 @@ is the only opt-out.
 
 ```sh
 # 1. Does it still scale? (~2.0x per doubling = linear; ~4.0x = quadratic)
+#    CI runs this nightly only, so run it yourself on a hot-path change.
 sh test/diff_compiler_perf_scaling.sh
 
 # 2. Where did the time actually go? Per stage, TIME and ALLOCATION.

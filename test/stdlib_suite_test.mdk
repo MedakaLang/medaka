@@ -173,6 +173,14 @@ suites = [
   ("array", (66, VmAndNative)),
   ("array_test", (10, VmAndNative)),
   ("async", (16, Vm)),
+  ("async/cancel_token", (6, VmAndNative)),
+  ("async/cancel_token_test", (8, VmAndNative)),
+  ("async/channel", (3, VmAndNative)),
+  ("async/channel_test", (32, VmAndNative)),
+  ("async/deadline", (5, VmAndNative)),
+  ("async/deadline_test", (11, VmAndNative)),
+  ("async/task", (1, VmAndNative)),
+  ("async/task_test", (5, VmAndNative)),
   ("async_stack_test", (4, NativeSpeed)),
   ("async_test", (41, NativeCapability)),
   ("char", (31, VmAndNative)),
@@ -230,6 +238,8 @@ suites = [
   ("fs_times_test", (28, NativeCapability)),
   ("fs_tree_test", (16, NativeCapability)),
   ("fs_typed_test", (15, NativeCapability)),
+  ("graph", (7, VmAndNative)),
+  ("graph_test", (23, VmAndNative)),
   ("grapheme", (5, VmAndNative)),
   ("grapheme_test", (8, VmAndNative)),
   ("hash_map", (32, VmAndNative)),
@@ -253,9 +263,14 @@ suites = [
   ("json_test", (105, VmAndNative)),
   ("json/decoder", (1, VmAndNative)),
   ("json/decoder_test", (12, VmAndNative)),
+  ("json/encoder", (10, VmAndNative)),
+  ("json/encoder_test", (13, VmAndNative)),
+  ("keyed_heap", (26, VmAndNative)),
+  ("keyed_heap_test", (22, VmAndNative)),
   ("list", (191, VmAndNative)),
   ("list_stack_test", (2, NativeSpeed)),
   ("list_test", (12, VmAndNative)),
+  ("log_test", (28, VmAndNative)),
   ("map_test", (33, VmAndNative)),
   ("math", (47, VmAndNative)),
   ("math_test", (19, VmAndNative)),
@@ -267,6 +282,8 @@ suites = [
   ("percent", (8, VmAndNative)),
   ("percent_test", (9, VmAndNative)),
   ("random", (16, VmAndNative)),
+  ("random/generator", (15, VmAndNative)),
+  ("random/generator_test", (15, VmAndNative)),
   -- These rows read OS entropy (`osEntropyBytes`), which the interpreter's
   -- capability policy does not bind, so the eval arm refuses the whole file.
   ("random_secure_test", (6, NativeCapability)),
@@ -289,10 +306,17 @@ suites = [
   ("test", (77, NativeCapability)),
   ("test_test", (5, VmAndNative)),
   ("test_process", (31, NativeCapability)),
-  ("time/date_time", (34, VmAndNative)),
-  ("time/date_time_test", (55, VmAndNative)),
-  ("time/duration", (13, VmAndNative)),
-  ("time/duration_test", (10, VmAndNative)),
+  ("time/date", (33, VmAndNative)),
+  ("time/date_test", (43, VmAndNative)),
+  ("time/date_time", (64, VmAndNative)),
+  ("time/date_time_test", (102, VmAndNative)),
+  ("time/duration", (21, VmAndNative)),
+  ("time/duration_test", (20, VmAndNative)),
+  ("time/instant_test", (6, VmAndNative)),
+  ("time/offset", (5, VmAndNative)),
+  ("time/offset_test", (6, VmAndNative)),
+  ("time/time_of_day", (16, VmAndNative)),
+  ("time/time_of_day_test", (15, VmAndNative)),
   ("time_test", (1, VmAndNative)),
   ("toml", (56, VmAndNative)),
   ("toml_stack_test", (1, NativeSpeed)),
@@ -330,10 +354,12 @@ zeroAssertionModules = [
   ("env_host", NativeCapability),
   ("fs_host", NativeCapability),
   ("grapheme_data", Vm),
+  ("log", Vm),
   ("net_async", Vm),
   ("process_async", NativeCapability),
   ("stdio_async", NativeCapability),
   ("time", Vm),
+  ("time/instant", Vm),
 ]
 
 zeroAssertionNames : List String
@@ -570,6 +596,30 @@ test "stdlib/array_test.mdk executed >= 10 assertions" =
 
 test "stdlib/async.mdk executed >= 16 assertions" = floorExpectation "async"
 
+test "stdlib/async/cancel_token.mdk executed >= 6 assertions" =
+  floorExpectation "async/cancel_token"
+
+test "stdlib/async/cancel_token_test.mdk executed >= 8 assertions" =
+  floorExpectation "async/cancel_token_test"
+
+test "stdlib/async/channel.mdk executed >= 3 assertions" =
+  floorExpectation "async/channel"
+
+test "stdlib/async/channel_test.mdk executed >= 32 assertions" =
+  floorExpectation "async/channel_test"
+
+test "stdlib/async/deadline.mdk executed >= 5 assertions" =
+  floorExpectation "async/deadline"
+
+test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
+  floorExpectation "async/deadline_test"
+
+test "stdlib/async/task.mdk executed >= 1 assertions" =
+  floorExpectation "async/task"
+
+test "stdlib/async/task_test.mdk executed >= 5 assertions" =
+  floorExpectation "async/task_test"
+
 test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
   floorExpectation "async_stack_test"
 
@@ -692,6 +742,11 @@ test "stdlib/fs_tree_test.mdk executed >= 16 assertions" =
 test "stdlib/fs_typed_test.mdk executed >= 15 assertions" =
   floorExpectation "fs_typed_test"
 
+test "stdlib/graph.mdk executed >= 7 assertions" = floorExpectation "graph"
+
+test "stdlib/graph_test.mdk executed >= 23 assertions" =
+  floorExpectation "graph_test"
+
 test "stdlib/grapheme.mdk executed >= 5 assertions" =
   floorExpectation "grapheme"
 
@@ -742,6 +797,18 @@ test "stdlib/json/decoder.mdk executed >= 1 assertions" =
 test "stdlib/json/decoder_test.mdk executed >= 12 assertions" =
   floorExpectation "json/decoder_test"
 
+test "stdlib/json/encoder.mdk executed >= 10 assertions" =
+  floorExpectation "json/encoder"
+
+test "stdlib/json/encoder_test.mdk executed >= 13 assertions" =
+  floorExpectation "json/encoder_test"
+
+test "stdlib/keyed_heap.mdk executed >= 26 assertions" =
+  floorExpectation "keyed_heap"
+
+test "stdlib/keyed_heap_test.mdk executed >= 22 assertions" =
+  floorExpectation "keyed_heap_test"
+
 test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
 
 test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
@@ -749,6 +816,9 @@ test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
 
 test "stdlib/list_test.mdk executed >= 12 assertions" =
   floorExpectation "list_test"
+
+test "stdlib/log_test.mdk executed >= 28 assertions" =
+  floorExpectation "log_test"
 
 test "stdlib/map_test.mdk executed >= 33 assertions" =
   floorExpectation "map_test"
@@ -777,6 +847,12 @@ test "stdlib/percent_test.mdk executed >= 9 assertions" =
   floorExpectation "percent_test"
 
 test "stdlib/random.mdk executed >= 16 assertions" = floorExpectation "random"
+
+test "stdlib/random/generator.mdk executed >= 15 assertions" =
+  floorExpectation "random/generator"
+
+test "stdlib/random/generator_test.mdk executed >= 15 assertions" =
+  floorExpectation "random/generator_test"
 
 test "stdlib/random_secure_test.mdk executed >= 6 assertions" =
   floorExpectation "random_secure_test"
@@ -828,17 +904,38 @@ test "stdlib/process_test.mdk executed >= 3 assertions" =
 test "stdlib/test_process.mdk executed >= 31 assertions" =
   floorExpectation "test_process"
 
-test "stdlib/time/date_time.mdk executed >= 34 assertions" =
+test "stdlib/time/date.mdk executed >= 33 assertions" =
+  floorExpectation "time/date"
+
+test "stdlib/time/date_test.mdk executed >= 43 assertions" =
+  floorExpectation "time/date_test"
+
+test "stdlib/time/date_time.mdk executed >= 64 assertions" =
   floorExpectation "time/date_time"
 
-test "stdlib/time/date_time_test.mdk executed >= 55 assertions" =
+test "stdlib/time/date_time_test.mdk executed >= 102 assertions" =
   floorExpectation "time/date_time_test"
 
-test "stdlib/time/duration.mdk executed >= 13 assertions" =
+test "stdlib/time/duration.mdk executed >= 21 assertions" =
   floorExpectation "time/duration"
 
-test "stdlib/time/duration_test.mdk executed >= 10 assertions" =
+test "stdlib/time/duration_test.mdk executed >= 20 assertions" =
   floorExpectation "time/duration_test"
+
+test "stdlib/time/instant_test.mdk executed >= 6 assertions" =
+  floorExpectation "time/instant_test"
+
+test "stdlib/time/offset.mdk executed >= 5 assertions" =
+  floorExpectation "time/offset"
+
+test "stdlib/time/offset_test.mdk executed >= 6 assertions" =
+  floorExpectation "time/offset_test"
+
+test "stdlib/time/time_of_day.mdk executed >= 16 assertions" =
+  floorExpectation "time/time_of_day"
+
+test "stdlib/time/time_of_day_test.mdk executed >= 15 assertions" =
+  floorExpectation "time/time_of_day_test"
 
 test "stdlib/time_test.mdk executed >= 1 assertions" =
   floorExpectation "time_test"
@@ -907,6 +1004,8 @@ test "stdlib/fs_host.mdk runs 0 assertions" = zeroExpectation "fs_host"
 test "stdlib/grapheme_data.mdk runs 0 assertions" =
   zeroExpectation "grapheme_data"
 
+test "stdlib/log.mdk runs 0 assertions" = zeroExpectation "log"
+
 test "stdlib/net_async.mdk runs 0 assertions" = zeroExpectation "net_async"
 
 test "stdlib/process_async.mdk runs 0 assertions" =
@@ -915,6 +1014,9 @@ test "stdlib/process_async.mdk runs 0 assertions" =
 test "stdlib/stdio_async.mdk runs 0 assertions" = zeroExpectation "stdio_async"
 
 test "stdlib/time.mdk runs 0 assertions" = zeroExpectation "time"
+
+test "stdlib/time/instant.mdk runs 0 assertions" =
+  zeroExpectation "time/instant"
 
 -- # Non-vacuity
 

@@ -1,0 +1,142 @@
+-- Tests for the JSON builders in `stdlib/json/encoder.mdk`.
+
+import json.{Json(..), jArray, jObject, parse, render}
+import json.decoder as D
+import json.encoder.{
+  array, field, fromMap, list, nullable, object, optionalField
+}
+import list.{filterMap}
+import map.{Map}
+import test.{expectAll, expectEqual}
+
+-- # nullable, list, array
+
+test "nullable writes null for None and the encoded value for Some" = expectAll
+  [
+    expectEqual JNull (nullable JString None),
+    expectEqual (JString "x") (nullable JString (Some "x")),
+    expectEqual (jArray [JInt 1]) (nullable (list JInt) (Some [1])),
+  ]
+
+test "list and array encode each element in order" = expectAll [
+  expectEqual (jArray []) (list JInt []),
+  expectEqual (jArray [JInt 1, JInt 2, JInt 3]) (list JInt [1, 2, 3]),
+  expectEqual
+    (jArray [jArray [JInt 1], jArray []])
+    (list (list JInt) [[1], []]),
+  expectEqual (jArray []) (array JBool (arrayFromList [])),
+  expectEqual
+    (jArray [JBool True, JBool False])
+    (array JBool (arrayFromList [True, False])),
+  expectEqual "[1.5,null]" (render (list (nullable JFloat) [Some 1.5, None])),
+]
+
+prop "list is jArray of the mapped elements" (xs : List Int) =
+  list JInt xs == jArray (map JInt xs)
+    && array JInt (arrayFromList xs) == list JInt xs
+
+prop "an encoded list of text parses back from its rendered text" (xs : List String) =
+  parse (render (list JString xs)) == Ok (list JString xs)
+
+-- Records each element it encodes, newest first.
+noting : Ref (List Int) -> Int -> Json
+noting seen x =
+  seen := x :: !seen
+  JInt x
+
+test "the encoder runs once for each element, from the left" =
+  let seen = Ref []
+  let encoded = list (noting seen) [1, 2, 3]
+  expectEqual (jArray [JInt 1, JInt 2, JInt 3], [3, 2, 1]) (encoded, !seen)
+
+-- # fromMap
+
+test "fromMap writes one member for each key, in key order" = expectAll [
+  expectEqual (jObject []) (fromMap JInt (Map.fromList [])),
+  expectEqual
+    (jObject [("a", JInt 1), ("b", JInt 2), ("c", JInt 3)])
+    (fromMap JInt (Map.fromList [("c", 3), ("a", 1), ("b", 2)])),
+  expectEqual
+    "{\"k\":[1,2]}"
+    (render (fromMap (list JInt) (Map.fromList [("k", [1, 2])]))),
+]
+
+-- # object
+
+test "object keeps the order of its members and leaves out the absent ones" = expectAll
+  [
+    expectEqual (jObject []) (object []),
+    expectEqual
+      (jObject [("b", JInt 2), ("a", JInt 1)])
+      (object [field "b" (JInt 2), field "a" (JInt 1)]),
+    expectEqual
+      (jObject [("id", JInt 7), ("ok", JBool True)])
+      (object [
+        field "id" (JInt 7),
+        optionalField "note" JString None,
+        field "ok" (JBool True),
+      ]),
+    expectEqual
+      (jObject [])
+      (object [optionalField "a" JInt None, optionalField "b" JInt None]),
+    expectEqual
+      (jObject [("a", JInt 1)])
+      (object [optionalField "a" JInt (Some 1), optionalField "b" JInt None]),
+  ]
+
+test "a null member is written, where an absent one is not" = expectAll [
+  expectEqual
+    "{\"result\":null}"
+    (render (object [field "result" (nullable JInt None)])),
+  expectEqual "{}" (render (object [optionalField "result" JInt None])),
+  expectEqual "{\"result\":null}" (render (object [field "result" JNull])),
+]
+
+test "a key given twice is written twice" =
+  expectEqual
+    (jObject [("a", JInt 1), ("a", JInt 2)])
+    (object [field "a" (JInt 1), optionalField "a" JInt (Some 2)])
+
+test "members nest" =
+  expectEqual
+    "{\"user\":{\"name\":\"Ada\",\"tags\":[\"x\"]},\"n\":1}"
+    (render
+      (object [
+        field
+          "user"
+          (object [
+            field "name" (JString "Ada"),
+            field "tags" (list JString ["x"]),
+          ]),
+        field "n" (JInt 1),
+      ]))
+
+prop "object of fields is jObject of the pairs" (ns : List Int) =
+  let pairs = map (n => (intToString n, JInt n)) ns
+  object (map ((key, value) => field key value) pairs) == jObject pairs
+
+prop "object writes exactly the members that have a value" (xs : List (Option Int)) =
+  object (map (x => optionalField "k" JInt x) xs)
+    == jObject (map (n => ("k", JInt n)) (filterMap (x => x) xs))
+
+-- # With the decoder
+
+test "the decoder's optionalField and nullable read back what the encoder's write" =
+  let present = object [
+    optionalField "email" JString (Some "a@b.c"),
+    field "age" (nullable JInt None),
+  ]
+  let absent = object [
+    optionalField "email" JString None,
+    field "age" (nullable JInt (Some 9)),
+  ]
+  expectAll [
+    expectEqual
+      (Ok (Some "a@b.c"))
+      (D.decode (D.optionalField "email" D.string) present),
+    expectEqual (Ok None) (D.decode (D.optionalField "email" D.string) absent),
+    expectEqual (Ok None) (D.decode (D.field "age" (D.nullable D.int)) present),
+    expectEqual
+      (Ok (Some 9))
+      (D.decode (D.field "age" (D.nullable D.int)) absent),
+  ]

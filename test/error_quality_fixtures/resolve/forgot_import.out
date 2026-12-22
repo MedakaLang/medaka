@@ -5,4 +5,4 @@ error: test/error_quality_fixtures/resolve/forgot_import.mdk:1:23: unbound varia
   |
 1 | main = println (debug (fromList [1, 2, 3]))
   |                        ^
-  help: add `import array.{fromList}`, `import deque.{fromList}`, `import hash_map.{fromList}`, `import hash_set.{fromList}`, `import heap.{fromList}`, `import map.{fromList}`, `import non_empty.{fromList}`, `import seq.{fromList}`, `import set.{fromList}` or `import vector.{fromList}`
+  help: add `import array.{fromList}`, `import deque.{fromList}`, `import hash_map.{fromList}`, `import hash_set.{fromList}`, `import heap.{fromList}`, `import keyed_heap.{fromList}`, `import map.{fromList}`, `import non_empty.{fromList}`, `import seq.{fromList}`, `import set.{fromList}` or `import vector.{fromList}`

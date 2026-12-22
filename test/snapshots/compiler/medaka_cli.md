@@ -1,5 +1,5 @@
 # META
-source_lines=3899
+source_lines=3835
 stages=DESUGAR,MARK
 # SOURCE
 import tools.run_cmd.{runRunCmd, runHelpText, runVmProbeCmd}
@@ -88,7 +88,7 @@ import support.timer.{
 }
 import list.{sortOn, head, last, zipWith}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
-import driver.source_stamp.{sourceFingerprint}
+import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import types.target_profile.{
   Backend(..),
   buildableNames,
@@ -131,7 +131,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
-import tools.target_parse.{targetDesugared, parseTargetResult}
+import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
@@ -173,28 +173,19 @@ import driver.main_autoprint.{
   valueMainCandidate,
 }
 import eval.eval.{runJsonMode}
-import tools.test_cmd.{
-  runTestGradedReport,
-  filterMatchedNothing,
-  filterMatchedNothingText,
-  testHelpText,
-  testArgSpec,
-  parseTestEngines,
-  parseTestCasesFlag,
-  parseTestIntFlag,
-  parseTestQuiet,
-  adoptTestPolicy,
-  Report(..),
-  runTestOne,
-  initTestSeed,
-  printTestSeedLine,
-  cliGradedTestReportOk,
-  cliGradedTestReportJson,
-  cliSeedOnFailure,
-  checkTestMdkRoster,
-  testFilesGo,
-  runEvalWorker,
+import tools.test_cmd.{runTestGradedReport, runTestOne}
+import tools.test_json.{
+  cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
 }
+import tools.test_options.{
+  testHelpText, testArgSpec, parseTestEngines, parseTestCasesFlag,
+  parseTestIntFlag, parseTestQuiet, adoptTestPolicy, Report(..), PhaseScope(..),
+  TestOptions(..)
+}
+import tools.test_seed.{initTestSeed, printTestSeedLine}
+import tools.test_selection.{filterMatchedNothing, filterMatchedNothingText}
+import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
+import tools.test_worker.{runEvalWorker}
 import tools.probe_transcript.{testSeedRef}
 import tools.prop_runner.{seedPropRng, PropRequest(..)}
 import tools.eval_props.{EvalWorkerRequest(..)}
@@ -344,14 +335,8 @@ liveSourceFingerprint root =
       if h == "" then None else Some h
     _ => None
 
--- An absent stamp or source tree leaves the identity unknown. Only a positive
--- match lets the VM reuse the source check made at startup.
-data BuildSources =
-  | UnknownSources
-  | MatchingSources
-  | StaleSources String
-  deriving (Eq)
-
+-- Only a positive match lets the VM reuse the source check made at startup. The
+-- MCP server repeats the check per request.
 buildSources : Unit -> <IO> BuildSources
 buildSources _ =
   let baked = buildFingerprint ()
@@ -364,12 +349,6 @@ buildSources _ =
     Some live =>
       if live == baked then MatchingSources else StaleSources compilerDir
 
--- The MCP repeats the source check per request.
-sourceStalenessVerdict : Unit -> <IO> Option String
-sourceStalenessVerdict _ = match buildSources ()
-  StaleSources dir => Some dir
-  _ => None
-
 -- C4 (docs/ops/CLI-CONFORMANCE.md §4): `run --json` and `test --json` are the
 -- invocations whose aborted run writes its envelope to stderr — `run`'s stdout
 -- belongs to the user program, `test --json`'s to its report — and this warning
@@ -377,7 +356,7 @@ sourceStalenessVerdict _ = match buildSources ()
 -- envelope; SILENCING it would hide a stale binary from every MCP/LSP consumer,
 -- a severity INCREASE dressed as a fix ([W-QUIETER]).  So on those paths the
 -- verdict is DEFERRED into `pendingStaleNotice` and rides INSIDE the envelope
--- as a "staleBinary" field — the same shape `attachStaleness` already uses for
+-- as a "staleBinary" field — the same shape `noticedResult` already uses for
 -- MCP results.  Every such arm that leaves WITHOUT an envelope flushes it back
 -- out as prose (`runAbort`, `testDie`, `testExit`), so it is relocated on every
 -- path, dropped on none.
@@ -2332,48 +2311,48 @@ runTestCmd argv0 =
             let _ = match seedOpt
               Some s => seedPropRng s
               None => ()
-            let cases = optionOr 100 casesOpt
-            let filterOpt = flagValue "--filter" a
+            let options = TestOptions {
+              engines = engines,
+              cases = optionOr 100 casesOpt,
+              filter = flagValue "--filter" a,
+              phases = PropsAndTests,
+            }
             let jsonMode = flag "--json" a
             match (initTestSeed (), adoptTestPolicy a engines)
               (Err msg, _) => testDie "medaka test: \{msg}"
               (_, Err msg) => testDie "medaka test: \{msg}"
-              (Ok _, Ok _) =>
-                runTestTargets engines report cases filterOpt seedOpt jsonMode a
+              (Ok _, Ok _) => runTestTargets options report seedOpt jsonMode a
 
-runTestTargets : List Engine ->
+runTestTargets : TestOptions ->
   Report ->
-  Int ->
-  Option String ->
   Option Int ->
   Bool ->
   Args ->
   <IO> Unit
-runTestTargets engines report cases filterOpt seedOpt jsonMode a =
-  match a.positionals
-    [] =>
+runTestTargets options report seedOpt jsonMode a = match a.positionals
+  [] =>
+    if jsonMode then
+      testDie
+        "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"
+    else
+      runTestProjectCmd options report seedOpt
+  [target] => match listDir target
+    Err _ =>
+      if jsonMode then
+        runTestJsonCmd options target
+      else
+        runTestOne options report target
+    Ok _ =>
       if jsonMode then
         testDie
-          "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"
+          "medaka test --json: directory targets are not supported; pass a single file.mdk target"
       else
-        runTestProjectCmd engines report cases filterOpt seedOpt
-    [target] => match listDir target
-      Err _ =>
-        if jsonMode then
-          runTestJsonCmd engines cases filterOpt target
-        else
-          runTestOne engines report cases filterOpt target
-      Ok _ =>
-        if jsonMode then
-          testDie
-            "medaka test --json: directory targets are not supported; pass a single file.mdk target"
-        else
-          runTestManyTargets engines report cases filterOpt seedOpt [target]
-    targets =>
-      if jsonMode then
-        testDie "medaka test --json: exactly one file.mdk target is supported"
-      else
-        runTestManyTargets engines report cases filterOpt seedOpt targets
+        runTestManyTargets options report seedOpt [target]
+  targets =>
+    if jsonMode then
+      testDie "medaka test --json: exactly one file.mdk target is supported"
+    else
+      runTestManyTargets options report seedOpt targets
 
 -- The supervisor sends the target, the `--filter` value (a JSON string, or
 -- null for none), the property count N, N JSON-string encoded exact `(name,
@@ -2452,13 +2431,8 @@ parseWorkerField role text = match parseJson text
 -- to stderr, because a run started in a subdirectory tests more than that
 -- subdirectory. With no manifest anywhere above, it refuses; it never falls back
 -- to testing the cwd.
-runTestProjectCmd : List Engine ->
-  Report ->
-  Int ->
-  Option String ->
-  Option Int ->
-  <IO> Unit
-runTestProjectCmd engines report cases filterOpt seedOpt =
+runTestProjectCmd : TestOptions -> Report -> Option Int -> <IO> Unit
+runTestProjectCmd options report seedOpt =
   let cwd = canonicalOrSelf "."
   match findProjectRoot cwd
     None =>
@@ -2466,7 +2440,7 @@ runTestProjectCmd engines report cases filterOpt seedOpt =
         "medaka test: no target given and no medaka.toml in \{cwd} or any directory above it; pass a file.mdk or directory target, or run inside a project"
     Some root =>
       ePutStrLn "medaka test: no target given; testing the project at \{root}"
-      runTestManyTargets engines report cases filterOpt seedOpt [root]
+      runTestManyTargets options report seedOpt [root]
 
 -- ── test --json (#2295 (d)) ──────────────────────────────────────────────────
 -- `medaka test --json <file.mdk>`: structured counterpart of the human
@@ -2476,18 +2450,12 @@ runTestProjectCmd engines report cases filterOpt seedOpt =
 -- now (mirrors this slice's scope — the directory/multi-target walk stays
 -- human-text-only).
 --
--- Built on `runTestReport` rather than `mcp.mdk`'s `testReportJson`: that
--- function's envelope deliberately excludes the `test "…"` phase (#1443,
--- #252 scope), and this slice's acceptance requires the JSON and human arms
--- to agree INCLUDING that phase — so a CLI-side renderer that folds in the
--- `test "…"` results `runTestReport` now also returns is needed; adapting
--- `testReportJson` in place would have changed medaka_test's (unrelated,
--- settled) contract.  F1: `cases`/`filterOpt` ARE now threaded through (they
--- are easy to drop here, and dropping them makes `--json --filter`/`--cases`
--- report on ALL tests regardless) — `--seed` already reaches this path
--- unchanged, via `seedPropRng` in `runTestCmd` before this function is called.
-runTestJsonCmd : List Engine -> Int -> Option String -> String -> <IO> Unit
-runTestJsonCmd engines cases filterOpt target =
+-- `mcp.mdk`'s `testReportJson` is a different envelope: medaka_test does not run
+-- the `test "…"` phase, and the JSON and human arms of `medaka test` agree on all
+-- three phases.  `--seed` reaches this path through `seedPropRng` in `runTestCmd`,
+-- before this function is called.
+runTestJsonCmd : TestOptions -> String -> <IO> Unit
+runTestJsonCmd options path =
   -- An eval-engine panic aborts this process before the report prints; the
   -- panic chokepoint then emits the `run --json` envelope on stderr, so the
   -- seed rides in it.
@@ -2498,45 +2466,25 @@ runTestJsonCmd engines cases filterOpt target =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
   let r = do
-    prelude <- readPreludeSources stdlibDir
-    let _ = seedCheckPrelude prelude
-    tsrc <- readSource target
-    _ <- parseTargetOrRefuse target tsrc
-    let userDecls = targetDesugared tsrc
-    if filterMatchedNothing filterOpt tsrc userDecls then
-      Err (filterMatchedNothingText target)
+    inputs <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude inputs
+    source <- readSource path
+    _ <- parseTargetOrRefuse path source
+    let target = parsedTarget stdlibDir path source
+    if filterMatchedNothing options.filter target then
+      Err (filterMatchedNothingText path)
     else
-      let (typeError, runs, props, tests, typecheckSkipped) =
-        runTestGradedReport
-          engines
-          prelude.pnRuntimeSrc
-          prelude.pnCoreSrc
-          target
-          tsrc
-          userDecls
-          stdlibDir
-          cases
-          filterOpt
-          True
-      let ok = cliGradedTestReportOk typeError runs props tests
-      let report =
-        cliGradedTestReportJson
-          target
-          typeError
-          engines
-          runs
-          props
-          tests
-          typecheckSkipped
-      putStrLn (render (cliSeedOnFailure typeError ok report))
-      Ok ok
+      let outcome = runTestGradedReport options inputs target
+      let report = cliGradedTestReportJson path options.engines outcome
+      putStrLn (render (cliSeedOnFailure outcome report))
+      Ok (cliGradedTestReportOk outcome)
   match r
     Err e => testDie e
     Ok ok => if ok then flushStaleNoticeProse () else testExit 1
 
 -- The located parse refusal the human arm prints (`runTestUnderProfile`), as an
 -- `Err`, so a parse error under `--json` never reaches the panicking
--- `targetDesugared`.
+-- `parsedTarget`.
 parseTargetOrRefuse : String -> String -> Result String Unit
 parseTargetOrRefuse target tsrc = match parseTargetResult tsrc
   Err e => Err (ppDiagCliSrc tsrc target (parseErrDiag target e))
@@ -2551,14 +2499,12 @@ parseTargetOrRefuse target tsrc = match parseTargetResult tsrc
 -- "didn't run looks like passed" failure the test arc exists to close.
 -- `runTest`'s single-file zero-doctest pass is a DIFFERENT case and unchanged:
 -- there a file was resolved and examined, and it had nothing to assert.
-runTestManyTargets : List Engine ->
+runTestManyTargets : TestOptions ->
   Report ->
-  Int ->
-  Option String ->
   Option Int ->
   List String ->
   <IO> Unit
-runTestManyTargets engines report cases filterOpt seedOpt targets =
+runTestManyTargets options report seedOpt targets =
   let files = flatMap expandLintTarget targets
   match files
     [] => dieMsg "medaka test: no .mdk files found"
@@ -2569,19 +2515,9 @@ runTestManyTargets engines report cases filterOpt seedOpt targets =
       let stdlibDir = root ++ "/stdlib"
       let rosterOk = checkTestMdkRoster root targets files
       reportSupervisedTrees stdlibDir rtPath corePath
-      let (anyFailed, seedSeen) = testFilesGo
-        engines
-        report
-        rtPath
-        corePath
-        stdlibDir
-        cases
-        filterOpt
-        seedOpt
-        files
-        (False, False)
-      if anyFailed || not rosterOk then
-        if seedSeen then printTestSeedLine ()
+      let walk = testFilesGo options report stdlibDir seedOpt files
+      if walk.walkFailed || not rosterOk then
+        if walk.walkSeed then printTestSeedLine ()
         stageExit 1
 
 -- The trees' verdict for a `test` run that hands every file to a child process:
@@ -3896,7 +3832,7 @@ runMcpServerFromEnv _ =
         prelude.pnRuntimeSrc
         prelude.pnCoreSrc
         stdlibDir
-        sourceStalenessVerdict
+        buildSources
         medakaVersion)
   match r
     Err msg => dieMsg msg
@@ -3929,7 +3865,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
-(DUse false (UseGroup ("driver" "source_stamp") ((mem "sourceFingerprint" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
@@ -3941,7 +3877,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClasses" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "parseTargetResult" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "parsedTarget" false) (mem "parseTargetResult" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "stdlibOwnership" false) (mem "EntryTrust" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -3952,7 +3888,13 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "shouldAutoPrintMain" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "runEvalWorker" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
+(DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "PhaseScope" true) (mem "TestOptions" true))))
+(DUse false (UseGroup ("tools" "test_seed") ((mem "initTestSeed" false) (mem "printTestSeedLine" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false))))
+(DUse false (UseGroup ("tools" "test_walk") ((mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "WalkOutcome" true))))
+(DUse false (UseGroup ("tools" "test_worker") ((mem "runEvalWorker" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true))))
@@ -3977,12 +3919,8 @@ runMcpServerFromEnv _ =
 (DFunDef false "printVersion" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "medakaVersionString") (ELit LUnit))))
 (DTypeSig false "liveSourceFingerprint" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "liveSourceFingerprint" ((PVar "root")) (EBlock (DoLet false false (PVar "script") (EApp (EVar "stringConcat") (EListLit (ELit (LString "command -v perl >/dev/null 2>&1 || exit 7; cd \"")) (EVar "root") (ELit (LString "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;")) (ELit (LString " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort")) (ELit (LString " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null")) (ELit (LString " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }")) (ELit (LString " | cut -d' ' -f1"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "h") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "h") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "h")))))) (arm PWild () (EVar "None"))))))
-(DData Private "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "buildSources" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))))
 (DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EApp (EVar "sourceFingerprint") (EVar "root")) (EVar "liveSourceFingerprint")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
-(DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -4212,9 +4150,9 @@ runMcpServerFromEnv _ =
 (DFunDef false "finishBuildArgs" ((PList (PVar "input")) (PVar "out") (PVar "target")) (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "out") (EVar "target"))))
 (DFunDef false "finishBuildArgs" (PWild PWild PWild) (EApp (EVar "Err") (ELit (LString "error: medaka build takes exactly one input file"))))
 (DTypeSig false "runTestCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--eval-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runEvalWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "cases") (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (DoLet false false (PVar "filterOpt") (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (ETuple (EApp (EVar "initTestSeed") (ELit LUnit)) (EApp (EApp (EVar "adoptTestPolicy") (EVar "a")) (EVar "engines"))) (arm (PTuple (PCon "Err" (PVar "msg")) PWild) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "msg"))) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
-(DTypeSig false "runTestTargets" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))))))))
-(DFunDef false "runTestTargets" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "jsonMode") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"))) (EApp (EApp (EApp (EApp (EApp (EVar "runTestProjectCmd") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")))) (arm (PList (PVar "target")) () (EMatch (EApp (EVar "listDir") (EVar "target")) (arm (PCon "Err" PWild) () (EIf (EVar "jsonMode") (EApp (EApp (EApp (EApp (EVar "runTestJsonCmd") (EVar "engines")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EVar "runTestOne") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")))) (arm (PCon "Ok" PWild) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: directory targets are not supported; pass a single file.mdk target"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EListLit (EVar "target"))))))) (arm (PVar "targets") () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: exactly one file.mdk target is supported"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "targets"))))))
+(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--eval-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runEvalWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "options") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (fa "filter" (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (fa "phases" (EVar "PropsAndTests"))))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (ETuple (EApp (EVar "initTestSeed") (ELit LUnit)) (EApp (EApp (EVar "adoptTestPolicy") (EVar "a")) (EVar "engines"))) (arm (PTuple (PCon "Err" (PVar "msg")) PWild) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "msg"))) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
+(DTypeSig false "runTestTargets" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "runTestTargets" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "jsonMode") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"))) (EApp (EApp (EApp (EVar "runTestProjectCmd") (EVar "options")) (EVar "report")) (EVar "seedOpt")))) (arm (PList (PVar "target")) () (EMatch (EApp (EVar "listDir") (EVar "target")) (arm (PCon "Err" PWild) () (EIf (EVar "jsonMode") (EApp (EApp (EVar "runTestJsonCmd") (EVar "options")) (EVar "target")) (EApp (EApp (EApp (EVar "runTestOne") (EVar "options")) (EVar "report")) (EVar "target")))) (arm (PCon "Ok" PWild) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: directory targets are not supported; pass a single file.mdk target"))) (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EListLit (EVar "target"))))))) (arm (PVar "targets") () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: exactly one file.mdk target is supported"))) (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EVar "targets"))))))
 (DTypeSig false "runEvalWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runEvalWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parseEvalWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "filterOpt") (PVar "requests"))) () (EApp (EApp (EApp (EVar "runEvalWorker") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))))
 (DTypeSig false "parseEvalWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
@@ -4234,14 +4172,14 @@ runMcpServerFromEnv _ =
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "parseWorkerField" ((PVar "role") (PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PVar "json")) () (EMatch (EApp (EVar "asString") (EVar "json")) (arm (PCon "Some" (PVar "field")) () (EApp (EVar "Ok") (EVar "field"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string"))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string")))))))
-(DTypeSig false "runTestProjectCmd" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyEffect ("IO") None (TyCon "Unit"))))))))
-(DFunDef false "runTestProjectCmd" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt")) (EBlock (DoLet false false (PVar "cwd") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (DoExpr (EMatch (EApp (EVar "findProjectRoot") (EVar "cwd")) (arm (PCon "None") () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given and no medaka.toml in ")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString " or any directory above it; pass a file.mdk or directory target, or run inside a project"))))) (arm (PCon "Some" (PVar "root")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given; testing the project at ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EListLit (EVar "root"))))))))))
-(DTypeSig false "runTestJsonCmd" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "runTestJsonCmd" ((PVar "engines") (PVar "cases") (PVar "filterOpt") (PVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runJsonMode")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingEnvelopeExtras")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "n"))))) (arm (PCon "None") () (EListLit))))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "prelude")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readSource") (EVar "target"))) (ELam ((PVar "tsrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseTargetOrRefuse") (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (ELet false (PVar "userDecls") (EApp (EVar "targetDesugared") (EVar "tsrc")) (EIf (EApp (EApp (EApp (EVar "filterMatchedNothing") (EVar "filterOpt")) (EVar "tsrc")) (EVar "userDecls")) (EApp (EVar "Err") (EApp (EVar "filterMatchedNothingText") (EVar "target"))) (EBlock (DoLet false false (PTuple (PVar "typeError") (PVar "runs") (PVar "props") (PVar "tests") (PVar "typecheckSkipped")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestGradedReport") (EVar "engines")) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "stdlibDir")) (EVar "cases")) (EVar "filterOpt")) (EVar "True"))) (DoLet false false (PVar "ok") (EApp (EApp (EApp (EApp (EVar "cliGradedTestReportOk") (EVar "typeError")) (EVar "runs")) (EVar "props")) (EVar "tests"))) (DoLet false false (PVar "report") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "cliGradedTestReportJson") (EVar "target")) (EVar "typeError")) (EVar "engines")) (EVar "runs")) (EVar "props")) (EVar "tests")) (EVar "typecheckSkipped"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "render") (EApp (EApp (EApp (EVar "cliSeedOnFailure") (EVar "typeError")) (EVar "ok")) (EVar "report"))))) (DoExpr (EApp (EVar "Ok") (EVar "ok")))))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "testDie") (EVar "e"))) (arm (PCon "Ok" (PVar "ok")) () (EIf (EVar "ok") (EApp (EVar "flushStaleNoticeProse") (ELit LUnit)) (EApp (EVar "testExit") (ELit (LInt 1)))))))))
+(DTypeSig false "runTestProjectCmd" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "runTestProjectCmd" ((PVar "options") (PVar "report") (PVar "seedOpt")) (EBlock (DoLet false false (PVar "cwd") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (DoExpr (EMatch (EApp (EVar "findProjectRoot") (EVar "cwd")) (arm (PCon "None") () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given and no medaka.toml in ")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString " or any directory above it; pass a file.mdk or directory target, or run inside a project"))))) (arm (PCon "Some" (PVar "root")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given; testing the project at ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EListLit (EVar "root"))))))))))
+(DTypeSig false "runTestJsonCmd" (TyFun (TyCon "TestOptions") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "runTestJsonCmd" ((PVar "options") (PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runJsonMode")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingEnvelopeExtras")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "n"))))) (arm (PCon "None") () (EListLit))))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "inputs")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "inputs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readSource") (EVar "path"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseTargetOrRefuse") (EVar "path")) (EVar "source"))) (ELam (PWild) (ELet false (PVar "target") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "path")) (EVar "source")) (EIf (EApp (EApp (EVar "filterMatchedNothing") (EFieldAccess (EVar "options") "filter")) (EVar "target")) (EApp (EVar "Err") (EApp (EVar "filterMatchedNothingText") (EVar "path"))) (EBlock (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runTestGradedReport") (EVar "options")) (EVar "inputs")) (EVar "target"))) (DoLet false false (PVar "report") (EApp (EApp (EApp (EVar "cliGradedTestReportJson") (EVar "path")) (EFieldAccess (EVar "options") "engines")) (EVar "outcome"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "render") (EApp (EApp (EVar "cliSeedOnFailure") (EVar "outcome")) (EVar "report"))))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome"))))))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "testDie") (EVar "e"))) (arm (PCon "Ok" (PVar "ok")) () (EIf (EVar "ok") (EApp (EVar "flushStaleNoticeProse") (ELit LUnit)) (EApp (EVar "testExit") (ELit (LInt 1)))))))))
 (DTypeSig false "parseTargetOrRefuse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "parseTargetOrRefuse" ((PVar "target") (PVar "tsrc")) (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "tsrc")) (EVar "target")) (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e"))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
-(DTypeSig false "runTestManyTargets" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runTestManyTargets" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "targets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "flatMap") (EVar "expandLintTarget")) (EVar "targets"))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "root")) (EVar "targets")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PTuple (PVar "anyFailed") (PVar "seedSeen")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFilesGo") (EVar "engines")) (EVar "report")) (EVar "rtPath")) (EVar "corePath")) (EVar "stdlibDir")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "files")) (ETuple (EVar "False") (EVar "False")))) (DoExpr (EIf (EBinOp "||" (EVar "anyFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EVar "seedSeen") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
+(DTypeSig false "runTestManyTargets" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "runTestManyTargets" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "targets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "flatMap") (EVar "expandLintTarget")) (EVar "targets"))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "root")) (EVar "targets")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EApp (EVar "testFilesGo") (EVar "options")) (EVar "report")) (EVar "stdlibDir")) (EVar "seedOpt")) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EFieldAccess (EVar "walk") "walkSeed") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
 (DTypeSig false "reportSupervisedTrees" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportSupervisedTrees" ((PVar "stdlibDir") (PVar "rtPath") (PVar "corePath")) (EMatch (ETuple (EApp (EVar "readFile") (EVar "rtPath")) (EApp (EVar "readFile") (EVar "corePath"))) (arm (PTuple (PCon "Ok" (PVar "rsrc")) (PCon "Ok" (PVar "csrc"))) () (EApp (EVar "reportChildTrees") (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "rsrc")) (EVar "csrc")))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4405,7 +4343,7 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "sourceStalenessVerdict")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "run_cmd") ((mem "runRunCmd" false) (mem "runHelpText" false) (mem "runVmProbeCmd" false))))
@@ -4434,7 +4372,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("support" "timer") ((mem "perfEnabled" false) (mem "now" false) (mem "emitPhase" false) (mem "emitTotal" false) (mem "perfArm" false) (mem "emitAbortTotal" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "head" false) (mem "last" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("driver" "profile_select") ((mem "carryVerbProfile" false) (mem "selectProjectProfile" false))))
-(DUse false (UseGroup ("driver" "source_stamp") ((mem "sourceFingerprint" false))))
+(DUse false (UseGroup ("driver" "source_stamp") ((mem "BuildSources" true) (mem "sourceFingerprint" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "buildableNames" false) (mem "lookupProfile" false) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
 (DUse false (UseGroup ("tools" "target_check") ((mem "targetRefusal" false) (mem "ppTargetDiag" false) (mem "foldTargetDiags" false))))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "trimAscii" false))))
@@ -4446,7 +4384,7 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "TrustClasses" false))))
-(DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "parseTargetResult" false))))
+(DUse false (UseGroup ("tools" "target_parse") ((mem "parsedTarget" false) (mem "parseTargetResult" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesUsing" false) (mem "readSource" false) (mem "readSourceE" false) (mem "readVerbTarget" false) (mem "targetSearchRoots" false) (mem "sourceNotUtf8Message" false) (mem "dropPathTriple" false) (mem "modIdToPath" false) (mem "findProjectRoot" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "stdlibOwnership" false) (mem "EntryTrust" false))))
 (DUse false (UseGroup ("driver" "front_gate") ((mem "GateAsk" true) (mem "cliStdlibExports" false) (mem "envelopeWithNotes" false) (mem "ppParseError" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
@@ -4457,7 +4395,13 @@ runMcpServerFromEnv _ =
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveInputs" true) (mem "DriveOutputs" true))))
 (DUse false (UseGroup ("driver" "main_autoprint") ((mem "executedMainInputs" false) (mem "shouldAutoPrintMain" false) (mem "valueMainCandidate" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "runJsonMode" false))))
-(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false) (mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "runTestOne" false) (mem "initTestSeed" false) (mem "printTestSeedLine" false) (mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false) (mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "runEvalWorker" false))))
+(DUse false (UseGroup ("tools" "test_cmd") ((mem "runTestGradedReport" false) (mem "runTestOne" false))))
+(DUse false (UseGroup ("tools" "test_json") ((mem "cliGradedTestReportOk" false) (mem "cliGradedTestReportJson" false) (mem "cliSeedOnFailure" false))))
+(DUse false (UseGroup ("tools" "test_options") ((mem "testHelpText" false) (mem "testArgSpec" false) (mem "parseTestEngines" false) (mem "parseTestCasesFlag" false) (mem "parseTestIntFlag" false) (mem "parseTestQuiet" false) (mem "adoptTestPolicy" false) (mem "Report" true) (mem "PhaseScope" true) (mem "TestOptions" true))))
+(DUse false (UseGroup ("tools" "test_seed") ((mem "initTestSeed" false) (mem "printTestSeedLine" false))))
+(DUse false (UseGroup ("tools" "test_selection") ((mem "filterMatchedNothing" false) (mem "filterMatchedNothingText" false))))
+(DUse false (UseGroup ("tools" "test_walk") ((mem "checkTestMdkRoster" false) (mem "testFilesGo" false) (mem "WalkOutcome" true))))
+(DUse false (UseGroup ("tools" "test_worker") ((mem "runEvalWorker" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testSeedRef" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "seedPropRng" false) (mem "PropRequest" true))))
 (DUse false (UseGroup ("tools" "eval_props") ((mem "EvalWorkerRequest" true))))
@@ -4482,12 +4426,8 @@ runMcpServerFromEnv _ =
 (DFunDef false "printVersion" (PWild) (EApp (EVar "putStrLn") (EApp (EVar "medakaVersionString") (ELit LUnit))))
 (DTypeSig false "liveSourceFingerprint" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "liveSourceFingerprint" ((PVar "root")) (EBlock (DoLet false false (PVar "script") (EApp (EVar "stringConcat") (EListLit (ELit (LString "command -v perl >/dev/null 2>&1 || exit 7; cd \"")) (EVar "root") (ELit (LString "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;")) (ELit (LString " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort")) (ELit (LString " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null")) (ELit (LString " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }")) (ELit (LString " | cut -d' ' -f1"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "sh"))) (EListLit (ELit (LString "-c")) (EVar "script"))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "h") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "==" (EVar "h") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "h")))))) (arm PWild () (EVar "None"))))))
-(DData Private "BuildSources" () ((variant "UnknownSources" (ConPos)) (variant "MatchingSources" (ConPos)) (variant "StaleSources" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "BuildSources")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "UnknownSources") (PCon "UnknownSources")) () (EVar "True")) (arm (PTuple (PCon "MatchingSources") (PCon "MatchingSources")) () (EVar "True")) (arm (PTuple (PCon "StaleSources" (PVar "$der$a0")) (PCon "StaleSources" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "buildSources" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "BuildSources"))))
 (DFunDef false "buildSources" (PWild) (EBlock (DoLet false false (PVar "baked") (EApp (EVar "buildFingerprint") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "compilerDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "compiler")))) (DoExpr (EIf (EBinOp "||" (EBinOp "==" (EVar "baked") (ELit (LString ""))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "compilerDir")))) (EVar "UnknownSources") (EMatch (EApp (EApp (EVar "sourceFingerprint") (EVar "root")) (EVar "liveSourceFingerprint")) (arm (PCon "None") () (EVar "UnknownSources")) (arm (PCon "Some" (PVar "live")) () (EIf (EBinOp "==" (EVar "live") (EVar "baked")) (EVar "MatchingSources") (EApp (EVar "StaleSources") (EVar "compilerDir")))))))))
-(DTypeSig false "sourceStalenessVerdict" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "sourceStalenessVerdict" (PWild) (EMatch (EApp (EVar "buildSources") (ELit LUnit)) (arm (PCon "StaleSources" (PVar "dir")) () (EApp (EVar "Some") (EVar "dir"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "checkSourceStaleness" (TyFun (TyCon "BuildSources") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--eval-worker")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "checkSourceStaleness" (PWild (PCons (PLit (LString "test")) (PCons (PLit (LString "--vm-probe")) PWild))) (EIf (EBinOp "==" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STRICT"))) (ELit (LString ""))) (ELit (LString ""))) (ELit LUnit) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -4717,9 +4657,9 @@ runMcpServerFromEnv _ =
 (DFunDef false "finishBuildArgs" ((PList (PVar "input")) (PVar "out") (PVar "target")) (EApp (EVar "Ok") (ETuple (EVar "input") (EVar "out") (EVar "target"))))
 (DFunDef false "finishBuildArgs" (PWild PWild PWild) (EApp (EVar "Err") (ELit (LString "error: medaka build takes exactly one input file"))))
 (DTypeSig false "runTestCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--eval-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runEvalWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "cases") (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (DoLet false false (PVar "filterOpt") (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (ETuple (EApp (EVar "initTestSeed") (ELit LUnit)) (EApp (EApp (EVar "adoptTestPolicy") (EVar "a")) (EVar "engines"))) (arm (PTuple (PCon "Err" (PVar "msg")) PWild) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "msg"))) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
-(DTypeSig false "runTestTargets" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))))))))
-(DFunDef false "runTestTargets" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "jsonMode") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"))) (EApp (EApp (EApp (EApp (EApp (EVar "runTestProjectCmd") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")))) (arm (PList (PVar "target")) () (EMatch (EApp (EVar "listDir") (EVar "target")) (arm (PCon "Err" PWild) () (EIf (EVar "jsonMode") (EApp (EApp (EApp (EApp (EVar "runTestJsonCmd") (EVar "engines")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")) (EApp (EApp (EApp (EApp (EApp (EVar "runTestOne") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "target")))) (arm (PCon "Ok" PWild) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: directory targets are not supported; pass a single file.mdk target"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EListLit (EVar "target"))))))) (arm (PVar "targets") () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: exactly one file.mdk target is supported"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "targets"))))))
+(DFunDef false "runTestCmd" ((PVar "argv0")) (EBlock (DoLet false false (PVar "a") (EApp (EApp (EVar "requireArgs") (EVar "testArgSpec")) (EVar "argv0"))) (DoExpr (EIf (EApp (EApp (EVar "flag") (ELit (LString "--eval-worker"))) (EVar "a")) (EBlock (DoExpr (EApp (EVar "flushStaleNoticeProse") (ELit LUnit))) (DoExpr (EApp (EVar "runEvalWorkerCmd") (EVar "a")))) (EMatch (EApp (EVar "parseTestEngines") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "engines")) () (EMatch (EApp (EVar "parseTestCasesFlag") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "casesOpt")) () (EMatch (EApp (EApp (EVar "parseTestIntFlag") (ELit (LString "--seed"))) (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "seedOpt")) () (EMatch (EApp (EVar "parseTestQuiet") (EVar "a")) (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "report")) () (EBlock (DoLet false false PWild (EMatch (EVar "seedOpt") (arm (PCon "Some" (PVar "s")) () (EApp (EVar "seedPropRng") (EVar "s"))) (arm (PCon "None") () (ELit LUnit)))) (DoLet false false (PVar "options") (ERecordCreate "TestOptions" ((fa "engines" (EVar "engines")) (fa "cases" (EApp (EApp (EVar "optionOr") (ELit (LInt 100))) (EVar "casesOpt"))) (fa "filter" (EApp (EApp (EVar "flagValue") (ELit (LString "--filter"))) (EVar "a"))) (fa "phases" (EVar "PropsAndTests"))))) (DoLet false false (PVar "jsonMode") (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (DoExpr (EMatch (ETuple (EApp (EVar "initTestSeed") (ELit LUnit)) (EApp (EApp (EVar "adoptTestPolicy") (EVar "a")) (EVar "engines"))) (arm (PTuple (PCon "Err" (PVar "msg")) PWild) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple PWild (PCon "Err" (PVar "msg"))) () (EApp (EVar "testDie") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: ")) (EApp (EVar "$core.display") (EVar "msg"))) (ELit (LString ""))))) (arm (PTuple (PCon "Ok" PWild) (PCon "Ok" PWild)) () (EApp (EApp (EApp (EApp (EApp (EVar "runTestTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EVar "jsonMode")) (EVar "a"))))))))))))))))))
+(DTypeSig false "runTestTargets" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))))))
+(DFunDef false "runTestTargets" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "jsonMode") (PVar "a")) (EMatch (EFieldAccess (EVar "a") "positionals") (arm (PList) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"))) (EApp (EApp (EApp (EVar "runTestProjectCmd") (EVar "options")) (EVar "report")) (EVar "seedOpt")))) (arm (PList (PVar "target")) () (EMatch (EApp (EVar "listDir") (EVar "target")) (arm (PCon "Err" PWild) () (EIf (EVar "jsonMode") (EApp (EApp (EVar "runTestJsonCmd") (EVar "options")) (EVar "target")) (EApp (EApp (EApp (EVar "runTestOne") (EVar "options")) (EVar "report")) (EVar "target")))) (arm (PCon "Ok" PWild) () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: directory targets are not supported; pass a single file.mdk target"))) (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EListLit (EVar "target"))))))) (arm (PVar "targets") () (EIf (EVar "jsonMode") (EApp (EVar "testDie") (ELit (LString "medaka test --json: exactly one file.mdk target is supported"))) (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EVar "targets"))))))
 (DTypeSig false "runEvalWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "runEvalWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parseEvalWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "filterOpt") (PVar "requests"))) () (EApp (EApp (EApp (EVar "runEvalWorker") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))))
 (DTypeSig false "parseEvalWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
@@ -4739,14 +4679,14 @@ runMcpServerFromEnv _ =
 (DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "field")))) (ELit (LString "")))))))))
 (DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "parseWorkerField" ((PVar "role") (PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PVar "json")) () (EMatch (EApp (EVar "asString") (EVar "json")) (arm (PCon "Some" (PVar "field")) () (EApp (EVar "Ok") (EVar "field"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string"))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string")))))))
-(DTypeSig false "runTestProjectCmd" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyEffect ("IO") None (TyCon "Unit"))))))))
-(DFunDef false "runTestProjectCmd" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt")) (EBlock (DoLet false false (PVar "cwd") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (DoExpr (EMatch (EApp (EVar "findProjectRoot") (EVar "cwd")) (arm (PCon "None") () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given and no medaka.toml in ")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString " or any directory above it; pass a file.mdk or directory target, or run inside a project"))))) (arm (PCon "Some" (PVar "root")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given; testing the project at ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "engines")) (EVar "report")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EListLit (EVar "root"))))))))))
-(DTypeSig false "runTestJsonCmd" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "runTestJsonCmd" ((PVar "engines") (PVar "cases") (PVar "filterOpt") (PVar "target")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runJsonMode")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingEnvelopeExtras")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "n"))))) (arm (PCon "None") () (EListLit))))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "prelude")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readSource") (EVar "target"))) (ELam ((PVar "tsrc")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseTargetOrRefuse") (EVar "target")) (EVar "tsrc"))) (ELam (PWild) (ELet false (PVar "userDecls") (EApp (EVar "targetDesugared") (EVar "tsrc")) (EIf (EApp (EApp (EApp (EVar "filterMatchedNothing") (EVar "filterOpt")) (EVar "tsrc")) (EVar "userDecls")) (EApp (EVar "Err") (EApp (EVar "filterMatchedNothingText") (EVar "target"))) (EBlock (DoLet false false (PTuple (PVar "typeError") (PVar "runs") (PVar "props") (PVar "tests") (PVar "typecheckSkipped")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runTestGradedReport") (EVar "engines")) (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "stdlibDir")) (EVar "cases")) (EVar "filterOpt")) (EVar "True"))) (DoLet false false (PVar "ok") (EApp (EApp (EApp (EApp (EVar "cliGradedTestReportOk") (EVar "typeError")) (EVar "runs")) (EVar "props")) (EVar "tests"))) (DoLet false false (PVar "report") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "cliGradedTestReportJson") (EVar "target")) (EVar "typeError")) (EVar "engines")) (EVar "runs")) (EVar "props")) (EVar "tests")) (EVar "typecheckSkipped"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "render") (EApp (EApp (EApp (EVar "cliSeedOnFailure") (EVar "typeError")) (EVar "ok")) (EVar "report"))))) (DoExpr (EApp (EVar "Ok") (EVar "ok")))))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "testDie") (EVar "e"))) (arm (PCon "Ok" (PVar "ok")) () (EIf (EVar "ok") (EApp (EVar "flushStaleNoticeProse") (ELit LUnit)) (EApp (EVar "testExit") (ELit (LInt 1)))))))))
+(DTypeSig false "runTestProjectCmd" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyEffect ("IO") None (TyCon "Unit"))))))
+(DFunDef false "runTestProjectCmd" ((PVar "options") (PVar "report") (PVar "seedOpt")) (EBlock (DoLet false false (PVar "cwd") (EApp (EVar "canonicalOrSelf") (ELit (LString ".")))) (DoExpr (EMatch (EApp (EVar "findProjectRoot") (EVar "cwd")) (arm (PCon "None") () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given and no medaka.toml in ")) (EApp (EVar "$core.display") (EVar "cwd"))) (ELit (LString " or any directory above it; pass a file.mdk or directory target, or run inside a project"))))) (arm (PCon "Some" (PVar "root")) () (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test: no target given; testing the project at ")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "runTestManyTargets") (EVar "options")) (EVar "report")) (EVar "seedOpt")) (EListLit (EVar "root"))))))))))
+(DTypeSig false "runTestJsonCmd" (TyFun (TyCon "TestOptions") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
+(DFunDef false "runTestJsonCmd" ((PVar "options") (PVar "path")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "runJsonMode")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "pendingEnvelopeExtras")) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (ETuple (ELit (LString "seed")) (EApp (EVar "JInt") (EVar "n"))))) (arm (PCon "None") () (EListLit))))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "inputs")) (ELet false PWild (EApp (EVar "seedCheckPrelude") (EVar "inputs")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readSource") (EVar "path"))) (ELam ((PVar "source")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseTargetOrRefuse") (EVar "path")) (EVar "source"))) (ELam (PWild) (ELet false (PVar "target") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "path")) (EVar "source")) (EIf (EApp (EApp (EVar "filterMatchedNothing") (EFieldAccess (EVar "options") "filter")) (EVar "target")) (EApp (EVar "Err") (EApp (EVar "filterMatchedNothingText") (EVar "path"))) (EBlock (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EVar "runTestGradedReport") (EVar "options")) (EVar "inputs")) (EVar "target"))) (DoLet false false (PVar "report") (EApp (EApp (EApp (EVar "cliGradedTestReportJson") (EVar "path")) (EFieldAccess (EVar "options") "engines")) (EVar "outcome"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "render") (EApp (EApp (EVar "cliSeedOnFailure") (EVar "outcome")) (EVar "report"))))) (DoExpr (EApp (EVar "Ok") (EApp (EVar "cliGradedTestReportOk") (EVar "outcome"))))))))))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "testDie") (EVar "e"))) (arm (PCon "Ok" (PVar "ok")) () (EIf (EVar "ok") (EApp (EVar "flushStaleNoticeProse") (ELit LUnit)) (EApp (EVar "testExit") (ELit (LInt 1)))))))))
 (DTypeSig false "parseTargetOrRefuse" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "parseTargetOrRefuse" ((PVar "target") (PVar "tsrc")) (EMatch (EApp (EVar "parseTargetResult") (EVar "tsrc")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "ppDiagCliSrc") (EVar "tsrc")) (EVar "target")) (EApp (EApp (EVar "parseErrDiag") (EVar "target")) (EVar "e"))))) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit)))))
-(DTypeSig false "runTestManyTargets" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyFun (TyCon "Report") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))))))
-(DFunDef false "runTestManyTargets" ((PVar "engines") (PVar "report") (PVar "cases") (PVar "filterOpt") (PVar "seedOpt") (PVar "targets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EDictApp "flatMap") (EVar "expandLintTarget")) (EVar "targets"))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "root")) (EVar "targets")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PTuple (PVar "anyFailed") (PVar "seedSeen")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testFilesGo") (EVar "engines")) (EVar "report")) (EVar "rtPath")) (EVar "corePath")) (EVar "stdlibDir")) (EVar "cases")) (EVar "filterOpt")) (EVar "seedOpt")) (EVar "files")) (ETuple (EVar "False") (EVar "False")))) (DoExpr (EIf (EBinOp "||" (EVar "anyFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EVar "seedSeen") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
+(DTypeSig false "runTestManyTargets" (TyFun (TyCon "TestOptions") (TyFun (TyCon "Report") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))))
+(DFunDef false "runTestManyTargets" ((PVar "options") (PVar "report") (PVar "seedOpt") (PVar "targets")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EDictApp "flatMap") (EVar "expandLintTarget")) (EVar "targets"))) (DoExpr (EMatch (EVar "files") (arm (PList) () (EApp (EVar "dieMsg") (ELit (LString "medaka test: no .mdk files found")))) (arm PWild () (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "rtPath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/runtime.mdk")))) (DoLet false false (PVar "corePath") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib/core.mdk")))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "rosterOk") (EApp (EApp (EApp (EVar "checkTestMdkRoster") (EVar "root")) (EVar "targets")) (EVar "files"))) (DoExpr (EApp (EApp (EApp (EVar "reportSupervisedTrees") (EVar "stdlibDir")) (EVar "rtPath")) (EVar "corePath"))) (DoLet false false (PVar "walk") (EApp (EApp (EApp (EApp (EApp (EVar "testFilesGo") (EVar "options")) (EVar "report")) (EVar "stdlibDir")) (EVar "seedOpt")) (EVar "files"))) (DoExpr (EIf (EBinOp "||" (EFieldAccess (EVar "walk") "walkFailed") (EApp (EVar "not") (EVar "rosterOk"))) (EBlock (DoExpr (EIf (EFieldAccess (EVar "walk") "walkSeed") (EApp (EVar "printTestSeedLine") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 1))))) (ELit LUnit)))))))))
 (DTypeSig false "reportSupervisedTrees" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "reportSupervisedTrees" ((PVar "stdlibDir") (PVar "rtPath") (PVar "corePath")) (EMatch (ETuple (EApp (EVar "readFile") (EVar "rtPath")) (EApp (EVar "readFile") (EVar "corePath"))) (arm (PTuple (PCon "Ok" (PVar "rsrc")) (PCon "Ok" (PVar "csrc"))) () (EApp (EVar "reportChildTrees") (EApp (EApp (EApp (EVar "shippedInputs") (EVar "stdlibDir")) (EVar "rsrc")) (EVar "csrc")))) (arm PWild () (ELit LUnit))))
 (DTypeSig false "runDocCmd" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
@@ -4910,4 +4850,4 @@ runMcpServerFromEnv _ =
 (DFunDef false "runMcpCmd" ((PCons (PLit (LString "-h")) PWild)) (EBlock (DoExpr (EApp (EVar "putStrLn") (EVar "mcpUsageLine"))) (DoExpr (EApp (EVar "stageExit") (ELit (LInt 0))))))
 (DFunDef false "runMcpCmd" ((PCons (PVar "bad") PWild)) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EApp (EApp (EVar "unknownFlagMessage") (EVar "mcpArgSpec")) (EVar "bad")))) (DoExpr (EApp (EVar "dieMsg") (EVar "mcpUsageLine")))))
 (DTypeSig false "runMcpServerFromEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "sourceStalenessVerdict")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))
+(DFunDef false "runMcpServerFromEnv" (PWild) (EBlock (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EBinOp "++" (EVar "root") (ELit (LString "/stdlib")))) (DoLet false false (PVar "r") (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readPreludeSources") (EVar "stdlibDir"))) (ELam ((PVar "prelude")) (ELet false PWild (EApp (EVar "loadCheckPrelude") (EVar "prelude")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EVar "runMcpServer") (EFieldAccess (EVar "prelude") "pnRuntimeSrc")) (EFieldAccess (EVar "prelude") "pnCoreSrc")) (EVar "stdlibDir")) (EVar "buildSources")) (EVar "medakaVersion"))))))) (DoExpr (EMatch (EVar "r") (arm (PCon "Err" (PVar "msg")) () (EApp (EVar "dieMsg") (EVar "msg"))) (arm (PCon "Ok" (PVar "v")) () (EVar "v"))))))

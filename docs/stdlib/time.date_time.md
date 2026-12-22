@@ -2,18 +2,27 @@
 
 A date and time in UTC, to the millisecond.
 
-A `DateTime` is always a date the calendar has and a time of day that
-exists. `fromComponents` builds one from its calendar fields, a
-`Components` record, and answers `None` for fields that name no date and
-time; `toComponents` reads the fields back, and `year` to `millisecond`
-read one each. `fromEpochSeconds` and `toEpochSeconds` convert a
-`DateTime` to and from Unix time, `formatIso` and `parseIso` to and from
-ISO 8601 text, and `parseRfc3339` reads the RFC 3339 timestamps other
-tools write (an offset, any fraction). `shift` and `durationBetween` do
-exact arithmetic with a `Duration` of `time.duration`, and `weekday` and
-`dayOfYear` read the calendar. `now` reads the host clock.
+A `DateTime` is a `Date` of `time.date` and a `TimeOfDay` of
+`time.time_of_day`: `combine` puts the two together, and `date` and
+`timeOfDay` take them apart. `fromComponents` builds one from its
+calendar fields, a `Components` record, and answers `None` for fields
+that name no date and time; `toComponents` reads the fields back, and
+`year` to `millisecond` read one each. `fromEpochSeconds` and
+`toEpochSeconds` convert a `DateTime` to and from Unix time, `formatIso`
+and `parseIso` to and from ISO 8601 text, and `parseRfc3339` reads the
+RFC 3339 timestamps other tools write (an offset, any fraction). `shift`
+and `durationBetween` do exact arithmetic with a `Duration` of
+`time.duration`, `addMonths` and `addYears` move the date by calendar
+months and years and keep the time of day, and `weekday` and
+`dayOfYear` read the calendar. `now`
+reads the host clock.
 
-There is no time zone support: every `DateTime` is UTC.
+Every `DateTime` is UTC. Where a local clock matters, a function takes an
+`Offset` of `time.offset`: `formatRfc3339` and `parseRfc3339WithOffset`
+write and read text with an offset, and `toComponentsAt` and
+`fromComponentsAt` show and read the fields a clock at the offset shows.
+`formatHttp` and `parseHttp` write and read the date of an HTTP header.
+There are no named time zones.
 
 ## `Components`
 
@@ -38,11 +47,53 @@ data DateTime  -- abstract: the constructors are not exported
 
 A date and time in UTC, to the millisecond.
 
-Every value is a date of the proleptic Gregorian calendar and a time of
-day from 00:00:00.000 to 23:59:59.999. Values compare in chronological
-order.
+Every value is a date of the proleptic Gregorian calendar, in a year from
+-999999 to 999999, and a time of day from 00:00:00.000 to 23:59:59.999.
+Values compare in chronological order.
 
 Instances: `Eq`, `Ord`, `Debug`, [`Display`](#display-datetime)
+
+## `combine`
+
+```
+combine : Date -> TimeOfDay -> DateTime
+combine d t
+```
+
+The date and time at a time of day on a date.
+
+```medaka
+> map formatIso (map2 combine (Date.fromYmd 2024 2 29) (TimeOfDay.fromHms 7 8 9))
+Some "2024-02-29T07:08:09Z"
+```
+
+## `date`
+
+```
+date : DateTime -> Date
+date dt
+```
+
+The date of a date and time.
+
+```medaka
+> Date.formatIso (date (fromEpochSeconds 1000000000))
+"2001-09-09"
+```
+
+## `timeOfDay`
+
+```
+timeOfDay : DateTime -> TimeOfDay
+timeOfDay dt
+```
+
+The time of day of a date and time.
+
+```medaka
+> TimeOfDay.formatIso (timeOfDay (fromEpochSeconds 1000000000))
+"01:46:40"
+```
 
 ## `fromComponents`
 
@@ -57,7 +108,8 @@ none.
 `month` must be from 1 to 12, `day` a day that month has in that year,
 `hour` from 0 to 23, `minute` and `second` from 0 to 59 and `millisecond`
 from 0 to 999. Leap years follow the proleptic Gregorian calendar, and
-year 0 is the year before year 1.
+year 0 is the year before year 1. A year outside -999999 to 999999 is
+`None` too.
 
 ```medaka
 > map formatIso (fromComponents (Components { year = 2024, month = 2, day = 29, hour = 7, minute = 8, second = 9, millisecond = 0 }))
@@ -192,7 +244,8 @@ fromEpochSeconds secs
 The UTC date and time at a number of seconds since the Unix epoch, with
 `millisecond` 0.
 
-Negative values, before 1970, work too.
+Negative values, before 1970, work too. Panics when the date is outside
+the years -999999 to 999999.
 
 ```medaka
 > formatIso (fromEpochSeconds 0)
@@ -228,7 +281,9 @@ shift d dt
 The date and time a duration later, or earlier when the duration is
 negative.
 
-Exact to the millisecond, across month, year and leap-day boundaries.
+Exact to the millisecond, across month, year and leap-day boundaries: a
+part of the duration finer than a millisecond is dropped.
+Panics when the result is outside the years -999999 to 999999.
 
 ```medaka
 > formatIso (shift (millis 1500) (fromEpochSeconds 0))
@@ -246,30 +301,51 @@ durationBetween start end
 
 The duration from `start` to `end`, negative when `end` is earlier.
 
-For valid dates, `shift (durationBetween start end) start` is
-`end`.
+`shift (durationBetween start end) start` is `end`.
 
 ```medaka
-> durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90)
-Duration 90000
+> toMillis (durationBetween (fromEpochSeconds 0) (fromEpochSeconds 90))
+90000
 ```
 
-## `Weekday`
+## `addMonths`
 
 ```
-data Weekday
-  = Monday
-  | Tuesday
-  | Wednesday
-  | Thursday
-  | Friday
-  | Saturday
-  | Sunday
+addMonths : Int -> DateTime -> DateTime
+addMonths n dt
 ```
 
-A day of the week, in ISO 8601 order: Monday first, Sunday last.
+The date and time a number of months later, or earlier when the number
+is negative.
 
-Instances: `Eq`, `Ord`, `Debug`
+The time of day stays the same, and the date moves as `addMonths` of
+`time.date` moves it: the day of the month stays the same when the new
+month has it, and is otherwise the new month's last day.
+Panics when the result is outside the years -999999 to 999999.
+
+```medaka
+> map (dt => formatIso (addMonths 1 dt)) (parseIso "2024-01-31T07:08:09Z")
+Some "2024-02-29T07:08:09Z"
+```
+
+## `addYears`
+
+```
+addYears : Int -> DateTime -> DateTime
+addYears n dt
+```
+
+The date and time a number of years later, or earlier when the number
+is negative.
+
+The time of day stays the same, and February 29th becomes February 28th
+in a year that is not a leap year. `addYears n` is `addMonths (12 * n)`.
+Panics when the result is outside the years -999999 to 999999.
+
+```medaka
+> map (dt => formatIso (addYears 1 dt)) (parseIso "2024-02-29T07:08:09Z")
+Some "2025-02-28T07:08:09Z"
+```
 
 ## `weekday`
 
@@ -280,7 +356,7 @@ weekday dt
 
 The day of the week of the date, by the proleptic Gregorian calendar.
 
-The time of day does not matter.
+The time of day does not matter. `Weekday` is a type of `time.date`.
 
 ```medaka
 > weekday (fromEpochSeconds 0)
@@ -408,6 +484,144 @@ Some "2024-03-05T07:08:09.500Z"
 > parseRfc3339 "2024-03-05T07:08:09"
 None
 > parseRfc3339 "2016-12-31T23:59:60Z"
+None
+```
+
+## `parseRfc3339WithOffset`
+
+```
+parseRfc3339WithOffset : String -> Option (DateTime, Offset)
+parseRfc3339WithOffset s
+```
+
+The instant written in an RFC 3339 timestamp, with the offset the text
+gave it, or `None`.
+
+The text is read as `parseRfc3339` reads it, and the date and time is
+the same instant in UTC. The offset is the one written; `Z`, `+00:00`
+and `-00:00` are all `Offset.utc`.
+
+```medaka
+> map (p => (formatIso (fst p), display (snd p))) (parseRfc3339WithOffset "2024-03-05T09:08:09+02:00")
+Some ("2024-03-05T07:08:09Z", "+02:00")
+> map (p => display (snd p)) (parseRfc3339WithOffset "2024-03-05T07:08:09Z")
+Some "Z"
+> map fst (parseRfc3339WithOffset "2024-03-05T07:08:09")
+None
+```
+
+## `formatRfc3339`
+
+```
+formatRfc3339 : Offset -> DateTime -> String
+formatRfc3339 off dt
+```
+
+The date and time in RFC 3339 form, as a clock at an offset from UTC
+shows it.
+
+The text is the local date and time followed by the offset: `Z` for
+`Offset.utc`, and otherwise a sign and `hh:mm`. `parseRfc3339` reads it
+back to the same `DateTime`. The fraction of a second is as `formatIso`
+writes it. RFC 3339 has the years 0000 to 9999 only; another year is
+written as `formatIso` writes it. Panics when the local date is outside
+the years -999999 to 999999.
+
+```medaka
+> formatRfc3339 Offset.utc (fromEpochSeconds 1709622489)
+"2024-03-05T07:08:09Z"
+> map (o => formatRfc3339 o (fromEpochSeconds 1709622489)) (Offset.fromMinutes 120)
+Some "2024-03-05T09:08:09+02:00"
+> map (o => formatRfc3339 o (fromEpochSeconds 0)) (Offset.fromMinutes (0 - 330))
+Some "1969-12-31T18:30:00-05:30"
+```
+
+## `toComponentsAt`
+
+```
+toComponentsAt : Offset -> DateTime -> Components
+toComponentsAt off dt
+```
+
+The calendar fields a clock at an offset from UTC shows at a date and
+time.
+
+Panics when the local date is outside the years -999999 to 999999.
+
+```medaka
+> map (o => toComponentsAt o (fromEpochSeconds 0)) (Offset.fromMinutes 60)
+Some (Components { year = 1970, month = 1, day = 1, hour = 1, minute = 0, second = 0, millisecond = 0 })
+```
+
+## `fromComponentsAt`
+
+```
+fromComponentsAt : Offset -> Components -> Option DateTime
+fromComponentsAt off c
+```
+
+The date and time at which a clock at an offset from UTC shows these
+calendar fields, or `None`.
+
+The fields are checked as `fromComponents` checks them. The result is
+also `None` when the instant in UTC is outside the years -999999 to
+999999. `toComponentsAt` is the inverse.
+
+```medaka
+> map formatIso (flatMap (o => fromComponentsAt o (Components { year = 2024, month = 3, day = 5, hour = 9, minute = 8, second = 9, millisecond = 0 })) (Offset.fromMinutes 120))
+Some "2024-03-05T07:08:09Z"
+```
+
+## `formatHttp`
+
+```
+formatHttp : DateTime -> String
+formatHttp dt
+```
+
+The date and time in the form HTTP headers use,
+`Sun, 06 Nov 1994 08:49:37 GMT`.
+
+This is the IMF-fixdate of RFC 9110, the form of the Date, Last-Modified
+and Expires headers. The millisecond is dropped. The
+form has the years 0000 to 9999 only; another year is written with more
+digits or a sign.
+
+```medaka
+> formatHttp (fromEpochSeconds 784111777)
+"Sun, 06 Nov 1994 08:49:37 GMT"
+> formatHttp (fromEpochSeconds 0)
+"Thu, 01 Jan 1970 00:00:00 GMT"
+```
+
+## `parseHttp`
+
+```
+parseHttp : String -> Option DateTime
+parseHttp s
+```
+
+The date and time written in an HTTP header, or `None`.
+
+The three forms RFC 9110 requires a recipient to accept are read:
+`Sun, 06 Nov 1994 08:49:37 GMT`, the obsolete
+`Sunday, 06-Nov-94 08:49:37 GMT` and the obsolete
+`Sun Nov  6 08:49:37 1994`, whose day of the month is padded with a
+space. All three are UTC.
+
+Names are read in the case shown. The day name must be one of the seven
+but is not compared with the date. A two-digit year from 70 to 99 is in
+the 1900s, and one from 00 to 69 in the 2000s. A date the calendar does
+not have, a leap second and text around the date are `None`.
+
+```medaka
+> map formatIso (parseHttp "Sun, 06 Nov 1994 08:49:37 GMT")
+Some "1994-11-06T08:49:37Z"
+> map formatIso (parseHttp "Sunday, 06-Nov-94 08:49:37 GMT")
+Some "1994-11-06T08:49:37Z"
+> map formatIso (parseHttp "Sun Nov  6 08:49:37 1994")
+Some "1994-11-06T08:49:37Z"
+> parseHttp "Sun, 06 Nov 1994 08:49:37 UTC"
 None
 ```
 

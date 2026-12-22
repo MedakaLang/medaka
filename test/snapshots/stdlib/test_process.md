@@ -1,5 +1,5 @@
 # META
-source_lines=708
+source_lines=704
 stages=DESUGAR,MARK
 # SOURCE
 {- | Assertions for a test that runs a program.
@@ -647,18 +647,14 @@ floorBlockPairs : String ->
   String ->
   List String ->
   List (String, Option String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-floorBlockPairs _ _ [] = []
-floorBlockPairs titlePrefix callOpen (line :: rest) =
-  match titledFloorName titlePrefix line
-    None => floorBlockPairs titlePrefix callOpen rest
-    Some titled => match gradedFloorName callOpen line
-      Some graded =>
-        (titled, Some graded) :: floorBlockPairs titlePrefix callOpen rest
-      None =>
-        (titled, gradedFloorAfter callOpen rest)
-          :: floorBlockPairs titlePrefix callOpen rest
+floorBlockPairs titlePrefix callOpen xs0 = go xs0
+  where
+    go [] = []
+    go (line :: rest) = match titledFloorName titlePrefix line
+      None => go rest
+      Some titled => match gradedFloorName callOpen line
+        Some graded => (titled, Some graded) :: go rest
+        None => (titled, gradedFloorAfter callOpen rest) :: go rest
 
 floorPairAgrees : (String, Option String) -> Bool
 floorPairAgrees (titled, Some graded) = titled == graded
@@ -794,8 +790,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DFunDef false "gradedFloorAfter" (PWild (PList)) (EVar "None"))
 (DFunDef false "gradedFloorAfter" ((PVar "callOpen") (PCons (PVar "line") (PVar "rest"))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "floorTitleOpen")) (EVar "line")) (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "gradedFloorName") (EVar "callOpen")) (EVar "line")) (arm (PCon "Some" (PVar "graded")) () (EApp (EVar "Some") (EVar "graded"))) (arm (PCon "None") () (EApp (EApp (EVar "gradedFloorAfter") (EVar "callOpen")) (EVar "rest")))))))
 (DTypeSig false "floorBlockPairs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "floorBlockPairs" (PWild PWild (PList)) (EListLit))
-(DFunDef false "floorBlockPairs" ((PVar "titlePrefix") (PVar "callOpen") (PCons (PVar "line") (PVar "rest"))) (EMatch (EApp (EApp (EVar "titledFloorName") (EVar "titlePrefix")) (EVar "line")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "floorBlockPairs") (EVar "titlePrefix")) (EVar "callOpen")) (EVar "rest"))) (arm (PCon "Some" (PVar "titled")) () (EMatch (EApp (EApp (EVar "gradedFloorName") (EVar "callOpen")) (EVar "line")) (arm (PCon "Some" (PVar "graded")) () (EBinOp "::" (ETuple (EVar "titled") (EApp (EVar "Some") (EVar "graded"))) (EApp (EApp (EApp (EVar "floorBlockPairs") (EVar "titlePrefix")) (EVar "callOpen")) (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "titled") (EApp (EApp (EVar "gradedFloorAfter") (EVar "callOpen")) (EVar "rest"))) (EApp (EApp (EApp (EVar "floorBlockPairs") (EVar "titlePrefix")) (EVar "callOpen")) (EVar "rest"))))))))
+(DFunDef false "floorBlockPairs" ((PVar "titlePrefix") (PVar "callOpen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "line") (PVar "rest"))) (EMatch (EApp (EApp (EVar "titledFloorName") (EVar "titlePrefix")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "titled")) () (EMatch (EApp (EApp (EVar "gradedFloorName") (EVar "callOpen")) (EVar "line")) (arm (PCon "Some" (PVar "graded")) () (EBinOp "::" (ETuple (EVar "titled") (EApp (EVar "Some") (EVar "graded"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "titled") (EApp (EApp (EVar "gradedFloorAfter") (EVar "callOpen")) (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "floorPairAgrees" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "Bool")))
 (DFunDef false "floorPairAgrees" ((PTuple (PVar "titled") (PCon "Some" (PVar "graded")))) (EBinOp "==" (EVar "titled") (EVar "graded")))
 (DFunDef false "floorPairAgrees" ((PTuple PWild (PCon "None"))) (EVar "False"))
@@ -890,8 +885,7 @@ disagreeingFloorBlocks titlePrefix callOpen sourceLines =
 (DFunDef false "gradedFloorAfter" (PWild (PList)) (EVar "None"))
 (DFunDef false "gradedFloorAfter" ((PVar "callOpen") (PCons (PVar "line") (PVar "rest"))) (EMatch (EApp (EApp (EVar "stripPrefix") (EVar "floorTitleOpen")) (EVar "line")) (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "gradedFloorName") (EVar "callOpen")) (EVar "line")) (arm (PCon "Some" (PVar "graded")) () (EApp (EVar "Some") (EVar "graded"))) (arm (PCon "None") () (EApp (EApp (EVar "gradedFloorAfter") (EVar "callOpen")) (EVar "rest")))))))
 (DTypeSig false "floorBlockPairs" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))))
-(DFunDef false "floorBlockPairs" (PWild PWild (PList)) (EListLit))
-(DFunDef false "floorBlockPairs" ((PVar "titlePrefix") (PVar "callOpen") (PCons (PVar "line") (PVar "rest"))) (EMatch (EApp (EApp (EVar "titledFloorName") (EVar "titlePrefix")) (EVar "line")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "floorBlockPairs") (EVar "titlePrefix")) (EVar "callOpen")) (EVar "rest"))) (arm (PCon "Some" (PVar "titled")) () (EMatch (EApp (EApp (EVar "gradedFloorName") (EVar "callOpen")) (EVar "line")) (arm (PCon "Some" (PVar "graded")) () (EBinOp "::" (ETuple (EVar "titled") (EApp (EVar "Some") (EVar "graded"))) (EApp (EApp (EApp (EVar "floorBlockPairs") (EVar "titlePrefix")) (EVar "callOpen")) (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "titled") (EApp (EApp (EVar "gradedFloorAfter") (EVar "callOpen")) (EVar "rest"))) (EApp (EApp (EApp (EVar "floorBlockPairs") (EVar "titlePrefix")) (EVar "callOpen")) (EVar "rest"))))))))
+(DFunDef false "floorBlockPairs" ((PVar "titlePrefix") (PVar "callOpen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "line") (PVar "rest"))) (EMatch (EApp (EApp (EVar "titledFloorName") (EVar "titlePrefix")) (EVar "line")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "titled")) () (EMatch (EApp (EApp (EVar "gradedFloorName") (EVar "callOpen")) (EVar "line")) (arm (PCon "Some" (PVar "graded")) () (EBinOp "::" (ETuple (EVar "titled") (EApp (EVar "Some") (EVar "graded"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EBinOp "::" (ETuple (EVar "titled") (EApp (EApp (EVar "gradedFloorAfter") (EVar "callOpen")) (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "floorPairAgrees" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))) (TyCon "Bool")))
 (DFunDef false "floorPairAgrees" ((PTuple (PVar "titled") (PCon "Some" (PVar "graded")))) (EBinOp "==" (EVar "titled") (EVar "graded")))
 (DFunDef false "floorPairAgrees" ((PTuple PWild (PCon "None"))) (EVar "False"))

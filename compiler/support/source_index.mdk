@@ -161,17 +161,16 @@ lineStartsOf s =
   arrayFromList (0 :: lineStartsGo src len 0)
 
 lineStartsGo : Array Char -> Int -> Int -> List Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lineStartsGo src len i
-  | i >= len = []
-  | arrayGetUnsafe i src == '\r'
-    && i + 1 < len
-    && arrayGetUnsafe (i + 1) src == '\n' =
-    i + 2 :: lineStartsGo src len (i + 2)
-  | arrayGetUnsafe i src == '\r' = i + 1 :: lineStartsGo src len (i + 1)
-  | arrayGetUnsafe i src == '\n' = i + 1 :: lineStartsGo src len (i + 1)
-  | otherwise = lineStartsGo src len (i + 1)
+lineStartsGo src len i0 = go i0
+  where
+    go i
+      | i >= len = []
+      | arrayGetUnsafe i src == '\r'
+        && i + 1 < len
+        && arrayGetUnsafe (i + 1) src == '\n' = i + 2 :: go (i + 2)
+      | arrayGetUnsafe i src == '\r' = i + 1 :: go (i + 1)
+      | arrayGetUnsafe i src == '\n' = i + 1 :: go (i + 1)
+      | otherwise = go (i + 1)
 
 -- Resolve a 0-based char offset to a (1-based line, 0-based column) pair using a
 -- precomputed line-starts array (`lineStartsOf`), by binary search.  This is
@@ -186,16 +185,13 @@ offsetToLineColFast lineStarts off =
 -- Rightmost index `idx` in [lo, hi] with `lineStarts[idx] <= off`.
 -- `lineStarts[0]` is 0 and `off >= 0`, so such an index always exists in range.
 lineStartSearch : Array Int -> Int -> Int -> Int -> Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lineStartSearch arr off lo hi
-  | lo >= hi = lo
-  | otherwise =
-    let mid = (lo + hi + 1) / 2
-    if arrayGetUnsafe mid arr <= off then
-      lineStartSearch arr off mid hi
-    else
-      lineStartSearch arr off lo (mid - 1)
+lineStartSearch arr off lo0 hi0 = go lo0 hi0
+  where
+    go lo hi
+      | lo >= hi = lo
+      | otherwise =
+        let mid = (lo + hi + 1) / 2
+        if arrayGetUnsafe mid arr <= off then go mid hi else go lo (mid - 1)
 
 export
 lineStartIndex : Array Int -> Int -> Int

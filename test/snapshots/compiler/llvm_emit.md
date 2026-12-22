@@ -1,9 +1,9 @@
 # META
-source_lines=15719
+source_lines=14715
 stages=DESUGAR,MARK
 # SOURCE
 import backend.native_call_plan.{
-  NativeArgument(..), NativeResult(..), nativeCall
+  NativeArgument(..), NativeResult(..), emitterCall
 }
 import backend.package_identity.{
   PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
@@ -2115,17 +2115,22 @@ emitNumExtern e env name args = emitPlannedNative e env name args
 plannedArgument : Emit -> (NativeArgument, String) -> (String, String)
 plannedArgument _ (PassWord | StringList | CharArray | IntArray, value) =
   ("i64", value)
-plannedArgument e (UntagInt, value) = ("i64", untagInt e value)
+plannedArgument e (UntagInt | UntagChar | UntagBool, value) =
+  ("i64", untagInt e value)
 plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
 plannedArgument _ (IgnoreSite, _) =
   panic "llvm: site tokens require abort lowering"
 
+-- One call into the C runtime, read off the extern's native call plan.
+-- An extern whose path is an authority takes, after its value arguments, the
+-- authority granted for each path (EFFECTS-SEMANTICS §8): elaboration saturates
+-- every use of one, and the plan's lowered arity counts them.
 emitPlannedNative : Emit ->
   OrdMap (String, LTy) ->
   String ->
   List CExpr ->
   (String, LTy)
-emitPlannedNative e env name args = match nativeCall name
+emitPlannedNative e env name args = match emitterCall name
   Err fault => gapE e (display fault)
   Ok None => gapE e ("missing native call plan for " ++ name)
   Ok (Some plan) =>
@@ -2155,76 +2160,6 @@ emitPlannedNative e env name args = match nativeCall name
             TagInt | WrapInt => (tagInt e result, ty)
             BoxFloat => (boxFloat e result, LTFloat)
             _ => (result, ty)
-
--- IO-output externs.
--- putStr/putStrLn write to stdout; ePutStr/ePutStrLn write to stderr.
--- All return Unit (LTUnit); the operand "1" is an arbitrary immediate never read.
-emitIoExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitIoExtern e env "putStr" args = match emitArgs e env args
-  [s] =>
-    emit e (rtLine e "" "void" "mdk_putstr" (i64Ops [s]))
-    ("1", LTUnit)
-  _ => panic "llvm: putStr takes exactly one argument"
-emitIoExtern e env "putStrLn" args = match emitArgs e env args
-  [s] =>
-    emit e (rtLine e "" "void" "mdk_putstrln" (i64Ops [s]))
-    ("1", LTUnit)
-  _ => panic "llvm: putStrLn takes exactly one argument"
-emitIoExtern e env "ePutStr" args = match emitArgs e env args
-  [s] =>
-    emit e (rtLine e "" "void" "mdk_eputstr" (i64Ops [s]))
-    ("1", LTUnit)
-  _ => panic "llvm: ePutStr takes exactly one argument"
-emitIoExtern e env "ePutStrLn" args = match emitArgs e env args
-  [s] =>
-    emit e (rtLine e "" "void" "mdk_eputstrln" (i64Ops [s]))
-    ("1", LTUnit)
-  _ => panic "llvm: ePutStrLn takes exactly one argument"
-emitIoExtern e env "flushStdout" args = match emitArgs e env args
-  [u] =>
-    emit e (rtLine e "" "void" "mdk_flushstdout" (i64Ops [u]))
-    ("1", LTUnit)
-  _ => panic "llvm: flushStdout takes exactly one argument"
--- "run drops stdout on panic" fix: stashRunStdout appends one printed chunk
--- (a pointer+length store; no allocation) to the runtime's chunk list so an
--- abort can flush it, and the empty string clears the list; enableRunStdoutFlush arms that flush.  See
--- runtime/medaka_rt.c's mdk_flush_run_stdout_on_abort and eval.mdk's
--- appendOutput/evalModulesOutputRunFacts.
-emitIoExtern e env "stashRunStdout" args = match emitArgs e env args
-  [s] =>
-    emit e (rtLine e "" "void" "mdk_stash_run_stdout" (i64Ops [s]))
-    ("1", LTUnit)
-  _ => panic "llvm: stashRunStdout takes exactly one argument"
-emitIoExtern e env "setAbortReport" args = match emitArgs e env args
-  [note, tmpl] =>
-    emit e (rtLine e "" "void" "mdk_set_abort_report" (i64Ops [note, tmpl]))
-    ("1", LTUnit)
-  _ => panic "llvm: setAbortReport takes exactly two arguments"
-emitIoExtern e env "enableRunStdoutFlush" args = match emitArgs e env args
-  [u] =>
-    emit e (rtLine e "" "void" "mdk_enable_run_stdout_flush" (i64Ops [u]))
-    ("1", LTUnit)
-  _ => panic "llvm: enableRunStdoutFlush takes exactly one argument"
--- Writes a ByteBlock's raw bytes to stdout byte-for-byte, no encoding
--- assumption; unlike putStr/putStrLn, the argument is a block register, not a
--- string register.
-emitIoExtern e env "byteBlockWriteStdout" args = match emitArgs e env args
-  [bb] =>
-    emit e (rtLine e "" "void" "mdk_byteblock_write_stdout" (i64Ops [bb]))
-    ("1", LTUnit)
-  _ => panic "llvm: byteBlockWriteStdout takes exactly one argument"
--- The standard-error twin: the block register goes to the runtime, which
--- hands standard output over first, as for ePutStr.
-emitIoExtern e env "byteBlockWriteStderr" args = match emitArgs e env args
-  [bb] =>
-    emit e (rtLine e "" "void" "mdk_byteblock_write_stderr" (i64Ops [bb]))
-    ("1", LTUnit)
-  _ => panic "llvm: byteBlockWriteStderr takes exactly one argument"
-emitIoExtern e _ name _ = gapE e ("unsupported IO extern " ++ name)
 
 -- abort externs.
 -- panic/exit terminate the process; the call itself never returns, so the
@@ -2314,107 +2249,6 @@ emitArrIntrinsic e env "arraySetUnsafe" args = match emitArgs e env args
   _ => panic "llvm: arraySetUnsafe takes three arguments"
 emitArrIntrinsic e _ name _ = gapE e ("unsupported array intrinsic " ++ name)
 
--- array leaf externs.
--- C helpers in runtime/medaka_rt.c; array cell = [i64 count | elem@8 | ...].
--- arrayMake/arrayCopy/arrayFromList return Array (LTCon); arrayBlit/arrayFill return Unit.
--- Do NOT end a fixture with an array-returning call: emitPrint LTCon panics.
--- Project to scalar via .[i] (array index) in every fixture.
-emitArrLeafExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitArrLeafExtern e env name args = emitPlannedNative e env name args
-
--- byte-block leaf externs (the `ByteBlock` builtin).
--- C helpers in runtime/medaka_rt.c; byte-block cell = [i64 tag | i64 count |
--- count bytes].  Unlike the array cell there is a header word, so `length` is a
--- C call rather than the `loadTag` intrinsic `arrayLength` uses.
--- byteBlockMake/CopyUnsafe/FromIntArray/ToIntArray/FromString return a cell
--- (LTCon); ToString returns a String cell (LTStr, so it is printable);
--- Length/GetUnsafe return Int; SetUnsafe and Blit return Unit.
--- Do NOT end a fixture with a block-returning call: emitPrint LTCon panics.
--- Project to scalar via byteBlockGetUnsafe / byteBlockLength in every fixture.
-emitByteBlockExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitByteBlockExtern e env "byteBlockMake" args = match emitArgs e env args
-  [n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_make" (i64Ops [n]))
-    (r, LTCon)
-  _ => panic "llvm: byteBlockMake takes one argument"
-emitByteBlockExtern e env "byteBlockLength" args = match emitArgs e env args
-  [bb] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_length" (i64Ops [bb]))
-    (r, LTInt)
-  _ => panic "llvm: byteBlockLength takes one argument"
-emitByteBlockExtern e env "byteBlockGetUnsafe" args = match emitArgs e env args
-  [i, bb] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_get" (i64Ops [i, bb]))
-    (r, LTInt)
-  _ => panic "llvm: byteBlockGetUnsafe takes two arguments"
-emitByteBlockExtern e env "byteBlockSetUnsafe" args = match emitArgs e env args
-  [i, v, bb] =>
-    emit e (rtLine e "" "void" "mdk_byteblock_set" (i64Ops [i, v, bb]))
-    ("1", LTUnit)
-  _ => panic "llvm: byteBlockSetUnsafe takes three arguments"
-emitByteBlockExtern e env "byteBlockCopyUnsafe" args = match emitArgs e env args
-  [n, bb] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_copy" (i64Ops [n, bb]))
-    (r, LTCon)
-  _ => panic "llvm: byteBlockCopyUnsafe takes two arguments"
-emitByteBlockExtern e env "byteBlockBlit" args = match emitArgs e env args
-  [src, so, dst, dof, len] =>
-    emit
-      e
-      (rtLine
-        e
-        ""
-        "void"
-        "mdk_byteblock_blit"
-        (i64Ops [src, so, dst, dof, len]))
-    ("1", LTUnit)
-  _ => panic "llvm: byteBlockBlit takes five arguments"
-emitByteBlockExtern e env "byteBlockFromIntArray" args =
-  match emitArgs e env args
-    [a] =>
-      let r = freshReg e
-      emit e (rtLine e r "i64" "mdk_byteblock_from_int_array" (i64Ops [a]))
-      (r, LTCon)
-    _ => panic "llvm: byteBlockFromIntArray takes one argument"
-emitByteBlockExtern e env "byteBlockToIntArray" args = match emitArgs e env args
-  [bb] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_to_int_array" (i64Ops [bb]))
-    (r, LTCon)
-  _ => panic "llvm: byteBlockToIntArray takes one argument"
-emitByteBlockExtern e env "byteBlockFromString" args = match emitArgs e env args
-  [s] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_from_string" (i64Ops [s]))
-    (r, LTCon)
-  _ => panic "llvm: byteBlockFromString takes one argument"
-emitByteBlockExtern e env "byteBlockToString" args = match emitArgs e env args
-  [bb] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_byteblock_to_string" (i64Ops [bb]))
-    (r, LTStr)
-  _ => panic "llvm: byteBlockToString takes one argument"
-emitByteBlockExtern e env "sha256Native" args = match emitArgs e env args
-  [bb] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_sha256" (i64Ops [bb]))
-    (r, LTCon)
-  _ => panic "llvm: sha256Native takes one argument"
-emitByteBlockExtern e _ name _ =
-  gapE e ("unsupported byte-block extern " ++ name)
-
 -- char scalar externs.
 -- charCode is INTRINSIC: Char and Int share the same tagged word encoding, so
 -- charCode is a pure re-type — emit the operand as-is and return LTInt.
@@ -2429,584 +2263,13 @@ emitCharExtern e env "charCode" args = match emitArgs e env args
   _ => panic "llvm: charCode takes one argument"
 emitCharExtern e env name args = emitPlannedNative e env name args
 
--- slice 9: string↔char conversions + codepoint slicing.
-emitStrCharExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitStrCharExtern e env name args = emitPlannedNative e env name args
-
--- slice 14: ASCII char classification + case mapping (unicode subset).
--- Predicate externs return raw 0/1 from C; emitter wraps with tagInt to Bool.
--- charIsPunct matches Unicode Pc/Pd/Pe/Pf/Pi/Po/Ps for ASCII (NOT C ispunct —
--- symbols like + $ = ^ ` | ~ are excluded).
-emitUnicodeExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitUnicodeExtern e env name args = emitPlannedNative e env name args
-
--- slice 10: ADT-RETURNING externs (precursor canary).  The C side constructs the
--- result cell with the reserved tags (see `reservedTag` / runtime mdk_some etc.), so
--- a later `match` agrees.  `charFromCode` is the canary — it proves both the boxed
--- (`Some`) and immediate (`None`) reserved-tag round-trips end-to-end.  Slices 11/12/
--- 13 extend this family (stringToFloat, args, readFile, …).  Result is LTCon (an ADT
--- value): never auto-printed — fixtures `match` it down to a scalar.
-emitAdtExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitAdtExtern e env name args = emitPlannedNative e env name args
-
--- slice 12: args + env externs.  `args ()` → List String of argv[1..];
--- `getEnv name` → Option String.  Results are LTCon — never auto-printed.
-emitEnvExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitEnvExtern e env "args" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_args" (i64Ops [u]))
-    (r, LTCon)
-  _ => panic "llvm: args takes one (Unit) argument"
-emitEnvExtern e env "getEnv" args = match emitArgs e env args
-  [n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_get_env" (i64Ops [n]))
-    (r, LTCon)
-  _ => panic "llvm: getEnv takes one argument"
-emitEnvExtern e _ name _ = gapE e ("unsupported env extern " ++ name)
-
--- slice 13: file IO + stdin externs.  Result/Option/List returns are LTCon;
--- fileExists returns raw 0/1 which the emitter tags (LTBool); readLine/readAll
--- return heap Strings (LTStr).  readLine/readLineOpt/readAll are implemented
--- but NOT fixtured — the gate does not pipe stdin.
--- A file extern whose path is an authority takes, after its value arguments, the
--- authority granted for each path (EFFECTS-SEMANTICS §8): elaboration saturates
--- every use of one, so a call here always carries them.
-emitFileExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitFileExtern e env "fileOpenReadRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_open_read" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: fileOpenReadRaw takes 1 arguments and its grant"
-emitFileExtern e env "fileOpenWriteRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_open_write" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: fileOpenWriteRaw takes 1 arguments and its grant"
-emitFileExtern e env "fileOpenAppendRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_open_append" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: fileOpenAppendRaw takes 1 arguments and its grant"
-emitFileExtern e env "fileReadRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_read" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: fileReadRaw takes 3 arguments and its grant"
-emitFileExtern e env "fileWriteRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_write" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: fileWriteRaw takes 3 arguments and its grant"
-emitFileExtern e env "fileWriteBlockRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_write_block" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: fileWriteBlockRaw takes 3 arguments and its grant"
-emitFileExtern e env "fileSeekReadRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_seek_read" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: fileSeekReadRaw takes 3 arguments and its grant"
-emitFileExtern e env "fileSeekWriteRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_seek_write" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: fileSeekWriteRaw takes 3 arguments and its grant"
-emitFileExtern e env "fileCloseReadRaw" args = match emitArgs e env args
-  [a, b, c] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_close_read" (i64Ops [a, b, c]))
-    (r, LTCon)
-  _ => panic "llvm: fileCloseReadRaw takes 2 arguments and its grant"
-emitFileExtern e env "fileCloseWriteRaw" args = match emitArgs e env args
-  [a, b, c] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_close_write" (i64Ops [a, b, c]))
-    (r, LTCon)
-  _ => panic "llvm: fileCloseWriteRaw takes 2 arguments and its grant"
-emitFileExtern e env "readFile" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_file" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: readFile takes one argument and its grant"
-emitFileExtern e env "hashFile" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_hash_file" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: hashFile takes one argument and its grant"
-emitFileExtern e env "copyFileRaw" args = match emitArgs e env args
-  [src, dst, srcGrant, dstGrant] =>
-    let result = freshReg e
-    emit
-      e
-      (rtLine
-        e
-        result
-        "i64"
-        "mdk_copy_file"
-        (i64Ops [src, dst, srcGrant, dstGrant]))
-    (result, LTCon)
-  _ => panic "llvm: copyFileRaw takes two paths and their grants"
-emitFileExtern e env "readFileBytes" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_file_bytes" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: readFileBytes takes one argument and its grant"
-emitFileExtern e env "writeFile" args = match emitArgs e env args
-  [p, c, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_write_file" (i64Ops [p, c, g]))
-    (r, LTCon)
-  _ => panic "llvm: writeFile takes two arguments and its grant"
-emitFileExtern e env "writeFileBytes" args = match emitArgs e env args
-  [p, a, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_write_file_bytes" (i64Ops [p, a, g]))
-    (r, LTCon)
-  _ => panic "llvm: writeFileBytes takes two arguments and its grant"
-emitFileExtern e env "writeFileMode" args = match emitArgs e env args
-  [p, m, c, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_write_file_mode" (i64Ops [p, m, c, g]))
-    (r, LTCon)
-  _ => panic "llvm: writeFileMode takes three arguments and its grant"
-emitFileExtern e env "fileMode" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_mode" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: fileMode takes one argument and its grant"
-emitFileExtern e env "appendFile" args = match emitArgs e env args
-  [p, c, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_append_file" (i64Ops [p, c, g]))
-    (r, LTCon)
-  _ => panic "llvm: appendFile takes two arguments and its grant"
-emitFileExtern e env "appendFileExceptStdout" args = match emitArgs e env args
-  [p, c, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_append_file_except_stdout" (i64Ops [p, c, g]))
-    (r, LTCon)
-  _ => panic "llvm: appendFileExceptStdout takes two arguments and its grant"
-emitFileExtern e env "fileExists" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_file_exists" (i64Ops [p, g]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: fileExists takes one argument and its grant"
-emitFileExtern e env "pathEntryExists" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_path_entry_exists" (i64Ops [p, g]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: pathEntryExists takes one argument and its grant"
-emitFileExtern e env "canonicalizePath" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_canonicalize_path" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: canonicalizePath takes one argument and its grant"
-emitFileExtern e env "listDir" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_list_dir" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: listDir takes one argument and its grant"
-emitFileExtern e env "readLine" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_line" (i64Ops [u]))
-    (r, LTStr)
-  _ => panic "llvm: readLine takes one (Unit) argument"
-emitFileExtern e env "readLineOpt" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_line_opt" (i64Ops [u]))
-    (r, LTCon)
-  _ => panic "llvm: readLineOpt takes one (Unit) argument"
-emitFileExtern e env "readAll" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_all" (i64Ops [u]))
-    (r, LTStr)
-  _ => panic "llvm: readAll takes one (Unit) argument"
-emitFileExtern e env "readAllBytes" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_all_bytes" (i64Ops [u]))
-    (r, LTCon)
-  _ => panic "llvm: readAllBytes takes one (Unit) argument"
-emitFileExtern e env "readExactly" args = match emitArgs e env args
-  [n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_exactly" (i64Ops [n]))
-    (r, LTCon)
-  _ => panic "llvm: readExactly takes one (Int) argument"
-emitFileExtern e env "createPrivateEntryRaw" args = match emitArgs e env args
-  [p, directory, g] =>
-    let r = freshReg e
-    emit
-      e
-      (rtLine e r "i64" "mdk_create_private_entry" (i64Ops [p, directory, g]))
-    (r, LTCon)
-  _ => panic "llvm: createPrivateEntryRaw takes two arguments and its grant"
-emitFileExtern e env "makeDir" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_make_dir" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: makeDir takes one argument and its grant"
-emitFileExtern e env "removeFile" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_remove_file" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: removeFile takes one argument and its grant"
-emitFileExtern e env "rename" args = match emitArgs e env args
-  [old, new, gs, gd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_rename" (i64Ops [old, new, gs, gd]))
-    (r, LTCon)
-  _ => panic "llvm: rename takes two arguments and its two grants"
-emitFileExtern e env "renameLink" args = match emitArgs e env args
-  [old, new, gs, gd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_rename_link" (i64Ops [old, new, gs, gd]))
-    (r, LTCon)
-  _ => panic "llvm: renameLink takes two arguments and its two grants"
-emitFileExtern e env "removeDir" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_remove_dir" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: removeDir takes one argument and its grant"
-emitFileExtern e env "fsync" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_fsync" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: fsync takes one argument and its grant"
-emitFileExtern e env "statFile" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_stat_file" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: statFile takes one argument and its grant"
-emitFileExtern e env "isSymlink" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_is_symlink" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: isSymlink takes one argument and its grant"
-emitFileExtern e env "setFileMode" args = match emitArgs e env args
-  [p, m, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_set_file_mode" (i64Ops [p, m, g]))
-    (r, LTCon)
-  _ => panic "llvm: setFileMode takes two arguments and its grant"
-emitFileExtern e env "readLink" args = match emitArgs e env args
-  [p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_read_link" (i64Ops [p, g]))
-    (r, LTCon)
-  _ => panic "llvm: readLink takes one argument and its grant"
-emitFileExtern e env "createSymlink" args = match emitArgs e env args
-  [t, p, g] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_create_symlink" (i64Ops [t, p, g]))
-    (r, LTCon)
-  _ => panic "llvm: createSymlink takes two arguments and its grant"
-emitFileExtern e env "setModifiedTime" args =
-  emitPlannedNative e env "setModifiedTime" args
-emitFileExtern e env "makeTempDir" args = match emitArgs e env args
-  [prefix] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_make_temp_dir" (i64Ops [prefix]))
-    (r, LTCon)
-  _ => panic "llvm: makeTempDir takes one argument"
-emitFileExtern e env "runCommand" args = match emitArgs e env args
-  [prog, argv] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_run_command" (i64Ops [prog, argv]))
-    (r, LTCon)
-  _ => panic "llvm: runCommand takes two arguments"
-emitFileExtern e env "runCommandBatch" args = match emitArgs e env args
-  [prog, jobs, argvs] =>
-    let r = freshReg e
-    emit
-      e
-      (rtLine e r "i64" "mdk_run_command_batch" (i64Ops [prog, jobs, argvs]))
-    (r, LTCon)
-  _ => panic "llvm: runCommandBatch takes three arguments"
-emitFileExtern e env "executablePath" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_executable_path" (i64Ops [u]))
-    (r, LTStr)
-  _ => panic "llvm: executablePath takes one (Unit) argument"
-emitFileExtern e env "currentDir" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_current_dir" (i64Ops [u]))
-    (r, LTCon)
-  _ => panic "llvm: currentDir takes one (Unit) argument"
-emitFileExtern e env "environment" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_environment" (i64Ops [u]))
-    (r, LTCon)
-  _ => panic "llvm: environment takes one (Unit) argument"
-emitFileExtern e env "buildFingerprint" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_build_fingerprint" (i64Ops [u]))
-    (r, LTStr)
-  _ => panic "llvm: buildFingerprint takes one (Unit) argument"
-emitFileExtern e env "buildCommit" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_build_commit" (i64Ops [u]))
-    (r, LTStr)
-  _ => panic "llvm: buildCommit takes one (Unit) argument"
-emitFileExtern e env "buildDate" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_build_date" (i64Ops [u]))
-    (r, LTStr)
-  _ => panic "llvm: buildDate takes one (Unit) argument"
-emitFileExtern e _ name _ = gapE e ("unsupported file extern " ++ name)
-
--- Net externs (NET-DESIGN.md).  A SEPARATE family from `LlvmFile` — deliberately,
--- so the catalog can give the whole net set one wasm refusal.  All return a
--- Result (LTCon) traffic'ing raw tagged-Int fds; blocking BSD-socket shims in
--- runtime/medaka_rt.c.
+-- Net externs (NET-DESIGN.md): a family apart from `LlvmFile`, so the catalog can
+-- give the whole set one wasm refusal.
 emitNetExtern : Emit ->
   OrdMap (String, LTy) ->
   String ->
   List CExpr ->
   (String, LTy)
-emitNetExtern e env "processSubmitRaw" args = match emitArgs e env args
-  [a, b, c, d, f, g, h, i] =>
-    let r = freshReg e
-    emit
-      e
-      (rtLine
-        e
-        r
-        "i64"
-        "mdk_process_submit_group"
-        (i64Ops [a, b, c, d, f, g, h, i]))
-    (r, LTCon)
-  _ => panic "llvm: processSubmitRaw takes 8 arguments"
-emitNetExtern e env "processStartRaw" args = match emitArgs e env args
-  [a, b, c, d, f, g, h, i] =>
-    let r = freshReg e
-    emit
-      e
-      (rtLine
-        e
-        r
-        "i64"
-        "mdk_process_start_group"
-        (i64Ops [a, b, c, d, f, g, h, i]))
-    (r, LTCon)
-  _ => panic "llvm: processStartRaw takes 8 arguments"
-emitNetExtern e env "processSignalRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_signal" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: processSignalRaw takes 2 arguments"
-emitNetExtern e env "processRetryStartRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_retry_start" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processRetryStartRaw takes 1 arguments"
-emitNetExtern e env "processCheckStartRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_check_start" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processCheckStartRaw takes 1 arguments"
-emitNetExtern e env "processAbortStartRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_abort_start" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processAbortStartRaw takes 1 arguments"
-emitNetExtern e env "processPollExitRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_poll_exit" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processPollExitRaw takes 1 arguments"
-emitNetExtern e env "processCloseStdinRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_close_stdin" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processCloseStdinRaw takes 1 arguments"
-emitNetExtern e env "processDisposeRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_dispose" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processDisposeRaw takes 1 arguments"
-emitNetExtern e env "processTryReadRaw" args = match emitArgs e env args
-  [a, b, c] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_try_read" (i64Ops [a, b, c]))
-    (r, LTCon)
-  _ => panic "llvm: processTryReadRaw takes 3 arguments"
-emitNetExtern e env "processTryWriteRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_try_write" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: processTryWriteRaw takes 4 arguments"
-emitNetExtern e env "processStreamFdRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_stream_fd" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: processStreamFdRaw takes 2 arguments"
-emitNetExtern e env "processPidRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_process_pid" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: processPidRaw takes 1 arguments"
-emitNetExtern e env "stdioOpenRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_stdio_open" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: stdioOpenRaw takes 1 arguments"
-emitNetExtern e env "stdioTryReadRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_stdio_try_read" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: stdioTryReadRaw takes 2 arguments"
-emitNetExtern e env "stdioTryWriteRaw" args = match emitArgs e env args
-  [a, b, c, d] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_stdio_try_write" (i64Ops [a, b, c, d]))
-    (r, LTCon)
-  _ => panic "llvm: stdioTryWriteRaw takes 4 arguments"
-emitNetExtern e env "stdioFdRaw" args = match emitArgs e env args
-  [a, b] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_stdio_fd" (i64Ops [a, b]))
-    (r, LTCon)
-  _ => panic "llvm: stdioFdRaw takes 2 arguments"
-emitNetExtern e env "stdioReleaseRaw" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_stdio_release" (i64Ops [a]))
-    (r, LTCon)
-  _ => panic "llvm: stdioReleaseRaw takes 1 arguments"
-emitNetExtern e env "netResolve" args = match emitArgs e env args
-  [h] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_resolve" (i64Ops [h]))
-    (r, LTCon)
-  _ => panic "llvm: netResolve takes one argument"
-emitNetExtern e env "netTcpConnect" args = match emitArgs e env args
-  [h, p] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_tcp_connect" (i64Ops [h, p]))
-    (r, LTCon)
-  _ => panic "llvm: netTcpConnect takes two arguments"
-emitNetExtern e env "netTcpListen" args = match emitArgs e env args
-  [a, p] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_tcp_listen" (i64Ops [a, p]))
-    (r, LTCon)
-  _ => panic "llvm: netTcpListen takes two arguments"
-emitNetExtern e env "netListenPort" args = match emitArgs e env args
-  [fd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_listen_port" (i64Ops [fd]))
-    (r, LTCon)
-  _ => panic "llvm: netListenPort takes one argument"
-emitNetExtern e env "netTcpAccept" args = match emitArgs e env args
-  [fd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_tcp_accept" (i64Ops [fd]))
-    (r, LTCon)
-  _ => panic "llvm: netTcpAccept takes one argument"
-emitNetExtern e env "netSend" args = match emitArgs e env args
-  [fd, bs] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_send" (i64Ops [fd, bs]))
-    (r, LTCon)
-  _ => panic "llvm: netSend takes two arguments"
-emitNetExtern e env "netSendFrom" args = match emitArgs e env args
-  [fd, bs, off] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_send_from" (i64Ops [fd, bs, off]))
-    (r, LTCon)
-  _ => panic "llvm: netSendFrom takes three arguments"
-emitNetExtern e env "netRecv" args = match emitArgs e env args
-  [fd, n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_recv" (i64Ops [fd, n]))
-    (r, LTCon)
-  _ => panic "llvm: netRecv takes two arguments"
-emitNetExtern e env "netShutdown" args = match emitArgs e env args
-  [fd, how] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_shutdown" (i64Ops [fd, how]))
-    (r, LTCon)
-  _ => panic "llvm: netShutdown takes two arguments"
-emitNetExtern e env "netClose" args = match emitArgs e env args
-  [fd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_close" (i64Ops [fd]))
-    (r, LTCon)
-  _ => panic "llvm: netClose takes one argument"
--- A listener closes through the same shim: both are descriptors to the host.
-emitNetExtern e env "netCloseListener" args = match emitArgs e env args
-  [fd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_close" (i64Ops [fd]))
-    (r, LTCon)
-  _ => panic "llvm: netCloseListener takes one argument"
 -- A socket is the descriptor's tagged word (RUNTIME-DESIGN §8), so its number
 -- is the same word read as an Int.
 emitNetExtern e env "socketFd" args = match emitArgs e env args
@@ -3015,192 +2278,7 @@ emitNetExtern e env "socketFd" args = match emitArgs e env args
 emitNetExtern e env "listenSocketFd" args = match emitArgs e env args
   [s] => (s, LTInt)
   _ => panic "llvm: listenSocketFd takes one argument"
-emitNetExtern e env "netSetTimeout" args = match emitArgs e env args
-  [fd, ms] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_set_timeout" (i64Ops [fd, ms]))
-    (r, LTCon)
-  _ => panic "llvm: netSetTimeout takes two arguments"
--- Readiness shims (async runtime): every arg is a tagged Int, a Bool (tagged
--- like an Int), or a boxed Array; every result is a boxed Result.
-emitNetExtern e env "pdsSignalStart" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_pds_signal_start" (i64Ops [u]))
-    (r, LTCon)
-  _ => panic "llvm: pdsSignalStart takes one argument"
-emitNetExtern e env "pdsSignalRequested" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_pds_signal_requested" (i64Ops [u]))
-    (r, LTBool)
-  _ => panic "llvm: pdsSignalRequested takes one argument"
-emitNetExtern e env "ioPoll" args = match emitArgs e env args
-  [fds, ints, ms] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_io_poll" (i64Ops [fds, ints, ms]))
-    (r, LTCon)
-  _ => panic "llvm: ioPoll takes three arguments"
-emitNetExtern e env "netSetNonblock" args = match emitArgs e env args
-  [fd, on] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_set_nonblock" (i64Ops [fd, on]))
-    (r, LTCon)
-  _ => panic "llvm: netSetNonblock takes two arguments"
-emitNetExtern e env "netSetNonblockListener" args = match emitArgs e env args
-  [fd, on] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_set_nonblock" (i64Ops [fd, on]))
-    (r, LTCon)
-  _ => panic "llvm: netSetNonblockListener takes two arguments"
-emitNetExtern e env "netConnectStart" args = match emitArgs e env args
-  [h, p] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_connect_start" (i64Ops [h, p]))
-    (r, LTCon)
-  _ => panic "llvm: netConnectStart takes two arguments"
-emitNetExtern e env "netConnectCheck" args = match emitArgs e env args
-  [fd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_connect_check" (i64Ops [fd]))
-    (r, LTCon)
-  _ => panic "llvm: netConnectCheck takes one argument"
-emitNetExtern e env "netTryAccept" args = match emitArgs e env args
-  [fd] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_try_accept" (i64Ops [fd]))
-    (r, LTCon)
-  _ => panic "llvm: netTryAccept takes one argument"
-emitNetExtern e env "netTryRecv" args = match emitArgs e env args
-  [fd, n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_try_recv" (i64Ops [fd, n]))
-    (r, LTCon)
-  _ => panic "llvm: netTryRecv takes two arguments"
-emitNetExtern e env "netTryRecvBytes" args = match emitArgs e env args
-  [fd, n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_try_recv_bytes" (i64Ops [fd, n]))
-    (r, LTCon)
-  _ => panic "llvm: netTryRecvBytes takes two arguments"
-emitNetExtern e env "netTrySend" args = match emitArgs e env args
-  [fd, bs] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_try_send" (i64Ops [fd, bs]))
-    (r, LTCon)
-  _ => panic "llvm: netTrySend takes two arguments"
-emitNetExtern e env "netTrySendFrom" args = match emitArgs e env args
-  [fd, bs, off] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_net_try_send_from" (i64Ops [fd, bs, off]))
-    (r, LTCon)
-  _ => panic "llvm: netTrySendFrom takes three arguments"
-emitNetExtern e env "netSendBytesFrom" args = match emitArgs e env args
-  [fd, bb, lo, hi] =>
-    let r = freshReg e
-    emit
-      e
-      (rtLine e r "i64" "mdk_net_send_bytes_from" (i64Ops [fd, bb, lo, hi]))
-    (r, LTCon)
-  _ => panic "llvm: netSendBytesFrom takes four arguments"
-emitNetExtern e env "netTrySendBytesFrom" args = match emitArgs e env args
-  [fd, bb, lo, hi] =>
-    let r = freshReg e
-    emit
-      e
-      (rtLine e r "i64" "mdk_net_try_send_bytes_from" (i64Ops [fd, bb, lo, hi]))
-    (r, LTCon)
-  _ => panic "llvm: netTrySendBytesFrom takes four arguments"
-emitNetExtern e _ name _ = gapE e ("unsupported net extern " ++ name)
-
--- Tier D: RNG. The deterministic random* family uses SplitMix64 state in the C
--- runtime. osEntropyBytes is deliberately separate and reads the host OS source.
--- randomInt/Bool/Char return RAW words tagged here; randomFloat returns a boxed
--- Float word; osEntropyBytes returns a boxed Array; setSeed is Unit.
-emitRngExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitRngExtern e env "randomInt" args = match emitArgs e env args
-  [lo, hi] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_random_int" (i64Ops [lo, hi]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: randomInt takes two arguments"
-emitRngExtern e env "randomBool" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_random_bool" (i64Ops [u]))
-    (tagInt e r, LTBool)
-  _ => panic "llvm: randomBool takes one (Unit) argument"
-emitRngExtern e env "randomFloat" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_random_float" (i64Ops [u]))
-    (r, LTFloat)
-  _ => panic "llvm: randomFloat takes one (Unit) argument"
-emitRngExtern e env "randomChar" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_random_char" (i64Ops [u]))
-    (tagInt e r, LTChar)
-  _ => panic "llvm: randomChar takes one (Unit) argument"
-emitRngExtern e env "setSeed" args = match emitArgs e env args
-  [n] =>
-    emit e (rtLine e "" "void" "mdk_set_seed" (i64Ops [n]))
-    ("1", LTUnit)
-  _ => panic "llvm: setSeed takes one argument"
-emitRngExtern e env "randomState" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_random_state" (i64Ops [u]))
-    (r, LTU64)
-  _ => panic "llvm: randomState takes one (Unit) argument"
-emitRngExtern e env "restoreRandomState" args = match emitArgs e env args
-  [state] =>
-    emit e (rtLine e "" "void" "mdk_restore_random_state" (i64Ops [state]))
-    ("1", LTUnit)
-  _ => panic "llvm: restoreRandomState takes one argument"
-emitRngExtern e env "osEntropyBytes" args = match emitArgs e env args
-  [n] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_os_entropy_bytes" (i64Ops [n]))
-    (r, LTCon)
-  _ => panic "llvm: osEntropyBytes takes one argument"
-emitRngExtern e _ name _ = gapE e ("unsupported rng extern " ++ name)
-
--- wallTimeSec / allocBytes: both take Unit and return a boxed Float (same ABI
--- as randomFloat).  C: mdk_wall_time_sec / mdk_alloc_bytes in medaka_rt.c.
-emitPerfExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitPerfExtern e env "wallTimeSec" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_wall_time_sec" (i64Ops [u]))
-    (r, LTFloat)
-  _ => panic "llvm: wallTimeSec takes one (Unit) argument"
-emitPerfExtern e env "monotonicSec" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_monotonic_sec" (i64Ops [u]))
-    (r, LTFloat)
-  _ => panic "llvm: monotonicSec takes one (Unit) argument"
-emitPerfExtern e env "sleepMs" args = match emitArgs e env args
-  [n] =>
-    emit e (rtLine e "" "void" "mdk_sleep_ms" (i64Ops [n]))
-    ("1", LTUnit)
-  _ => panic "llvm: sleepMs takes one (Int) argument"
-emitPerfExtern e env "allocBytes" args = match emitArgs e env args
-  [u] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_alloc_bytes" (i64Ops [u]))
-    (r, LTFloat)
-  _ => panic "llvm: allocBytes takes one (Unit) argument"
-emitPerfExtern e _ name _ = gapE e ("unsupported perf extern " ++ name)
+emitNetExtern e env name args = emitPlannedNative e env name args
 
 emitVmExtern : Emit ->
   OrdMap (String, LTy) ->
@@ -4110,76 +3188,6 @@ emitU64Shift e env instr a k =
   emit e "  \{r} = select i1 \{inRange}, i64 \{shifted}, i64 0"
   r
 
-emitHashExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitHashExtern e env "hashInt" args = match emitArgs e env args
-  [a] =>
-    let i = untagInt e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_hash_int" (i64Ops [i]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: hashInt takes one argument"
-emitHashExtern e env "hashChar" args = match emitArgs e env args
-  [a] =>
-    let cp = untagInt e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_hash_char" (i64Ops [cp]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: hashChar takes one argument"
-emitHashExtern e env "hashBool" args = match emitArgs e env args
-  [a] =>
-    let b = untagInt e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_hash_bool" (i64Ops [b]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: hashBool takes one argument"
-emitHashExtern e env "hashFloat" args = match emitArgs e env args
-  [a] =>
-    let d = unboxFloat e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_hash_float" [("double", d)])
-    (tagInt e r, LTInt)
-  _ => panic "llvm: hashFloat takes one argument"
-emitHashExtern e env "hashString" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_hash_string" (i64Ops [a]))
-    (tagInt e r, LTInt)
-  _ => panic "llvm: hashString takes one argument"
-emitHashExtern e env "hashStringHex" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_digest_string" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: hashStringHex takes one argument"
-emitHashExtern e _ name _ = gapE e ("unsupported hash extern " ++ name)
-
--- Debug-literal externs (byte-exact quoted/escaped rendering; no oracle change).
--- The String/Char arg word passes straight to the C helper (mdk_debug_*_lit
--- reads the cell / untags the codepoint); result is a heap String (LTStr).
-emitDebugLitExtern : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List CExpr ->
-  (String, LTy)
-emitDebugLitExtern e env "debugStringLit" args = match emitArgs e env args
-  [a] =>
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_debug_string_lit" (i64Ops [a]))
-    (r, LTStr)
-  _ => panic "llvm: debugStringLit takes one argument"
-emitDebugLitExtern e env "debugCharLit" args = match emitArgs e env args
-  [a] =>
-    let cp = untagInt e a
-    let r = freshReg e
-    emit e (rtLine e r "i64" "mdk_debug_char_lit" (i64Ops [cp]))
-    (r, LTStr)
-  _ => panic "llvm: debugCharLit takes one argument"
-emitDebugLitExtern e _ name _ = gapE e ("unsupported debug-lit extern " ++ name)
-
 -- ── extern dispatch: applied form ───────────────────────────────────────────
 -- The extern catalog (`backend.extern_catalog`) names, per runtime extern, the
 -- family whose emitter lowers it; `externEmitter` maps each family to that
@@ -4195,31 +3203,19 @@ type ExternEmitter = Emit -> OrdMap (String, LTy) -> String -> List CExpr -> (St
 externEmitter : Loc -> LlvmFamily -> Option ExternEmitter
 externEmitter _ LlvmStr = Some emitStrExtern
 externEmitter _ LlvmNum = Some emitNumExtern
-externEmitter _ LlvmIo = Some emitIoExtern
 externEmitter loc LlvmAbort = Some (emitAbortExtern loc)
 externEmitter _ LlvmArrIntrinsic = Some emitArrIntrinsic
-externEmitter _ LlvmArrLeaf = Some emitArrLeafExtern
-externEmitter _ LlvmByteBlock = Some emitByteBlockExtern
 externEmitter _ LlvmChar = Some emitCharExtern
-externEmitter _ LlvmStrChar = Some emitStrCharExtern
-externEmitter _ LlvmUnicode = Some emitUnicodeExtern
-externEmitter _ LlvmAdt = Some emitAdtExtern
-externEmitter _ LlvmEnv = Some emitEnvExtern
-externEmitter _ LlvmFile = Some emitFileExtern
 externEmitter _ LlvmNet = Some emitNetExtern
-externEmitter _ LlvmRng = Some emitRngExtern
-externEmitter _ LlvmHash = Some emitHashExtern
 externEmitter _ LlvmBit = Some emitBitExtern
 externEmitter _ LlvmFixedWidth = Some emitFixedWidthExtern
 externEmitter _ LlvmU64 = Some emitU64Extern
-externEmitter _ LlvmDebugLit = Some emitDebugLitExtern
-externEmitter _ LlvmPerf = Some emitPerfExtern
 externEmitter _ LlvmVm = Some emitVmExtern
 externEmitter _ LlvmArrayMakeWith =
   Some (e env _ args => emitArrayMakeWith e env args)
-externEmitter _ LlvmRefCell = None
-externEmitter _ LlvmConstant = None
-externEmitter _ LlvmFallthrough = None
+externEmitter _ (LlvmIo | LlvmArrLeaf | LlvmByteBlock | LlvmStrChar | LlvmUnicode | LlvmAdt | LlvmEnv | LlvmFile | LlvmRng | LlvmHash | LlvmDebugLit | LlvmPerf) =
+  Some emitPlannedNative
+externEmitter _ (LlvmRefCell | LlvmConstant | LlvmFallthrough) = None
 
 -- Is `name` a runtime extern lowered through `externEmitter`?  Drives both the
 -- saturated CApp head path (emitExternApplied) and the value-position eta-wrap
@@ -11462,7 +10458,7 @@ emitConChain : Emit ->
   Ref LTy ->
   Bool ->
   Unit
--- Bound: the formatter lays this where-go head out as a line the parser rejects (#4896); convert then.
+-- Bound: a where-local go would take 15 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 emitConChain e env roots arms _ rest _ _ [] dft slot endL ftL rty exh
   | exh && ftL == "" = match dft
@@ -13839,7 +12835,7 @@ bindGroupStamp e env (CBind name _ _ bid) =
 -- The return type of a known function, from its return stamp.  IO output externs
 -- (putStr/putStrLn/…) and abort externs (exit/panic/…) are not functions of the
 -- program and resolve to LTUnit up front, matching the real emit paths
--- (`emitIoExtern`, `emitAbortExtern`).
+-- (`emitPlannedNative`, `emitAbortExtern`).
 callRetTy : Emit -> String -> LTy
 callRetTy e fname = match llvmFamily (runtimeName e fname)
   Some LlvmIo => LTUnit
@@ -15723,7 +14719,7 @@ runtimeName : Emit -> String -> String
 runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "nativeCall" false))))
+(DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "emitterCall" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageSiteMap" false) (mem "packageRangeToken" false) (mem "packageRangeRows" false) (mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false) (mem "packageFileBase" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "ctorTagShift" false) (mem "reservedTypeBase" false) (mem "closureCodeSlot" false) (mem "closureCaptureStart" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
@@ -16112,23 +15108,11 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "plannedArgument" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "plannedArgument" (PWild (PTuple (POr (PCon "PassWord") (PCon "StringList") (PCon "CharArray") (PCon "IntArray")) (PVar "value"))) (ETuple (ELit (LString "i64")) (EVar "value")))
-(DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UntagInt") (PVar "value"))) (ETuple (ELit (LString "i64")) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "value"))))
+(DFunDef false "plannedArgument" ((PVar "e") (PTuple (POr (PCon "UntagInt") (PCon "UntagChar") (PCon "UntagBool")) (PVar "value"))) (ETuple (ELit (LString "i64")) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "value"))))
 (DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UnboxFloat") (PVar "value"))) (ETuple (ELit (LString "double")) (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "value"))))
 (DFunDef false "plannedArgument" (PWild (PTuple (PCon "IgnoreSite") PWild)) (EApp (EVar "panic") (ELit (LString "llvm: site tokens require abort lowering"))))
 (DTypeSig false "emitPlannedNative" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitPlannedNative" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EVar "nativeCall") (EVar "name")) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EApp (EVar "display") (EVar "fault")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "missing native call plan for ")) (EVar "name")))) (arm (PCon "Ok" (PCon "Some" (PVar "plan"))) () (EIf (EBinOp "/=" (EApp (EVar "lengthS") (EVar "args")) (EFieldAccess (EFieldAccess (EVar "plan") "shape") "loweredCoreArity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "native call arity mismatch for ")) (EVar "name"))) (EBlock (DoLet false false (PVar "arguments") (EApp (EApp (EVar "map") (EApp (EVar "plannedArgument") (EVar "e"))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "plan") "arguments")) (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "option") (EVar "LTCon")) (ELam ((PVar "value")) (EVar "value"))) (EApp (EVar "fieldNameToLTy") (EFieldAccess (EFieldAccess (EVar "plan") "shape") "resultHead")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "ReturnNever") () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "nonreturning native calls require abort lowering")))) (arm (PCon "ReturnUnit") () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm (POr (PCon "ReturnWord") (PCon "TagInt") (PCon "WrapInt") (PCon "BoxFloat")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (EIf (EBinOp "==" (EFieldAccess (EVar "plan") "result") (EVar "BoxFloat")) (ELit (LString "double")) (ELit (LString "i64")))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (POr (PCon "TagInt") (PCon "WrapInt")) () (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "result")) (EVar "ty"))) (arm (PCon "BoxFloat") () (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "result")) (EVar "LTFloat"))) (arm PWild () (ETuple (EVar "result") (EVar "ty"))))))))))))))
-(DTypeSig false "emitIoExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstr"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStr takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStrLn")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstrln"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStrLn takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "ePutStr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_eputstr"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: ePutStr takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "ePutStrLn")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_eputstrln"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: ePutStrLn takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "flushStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_flushstdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: flushStdout takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "stashRunStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_stash_run_stdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stashRunStdout takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "setAbortReport")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "note") (PVar "tmpl")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_set_abort_report"))) (EApp (EVar "i64Ops") (EListLit (EVar "note") (EVar "tmpl")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: setAbortReport takes exactly two arguments"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "enableRunStdoutFlush")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_enable_run_stdout_flush"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: enableRunStdoutFlush takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockWriteStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_write_stdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockWriteStdout takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockWriteStderr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_write_stderr"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockWriteStderr takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported IO extern ")) (EVar "name"))))
+(DFunDef false "emitPlannedNative" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EVar "emitterCall") (EVar "name")) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EApp (EVar "display") (EVar "fault")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "missing native call plan for ")) (EVar "name")))) (arm (PCon "Ok" (PCon "Some" (PVar "plan"))) () (EIf (EBinOp "/=" (EApp (EVar "lengthS") (EVar "args")) (EFieldAccess (EFieldAccess (EVar "plan") "shape") "loweredCoreArity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "native call arity mismatch for ")) (EVar "name"))) (EBlock (DoLet false false (PVar "arguments") (EApp (EApp (EVar "map") (EApp (EVar "plannedArgument") (EVar "e"))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "plan") "arguments")) (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "option") (EVar "LTCon")) (ELam ((PVar "value")) (EVar "value"))) (EApp (EVar "fieldNameToLTy") (EFieldAccess (EFieldAccess (EVar "plan") "shape") "resultHead")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "ReturnNever") () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "nonreturning native calls require abort lowering")))) (arm (PCon "ReturnUnit") () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm (POr (PCon "ReturnWord") (PCon "TagInt") (PCon "WrapInt") (PCon "BoxFloat")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (EIf (EBinOp "==" (EFieldAccess (EVar "plan") "result") (EVar "BoxFloat")) (ELit (LString "double")) (ELit (LString "i64")))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (POr (PCon "TagInt") (PCon "WrapInt")) () (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "result")) (EVar "ty"))) (arm (PCon "BoxFloat") () (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "result")) (EVar "LTFloat"))) (arm PWild () (ETuple (EVar "result") (EVar "ty"))))))))))))))
 (DTypeSig false "emitAbortExtern" (TyFun (TyCon "Loc") (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy"))))))))
 (DFunDef false "emitAbortExtern" (PWild (PVar "e") (PVar "env") (PLit (LString "panicAt")) (PList (PVar "site") (PVar "msg"))) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EListLit (EVar "msg"))) (arm (PList (PVar "m")) () (EBlock (DoLet false false (PVar "raw") (EMatch (EApp (EVar "siteLiteralLoc") (EVar "site")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l"))) (arm (PCon "None") () (EApp (EApp (EVar "untagInt") (EVar "e")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "site"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_panic"))) (EListLit (EVar "m"))) (EVar "raw"))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: emitAbortExtern: panicAt takes a site and a message"))))))
 (DFunDef false "emitAbortExtern" ((PVar "loc") (PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EIf (EBinOp "==" (EVar "name") (ELit (LString "indexError"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_oob_msg"))) (EListLit (EVar "a"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "loc")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "indexErrorAt"))) (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_oob_at"))) (EListLit (EVar "idx_raw"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "loc")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EBlock (DoLet false false (PVar "cname") (EIf (EBinOp "==" (EVar "name") (ELit (LString "panic"))) (ELit (LString "panic")) (ELit (LString "exit")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EBinOp "++" (EBinOp "++" (ELit (LString "mdk_")) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "")))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))))) (arm (PList (PVar "a") (PVar "b")) () (EIf (EBinOp "==" (EVar "name") (ELit (LString "sliceError"))) (EBlock (DoLet false false (PVar "lo_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "hi_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_slice_oob"))) (EListLit (EVar "lo_raw") (EVar "hi_raw"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "loc")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "indexErrorAtSite"))) (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_oob_at"))) (EListLit (EVar "idx_raw"))) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "llvm: emitAbortExtern: ")) (EVar "name")) (ELit (LString " takes two arguments"))))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "llvm: emitAbortExtern: ")) (EVar "name")) (ELit (LString " bad arity")))))))
@@ -16137,151 +15121,13 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitArrIntrinsic" ((PVar "e") (PVar "env") (PLit (LString "arrayGetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "arr")) () (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "i"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "loadFieldDyn") (EVar "e")) (EVar "arr")) (EVar "idx_raw")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayGetUnsafe takes two arguments"))))))
 (DFunDef false "emitArrIntrinsic" ((PVar "e") (PVar "env") (PLit (LString "arraySetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "x") (PVar "arr")) () (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "i"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFieldDyn") (EVar "e")) (EVar "arr")) (EVar "idx_raw")) (EVar "x"))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arraySetUnsafe takes three arguments"))))))
 (DFunDef false "emitArrIntrinsic" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported array intrinsic ")) (EVar "name"))))
-(DTypeSig false "emitArrLeafExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitByteBlockExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockMake")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_make"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockMake takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_length"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockLength takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockGetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_get"))) (EApp (EVar "i64Ops") (EListLit (EVar "i") (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockGetUnsafe takes two arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockSetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "v") (PVar "bb")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_set"))) (EApp (EVar "i64Ops") (EListLit (EVar "i") (EVar "v") (EVar "bb")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockSetUnsafe takes three arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockCopyUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_copy"))) (EApp (EVar "i64Ops") (EListLit (EVar "n") (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockCopyUnsafe takes two arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockBlit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "src") (PVar "so") (PVar "dst") (PVar "dof") (PVar "len")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_blit"))) (EApp (EVar "i64Ops") (EListLit (EVar "src") (EVar "so") (EVar "dst") (EVar "dof") (EVar "len")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockBlit takes five arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockFromIntArray")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_from_int_array"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockFromIntArray takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockToIntArray")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_to_int_array"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockToIntArray takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockFromString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_from_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockFromString takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockToString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_to_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockToString takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "sha256Native")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_sha256"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: sha256Native takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported byte-block extern ")) (EVar "name"))))
 (DTypeSig false "emitCharExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitCharExtern" ((PVar "e") (PVar "env") (PLit (LString "charCode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (ETuple (EVar "a") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: charCode takes one argument"))))))
 (DFunDef false "emitCharExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitStrCharExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitStrCharExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitUnicodeExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitUnicodeExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitAdtExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitAdtExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitEnvExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitEnvExtern" ((PVar "e") (PVar "env") (PLit (LString "args")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_args"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: args takes one (Unit) argument"))))))
-(DFunDef false "emitEnvExtern" ((PVar "e") (PVar "env") (PLit (LString "getEnv")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_get_env"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: getEnv takes one argument"))))))
-(DFunDef false "emitEnvExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported env extern ")) (EVar "name"))))
-(DTypeSig false "emitFileExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileOpenReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_open_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileOpenReadRaw takes 1 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileOpenWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_open_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileOpenWriteRaw takes 1 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileOpenAppendRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_open_append"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileOpenAppendRaw takes 1 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileReadRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileWriteRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileWriteBlockRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_write_block"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileWriteBlockRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileSeekReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_seek_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileSeekReadRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileSeekWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_seek_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileSeekWriteRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileCloseReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_close_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileCloseReadRaw takes 2 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileCloseWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_close_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileCloseWriteRaw takes 2 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "hashFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "copyFileRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "src") (PVar "dst") (PVar "srcGrant") (PVar "dstGrant")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_copy_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "src") (EVar "dst") (EVar "srcGrant") (EVar "dstGrant")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: copyFileRaw takes two paths and their grants"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readFileBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_file_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readFileBytes takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "writeFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_write_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: writeFile takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "writeFileBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "a") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_write_file_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "a") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: writeFileBytes takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "writeFileMode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "m") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_write_file_mode"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "m") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: writeFileMode takes three arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileMode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_mode"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileMode takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "appendFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_append_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: appendFile takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "appendFileExceptStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_append_file_except_stdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: appendFileExceptStdout takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileExists")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_exists"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileExists takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "pathEntryExists")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_path_entry_exists"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: pathEntryExists takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "canonicalizePath")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_canonicalize_path"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: canonicalizePath takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "listDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_list_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: listDir takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readLine")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_line"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readLine takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readLineOpt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_line_opt"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readLineOpt takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readAll")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_all"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readAll takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readAllBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_all_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readAllBytes takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readExactly")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_exactly"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readExactly takes one (Int) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "createPrivateEntryRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "directory") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_create_private_entry"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "directory") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: createPrivateEntryRaw takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "makeDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_make_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: makeDir takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "removeFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_remove_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: removeFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "rename")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "old") (PVar "new") (PVar "gs") (PVar "gd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_rename"))) (EApp (EVar "i64Ops") (EListLit (EVar "old") (EVar "new") (EVar "gs") (EVar "gd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: rename takes two arguments and its two grants"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "renameLink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "old") (PVar "new") (PVar "gs") (PVar "gd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_rename_link"))) (EApp (EVar "i64Ops") (EListLit (EVar "old") (EVar "new") (EVar "gs") (EVar "gd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: renameLink takes two arguments and its two grants"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "removeDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_remove_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: removeDir takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fsync")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_fsync"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fsync takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "statFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stat_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: statFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "isSymlink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_is_symlink"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: isSymlink takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "setFileMode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "m") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_set_file_mode"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "m") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: setFileMode takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readLink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_link"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readLink takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "createSymlink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "t") (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_create_symlink"))) (EApp (EVar "i64Ops") (EListLit (EVar "t") (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: createSymlink takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "setModifiedTime")) (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (ELit (LString "setModifiedTime"))) (EVar "args")))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "makeTempDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "prefix")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_make_temp_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "prefix")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: makeTempDir takes one argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "runCommand")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "prog") (PVar "argv")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_run_command"))) (EApp (EVar "i64Ops") (EListLit (EVar "prog") (EVar "argv")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: runCommand takes two arguments"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "runCommandBatch")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "prog") (PVar "jobs") (PVar "argvs")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_run_command_batch"))) (EApp (EVar "i64Ops") (EListLit (EVar "prog") (EVar "jobs") (EVar "argvs")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: runCommandBatch takes three arguments"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "executablePath")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_executable_path"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: executablePath takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "currentDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_current_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: currentDir takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "environment")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_environment"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: environment takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "buildFingerprint")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_build_fingerprint"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: buildFingerprint takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "buildCommit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_build_commit"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: buildCommit takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "buildDate")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_build_date"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: buildDate takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported file extern ")) (EVar "name"))))
 (DTypeSig false "emitNetExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processSubmitRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "f") (PVar "g") (PVar "h") (PVar "i")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_submit_group"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d") (EVar "f") (EVar "g") (EVar "h") (EVar "i")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processSubmitRaw takes 8 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "f") (PVar "g") (PVar "h") (PVar "i")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_start_group"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d") (EVar "f") (EVar "g") (EVar "h") (EVar "i")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processStartRaw takes 8 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processSignalRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_signal"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processSignalRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processRetryStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_retry_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processRetryStartRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processCheckStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_check_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processCheckStartRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processAbortStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_abort_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processAbortStartRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processPollExitRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_poll_exit"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processPollExitRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processCloseStdinRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_close_stdin"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processCloseStdinRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processDisposeRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_dispose"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processDisposeRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processTryReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_try_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processTryReadRaw takes 3 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processTryWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_try_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processTryWriteRaw takes 4 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processStreamFdRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_stream_fd"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processStreamFdRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processPidRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_pid"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processPidRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioOpenRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_open"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioOpenRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioTryReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_try_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioTryReadRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioTryWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_try_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioTryWriteRaw takes 4 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioFdRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_fd"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioFdRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioReleaseRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_release"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioReleaseRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netResolve")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "h")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_resolve"))) (EApp (EVar "i64Ops") (EListLit (EVar "h")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netResolve takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTcpConnect")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "h") (PVar "p")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_tcp_connect"))) (EApp (EVar "i64Ops") (EListLit (EVar "h") (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTcpConnect takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTcpListen")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "p")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_tcp_listen"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTcpListen takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netListenPort")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_listen_port"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netListenPort takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTcpAccept")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_tcp_accept"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTcpAccept takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSend")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_send"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSend takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSendFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs") (PVar "off")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_send_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs") (EVar "off")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSendFrom takes three arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netRecv")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_recv"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netRecv takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netShutdown")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "how")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_shutdown"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "how")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netShutdown takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netClose")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_close"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netClose takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netCloseListener")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_close"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netCloseListener takes one argument"))))))
 (DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "socketFd")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (ETuple (EVar "s") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: socketFd takes one argument"))))))
 (DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "listenSocketFd")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (ETuple (EVar "s") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: listenSocketFd takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSetTimeout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "ms")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_set_timeout"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "ms")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSetTimeout takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "pdsSignalStart")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_pds_signal_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: pdsSignalStart takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "pdsSignalRequested")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_pds_signal_requested"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: pdsSignalRequested takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "ioPoll")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fds") (PVar "ints") (PVar "ms")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_io_poll"))) (EApp (EVar "i64Ops") (EListLit (EVar "fds") (EVar "ints") (EVar "ms")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: ioPoll takes three arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSetNonblock")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "on")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_set_nonblock"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "on")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSetNonblock takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSetNonblockListener")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "on")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_set_nonblock"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "on")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSetNonblockListener takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netConnectStart")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "h") (PVar "p")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_connect_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "h") (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netConnectStart takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netConnectCheck")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_connect_check"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netConnectCheck takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTryAccept")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_accept"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTryAccept takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTryRecv")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_recv"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTryRecv takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTryRecvBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_recv_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTryRecvBytes takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTrySend")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_send"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTrySend takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTrySendFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs") (PVar "off")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_send_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs") (EVar "off")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTrySendFrom takes three arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSendBytesFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bb") (PVar "lo") (PVar "hi")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_send_bytes_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bb") (EVar "lo") (EVar "hi")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSendBytesFrom takes four arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTrySendBytesFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bb") (PVar "lo") (PVar "hi")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_send_bytes_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bb") (EVar "lo") (EVar "hi")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTrySendBytesFrom takes four arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported net extern ")) (EVar "name"))))
-(DTypeSig false "emitRngExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "lo") (PVar "hi")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_int"))) (EApp (EVar "i64Ops") (EListLit (EVar "lo") (EVar "hi")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomInt takes two arguments"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomBool")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_bool"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomBool takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_float"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomFloat takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomChar")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_char"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTChar"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomChar takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "setSeed")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_set_seed"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: setSeed takes one argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomState")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_state"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTU64"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomState takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "restoreRandomState")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "state")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_restore_random_state"))) (EApp (EVar "i64Ops") (EListLit (EVar "state")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: restoreRandomState takes one argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "osEntropyBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_os_entropy_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: osEntropyBytes takes one argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported rng extern ")) (EVar "name"))))
-(DTypeSig false "emitPerfExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "wallTimeSec")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_wall_time_sec"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: wallTimeSec takes one (Unit) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "monotonicSec")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_monotonic_sec"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: monotonicSec takes one (Unit) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "sleepMs")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_sleep_ms"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: sleepMs takes one (Int) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "allocBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_alloc_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: allocBytes takes one (Unit) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported perf extern ")) (EVar "name"))))
+(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "emitVmExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EBlock (DoLet false true (PVar "call") (ELam ((PVar "arity")) (ELam ((PVar "expected")) (ELam ((PVar "symbol")) (EIf (EBinOp "/=" (EApp (EVar "length") (EVar "args")) (EVar "arity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " takes "))) (EVar "expected"))) (EBlock (DoLet false false (PVar "operands") (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))) (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (EVar "symbol")) (EApp (EVar "i64Ops") (EVar "operands"))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))))))) (DoExpr (EMatch (EVar "name") (arm (PLit (LString "vmOpenSession")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 1))) (ELit (LString "one argument"))) (ELit (LString "mdk_vm_open_session")))) (arm (PLit (LString "vmLoadInput")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "loadsObjects")) (EVar "True"))) (DoExpr (EApp (EApp (EApp (EVar "call") (ELit (LInt 3))) (ELit (LString "three arguments"))) (ELit (LString "mdk_vm_load_input")))))) (arm (PLit (LString "vmRunValue")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_run_value")))) (arm (PLit (LString "vmReadBinding")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_read_binding")))) (arm (PLit (LString "vmValueScalar")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_value_scalar")))) (arm (PLit (LString "vmLoadObject")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "loadsObjects")) (EVar "True"))) (DoExpr (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_load_object")))))) (arm (PLit (LString "vmPackageInterface")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 1))) (ELit (LString "one argument"))) (ELit (LString "mdk_vm_package_interface")))) (arm (PLit (LString "vmRunInt")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_run_int")))) (arm (PLit (LString "vmRunScalar")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 3))) (ELit (LString "three arguments"))) (ELit (LString "mdk_vm_run_scalar")))) (arm (PLit (LString "vmExecuteReported")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "loadsObjects")) (EVar "True"))) (DoExpr (EApp (EApp (EApp (EVar "call") (ELit (LInt 7))) (ELit (LString "seven arguments"))) (ELit (LString "mdk_vm_execute_reported")))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported VM extern ")) (EVar "name"))))))))
 (DTypeSig false "emitBitBin" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
@@ -16478,46 +15324,21 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitU64Bin" ((PVar "e") (PVar "env") (PVar "instr") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "x") (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "a"))) (DoLet false false (PVar "y") (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "instr"))) (ELit (LString " i64 "))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString ""))))) (DoExpr (EVar "r"))))
 (DTypeSig false "emitU64Shift" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "String")))))))
 (DFunDef false "emitU64Shift" ((PVar "e") (PVar "env") (PVar "instr") (PVar "a") (PVar "k")) (EBlock (DoLet false false (PVar "x") (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "a"))) (DoLet false false (PVar "n") (EApp (EApp (EVar "untagInt") (EVar "e")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "k"))))) (DoLet false false (PVar "inRange") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString " = icmp ult i64 "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ", 64"))))) (DoLet false false (PVar "masked") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "masked"))) (ELit (LString " = and i64 "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ", 63"))))) (DoLet false false (PVar "shifted") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "shifted"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "instr"))) (ELit (LString " i64 "))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "masked"))) (ELit (LString ""))))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EVar "shifted"))) (ELit (LString ", i64 0"))))) (DoExpr (EVar "r"))))
-(DTypeSig false "emitHashExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_int"))) (EApp (EVar "i64Ops") (EListLit (EVar "i")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashInt takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashChar")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "cp") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_char"))) (EApp (EVar "i64Ops") (EListLit (EVar "cp")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashChar takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashBool")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_bool"))) (EApp (EVar "i64Ops") (EListLit (EVar "b")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashBool takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_float"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashFloat takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashString takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashStringHex")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_digest_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashStringHex takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported hash extern ")) (EVar "name"))))
-(DTypeSig false "emitDebugLitExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitDebugLitExtern" ((PVar "e") (PVar "env") (PLit (LString "debugStringLit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_debug_string_lit"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: debugStringLit takes one argument"))))))
-(DFunDef false "emitDebugLitExtern" ((PVar "e") (PVar "env") (PLit (LString "debugCharLit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "cp") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_debug_char_lit"))) (EApp (EVar "i64Ops") (EListLit (EVar "cp")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: debugCharLit takes one argument"))))))
-(DFunDef false "emitDebugLitExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported debug-lit extern ")) (EVar "name"))))
 (DTypeAlias false "ExternEmitter" () (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DTypeSig false "externEmitter" (TyFun (TyCon "Loc") (TyFun (TyCon "LlvmFamily") (TyApp (TyCon "Option") (TyCon "ExternEmitter")))))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmStr")) (EApp (EVar "Some") (EVar "emitStrExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmNum")) (EApp (EVar "Some") (EVar "emitNumExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmIo")) (EApp (EVar "Some") (EVar "emitIoExtern")))
 (DFunDef false "externEmitter" ((PVar "loc") (PCon "LlvmAbort")) (EApp (EVar "Some") (EApp (EVar "emitAbortExtern") (EVar "loc"))))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmArrIntrinsic")) (EApp (EVar "Some") (EVar "emitArrIntrinsic")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmArrLeaf")) (EApp (EVar "Some") (EVar "emitArrLeafExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmByteBlock")) (EApp (EVar "Some") (EVar "emitByteBlockExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmChar")) (EApp (EVar "Some") (EVar "emitCharExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmStrChar")) (EApp (EVar "Some") (EVar "emitStrCharExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmUnicode")) (EApp (EVar "Some") (EVar "emitUnicodeExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmAdt")) (EApp (EVar "Some") (EVar "emitAdtExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmEnv")) (EApp (EVar "Some") (EVar "emitEnvExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmFile")) (EApp (EVar "Some") (EVar "emitFileExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmNet")) (EApp (EVar "Some") (EVar "emitNetExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmRng")) (EApp (EVar "Some") (EVar "emitRngExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmHash")) (EApp (EVar "Some") (EVar "emitHashExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmBit")) (EApp (EVar "Some") (EVar "emitBitExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmFixedWidth")) (EApp (EVar "Some") (EVar "emitFixedWidthExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmU64")) (EApp (EVar "Some") (EVar "emitU64Extern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmDebugLit")) (EApp (EVar "Some") (EVar "emitDebugLitExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmPerf")) (EApp (EVar "Some") (EVar "emitPerfExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmVm")) (EApp (EVar "Some") (EVar "emitVmExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmArrayMakeWith")) (EApp (EVar "Some") (ELam ((PVar "e") (PVar "env") PWild (PVar "args")) (EApp (EApp (EApp (EVar "emitArrayMakeWith") (EVar "e")) (EVar "env")) (EVar "args")))))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmRefCell")) (EVar "None"))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmConstant")) (EVar "None"))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmFallthrough")) (EVar "None"))
+(DFunDef false "externEmitter" (PWild (POr (PCon "LlvmIo") (PCon "LlvmArrLeaf") (PCon "LlvmByteBlock") (PCon "LlvmStrChar") (PCon "LlvmUnicode") (PCon "LlvmAdt") (PCon "LlvmEnv") (PCon "LlvmFile") (PCon "LlvmRng") (PCon "LlvmHash") (PCon "LlvmDebugLit") (PCon "LlvmPerf"))) (EApp (EVar "Some") (EVar "emitPlannedNative")))
+(DFunDef false "externEmitter" (PWild (POr (PCon "LlvmRefCell") (PCon "LlvmConstant") (PCon "LlvmFallthrough"))) (EVar "None"))
 (DTypeSig false "isAnyExtern" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isAnyExtern" ((PVar "e") (PVar "name")) (EMatch (EApp (EVar "llvmFamily") (EApp (EApp (EVar "runtimeName") (EVar "e")) (EVar "name"))) (arm (PCon "Some" (PVar "f")) () (EApp (EVar "isLlvmExternFamily") (EVar "f"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "isRefCellName" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -18341,7 +17162,7 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "runtimeName" ((PVar "e") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "e") "externFacts")) (EVar "symbol"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "nativeCall" false))))
+(DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true) (mem "NativeResult" true) (mem "emitterCall" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageSiteMap" false) (mem "packageRangeToken" false) (mem "packageRangeRows" false) (mem "IdentityPlan" true) (mem "IdentityDefect" false) (mem "packSite" false) (mem "packageFileBase" false))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "abiVersion" false) (mem "ctorTagShift" false) (mem "reservedTypeBase" false) (mem "closureCodeSlot" false) (mem "closureCaptureStart" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "ConstructorFacts" false) (mem "declaredCtorArity" false) (mem "declaredCtorOwner" false) (mem "declaredCtorOrdinal" false))))
@@ -18730,23 +17551,11 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitNumExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "plannedArgument" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "plannedArgument" (PWild (PTuple (POr (PCon "PassWord") (PCon "StringList") (PCon "CharArray") (PCon "IntArray")) (PVar "value"))) (ETuple (ELit (LString "i64")) (EVar "value")))
-(DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UntagInt") (PVar "value"))) (ETuple (ELit (LString "i64")) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "value"))))
+(DFunDef false "plannedArgument" ((PVar "e") (PTuple (POr (PCon "UntagInt") (PCon "UntagChar") (PCon "UntagBool")) (PVar "value"))) (ETuple (ELit (LString "i64")) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "value"))))
 (DFunDef false "plannedArgument" ((PVar "e") (PTuple (PCon "UnboxFloat") (PVar "value"))) (ETuple (ELit (LString "double")) (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "value"))))
 (DFunDef false "plannedArgument" (PWild (PTuple (PCon "IgnoreSite") PWild)) (EApp (EVar "panic") (ELit (LString "llvm: site tokens require abort lowering"))))
 (DTypeSig false "emitPlannedNative" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitPlannedNative" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EVar "nativeCall") (EVar "name")) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EApp (EMethodRef "display") (EVar "fault")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "missing native call plan for ")) (EVar "name")))) (arm (PCon "Ok" (PCon "Some" (PVar "plan"))) () (EIf (EBinOp "/=" (EApp (EVar "lengthS") (EVar "args")) (EFieldAccess (EFieldAccess (EVar "plan") "shape") "loweredCoreArity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "native call arity mismatch for ")) (EVar "name"))) (EBlock (DoLet false false (PVar "arguments") (EApp (EApp (EMethodRef "map") (EApp (EVar "plannedArgument") (EVar "e"))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "plan") "arguments")) (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "option") (EVar "LTCon")) (ELam ((PVar "value")) (EVar "value"))) (EApp (EVar "fieldNameToLTy") (EFieldAccess (EFieldAccess (EVar "plan") "shape") "resultHead")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "ReturnNever") () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "nonreturning native calls require abort lowering")))) (arm (PCon "ReturnUnit") () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm (POr (PCon "ReturnWord") (PCon "TagInt") (PCon "WrapInt") (PCon "BoxFloat")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (EIf (EBinOp "==" (EFieldAccess (EVar "plan") "result") (EVar "BoxFloat")) (ELit (LString "double")) (ELit (LString "i64")))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (POr (PCon "TagInt") (PCon "WrapInt")) () (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "result")) (EVar "ty"))) (arm (PCon "BoxFloat") () (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "result")) (EVar "LTFloat"))) (arm PWild () (ETuple (EVar "result") (EVar "ty"))))))))))))))
-(DTypeSig false "emitIoExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstr"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStr takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "putStrLn")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_putstrln"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: putStrLn takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "ePutStr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_eputstr"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: ePutStr takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "ePutStrLn")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_eputstrln"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: ePutStrLn takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "flushStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_flushstdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: flushStdout takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "stashRunStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_stash_run_stdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stashRunStdout takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "setAbortReport")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "note") (PVar "tmpl")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_set_abort_report"))) (EApp (EVar "i64Ops") (EListLit (EVar "note") (EVar "tmpl")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: setAbortReport takes exactly two arguments"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "enableRunStdoutFlush")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_enable_run_stdout_flush"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: enableRunStdoutFlush takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockWriteStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_write_stdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockWriteStdout takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockWriteStderr")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_write_stderr"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockWriteStderr takes exactly one argument"))))))
-(DFunDef false "emitIoExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported IO extern ")) (EVar "name"))))
+(DFunDef false "emitPlannedNative" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EVar "emitterCall") (EVar "name")) (arm (PCon "Err" (PVar "fault")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EApp (EMethodRef "display") (EVar "fault")))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "missing native call plan for ")) (EVar "name")))) (arm (PCon "Ok" (PCon "Some" (PVar "plan"))) () (EIf (EBinOp "/=" (EApp (EVar "lengthS") (EVar "args")) (EFieldAccess (EFieldAccess (EVar "plan") "shape") "loweredCoreArity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "native call arity mismatch for ")) (EVar "name"))) (EBlock (DoLet false false (PVar "arguments") (EApp (EApp (EMethodRef "map") (EApp (EVar "plannedArgument") (EVar "e"))) (EApp (EApp (EVar "zip") (EFieldAccess (EVar "plan") "arguments")) (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))))) (DoLet false false (PVar "ty") (EApp (EApp (EApp (EVar "option") (EVar "LTCon")) (ELam ((PVar "value")) (EVar "value"))) (EApp (EVar "fieldNameToLTy") (EFieldAccess (EFieldAccess (EVar "plan") "shape") "resultHead")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (PCon "ReturnNever") () (EApp (EApp (EVar "gapE") (EVar "e")) (ELit (LString "nonreturning native calls require abort lowering")))) (arm (PCon "ReturnUnit") () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm (POr (PCon "ReturnWord") (PCon "TagInt") (PCon "WrapInt") (PCon "BoxFloat")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (EIf (EBinOp "==" (EFieldAccess (EVar "plan") "result") (EVar "BoxFloat")) (ELit (LString "double")) (ELit (LString "i64")))) (EFieldAccess (EVar "plan") "symbol")) (EVar "arguments")))) (DoExpr (EMatch (EFieldAccess (EVar "plan") "result") (arm (POr (PCon "TagInt") (PCon "WrapInt")) () (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "result")) (EVar "ty"))) (arm (PCon "BoxFloat") () (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "result")) (EVar "LTFloat"))) (arm PWild () (ETuple (EVar "result") (EVar "ty"))))))))))))))
 (DTypeSig false "emitAbortExtern" (TyFun (TyCon "Loc") (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy"))))))))
 (DFunDef false "emitAbortExtern" (PWild (PVar "e") (PVar "env") (PLit (LString "panicAt")) (PList (PVar "site") (PVar "msg"))) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EListLit (EVar "msg"))) (arm (PList (PVar "m")) () (EBlock (DoLet false false (PVar "raw") (EMatch (EApp (EVar "siteLiteralLoc") (EVar "site")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "l"))) (arm (PCon "None") () (EApp (EApp (EVar "untagInt") (EVar "e")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "site"))))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_panic"))) (EListLit (EVar "m"))) (EVar "raw"))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: emitAbortExtern: panicAt takes a site and a message"))))))
 (DFunDef false "emitAbortExtern" ((PVar "loc") (PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EIf (EBinOp "==" (EVar "name") (ELit (LString "indexError"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_oob_msg"))) (EListLit (EVar "a"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "loc")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "indexErrorAt"))) (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_oob_at"))) (EListLit (EVar "idx_raw"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "loc")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EBlock (DoLet false false (PVar "cname") (EIf (EBinOp "==" (EVar "name") (ELit (LString "panic"))) (ELit (LString "panic")) (ELit (LString "exit")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EBinOp "++" (EBinOp "++" (ELit (LString "mdk_")) (EApp (EVar "$core.display") (EVar "cname"))) (ELit (LString "")))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))))) (arm (PList (PVar "a") (PVar "b")) () (EIf (EBinOp "==" (EVar "name") (ELit (LString "sliceError"))) (EBlock (DoLet false false (PVar "lo_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "hi_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_slice_oob"))) (EListLit (EVar "lo_raw") (EVar "hi_raw"))) (EApp (EApp (EVar "siteImm") (EVar "e")) (EVar "loc")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "indexErrorAtSite"))) (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitTrapCall") (EVar "e")) (ELit (LString "mdk_oob_at"))) (EListLit (EVar "idx_raw"))) (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "llvm: emitAbortExtern: ")) (EVar "name")) (ELit (LString " takes two arguments"))))))) (arm PWild () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "llvm: emitAbortExtern: ")) (EVar "name")) (ELit (LString " bad arity")))))))
@@ -18755,151 +17564,13 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitArrIntrinsic" ((PVar "e") (PVar "env") (PLit (LString "arrayGetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "arr")) () (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "i"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "loadFieldDyn") (EVar "e")) (EVar "arr")) (EVar "idx_raw")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arrayGetUnsafe takes two arguments"))))))
 (DFunDef false "emitArrIntrinsic" ((PVar "e") (PVar "env") (PLit (LString "arraySetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "x") (PVar "arr")) () (EBlock (DoLet false false (PVar "idx_raw") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "i"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFieldDyn") (EVar "e")) (EVar "arr")) (EVar "idx_raw")) (EVar "x"))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: arraySetUnsafe takes three arguments"))))))
 (DFunDef false "emitArrIntrinsic" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported array intrinsic ")) (EVar "name"))))
-(DTypeSig false "emitArrLeafExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitArrLeafExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitByteBlockExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockMake")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_make"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockMake takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockLength")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_length"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockLength takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockGetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_get"))) (EApp (EVar "i64Ops") (EListLit (EVar "i") (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockGetUnsafe takes two arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockSetUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "i") (PVar "v") (PVar "bb")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_set"))) (EApp (EVar "i64Ops") (EListLit (EVar "i") (EVar "v") (EVar "bb")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockSetUnsafe takes three arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockCopyUnsafe")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n") (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_copy"))) (EApp (EVar "i64Ops") (EListLit (EVar "n") (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockCopyUnsafe takes two arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockBlit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "src") (PVar "so") (PVar "dst") (PVar "dof") (PVar "len")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_byteblock_blit"))) (EApp (EVar "i64Ops") (EListLit (EVar "src") (EVar "so") (EVar "dst") (EVar "dof") (EVar "len")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockBlit takes five arguments"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockFromIntArray")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_from_int_array"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockFromIntArray takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockToIntArray")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_to_int_array"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockToIntArray takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockFromString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_from_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "s")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockFromString takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "byteBlockToString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_byteblock_to_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: byteBlockToString takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") (PVar "env") (PLit (LString "sha256Native")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "bb")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_sha256"))) (EApp (EVar "i64Ops") (EListLit (EVar "bb")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: sha256Native takes one argument"))))))
-(DFunDef false "emitByteBlockExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported byte-block extern ")) (EVar "name"))))
 (DTypeSig false "emitCharExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitCharExtern" ((PVar "e") (PVar "env") (PLit (LString "charCode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (ETuple (EVar "a") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: charCode takes one argument"))))))
 (DFunDef false "emitCharExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitStrCharExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitStrCharExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitUnicodeExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitUnicodeExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitAdtExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitAdtExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
-(DTypeSig false "emitEnvExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitEnvExtern" ((PVar "e") (PVar "env") (PLit (LString "args")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_args"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: args takes one (Unit) argument"))))))
-(DFunDef false "emitEnvExtern" ((PVar "e") (PVar "env") (PLit (LString "getEnv")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_get_env"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: getEnv takes one argument"))))))
-(DFunDef false "emitEnvExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported env extern ")) (EVar "name"))))
-(DTypeSig false "emitFileExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileOpenReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_open_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileOpenReadRaw takes 1 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileOpenWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_open_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileOpenWriteRaw takes 1 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileOpenAppendRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_open_append"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileOpenAppendRaw takes 1 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileReadRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileWriteRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileWriteBlockRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_write_block"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileWriteBlockRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileSeekReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_seek_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileSeekReadRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileSeekWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_seek_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileSeekWriteRaw takes 3 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileCloseReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_close_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileCloseReadRaw takes 2 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileCloseWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_close_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileCloseWriteRaw takes 2 arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "hashFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "copyFileRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "src") (PVar "dst") (PVar "srcGrant") (PVar "dstGrant")) () (EBlock (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (ELit (LString "mdk_copy_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "src") (EVar "dst") (EVar "srcGrant") (EVar "dstGrant")))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: copyFileRaw takes two paths and their grants"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readFileBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_file_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readFileBytes takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "writeFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_write_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: writeFile takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "writeFileBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "a") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_write_file_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "a") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: writeFileBytes takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "writeFileMode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "m") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_write_file_mode"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "m") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: writeFileMode takes three arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileMode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_mode"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileMode takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "appendFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_append_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: appendFile takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "appendFileExceptStdout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "c") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_append_file_except_stdout"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "c") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: appendFileExceptStdout takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fileExists")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_file_exists"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fileExists takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "pathEntryExists")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_path_entry_exists"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: pathEntryExists takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "canonicalizePath")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_canonicalize_path"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: canonicalizePath takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "listDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_list_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: listDir takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readLine")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_line"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readLine takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readLineOpt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_line_opt"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readLineOpt takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readAll")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_all"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readAll takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readAllBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_all_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readAllBytes takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readExactly")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_exactly"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readExactly takes one (Int) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "createPrivateEntryRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "directory") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_create_private_entry"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "directory") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: createPrivateEntryRaw takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "makeDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_make_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: makeDir takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "removeFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_remove_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: removeFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "rename")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "old") (PVar "new") (PVar "gs") (PVar "gd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_rename"))) (EApp (EVar "i64Ops") (EListLit (EVar "old") (EVar "new") (EVar "gs") (EVar "gd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: rename takes two arguments and its two grants"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "renameLink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "old") (PVar "new") (PVar "gs") (PVar "gd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_rename_link"))) (EApp (EVar "i64Ops") (EListLit (EVar "old") (EVar "new") (EVar "gs") (EVar "gd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: renameLink takes two arguments and its two grants"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "removeDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_remove_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: removeDir takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "fsync")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_fsync"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: fsync takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "statFile")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stat_file"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: statFile takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "isSymlink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_is_symlink"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: isSymlink takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "setFileMode")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "m") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_set_file_mode"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "m") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: setFileMode takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "readLink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_read_link"))) (EApp (EVar "i64Ops") (EListLit (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: readLink takes one argument and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "createSymlink")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "t") (PVar "p") (PVar "g")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_create_symlink"))) (EApp (EVar "i64Ops") (EListLit (EVar "t") (EVar "p") (EVar "g")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: createSymlink takes two arguments and its grant"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "setModifiedTime")) (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (ELit (LString "setModifiedTime"))) (EVar "args")))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "makeTempDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "prefix")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_make_temp_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "prefix")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: makeTempDir takes one argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "runCommand")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "prog") (PVar "argv")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_run_command"))) (EApp (EVar "i64Ops") (EListLit (EVar "prog") (EVar "argv")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: runCommand takes two arguments"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "runCommandBatch")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "prog") (PVar "jobs") (PVar "argvs")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_run_command_batch"))) (EApp (EVar "i64Ops") (EListLit (EVar "prog") (EVar "jobs") (EVar "argvs")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: runCommandBatch takes three arguments"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "executablePath")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_executable_path"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: executablePath takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "currentDir")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_current_dir"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: currentDir takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "environment")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_environment"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: environment takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "buildFingerprint")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_build_fingerprint"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: buildFingerprint takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "buildCommit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_build_commit"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: buildCommit takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") (PVar "env") (PLit (LString "buildDate")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_build_date"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: buildDate takes one (Unit) argument"))))))
-(DFunDef false "emitFileExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported file extern ")) (EVar "name"))))
 (DTypeSig false "emitNetExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processSubmitRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "f") (PVar "g") (PVar "h") (PVar "i")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_submit_group"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d") (EVar "f") (EVar "g") (EVar "h") (EVar "i")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processSubmitRaw takes 8 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d") (PVar "f") (PVar "g") (PVar "h") (PVar "i")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_start_group"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d") (EVar "f") (EVar "g") (EVar "h") (EVar "i")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processStartRaw takes 8 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processSignalRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_signal"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processSignalRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processRetryStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_retry_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processRetryStartRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processCheckStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_check_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processCheckStartRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processAbortStartRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_abort_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processAbortStartRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processPollExitRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_poll_exit"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processPollExitRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processCloseStdinRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_close_stdin"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processCloseStdinRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processDisposeRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_dispose"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processDisposeRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processTryReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_try_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processTryReadRaw takes 3 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processTryWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_try_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processTryWriteRaw takes 4 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processStreamFdRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_stream_fd"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processStreamFdRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "processPidRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_process_pid"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: processPidRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioOpenRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_open"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioOpenRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioTryReadRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_try_read"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioTryReadRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioTryWriteRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b") (PVar "c") (PVar "d")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_try_write"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b") (EVar "c") (EVar "d")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioTryWriteRaw takes 4 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioFdRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "b")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_fd"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "b")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioFdRaw takes 2 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "stdioReleaseRaw")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_stdio_release"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: stdioReleaseRaw takes 1 arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netResolve")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "h")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_resolve"))) (EApp (EVar "i64Ops") (EListLit (EVar "h")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netResolve takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTcpConnect")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "h") (PVar "p")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_tcp_connect"))) (EApp (EVar "i64Ops") (EListLit (EVar "h") (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTcpConnect takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTcpListen")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a") (PVar "p")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_tcp_listen"))) (EApp (EVar "i64Ops") (EListLit (EVar "a") (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTcpListen takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netListenPort")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_listen_port"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netListenPort takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTcpAccept")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_tcp_accept"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTcpAccept takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSend")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_send"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSend takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSendFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs") (PVar "off")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_send_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs") (EVar "off")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSendFrom takes three arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netRecv")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_recv"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netRecv takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netShutdown")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "how")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_shutdown"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "how")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netShutdown takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netClose")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_close"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netClose takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netCloseListener")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_close"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netCloseListener takes one argument"))))))
 (DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "socketFd")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (ETuple (EVar "s") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: socketFd takes one argument"))))))
 (DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "listenSocketFd")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "s")) () (ETuple (EVar "s") (EVar "LTInt"))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: listenSocketFd takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSetTimeout")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "ms")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_set_timeout"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "ms")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSetTimeout takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "pdsSignalStart")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_pds_signal_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: pdsSignalStart takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "pdsSignalRequested")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_pds_signal_requested"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: pdsSignalRequested takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "ioPoll")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fds") (PVar "ints") (PVar "ms")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_io_poll"))) (EApp (EVar "i64Ops") (EListLit (EVar "fds") (EVar "ints") (EVar "ms")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: ioPoll takes three arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSetNonblock")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "on")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_set_nonblock"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "on")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSetNonblock takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSetNonblockListener")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "on")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_set_nonblock"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "on")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSetNonblockListener takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netConnectStart")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "h") (PVar "p")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_connect_start"))) (EApp (EVar "i64Ops") (EListLit (EVar "h") (EVar "p")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netConnectStart takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netConnectCheck")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_connect_check"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netConnectCheck takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTryAccept")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_accept"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTryAccept takes one argument"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTryRecv")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_recv"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTryRecv takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTryRecvBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_recv_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTryRecvBytes takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTrySend")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_send"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTrySend takes two arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTrySendFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bs") (PVar "off")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_send_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bs") (EVar "off")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTrySendFrom takes three arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netSendBytesFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bb") (PVar "lo") (PVar "hi")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_send_bytes_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bb") (EVar "lo") (EVar "hi")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netSendBytesFrom takes four arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PLit (LString "netTrySendBytesFrom")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "fd") (PVar "bb") (PVar "lo") (PVar "hi")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_net_try_send_bytes_from"))) (EApp (EVar "i64Ops") (EListLit (EVar "fd") (EVar "bb") (EVar "lo") (EVar "hi")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: netTrySendBytesFrom takes four arguments"))))))
-(DFunDef false "emitNetExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported net extern ")) (EVar "name"))))
-(DTypeSig false "emitRngExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "lo") (PVar "hi")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_int"))) (EApp (EVar "i64Ops") (EListLit (EVar "lo") (EVar "hi")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomInt takes two arguments"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomBool")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_bool"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTBool"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomBool takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_float"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomFloat takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomChar")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_char"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTChar"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomChar takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "setSeed")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_set_seed"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: setSeed takes one argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "randomState")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_random_state"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTU64"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: randomState takes one (Unit) argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "restoreRandomState")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "state")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_restore_random_state"))) (EApp (EVar "i64Ops") (EListLit (EVar "state")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: restoreRandomState takes one argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") (PVar "env") (PLit (LString "osEntropyBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_os_entropy_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (EVar "r") (EVar "LTCon"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: osEntropyBytes takes one argument"))))))
-(DFunDef false "emitRngExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported rng extern ")) (EVar "name"))))
-(DTypeSig false "emitPerfExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "wallTimeSec")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_wall_time_sec"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: wallTimeSec takes one (Unit) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "monotonicSec")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_monotonic_sec"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: monotonicSec takes one (Unit) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "sleepMs")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "n")) () (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_sleep_ms"))) (EApp (EVar "i64Ops") (EListLit (EVar "n")))))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: sleepMs takes one (Int) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") (PVar "env") (PLit (LString "allocBytes")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "u")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_alloc_bytes"))) (EApp (EVar "i64Ops") (EListLit (EVar "u")))))) (DoExpr (ETuple (EVar "r") (EVar "LTFloat"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: allocBytes takes one (Unit) argument"))))))
-(DFunDef false "emitPerfExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported perf extern ")) (EVar "name"))))
+(DFunDef false "emitNetExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EApp (EApp (EApp (EApp (EVar "emitPlannedNative") (EVar "e")) (EVar "env")) (EVar "name")) (EVar "args")))
 (DTypeSig false "emitVmExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "emitVmExtern" ((PVar "e") (PVar "env") (PVar "name") (PVar "args")) (EBlock (DoLet false true (PVar "call") (ELam ((PVar "arity")) (ELam ((PVar "expected")) (ELam ((PVar "symbol")) (EIf (EBinOp "/=" (EApp (EMethodRef "length") (EVar "args")) (EVar "arity")) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " takes "))) (EVar "expected"))) (EBlock (DoLet false false (PVar "operands") (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args"))) (DoLet false false (PVar "result") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "result")) (ELit (LString "i64"))) (EVar "symbol")) (EApp (EVar "i64Ops") (EVar "operands"))))) (DoExpr (ETuple (EVar "result") (EVar "LTCon"))))))))) (DoExpr (EMatch (EVar "name") (arm (PLit (LString "vmOpenSession")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 1))) (ELit (LString "one argument"))) (ELit (LString "mdk_vm_open_session")))) (arm (PLit (LString "vmLoadInput")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "loadsObjects")) (EVar "True"))) (DoExpr (EApp (EApp (EApp (EVar "call") (ELit (LInt 3))) (ELit (LString "three arguments"))) (ELit (LString "mdk_vm_load_input")))))) (arm (PLit (LString "vmRunValue")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_run_value")))) (arm (PLit (LString "vmReadBinding")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_read_binding")))) (arm (PLit (LString "vmValueScalar")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_value_scalar")))) (arm (PLit (LString "vmLoadObject")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "loadsObjects")) (EVar "True"))) (DoExpr (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_load_object")))))) (arm (PLit (LString "vmPackageInterface")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 1))) (ELit (LString "one argument"))) (ELit (LString "mdk_vm_package_interface")))) (arm (PLit (LString "vmRunInt")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 2))) (ELit (LString "two arguments"))) (ELit (LString "mdk_vm_run_int")))) (arm (PLit (LString "vmRunScalar")) () (EApp (EApp (EApp (EVar "call") (ELit (LInt 3))) (ELit (LString "three arguments"))) (ELit (LString "mdk_vm_run_scalar")))) (arm (PLit (LString "vmExecuteReported")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "loadsObjects")) (EVar "True"))) (DoExpr (EApp (EApp (EApp (EVar "call") (ELit (LInt 7))) (ELit (LString "seven arguments"))) (ELit (LString "mdk_vm_execute_reported")))))) (arm PWild () (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported VM extern ")) (EVar "name"))))))))
 (DTypeSig false "emitBitBin" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
@@ -19096,46 +17767,21 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "emitU64Bin" ((PVar "e") (PVar "env") (PVar "instr") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "x") (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "a"))) (DoLet false false (PVar "y") (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "b"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "instr"))) (ELit (LString " i64 "))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "y"))) (ELit (LString ""))))) (DoExpr (EVar "r"))))
 (DTypeSig false "emitU64Shift" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "String")))))))
 (DFunDef false "emitU64Shift" ((PVar "e") (PVar "env") (PVar "instr") (PVar "a") (PVar "k")) (EBlock (DoLet false false (PVar "x") (EApp (EApp (EApp (EVar "emitU64Raw") (EVar "e")) (EVar "env")) (EVar "a"))) (DoLet false false (PVar "n") (EApp (EApp (EVar "untagInt") (EVar "e")) (EApp (EVar "fst") (EApp (EApp (EApp (EVar "emitExpr") (EVar "e")) (EVar "env")) (EVar "k"))))) (DoLet false false (PVar "inRange") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString " = icmp ult i64 "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ", 64"))))) (DoLet false false (PVar "masked") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "masked"))) (ELit (LString " = and i64 "))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString ", 63"))))) (DoLet false false (PVar "shifted") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "shifted"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "instr"))) (ELit (LString " i64 "))) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "masked"))) (ELit (LString ""))))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "inRange"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EVar "shifted"))) (ELit (LString ", i64 0"))))) (DoExpr (EVar "r"))))
-(DTypeSig false "emitHashExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashInt")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "i") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_int"))) (EApp (EVar "i64Ops") (EListLit (EVar "i")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashInt takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashChar")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "cp") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_char"))) (EApp (EVar "i64Ops") (EListLit (EVar "cp")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashChar takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashBool")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_bool"))) (EApp (EVar "i64Ops") (EListLit (EVar "b")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashBool takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashFloat")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "d") (EApp (EApp (EVar "unboxFloat") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_float"))) (EListLit (ETuple (ELit (LString "double")) (EVar "d")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashFloat takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashString")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_hash_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EApp (EApp (EVar "tagInt") (EVar "e")) (EVar "r")) (EVar "LTInt"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashString takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") (PVar "env") (PLit (LString "hashStringHex")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_digest_string"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: hashStringHex takes one argument"))))))
-(DFunDef false "emitHashExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported hash extern ")) (EVar "name"))))
-(DTypeSig false "emitDebugLitExtern" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitDebugLitExtern" ((PVar "e") (PVar "env") (PLit (LString "debugStringLit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_debug_string_lit"))) (EApp (EVar "i64Ops") (EListLit (EVar "a")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: debugStringLit takes one argument"))))))
-(DFunDef false "emitDebugLitExtern" ((PVar "e") (PVar "env") (PLit (LString "debugCharLit")) (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "emitArgs") (EVar "e")) (EVar "env")) (EVar "args")) (arm (PList (PVar "a")) () (EBlock (DoLet false false (PVar "cp") (EApp (EApp (EVar "untagInt") (EVar "e")) (EVar "a"))) (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "r")) (ELit (LString "i64"))) (ELit (LString "mdk_debug_char_lit"))) (EApp (EVar "i64Ops") (EListLit (EVar "cp")))))) (DoExpr (ETuple (EVar "r") (EVar "LTStr"))))) (arm PWild () (EApp (EVar "panic") (ELit (LString "llvm: debugCharLit takes one argument"))))))
-(DFunDef false "emitDebugLitExtern" ((PVar "e") PWild (PVar "name") PWild) (EApp (EApp (EVar "gapE") (EVar "e")) (EBinOp "++" (ELit (LString "unsupported debug-lit extern ")) (EVar "name"))))
 (DTypeAlias false "ExternEmitter" () (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DTypeSig false "externEmitter" (TyFun (TyCon "Loc") (TyFun (TyCon "LlvmFamily") (TyApp (TyCon "Option") (TyCon "ExternEmitter")))))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmStr")) (EApp (EVar "Some") (EVar "emitStrExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmNum")) (EApp (EVar "Some") (EVar "emitNumExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmIo")) (EApp (EVar "Some") (EVar "emitIoExtern")))
 (DFunDef false "externEmitter" ((PVar "loc") (PCon "LlvmAbort")) (EApp (EVar "Some") (EApp (EVar "emitAbortExtern") (EVar "loc"))))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmArrIntrinsic")) (EApp (EVar "Some") (EVar "emitArrIntrinsic")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmArrLeaf")) (EApp (EVar "Some") (EVar "emitArrLeafExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmByteBlock")) (EApp (EVar "Some") (EVar "emitByteBlockExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmChar")) (EApp (EVar "Some") (EVar "emitCharExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmStrChar")) (EApp (EVar "Some") (EVar "emitStrCharExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmUnicode")) (EApp (EVar "Some") (EVar "emitUnicodeExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmAdt")) (EApp (EVar "Some") (EVar "emitAdtExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmEnv")) (EApp (EVar "Some") (EVar "emitEnvExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmFile")) (EApp (EVar "Some") (EVar "emitFileExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmNet")) (EApp (EVar "Some") (EVar "emitNetExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmRng")) (EApp (EVar "Some") (EVar "emitRngExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmHash")) (EApp (EVar "Some") (EVar "emitHashExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmBit")) (EApp (EVar "Some") (EVar "emitBitExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmFixedWidth")) (EApp (EVar "Some") (EVar "emitFixedWidthExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmU64")) (EApp (EVar "Some") (EVar "emitU64Extern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmDebugLit")) (EApp (EVar "Some") (EVar "emitDebugLitExtern")))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmPerf")) (EApp (EVar "Some") (EVar "emitPerfExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmVm")) (EApp (EVar "Some") (EVar "emitVmExtern")))
 (DFunDef false "externEmitter" (PWild (PCon "LlvmArrayMakeWith")) (EApp (EVar "Some") (ELam ((PVar "e") (PVar "env") PWild (PVar "args")) (EApp (EApp (EApp (EVar "emitArrayMakeWith") (EVar "e")) (EVar "env")) (EVar "args")))))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmRefCell")) (EVar "None"))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmConstant")) (EVar "None"))
-(DFunDef false "externEmitter" (PWild (PCon "LlvmFallthrough")) (EVar "None"))
+(DFunDef false "externEmitter" (PWild (POr (PCon "LlvmIo") (PCon "LlvmArrLeaf") (PCon "LlvmByteBlock") (PCon "LlvmStrChar") (PCon "LlvmUnicode") (PCon "LlvmAdt") (PCon "LlvmEnv") (PCon "LlvmFile") (PCon "LlvmRng") (PCon "LlvmHash") (PCon "LlvmDebugLit") (PCon "LlvmPerf"))) (EApp (EVar "Some") (EVar "emitPlannedNative")))
+(DFunDef false "externEmitter" (PWild (POr (PCon "LlvmRefCell") (PCon "LlvmConstant") (PCon "LlvmFallthrough"))) (EVar "None"))
 (DTypeSig false "isAnyExtern" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isAnyExtern" ((PVar "e") (PVar "name")) (EMatch (EApp (EVar "llvmFamily") (EApp (EApp (EVar "runtimeName") (EVar "e")) (EVar "name"))) (arm (PCon "Some" (PVar "f")) () (EApp (EVar "isLlvmExternFamily") (EVar "f"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "isRefCellName" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))

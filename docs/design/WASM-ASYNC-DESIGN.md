@@ -260,7 +260,7 @@ grant gets.
 | Label | `wasmgc/node` | `wasmgc/browser-worker` | What an async program sees |
 |---|---|---|---|
 | `Stdout`, `Stderr` | granted (today) | granted (today) | `liftIO (u => putStrLn …)` works, measured |
-| `Clock` | **this design** | **this design** | `sleep`, `deadlineAfter`, `expired`, `time.now`, `time.monotonic`, `elapsedSince`; `recvWithin`-style deadlines on anything that gains an async surface later |
+| `Clock` | **this design** | **this design** | `sleep`, `Deadline.after`, `Deadline.expired`, `time.now`, `time.monotonic`, `elapsedSince`; `recvWithin`-style deadlines on anything that gains an async surface later |
 | `Net` | not granted (raw sockets, `NotProvided` on every `env` profile) | not granted | see below |
 | `Stdin` | granted (T2 ratchet row; unbuilt) | **not granted** (ruled) | see below |
 | `Rand`, `FileRead`/`FileWrite`, `Env` | per §8.1; T2 ratchet | per §8.1 | unrelated to async; the ratchet #3666 owns them |
@@ -461,7 +461,7 @@ emit plan's host keys, `EmitPlan.hostKeys`, as every other import group's do,
 Lowering (`compiler/backend/wasm_emit.mdk`, the leaf-extern ladder): the two
 reads box the `f64` the way `mdk_float_fmt`'s operand is unboxed today;
 `sleepMs` unboxes its `Int` to `i64` and returns Unit. The LLVM peer is
-`emitPerfExtern` (**read**, `compiler/backend/llvm_emit.mdk`), whose C
+`emitPlannedNative` (`compiler/backend/llvm_emit.mdk`), whose C
 bindings are `mdk_wall_time_sec` (`gettimeofday`), `mdk_monotonic_sec`
 (`clock_gettime(CLOCK_MONOTONIC)`), `mdk_sleep_ms` (`nanosleep`; a
 non-positive count returns at once) in `runtime/medaka_rt.c` (**read**). The

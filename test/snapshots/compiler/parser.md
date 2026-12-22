@@ -1,5 +1,5 @@
 # META
-source_lines=5625
+source_lines=5662
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -1105,12 +1105,19 @@ braceItems x = defer
 braceItemsFor : String -> Token -> Parser Expr
 braceItemsFor x TRBrace = defer
   advance
-  deferPure (classifyBrace x [])
+  deferPure (ESetLit x [])
 braceItemsFor x _ = defer
-  items <- sepBy1 parseKvOrE (expectTok TComma)
+  items <- sepBy1 parseBraceItem (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
-  deferPure (classifyBrace x items)
+  classifyBrace x items
+
+-- An item paired with the token it starts at, where a misplaced one is reported.
+parseBraceItem : Parser (Int, KvItem)
+parseBraceItem = defer
+  p <- getPos
+  item <- parseKvOrE
+  deferPure (p, item)
 
 -- `IDENT = expr` → field; `key => expr` → map entry; else a bare element.  The
 -- key is parsed at the pipe level (like the reference expr_pipe) so a `=>`
@@ -1159,45 +1166,75 @@ kvKVorElemFor e TFatArrow = defer
   deferPure (KvKV e v)
 kvKVorElemFor e _ = deferPure (KvElem e)
 
--- classify: any field → record create (Elem puns to `n = n`); else any map
--- entry → map literal; else → set literal.  (Mixed-kind braces are user errors.)
-classifyBrace : String -> List KvItem -> Expr
-classifyBrace name items
-  | anyField items = ERecordCreate name OriginUnresolved (map kvToField items)
-  | anyKV items = EMapLit name (kvPairs items)
-  | otherwise = ESetLit name (kvElems items)
+data BraceKind = BraceRecord | BraceMap | BraceSet
 
-anyField : List KvItem -> Bool
-anyField [] = False
-anyField ((KvField _ _) :: _) = True
-anyField (_ :: rest) = anyField rest
+-- The first item that is not a bare name decides the kind, since a name is a
+-- pun in a record and an element in a set; a brace of names is a set literal,
+-- which resolve reads as a record when the head is a constructor.  An item of
+-- another kind is reported where it stands, and the failure is fatal because
+-- the closing brace is already consumed: no other reading of the text is left.
+classifyBrace : String -> List (Int, KvItem) -> Parser Expr
+classifyBrace name items = match braceKind (map snd items)
+  BraceRecord =>
+    braceOf
+      name
+      BraceRecord
+      (ERecordCreate name OriginUnresolved)
+      itemField
+      items
+  BraceMap => braceOf name BraceMap (EMapLit name) itemEntry items
+  BraceSet => braceOf name BraceSet (ESetLit name) itemElem items
 
-anyKV : List KvItem -> Bool
-anyKV [] = False
-anyKV ((KvKV _ _) :: _) = True
-anyKV (_ :: rest) = anyKV rest
+braceKind : List KvItem -> BraceKind
+braceKind [] = BraceSet
+braceKind ((KvField _ _) :: _) = BraceRecord
+braceKind ((KvKV _ _) :: _) = BraceMap
+braceKind ((KvElem e) :: rest) =
+  if isSome (punName e) then braceKind rest else BraceSet
 
-kvToField : KvItem -> FieldAssign
-kvToField (KvField n e) = FieldAssign n e
-kvToField (KvElem e) = kvElemToField e
-kvToField _ = FieldAssign "_" (ELit LUnit)
+-- The literal [build] makes of the items when [fit] takes every one.
+braceOf : String ->
+  BraceKind ->
+  (List a -> Expr) ->
+  (KvItem -> Option a) ->
+  List (Int, KvItem) ->
+  Parser Expr
+braceOf name kind build fit items =
+  match traverse ((p, item) => okOr (p, item) (fit item)) items
+    Ok fitted => deferPure (build fitted)
+    Err (p, item) => fatalAtP (misplacedItemMsg name kind item) p
 
--- a bare element in a record-literal brace is a pun `{ x }` → `{ x = x }`.
--- The value keeps the element's span: it is the expression the field holds.
-kvElemToField : Expr -> FieldAssign
-kvElemToField e = match stripLoc e
-  EVar n => FieldAssign n e
-  _ => FieldAssign "_" (ELit LUnit)
+itemField : KvItem -> Option FieldAssign
+itemField (KvField n e) = Some (FieldAssign n e)
+-- A pun's value keeps the element's span: it is the expression the field holds.
+itemField (KvElem e) = map (n => FieldAssign n e) (punName e)
+itemField (KvKV _ _) = None
 
-kvPairs : List KvItem -> List (Expr, Expr)
-kvPairs [] = []
-kvPairs ((KvKV k v) :: rest) = (k, v) :: kvPairs rest
-kvPairs (_ :: rest) = kvPairs rest
+itemEntry : KvItem -> Option (Expr, Expr)
+itemEntry (KvKV k v) = Some (k, v)
+itemEntry (KvField _ _ | KvElem _) = None
 
-kvElems : List KvItem -> List Expr
-kvElems [] = []
-kvElems ((KvElem e) :: rest) = e :: kvElems rest
-kvElems (_ :: rest) = kvElems rest
+itemElem : KvItem -> Option Expr
+itemElem (KvElem e) = Some e
+itemElem (KvField _ _ | KvKV _ _) = None
+
+-- The name of a bare element that can be a record pun `{ x }`, for `{ x = x }`.
+punName : Expr -> Option String
+punName e = match stripLoc e
+  EVar n if n /= "_" && not (isCtorName n) => Some n
+  _ => None
+
+misplacedItemMsg : String -> BraceKind -> KvItem -> String
+misplacedItemMsg name kind item =
+  let (what, expected) = match kind
+    BraceRecord => ("record", "`field = value`")
+    BraceMap => ("map", "`key => value`")
+    BraceSet => ("set", "a single element")
+  let found = match item
+    KvField n _ => "the field `\{n} = ...`"
+    KvKV _ _ => "a `key => value` entry"
+    KvElem _ => "a single element"
+  "`\{name} { ... }` is a \{what} literal here and cannot hold \{found}; write \{expected}"
 
 -- record update `{ e | field = e, … }`, including nested dotted-path fields
 -- `{ p | a.b.c = v }` desugared to nested ERecordUpdates.
@@ -5998,8 +6035,10 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "braceItems" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "braceItems" ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "braceItemsFor") (EVar "x")) (EVar "t")))))
 (DTypeSig false "braceItemsFor" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr")))))
-(DFunDef false "braceItemsFor" ((PVar "x") (PCon "TRBrace")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EVar "classifyBrace") (EVar "x")) (EListLit))))))
-(DFunDef false "braceItemsFor" ((PVar "x") PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "parseKvOrE")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "items")) (EApp (EApp (EVar "$core.deferThen") (EVar "optTrailingComma")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EVar "classifyBrace") (EVar "x")) (EVar "items"))))))))))
+(DFunDef false "braceItemsFor" ((PVar "x") (PCon "TRBrace")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EVar "ESetLit") (EVar "x")) (EListLit))))))
+(DFunDef false "braceItemsFor" ((PVar "x") PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "parseBraceItem")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "items")) (EApp (EApp (EVar "$core.deferThen") (EVar "optTrailingComma")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EApp (EVar "classifyBrace") (EVar "x")) (EVar "items")))))))))
+(DTypeSig false "parseBraceItem" (TyApp (TyCon "Parser") (TyTuple (TyCon "Int") (TyCon "KvItem"))))
+(DFunDef false "parseBraceItem" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseKvOrE")) (ELam ((PVar "item")) (EApp (EVar "deferPure") (ETuple (EVar "p") (EVar "item"))))))))
 (DTypeSig false "parseKvOrE" (TyApp (TyCon "Parser") (TyCon "KvItem")))
 (DFunDef false "parseKvOrE" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "parseKvField")) (EApp (EApp (EVar "parseOrElse") (EVar "parseKvBlockElem")) (EVar "parseKvKVorElem")))) (EVar "pos")))))
 (DTypeSig false "parseKvBlockElem" (TyApp (TyCon "Parser") (TyCon "KvItem")))
@@ -6011,30 +6050,30 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "kvKVorElemFor" (TyFun (TyCon "Expr") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "KvItem")))))
 (DFunDef false "kvKVorElemFor" ((PVar "e") (PCon "TFatArrow")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "v")) (EApp (EVar "deferPure") (EApp (EApp (EVar "KvKV") (EVar "e")) (EVar "v"))))))))
 (DFunDef false "kvKVorElemFor" ((PVar "e") PWild) (EApp (EVar "deferPure") (EApp (EVar "KvElem") (EVar "e"))))
-(DTypeSig false "classifyBrace" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "Expr"))))
-(DFunDef false "classifyBrace" ((PVar "name") (PVar "items")) (EIf (EApp (EVar "anyField") (EVar "items")) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "OriginUnresolved")) (EApp (EApp (EVar "map") (EVar "kvToField")) (EVar "items"))) (EIf (EApp (EVar "anyKV") (EVar "items")) (EApp (EApp (EVar "EMapLit") (EVar "name")) (EApp (EVar "kvPairs") (EVar "items"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "ESetLit") (EVar "name")) (EApp (EVar "kvElems") (EVar "items"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "anyField" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "Bool")))
-(DFunDef false "anyField" ((PList)) (EVar "False"))
-(DFunDef false "anyField" ((PCons (PCon "KvField" PWild PWild) PWild)) (EVar "True"))
-(DFunDef false "anyField" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyField") (EVar "rest")))
-(DTypeSig false "anyKV" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "Bool")))
-(DFunDef false "anyKV" ((PList)) (EVar "False"))
-(DFunDef false "anyKV" ((PCons (PCon "KvKV" PWild PWild) PWild)) (EVar "True"))
-(DFunDef false "anyKV" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyKV") (EVar "rest")))
-(DTypeSig false "kvToField" (TyFun (TyCon "KvItem") (TyCon "FieldAssign")))
-(DFunDef false "kvToField" ((PCon "KvField" (PVar "n") (PVar "e"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e")))
-(DFunDef false "kvToField" ((PCon "KvElem" (PVar "e"))) (EApp (EVar "kvElemToField") (EVar "e")))
-(DFunDef false "kvToField" (PWild) (EApp (EApp (EVar "FieldAssign") (ELit (LString "_"))) (EApp (EVar "ELit") (EVar "LUnit"))))
-(DTypeSig false "kvElemToField" (TyFun (TyCon "Expr") (TyCon "FieldAssign")))
-(DFunDef false "kvElemToField" ((PVar "e")) (EMatch (EApp (EVar "stripLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e"))) (arm PWild () (EApp (EApp (EVar "FieldAssign") (ELit (LString "_"))) (EApp (EVar "ELit") (EVar "LUnit"))))))
-(DTypeSig false "kvPairs" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "kvPairs" ((PList)) (EListLit))
-(DFunDef false "kvPairs" ((PCons (PCon "KvKV" (PVar "k") (PVar "v")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EVar "kvPairs") (EVar "rest"))))
-(DFunDef false "kvPairs" ((PCons PWild (PVar "rest"))) (EApp (EVar "kvPairs") (EVar "rest")))
-(DTypeSig false "kvElems" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "kvElems" ((PList)) (EListLit))
-(DFunDef false "kvElems" ((PCons (PCon "KvElem" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EVar "e") (EApp (EVar "kvElems") (EVar "rest"))))
-(DFunDef false "kvElems" ((PCons PWild (PVar "rest"))) (EApp (EVar "kvElems") (EVar "rest")))
+(DData Private "BraceKind" () ((variant "BraceRecord" (ConPos)) (variant "BraceMap" (ConPos)) (variant "BraceSet" (ConPos))) ())
+(DTypeSig false "classifyBrace" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "KvItem"))) (TyApp (TyCon "Parser") (TyCon "Expr")))))
+(DFunDef false "classifyBrace" ((PVar "name") (PVar "items")) (EMatch (EApp (EVar "braceKind") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "items"))) (arm (PCon "BraceRecord") () (EApp (EApp (EApp (EApp (EApp (EVar "braceOf") (EVar "name")) (EVar "BraceRecord")) (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "OriginUnresolved"))) (EVar "itemField")) (EVar "items"))) (arm (PCon "BraceMap") () (EApp (EApp (EApp (EApp (EApp (EVar "braceOf") (EVar "name")) (EVar "BraceMap")) (EApp (EVar "EMapLit") (EVar "name"))) (EVar "itemEntry")) (EVar "items"))) (arm (PCon "BraceSet") () (EApp (EApp (EApp (EApp (EApp (EVar "braceOf") (EVar "name")) (EVar "BraceSet")) (EApp (EVar "ESetLit") (EVar "name"))) (EVar "itemElem")) (EVar "items")))))
+(DTypeSig false "braceKind" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "BraceKind")))
+(DFunDef false "braceKind" ((PList)) (EVar "BraceSet"))
+(DFunDef false "braceKind" ((PCons (PCon "KvField" PWild PWild) PWild)) (EVar "BraceRecord"))
+(DFunDef false "braceKind" ((PCons (PCon "KvKV" PWild PWild) PWild)) (EVar "BraceMap"))
+(DFunDef false "braceKind" ((PCons (PCon "KvElem" (PVar "e")) (PVar "rest"))) (EIf (EApp (EVar "isSome") (EApp (EVar "punName") (EVar "e"))) (EApp (EVar "braceKind") (EVar "rest")) (EVar "BraceSet")))
+(DTypeSig false "braceOf" (TyFun (TyCon "String") (TyFun (TyCon "BraceKind") (TyFun (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Expr")) (TyFun (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "KvItem"))) (TyApp (TyCon "Parser") (TyCon "Expr"))))))))
+(DFunDef false "braceOf" ((PVar "name") (PVar "kind") (PVar "build") (PVar "fit") (PVar "items")) (EMatch (EApp (EApp (EVar "traverse") (ELam ((PTuple (PVar "p") (PVar "item"))) (EApp (EApp (EVar "okOr") (ETuple (EVar "p") (EVar "item"))) (EApp (EVar "fit") (EVar "item"))))) (EVar "items")) (arm (PCon "Ok" (PVar "fitted")) () (EApp (EVar "deferPure") (EApp (EVar "build") (EVar "fitted")))) (arm (PCon "Err" (PTuple (PVar "p") (PVar "item"))) () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EApp (EVar "misplacedItemMsg") (EVar "name")) (EVar "kind")) (EVar "item"))) (EVar "p")))))
+(DTypeSig false "itemField" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyCon "FieldAssign"))))
+(DFunDef false "itemField" ((PCon "KvField" (PVar "n") (PVar "e"))) (EApp (EVar "Some") (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e"))))
+(DFunDef false "itemField" ((PCon "KvElem" (PVar "e"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e")))) (EApp (EVar "punName") (EVar "e"))))
+(DFunDef false "itemField" ((PCon "KvKV" PWild PWild)) (EVar "None"))
+(DTypeSig false "itemEntry" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "itemEntry" ((PCon "KvKV" (PVar "k") (PVar "v"))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "v"))))
+(DFunDef false "itemEntry" ((POr (PCon "KvField" PWild PWild) (PCon "KvElem" PWild))) (EVar "None"))
+(DTypeSig false "itemElem" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyCon "Expr"))))
+(DFunDef false "itemElem" ((PCon "KvElem" (PVar "e"))) (EApp (EVar "Some") (EVar "e")))
+(DFunDef false "itemElem" ((POr (PCon "KvField" PWild PWild) (PCon "KvKV" PWild PWild))) (EVar "None"))
+(DTypeSig false "punName" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "punName" ((PVar "e")) (EMatch (EApp (EVar "stripLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "n") (ELit (LString "_"))) (EApp (EVar "not") (EApp (EVar "isCtorName") (EVar "n")))))) (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "misplacedItemMsg" (TyFun (TyCon "String") (TyFun (TyCon "BraceKind") (TyFun (TyCon "KvItem") (TyCon "String")))))
+(DFunDef false "misplacedItemMsg" ((PVar "name") (PVar "kind") (PVar "item")) (EBlock (DoLet false false (PTuple (PVar "what") (PVar "expected")) (EMatch (EVar "kind") (arm (PCon "BraceRecord") () (ETuple (ELit (LString "record")) (ELit (LString "`field = value`")))) (arm (PCon "BraceMap") () (ETuple (ELit (LString "map")) (ELit (LString "`key => value`")))) (arm (PCon "BraceSet") () (ETuple (ELit (LString "set")) (ELit (LString "a single element")))))) (DoLet false false (PVar "found") (EMatch (EVar "item") (arm (PCon "KvField" (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "the field `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = ...`")))) (arm (PCon "KvKV" PWild PWild) () (ELit (LString "a `key => value` entry"))) (arm (PCon "KvElem" PWild) () (ELit (LString "a single element"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " { ... }` is a "))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " literal here and cannot hold "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString "; write "))) (EApp (EVar "$core.display") (EVar "expected"))) (ELit (LString ""))))))
 (DTypeSig false "parseRecordUpdate" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseRecordUpdate" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLBrace"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "recordUpdateBar") (EVar "t"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "recordFieldExpr")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "fields")) (EApp (EApp (EVar "$core.deferThen") (EVar "optTrailingComma")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EApp (EApp (EVar "ERecordUpdate") (EVar "e")) (EApp (EApp (EVar "map") (EApp (EVar "desugarDottedField") (EVar "e"))) (EVar "fields"))) (EVar "unminted"))))))))))))))))))
 (DTypeSig false "recordUpdateBar" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Unit"))))
@@ -7603,8 +7642,10 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "braceItems" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "Expr"))))
 (DFunDef false "braceItems" ((PVar "x")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "braceItemsFor") (EVar "x")) (EVar "t")))))
 (DTypeSig false "braceItemsFor" (TyFun (TyCon "String") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr")))))
-(DFunDef false "braceItemsFor" ((PVar "x") (PCon "TRBrace")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "classifyBrace") (EVar "x")) (EListLit))))))
-(DFunDef false "braceItemsFor" ((PVar "x") PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "parseKvOrE")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "items")) (EApp (EApp (EVar "$core.deferThen") (EVar "optTrailingComma")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "classifyBrace") (EVar "x")) (EVar "items"))))))))))
+(DFunDef false "braceItemsFor" ((PVar "x") (PCon "TRBrace")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "ESetLit") (EVar "x")) (EListLit))))))
+(DFunDef false "braceItemsFor" ((PVar "x") PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "parseBraceItem")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "items")) (EApp (EApp (EVar "$core.deferThen") (EVar "optTrailingComma")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EApp (EVar "classifyBrace") (EVar "x")) (EVar "items")))))))))
+(DTypeSig false "parseBraceItem" (TyApp (TyCon "Parser") (TyTuple (TyCon "Int") (TyCon "KvItem"))))
+(DFunDef false "parseBraceItem" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "parseKvOrE")) (ELam ((PVar "item")) (EApp (EMethodRef "deferPure") (ETuple (EVar "p") (EVar "item"))))))))
 (DTypeSig false "parseKvOrE" (TyApp (TyCon "Parser") (TyCon "KvItem")))
 (DFunDef false "parseKvOrE" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EVar "parseOrElse") (EVar "parseKvField")) (EApp (EApp (EVar "parseOrElse") (EVar "parseKvBlockElem")) (EVar "parseKvKVorElem")))) (EVar "pos")))))
 (DTypeSig false "parseKvBlockElem" (TyApp (TyCon "Parser") (TyCon "KvItem")))
@@ -7616,30 +7657,30 @@ parseResultWith mode src tokList offList =
 (DTypeSig false "kvKVorElemFor" (TyFun (TyCon "Expr") (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "KvItem")))))
 (DFunDef false "kvKVorElemFor" ((PVar "e") (PCon "TFatArrow")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "v")) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "KvKV") (EVar "e")) (EVar "v"))))))))
 (DFunDef false "kvKVorElemFor" ((PVar "e") PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "KvElem") (EVar "e"))))
-(DTypeSig false "classifyBrace" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "Expr"))))
-(DFunDef false "classifyBrace" ((PVar "name") (PVar "items")) (EIf (EApp (EVar "anyField") (EVar "items")) (EApp (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "OriginUnresolved")) (EApp (EApp (EMethodRef "map") (EVar "kvToField")) (EVar "items"))) (EIf (EApp (EVar "anyKV") (EVar "items")) (EApp (EApp (EVar "EMapLit") (EVar "name")) (EApp (EVar "kvPairs") (EVar "items"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "ESetLit") (EVar "name")) (EApp (EVar "kvElems") (EVar "items"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "anyField" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "Bool")))
-(DFunDef false "anyField" ((PList)) (EVar "False"))
-(DFunDef false "anyField" ((PCons (PCon "KvField" PWild PWild) PWild)) (EVar "True"))
-(DFunDef false "anyField" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyField") (EVar "rest")))
-(DTypeSig false "anyKV" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "Bool")))
-(DFunDef false "anyKV" ((PList)) (EVar "False"))
-(DFunDef false "anyKV" ((PCons (PCon "KvKV" PWild PWild) PWild)) (EVar "True"))
-(DFunDef false "anyKV" ((PCons PWild (PVar "rest"))) (EApp (EVar "anyKV") (EVar "rest")))
-(DTypeSig false "kvToField" (TyFun (TyCon "KvItem") (TyCon "FieldAssign")))
-(DFunDef false "kvToField" ((PCon "KvField" (PVar "n") (PVar "e"))) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e")))
-(DFunDef false "kvToField" ((PCon "KvElem" (PVar "e"))) (EApp (EVar "kvElemToField") (EVar "e")))
-(DFunDef false "kvToField" (PWild) (EApp (EApp (EVar "FieldAssign") (ELit (LString "_"))) (EApp (EVar "ELit") (EVar "LUnit"))))
-(DTypeSig false "kvElemToField" (TyFun (TyCon "Expr") (TyCon "FieldAssign")))
-(DFunDef false "kvElemToField" ((PVar "e")) (EMatch (EApp (EVar "stripLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) () (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e"))) (arm PWild () (EApp (EApp (EVar "FieldAssign") (ELit (LString "_"))) (EApp (EVar "ELit") (EVar "LUnit"))))))
-(DTypeSig false "kvPairs" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr")))))
-(DFunDef false "kvPairs" ((PList)) (EListLit))
-(DFunDef false "kvPairs" ((PCons (PCon "KvKV" (PVar "k") (PVar "v")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EVar "kvPairs") (EVar "rest"))))
-(DFunDef false "kvPairs" ((PCons PWild (PVar "rest"))) (EApp (EVar "kvPairs") (EVar "rest")))
-(DTypeSig false "kvElems" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "kvElems" ((PList)) (EListLit))
-(DFunDef false "kvElems" ((PCons (PCon "KvElem" (PVar "e")) (PVar "rest"))) (EBinOp "::" (EVar "e") (EApp (EVar "kvElems") (EVar "rest"))))
-(DFunDef false "kvElems" ((PCons PWild (PVar "rest"))) (EApp (EVar "kvElems") (EVar "rest")))
+(DData Private "BraceKind" () ((variant "BraceRecord" (ConPos)) (variant "BraceMap" (ConPos)) (variant "BraceSet" (ConPos))) ())
+(DTypeSig false "classifyBrace" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "KvItem"))) (TyApp (TyCon "Parser") (TyCon "Expr")))))
+(DFunDef false "classifyBrace" ((PVar "name") (PVar "items")) (EMatch (EApp (EVar "braceKind") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "items"))) (arm (PCon "BraceRecord") () (EApp (EApp (EApp (EApp (EApp (EVar "braceOf") (EVar "name")) (EVar "BraceRecord")) (EApp (EApp (EVar "ERecordCreate") (EVar "name")) (EVar "OriginUnresolved"))) (EVar "itemField")) (EVar "items"))) (arm (PCon "BraceMap") () (EApp (EApp (EApp (EApp (EApp (EVar "braceOf") (EVar "name")) (EVar "BraceMap")) (EApp (EVar "EMapLit") (EVar "name"))) (EVar "itemEntry")) (EVar "items"))) (arm (PCon "BraceSet") () (EApp (EApp (EApp (EApp (EApp (EVar "braceOf") (EVar "name")) (EVar "BraceSet")) (EApp (EVar "ESetLit") (EVar "name"))) (EVar "itemElem")) (EVar "items")))))
+(DTypeSig false "braceKind" (TyFun (TyApp (TyCon "List") (TyCon "KvItem")) (TyCon "BraceKind")))
+(DFunDef false "braceKind" ((PList)) (EVar "BraceSet"))
+(DFunDef false "braceKind" ((PCons (PCon "KvField" PWild PWild) PWild)) (EVar "BraceRecord"))
+(DFunDef false "braceKind" ((PCons (PCon "KvKV" PWild PWild) PWild)) (EVar "BraceMap"))
+(DFunDef false "braceKind" ((PCons (PCon "KvElem" (PVar "e")) (PVar "rest"))) (EIf (EApp (EVar "isSome") (EApp (EVar "punName") (EVar "e"))) (EApp (EVar "braceKind") (EVar "rest")) (EVar "BraceSet")))
+(DTypeSig false "braceOf" (TyFun (TyCon "String") (TyFun (TyCon "BraceKind") (TyFun (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Expr")) (TyFun (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "KvItem"))) (TyApp (TyCon "Parser") (TyCon "Expr"))))))))
+(DFunDef false "braceOf" ((PVar "name") (PVar "kind") (PVar "build") (PVar "fit") (PVar "items")) (EMatch (EApp (EApp (EMethodRef "traverse") (ELam ((PTuple (PVar "p") (PVar "item"))) (EApp (EApp (EVar "okOr") (ETuple (EVar "p") (EVar "item"))) (EApp (EVar "fit") (EVar "item"))))) (EVar "items")) (arm (PCon "Ok" (PVar "fitted")) () (EApp (EMethodRef "deferPure") (EApp (EVar "build") (EVar "fitted")))) (arm (PCon "Err" (PTuple (PVar "p") (PVar "item"))) () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EApp (EVar "misplacedItemMsg") (EVar "name")) (EVar "kind")) (EVar "item"))) (EVar "p")))))
+(DTypeSig false "itemField" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyCon "FieldAssign"))))
+(DFunDef false "itemField" ((PCon "KvField" (PVar "n") (PVar "e"))) (EApp (EVar "Some") (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e"))))
+(DFunDef false "itemField" ((PCon "KvElem" (PVar "e"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e")))) (EApp (EVar "punName") (EVar "e"))))
+(DFunDef false "itemField" ((PCon "KvKV" PWild PWild)) (EVar "None"))
+(DTypeSig false "itemEntry" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyCon "Expr")))))
+(DFunDef false "itemEntry" ((PCon "KvKV" (PVar "k") (PVar "v"))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "v"))))
+(DFunDef false "itemEntry" ((POr (PCon "KvField" PWild PWild) (PCon "KvElem" PWild))) (EVar "None"))
+(DTypeSig false "itemElem" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyCon "Expr"))))
+(DFunDef false "itemElem" ((PCon "KvElem" (PVar "e"))) (EApp (EVar "Some") (EVar "e")))
+(DFunDef false "itemElem" ((POr (PCon "KvField" PWild PWild) (PCon "KvKV" PWild PWild))) (EVar "None"))
+(DTypeSig false "punName" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "punName" ((PVar "e")) (EMatch (EApp (EVar "stripLoc") (EVar "e")) (arm (PCon "EVar" (PVar "n")) ((GBool (EBinOp "&&" (EBinOp "/=" (EVar "n") (ELit (LString "_"))) (EApp (EVar "not") (EApp (EVar "isCtorName") (EVar "n")))))) (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
+(DTypeSig false "misplacedItemMsg" (TyFun (TyCon "String") (TyFun (TyCon "BraceKind") (TyFun (TyCon "KvItem") (TyCon "String")))))
+(DFunDef false "misplacedItemMsg" ((PVar "name") (PVar "kind") (PVar "item")) (EBlock (DoLet false false (PTuple (PVar "what") (PVar "expected")) (EMatch (EVar "kind") (arm (PCon "BraceRecord") () (ETuple (ELit (LString "record")) (ELit (LString "`field = value`")))) (arm (PCon "BraceMap") () (ETuple (ELit (LString "map")) (ELit (LString "`key => value`")))) (arm (PCon "BraceSet") () (ETuple (ELit (LString "set")) (ELit (LString "a single element")))))) (DoLet false false (PVar "found") (EMatch (EVar "item") (arm (PCon "KvField" (PVar "n") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "the field `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString " = ...`")))) (arm (PCon "KvKV" PWild PWild) () (ELit (LString "a `key => value` entry"))) (arm (PCon "KvElem" PWild) () (ELit (LString "a single element"))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " { ... }` is a "))) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString " literal here and cannot hold "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString "; write "))) (EApp (EVar "$core.display") (EVar "expected"))) (ELit (LString ""))))))
 (DTypeSig false "parseRecordUpdate" (TyApp (TyCon "Parser") (TyCon "Expr")))
 (DFunDef false "parseRecordUpdate" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TLBrace"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "parseExpr")) (ELam ((PVar "e")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "recordUpdateBar") (EVar "t"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "sepBy1") (EVar "recordFieldExpr")) (EApp (EVar "expectTok") (EVar "TComma")))) (ELam ((PVar "fields")) (EApp (EApp (EVar "$core.deferThen") (EVar "optTrailingComma")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TRBrace"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EApp (EVar "ERecordUpdate") (EVar "e")) (EApp (EApp (EMethodRef "map") (EApp (EVar "desugarDottedField") (EVar "e"))) (EVar "fields"))) (EVar "unminted"))))))))))))))))))
 (DTypeSig false "recordUpdateBar" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Unit"))))

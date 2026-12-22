@@ -1,0 +1,54 @@
+{- | Writes what an installation records of its compiler. `install.sh` runs it.
+
+   Its arguments are the compiler's replies as an MCP server to its handshake
+   (id 1) and to a request for its tools (id 2), one to a line, then the
+   compiler itself, then the directory to write the two JSON files in. -}
+
+import env as Env
+import fs.{readLines, stat, writeFile}
+import json.{Json(..), asString, get, jObject, parse, render}
+import path.{join}
+
+main : <Env, FileRead, FileWrite, Stdout> Unit
+main = match Env.args ()
+  [replies, compiler, dir] => match describe replies compiler dir
+    Ok what => println what
+    Err why => panic why
+  _ => panic "expected the replies, the compiler and a directory"
+
+describe : String ->
+  String ->
+  String ->
+  <FileRead, FileWrite> Result String String
+describe replies compiler dir = do
+  lines <- mapErr display (readLines replies)
+  answers <- traverse parse (filter (/= "") lines)
+  hello <- resultOf 1 answers
+  tools <- resultOf 2 answers
+  version <- textAt ["serverInfo", "version"] hello
+  build <- textAt ["_meta", "medaka-lang.dev/identity", "build"] hello
+  file <- mapErr display (stat compiler)
+  let manifest = jObject [
+    ("schemaVersion", JInt 1),
+    ("version", JString version),
+    ("build", JString build),
+    ("size", JInt file.size),
+  ]
+  write (join dir "manifest.json") manifest
+  write (join dir "tools.json") tools
+  Ok "\{version}, build \{build}"
+
+resultOf : Int -> List Json -> Result String Json
+resultOf id answers =
+  okOr
+    "the compiler did not answer request \{intToString id}"
+    (andThen (find (a => get "id" a == Some (JInt id)) answers) (get "result"))
+
+textAt : List String -> Json -> Result String String
+textAt keys j =
+  okOr
+    "the compiler does not state its \{display keys}"
+    (andThen (fold (at key => andThen at (get key)) (Some j) keys) asString)
+
+write : String -> Json -> <FileWrite> Result String Unit
+write path j = mapErr display (writeFile path (render j ++ "\n"))

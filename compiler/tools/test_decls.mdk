@@ -1,0 +1,237 @@
+-- compiler/tools/test_decls.mdk — the `test "…"` phase: a file's declarations with
+-- their source lines, each engine's result for every one of them, and the refusal
+-- of a file whose tests reach an extern the interpreter does not provide.
+--
+-- A test pinned as an expected error of a compiled engine runs in a probe of its
+-- own, so its abort cannot end the batch.
+
+import frontend.ast.{Decl, Expr}
+import tools.target_parse.{TestTarget, targetDesugared}
+import tools.doctest.{ExResult(..), Engine, engineName}
+import tools.native_test_decls.{runNativeTests}
+import tools.native_probe.{NativeArmResults(..), armResultsFor}
+import tools.probe_backend.{ProbeBackend, probeBackendOf}
+import tools.eval_props.{EvalWorkerRows(..)}
+import tools.test_pins.{
+  TargetPins, PinKind(..), TestExpectedFailure(..), TestPin, targetPin
+}
+import tools.test_runner.{collectTests}
+import support.util.{filterList}
+import tools.test_options.{TestOptions}
+import tools.test_selection.{filterTestsByName, nativeRawTests, runsTests}
+import tools.test_trees.{EngineRows, elaboratedRootProps}
+
+-- The `test "…"` decls to evaluate: the elaborated root module's, with each
+-- body's source line recovered from the located parse.
+export
+rootTestsOf : Option String ->
+  TestTarget ->
+  List (String, List Decl) ->
+  List (String, Int, Expr)
+rootTestsOf filterOpt target modsM =
+  filterTestsByName
+    filterOpt
+    (attachRawLines
+      (testLineTests target.source)
+      (collectTests (elaboratedRootProps modsM target.decls)))
+
+-- Line map keyed by test name, from the located parse of the source held by
+-- `targetDesugared` (an unlocated `parse` would leave placeholder line-1 locs).
+testLineTests : String -> List (String, Int, Expr)
+testLineTests tsrc = collectTests (targetDesugared tsrc)
+
+-- The elaborated (dict-passed) body loses its leading ELoc (the marker rewrites
+-- the leftmost method EVar into a dict node), so take each test's line from the
+-- RAW parsed decls.
+--
+-- #2295 (b): matched by POSITION, not by test NAME. A name match
+-- collapses two same-named `test "…"` decls onto one line and reports line 0
+-- for any name it fails to find (which can also happen silently on a
+-- rename mismatch between the two decl lists). `raw` and the elaborated
+-- `DTest` list both come from the SAME source (`testLineTests tsrc` and
+-- `collectTests rootTests` respectively) via the same desugar pipeline that
+-- neither reorders nor drops/duplicates DTest decls, so the Nth raw entry and
+-- the Nth elaborated entry are the SAME source `test "…"` decl regardless of
+-- what either is named — a position match survives duplicate names, and a raw
+-- list at least as long as the elaborated one (the normal case) never falls
+-- back to `0`.
+attachRawLines : List (String, Int, Expr) ->
+  List (String, Int, Expr) ->
+  List (String, Int, Expr)
+attachRawLines _ [] = []
+attachRawLines [] ((name, _, body) :: rest) =
+  (name, 0, body) :: attachRawLines [] rest
+attachRawLines ((_, l, _) :: rawRest) ((name, _, body) :: rest) =
+  (name, l, body) :: attachRawLines rawRest rest
+
+-- `medaka test` evaluates `test "…"` bodies under a capability policy
+-- (eval.testCapableExterns) that binds the clock, the GC counter and stderr and
+-- nothing else.  A body reaching past it — directly, or through a stdlib
+-- wrapper like `runCommandOk` — would otherwise die mid-run with eval's own `unbound
+-- identifier runCommand`, a message about the interpreter's internals that
+-- names no test and arrives after earlier tests have already reported.
+--
+-- The gate answers the same question by name, before anything runs, and refuses
+-- the WHOLE FILE rather than the individual test: the tests that would still
+-- have run are not the point when the file as written cannot be run as asked.
+-- `--native` compiles a real binary and so has no such policy, which is what
+-- the diagnostic points at.
+export
+uncapableExternsMsg : String -> List String -> String
+uncapableExternsMsg target names =
+  "\{target}: `test \"…\"` declarations reach \{externWord names} \{joinCommas names}, which `medaka test` does not provide under the interpreter, so no test was run; run them natively with `medaka test --native \{target}`"
+
+externWord : List String -> String
+externWord [_] = "the extern"
+externWord _ = "the externs"
+
+joinCommas : List String -> String
+joinCommas [] = ""
+joinCommas [n] = "`\{n}`"
+joinCommas (n :: rest) = "`\{n}`, " ++ joinCommas rest
+
+-- One row per `test "…"` decl, which both the printing phase and `medaka test
+-- --json` read, so the two report the same counts.
+--
+-- Each result carries the `Engine` that produced it, so `--json` can tag it.  Under `--engines eval,native` a file's tests appear once per engine —
+-- the same test judged twice is two results, not one, because that is exactly
+-- the disagreement a second engine exists to expose.
+export
+testDeclsReportPinned : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  EngineRows ->
+  <IO> List (Engine, String, Int, ExResult)
+testDeclsReportPinned options target pins rows
+  | not (runsTests options target) = []
+  | otherwise = flatMap rowsOf options.engines
+  where
+    rowsOf engine =
+      map
+        (tagWithEngine engine)
+        (testDeclsReportOn options target pins engine rows)
+
+tagWithEngine : Engine ->
+  (String, Int, ExResult) ->
+  (Engine, String, Int, ExResult)
+tagWithEngine e (name, line, result) = (e, name, line, result)
+
+testDeclsReportOn : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Engine ->
+  EngineRows ->
+  <IO> List (String, Int, ExResult)
+testDeclsReportOn options target pins engine rows = match probeBackendOf engine
+  None => workerTestRows rows.worker
+  Some backend =>
+    compiledTestsReport options target pins engine backend rows.merged
+
+-- A compiled engine's `test "…"` results: the merged probe's when that engine
+-- built it, else the batch probe and one probe per pinned test.
+compiledTestsReport : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Engine ->
+  ProbeBackend ->
+  Option NativeArmResults ->
+  <IO> List (String, Int, ExResult)
+compiledTestsReport options target pins engine backend merged =
+  let tests = filterTestsByName options.filter (nativeRawTests target.source)
+  let engineText = engineName engine
+  match armResultsFor engine merged
+    Some (NativeArmResults _ _ _ ordinary pinned) =>
+      nativeTestsWithPinnedErrors engineText pins tests ordinary pinned
+    None =>
+      let (ordinary, pinned) = nativeTestArms engine pins tests
+      let ordinaryResults =
+        runNativeTests backend target.path target.source ordinary
+      let pinnedResults =
+        map (t => runNativeTests backend target.path target.source [t]) pinned
+      nativeTestsWithPinnedErrors
+        engineText
+        pins
+        tests
+        ordinaryResults
+        pinnedResults
+
+notExpectedNativeError : String -> TargetPins -> (String, Int, Expr) -> Bool
+notExpectedNativeError engine pins (name, _, _) =
+  not (isExpectedNativeError engine pins name)
+
+-- Is [name] pinned as an expected error of the engine named [engine]?
+isExpectedNativeError : String -> TargetPins -> String -> Bool
+isExpectedNativeError engine pins name =
+  match targetPin pins TestPin name engine
+    Some pin => match pin.pinExpected
+      Some (ExpectError _) => True
+      _ => False
+    None => False
+
+export
+nativeTestArmsOf : TestOptions ->
+  TestTarget ->
+  TargetPins ->
+  Engine ->
+  Option (List (String, Int, Expr), List (String, Int, Expr))
+nativeTestArmsOf options target pins engine =
+  if runsTests options target then
+    Some
+      (nativeTestArms
+        engine
+        pins
+        (filterTestsByName options.filter (nativeRawTests target.source)))
+  else
+    None
+
+-- The ordinary tests, which run as one batch, and the tests pinned as an
+-- expected error of [engine], each of which runs on its own so that its abort
+-- cannot end the batch.
+nativeTestArms : Engine ->
+  TargetPins ->
+  List (String, Int, Expr) ->
+  (List (String, Int, Expr), List (String, Int, Expr))
+nativeTestArms engine pins tests = (
+  filterList (notExpectedNativeError (engineName engine) pins) tests,
+  filterList
+    ((name, _, _) => isExpectedNativeError (engineName engine) pins name)
+    tests,
+)
+
+-- Recombine the batch's results and each pinned test's own by source tuple, so
+-- later ordinary tests cannot vanish behind the known abort and duplicate
+-- unpinned names stay ordered.
+nativeTestsWithPinnedErrors : String ->
+  TargetPins ->
+  List (String, Int, Expr) ->
+  List ExResult ->
+  List (List ExResult) ->
+  List (String, Int, ExResult)
+nativeTestsWithPinnedErrors engine pins xs0 ordinary0 pinned0 = go xs0 ordinary0 pinned0
+  where
+    go [] _ _ = []
+    go ((name, line, _) :: rest) ordinary pinned =
+      if isExpectedNativeError engine pins name then match pinned
+        [result] :: pinnedRest =>
+          (name, line, result) :: go rest ordinary pinnedRest
+        _ :: pinnedRest =>
+          (name, line, noSelectedResult engine) :: go rest ordinary pinnedRest
+        [] => (name, line, noSelectedResult engine) :: go rest ordinary []
+      else match ordinary
+        [] => (name, line, noSelectedResult engine) :: go rest [] pinned
+        result :: ordinaryRest =>
+          (name, line, result) :: go rest ordinaryRest pinned
+
+noSelectedResult : String -> ExResult
+noSelectedResult engine =
+  Errored "\{engine} test runner returned no selected result"
+
+workerTestRows : EvalWorkerRows -> List (String, Int, ExResult)
+workerTestRows (EvalWorkerRows _ tests) = tests
+
+export
+testRowsForPins : List (Engine, String, Int, ExResult) ->
+  List (String, String, Int, ExResult)
+testRowsForPins [] = []
+testRowsForPins ((engine, name, line, result) :: rest) =
+  (engineName engine, name, line, result) :: testRowsForPins rest

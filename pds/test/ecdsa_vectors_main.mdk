@@ -364,31 +364,22 @@ runVerificationRows : Array Int ->
   List String ->
   Int ->
   <IO> Unit
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
--- lint-disable-next-line rule-threaded-invariant
-runVerificationRows _ _ _ _ _ _ _ [] _ = ()
-runVerificationRows counts seen maxId acceptIdx rejectIdx uniqueIdx publicIdx (row :: rest) lineNo =
-  let () =
-    runVerificationRow
-      counts
-      seen
-      maxId
-      acceptIdx
-      rejectIdx
-      uniqueIdx
-      publicIdx
-      lineNo
-      row
-  runVerificationRows
-    counts
-    seen
-    maxId
-    acceptIdx
-    rejectIdx
-    uniqueIdx
-    publicIdx
-    rest
-    (lineNo + 1)
+runVerificationRows counts seen maxId acceptIdx rejectIdx uniqueIdx publicIdx xs0 lineNo0 = go xs0 lineNo0
+  where
+    go [] _ = ()
+    go (row :: rest) lineNo =
+      let () =
+        runVerificationRow
+          counts
+          seen
+          maxId
+          acceptIdx
+          rejectIdx
+          uniqueIdx
+          publicIdx
+          lineNo
+          row
+      go rest (lineNo + 1)
 
 main : <Env, FileRead, IO, Sign "commit"> Unit
 main = match args ()

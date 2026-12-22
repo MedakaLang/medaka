@@ -1,5 +1,5 @@
 # META
-source_lines=58
+source_lines=59
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Decl, Loc(..)}
@@ -33,6 +33,7 @@ export
 parsedMetadata : ParsedSource -> ParseMetadata
 parsedMetadata (ParsedSource _ _ metadata) = metadata
 
+-- Each trailing comma, as the end position of the bracket that follows it.
 export
 metadataTrailingCommas : ParseMetadata -> List (Int, Int)
 metadataTrailingCommas (ParseMetadata commas _) = commas

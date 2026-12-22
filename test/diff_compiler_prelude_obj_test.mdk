@@ -1,6 +1,10 @@
 {- | Gate for the MEDAKA_PRELUDE_OBJ build fast path. Replaces
    diff_compiler_prelude_obj.sh.
 
+   By default every pinned fixture is built inline at -O0 and must produce its
+   value. `PRELUDE_OBJ_DEEP=1` (the nightly `compiler-breadth` job) runs the whole
+   sample at -O0 and -O2, inline and prebuilt.
+
    The inline link and the prebuilt-prelude link of each impl-heavy sample program
    must agree on exit status and output, and each pinned fixture must produce its
    value. The impl ABI of the selected interface must not carry a foreign
@@ -12,6 +16,7 @@
    produced binaries, which the interpreter does not bind. -}
 
 import string.{contains, startsWith, lines, words}
+import env as Env
 import hex.{encodeString}
 import path.{stem}
 import regex.{Regex, compileOrPanic, isMatch}
@@ -28,6 +33,9 @@ import test.{
   fail,
   pass,
 }
+
+deep : Unit -> <IO> Bool
+deep () = Env.getOr "PRELUDE_OBJ_DEEP" "0" == "1"
 
 -- Each spawn is graded on its exit code before its output is compared.
 buildExit : List String -> <Exec, IO> Result String Int
@@ -269,8 +277,37 @@ test "prelude_obj: unconstrained IA.szK impl ABI carries no foreign dictionary p
 test "prelude_obj: dynamic-arity probes typecheck and evaluate to their pins" =
   dynTest ()
 
-test "prelude_obj: inline and prebuilt-prelude links agree on every sample program" =
-  withScratchDir (w => expectAll [optRow w "-O0", optRow w "-O2"])
+-- One pinned fixture, built inline at -O0.
+pinRow : String -> String -> <Exec, IO, FileRead> Expectation
+pinRow w src =
+  let label = stem src
+  let bin = "\{w}/\{label}.pin"
+  match buildExit [
+    "MEDAKA_CLANG_OPT=-O0",
+    medakaBin (),
+    "build",
+    "--allow-internal",
+    src,
+    "-o",
+    bin,
+  ]
+    Err e => fail "\{label}: build did not run: \{e}"
+    Ok 0 => match runExit bin
+      Err e => fail "\{label}: run did not run: \{e}"
+      Ok (code, out) => expectEqual (0, pinOf label) (code, out)
+    Ok code => fail "\{label}: build failed (exit \{intToString code})"
+
+pinRows : String -> <Exec, IO, FileRead> Expectation
+pinRows w =
+  let pinned = filter (src => pinOf (stem src) /= "") (sampleSrcs ())
+  expectAll [
+    expectAtLeast 18 (length pinned),
+    expectEach (map (src => (stem src, pinRow w src)) pinned),
+  ]
+
+test "prelude_obj: every pinned program prints its value (and inline and prebuilt links agree on every sample, under PRELUDE_OBJ_DEEP=1)" = withScratchDir
+  (w =>
+    if deep () then expectAll [optRow w "-O0", optRow w "-O2"] else pinRows w)
 
 identityRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 identityRow w =

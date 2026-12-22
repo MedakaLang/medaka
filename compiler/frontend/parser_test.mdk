@@ -70,7 +70,11 @@ test "`export public` is told which word comes first" =
 test "definitions at the column of `where` are told to go deeper" =
   expectEqual
     "unexpected line break after `where`: the definitions of a `where` go on the lines after it, indented deeper than the `where`"
-    (parseMsg "total xs = go xs\n  where\n  go ys = ys\n")
+    (parseMsg """
+      total xs = go xs
+        where
+        go ys = ys
+      """)
 
 -- Reverting to eager rendering leaves these equal; they pin the TEXT, which
 -- must not move when rendering is deferred.
@@ -110,7 +114,12 @@ test "expect failure text survives to the diagnostic" =
     ]
     [
       parseMsg "main = (1 + 2\n",
-      parseMsg "main =\n  let x = 1\n    y = 2\n  x\n",
+      parseMsg """
+        main =
+          let x = 1
+            y = 2
+          x
+        """,
     ]
 
 test "renderFail of a plain message is that message" =
@@ -323,8 +332,19 @@ test "an `if` whose condition starts on the next line is told where it goes" =
       "the condition of an `if` begins on the `if` line, as in `if a > b then …`; a long condition continues onto the next line after a trailing operator such as `&&`",
     ]
     [
-      parseMsg "x =\n  if\n    a > b\n  then 1\n  else 2\n",
-      parseMsg "f a b = if\n  a > b\n  then 1\n  else 2\n",
+      parseMsg """
+        x =
+          if
+            a > b
+          then 1
+          else 2
+        """,
+      parseMsg """
+        f a b = if
+          a > b
+          then 1
+          else 2
+        """,
     ]
 
 test "a clause guarded with `if` is told how a clause is guarded" =
@@ -335,8 +355,16 @@ test "a clause guarded with `if` is told how a clause is guarded" =
       "expected `:` or `=` after the definition head",
     ]
     [
-      parseMsg "sign x if x > 0 = 1\nsign _ = 0\n",
-      parseMsg "main = go 1\n  where\n    go x if x > 0 = 1\n    go _ = 0\n",
+      parseMsg """
+        sign x if x > 0 = 1
+        sign _ = 0
+        """,
+      parseMsg """
+        main = go 1
+          where
+            go x if x > 0 = 1
+            go _ = 0
+        """,
       parseMsg "sign x then 1\n",
     ]
 
@@ -568,36 +596,113 @@ test "a failure inside a statement or an argument is reported where it lies" =
       Some (2, 6, "unexpected line break; expected `then`"),
     ]
     (map parseVerdict [
-      "main =\n  let f c = [1, ..c]\n  f []\n",
-      "main =\n  let v =\n    foo [1, 2\n  v\n",
-      "main = match 1\n  1 =>\n    let v =\n      foo [1, ..c]\n    v\n  _ => 2\n",
+      """
+        main =
+          let f c = [1, ..c]
+          f []
+        """,
+      """
+        main =
+          let v =
+            foo [1, 2
+          v
+        """,
+      """
+        main = match 1
+          1 =>
+            let v =
+              foo [1, ..c]
+            v
+          _ => 2
+        """,
       "main = f (zip [0..<3] [])\n",
       "main = zip [0..<3] []\n",
-      "main =\n  if x\n  elif y\n    1\n  else 2\n",
+      """
+        main =
+          if x
+          elif y
+            1
+          else 2
+        """,
     ])
 
 prescanTriggers : List (String, String)
 prescanTriggers = [
   ("lexerr_unterminated_string", "main = println \"abc\n"),
   ("bangeq", "main = println (1 != 2)\n"),
-  ("let_mut", "main =\n  let mut x = 1\n  println x\n"),
-  ("record_decl_oneline", "record P : Int\n\nmain = println 1\n"),
-  ("ctxkw_let_toplevel", "let = 5\n\nmain = println 1\n"),
-  ("function_keyword", "f = function x => x\n\nmain = println 1\n"),
+  ("let_mut", """
+    main =
+      let mut x = 1
+      println x
+    """),
+  ("record_decl_oneline", """
+    record P : Int
+
+    main = println 1
+    """),
+  ("ctxkw_let_toplevel", """
+    let = 5
+
+    main = println 1
+    """),
+  ("function_keyword", """
+    f = function x => x
+
+    main = println 1
+    """),
   (
     "inline_let_missing_in",
-    "f x = if x then 1 else let y = 2 y\n\nmain = println 1\n",
+    """
+      f x = if x then 1 else let y = 2 y
+
+      main = println 1
+      """,
   ),
-  ("hs_case_of", "f x = case x of\n  1 => 2\n\nmain = println 1\n"),
+  ("hs_case_of", """
+    f x = case x of
+      1 => 2
+
+    main = println 1
+    """),
   ("backtick_infix", "main = println (1 `add` 2)\n"),
-  ("match_with", "f x = match x with\n  1 => 2\n\nmain = println 1\n"),
-  ("let_rec_with", "f = let rec g = 1 with h = 2 in g\n\nmain = println 1\n"),
-  ("block_comment", "/* hi */\n\nmain = println 1\n"),
+  ("match_with", """
+    f x = match x with
+      1 => 2
+
+    main = println 1
+    """),
+  ("let_rec_with", """
+    f = let rec g = 1 with h = 2 in g
+
+    main = println 1
+    """),
+  ("block_comment", """
+    /* hi */
+
+    main = println 1
+    """),
   ("star_star", "main = println (2 ** 3)\n"),
-  ("hs_sig_coloncolon", "f :: Int\n\nmain = println 1\n"),
-  ("brace_block", "f x = if x { 1 } else 2\n\nmain = println 1\n"),
-  ("foreign_kw_def", "def f():\n  1\n\nmain = println 1\n"),
-  ("for_loop", "main =\n  for x in [1, 2]\n    println x\n"),
+  ("hs_sig_coloncolon", """
+    f :: Int
+
+    main = println 1
+    """),
+  ("brace_block", """
+    f x = if x { 1 } else 2
+
+    main = println 1
+    """),
+  ("foreign_kw_def", """
+    def f():
+      1
+
+    main = println 1
+    """),
+  ("for_loop", """
+    main =
+      for x in [1, 2]
+        println x
+    """),
 ]
 
 prescanParityRow : (String, String) -> (String, Expectation)
@@ -615,7 +720,11 @@ test "prescanError fires on each removed-construct trigger, agreeing with parseR
 test "prescanError is silent on a clean program and on a record used as an identifier" = expectAll
   [
     expectNone (prescanVerdict "main = println 1\n"),
-    expectNone (prescanVerdict "record = 3\n\nmain = println 1\n"),
+    expectNone (prescanVerdict """
+      record = 3
+
+      main = println 1
+      """),
   ]
 
 -- ── declaration attributes ────────────────────────────────────────────────
@@ -644,42 +753,83 @@ parsesOk src = expectEqual "parsed" (parseMsg src)
 test "a bare @deprecated keeps its spelling as AttrDeprecated None" =
   expectEqual
     "@deprecated"
-    (attrOutcome "@deprecated\nold : Int -> Int\nold x = x\n")
+    (attrOutcome """
+      @deprecated
+      old : Int -> Int
+      old x = x
+      """)
 
 test "@deprecated with a message keeps the message" =
   expectEqual
     "@deprecated \"use new\""
-    (attrOutcome "@deprecated \"use new\"\nold : Int -> Int\nold x = x\n")
+    (attrOutcome """
+      @deprecated "use new"
+      old : Int -> Int
+      old x = x
+      """)
 
 test "the known bare attributes parse to themselves" = expectAll [
-  expectEqual "@inline" (attrOutcome "@inline\nf : Int -> Int\nf x = x\n"),
-  expectEqual "@must_use" (attrOutcome "@must_use\nf : Int -> Int\nf x = x\n"),
-  expectEqual "@noinline" (attrOutcome "@noinline\nf : Int -> Int\nf x = x\n"),
+  expectEqual "@inline" (attrOutcome """
+    @inline
+    f : Int -> Int
+    f x = x
+    """),
+  expectEqual "@must_use" (attrOutcome """
+    @must_use
+    f : Int -> Int
+    f x = x
+    """),
+  expectEqual "@noinline" (attrOutcome """
+    @noinline
+    f : Int -> Int
+    f x = x
+    """),
 ]
 
 test "an unknown attribute name is a located error, never @inline" =
   expectEqual
     "error at 1:0: unknown declaration attribute `@foo`; the attributes are `@deprecated \"msg\"`, `@inline`, `@must_use` and `@noinline`"
-    (attrOutcome "@foo\ndouble : Int -> Int\ndouble x = x * 2\n")
+    (attrOutcome """
+      @foo
+      double : Int -> Int
+      double x = x * 2
+      """)
 
 test "a misspelt @deprecated is a located error that names the misspelling" =
   expectEqual
     "error at 3:0: unknown declaration attribute `@deprecatd`; the attributes are `@deprecated \"msg\"`, `@inline`, `@must_use` and `@noinline`"
     (attrOutcome
-      "main = println 1\n\n@deprecatd \"use triple\"\nhalve : Int -> Int\nhalve x = x / 2\n")
+      """
+        main = println 1
+
+        @deprecatd "use triple"
+        halve : Int -> Int
+        halve x = x / 2
+        """)
 
 test "an attribute that takes no message is an error when given one" =
   expectEqual
     "error at 1:0: `@inline` takes no message"
-    (attrOutcome "@inline \"use x\"\nf : Int -> Int\nf x = x\n")
+    (attrOutcome """
+      @inline "use x"
+      f : Int -> Int
+      f x = x
+      """)
 
 test "a second authority qualifier after a type is refused at that @" =
   expectEqual
     "error at 1:45: a type takes one authority qualifier"
-    (attrOutcome "idp : (p : String) -> <FileRead p> String @p @p\nidp p = p\n")
+    (attrOutcome """
+      idp : (p : String) -> <FileRead p> String @p @p
+      idp p = p
+      """)
 
 test "a single authority qualifier before an attribute line still parses" =
-  parsesOk "f : (p : String) -> String @p\n@inline\nf s = s\n"
+  parsesOk """
+    f : (p : String) -> String @p
+    @inline
+    f s = s
+    """
 
 -- ── extern `bind` clauses under a wrapped signature ─────────────────────────
 -- The clauses of the first declaration, if it is an extern, as `host symbol`
@@ -698,34 +848,85 @@ test "clauses parse under a signature wrapped at any continuation column" = expe
     expectEqual
       "c f_impl; 2 decls"
       (externBindsText
-        "extern f : (u : String) ->\n  (r : Int) ->\n  <FFI \"c\"> String\n  bind c \"f_impl\"\n\nmain = 1\n"),
+        """
+          extern f : (u : String) ->
+            (r : Int) ->
+            <FFI "c"> String
+            bind c "f_impl"
+
+          main = 1
+          """),
     expectEqual
       "c f_impl; 2 decls"
       (externBindsText
-        "extern f : (u : String) ->\n    (r : Int) ->\n    <FFI \"c\"> String\n  bind c \"f_impl\"\n\nmain = 1\n"),
+        """
+          extern f : (u : String) ->
+              (r : Int) ->
+              <FFI "c"> String
+            bind c "f_impl"
+
+          main = 1
+          """),
     expectEqual
       "c f_impl, js fImpl; 2 decls"
       (externBindsText
-        "extern f : (u : String) ->\n    (r : Int) ->\n    <FFI \"c\"> String\n  bind c \"f_impl\"\n  bind js \"fImpl\"\n\nmain = 1\n"),
+        """
+          extern f : (u : String) ->
+              (r : Int) ->
+              <FFI "c"> String
+            bind c "f_impl"
+            bind js "fImpl"
+
+          main = 1
+          """),
     expectEqual
       "c f_impl; 2 decls"
       (externBindsText
-        "extern f : (u : String) ->\n  (r : Int) ->\n  <FFI \"c\"> String\n    bind c \"f_impl\"\n\nmain = 1\n"),
+        """
+          extern f : (u : String) ->
+            (r : Int) ->
+            <FFI "c"> String
+              bind c "f_impl"
+
+          main = 1
+          """),
     expectEqual
       "c f_impl; 2 decls"
       (externBindsText
-        "extern f : String ->\n  Int -> <FFI \"c\"> String\n  bind c \"f_impl\"\n\nmain = 1\n"),
+        """
+          extern f : String ->
+            Int -> <FFI "c"> String
+            bind c "f_impl"
+
+          main = 1
+          """),
     expectEqual
       "c f_impl; 2 decls"
       (externBindsText
-        "extern f : String ->\n  Int ->\n    Bool ->\n      <FFI \"c\"> String\n  bind c \"f_impl\"\n\nmain = 1\n"),
+        """
+          extern f : String ->
+            Int ->
+              Bool ->
+                <FFI "c"> String
+            bind c "f_impl"
+
+          main = 1
+          """),
   ]
 
 test "a top-level `bind` after a wrapped extern's clauses is its own declaration" =
   expectEqual
     "c f_impl; 3 decls"
     (externBindsText
-      "extern f : String ->\n  Int ->\n  <FFI \"c\"> String\n  bind c \"f_impl\"\n\nbind : Int -> Int\nbind x = x\n")
+      """
+        extern f : String ->
+          Int ->
+          <FFI "c"> String
+          bind c "f_impl"
+
+        bind : Int -> Int
+        bind x = x
+        """)
 
 -- A non-located parse must not read the span offsets of the last located one.
 
@@ -752,11 +953,17 @@ afterLocatedResult userSrc =
   resultLocText (parseResult "x = y\n")
 
 test "parse spans do not depend on the located parse before it" =
-  expectEqual (afterLocated "longname = 1\nb = 2\n") (afterLocated "q = 0\n")
+  expectEqual (afterLocated """
+    longname = 1
+    b = 2
+    """) (afterLocated "q = 0\n")
 
 test "parseResult spans do not depend on the located parse before it" =
   expectEqual
-    (afterLocatedResult "longname = 1\nb = 2\n")
+    (afterLocatedResult """
+      longname = 1
+      b = 2
+      """)
     (afterLocatedResult "q = 0\n")
 
 locTuple : Option Loc -> Option (Int, Int, Int, Int)
@@ -813,7 +1020,7 @@ test "retained P after Q and unlocated parsing equals cold P" =
 
 test "discarded variant update speculation contributes exactly one comma" =
   expectOkThen
-    (p => expectEqual ([(1, 18)], []) (metadataPair p))
+    (p => expectEqual ([(1, 20)], []) (metadataPair p))
     (parsePublished "main = Box { [1, 2,] }\n")
 
 test "discarded variant update speculation contributes exactly one field unit" =
@@ -842,7 +1049,10 @@ test "raw operator RHS fallback discards cues from its failed operand" =
   expectAll [expectEqual "ok" (fst outcome), expectEqual ([], []) cues]
 
 test "a failed match arm restores its entry cues" =
-  let (outcome, cues) = boundedCues "main = match x\n  [1, 2,]\n"
+  let (outcome, cues) = boundedCues """
+    main = match x
+      [1, 2,]
+    """
   expectAll [
     expectEqual
       "fatal: expected `=>` after the match pattern or guard"
@@ -1078,22 +1288,44 @@ interface Shape a where
   expectAll [
     expectEqual "ok" (parseStatus wrapped),
     expectEqual (formatSource oneLine) (formatSource wrapped),
-    expectEqual "error: expected a type" (parseStatus "f :\n  = 3\n"),
+    expectEqual "error: expected a type" (parseStatus """
+      f :
+        = 3
+      """),
   ]
 
 test "`()` where a type goes names `Unit`" = expectAll [
   expectEqual
     "error: `()` is a value, not a type; its type is written `Unit`"
-    (parseStatus "pwd : () -> String\npwd () = \"/\"\n"),
+    (parseStatus """
+      pwd : () -> String
+      pwd () = "/"
+      """),
   expectEqual
     "error: `()` is a value, not a type; its type is written `Unit`"
-    (parseStatus "f : Int -> ()\nf _ = ()\n"),
-  expectEqual "ok" (parseStatus "f : Unit -> (Int, Int)\nf () = (1, 2)\n"),
+    (parseStatus """
+      f : Int -> ()
+      f _ = ()
+      """),
+  expectEqual "ok" (parseStatus """
+    f : Unit -> (Int, Int)
+    f () = (1, 2)
+    """),
 ]
 
 test "a wrapped signature line indented less than the first names the indentation" =
-  let dedented = "f : Int ->\n      String ->\n    Bool\nf x y = True\n"
-  let aligned = "f : Int ->\n      String ->\n      Bool\nf x y = True\n"
+  let dedented = """
+    f : Int ->
+          String ->
+        Bool
+    f x y = True
+    """
+  let aligned = """
+    f : Int ->
+          String ->
+          Bool
+    f x y = True
+    """
   expectAll [
     expectEqual "ok" (parseStatus aligned),
     expectEqual
@@ -1125,10 +1357,16 @@ test "an annotated lambda parameter without parentheses names the spelling" = ex
 test "row variables joined with a comma name the `|` spelling" = expectAll [
   expectEqual
     "ok"
-    (parseStatus "both : (Unit -> <a> Unit) -> <a | b> Unit\nboth f = f ()\n"),
+    (parseStatus """
+      both : (Unit -> <a> Unit) -> <a | b> Unit
+      both f = f ()
+      """),
   expectEqual
     "error: unexpected `,`; the variables of an effect row are joined with `|`, as in `<a | b>`"
-    (parseStatus "both : (Unit -> <a> Unit) -> <a, b> Unit\nboth f = f ()\n"),
+    (parseStatus """
+      both : (Unit -> <a> Unit) -> <a, b> Unit
+      both f = f ()
+      """),
 ]
 
 test "a where on its own line may close a body that begins on the line after =" =
@@ -1156,7 +1394,12 @@ test "a where on its own line may close a body that begins on the line after =" 
     expectEqual (formatSource block) (formatSource (formatSource block)),
     expectEqual
       "error: unexpected `where`"
-      (parseStatus "f s =\n  g s\nwhere\n  g x = 1\n"),
+      (parseStatus """
+        f s =
+          g s
+        where
+          g x = 1
+        """),
   ]
 
 -- `fmt` writes a `where` under a body that is one match at the arms' column.
@@ -1182,7 +1425,11 @@ test "a where at the column of a match's arms ends the arms and scopes over the 
     expectEqual under (formatSource under),
     expectEqual
       "error: `where` is a reserved keyword and cannot name a variable or pattern; rename it to `where_`"
-      (parseStatus "f n = match n\n  where\n    g y = 1\n"),
+      (parseStatus """
+        f n = match n
+          where
+            g y = 1
+        """),
   ]
 
 -- `fmt` writes a `where` under a body that is one `do` at the statements' column.
@@ -1226,7 +1473,12 @@ test "a where at the column of a do block's statements ends them and scopes over
     expectEqual deferred (formatSource deferred),
     expectEqual
       "error: a `do` block must end in an expression, not a binding; add the expression whose value the block should have"
-      (parseStatus "f x = do\n  y <- g x\n  where\n    h z = 1\n"),
+      (parseStatus """
+        f x = do
+          y <- g x
+          where
+            h z = 1
+        """),
   ]
 
 test "a brace-opened record with no base is answered with the constructor form" = expectAll
@@ -1245,7 +1497,12 @@ test "the guard of fmt --write says what the parser says of text that does not p
     expectEqual None (formattedParseFault "f n = n\n"),
     expectEqual
       (Some "unexpected `where`")
-      (formattedParseFault "f s =\n  g s\nwhere\n  g x = 1\n"),
+      (formattedParseFault """
+        f s =
+          g s
+        where
+          g x = 1
+        """),
   ]
 
 test "formatting an or-pattern is stable and keeps parentheses where needed" =
@@ -1302,10 +1559,26 @@ test "a range pattern mixing a byte bound with an integer or character bound is 
   expectEqual
     (msg, msg, msg, "parsed")
     (
-      parseMsg "f x = match x\n  b'a'..=122 => 1\n  _ => 0\n",
-      parseMsg "f x = match x\n  48..=b'z' => 1\n  _ => 0\n",
-      parseMsg "f x = match x\n  'a'..=b'z' => 1\n  _ => 0\n",
-      parseMsg "f x = match x\n  b'a'..=b'z' => 1\n  _ => 0\n",
+      parseMsg """
+        f x = match x
+          b'a'..=122 => 1
+          _ => 0
+        """,
+      parseMsg """
+        f x = match x
+          48..=b'z' => 1
+          _ => 0
+        """,
+      parseMsg """
+        f x = match x
+          'a'..=b'z' => 1
+          _ => 0
+        """,
+      parseMsg """
+        f x = match x
+          b'a'..=b'z' => 1
+          _ => 0
+        """,
     )
 
 -- ── annotated binding patterns ────────────────────────────────────────────
@@ -1463,7 +1736,12 @@ test "a let inside an expression without its in says which form it is" = expectE
         (Err (letNeedsIn ")", (3, 20)))
         (rejection
           (parseResult
-            "main =\n  let t = (let a = 1\n               a + 2)\n  t\n")),
+            """
+              main =
+                let t = (let a = 1
+                             a + 2)
+                t
+              """)),
     ),
     (
       "a lambda body in parentheses",
@@ -1482,7 +1760,13 @@ test "a let inside an expression without its in says which form it is" = expectE
       expectEqual
         (Err (letNeedsIn ")", (5, 2)))
         (rejection
-          (parseResult "main =\n  println (\n    let a = 1\n    a + 1\n  )\n")),
+          (parseResult """
+            main =
+              println (
+                let a = 1
+                a + 1
+              )
+            """)),
     ),
     (
       "outside brackets, no word of them",
@@ -1522,7 +1806,10 @@ test "a capitalised name after a lower-case name and a dot says how a module is 
           "`json.Json` is not a type; if `json` is a module, name what it exports through a capitalised alias: `import json as M`, then `M.Json`",
           (1, 4),
         ))
-        (rejection (parseResult "f : json.Json -> Int\nf _ = 1\n")),
+        (rejection (parseResult """
+          f : json.Json -> Int
+          f _ = 1
+          """)),
     ),
   ]
 
@@ -1533,7 +1820,10 @@ test "a field access, an alias-qualified name and a type variable still parse" =
       [
         ("a field", "f r = r.name\n"),
         ("an alias", "f = P.Null\n"),
-        ("an aliased type", "f : J.Json -> a -> a\nf _ x = x\n"),
+        ("an aliased type", """
+          f : J.Json -> a -> a
+          f _ x = x
+          """),
       ])
 
 test "a let with its in, and a let that starts a line of a block, still parse" =
@@ -1543,7 +1833,11 @@ test "a let with its in, and a let that starts a line of a block, still parse" =
       [
         ("in parentheses", "f = (let a = 1 in a + 2)\n"),
         ("a lambda body", "f = (x => let y = x + 1 in y * 2)\n"),
-        ("a block", "f x =\n  let y = x + 1\n  y * 2\n"),
+        ("a block", """
+          f x =
+            let y = x + 1
+            y * 2
+          """),
         ("a pattern", "f p = (let (a, b) = p in a + b)\n"),
         ("a function", "f = (let g n = n + 1 in g 2)\n"),
         ("an annotation", "f = (let a : Int = 1 in a)\n"),
@@ -1578,8 +1872,17 @@ test "a character an editor does not show is named by its code point" = expectEa
   ]
 
 test "a do bind takes its expression on the next, deeper line" =
-  let oneLine = "f = do\n  x <- Some 7\n  pure x\n"
-  let wrapped = "f = do\n  x <-\n    Some 7\n  pure x\n"
+  let oneLine = """
+    f = do
+      x <- Some 7
+      pure x
+    """
+  let wrapped = """
+    f = do
+      x <-
+        Some 7
+      pure x
+    """
   expectAll [
     expectTrue (isOk (parseResult wrapped)),
     expectEqual (formatSource oneLine) (formatSource wrapped),
@@ -1629,6 +1932,123 @@ test "a signature whose colon begins the next line says where the colon goes" =
       "expected a type",
     ]
     [
-      parseMsg "double\n  : Int -> Int\ndouble x = x * 2\n",
+      parseMsg """
+        double
+          : Int -> Int
+        double x = x * 2
+        """,
       parseMsg "main = 1 : 2\n",
     ]
+
+-- The one brace literal [text] holds, after `x = `, as the error it is refused
+-- with: its column and its message.
+braceVerdict : String -> Option (Int, String)
+braceVerdict text =
+  map ((_, col, msg) => (col, msg)) (parseVerdict "x = \{text}\n")
+
+refusedAt : String -> Int -> String -> (String, Expectation)
+refusedAt text col msg =
+  (text, expectEqual (Some (col, msg)) (braceVerdict text))
+
+test "a brace literal that mixes kinds is refused at the item that does not fit" = expectEach
+  [
+    refusedAt
+      "Set { 1, 2 => 3 }"
+      13
+      "`Set { ... }` is a set literal here and cannot hold a `key => value` entry; write a single element",
+    refusedAt
+      "Set { 1, a = 2 }"
+      13
+      "`Set { ... }` is a set literal here and cannot hold the field `a = ...`; write a single element",
+    refusedAt
+      "Set { 1, a, b, 2 => 3 }"
+      19
+      "`Set { ... }` is a set literal here and cannot hold a `key => value` entry; write a single element",
+    refusedAt
+      "Map { 1 => 2, 7 }"
+      18
+      "`Map { ... }` is a map literal here and cannot hold a single element; write `key => value`",
+    refusedAt
+      "Map { 1 => 2, a = 3 }"
+      18
+      "`Map { ... }` is a map literal here and cannot hold the field `a = ...`; write `key => value`",
+    refusedAt
+      "Map { k, 1 => 2 }"
+      10
+      "`Map { ... }` is a map literal here and cannot hold a single element; write `key => value`",
+    refusedAt
+      "P { a = 1, 7 }"
+      15
+      "`P { ... }` is a record literal here and cannot hold a single element; write `field = value`",
+    refusedAt
+      "P { a = 1, 7 => 8 }"
+      15
+      "`P { ... }` is a record literal here and cannot hold a `key => value` entry; write `field = value`",
+    refusedAt
+      "P { a = 1, _ }"
+      15
+      "`P { ... }` is a record literal here and cannot hold a single element; write `field = value`",
+  ]
+
+test "no alternative swallows the refusal of a mixed brace literal" =
+  expectEach
+    (map
+      ((name, before, after) =>
+        let src = "\{before}Set { 1, 2 => 3 }\{after}"
+        (
+          name,
+          match parseVerdict src
+            Some (_, _, msg) =>
+              expectTextContainsAll ["`Set { ... }` is a set literal"] msg
+            None => expectEqual "refused" "parsed",
+        ))
+      [
+        ("an application argument", "x = f a ", " b\n"),
+        ("a parenthesised argument", "x = f (g ", ") b\n"),
+        ("a list element", "x = [1, ", ", 2]\n"),
+        ("a nested brace", "x = P { a = ", ", b }\n"),
+        ("the base of an update", "x = P { ", " | a = 1 }\n"),
+        ("an operand", "x = 1 + ", "\n"),
+        ("a block statement", "x =\n  let a = 1\n  f ", "\n  a\n"),
+        ("a do bind", "x = do\n  y <- ", "\n  pure y\n"),
+        ("a do binding position", "x = do\n  ", " <- e\n  pure y\n"),
+        ("a match arm", "x = match y\n  1 => ", "\n  _ => z\n"),
+        ("a match scrutinee", "x = match ", "\n  _ => z\n"),
+        ("a condition", "x = if ", " then 1 else 2\n"),
+        ("a lambda body", "x = y => ", "\n"),
+        ("a guard", "f x\n  | ", " = 1\n"),
+        ("a where", "x = y\n  where\n    y = ", "\n"),
+        ("an interpolation", "x = \"\\{", "}\"\n"),
+      ])
+
+-- The shape a brace literal was read as, with its items counted.
+braceShape : String -> String
+braceShape text = match parseResult "x = \{text}\n"
+  Ok [DFunDef _ _ _ e _ _] => match stripLocE e
+    ERecordCreate _ _ fs => "record of \{length fs}"
+    EMapLit _ kvs => "map of \{length kvs}"
+    ESetLit _ es => "set of \{length es}"
+    _ => "another expression"
+  Ok _ => "not one definition"
+  Err e => "error: \{parseErrorMessage e}"
+
+test "a brace literal of one kind keeps every item" =
+  expectEqual
+    [
+      "record of 2",
+      "record of 3",
+      "set of 2",
+      "set of 0",
+      "map of 2",
+      "set of 3",
+      "set of 2",
+    ]
+    (map braceShape [
+      "P { a = 1, b }",
+      "P { a, b, c = 1 }",
+      "P { a, b }",
+      "Set {}",
+      "Map { 1 => 2, k => v }",
+      "Set { a, 1, b }",
+      "Set { 1, (y => y) }",
+    ])

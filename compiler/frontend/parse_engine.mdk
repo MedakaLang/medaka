@@ -340,11 +340,14 @@ withDepth limit problem p = ParserE (ctx pos =>
     ctx.pcDepth := depth
     r)
 
+-- Record the trailing comma at token [p] as the end position of the token after
+-- it, the bracket that closes the list.  A literal's own span ends there too,
+-- so the printer finds the comma without knowing where the last element ends.
 export
 recordTrailingComma : Int -> ParserE e Unit
 recordTrailingComma p = ParserE (ctx pos =>
-  let (Loc _ sl sc _ _) = locOfSpan ctx p (p + 1)
-  ctx.pcCommas := (sl, sc) :: !ctx.pcCommas
+  let (Loc _ _ _ el ec) = locOfSpan ctx (p + 1) (p + 2)
+  ctx.pcCommas := (el, ec) :: !ctx.pcCommas
   POk () pos)
 
 export

@@ -18,7 +18,7 @@ export TMPDIR := $(shell mkdir -p $(MEDAKA_SCRATCH) 2>/dev/null && echo $(MEDAKA
 # compiler/tools/run_cache_test.mdk clears this for the runs it spawns.
 export MEDAKA_NO_RUN_CACHE ?= 1
 
-.PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census
+.PHONY: engines-doc medaka emitter seed bootstrap seed-health check-self test gates snapshot-check preflight ci clean help docs-links docs-index gen-ci agent-doc-symbols pr-helper-test fmt-clean-census cli-conformance-census diag-census first-hour-census comment-census arch-census slop-census dup-census dist o2-survivor-census alloc-census retain-census doc-census bytes-census lint-expiry-census
 
 ## medaka  — build the native `medaka` CLI.
 ##           WARM (./medaka_emitter present): 2-stage rebuild from current source,
@@ -160,9 +160,6 @@ inlang-steps: $(INLANG_SELECTED)
 ## compiles each file's closure on its own.
 
 # inlang-steps: begin (test/preflight.sh derives its file set from the lines between these markers)
-inlang-ported:
-	sh test/diff_compiler_ported.sh
-
 inlang-report-names:
 	python3 test/alloc_census/report_names_test.py
 
@@ -183,7 +180,7 @@ inlang-stdlib-suite-test:
 	./medaka test --native test/stdlib_suite_test.mdk
 
 ## The one DIRECTORY target, and the only thing anywhere that reaches
-## `checkTestMdkRoster` (compiler/driver/medaka_cli.mdk): the roster check runs
+## `checkTestMdkRoster` (compiler/tools/test_walk.mdk): the roster check runs
 ## inside `runTestManyTargets`, which only a multi-target/directory invocation
 ## takes, so with file targets alone its "git-tracked but never walked" arm was
 ## dead code. Directory discovery walks all tracked `compiler/types/*_test.mdk`
@@ -204,8 +201,19 @@ inlang-stdlib-suite-test:
 inlang-types:
 	./medaka test compiler/types
 
-inlang-extern-core-test:
-	./medaka test compiler/ir/extern_lower_test.mdk
+## `noInlineFnNames` carries `@noinline` from the declarations to the LLVM
+## emitter; no entry imports this sibling.
+##
+## The pass runner runs passes in list order and captures a dump only for a named
+## pass; no entry imports this sibling.
+##
+## The Core IR lint fires each rule on a bad program and stays silent on its good
+## twin; no entry imports this sibling.
+##
+## The Core IR walk rewrites, folds and collects binders over every `CExpr`
+## constructor; no entry imports this sibling.
+inlang-ir-core-tests:
+	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
@@ -224,14 +232,8 @@ inlang-support-sexp-value-test:
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk
 
-inlang-support-diag-codes-test:
-	./medaka test compiler/support/diag_codes_test.mdk
-
-inlang-support-diag-codes-doc-test:
-	./medaka test compiler/support/diag_codes_doc_test.mdk
-
-inlang-support-pinned-paths-test:
-	./medaka test compiler/support/pinned_paths_test.mdk
+inlang-support-diag-tests:
+	./medaka test compiler/support/diag_codes_test.mdk compiler/support/diag_codes_doc_test.mdk compiler/support/pinned_paths_test.mdk
 
 inlang-ir-dce-test:
 	./medaka test compiler/ir/dce_test.mdk compiler/ir/constructor_facts_test.mdk
@@ -242,31 +244,11 @@ inlang-ir-dce-test:
 inlang-ir-core-ir-sexp-test:
 	./medaka test compiler/ir/core_ir_sexp_test.mdk
 
-## `noInlineFnNames` carries `@noinline` from the declarations to the LLVM
-## emitter; no entry imports this sibling.
-inlang-ir-core-ir-lower-test:
-	./medaka test compiler/ir/core_ir_lower_test.mdk
-
-## The pass runner runs passes in list order and captures a dump only for a named
-## pass; no entry imports this sibling.
-inlang-ir-core-pass-test:
-	./medaka test compiler/ir/core_pass_test.mdk
-
 ## Core optimization tests cover trivial-call unfolding, static-argument copies
 ## and dictionary specialization.
 ## No entry imports these siblings.
 inlang-ir-core-opt-unfold-test:
 	./medaka test compiler/ir/core_opt_unfold_test.mdk compiler/ir/core_opt_simplify_test.mdk compiler/ir/core_opt_inline_test.mdk compiler/ir/core_opt_lift_test.mdk compiler/ir/core_opt_static_test.mdk compiler/ir/core_opt_devirt_test.mdk compiler/ir/core_opt_static_args_test.mdk compiler/ir/core_specialize_test.mdk
-
-## The Core IR lint fires each rule on a bad program and stays silent on its good
-## twin; no entry imports this sibling.
-inlang-ir-core-lint-test:
-	./medaka test compiler/ir/core_lint_test.mdk
-
-## The Core IR walk rewrites, folds and collects binders over every `CExpr`
-## constructor; no entry imports this sibling.
-inlang-ir-core-walk-test:
-	./medaka test compiler/ir/core_walk_test.mdk
 
 inlang-eval-eval-test:
 	./medaka test compiler/eval/eval_test.mdk
@@ -274,20 +256,34 @@ inlang-eval-eval-test:
 ## The shared free-variable walker in trmc_analysis.mdk drives TRMC safety and
 ## LLVM closure capture. Its sibling is outside the test roster
 ## for compiler/types and otherwise has no runner.
-inlang-backend-trmc-analysis-test:
-	./medaka test compiler/backend/trmc_analysis_test.mdk
+##
+## Both emitters and core_validate import the extern catalog, but no entry
+## imports its sibling, which checks every row against runtime.mdk, the wasm
+## emitter's output and the interpreter.  The registry gate
+## diff_compiler_capability_matrix runs extern_catalog_gate_test.mdk.
+##
+## The immutable implementation-clause partition consumed by both emitters;
+## no entry imports this data-only sibling.
+##
+## Or-pattern arms of llvm_emit.mdk: a shared arm body is emitted once in its
+## join block, against a control walker whose ten separate arms emit it ten times.
+##
+## Calling conventions of llvm_emit.mdk: a function only its module calls
+## directly is fastcc; musttail partners of another prototype, and a function
+## that tail calls through a closure, stay tailcc.
+##
+## Byte literals of llvm_emit.mdk: a byte literal emits as the IR of the same
+## `U8` integer word.
+##
+## The LLVM runtime preamble (backend/llvm_preamble.mdk): each row renders as
+## the declaration its parts describe, and the registry checks calls against it.
+inlang-backend-llvm-emit-tests:
+	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk
 
 ## support/hooks.mdk has no importer until the first hooks consumer lands, so
 ## no entry's closure reaches it.
 inlang-support-hooks-check:
 	./medaka check compiler/support/hooks.mdk
-
-## Both emitters and core_validate import the extern catalog, but no entry
-## imports its sibling, which checks every row against runtime.mdk, the wasm
-## emitter's output and the interpreter.  The registry gate
-## diff_compiler_capability_matrix runs extern_catalog_gate_test.mdk.
-inlang-backend-extern-catalog-test:
-	./medaka test compiler/backend/extern_catalog_test.mdk
 
 ## compiler/backend/hash_digest_test.mdk pins the `hashStringHex` / `hashFile`
 ## digests against vectors computed outside the engine; no entry imports it.
@@ -301,13 +297,21 @@ inlang-backend-bytecode-isa-test:
 inlang-backend-bytecode-frames-test:
 	./medaka test compiler/backend/dispatch_reach_test.mdk compiler/backend/bc_frames_test.mdk
 
-inlang-backend-hash-digest-test:
-	./medaka test --native compiler/backend/hash_digest_test.mdk
+## Char comparisons inline as tagged-word compares (RScalar "Char", #2356 family).
+## Native-only: the claim is about the emitted icmp.
+##
+## Solved Int arithmetic returned through polymorphic calls must take the checked
+## inline emitter path; the sibling is native-only and has no other runner.
+inlang-backend-llvm-native-tests:
+	./medaka test --native compiler/backend/llvm_emit_char_cmp_test.mdk compiler/backend/llvm_emit_arith_test.mdk compiler/backend/hash_digest_test.mdk
 
 ## The per-extern engine matrix and its drift guard (an effectful extern the
 ## oracle binds that `run` does not); no entry imports the module or its sibling.
-inlang-tools-engine-table-test:
-	./medaka test --native compiler/tools/engine_table_test.mdk
+##
+## The built-in wall's derived pin: every profile x every NotProvided catalog
+## row is refused with the row's reason. Native: each pair spawns `medaka`.
+inlang-tools-target-native-tests:
+	./medaka test --native compiler/tools/engine_table_test.mdk compiler/tools/target_check_test.mdk
 
 ## The programs on docs/guide/11-writing-scripts.md live under
 ## test/guide_scripts/; no entry imports the test that runs them and checks
@@ -337,86 +341,41 @@ inlang-backend-emit-plan-test:
 	./medaka test --native compiler/backend/emit_plan_test.mdk compiler/backend/extern_requirements_test.mdk compiler/backend/wasm_demand_test.mdk compiler/backend/wasm_fn_values_test.mdk
 	./medaka test compiler/backend/global_plan_test.mdk compiler/backend/package_identity_test.mdk compiler/backend/package_identity_sexp_test.mdk compiler/backend/package_plan_test.mdk compiler/backend/package_interface_test.mdk
 
-## The immutable implementation-clause partition consumed by both emitters;
-## no entry imports this data-only sibling.
-inlang-backend-impl-groups-test:
-	./medaka test compiler/backend/impl_groups_test.mdk
-
-## The built-in wall's derived pin: every profile x every NotProvided catalog
-## row is refused with the row's reason. Native: each pair spawns `medaka`.
-inlang-tools-target-check-test:
-	./medaka test --native compiler/tools/target_check_test.mdk
-
 ## Coded-trap helpers of wasm_emit.mdk: one `$trapmsg_K` per distinct fixed text,
 ## graded against the spec's stderr lines.
-inlang-backend-wasm-emit-trapmsg-test:
-	./medaka test compiler/backend/wasm_emit_trapmsg_test.mdk
-
+##
 ## Source-named wasm params of wasm_emit.mdk: a single all-PVar clause binds no
 ## `__wparg` copy; multi-clause and wildcard params stay positional.
-inlang-backend-wasm-emit-paramname-test:
-	./medaka test compiler/backend/wasm_emit_paramname_test.mdk
-
+##
 ## Method-table slot calls of wasm_emit.mdk: the null-word trap, the slot load and
 ## the slot function types.
-inlang-backend-wasm-emit-test:
-	./medaka test compiler/backend/wasm_emit_test.mdk
-
+##
 ## Or-pattern arms of wasm_emit.mdk: both tree engines emit a shared arm body
 ## once, against a control walker whose ten separate arms emit it ten times.
-inlang-backend-wasm-emit-orarm-test:
-	./medaka test compiler/backend/wasm_emit_orarm_test.mdk
-
-## Or-pattern arms of llvm_emit.mdk: a shared arm body is emitted once in its
-## join block, against a control walker whose ten separate arms emit it ten times.
-inlang-backend-llvm-emit-orarm-test:
-	./medaka test compiler/backend/llvm_emit_orarm_test.mdk
-
-## Calling conventions of llvm_emit.mdk: a function only its module calls
-## directly is fastcc; musttail partners of another prototype, and a function
-## that tail calls through a closure, stay tailcc.
-inlang-backend-llvm-emit-fastcc-test:
-	./medaka test compiler/backend/llvm_emit_fastcc_test.mdk
-
+##
 ## Byte literals of wasm_emit.mdk: a byte literal emits as the WAT of the same
 ## `U8` integer word, in expressions, patterns and `impl` clauses.
-inlang-backend-wasm-emit-bytelit-test:
-	./medaka test compiler/backend/wasm_emit_bytelit_test.mdk
-
-## Byte literals of llvm_emit.mdk: a byte literal emits as the IR of the same
-## `U8` integer word.
-inlang-backend-llvm-emit-bytelit-test:
-	./medaka test compiler/backend/llvm_emit_bytelit_test.mdk
+##
+## The Wasm runtime helper blocks (backend/wasm_preamble.mdk): each block's text
+## defines and calls what its manifest row states, and the registry seeded from
+## the rows refuses each defect beside a valid control.
+##
+## String-literal segments of wasm_emit.mdk: one `(data $strseg_N)` per distinct
+## payload, shared by every site that spells the same bytes.
+##
+## The edge loader text of wasm_loader.mdk; no entry imports the sibling.
+inlang-backend-wasm-emit-tests:
+	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
 
 ## The Wasm physical-identity registry (backend/wasm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-wasm-symbols-test:
 	./medaka test compiler/backend/wasm_text_coverage_test.mdk compiler/backend/wasm_symbols_test.mdk compiler/backend/wasm_symbol_names_test.mdk
 
-## The Wasm runtime helper blocks (backend/wasm_preamble.mdk): each block's text
-## defines and calls what its manifest row states, and the registry seeded from
-## the rows refuses each defect beside a valid control.
-inlang-backend-wasm-preamble-test:
-	./medaka test compiler/backend/wasm_preamble_test.mdk
-
 ## The LLVM physical-symbol registry (backend/llvm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
 inlang-backend-llvm-symbols-test:
 	./medaka test compiler/backend/llvm_text_coverage_test.mdk compiler/backend/llvm_symbols_test.mdk compiler/backend/llvm_symbol_names_test.mdk
-
-## The LLVM runtime preamble (backend/llvm_preamble.mdk): each row renders as
-## the declaration its parts describe, and the registry checks calls against it.
-inlang-backend-llvm-preamble-test:
-	./medaka test compiler/backend/llvm_preamble_test.mdk
-
-## String-literal segments of wasm_emit.mdk: one `(data $strseg_N)` per distinct
-## payload, shared by every site that spells the same bytes.
-inlang-backend-wasm-emit-strseg-test:
-	./medaka test compiler/backend/wasm_emit_strseg_test.mdk
-
-## The edge loader text of wasm_loader.mdk; no entry imports the sibling.
-inlang-backend-wasm-loader-test:
-	./medaka test compiler/backend/wasm_loader_test.mdk
 
 ## #3908: match-arm self tail calls must lower to musttail. The sibling is
 ## native-only (the claim is about emitted code) and has no other runner.
@@ -425,16 +384,6 @@ inlang-backend-llvm-emit-tail-call-test:
 
 inlang-backend-llvm-emit-tail-call-test-o2: | inlang-backend-llvm-emit-tail-call-test
 	MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native compiler/backend/llvm_emit_tail_call_test.mdk
-
-## Char comparisons inline as tagged-word compares (RScalar "Char", #2356 family).
-## Native-only: the claim is about the emitted icmp.
-inlang-backend-llvm-emit-char-cmp-test:
-	./medaka test --native compiler/backend/llvm_emit_char_cmp_test.mdk
-
-## Solved Int arithmetic returned through polymorphic calls must take the checked
-## inline emitter path; the sibling is native-only and has no other runner.
-inlang-backend-llvm-emit-arith-test:
-	./medaka test --native compiler/backend/llvm_emit_arith_test.mdk
 
 ## S-reach-derive (#2179): same reason. `gate reach`'s fail-open rules live in
 ## pure functions with doctests (reachIsFailOpen/reachProjects), and NOTHING
@@ -450,26 +399,13 @@ inlang-tools-gate-cmd:
 ## (`gradeViolations`) over fixture module sources, and a `*_test.mdk` under
 ## compiler/ is outside every entry's import closure ([W-MODULE-BLIND]), so
 ## without this step nothing walks it at all.
-inlang-tools-gate-cmd-test:
-	./medaka test compiler/tools/gate_cmd_test.mdk
-
+##
 ## `medaka interface`'s sibling: outside every entry's import closure
 ## ([W-MODULE-BLIND]), and no gate script runs `medaka test` on compiler/tools/*.
-inlang-tools-interface-cmd-test:
-	./medaka test compiler/tools/interface_cmd_test.mdk
-
+##
 ## `medaka add`'s sibling: outside every entry's import closure ([W-MODULE-BLIND]).
-inlang-tools-add-cmd-test:
-	./medaka test compiler/tools/add_cmd_test.mdk
-
-inlang-tools-doc-test:
-	./medaka test compiler/tools/doc_test.mdk
-
-inlang-tools-check-policy-test:
-	./medaka test compiler/tools/check_policy_test.mdk
-
-inlang-tools-doctest-test:
-	./medaka test compiler/tools/doctest_test.mdk
+inlang-tools-command-tests:
+	./medaka test compiler/tools/gate_cmd_test.mdk compiler/tools/interface_cmd_test.mdk compiler/tools/add_cmd_test.mdk compiler/tools/doc_test.mdk compiler/tools/check_policy_test.mdk compiler/tools/doctest_test.mdk compiler/tools/target_parse_test.mdk
 
 inlang-tools-repl-test:
 	./medaka test compiler/tools/repl_test.mdk compiler/tools/repl_session_test.mdk
@@ -491,48 +427,24 @@ inlang-driver-build-cmd-test:
 
 inlang-tools-test-cmd-test:
 	./medaka test compiler/tools/test_cmd_test.mdk
+	./medaka test compiler/tools/test_options_test.mdk compiler/tools/test_seed_test.mdk compiler/tools/test_report_test.mdk compiler/tools/test_json_test.mdk compiler/tools/test_trees_test.mdk compiler/tools/test_walk_test.mdk compiler/tools/test_decls_test.mdk compiler/tools/test_worker_test.mdk
 
-inlang-tools-target-parse-test:
-	./medaka test compiler/tools/target_parse_test.mdk
-
-inlang-tools-probe-transcript-test:
-	./medaka test compiler/tools/probe_transcript_test.mdk
+## S-two-way-draws-are-random (#2344): compiler/tools/prop_runner_test.mdk
+## is outside every entry's import closure ([W-MODULE-BLIND]), so without
+## this step its `rngNextLocal` distribution regression (both Bool values
+## appear across a run of draws, not a fixed alternation) would be a
+## fixture that never executes.
+inlang-tools-test-pins-tests:
+	./medaka test compiler/tools/test_pins_test.mdk compiler/tools/test_pins_io_test.mdk compiler/tools/test_pins_report_test.mdk compiler/tools/test_pins_report_io_test.mdk compiler/tools/probe_transcript_test.mdk compiler/tools/prop_runner_test.mdk
 
 inlang-tools-probe-backend-test:
 	./medaka test compiler/tools/probe_backend_test.mdk compiler/tools/probe_group_test.mdk compiler/tools/test_groups_test.mdk
 
-inlang-tools-native-doctest-test:
-	./medaka test compiler/tools/native_doctest_test.mdk
-
-inlang-tools-native-props-acceptance-test:
-	./medaka test compiler/tools/native_props_acceptance_test.mdk
-
-inlang-tools-native-props-policy-test:
-	./medaka test compiler/tools/native_props_policy_test.mdk
-
-inlang-tools-native-props-test:
-	./medaka test compiler/tools/native_props_test.mdk
-
-inlang-tools-eval-props-test:
-	./medaka test compiler/tools/eval_props_test.mdk
+inlang-tools-native-runner-tests:
+	./medaka test compiler/tools/native_doctest_test.mdk compiler/tools/native_props_acceptance_test.mdk compiler/tools/native_props_policy_test.mdk compiler/tools/native_props_test.mdk compiler/tools/eval_props_test.mdk compiler/tools/snapshot_test.mdk
 
 inlang-tools-prop-plan-test:
 	./medaka test compiler/tools/prop_plan_test.mdk
-
-inlang-tools-test-pins-test:
-	./medaka test compiler/tools/test_pins_test.mdk
-
-inlang-tools-test-pins-io-test:
-	./medaka test compiler/tools/test_pins_io_test.mdk
-
-inlang-tools-test-pins-report-test:
-	./medaka test compiler/tools/test_pins_report_test.mdk
-
-inlang-tools-test-pins-report-io-test:
-	./medaka test compiler/tools/test_pins_report_io_test.mdk
-
-inlang-tools-snapshot-test:
-	./medaka test compiler/tools/snapshot_test.mdk
 
 ## S-gate-registry (#2735): same reason, for gate_cmd.mdk's sibling. No
 ## gate script invokes `medaka test` on compiler/tools/gate_registry.mdk
@@ -555,74 +467,42 @@ inlang-compiler-cli-test-support:
 ## fail-closed parse/validation paths (missing file, malformed TOML, a
 ## duplicate row, a negative count, a missing count field, findings with
 ## no row) are otherwise never run. Its sibling carries the six cases.
-inlang-tools-lint-baseline-test:
-	./medaka test compiler/tools/lint_baseline_test.mdk
+##
+## compiler/tools/lint_scope_test.mdk is a `*_test.mdk` sibling outside every
+## entry's import closure ([W-MODULE-BLIND]): the scope model's precision cases.
+##
+## compiler/tools/lint_hints_test.mdk is a `*_test.mdk` sibling outside every
+## entry's import closure ([W-MODULE-BLIND]): the rewrite-hint matcher and every
+## registered hint row.
+##
+## compiler/tools/lint_calls_test.mdk is a `*_test.mdk` sibling outside every
+## entry's import closure ([W-MODULE-BLIND]): the discarded-call verdict.
+##
+## compiler/tools/lint_recursion_test.mdk is a `*_test.mdk` sibling outside every
+## entry's import closure ([W-MODULE-BLIND]): the self-call reader.
+##
+## The `medaka lint` behaviors only the built binary shows: what the working
+## directory and the flag combinations do. compiler/tools/lint_cli_test.mdk is
+## outside every entry's import closure ([W-MODULE-BLIND]).
+inlang-tools-lint-parts-tests:
+	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_cli_test.mdk
 
 ## #2701 leg 3: compiler/tools/lint_test.mdk is outside every entry's
 ## import closure ([W-MODULE-BLIND]), so its renderer-parity property
 ## (text/JSON/MCP cross-file findings agree) never runs otherwise.
 ## `--native`: every property here parses real fixture files, an extern
 ## `medaka test`'s interpreter policy does not bind.
-inlang-tools-lint-test:
-	./medaka test --native compiler/tools/lint_test.mdk
-
+##
 ## compiler/tools/lint_index_test.mdk is outside every entry's import closure
 ## ([W-MODULE-BLIND]): row extraction, the shard codec, fail-closed reads and
 ## the runner's declared-need contract. It reads and writes real shards.
-inlang-tools-lint-index-test:
-	./medaka test --native compiler/tools/lint_index_test.mdk
-
-## compiler/tools/lint_cache_test.mdk is outside every entry's import closure
-## ([W-MODULE-BLIND]): the soundness of what `lint --cache` serves when the
-## declaration index moves. It writes real shards under a scratch directory.
-inlang-tools-lint-cache-test:
-	./medaka test --native compiler/tools/lint_cache_test.mdk
-
-## compiler/tools/lint_scope_test.mdk is a `*_test.mdk` sibling outside every
-## entry's import closure ([W-MODULE-BLIND]): the scope model's precision cases.
-inlang-tools-lint-scope-test:
-	./medaka test compiler/tools/lint_scope_test.mdk
+inlang-tools-lint-native-tests:
+	./medaka test --native compiler/tools/lint_test.mdk compiler/tools/lint_index_test.mdk
 
 ## compiler/tools/lint_fix_test.mdk is a `*_test.mdk` sibling outside every
 ## entry's import closure ([W-MODULE-BLIND]): the span-edit fix driver.
 inlang-tools-lint-fix-test:
 	./medaka test compiler/tools/mcp_telemetry_test.mdk compiler/tools/lint_fix_test.mdk
-
-## compiler/tools/lint_hints_test.mdk is a `*_test.mdk` sibling outside every
-## entry's import closure ([W-MODULE-BLIND]): the rewrite-hint matcher and every
-## registered hint row.
-inlang-tools-lint-hints-test:
-	./medaka test compiler/tools/lint_hints_test.mdk
-
-## compiler/tools/lint_calls_test.mdk is a `*_test.mdk` sibling outside every
-## entry's import closure ([W-MODULE-BLIND]): the discarded-call verdict.
-inlang-tools-lint-calls-test:
-	./medaka test compiler/tools/lint_calls_test.mdk
-
-## compiler/tools/lint_recursion_test.mdk is a `*_test.mdk` sibling outside every
-## entry's import closure ([W-MODULE-BLIND]): the self-call reader.
-inlang-tools-lint-recursion-test:
-	./medaka test compiler/tools/lint_recursion_test.mdk
-
-## The `medaka lint` behaviors only the built binary shows: what the working
-## directory and the flag combinations do. compiler/tools/lint_cli_test.mdk is
-## outside every entry's import closure ([W-MODULE-BLIND]).
-inlang-tools-lint-cli-test:
-	./medaka test compiler/tools/lint_cli_test.mdk
-
-## compiler/tools/lint_rule_fixtures_test.mdk is outside every entry's import
-## closure ([W-MODULE-BLIND]): the per-rule fixture harness over
-## test/lint_rule_fixtures. `--native`: it reads the fixture files.
-inlang-tools-lint-rule-fixtures-test:
-	./medaka test --native compiler/tools/lint_rule_fixtures_test.mdk
-
-## S-two-way-draws-are-random (#2344): compiler/tools/prop_runner_test.mdk
-## is outside every entry's import closure ([W-MODULE-BLIND]), so without
-## this step its `rngNextLocal` distribution regression (both Bool values
-## appear across a run of draws, not a fixed alternation) would be a
-## fixture that never executes.
-inlang-tools-prop-runner-test:
-	./medaka test compiler/tools/prop_runner_test.mdk
 
 ## The regex conformance table beside stdlib/regex.mdk, whose expected
 ## spans, captures, replacements and split pieces come from the published
@@ -645,21 +525,27 @@ inlang-case-mapping-conformance-test:
 ## Guard exhaustiveness over test/exhaust_fixtures, called in-process
 ## (replaces the exhaust_main probe row). A `*_test.mdk` sibling is outside
 ## every entry's import closure ([W-MODULE-BLIND]); `--native` for `readFile`.
-inlang-frontend-exhaust-test:
-	./medaka test --native compiler/frontend/exhaust_test.mdk
+##
+## S-a-missing-companion-is-a-red-gate (#1685): compiler/frontend/
+## resolve_test.mdk is a `*_test.mdk` sibling, outside every entry's
+## import closure ([W-MODULE-BLIND]), so without this step its
+## structural `ModuleExports`/`reExp*From` companion census would never
+## run. `--native`: parsing resolve.mdk's own live source needs
+## `readFile`, an extern `medaka test`'s interpreter engine does
+## not bind.
+inlang-frontend-native-tests:
+	./medaka test --native compiler/frontend/exhaust_test.mdk compiler/frontend/resolve_test.mdk
 
 ## analyzeToLines over the resolve/exhaust/check_match fixtures, called
 ## in-process (replaces the diagnostics_main probe row). A `*_test.mdk`
 ## sibling is outside every entry's closure ([W-MODULE-BLIND]); `--native`
 ## for `readFile`.
-inlang-driver-diagnostics-test:
-	./medaka test --native compiler/driver/diagnostics_test.mdk
-
+##
 ## The profile each verb typechecks under follows the project holding its
 ## entry. A `*_test.mdk` sibling is outside every entry's closure
 ## ([W-MODULE-BLIND]); `--native` for `readFile`/`writeFile`.
-inlang-driver-profile-select-test:
-	./medaka test --native compiler/driver/profile_select_test.mdk
+inlang-driver-native-tests:
+	./medaka test --native compiler/driver/diagnostics_test.mdk compiler/driver/profile_select_test.mdk
 
 ## compiler/frontend/resolve.mdk carries its own `test "…"` block
 ## (the did-you-mean pool memo's once-per-Env discipline, #2800): the
@@ -668,16 +554,6 @@ inlang-driver-profile-select-test:
 ## without this step the memo assertions would never execute.
 inlang-frontend-resolve:
 	./medaka test compiler/frontend/resolve.mdk
-
-## S-a-missing-companion-is-a-red-gate (#1685): compiler/frontend/
-## resolve_test.mdk is a `*_test.mdk` sibling, outside every entry's
-## import closure ([W-MODULE-BLIND]), so without this step its
-## structural `ModuleExports`/`reExp*From` companion census would never
-## run. `--native`: parsing resolve.mdk's own live source needs
-## `readFile`, an extern `medaka test`'s interpreter engine does
-## not bind.
-inlang-frontend-resolve-test:
-	./medaka test --native compiler/frontend/resolve_test.mdk
 
 inlang-frontend-lexer-test:
 	./medaka test compiler/frontend/lexer_test.mdk compiler/frontend/lex_literal_test.mdk compiler/frontend/lex_layout_test.mdk compiler/frontend/lex_perf_test.mdk
@@ -690,12 +566,18 @@ inlang-frontend-parser-test:
 
 ## compiler/frontend/ast_codec.mdk is imported only by types.prelude_elab; this
 ## step runs its own sibling test by name.
-inlang-frontend-ast-codec-test:
-	./medaka test compiler/frontend/ast_codec_test.mdk
-
+##
 ## The AST sibling pins pattern-name ordering and allocation growth.
-inlang-frontend-ast-test:
-	./medaka test compiler/frontend/ast_test.mdk
+##
+## compiler/frontend/decl_heads_test.mdk is a `*_test.mdk` sibling, outside every
+## entry's import closure ([W-MODULE-BLIND]): it pins that each declaration form
+## with a body keeps everything but the body.
+##
+## compiler/frontend/import_qualifier_test.mdk is a `*_test.mdk` sibling, outside
+## every entry's import closure ([W-MODULE-BLIND]): it pins which qualifier an
+## import derives and each position a written qualifier is found in.
+inlang-frontend-ast-tests:
+	./medaka test compiler/frontend/ast_test.mdk compiler/frontend/ast_codec_test.mdk compiler/frontend/decl_heads_test.mdk compiler/frontend/import_qualifier_test.mdk
 
 ## compiler/frontend/ast_walk_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it is what turns a constructor
@@ -703,23 +585,11 @@ inlang-frontend-ast-test:
 inlang-frontend-ast-walk-test:
 	./medaka test compiler/frontend/ast_walk_test.mdk
 
-## compiler/frontend/decl_heads_test.mdk is a `*_test.mdk` sibling, outside every
-## entry's import closure ([W-MODULE-BLIND]): it pins that each declaration form
-## with a body keeps everything but the body.
-inlang-frontend-decl-heads-test:
-	./medaka test compiler/frontend/decl_heads_test.mdk
-
 ## compiler/frontend/desugar_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins, on both engines, that each
 ## name the sugar generates denotes the prelude's declaration.
 inlang-frontend-desugar-test:
 	./medaka test --engines vm,native compiler/frontend/desugar_test.mdk
-
-## compiler/frontend/import_qualifier_test.mdk is a `*_test.mdk` sibling, outside
-## every entry's import closure ([W-MODULE-BLIND]): it pins which qualifier an
-## import derives and each position a written qualifier is found in.
-inlang-frontend-import-qualifier-test:
-	./medaka test compiler/frontend/import_qualifier_test.mdk
 
 ## compiler/frontend/visibility_test.mdk is a `*_test.mdk` sibling, outside every
 ## entry's import closure ([W-MODULE-BLIND]): it pins the producer's facets.
@@ -766,6 +636,11 @@ inlang-gzip:
 ## per row via `runCommand`, an extern the interpreter does not bind.
 inlang-compiler-module-roster-test:
 	./medaka test --native test/compiler_module_roster_test.mdk
+
+## No entry imports `test/lint_expiry_census.mdk`, so its parsing and expiry
+## rules are tested only from here. Nothing in them calls `git` or `gh`.
+inlang-lint-expiry-census-test:
+	./medaka test --native test/lint_expiry_census_test.mdk
 # inlang-steps: end
 
 ## gates   — the FULL differential gate suite (all 82 test/diff_compiler_*.sh, in
@@ -980,6 +855,16 @@ retain-census: medaka
 ##           test/dup_suppression_census.sh's header.
 dup-census: medaka
 	sh test/dup_suppression_census.sh
+
+## lint-expiry-census — report every lint suppression whose stated reason cites
+##           a closed issue as its condition. Needs a built ./medaka, `git` and an
+##           authenticated `gh`. Fails when it finds one, and when it cannot tell;
+##           test/lint_expiry_census.mdk's header gives the rule. Nightly files
+##           the findings; no PR check runs it.
+lint-expiry-census: medaka
+	@mkdir -p test/bin
+	@./medaka build test/lint_expiry_census.mdk -o test/bin/lint_expiry_census >/dev/null
+	@test/bin/lint_expiry_census
 
 ## slop-census — the ONE composing entry point over the slop-burndown
 ##           crusade's (#2276) member censuses (#2304). Registry is data IN

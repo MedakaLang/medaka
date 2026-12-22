@@ -1,8 +1,8 @@
 import async.{Async, spawn, sleep, liftIO, yield}
 import bytes.{Bytes, drop, encodeUtf8, fromArrayAssumeByteDomain}
-import process_async.{
-  CancelToken, ReadResult(..), WriteResult(..), after, cancel, newCancelToken
-}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import process_async.{ReadResult(..), WriteResult(..)}
 import stdio_async.{Stdio, StdioError(..), open, readUntil, writeUntil, release}
 import time.duration.{millis}
 
@@ -17,7 +17,7 @@ verdict : String -> Bool -> Async <Clock, Stdin, Stdout, Stderr> Unit
 verdict name ok = note (name ++ (if ok then "=ok" else "=FAIL"))
 
 echoLoop : Stdio -> CancelToken -> Async <Clock, Stdin, Stdout, Stderr> Unit
-echoLoop channel token = deferThen (after
+echoLoop channel token = deferThen (Deadline.after
   (millis 20000)) (deadline => deferThen (readUntil
   channel
   4096
@@ -37,14 +37,14 @@ flood : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
 flood channel =
   let total = 1048576
   let payload = pattern total
-  let token = newCancelToken ()
-  deferThen (after (millis 300)) (short => deferThen (writeUntil
+  let token = CancelToken.never
+  deferThen (Deadline.after (millis 300)) (short => deferThen (writeUntil
     channel
     payload
     short
     token) (first => match first
     Ok (WriteTimedOut committed) => deferThen (note
-      "timed-out committed=\{committed}") (_ => deferThen (after
+      "timed-out committed=\{committed}") (_ => deferThen (Deadline.after
       (millis 20000)) (long => deferThen (readUntil
       channel
       1
@@ -61,15 +61,15 @@ flood channel =
     _ => note "no-timeout"))
 
 ticks : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
-ticks channel =
-  let token = newCancelToken ()
+ticks channel = defer
+  token <- CancelToken.new ()
   let ticker i =
     if i == 0 then
-      liftIO (_ => cancel token)
+      CancelToken.cancel token
     else
       deferThen (note "tick") (_ => deferThen (sleep (millis 20)) (_ =>
         ticker (i - 1)))
-  deferThen (spawn (ticker 5)) (_ => deferThen (after
+  deferThen (spawn (ticker 5)) (_ => deferThen (Deadline.after
     (millis 20000)) (deadline => deferThen (readUntil
     channel
     16
@@ -87,12 +87,12 @@ starve channel =
       deferPure ()
     else
       deferThen (liftIO (_ => turns := !turns + 1)) (_ => ticker ()))
-  deferThen (spawn (ticker ())) (_ => deferThen (after
+  deferThen (spawn (ticker ())) (_ => deferThen (Deadline.after
     (millis 20000)) (deadline => deferThen (writeUntil
     channel
     (pattern 32768)
     deadline
-    (newCancelToken ())) (_ =>
+    CancelToken.never) (_ =>
     let seen = !turns
     finished := True
     note "ticker-turns=\{seen}")))
@@ -137,12 +137,12 @@ writeClosed (Err (StdioClosed, 0)) = True
 writeClosed _ = False
 
 edges : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
-edges channel =
-  let fired = newCancelToken ()
-  cancel fired
-  let idle = newCancelToken ()
+edges channel = defer
+  fired <- CancelToken.new ()
+  _ <- CancelToken.cancel fired
+  let idle = CancelToken.never
   let one = encodeUtf8 "x"
-  deferThen (after (millis 20000)) (far => deferThen (after
+  deferThen (Deadline.after (millis 20000)) (far => deferThen (Deadline.after
     (millis 0)) (gone => sequence [
     check "pre-cancelled-read" readCancelled (readUntil channel 16 far fired),
     check
@@ -160,7 +160,7 @@ edges channel =
 misuse : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
 misuse channel =
   let one = encodeUtf8 "x"
-  deferThen (after (millis 20000)) (far => sequence [
+  deferThen (Deadline.after (millis 20000)) (far => sequence [
     verdict "second-open-busy" (match open ()
       Err StdioBusy => True
       _ => False),
@@ -170,11 +170,11 @@ misuse channel =
     check
       "read-after-release"
       readClosed
-      (readUntil channel 16 far (newCancelToken ())),
+      (readUntil channel 16 far CancelToken.never),
     check
       "write-after-release"
       writeClosed
-      (writeUntil channel one far (newCancelToken ())),
+      (writeUntil channel one far CancelToken.never),
   ])
 
 phases : Stdio -> Async <Clock, Stdin, Stdout, Stderr> Unit
@@ -185,15 +185,11 @@ lease _ = match open ()
   Err _ => ePutStrLn "open-failed"
   Ok channel =>
     println "during"
-    let deadline = Async.run (after (millis 20000))
+    let deadline = Async.run (Deadline.after (millis 20000))
     bestEffort
       "the parent checks the protocol bytes"
       (Async.run
-        (writeUntil
-          channel
-          (encodeUtf8 "PROTO\n")
-          deadline
-          (newCancelToken ())))
+        (writeUntil channel (encodeUtf8 "PROTO\n") deadline CancelToken.never))
     bestEffort "the parent checks what follows" (release channel)
     println "after"
 
@@ -259,7 +255,7 @@ main = match args ()
       let run = match mode
         "echo" => deferThen (echoLoop
           channel
-          (newCancelToken ())) (_ => liftIO (_ =>
+          CancelToken.never) (_ => liftIO (_ =>
           bestEffort "the verdict is the earlier output" (release channel)))
         "flood" => deferThen (flood channel) (_ => liftIO (_ =>
           bestEffort "the verdict is the earlier output" (release channel)))

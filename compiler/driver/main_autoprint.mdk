@@ -219,22 +219,18 @@ pinnedPrintlnDecls decls = pinnedCopies "println" autoPrintPinName decls
 -- Copies of every signature and clause of `origin` re-bound under `pin`, marked
 -- exported so a synthesized import can reach them.
 pinnedCopies : String -> String -> List Decl -> List Decl
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-pinnedCopies _ _ [] = []
-pinnedCopies origin pin ((DAttrib _ d) :: rest) =
-  pinnedCopies origin pin (d :: rest)
-pinnedCopies origin pin ((DTypeSig _ n ty site) :: rest) =
-  if n == origin then
-    DTypeSig True pin ty site :: pinnedCopies origin pin rest
-  else
-    pinnedCopies origin pin rest
-pinnedCopies origin pin ((DFunDef _ n ps body site bid) :: rest) =
-  if n == origin then
-    DFunDef True pin ps body site bid :: pinnedCopies origin pin rest
-  else
-    pinnedCopies origin pin rest
-pinnedCopies origin pin (_ :: rest) = pinnedCopies origin pin rest
+pinnedCopies origin pin xs0 = go xs0
+  where
+    go [] = []
+    go ((DAttrib _ d) :: rest) = go (d :: rest)
+    go ((DTypeSig _ n ty site) :: rest) =
+      if n == origin then DTypeSig True pin ty site :: go rest else go rest
+    go ((DFunDef _ n ps body site bid) :: rest) =
+      if n == origin then
+        DFunDef True pin ps body site bid :: go rest
+      else
+        go rest
+    go (_ :: rest) = go rest
 
 -- The trees an executing driver runs, built from the drive that judged the
 -- program.  [source] is the program the drive read and [elaborated] its trees.

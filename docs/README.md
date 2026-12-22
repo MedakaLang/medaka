@@ -122,8 +122,8 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`INTERPRETER-DESIGN.md`](design/INTERPRETER-DESIGN.md) | The interpreter: a bytecode VM over the native runtime | PROPOSED 2026-11-02; direction chosen by Val the same day |
 | [`ITERATION-PROTOCOL-DESIGN.md`](design/ITERATION-PROTOCOL-DESIGN.md) | Iteration: one fold interface and one lazy sequence | — |
 | [`LANGUAGE-SURFACE-AUDIT.md`](design/LANGUAGE-SURFACE-AUDIT.md) | LANGUAGE-SURFACE-AUDIT.md | OPEN |
-| [`MCP-AGENT-SERVICE.md`](design/MCP-AGENT-SERVICE.md) | MCP agent service: architecture and execution plan | PLANNED |
-| [`MCP-WORKER-PROTOCOL.md`](design/MCP-WORKER-PROTOCOL.md) | Private worker boundary, version 1 | — |
+| [`MCP-AGENT-SERVICE.md`](design/MCP-AGENT-SERVICE.md) | MCP agent service: architecture and execution plan | PARTIAL |
+| [`MCP-WORKER-PROTOCOL.md`](design/MCP-WORKER-PROTOCOL.md) | Supervisor and worker boundary | — |
 | [`MESSAGE-AUDIT.md`](design/MESSAGE-AUDIT.md) | MESSAGE-AUDIT.md | PARTIAL |
 | [`MUT-SCOPING-DESIGN.md`](design/MUT-SCOPING-DESIGN.md) | `<Mut>` scoping — effect masking for allocate→fill→freeze | CLOSED |
 | [`NAME-IDENTITY-DESIGN.md`](design/NAME-IDENTITY-DESIGN.md) | Name identity: a name is resolved once | PROPOSED 2026-11-12; steps a and b of §5.2 landed through names-nm15 |
@@ -187,7 +187,11 @@ What's in the standard library, what's planned, module-by-module status.
 | [`STDLIB.md`](stdlib/STDLIB.md) | Medaka Standard Library — Design Notes & Roadmap | — |
 | [`args.md`](stdlib/args.md) | args | — |
 | [`array.md`](stdlib/array.md) | array | — |
+| [`async.cancel_token.md`](stdlib/async.cancel_token.md) | async.cancel_token | — |
+| [`async.channel.md`](stdlib/async.channel.md) | async.channel | — |
+| [`async.deadline.md`](stdlib/async.deadline.md) | async.deadline | — |
 | [`async.md`](stdlib/async.md) | async | — |
+| [`async.task.md`](stdlib/async.task.md) | async.task | — |
 | [`base32.md`](stdlib/base32.md) | base32 | — |
 | [`base64.md`](stdlib/base64.md) | base64 | — |
 | [`byte_builder.md`](stdlib/byte_builder.md) | byte_builder | — |
@@ -209,6 +213,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`float.md`](stdlib/float.md) | float | — |
 | [`fs.md`](stdlib/fs.md) | fs | — |
 | [`fs_host.md`](stdlib/fs_host.md) | fs_host | — |
+| [`graph.md`](stdlib/graph.md) | graph | — |
 | [`grapheme.md`](stdlib/grapheme.md) | grapheme | — |
 | [`grapheme_data.md`](stdlib/grapheme_data.md) | grapheme_data | — |
 | [`hash_map.md`](stdlib/hash_map.md) | hash_map | — |
@@ -223,8 +228,11 @@ What's in the standard library, what's planned, module-by-module status.
 | [`io.md`](stdlib/io.md) | io | — |
 | [`io_error.md`](stdlib/io_error.md) | io_error | — |
 | [`json.decoder.md`](stdlib/json.decoder.md) | json.decoder | — |
+| [`json.encoder.md`](stdlib/json.encoder.md) | json.encoder | — |
 | [`json.md`](stdlib/json.md) | json | — |
+| [`keyed_heap.md`](stdlib/keyed_heap.md) | keyed_heap | — |
 | [`list.md`](stdlib/list.md) | list | — |
+| [`log.md`](stdlib/log.md) | log | — |
 | [`map.md`](stdlib/map.md) | map | — |
 | [`math.md`](stdlib/math.md) | math | — |
 | [`mut_bytes.md`](stdlib/mut_bytes.md) | mut_bytes | — |
@@ -235,6 +243,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`percent.md`](stdlib/percent.md) | percent | — |
 | [`process.md`](stdlib/process.md) | process | — |
 | [`process_async.md`](stdlib/process_async.md) | process_async | — |
+| [`random.generator.md`](stdlib/random.generator.md) | random.generator | — |
 | [`random.md`](stdlib/random.md) | random | — |
 | [`regex.md`](stdlib/regex.md) | regex | — |
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
@@ -245,9 +254,13 @@ What's in the standard library, what's planned, module-by-module status.
 | [`temp.md`](stdlib/temp.md) | temp | — |
 | [`test.md`](stdlib/test.md) | test | — |
 | [`test_process.md`](stdlib/test_process.md) | test_process | — |
+| [`time.date.md`](stdlib/time.date.md) | time.date | — |
 | [`time.date_time.md`](stdlib/time.date_time.md) | time.date_time | — |
 | [`time.duration.md`](stdlib/time.duration.md) | time.duration | — |
+| [`time.instant.md`](stdlib/time.instant.md) | time.instant | — |
 | [`time.md`](stdlib/time.md) | time | — |
+| [`time.offset.md`](stdlib/time.offset.md) | time.offset | — |
+| [`time.time_of_day.md`](stdlib/time.time_of_day.md) | time.time_of_day | — |
 | [`toml.md`](stdlib/toml.md) | toml | — |
 | [`u16.md`](stdlib/u16.md) | u16 | — |
 | [`u32.md`](stdlib/u32.md) | u32 | — |

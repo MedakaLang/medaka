@@ -1152,7 +1152,7 @@ effect boundary (a decided non-goal, 2026-07-01).
 String -> <FileRead "_"> Result String (Int, Bool, Bool, Float)` (size, isDir,
 isFile, mtime — a tuple like `runCommand`). Threaded through `eval.mdk`? No —
 file externs are emitter-only; `medaka_rt.c` C shims + `llvm_preamble.mdk`
-declares + the `LlvmFile` family's `emitFileExtern` arms in `llvm_emit.mdk`.
+declares + rows in `compiler/backend/native_call_plan.mdk`.
 
 **Module API:** `FileStat { size, isDir, isFile, mtime }` record + `stat`;
 `copyFile` (read+write bytes), `makeDirAll` (`mkdir -p` via `path.dirname`
@@ -1178,22 +1178,29 @@ callback returns. [Temporary file and directory reference](temp.md)
 
 ## Module 18 — `time` ✅ implemented (P1, 2026-07-01)
 
-`stdlib/time.mdk` (the clock), `stdlib/time/duration.mdk` and
+`stdlib/time.mdk` (the clock), `stdlib/time/duration.mdk`,
+`stdlib/time/instant.mdk` (readings of the monotonic clock) and
 `stdlib/time/date_time.mdk` (a UTC civil calendar). Unlike `fs`,
 these run on BOTH `medaka run` and `build` (`<Clock>` externs are interpreted).
 
 **New externs (in `runtime.mdk`):** `monotonicSec : Unit -> <Clock> Float`
 (`clock_gettime(CLOCK_MONOTONIC)`, interval timing) + `sleepMs : Int -> <Clock>
 Unit` (`nanosleep`). Mirror `wallTimeSec`'s `<Clock>` wiring (eval `prim1M` →
-`medaka_rt.c` → `emitPerfExtern`). `<Clock>` is atomic (no capability hole).
+`medaka_rt.c` → `native_call_plan.mdk`). `<Clock>` is atomic (no capability hole).
 
-**Module API:** in `time.duration`, `Duration` (ms-backed) with `millis`/`seconds`/
-`minutes`/`hours`/`days`, `toMillis`/`toSeconds`, `add`/`sub`; in `time.date_time`,
-the abstract `DateTime` (built from a `Components` record by `fromComponents`, read
-back by `toComponents` and the accessors `year` to `millisecond`),
+**Module API:** in `time.duration`, `Duration` (whole seconds and nanoseconds) with
+`nanos`/`micros`/`millis`/`seconds`/`minutes`/`hours`/`days`, `toNanos` to `toDays`,
+`toSecondsFloat`, `add`/`sub`/`scale`/`negate`; in `time.instant`, the abstract `Instant`
+with `now`, `elapsed`, `durationBetween` and `shift`; in `time.offset`, the abstract
+`Offset` (`utc`, `fromMinutes`, `toMinutes`); in `time.date_time`,
+the abstract `DateTime` (a `Date` of `time.date` and a `TimeOfDay` of
+`time.time_of_day`, put together by `combine`; or built from a `Components` record by
+`fromComponents`, read back by `toComponents` and the accessors `year` to `millisecond`),
 `fromEpochSeconds`/`toEpochSeconds` (Hinnant days-from-civil,
-leap-year and pre-epoch correct, negatives via floorDiv), `formatIso` (ISO 8601 `…Z`)
-and `now`; in `time`, the effectful `now`/`monotonic`/`elapsedSince`/`sleep`.
+leap-year and pre-epoch correct, negatives via floorDiv), `formatIso` (ISO 8601 `…Z`),
+`formatRfc3339`/`parseRfc3339WithOffset`, `toComponentsAt`/`fromComponentsAt`,
+`formatHttp`/`parseHttp`, `addMonths`/`addYears` (also in `time.date`; a day the new month lacks
+becomes its last day) and `now`; in `time`, the effectful `now`/`nowEpochSeconds`/`nowEpochMillis`/`sleep`.
 UTC-only; **timezones = P2**. 15 doctests (cross-checked vs `date -u`) + a
 round-trip prop.
 
@@ -1209,7 +1216,7 @@ refusal from the extern catalog's wasm column, not a miscompile).
 fds):** `netResolve` (getaddrinfo), `netTcpConnect`, `netTcpListen`,
 `netListenPort`, `netTcpAccept`, `netSend` (may write < len), `netRecv` (empty =
 EOF), `netShutdown`, `netClose`, `netSetTimeout`. `mdk_net_*` BSD-socket C shims
-(SIGPIPE-guarded); the `LlvmNet` family's `emitNetExtern` in `llvm_emit.mdk`.
+(SIGPIPE-guarded); the emitter-only rows of `compiler/backend/native_call_plan.mdk`.
 `Net` is host-refining (`("Net", PPrefix None)` already seeded → `connect "h" p`
 α-recovers `<Net "h">` for `manifest`/`check-policy`, zero compiler change).
 

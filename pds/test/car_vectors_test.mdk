@@ -36,7 +36,8 @@ import test.vector_runner.{
 import string.{contains}
 import test.{expectNoFindings}
 import test_process.{medakaRoot}
-import time.{elapsedSince, monotonic}
+import time.duration.{toSecondsFloat}
+import time.instant.{Instant}
 
 gate : String
 gate = "pds/test/car_vectors"
@@ -123,9 +124,9 @@ ratioCeiling = 3.2
 timedCar : String -> Int -> <Clock, Exec> (Float, List String)
 timedCar bin size =
   let label = "\{gate} (native car \{intToString size})"
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let ran = spawn runSeconds [] bin ["car", intToString size]
-  let secs = elapsedSince t0
+  let secs = toSecondsFloat (Instant.elapsed t0)
   match spawnFindings label "the built driver" ran
     (out, []) =>
       if contains "CAR \{intToString size} " out then

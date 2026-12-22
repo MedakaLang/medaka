@@ -1,0 +1,71 @@
+{- | The installed supervisor. It finds what was installed with it beside its
+   own executable: `toolchain/` (a Medaka release), `manifest.json` (what was
+   installed), `tools.json` (the release's tools) and `docs/`. Any of them may
+   be absent, and the server still starts. -}
+
+import async.{run}
+import env as Env
+import fs.{isFile, readFile}
+import int as Int
+import json.{Json, asInt, asString, get, parse}
+import path.{dirname, join}
+import service.{Offer(..), readCatalog, serve, stdioReason}
+import stdio_async.{open, release}
+import supervisor.{Config(..), Release(..), newSupervisor}
+import time.duration.{seconds}
+
+main : <Clock, Env, Exec, FileRead, Stderr, Stdin, Stdout> Unit
+main =
+  let here = dirname (Env.executablePath ())
+  let toolchain = join here "toolchain"
+  let manifest = toOption (readFile (join here "manifest.json")) |> andThenParse
+  let catalog = match readFile (join here "tools.json")
+    Err _ => []
+    Ok text => match readCatalog text
+      Ok tools => tools
+      Err why =>
+        ePutStrLn "[medaka] tools.json: \{why}"
+        []
+  let config = Config {
+    installed =
+      if isFile (join toolchain "medaka") == Ok True then
+        Some Release {
+          directory = toolchain,
+          size = andThen (andThen manifest (get "size")) asInt,
+          build = manifestText "build" manifest,
+        }
+      else
+        None,
+    home =
+      Env.getOr
+        "CLAUDE_PROJECT_DIR"
+        (optionOr "/" (toOption (Env.currentDir ()))),
+    environment = Env.vars (),
+    callLimit = seconds (setting "MEDAKA_MCP_CALL_SECONDS" 300),
+    idleLimit = seconds (setting "MEDAKA_MCP_IDLE_SECONDS" 900),
+    workerLimit = setting "MEDAKA_MCP_WORKERS" 4,
+  }
+  let offer = Offer {
+    version = optionOr "unknown" (manifestText "version" manifest),
+    catalog = catalog,
+    documents = join here "docs",
+  }
+  match open ()
+    Err why =>
+      ePutStrLn
+        "[medaka] cannot serve on standard input and output: \{stdioReason why}"
+    Ok stdio =>
+      run (deferThen (newSupervisor config) (sup => serve offer sup stdio))
+      bestEffort "the process is ending" (release stdio)
+
+andThenParse : Option String -> Option Json
+andThenParse text = andThen text (t => toOption (parse t))
+
+manifestText : String -> Option Json -> Option String
+manifestText key manifest = andThen (andThen manifest (get key)) asString
+
+-- A whole number of at least 1 from the environment.
+setting : String -> Int -> <Env> Int
+setting name fallback = match andThen (Env.get name) Int.parse
+  Some n if n >= 1 => n
+  _ => fallback

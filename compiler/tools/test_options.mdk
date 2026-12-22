@@ -1,0 +1,293 @@
+-- compiler/tools/test_options.mdk — what a caller asks one `medaka test` run to
+-- do: the verb's flags and help text, the engine names, and the values they
+-- parse into (`TestOptions`, `Report`).
+--
+-- The verb's entry point stays in `driver/medaka_cli.mdk`: it calls the
+-- argument helpers every verb shares, which live there, and a `tools` module
+-- cannot import the driver that imports it.
+
+import tools.doctest.{Engine(..), engineName}
+import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
+import tools.probe_transcript.{testPolicyRef}
+import tools.run_policy.{readPolicy}
+import support.util.{filterList, joinWith, anyList}
+import support.path.{hostTextAt}
+import args.{
+  ArgSpec, Args, spec, switch, value, internal, flag, flagValue, withStrictDash
+}
+import string.{trimAscii, split}
+import list.{unique}
+import int as Int
+
+-- Which rows of the human report print: every row, or (`--quiet`) every row but
+-- a plain pass.  The three report printers (doctests, properties, `test "…"`
+-- decls) take it; nothing else in the report depends on it.
+public export data Report = EveryRow | OmitPlainPasses deriving (Eq, Debug)
+
+-- Which phases run after the doctests: a report that carries no `test` decls
+-- asks for the properties alone, and then no `test` body is evaluated.
+public export data PhaseScope = PropsAndTests | PropsOnly deriving (Eq)
+
+-- What the caller asked one run of a file to do: the engines to run it under,
+-- the cases each property draws, the substring `--filter` keeps names by, and
+-- the phases to run.
+public export data TestOptions = TestOptions {
+  engines : List Engine,
+  cases : Int,
+  filter : Option String,
+  phases : PhaseScope,
+}
+
+export
+testHelpText : String
+testHelpText = stringConcat [
+  "medaka test — Run doctests + property tests\n", "\n", "Usage:\n",
+  "  medaka test [--native | --engines eval,native,wasm,vm] [--json | --quiet]\n",
+  "              [--filter <substring>] [--seed <n>] [--cases <n>]\n",
+  "              [--policy <file>] [file.mdk | dir]\n", "\n",
+  "  --native            run doctests, properties and `test \"…\"` decls through a\n",
+  "                      compiled native binary (the default; shorthand\n",
+  "                      for --engines native)\n",
+  "  --engines e1,e2,...  run the listed engine set (known: eval, native,\n",
+  "                      wasm, vm); all selected engines must pass. `eval`\n",
+  "                      walks the tree and `vm` executes bytecode. `wasm` builds for\n",
+  "                      wasmgc/node and runs it under node; property tests\n",
+  "                      follow this selection\n",
+  "  --json               emit a {\"file\":...,\"engine\":...,\"doctests\":...,\n",
+  "                      \"properties\":...,\"tests\":...,\"summary\":...} JSON\n",
+  "                      object instead of human text (single file.mdk target\n",
+  "                      only; agrees with the human report's pass/fail counts\n",
+  "                      on all three phases)\n",
+  "  --quiet              print only what is not a plain pass: a passing doctest,\n",
+  "                      property or `test \"…\"` prints no line, and neither does\n",
+  "                      the `running doctests in <file>` header or a test's\n",
+  "                      `running` line. A failure keeps its verdict line, its\n",
+  "                      detail and its seed; summary\n",
+  "                      lines, refusals and the exit code do not change, on\n",
+  "                      every engine. Cannot be combined with --json\n",
+  "  --filter <substring> restrict to doctests/`test \"…\"`/`prop \"…\"` whose\n",
+  "                      name (or, for a doctest, input expression) contains\n",
+  "                      <substring>\n",
+  "  --seed <n>           seed the property-test RNG (printed on every prop\n",
+  "                      failure so the counterexample is replayable); never\n",
+  "                      affects a program under test's own random draws\n",
+  "  --cases <n>           run each property with <n> generated cases\n",
+  "                      instead of the default 100\n",
+  "  --policy <file>      hold the run to the policy in <file>, the file\n",
+  "                      `medaka run --policy` reads. Needs `--engines vm`: only\n",
+  "                      the VM starts a program under a policy. Without one, a\n",
+  "                      test that starts a subprocess is refused on the VM;\n",
+  "                      under a policy that grants `Exec` it runs. The report\n",
+  "                      is written to standard output and each test is marked\n",
+  "                      on standard error, and the cases of a property are\n",
+  "                      drawn at random, so `Stdout`, `Stderr` and `Rand` are\n",
+  "                      granted besides what the file grants\n", "\n",
+  "  --eval-worker         internal evaluator worker, invoked by the test runner\n",
+  "\n",
+  "Random draws in the program under test use one seed per run: MEDAKA_SEED\n",
+  "when set, else OS entropy. A run whose tests failed prints `seed: N (rerun with\n",
+  "MEDAKA_SEED=N)` after the summary; a failing --json run adds a top-level\n",
+  "`seed` member instead and keeps stderr empty. An abort under the eval\n",
+  "engine (a runtime error, a stack overflow, running out of memory) ends the\n",
+  "run with no summary: a single-file run prints the seed line on stderr after\n",
+  "the error, a directory or project run prints it once on stdout, and under\n",
+  "--json the run --json error envelope goes to stderr with a top-level `seed`\n",
+  "(nothing on stdout).\n", "\n",
+  "--native and --engines are mutually exclusive. With neither, the default\n",
+  "is the native backend alone.\n", "\n",
+  "--engines wasm needs MEDAKA_WASM_EMITTER set to a wasm emitter (build one\n",
+  "with `sh test/wasm/build_wasm_oracle.sh`), wasm-tools and node on PATH, and\n",
+  "<root>/test/wasm/run.js, where <root> is MEDAKA_ROOT, else the directory of\n",
+  "the medaka binary. A missing piece is reported once per file, before\n",
+  "anything is built, and that file fails.\n", "\n",
+  "With no target, tests the project containing the current directory: the\n",
+  "nearest directory at or above it with a medaka.toml, walked like a dir\n",
+  "target. Outside any project, pass a file.mdk or dir target.\n"
+]
+
+-- Any `--`-prefixed token must be one of the known `medaka test` flags.
+-- Dropping an unrecognized `--`-shaped token would let `--engines=native` (the
+-- `=`-form, which nothing parses as `--engines`) vanish, so the run would fall
+-- back to the default engine and exit 0 with no diagnostic.  The spec below
+-- rejects it instead.
+-- Declaration order is the roster order, reproducing the old
+-- `testBoolFlags ++ testValueFlags` rendering.
+--
+-- `--seed`/`--cases` are `value`, not `intValue`, and `--engines` is `value`,
+-- not `oneOf`: their rejection sentences are `parseTestIntFlag`'s and
+-- `parseEngineNames`'s own hand-written ones, kept verbatim here (converging
+-- them onto `args.mdk`'s `invalidValueMessage` is a separate decision).
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
+-- path; it is rejected as an unknown flag, like `--x`.
+export
+testArgSpec : ArgSpec
+testArgSpec =
+  withStrictDash
+    (spec "test" [
+      switch ["--native"] "shorthand for --engines native",
+      switch ["--json"] "emit the structured-diagnostics envelope",
+      switch ["--quiet"] "print failures and summaries only",
+      value
+        ["--engines"]
+        "eval,native,wasm,vm"
+        "engines to run each example under",
+      value ["--filter"] "SUBSTRING" "run only matching examples",
+      value ["--seed"] "N" "seed the property RNG",
+      value ["--cases"] "N" "property cases per test",
+      value ["--policy"] "FILE" "policy the vm engine's run is held to",
+      internal
+        (switch
+          ["--eval-worker"]
+          "INTERNAL: run the isolated interpreter worker"),
+    ])
+
+-- `--cases <n>`/`--seed <n>` must parse as integers — same "named + located"
+-- rejection style as an unknown engine name (`parseEngineNames`), not a
+-- silent fall-through to the default.
+export
+parseTestIntFlag : String -> Args -> Result String (Option Int)
+parseTestIntFlag nm a = match flagValue nm a
+  None => Ok None
+  Some s => match Int.parse s
+    Some n => Ok (Some n)
+    None => Err "\{nm} requires an integer value, got `\{s}`"
+
+-- `--cases 0`/`--cases -3` parse as integers but `findFailure`'s `run >
+-- maxTests` guard makes any `n <= 0` an instant vacuous pass (0 draws,
+-- exit 0) — reject non-positive `--cases` the same "named + located" way
+-- as an unparseable one, instead of silently degrading to a vacuous green.
+export
+parseTestCasesFlag : Args -> Result String (Option Int)
+parseTestCasesFlag a = match parseTestIntFlag "--cases" a
+  Err msg => Err msg
+  Ok None => Ok None
+  Ok (Some n) =>
+    if n <= 0 then
+      Err "--cases requires a positive integer, got \{intToString n}"
+    else
+      Ok (Some n)
+
+-- `--engines <list>` and `--native` are MUTUALLY EXCLUSIVE — not "--engines
+-- silently wins". Letting one silently override the other reproduces, in
+-- miniature, the exact "flag quietly does something other than what the user
+-- asked" failure the whole --native/--engines split exists to remove: a user
+-- who typed --native and got only `--engines`'s answer, with no diagnostic,
+-- has no way to know --native was ignored. So both together is a hard error
+-- naming both flags, not a silent pick.  With neither given, the default is
+-- `[EngNative]`: the engine `medaka build` ships, so a test observes the
+-- tail-call and TRMC space laws (docs/spec/EMITTER-SEMANTICS.md §6) and the
+-- host externs the interpreter does not bind.
+export
+parseTestEngines : Args -> Result String (List Engine)
+parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
+  (Some _, True) =>
+    Err
+      "--native and --engines are mutually exclusive; --native is shorthand for --engines native"
+  (Some spec, False) => parseEngineList spec
+  (None, True) => Ok [EngNative]
+  (None, False) => Ok [EngNative]
+
+-- `--policy <file>` holds the run to a policy, as `medaka run --policy` does.
+-- Only the VM starts a program under one: a native or wasm probe is a built
+-- program that nothing holds, and the tree evaluator starts no subprocess.  So
+-- the flag is refused unless `vm` is the only engine, where letting it apply
+-- to some engines would report tests as held that were not.  The file is read
+-- here, so a policy that cannot be read fails a run that builds no probe too.
+export
+adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
+adoptTestPolicy a engines = match flagValue "--policy" a
+  None => Ok ()
+  Some path =>
+    if not (onlyVm engines) then
+      Err
+        "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
+    else match readFile path
+      Err reason =>
+        Err "cannot read the policy \{path}: \{hostTextAt path reason}"
+      Ok text => match readPolicy path text
+        Err reason => Err "the policy \{reason}"
+        Ok _ =>
+          testPolicyRef := Some path
+          Ok ()
+
+onlyVm : List Engine -> Bool
+onlyVm [EngVm] = True
+onlyVm _ = False
+
+-- `--quiet` shortens the human report; `--json` has no human report to
+-- shorten, so asking for both is refused rather than one flag winning.
+export
+parseTestQuiet : Args -> Result String Report
+parseTestQuiet a = match (flag "--quiet" a, flag "--json" a)
+  (True, True) =>
+    Err
+      "--quiet and --json do not combine; --json already prints no per-test lines"
+  (True, False) => Ok OmitPlainPasses
+  (False, _) => Ok EveryRow
+
+-- Comma list of engine names (`eval`/`native`/`wasm`) — mirrors `medaka snapshot
+-- --stages a,b`'s `parseStages`: an unknown name is a hard error naming the
+-- known set, not a silent drop.  The list is a set that keeps first-occurrence
+-- order: a repeated engine would run, and be counted, twice.
+parseEngineList : String -> Result String (List Engine)
+parseEngineList spec =
+  let names = split "," spec |> map trimAscii |> filterList (/= "") |> unique
+  match names
+    [] => Err "--engines requires at least one of: eval, native, wasm, vm"
+    _ => parseEngineNames names
+
+parseEngineNames : List String -> Result String (List Engine)
+parseEngineNames [] = Ok []
+parseEngineNames (n :: rest) = match engineOfName n
+  None => Err "unknown engine `\{n}` (known: eval, native, wasm, vm)"
+  Some e => map (e :: _) (parseEngineNames rest)
+
+engineOfName : String -> Option Engine
+engineOfName "eval" = Some EngInterp
+engineOfName "native" = Some EngNative
+engineOfName "wasm" = Some EngWasm
+engineOfName "vm" = Some EngVm
+engineOfName _ = None
+
+export
+hasInterpEngine : List Engine -> Bool
+hasInterpEngine [] = False
+hasInterpEngine (EngInterp :: _) = True
+hasInterpEngine (_ :: rest) = hasInterpEngine rest
+
+-- Keep native and wasm first in mixed-engine notices.
+compiledBuildName : List Engine -> Option Engine
+compiledBuildName engines
+  | anyList (e => probeBackendOf e == Some NativeProbe) engines = Some EngNative
+  | anyList (e => probeBackendOf e == Some WasmProbe) engines = Some EngWasm
+  | anyList (e => probeBackendOf e == Some VmProbe) engines = Some EngVm
+  | otherwise = None
+
+-- Does the run typecheck an exempt file whole before any engine runs it?  A
+-- compiled engine cannot run an ill-typed file: its build enforces the
+-- typechecker's verdict, and under `--filter` it builds only the selected
+-- tests, so an unselected ill-typed one would never meet a typechecker.  Both
+-- arms therefore gate the file as `medaka check` does (`gateRefusal`): each error
+-- is reported once, at its place in the source, where the build would report
+-- it at a position in the generated probe and fail every test of the file with
+-- it.  The skip note is not printed for such a run.  The interpreter arm stays
+-- exempt: it runs the file untyped.  A mixed run takes the compiled engine's
+-- rule.
+export
+typecheckFirst : List Engine -> Bool
+typecheckFirst engines = isSome (compiledBuildName engines)
+
+-- Every tool the selected engines need, checked before anything is built: the
+-- first missing one, as the sentence that says how to supply it.
+export
+enginesReady : List Engine -> <IO> Result String Unit
+enginesReady [] = Ok ()
+enginesReady (engine :: rest) = match probeBackendOf engine
+  Some backend => do
+    _ <- probeBackendReady backend
+    enginesReady rest
+  None => enginesReady rest
+
+export
+engineNotReady : String -> String -> String
+engineNotReady target reason = "error: medaka test \{target}: \{reason}"

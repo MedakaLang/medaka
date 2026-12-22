@@ -37,8 +37,9 @@ import net.{Connection}
 import test.net_text.{close, connect, recv, sendAll, setTimeout}
 import string.{join, lines, padLeft, split, startsWith, trim}
 import int
-import time.{elapsedSince, monotonic, sleep}
-import time.duration.{Duration, millis, seconds}
+import time.{sleep}
+import time.duration.{Duration, millis, seconds, toMicros, toSecondsFloat}
+import time.instant.{Instant}
 import test.response_support.{findHeaderEnd, recvChunks}
 
 -- # The corpus this client reads
@@ -301,8 +302,8 @@ mustConnect port = match connect "127.0.0.1" port
 ignoreResult : Result a b -> Unit
 ignoreResult _ = ()
 
-microsSince : Float -> <Clock> Int
-microsSince start = floatToInt (elapsedSince start * 1000000.0)
+microsSince : Instant -> <Clock> Int
+microsSince start = toMicros (Instant.elapsed start)
 
 {- | One request, timed from the first byte sent to the last byte of its
    response. Returns the status, the bytes buffered past this response, and
@@ -312,7 +313,7 @@ timedRequest : Connection * ->
   Bytes ->
   <Clock, Net> Result String (Int, Bytes, Int)
 timedRequest conn pending request =
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   do
     _ <- sendAll conn request
     map
@@ -396,7 +397,7 @@ data WriteRun = WriteRun {
   password : String,
   collection : String,
   clientId : Int,
-  t0 : Float,
+  t0 : Instant,
   budget : Float,
   pause : Duration,
   paced : Bool,
@@ -466,7 +467,7 @@ writeLoop : WriteRun ->
   WriteTally ->
   <Clock, IO, Net> WriteTally
 writeLoop run conn pending token i tally =
-  if elapsedSince run.t0 >= run.budget then
+  if toSecondsFloat (Instant.elapsed run.t0) >= run.budget then
     let () = ignoreResult (close conn)
     tally
   else
@@ -536,13 +537,13 @@ runWrite port collection clientId durationMs did passwordPath intervalMs =
     password = password,
     collection = collection,
     clientId = clientId,
-    t0 = 0.0,
+    t0 = Instant.now (),
     budget = intToFloat durationMs / 1000.0,
     pause = writePause intervalMs,
     paced = intervalMs > 0,
   }
   let (token, pending) = login unstarted conn empty
-  let run = { unstarted | t0 = monotonic () }
+  let run = { unstarted | t0 = Instant.now () }
   let tally = writeLoop run conn pending token 0 WriteTally {
     requests = 0,
     writes = 0,
@@ -550,7 +551,7 @@ runWrite port collection clientId durationMs did passwordPath intervalMs =
     errors = 0,
     logins = 1,
   }
-  let elapsed = elapsedSince run.t0
+  let elapsed = toSecondsFloat (Instant.elapsed run.t0)
   println
     "write client=\{intToString clientId} requests=\{intToString tally.requests} writes=\{intToString tally.writes} non200=\{intToString tally.non200} errors=\{intToString tally.errors} logins=\{intToString tally.logins} seconds=\{floatToString elapsed}"
 
@@ -661,7 +662,7 @@ loadLoop : Connection * ->
   Bytes ->
   Plan ->
   Int ->
-  Float ->
+  Instant ->
   Float ->
   Int ->
   Int ->
@@ -670,7 +671,7 @@ loadLoop : Connection * ->
 loadLoop conn pend0 plan clientId t0 budget i0 bad0 errors = go pend0 i0 bad0
   where
     go pending i non200 =
-      if elapsedSince t0 >= budget then
+      if toSecondsFloat (Instant.elapsed t0) >= budget then
         (i, non200, errors)
       else
         let (_, request) = planRequest plan clientId i
@@ -682,10 +683,10 @@ loadLoop conn pend0 plan clientId t0 budget i0 bad0 errors = go pend0 i0 bad0
 runLoad : Int -> Plan -> Int -> Int -> <Clock, IO, Net> Unit
 runLoad port plan clientId durationMs =
   let conn = mustConnect port
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let (issued, non200, errors) =
     loadLoop conn empty plan clientId t0 (intToFloat durationMs / 1000.0) 0 0 0
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let () = ignoreResult (close conn)
   println
     "load client=\{intToString clientId} requests=\{intToString issued} non200=\{intToString non200} errors=\{intToString errors} seconds=\{floatToString elapsed}"
@@ -709,7 +710,7 @@ sampleOn : Connection * ->
   List Sample ->
   <Clock, Net> (Option (Connection *), Bytes, List Sample)
 sampleOn conn pending target route request acc =
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let outcome = match sendAll conn request
     Err _ => Err "send"
     Ok () => mapErr readFailure (readOneResponse conn pending)
@@ -815,7 +816,7 @@ sampleLoop : Int ->
   Int ->
   List Sample ->
   <Clock, IO, Net> List Sample
--- Bound: the head line of the where-go form cannot fit 80 columns and the parser rejects the two-line layout (#4896); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 sampleLoop port controlPort loaded control loadedPending controlPending plan i remaining intervalMs acc =
   if remaining < 1 then
@@ -853,7 +854,7 @@ runSample port controlPort plan requests intervalMs =
   let loaded = mustConnect port
   let control =
     if controlPort == 0 then None else Some (mustConnect controlPort)
-  let t0 = monotonic ()
+  let t0 = Instant.now ()
   let samples =
     sampleLoop
       port
@@ -867,7 +868,7 @@ runSample port controlPort plan requests intervalMs =
       requests
       intervalMs
       []
-  let elapsed = elapsedSince t0
+  let elapsed = toSecondsFloat (Instant.elapsed t0)
   let routes = planRoutes plan
   let () = reportRoutes "loaded" routes 0 samples
   let () =

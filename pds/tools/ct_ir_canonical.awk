@@ -26,6 +26,11 @@
 # graphs, which linkage and calling convention do not change, so their patterns name a define the
 # same way whatever its linkage. The linked-symbol and disassembly checks read
 # the binary, not this text.
+#
+# The convention keyword goes the same way, `tailcc` and `fastcc` alike, from
+# a definition and from each call. Only a `tailcc` function is a native target
+# a bridge may forward to: a `fastcc` function is called directly and never
+# through a pointer, so a bridge that names one is rejected.
 
 function bad(msg) {
   print "ct_ir_canonical: " msg > "/dev/stderr"
@@ -147,9 +152,9 @@ function expandBridge(line,    fragment,parts,name,target,head,tail) {
   line = $0
   nativeHeader = line ~ /^(define (internal )?|declare )tailcc /
   sub(/^define internal /, "define ", line)
-  sub(/^define tailcc /, "define ", line)
+  sub(/^define (tailcc|fastcc) /, "define ", line)
   sub(/^declare tailcc /, "declare ", line)
-  gsub(/(musttail |notail |tail )?call tailcc /, "call ", line)
+  gsub(/(musttail |notail |tail )?call (tailcc|fastcc) /, "call ", line)
   gsub(/notail call /, "call ", line)
   rest = line; line = ""
   while (match(rest, /@mdk[._][A-Za-z0-9_.$]+/)) {

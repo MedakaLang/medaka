@@ -178,6 +178,10 @@ ruleNameCloneType : String
 ruleNameCloneType = "rule-clone-type"
 
 export
+ruleNameParamClump : String
+ruleNameParamClump = "rule-param-clump"
+
+export
 ruleNameClauseMap : String
 ruleNameClauseMap = "rule-clause-map"
 

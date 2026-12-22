@@ -254,7 +254,7 @@ verb (`sh test/cli_conformance_census.sh`, "usage-error exit code + stream" and
 > 🚨 **A human-readable writer that would corrupt the machine channel is ROUTED, never
 > SUPPRESSED** (`[W-QUIETER]`). Silencing the staleness warning under `--json` would make a
 > stale binary invisible to every MCP/LSP consumer — a severity increase dressed as a fix. It
-> belongs in the envelope (the mechanism already exists: `attachStaleness`,
+> belongs in the envelope (the mechanism already exists: `noticedResult`,
 > `compiler/tools/mcp.mdk`) or on a documented third channel.
 
 `medaka test --json` is the second such verb: a normal run answers on stdout, but a run that aborts after its tests start writes its machine envelope to stderr (the `run --json` shape, plus the top-level `seed`), so stderr is its machine channel too, and that channel is exactly one JSON document only when `MEDAKA_PERF` is unset (with it set, the `[perf]` lines precede the envelope; text a test writes to stderr itself before the abort is outside the contract, the same defect as X9 on `run --json`). On both verbs the staleness notice is deferred: it rides inside the envelope on an abort and is printed as prose on stderr on every other exit; `test --json` also registers it with the C abort emitter at startup, so even an abort before the envelope is armed prints it, whereas a `run --json` abort raised in the C runtime drops it.

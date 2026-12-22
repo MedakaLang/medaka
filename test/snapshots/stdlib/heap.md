@@ -1,5 +1,5 @@
 # META
-source_lines=327
+source_lines=331
 stages=DESUGAR,MARK
 # SOURCE
 {- | A persistent priority queue, smallest element first.
@@ -17,7 +17,8 @@ stages=DESUGAR,MARK
    a comparison chosen at run time, build the heap with `fromListBy` or
    `emptyBy`; `push` and `pop` keep the order the heap was built with.
    `empty` and `append` come from `Monoid` and `Semigroup`: the empty heap
-   and `merge`. -}
+   and `merge`. A heap cannot find an element to change or remove it: when
+   an entry's priority changes while it waits, use the `keyed_heap` module. -}
 
 -- Representation: the comparison, the size, and a leftist tree made of
 -- `Node rank element left right`. The rank of a tree is the length of its
@@ -76,8 +77,11 @@ isLeaf _ = False
 
 -- Runs `step` from `st0` until `done` holds. The call depth is logarithmic
 -- in the number of steps: a direct loop of at most 256 steps under a
--- driver that doubles the span each level.
+-- driver that doubles the span each level. `graph` drives its walks by the
+-- same rule. This copy is private, and sharing it would be an export outside
+-- the approved surface.
 loop : (s -> Bool) -> (s -> <e> s) -> s -> <e> s
+-- lint-disable-next-line rule-duplicate-body
 loop done step st0 = go 0 st0
   where
     go d st = if done st then st else go (d + 1) (levels d st)

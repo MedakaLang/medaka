@@ -321,17 +321,16 @@ visibleDictsFor : GraphCtx ->
   ScopeId ->
   List (Int, EvidenceBinderId) ->
   List EvidenceBinderId
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-visibleDictsFor _gctx _ _ [] = []
-visibleDictsFor gctx id useScope ((eid, binder) :: rest)
-  | eid == id
-    && Scopes.givenVisibleFrom
-      (currentScopeStore gctx ())
-      useScope
-      (Scopes.binderScope binder) =
-    binder :: visibleDictsFor gctx id useScope rest
-  | otherwise = visibleDictsFor gctx id useScope rest
+visibleDictsFor gctx id useScope xs0 = go xs0
+  where
+    go [] = []
+    go ((eid, binder) :: rest)
+      | eid == id
+        && Scopes.givenVisibleFrom
+          (currentScopeStore gctx ())
+          useScope
+          (Scopes.binderScope binder) = binder :: go rest
+      | otherwise = go rest
 
 firstDictForEncl : GraphCtx ->
   Int ->
@@ -829,15 +828,15 @@ firstPredOnChain : PredicateRequest ->
   List Int ->
   List GivenEntry ->
   Option AssumAnswer
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstPredOnChain _ _ [] = None
-firstPredOnChain request chain (g :: rest)
-  | givenInScope GSPredicateOnly g
-    && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-    && predicateRequestMatchesSlot request g.geSlot =
-    Some (givenAnswerForRequest request g)
-  | otherwise = firstPredOnChain request chain rest
+firstPredOnChain request chain gs0 = go gs0
+  where
+    go [] = None
+    go (g :: rest)
+      | givenInScope GSPredicateOnly g
+        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
+        && predicateRequestMatchesSlot request g.geSlot =
+        Some (givenAnswerForRequest request g)
+      | otherwise = go rest
 
 -- Semantic given evidence requires predicate-only eligibility, complete matched
 -- vectors, and resolved declaration identities.  Id-witnessed, unknown-vector,
@@ -927,19 +926,19 @@ firstPredForEnclResidual : GraphCtx ->
   ScopeId ->
   List GivenEntry ->
   Option AssumAnswer
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-firstPredForEnclResidual _gctx _ _ _ [] = None
-firstPredForEnclResidual gctx iface args useScope (g :: rest)
-  | givenInScope GSPredicateOnly g
-    && g.geSlot.psIface.irName == iface
-    && Scopes.givenVisibleFrom
-      (currentScopeStore gctx ())
-      useScope
-      (Scopes.binderScope g.geBinder)
-    && predicateRequestArgsMatch (PSArgsKnown args) g.geSlot.psArgs =
-    Some (givenAnswerResidual g)
-  | otherwise = firstPredForEnclResidual gctx iface args useScope rest
+firstPredForEnclResidual gctx iface args useScope gs0 = go gs0
+  where
+    go [] = None
+    go (g :: rest)
+      | givenInScope GSPredicateOnly g
+        && g.geSlot.psIface.irName == iface
+        && Scopes.givenVisibleFrom
+          (currentScopeStore gctx ())
+          useScope
+          (Scopes.binderScope g.geBinder)
+        && predicateRequestArgsMatch (PSArgsKnown args) g.geSlot.psArgs =
+        Some (givenAnswerResidual g)
+      | otherwise = go rest
 
 export
 registerEachActive : GraphCtx -> List Int -> EvidenceBinderId -> Unit
