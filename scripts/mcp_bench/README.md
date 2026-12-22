@@ -256,11 +256,12 @@ repository without its scripts and without the tests that need them.
   were missed or wrong, so a run that found 17 of 19 differs from one that found none.
 - Four pilot tasks of the same kinds on other names (`pilots` in the file) were run once,
   in the shell arm only, to see how hard and how dear such tasks are.
+  Later they ran once in the service arm, to see that the installed service answers in a trial.
 - `considered_and_dropped` lists the tasks that were not used, with the reason.
 - A trial of this set may take 1800 seconds instead of 900. The two pilots that edit the
   compiler had the right files but were still checking them when their 900 seconds ended.
 - A run that a limit stopped counts as not solved in every set, even if its files are
-  right; its criteria are still recorded. No run of the first set was stopped.
+  right; its criteria are still recorded. One run of the first set was stopped, eight of this.
 - Two faults of the harness showed in the first counted runs. The memory limit of
   6 GB, which also holds what an agent copies to `/tmp`, stopped a run; it is 10 GB now,
   and that run is kept aside under `void/` and was repeated. And one check of
