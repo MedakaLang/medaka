@@ -2567,6 +2567,45 @@ test "the cases a property draws are the runner's, so no policy has to grant the
       expectEqual 0 code,
     ]))
 
+-- A label the file declares under the name of one the runner performs.
+ownRandSrc : String
+ownRandSrc =
+  """import test.{expectEqual}
+
+effect Rand Prefix
+
+draw : Unit -> <Rand "secret/*"> Int
+draw _ = 1
+
+test "a draw" = expectEqual 1 (draw ())
+"""
+
+test "a label of the file's own is no effect of the runner's, so its policy must grant it" =
+  withFixtures
+    [
+      ("rand_test.mdk", ownRandSrc),
+      ("rand.toml", "[agent.capabilities]\nRand = \"public/*\"\n"),
+      ("read_only.toml", readOnlyPolicySrc),
+    ]
+    (dir =>
+      let under =
+        policy => seededTest (Some 7) [
+          "--engines",
+          "vm",
+          "--policy",
+          "\{dir}/\{policy}",
+          "\{dir}/rand_test.mdk",
+        ]
+      let refused =
+        (code, out, _) => expectAll [
+          expectEqual 1 code,
+          expectTrue (contains "a test performs <Rand \"secret/*\">" out),
+        ]
+      expectAll [
+        withSpawn (under "rand.toml") refused,
+        withSpawn (under "read_only.toml") refused,
+      ])
+
 test "a refusal every property of a file shares is printed under the first only" =
   withFixtures
     [

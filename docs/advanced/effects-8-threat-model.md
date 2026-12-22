@@ -176,8 +176,9 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   says, a started program included. The `medaka_test` tool of `medaka mcp` runs
   them the same way. `medaka test --engines vm --policy <file>` holds a run to
   a policy. The verb writes its report, marks each test and draws the cases
-  of a property itself, so under a policy a test may still perform `Stdout`,
-  `Stderr` and `Rand` when the file grants none of them.
+  of a property itself, so under a policy a test may still perform each of
+  `Stdout`, `Stderr` and `Rand` that the file does not grant. One the file does
+  grant is held to that grant.
 - **An opened existential, and an instance head's index.** Neither has a caller
   to supply an authority, so at run time each grants its whole domain. The
   declaration that reaches one is still held to its declared row by the
