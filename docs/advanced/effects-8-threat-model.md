@@ -280,8 +280,6 @@ Two more are places where the system refuses a program it should accept, or
 accepts one that it then refuses at run time. None lets a program do more than
 its row says:
 
-- A row variable written in a signature's context is read as the empty row.
-  [#5320](https://github.com/MedakaLang/medaka/issues/5320)
 - A `..` in a suffix chosen at run time is not seen by the compiler, and the
   runtime refuses it, as in the example above.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
