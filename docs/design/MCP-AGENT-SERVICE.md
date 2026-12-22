@@ -1,8 +1,8 @@
 # MCP agent service: architecture and execution plan
 
 **Status:** PARTIAL — 2026-12-21. The supervisor and its installer are in
-`agent-service/` and run on Linux ([MCP.md](../ops/MCP.md)); M2 to M4 have not
-started. GitHub is the backlog of record; issue and milestone links below are the execution map.
+`agent-service/` and run on Linux ([MCP.md](../ops/MCP.md)); of M4 the edit preview,
+the formatting patch and the rename are in `medaka mcp`. GitHub is the backlog of record; issue and milestone links below are the execution map.
 
 ## 1. Outcome and evidence
 

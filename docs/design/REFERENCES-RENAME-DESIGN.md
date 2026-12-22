@@ -1,6 +1,8 @@
 # Cross-file `references` + `rename` (#254) — Design / Scoping
 
-**Status:** DESIGN — 87ea0120, 2026-07-23. Forks F1–F6 locked by Val (below); Stage 0 (index-builder) in progress. Design-of-record for #254.
+**Status:** DESIGN — 87ea0120, 2026-07-23. Forks F1–F6 locked by Val (below). References and the MCP rename are implemented: `compiler/tools/agent_rename.mdk`, with its answer in [MCP.md](../ops/MCP.md). The LSP rename (§6b) is not.
+
+The MCP rename departs from F5 and §6a: it returns `files`, each with the digest its edits are for, since a `WorkspaceEdit` has no place for that precondition.
 
 All `file:line` claims below were grep-proven at design time; verify against current source before relying on any specific line.
 
