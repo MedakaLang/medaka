@@ -1072,16 +1072,19 @@ upperTail x _ = deferPure (EVar x)
 -- (a `|` follows the leading expr), or the unified `Con { kv_or_e, … }` form,
 -- which classifies into a record create (`f = v`
 -- fields + puns), a map literal (`k => v` entries), or a set literal (bare
--- elements).  `parseOrElse` backtracks, so try the update form first — its leading
--- `parseExpr` fails fast at the first `=`/`=>`/`,`/`}` (no `|`).
+-- elements).  `parseOrElse` backtracks, so try the update form first: it fails at
+-- the first `=`/`=>`/`,`/`}` (no `|`).
 upperBrace : String -> Parser Expr
 upperBrace x = defer
   expectTok TLBrace
   parseOrElse (variantUpdateTail x) (braceItems x)
 
+-- The head stops at a `=>`: as a lambda, a map's first key that is not a pattern
+-- would fail for good, and the brace would never be read as a map.
 variantUpdateTail : String -> Parser Expr
 variantUpdateTail x = defer
-  e <- parseExpr
+  head <- parsePipe
+  e <- annotOpt head
   expectTok TPipe
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
