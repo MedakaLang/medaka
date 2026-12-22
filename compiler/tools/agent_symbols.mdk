@@ -34,7 +34,7 @@ import frontend.parser.{parseWithPositionsOptPairs}
 import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
 import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
-  new as hmNew, deleteInPlace as hmRemove
+  new as hmNew, deleteInPlace as hmRemove, values as hmValues
 }
 import list.{
   findMap, head, indexed, reverse, sort, sortOn, take, takeWhile, unique
@@ -96,8 +96,8 @@ public export data Source = Source {
 -- be read.  [snOthers] are the directories below [snRoot] that are projects of their
 -- own, and [snDependents] those of them that read this project.  [snWhole] is False
 -- when the directory walk stopped at its limit.  [snLeft] are the identifiers of
--- project files that nothing in the index accounts for, by name.  The last three keep one file each, the last one asked
--- about.
+-- project files that nothing in the index accounts for, by name.  The last three keep
+-- one file each, the last one asked about.  [snFiles] is what was read, for `withTexts`.
 export data Snapshot = Snapshot {
   snId : String,
   snRoot : String,
@@ -115,6 +115,7 @@ export data Snapshot = Snapshot {
   snAliases : HashMap String String,
   snRenames : HashMap String (List String),
   snLeft : HashMap String (List Site),
+  snFiles : Files,
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
@@ -243,6 +244,24 @@ snapshotOf session stdlibDir root =
       let snap = buildSnapshot stdlibDir root id files
       session := snap :: !session
       snap
+
+-- Whether the project's files still hold what [snap] read from them.
+export
+isCurrent : String -> Snapshot -> <IO> Bool
+isCurrent stdlibDir snap =
+  digestOf snap.snRoot (gatherFiles stdlibDir snap.snRoot) == snap.snId
+
+-- The snapshot of the same files with other texts for some, by path.  No session holds
+-- it, and nothing is written.
+export
+withTexts : String -> HashMap String String -> Snapshot -> <IO> Snapshot
+withTexts stdlibDir texts snap =
+  let edited f = match hmGet f.gaPath texts
+    Some text => { f | gaText = Some text }
+    None => f
+  let rows = map edited snap.snFiles.flRows
+  let files = { snap.snFiles | flRows = rows }
+  buildSnapshot stdlibDir snap.snRoot (digestOf snap.snRoot files) files
 
 -- A package of the load: its directory and the dependencies its manifest names.
 data Package = Package { pkRoot : String, pkDeps : List (String, String) }
@@ -450,6 +469,7 @@ buildSnapshot stdlibDir root id files =
     snRenames = index.renames,
     snLeft = tally.tlLeft,
     snWhole = files.flWhole,
+    snFiles = files,
     snLines = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
@@ -658,8 +678,34 @@ inProject snap path =
 
 -- The path the snapshot names the caller's [file] by.
 export
-pathInSnapshot : Snapshot -> String -> <IO> Option String
+pathInSnapshot : Snapshot -> String -> <FileRead> Option String
 pathInSnapshot snap file = hmGet (canonicalOrSelf file) snap.snByReal
+
+-- Every declared name, the project's before the library's.
+export
+allSymbols : Snapshot -> List Symbol
+allSymbols snap = toList snap.snSymbols
+
+export
+packedIndexOf : Snapshot -> PackedIndex
+packedIndexOf snap = snap.snIndex
+
+export
+implSites : Snapshot -> List ImplSite
+implSites snap = snap.snImpls
+
+-- The project's files, in path order, without its library's.
+export
+projectSources : Snapshot -> List Source
+projectSources snap =
+  sortOn
+    (s => s.scPath)
+    (filter (s => not s.scLibrary) (hmValues snap.snSources))
+
+-- The modules each module imports, by module id.
+export
+importsByModule : Snapshot -> HashMap String (List String)
+importsByModule snap = snap.snImports
 
 -- The text of a file as the snapshot read it.
 export
@@ -1045,6 +1091,7 @@ usesOfKey snap withDefinition symbol key =
     rfUnplaced = map (s => (s, 1)) unnamed ++ unplaced,
   }
 
+export
 ordered : List Site -> List Site
 ordered sites =
   map ((_, s) => s) (dedupe (sortOn fst (map (s => (siteOrder s, s)) sites)))

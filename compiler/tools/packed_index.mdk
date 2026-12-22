@@ -320,6 +320,22 @@ tokenRows px path read = match hmGet path px.pxFiles
         (arrayGetUnsafe (at + 1) px.pxTokens)
         (arrayGetUnsafe (at + 2) px.pxTokens))
 
+-- One located occurrence: its token, and the number of its binder's key in
+-- `packedTexts`.
+public export data TokenRow = TokenRow Loc Int deriving (Eq)
+
+-- The located occurrences of a file, in the order the index recorded them.
+export
+tokenRowsIn : PackedIndex -> String -> List TokenRow
+tokenRowsIn px path =
+  tokenRows px path (s e key => Some (TokenRow (locOf s e) key))
+
+-- The texts the index numbers.
+export
+packedTexts : PackedIndex -> Array String
+packedTexts px =
+  arrayFromList (flatMap (split "\n") (toList px.pxTexts.txChunks))
+
 export
 bindersAtToken : PackedIndex -> String -> Loc -> List String
 bindersAtToken px path loc =
@@ -361,3 +377,8 @@ looseUsesOf : PackedIndex -> String -> List LooseUse
 looseUsesOf px key = match numberOf px.pxTexts key
   Some k => looseWhere px (keyed _ _ => keyed == k)
   None => []
+
+-- Every use that has no position, or has another binder's.
+export
+allLooseUses : PackedIndex -> List LooseUse
+allLooseUses px = looseWhere px (_ _ _ => True)

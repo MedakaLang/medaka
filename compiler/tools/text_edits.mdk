@@ -1,0 +1,156 @@
+-- compiler/tools/text_edits.mdk — edits of one file, bound to the text they were
+-- computed from.  Nothing here writes: a caller hands the edits on with the digest of
+-- that text, and whoever applies them checks it first.
+
+import frontend.ast.{Loc(..)}
+import frontend.syntax_source.{SourceSpan(..)}
+import diff.{Edit(..), editScript}
+import list.{groupBy, mapWithIndex, sortOn}
+import string.{split}
+import support.content_digest.{sha256Hex}
+import support.source_index.{
+  SourceIndex, indexSource, offsetToSourcePosition, sourcePositionToOffset
+}
+import tools.source_edits.{EditError(..), SourceEdit(..), applySourceEdits}
+import tools.source_snapshot.{makeSnapshot, snapshotId}
+
+-- One replacement.  [teFrom] and [teTo] count codepoints of the text before the edit,
+-- and [teAt] is the same span as a place.
+public export data TextEdit = TextEdit {
+  teFrom : Int,
+  teTo : Int,
+  teAt : Loc,
+  teOld : String,
+  teNew : String,
+}
+
+-- [feEdits] are in source order and do not overlap.
+public export data FileEdit = FileEdit {
+  fePath : String,
+  feDigest : String,
+  feBefore : String,
+  feAfter : String,
+  feEdits : List TextEdit,
+}
+
+-- The precondition of an edit: the SHA-256 of the file's bytes, in hexadecimal.
+export
+textDigest : String -> String
+textDigest = sha256Hex
+
+-- The edits `(from, to, replacement)` of the file [path] holding [text].
+export
+editFile : String ->
+  String ->
+  List (Int, Int, String) ->
+  Result EditError FileEdit
+editFile path text parts =
+  let snapshot = makeSnapshot path None 0 text
+  let index = indexSource text
+  let edits = map (textEdit index text) (sortOn ((a, b, _) => (a, b)) parts)
+  let sources =
+    map
+      (e =>
+        SourceEdit
+          (snapshotId snapshot)
+          (SourceSpan e.teFrom e.teTo)
+          e.teOld
+          e.teNew)
+      edits
+  do
+    after <- applySourceEdits snapshot sources
+    Ok FileEdit {
+      fePath = path,
+      feDigest = textDigest text,
+      feBefore = text,
+      feAfter = after,
+      feEdits = edits,
+    }
+
+textEdit : SourceIndex -> String -> (Int, Int, String) -> TextEdit
+textEdit index text (from, to, replacement) =
+  let (sl, sc) = optionOr (0, 0) (offsetToSourcePosition index from)
+  let (el, ec) = optionOr (0, 0) (offsetToSourcePosition index to)
+  let inside = 0 <= from && from <= to && to <= stringLength text
+  TextEdit {
+    teFrom = from,
+    teTo = to,
+    teAt = Loc "" sl sc el ec,
+    teOld = if inside then stringSlice from to text else "",
+    teNew = replacement,
+  }
+
+-- Where a span of the text before [edit] is after it.  A span the edits cut into has no
+-- such place; one that holds whole edits keeps its ends.
+export
+movedLoc : FileEdit -> Loc -> Option Loc
+movedLoc edit =
+  let before = indexSource edit.feBefore
+  let after = indexSource edit.feAfter
+  let place offset = offsetToSourcePosition after offset
+  (Loc file sl sc el ec) => do
+    from <- sourcePositionToOffset before sl sc
+    to <- sourcePositionToOffset before el ec
+    if any (cuts from to) edit.feEdits then
+      None
+    else do
+      (l1, c1) <- place (from + shiftOf (e => e.teTo <= from) edit.feEdits)
+      (l2, c2) <- place
+        (to + shiftOf (e => e.teTo <= from || e.teFrom < to) edit.feEdits)
+      Some (Loc file l1 c1 l2 c2)
+
+-- Whether an edit changes text at the span's own ends, or is where an empty span is.
+cuts : Int -> Int -> TextEdit -> Bool
+cuts from to e =
+  let apart =
+    e.teTo <= from && not (from == to && e.teTo == from) || e.teFrom >= to
+  let within = from < e.teFrom && e.teTo < to
+  not apart && not within
+
+shiftOf : (TextEdit -> Bool) -> List TextEdit -> Int
+shiftOf counts edits =
+  sum
+    (map
+      (e => stringLength e.teNew - (e.teTo - e.teFrom))
+      (filter counts edits))
+
+-- The line replacements that turn [before] into [after], as `editFile` takes them.
+export
+lineEdits : String -> String -> List (Int, Int, String)
+lineEdits before after =
+  editScript (linesWithEnds before) (linesWithEnds after)
+    |> groupBy (a b => isKept a == isKept b)
+    |> hunksFrom 0
+
+isKept : Edit a -> Bool
+isKept (Keep _) = True
+isKept _ = False
+
+hunksFrom : Int -> List (List (Edit String)) -> List (Int, Int, String)
+hunksFrom _ [] = []
+hunksFrom at (group :: rest) =
+  let end = at + sum (map lengthBefore group)
+  if all isKept group then
+    hunksFrom end rest
+  else
+    (at, end, stringConcat (filterMap insertedLine group)) :: hunksFrom end rest
+
+lengthBefore : Edit String -> Int
+lengthBefore (Keep line) = stringLength line
+lengthBefore (Delete line) = stringLength line
+lengthBefore (Insert _) = 0
+
+insertedLine : Edit String -> Option String
+insertedLine (Insert line) = Some line
+insertedLine _ = None
+
+-- The lines of a text, each with its own line feed, so that they join to the text.
+-- lint-disable-next-line rule-stdlib-reimpl
+linesWithEnds : String -> List String
+linesWithEnds text = match split "\n" text
+  [] => []
+  rows =>
+    let size = length rows
+    filter
+      (/= "")
+      (mapWithIndex (i row => if i + 1 < size then "\{row}\n" else row) rows)
