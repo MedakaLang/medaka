@@ -23,6 +23,7 @@ grantNameIn : TcEnv -> String -> Bool
 grantOccOf : GraphCtx -> EvId -> Option GrantOcc
 grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOrder : Scheme -> List Int
+grantPosition : Ty -> Int
 grantsEnabled : GraphCtx -> Unit -> Bool
 hasFileBoundValue : Mono -> Bool
 holdFileBound : ModuleCtx -> FileBoundCandidate -> Unit

@@ -1,5 +1,5 @@
 # META
-source_lines=885
+source_lines=890
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's interface as a file: `ModuleInterface` written as an `SExp` per
@@ -210,7 +210,11 @@ standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
-grantNode g = tagged "grant" [intNode g.mgArity, listSExp SAtom g.mgNames]
+grantNode g = tagged "grant" [
+  intNode g.mgArity,
+  intNode g.mgAfter,
+  listSExp SAtom g.mgNames,
+]
 
 binderNode : BinderRow -> SExp
 binderNode row = SList [
@@ -387,11 +391,12 @@ decExport path node = misfit path [("export", 4)] node
 
 export
 decGrant : Reader MethodGrant
-decGrant path (SList [SAtom "grant", a, ns]) = do
+decGrant path (SList [SAtom "grant", a, p, ns]) = do
   arity <- atomInt (at path "grant" 1) a
-  names <- listOfSExp expectAtom (at path "grant" 2) ns
-  Ok MethodGrant { mgArity = arity, mgNames = names }
-decGrant path node = misfit path [("grant", 2)] node
+  after <- atomInt (at path "grant" 2) p
+  names <- listOfSExp expectAtom (at path "grant" 3) ns
+  Ok MethodGrant { mgArity = arity, mgAfter = after, mgNames = names }
+decGrant path node = misfit path [("grant", 3)] node
 
 decBinderId : Reader BinderId
 decBinderId path (SAtom n) = map (BinderId "") (atomInt path (SAtom n))
@@ -934,7 +939,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "standaloneNode" ((PVar "scheme") (PCon "Some" (PVar "alt"))) (EBlock (DoLet false false (PVar "node") (EApp (EVar "pubSchemeSExp") (EVar "alt"))) (DoExpr (EIf (EBinOp "==" (EVar "node") (EVar "scheme")) (EApp (EVar "SAtom") (ELit (LString "same"))) (EApp (EApp (EVar "tagged") (ELit (LString "some"))) (EListLit (EVar "node")))))))
 (DFunDef false "standaloneNode" (PWild (PCon "None")) (EApp (EVar "SAtom") (ELit (LString "none"))))
 (DTypeSig true "grantNode" (TyFun (TyCon "MethodGrant") (TyCon "SExp")))
-(DFunDef false "grantNode" ((PVar "g")) (EApp (EApp (EVar "tagged") (ELit (LString "grant"))) (EListLit (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgArity")) (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EFieldAccess (EVar "g") "mgNames")))))
+(DFunDef false "grantNode" ((PVar "g")) (EApp (EApp (EVar "tagged") (ELit (LString "grant"))) (EListLit (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgArity")) (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgAfter")) (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EFieldAccess (EVar "g") "mgNames")))))
 (DTypeSig false "binderNode" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
 (DFunDef false "binderNode" ((PVar "row")) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpBinderId") (EFieldAccess (EVar "row") "brId")) (EApp (EVar "SAtom") (EFieldAccess (EVar "row") "brName")) (EApp (EVar "SAtom") (EApp (EVar "runtimeTypeName") (EFieldAccess (EVar "row") "brType"))) (EApp (EVar "optionList") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EVar "SAtom") (EApp (EVar "runtimeTypeName") (EVar "t"))))) (EFieldAccess (EVar "row") "brReturns"))) (EApp (EVar "boolNode") (EFieldAccess (EVar "row") "brSigned")))))
 (DTypeSig false "optionList" (TyFun (TyApp (TyCon "Option") (TyCon "SExp")) (TyCon "SExp")))
@@ -970,8 +975,8 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decExport" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "export"))) (PVar "s") (PVar "alt") (PVar "ext") (PVar "dict")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pubSchemeUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decStandalone") (EVar "scheme")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 2)))) (EVar "alt"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 3)))) (EVar "ext"))) (ELam ((PVar "isExtern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 4)))) (EVar "dict"))) (ELam ((PVar "dictionary")) (EApp (EVar "Ok") (ERecordCreate "FrozenExport" ((fa "feScheme" (EVar "scheme")) (fa "feStandalone" (EVar "standalone")) (fa "feExtern" (EVar "isExtern")) (fa "feDictionary" (EVar "dictionary"))))))))))))))
 (DFunDef false "decExport" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "export")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig true "decGrant" (TyApp (TyCon "Reader") (TyCon "MethodGrant")))
-(DFunDef false "decGrant" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "grant"))) (PVar "a") (PVar "ns")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 1)))) (EVar "a"))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 2)))) (EVar "ns"))) (ELam ((PVar "names")) (EApp (EVar "Ok") (ERecordCreate "MethodGrant" ((fa "mgArity" (EVar "arity")) (fa "mgNames" (EVar "names"))))))))))
-(DFunDef false "decGrant" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "grant")) (ELit (LInt 2))))) (EVar "node")))
+(DFunDef false "decGrant" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "grant"))) (PVar "a") (PVar "p") (PVar "ns")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 1)))) (EVar "a"))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 2)))) (EVar "p"))) (ELam ((PVar "after")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 3)))) (EVar "ns"))) (ELam ((PVar "names")) (EApp (EVar "Ok") (ERecordCreate "MethodGrant" ((fa "mgArity" (EVar "arity")) (fa "mgAfter" (EVar "after")) (fa "mgNames" (EVar "names"))))))))))))
+(DFunDef false "decGrant" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "grant")) (ELit (LInt 3))))) (EVar "node")))
 (DTypeSig false "decBinderId" (TyApp (TyCon "Reader") (TyCon "BinderId")))
 (DFunDef false "decBinderId" ((PVar "path") (PCon "SAtom" (PVar "n"))) (EApp (EApp (EVar "map") (EApp (EVar "BinderId") (ELit (LString "")))) (EApp (EApp (EVar "atomInt") (EVar "path")) (EApp (EVar "SAtom") (EVar "n")))))
 (DFunDef false "decBinderId" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PVar "m")) (PVar "n")))) (EApp (EApp (EVar "map") (EApp (EVar "BinderId") (EVar "m"))) (EApp (EApp (EVar "atomInt") (EVar "path")) (EVar "n"))))
@@ -1092,7 +1097,7 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "standaloneNode" ((PVar "scheme") (PCon "Some" (PVar "alt"))) (EBlock (DoLet false false (PVar "node") (EApp (EVar "pubSchemeSExp") (EVar "alt"))) (DoExpr (EIf (EBinOp "==" (EVar "node") (EVar "scheme")) (EApp (EVar "SAtom") (ELit (LString "same"))) (EApp (EApp (EVar "tagged") (ELit (LString "some"))) (EListLit (EVar "node")))))))
 (DFunDef false "standaloneNode" (PWild (PCon "None")) (EApp (EVar "SAtom") (ELit (LString "none"))))
 (DTypeSig true "grantNode" (TyFun (TyCon "MethodGrant") (TyCon "SExp")))
-(DFunDef false "grantNode" ((PVar "g")) (EApp (EApp (EVar "tagged") (ELit (LString "grant"))) (EListLit (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgArity")) (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EFieldAccess (EVar "g") "mgNames")))))
+(DFunDef false "grantNode" ((PVar "g")) (EApp (EApp (EVar "tagged") (ELit (LString "grant"))) (EListLit (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgArity")) (EApp (EVar "intNode") (EFieldAccess (EVar "g") "mgAfter")) (EApp (EApp (EVar "listSExp") (EVar "SAtom")) (EFieldAccess (EVar "g") "mgNames")))))
 (DTypeSig false "binderNode" (TyFun (TyCon "BinderRow") (TyCon "SExp")))
 (DFunDef false "binderNode" ((PVar "row")) (EApp (EVar "SList") (EListLit (EApp (EVar "sexpBinderId") (EFieldAccess (EVar "row") "brId")) (EApp (EVar "SAtom") (EFieldAccess (EVar "row") "brName")) (EApp (EVar "SAtom") (EApp (EVar "runtimeTypeName") (EFieldAccess (EVar "row") "brType"))) (EApp (EVar "optionList") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EVar "SAtom") (EApp (EVar "runtimeTypeName") (EVar "t"))))) (EFieldAccess (EVar "row") "brReturns"))) (EApp (EVar "boolNode") (EFieldAccess (EVar "row") "brSigned")))))
 (DTypeSig false "optionList" (TyFun (TyApp (TyCon "Option") (TyCon "SExp")) (TyCon "SExp")))
@@ -1128,8 +1133,8 @@ stale (Some component) = Err (StaleKey component)
 (DFunDef false "decExport" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "export"))) (PVar "s") (PVar "alt") (PVar "ext") (PVar "dict")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "pubSchemeUnder") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "scheme")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decStandalone") (EVar "scheme")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 2)))) (EVar "alt"))) (ELam ((PVar "standalone")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 3)))) (EVar "ext"))) (ELam ((PVar "isExtern")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomBool") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "export"))) (ELit (LInt 4)))) (EVar "dict"))) (ELam ((PVar "dictionary")) (EApp (EVar "Ok") (ERecordCreate "FrozenExport" ((fa "feScheme" (EVar "scheme")) (fa "feStandalone" (EVar "standalone")) (fa "feExtern" (EVar "isExtern")) (fa "feDictionary" (EVar "dictionary"))))))))))))))
 (DFunDef false "decExport" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "export")) (ELit (LInt 4))))) (EVar "node")))
 (DTypeSig true "decGrant" (TyApp (TyCon "Reader") (TyCon "MethodGrant")))
-(DFunDef false "decGrant" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "grant"))) (PVar "a") (PVar "ns")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 1)))) (EVar "a"))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 2)))) (EVar "ns"))) (ELam ((PVar "names")) (EApp (EVar "Ok") (ERecordCreate "MethodGrant" ((fa "mgArity" (EVar "arity")) (fa "mgNames" (EVar "names"))))))))))
-(DFunDef false "decGrant" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "grant")) (ELit (LInt 2))))) (EVar "node")))
+(DFunDef false "decGrant" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "grant"))) (PVar "a") (PVar "p") (PVar "ns")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 1)))) (EVar "a"))) (ELam ((PVar "arity")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 2)))) (EVar "p"))) (ELam ((PVar "after")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "listOfSExp") (EVar "expectAtom")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "grant"))) (ELit (LInt 3)))) (EVar "ns"))) (ELam ((PVar "names")) (EApp (EVar "Ok") (ERecordCreate "MethodGrant" ((fa "mgArity" (EVar "arity")) (fa "mgAfter" (EVar "after")) (fa "mgNames" (EVar "names"))))))))))))
+(DFunDef false "decGrant" ((PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "grant")) (ELit (LInt 3))))) (EVar "node")))
 (DTypeSig false "decBinderId" (TyApp (TyCon "Reader") (TyCon "BinderId")))
 (DFunDef false "decBinderId" ((PVar "path") (PCon "SAtom" (PVar "n"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "BinderId") (ELit (LString "")))) (EApp (EApp (EVar "atomInt") (EVar "path")) (EApp (EVar "SAtom") (EVar "n")))))
 (DFunDef false "decBinderId" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PVar "m")) (PVar "n")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "BinderId") (EVar "m"))) (EApp (EApp (EVar "atomInt") (EVar "path")) (EVar "n"))))

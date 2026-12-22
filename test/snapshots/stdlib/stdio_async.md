@@ -1,5 +1,5 @@
 # META
-source_lines=188
+source_lines=190
 stages=DESUGAR,MARK
 # SOURCE
 {- | The program's own standard input and output as a byte channel, for
@@ -13,11 +13,13 @@ stages=DESUGAR,MARK
 
    While the channel is open, the protocol has standard output to itself.
    Anything else the program prints, with `println` for example, goes to
-   standard error instead, and the ordinary input functions such as
+   standard error instead, which is why `open` lists `Stderr` among its
+   effects, and the ordinary input functions such as
    `readLine` read end of input.
 
    A request to terminate also looks like end of input. While the channel is
-   open, SIGTERM, SIGINT or SIGHUP does not end the program at once. Every
+   open, SIGTERM, SIGINT or SIGHUP does not end the program at once, which is
+   why `open` lists `Signal`. Every
    read from then on reports end of input, whatever input is left, so the
    program can stop what it started and return. It then ends as killed by
    that signal, not with an exit code. More such signals are ignored for three seconds;
@@ -92,7 +94,7 @@ park deadline token extra = deferThen (Deadline.after (millis 10)) (tick =>
    arrive on standard output or on standard error. Call `flushStdout` first
    when the other side has to receive it. -}
 export
-open : Unit -> <Stdin, Stdout> Result StdioError Stdio
+open : Unit -> <Signal, Stderr, Stdin, Stdout> Result StdioError Stdio
 open _ = match stdioOpenRaw ()
   Ok token => match (stdioFdRaw token 0, stdioFdRaw token 1)
     (Ok inFd, Ok outFd) => Ok (Stdio token inFd outFd)
@@ -209,7 +211,7 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
 (DFunDef false "stop" ((PVar "deadline") (PVar "token")) (EMatch (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")) (arm (PCon "True") () (EApp (EVar "Some") (EVar "True"))) (arm (PCon "False") () (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "False")) (EVar "None")))))
 (DTypeSig false "park" (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
 (DFunDef false "park" ((PVar "deadline") (PVar "token") (PVar "extra")) (EApp (EApp (EVar "deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt 10))))) (ELam ((PVar "tick")) (EApp (EVar "awaitAny") (EBinOp "++" (EListLit (EApp (EVar "Deadline.wait") (EVar "deadline")) (EApp (EVar "CancelToken.wait") (EVar "token")) (EApp (EVar "Deadline.wait") (EVar "tick"))) (EVar "extra"))))))
-(DTypeSig true "open" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Stdio")))))
+(DTypeSig true "open" (TyFun (TyCon "Unit") (TyEffect ("Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Stdio")))))
 (DFunDef false "open" (PWild) (EMatch (EApp (EVar "stdioOpenRaw") (ELit LUnit)) (arm (PCon "Ok" (PVar "token")) () (EMatch (ETuple (EApp (EApp (EVar "stdioFdRaw") (EVar "token")) (ELit (LInt 0))) (EApp (EApp (EVar "stdioFdRaw") (EVar "token")) (ELit (LInt 1)))) (arm (PTuple (PCon "Ok" (PVar "inFd")) (PCon "Ok" (PVar "outFd"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "Stdio") (EVar "token")) (EVar "inFd")) (EVar "outFd")))) (arm (POr (PTuple (PCon "Err" (PVar "e")) PWild) (PTuple PWild (PCon "Err" (PVar "e")))) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the fd-query error is the one reported"))) (EApp (EVar "stdioReleaseRaw") (EVar "token")))) (DoExpr (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e")))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e"))))))
 (DTypeSig true "release" (TyFun (TyCon "Stdio") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Unit")))))
 (DFunDef false "release" ((PCon "Stdio" (PVar "token") PWild PWild)) (EMatch (EApp (EVar "stdioReleaseRaw") (EVar "token")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e"))))))
@@ -238,7 +240,7 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
 (DFunDef false "stop" ((PVar "deadline") (PVar "token")) (EMatch (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")) (arm (PCon "True") () (EApp (EVar "Some") (EVar "True"))) (arm (PCon "False") () (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "False")) (EVar "None")))))
 (DTypeSig false "park" (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
 (DFunDef false "park" ((PVar "deadline") (PVar "token") (PVar "extra")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt 10))))) (ELam ((PVar "tick")) (EApp (EVar "awaitAny") (EBinOp "++" (EListLit (EApp (EVar "Deadline.wait") (EVar "deadline")) (EApp (EVar "CancelToken.wait") (EVar "token")) (EApp (EVar "Deadline.wait") (EVar "tick"))) (EVar "extra"))))))
-(DTypeSig true "open" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Stdio")))))
+(DTypeSig true "open" (TyFun (TyCon "Unit") (TyEffect ("Signal" "Stderr" "Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Stdio")))))
 (DFunDef false "open" (PWild) (EMatch (EApp (EVar "stdioOpenRaw") (ELit LUnit)) (arm (PCon "Ok" (PVar "token")) () (EMatch (ETuple (EApp (EApp (EVar "stdioFdRaw") (EVar "token")) (ELit (LInt 0))) (EApp (EApp (EVar "stdioFdRaw") (EVar "token")) (ELit (LInt 1)))) (arm (PTuple (PCon "Ok" (PVar "inFd")) (PCon "Ok" (PVar "outFd"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "Stdio") (EVar "token")) (EVar "inFd")) (EVar "outFd")))) (arm (POr (PTuple (PCon "Err" (PVar "e")) PWild) (PTuple PWild (PCon "Err" (PVar "e")))) () (EBlock (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the fd-query error is the one reported"))) (EApp (EVar "stdioReleaseRaw") (EVar "token")))) (DoExpr (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e")))))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e"))))))
 (DTypeSig true "release" (TyFun (TyCon "Stdio") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Unit")))))
 (DFunDef false "release" ((PCon "Stdio" (PVar "token") PWild PWild)) (EMatch (EApp (EVar "stdioReleaseRaw") (EVar "token")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e"))))))
