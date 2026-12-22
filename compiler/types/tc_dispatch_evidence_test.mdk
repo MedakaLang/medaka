@@ -13,9 +13,9 @@ import string.{join}
 import support.diag_codes.{codeText}
 import test.{Expectation, expectAll, expectEqual}
 import types.dispatch_evidence.{
-  DispatchSite(..), Evidence(..), GivenFacts(..), ImplFacts(..),
+  DispatchSite(..), Evidence(..), GivenFacts(..), ImplFacts(..), ImplHead(..),
   InstanceFacts(..), InterfaceId(..), MethodBody(..), NoEvidenceReason(..),
-  Owner(..), Premise(..), SiteUse(..), goalText
+  Owner(..), Premise(..), SitePlace(..), SiteUse(..), goalText
 }
 import types.tc_dispatch_evidence.{dispatchTrace}
 import types.tc_solve_test_support.{dispatchSites, traced}
@@ -128,7 +128,7 @@ ownerText : Owner -> String
 ownerText InModule = "module"
 ownerText (InBinding name) = name
 ownerText (InLocal name) = "local \{name}"
-ownerText (InImplMethod iface name) = "impl \{iface.interfaceName}.\{name}"
+ownerText (InImplMethod head name) = "impl \{head.headText}, \{name}"
 ownerText (InDefaultBody iface name) = "default \{iface.interfaceName}.\{name}"
 ownerText (InProp name) = "prop \{name}"
 ownerText (InTest name) = "test \{name}"
@@ -152,7 +152,8 @@ evidenceText (FromInstance ins) =
   "\{implText ins.insImpl}\{among}\{reqs}\{supers}"
 evidenceText (FromGiven given path) =
   let how = if given.givenDeclared then "declared" else "inferred"
-  "given \{goalText given.givenPredicate}, \{how} by \{ownerText given.givenOwner}\{pathText path}"
+  let which = option "" (i => "#\{i} ") given.givenPosition
+  "given \{which}\{goalText given.givenPredicate}, \{how} by \{ownerText given.givenOwner}\{pathText path}"
 evidenceText (BuiltIn head) = "built-in \{head}"
 evidenceText (NoEvidence NoInstance) = "no impl"
 evidenceText (NoEvidence (AmbiguousInstances impls)) =
@@ -244,7 +245,7 @@ test "an instance dictionary carries its superinterface's instance" = expectDisp
     """
   []
   [
-    "call: second: B a <- given B a, declared by call",
+    "call: second: B a <- given #0 B a, declared by call",
     "use: call#0: B Int <- impl B Int [super A Int <- impl A Int]",
   ]
 
@@ -281,10 +282,10 @@ test "a call in return position is answered by the type its use needs" = expectD
     """
   []
   [
-    "build: blank: Need a <- given Need a, declared by build",
+    "build: blank: Need a <- given #0 Need a, declared by build",
     "use: build#0: Need (Box Int) <- impl Need (Box a) [requires Need Int <- impl Need Int]",
-    "impl Need.blank: literal: Num Int <- impl Num Int",
-    "impl Need.blank: blank: Need a <- given Need a, declared by impl Need.blank",
+    "impl Need Int, blank: literal: Num Int <- impl Num Int",
+    "impl Need (Box a), blank: blank: Need a <- given #0 Need a, declared by impl Need (Box a), blank",
   ]
 
 test "a method omitted by the impl runs the interface's default, whose sibling call its receiver answers" = expectDispatches
@@ -316,11 +317,11 @@ test "an unsigned recursive call passes its own dictionary on, at no recorded po
     expectEqual [] observed.obCodes,
     expectEqual
       [
-        ("loop: tag: Tag a <- given Tag a, inferred by loop", True),
-        ("loop: loop#0: Tag a <- given Tag a, inferred by loop", False),
+        ("loop: tag: Tag a <- given #0 Tag a, inferred by loop", True),
+        ("loop: loop#0: Tag a <- given #0 Tag a, inferred by loop", False),
       ]
       (map
-        (s => (siteLine s, isSome s.dsSpan))
+        (s => (siteLine s, s.dsPlace /= Unplaced))
         (filter (s => s.dsModule == "m") observed.obSites)),
   ]
 
@@ -338,7 +339,7 @@ test "a method's own constraint is a dictionary beside the method's" = expectDis
   [
     "use: each's own #0: Tag Int <- impl Tag Int",
     "use: each: Each Box <- impl Each Box",
-    "impl Each.each: tag: Tag a <- given Tag a, declared by impl Each.each",
+    "impl Each Box, each: tag: Tag a <- given #0 Tag a, declared by impl Each Box, each",
   ]
 
 test "a goal of several arguments names them all" = expectDispatches
@@ -537,9 +538,9 @@ test "each use of a generalized local forwards the given of its own argument" = 
     """
   []
   [
-    "local g: size: Size a <- given Size a, inferred by local g",
-    "both: g#0: Size a <- given Size a, declared by both",
-    "both: g#0: Size (List a) <- given Size (List a), declared by both",
+    "local g: size: Size c <- given #0 Size c, inferred by local g",
+    "both: g#0: Size a <- given #0 Size a, declared by both",
+    "both: g#0: Size (List b) <- given #1 Size (List b), declared by both",
   ]
 
 test "a given answers its own predicate, and a superinterface's through that interface" = expectDispatches
@@ -556,9 +557,9 @@ test "a given answers its own predicate, and a superinterface's through that int
     """
   []
   [
-    "none: tag: Tag a <- given Tag a, declared by none",
-    "one: tag: Tag a <- given Sub a, declared by one, through Tag",
-    "two: tag: Tag a <- given Top a, declared by two, through Sub, Tag",
+    "none: tag: Tag a <- given #0 Tag a, declared by none",
+    "one: tag: Tag a <- given #0 Sub a, declared by one, through Tag",
+    "two: tag: Tag a <- given #0 Top a, declared by two, through Sub, Tag",
   ]
 
 -- R-STABLE (DICT section 6.1.3): `Tag (Box Bool)` is more specific than the impl that
@@ -573,12 +574,12 @@ test "a structured goal is an impl's under a signature, and the caller's without
     """
   []
   [
-    "signed: tag: Tag (Box a) <- impl Tag (Box a) [requires Tag a <- given Tag a, declared by signed]",
-    "open: tag: Tag (Box a) <- given Tag (Box a), inferred by open",
+    "signed: tag: Tag (Box a) <- impl Tag (Box a) [requires Tag a <- given #0 Tag a, declared by signed]",
+    "open: tag: Tag (Box a) <- given #0 Tag (Box a), inferred by open",
   ]
 
 -- One impl is all each goal can reach, and matching still commits neither: the caller of
--- `relay` chooses `a`.
+-- `relay` chooses `a`.  A given's number is the one its owner's callers fill.
 test "a goal over a type its binding's caller chooses is that caller's, not the one impl it could reach" = expectDispatches
   """
     data Box a = Box a
@@ -591,13 +592,18 @@ test "a goal over a type its binding's caller chooses is that caller's, not the 
     value : (Tweak a Int, Tweak a Bool) => Int -> a -> a
     value n x = tweak True (tweak n x)
     relay n x = value n x
+    use = relay 1 (Box 1)
     """
   []
   [
-    "value: tweak: Tweak a Bool <- given Tweak a Bool, declared by value",
-    "value: tweak: Tweak a Int <- given Tweak a Int, declared by value",
-    "relay: value#0: Tweak a Int <- given Tweak a Int, inferred by relay",
-    "relay: value#1: Tweak a Bool <- given Tweak a Bool, inferred by relay",
+    "value: tweak: Tweak a Bool <- given #1 Tweak a Bool, declared by value",
+    "value: tweak: Tweak a Int <- given #0 Tweak a Int, declared by value",
+    "relay: value#0: Tweak a Int <- given #1 Tweak a Int, inferred by relay",
+    "relay: value#1: Tweak a Bool <- given #0 Tweak a Bool, inferred by relay",
+    "use: relay#0: Tweak (Box Int) Bool <- impl Tweak (Box Int) Bool",
+    "use: relay#1: Tweak (Box Int) Int <- impl Tweak (Box Int) Int",
+    "use: literal: Num Int <- impl Num Int",
+    "use: literal: Num Int <- impl Num Int",
   ]
 
 test "a generalized local owns its given, and each use supplies its own evidence" = expectDispatches
@@ -611,9 +617,37 @@ test "a generalized local owns its given, and each use supplies its own evidence
     """
   []
   [
-    "local g: tag: Tag a <- given Tag a, inferred by local g",
+    "local g: tag: Tag a <- given #0 Tag a, inferred by local g",
     "use: g#0: Tag Int <- impl Tag Int",
     "use: g#0: Tag Bool <- impl Tag Bool",
+  ]
+
+-- `a` and `e`, `a` and `b` are the source's names: with letters of each site's own, two
+-- constraints of one interface would read alike.
+test "each of two constraints of one interface is named by its own variable" = expectDispatches
+  """
+    data Either e a = L e | R a
+    interface Tag a where
+      tag : a -> Unit
+    impl Tag (Either e a) requires Tag a, Tag e where
+      tag (L y) = tag y
+      tag (R x) = tag x
+    two : (Tag a, Tag b) => a -> b -> Unit
+    two x y =
+      tag y
+      tag x
+    open x y =
+      tag y
+      tag x
+    """
+  []
+  [
+    "two: tag: Tag b <- given #1 Tag b, declared by two",
+    "two: tag: Tag a <- given #0 Tag a, declared by two",
+    "open: tag: Tag b <- given #1 Tag b, inferred by open",
+    "open: tag: Tag a <- given #0 Tag a, inferred by open",
+    "impl Tag (Either e a), tag: tag: Tag e <- given #1 Tag e, declared by impl Tag (Either e a), tag",
+    "impl Tag (Either e a), tag: tag: Tag a <- given #0 Tag a, declared by impl Tag (Either e a), tag",
   ]
 
 -- The elaborated code names both parameters alike.
@@ -632,8 +666,8 @@ test "two impls of one method each answer from their own requires clause" = expe
     """
   []
   [
-    "impl Mark.mark: tag: Tag a <- given Tag a, declared by impl Mark.mark",
-    "impl Mark.mark: mark: Mark a <- given Mark a, declared by impl Mark.mark",
+    "impl Mark (Box a), mark: tag: Tag a <- given #0 Tag a, declared by impl Mark (Box a), mark",
+    "impl Mark (Bag a), mark: mark: Mark a <- given #0 Mark a, declared by impl Mark (Bag a), mark",
   ]
 
 test "a derived impl is known as derived, at its name in the deriving clause, and carries its premise" =
@@ -660,10 +694,49 @@ test "a derived impl is known as derived, at its name in the deriving clause, an
     expectEqual [Some (2, 12, 14)] (map (s => derivedName s.dsEvidence) used),
   ]
 
+test "a recursive call of a generalized local is at its own name" =
+  let observed =
+    observe
+      []
+      """
+      \{tagDecls}
+      use : Int -> Unit
+      use n =
+        let go stop x = if stop then tag x else go True x
+        go False n
+      """
+  expectEqual
+    [
+      ("local go: tag: Tag a <- given #0 Tag a, inferred by local go", 31, 34),
+      ("local go: go#0: Tag a <- given #0 Tag a, inferred by local go", 42, 44),
+      ("use: go#0: Tag Int <- impl Tag Int", 2, 4),
+    ]
+    (filterMap
+      (s => map ((_, from, to) => (siteLine s, from, to)) (tokenOf s.dsPlace))
+      (filter (s => s.dsModule == "m") observed.obSites))
+
+test "a use in a derived body is at the interface's name in the deriving clause" =
+  let observed = observe [] "data Box a = Box a\n  deriving (Eq)"
+  expectEqual
+    [
+      (
+        "impl Eq (Box a), eq: eq: Eq a <- given #0 Eq a, declared by impl Eq (Box a), eq",
+        Some (2, 12, 14),
+      ),
+    ]
+    (map
+      (s => (siteLine s, tokenOf s.dsPlace))
+      (filter (s => s.dsModule == "m") observed.obSites))
+
+-- The line and columns of a use's token.
+tokenOf : SitePlace -> Option (Int, Int, Int)
+tokenOf (AtToken (Loc _ line from _ to)) = Some (line, from, to)
+tokenOf (InNotation _ | Unplaced) = None
+
 -- The line and columns of the name a derived impl was asked for by.
 derivedName : Evidence -> Option (Int, Int, Int)
 derivedName (FromInstance ins) = match ins.insImpl.implSource
-  DerivedImpl (Some (Loc _ line from _ to)) => Some (line, from, to)
+  DerivedImpl (Some at) => tokenOf (AtToken at)
   DerivedImpl None | WrittenImpl _ => None
 derivedName _ = None
 

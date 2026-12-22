@@ -1,0 +1,122 @@
+-- Unit tests for `tools/test_walk.mdk`: the command line and environment a child
+-- gets, and how its result is read.
+
+import tools.doctest.{Engine(..)}
+import tools.test_walk.{
+  childJobsPrefix, childGcMarkersPrefix, childDied, testChildArgs, walkAckLine,
+  childAckPrefix
+}
+import tools.test_options.{PhaseScope(..), TestOptions(..), Report(..)}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+
+closedReport : String
+closedReport =
+  "running doctests in t/a_test.mdk\n  (no doctests found)\n  FAIL t/a_test.mdk:5: a bad [native]\n\nt/a_test.mdk: 1/2 passed (1 failed, 0 errors, 0 known-red)\n"
+
+test "childDied: a child that exits 1 after its summary line did not die" = expectAll
+  [
+    expectFalse (childDied "t/a_test.mdk" 1 closedReport),
+    expectFalse
+      (childDied
+        "t/a_test.mdk"
+        1
+        "t/a_test.mdk: 1/1 passed\n\nt/a_test.mdk: total 1/2 passed (1 failed)\n"),
+  ]
+
+test "childDied: no stdout, or a status other than 0 or 1, is a death" = expectAll
+  [
+    expectTrue (childDied "t/a_test.mdk" 1 ""),
+    expectTrue (childDied "t/a_test.mdk" 139 closedReport),
+    expectTrue (childDied "t/a_test.mdk" 2 closedReport),
+  ]
+
+test "childDied: an exit 0 needs the line that says the file ran to the end" = expectAll
+  [
+    expectTrue (childDied "t/a_test.mdk" 0 ""),
+    expectTrue
+      (childDied
+        "t/a_test.mdk"
+        0
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
+    expectTrue (childDied "t/a_test.mdk" 0 "t/a_test.mdk: 1/1 passed\n"),
+    expectTrue
+      (childDied "t/a_test.mdk" 0 (walkAckLine "t/b_test.mdk" ++ "\n")),
+    expectFalse
+      (childDied "t/a_test.mdk" 0 (walkAckLine "t/a_test.mdk" ++ "\n")),
+    expectFalse
+      (childDied
+        "t/a_test.mdk"
+        0
+        "t/a_test.mdk: 1/1 passed\n\{walkAckLine "t/a_test.mdk"}\n"),
+  ]
+
+test "a walked child is asked to acknowledge its own file" =
+  expectEqual
+    ["MEDAKA_TEST_WALK_ACK=t/a_test.mdk"]
+    (childAckPrefix "t/a_test.mdk")
+
+test "childDied: a summary for another file, or a cut-off report, is a death" = expectAll
+  [
+    expectTrue
+      (childDied "t/a_test.mdk" 1 "t/b_test.mdk: 1/2 passed (1 failed)\n"),
+    expectTrue
+      (childDied
+        "t/a_test.mdk"
+        1
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n  ok   t/a_test.mdk:3: a ok [native]\n  FAIL t/a_test.mdk:5: a bad [native]\n"),
+    expectTrue
+      (childDied
+        "t/a_test.mdk"
+        1
+        "running doctests in t/a_test.mdk\n  (no doctests found)\n"),
+  ]
+
+test "childDied: a property result row is a closed report" = expectAll [
+  expectFalse
+    (childDied
+      "t/p_test.mdk"
+      1
+      "running doctests in t/p_test.mdk\n  (no doctests found)\nTesting \"bad\" [native] ... FAILED (n = 0)\n  Seed: 1; Cases: 100\n"),
+  expectTrue
+    (childDied
+      "t/p_test.mdk"
+      139
+      "Testing \"bad\" [native] ... FAILED (n = 0)\n"),
+]
+
+test "children split the budget with the outer fan-out" = expectAll [
+  expectEqual ["MEDAKA_TEST_JOBS=2"] (childJobsPrefix 2 4),
+  expectEqual ["MEDAKA_TEST_JOBS=4"] (childJobsPrefix 1 4),
+  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 4 4),
+  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 8 4),
+  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 1 1),
+  expectEqual ["MEDAKA_TEST_JOBS=1"] (childJobsPrefix 0 1),
+]
+
+test "GC_MARKERS: caller env beats the concurrent-children default" = expectAll
+  [
+    expectEqual ["GC_MARKERS=1"] (childGcMarkersPrefix "" 4),
+    expectEqual [] (childGcMarkersPrefix "4" 4),
+    expectEqual [] (childGcMarkersPrefix "" 1),
+  ]
+
+-- A whole run of a file under the interpreter alone.
+evalRun : TestOptions
+evalRun = TestOptions {
+  engines = [EngInterp],
+  cases = 100,
+  filter = None,
+  phases = PropsAndTests,
+}
+
+test "a directory child is told --quiet only when the run is quiet" = expectAll
+  [
+    expectEqual
+      0
+      (count (== "--quiet") (testChildArgs evalRun EveryRow None "f.mdk")),
+    expectEqual
+      1
+      (count
+        (== "--quiet")
+        (testChildArgs evalRun OmitPlainPasses None "f.mdk")),
+  ]

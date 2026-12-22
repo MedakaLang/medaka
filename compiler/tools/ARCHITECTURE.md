@@ -14,7 +14,7 @@ set of entries (#4141).
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
 | `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
-| `target_parse.mdk` | One parse, desugar and comment scan of a `medaka test` target per process | per-process memo |
+| `target_parse.mdk` | The file a `medaka test` run is over (`TestTarget`), and its one parse, desugar and comment scan per process | per-process memo |
 | `printer.mdk` | The comment-free Wadler/Leijen document printer over the AST | AST to source |
 | `fmt.mdk` | The comment-preserving formatter over `printer.mdk` | `formatProgram` |
 | `lint.mdk` | The `medaka lint` facade: re-exports the framework, registry and runner surface the CLI, MCP and tests consume; holds the `--fix` driver | re-exports, `fixSource` |
@@ -60,7 +60,19 @@ set of entries (#4141).
 | `snapshot_syntax.mdk` | Binds a source revision to admitted syntax and the shared source index, or budget metadata alone | `prepareSnapshotSyntax`, `snapshotSyntaxSource` |
 | `snapshot.mdk` | `medaka snapshot`: the in-process snapshot runner | snapshot verb |
 | `vm_test_probe.mdk` | Writes a prepared test object and its entry index, and executes one section in a fresh process | `writeVmProbe`, `executeVmProbe` |
-| `test_cmd.mdk` | `medaka test`: doctests, properties and `test` blocks, shared by CLI and probe | `runTest` |
+| `test_cmd.mdk` | `medaka test` of one file: its gate, trees and phases in order, printed or returned as data | `runTest`, `runTestGradedReport` |
+| `test_options.mdk` | What a caller asks a `medaka test` run to do: flags, help text, engine names | `testArgSpec`, `parseTestEngines`, `TestOptions`, `Report` |
+| `test_selection.mdk` | Which doctests, properties and tests of a target one run selects: `--filter`, the phases asked for, the pins' seeds and case counts | `loadTargetPins`, `propRequestsFor`, `runsTests` |
+| `test_seed.mdk` | The one seed of a run, and how a failed or aborted run reports it | `initTestSeed`, `armAbortReport` |
+| `test_gate.mdk` | How a target is judged before its tests run: the rule, its trust, the refusal text | `gateRuleFor`, `gateRefusal`, `TestReportError` |
+| `test_trees.mdk` | The prelude, graph and elaborated trees a run prepares, and the gate verdict read off the same elaboration | `prepareMulti`, `singleFileGate`, `ProgramTrees` |
+| `test_doctests.mdk` | The doctest phase: the engine a batch runs on, and the interpreter's rendering | `runChosenOn`, `doctestReport` |
+| `test_props.mdk` | The property phase: planning, custom `Arbitrary` bridges, the compiled engines' rows | `propsReportPinned`, `planProps` |
+| `test_decls.mdk` | The `test "…"` phase: declarations with their lines, each engine's results, the refusal of an extern the interpreter lacks | `testDeclsReportPinned`, `rootTestsOf` |
+| `test_worker.mdk` | The interpreter child: the parent that supervises it and the child's own body | `evalWorkerFor`, `runEvalWorker` |
+| `test_report.mdk` | The graded rows of a run and the human report printed from them | `GradedReport`, `Tally`, `printTotalLine` |
+| `test_json.mdk` | The `--json` envelope of one file | `cliGradedTestReportJson` |
+| `test_walk.mdk` | A directory run: each child's argv and environment, and how its result is read | `testFilesGo`, `checkTestMdkRoster` |
 | `test_runner.mdk` | The `test "…"` declaration runner returning an `Expectation` value | test rows |
 | `doctest.mdk` | Doctest extraction and running | `ExResult` |
 | `native_doctest.mdk` | The native doctest engine: compile the module plus examples, run, report | native engine |
@@ -71,7 +83,7 @@ set of entries (#4141).
 | `prop_plan.mdk` | Engine-neutral property planning: parameter types, constructors, shrink order | plan layer |
 | `prop_helpers.mdk` | Typed bridge bindings for custom `Arbitrary` parameters | bridge bindings |
 | `prop_runner.mdk` | The interpreted property runner: generate, check, shrink | `PropResult` |
-| `eval_props.mdk` | Nonce-framed rows between `test_cmd` and the isolated property worker | worker protocol |
+| `eval_props.mdk` | Nonce-framed rows between `test_worker` and the isolated property worker | worker protocol |
 | `test_pins.mdk` | The typed known-red ledger schema and parser | `medaka-test-pins.toml` |
 | `test_pins_io.mdk` | The filesystem context for that ledger | project pin lookup |
 | `test_pins_report.mdk` | Verdict grading of raw runner outcomes against the ledger | pin verdicts |
@@ -93,7 +105,7 @@ Two further shapes cover the rules that are not a per-node check. A rule that re
 
 ## Laws that bind it
 - **A1** — `tools` may import any lower layer; only `driver` and `entries` import `tools`.
-- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_cmd.mdk`, `refindex.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
+- **A3** — `printer.mdk`, `repl.mdk`, `prop_runner.mdk`, `lsp.mdk`, `lsp_harness.mdk`, `probe_transcript.mdk`, `test_trees.mdk`, `refindex.mdk` and `target_parse.mdk` hold module-level cells; `cells.golden` counts them.
 - **A5** — `check.mdk` and the lint tier report diagnostics as data.
 - **A7** — `target_parse.mdk` is the compute-once memo for `medaka test`.
 

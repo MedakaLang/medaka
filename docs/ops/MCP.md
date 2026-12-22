@@ -159,20 +159,25 @@ answer it is:
 
 | `answer` | Meaning |
 |----------|---------|
-| `dispatches` | every dispatch whose source range holds the position, the innermost first. A call with several constraints has one row for each. `unplaced` lists uses of the same name that the compiler records without a position, such as a recursive call |
+| `dispatches` | every dispatch of the token there. An operator is at its own token, and a call with several constraints has one row for each. Where the token has none, `unplaced` lists uses of its name that the compiler records without a position, such as a recursive call among top-level functions |
 | `no_dispatch` | the program checks and dispatches nothing there; `dispatchesOnLine` lists what the line has |
-| `not_known`, `not_observed` | the check cannot place some operator there, or recorded nothing for the file |
+| `not_known` | the token may write a use the compiler records without its token: a method called for a notation (`x <- e`, `a[i]`, `arr[i] := v`, an interpolated string). `possible` lists those beside it, each with the range of an expression near it as `beside`, not `range` |
+| `not_observed` | the check recorded nothing for the file |
 | `withheld` | the program has errors and nothing was recorded there |
 | `no_such_position` | the line has no such column or token |
 
 A row's `status` is `impl` (with the impl's `requires` and what answered each), `given` (the
-caller supplies the impl), `builtin`, `not_decided` (with `unmet`: the goal, the reason and
-the candidate impls), or `withheld`. In a program with errors only `not_decided` rows say
-more than `withheld`, since an error can change what the compiler chose anywhere; `errorCount`
-and `withheldBecause` say so. A `superinterfaces` entry can be `not_carried`: the call does
-not read it, which says nothing about whether it holds. An impl's `range` is the interface
-name in its header, or in the `deriving` clause when `derived` is true; an impl of the prelude has a `uri` and no `range`,
-because the prelude is parsed without positions.
+caller supplies the impl; `constraint` is its index among those of the declaration `of`
+names, the index a call's `call_constraint` rows have), `builtin`, `not_decided` (with
+`unmet`: the goal, the reason and the candidate impls), or `withheld`. Type variables have
+the names the declaration around the use writes. In a program with errors only `not_decided`
+rows say more than `withheld`, which shows no goal either, since an error can change what
+the compiler chose anywhere; `errorCount` and `withheldBecause` say so. A `superinterfaces`
+entry can be `not_carried`: the call does not read it, which says nothing about whether it
+holds. An impl's `range` is the interface name in its header, or in the `deriving` clause
+when `derived` is true, which is also where the dispatches of a derived impl's own body are;
+an impl of the prelude has a `uri` and no `range`, because the prelude is parsed without
+positions.
 
 ### The form of a result
 
@@ -292,7 +297,7 @@ documentation, `medaka_search` and `medaka_docs`, described below. Those two,
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_search` | `query`, `in?`, `module?`, `limit?` (1 to 50, 8 by default), `after?` | Find entries: library names, syntax, removed forms, diagnostic codes, Python and shell idioms, guide sections. `in` is a list of `stdlib`, `syntax`, `codes`, `guide` |
+| `medaka_search` | `query`, `in?`, `module?`, `limit?` (1 to 50, 8 by default), `after?` | Find entries: library names, syntax, removed forms, diagnostic codes, Python and shell idioms, guide sections. `in` is a list of `stdlib`, `syntax`, `codes`, `guide`; `module` is a library module as imported (`hash_map`) or its qualifier (`HashMap`), and an unknown one is refused |
 | `medaka_docs` | `id?`, `after?` | One entry whole, with its examples, in parts of 12,000 characters. Without `id`, what there is |
 
 **Ask with a name or two to four words.** `filter`, `HashMap.get`, `T-NO-IMPL`, another
@@ -305,7 +310,7 @@ The object is `{"state", "hits", "total", "next", "remarks"?, "docs"}`. A hit ha
 `kind`, `name`, `import` (the line to write, or that none is needed), `signature`,
 `summary`, `matched` (why it was found) and `cite` (file, anchor and line). `medaka_docs`
 gives `id`, `kind`, `text`, `cite` and `next`. Pass `next` as `after` for the rest; it is
-refused once the documentation has changed.
+refused once the documentation has changed, or for another query or entry.
 
 - `state` is `ready`, `refused` (a bad argument) or `unavailable` (documents missing or
   damaged, with the file and the reason). No hits is `ready` with an empty list, so it is

@@ -556,7 +556,7 @@ lintFilesToDiagQuads : StdlibIndex ->
   Option (String, LintBaseline) ->
   List String ->
   <IO> List (String, String, List Diag, Positions, List Decl)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 lintFilesToDiagQuads _ _ _ _ _ _ _ [] = []
 lintFilesToDiagQuads idx internalFlag exempt disable only deny baseCtx (f :: rest) =
@@ -598,7 +598,7 @@ lintFilesToDiagTriples : StdlibIndex ->
   Option (String, LintBaseline) ->
   List String ->
   <IO> List (String, String, List Diag)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 lintFilesToDiagTriples _ _ _ _ _ _ _ [] = []
 lintFilesToDiagTriples idx internalFlag exempt disable only deny baseCtx (f :: rest) =
@@ -907,47 +907,28 @@ lintFilesGo : StdlibIndex ->
   List String ->
   Bool ->
   <IO> (Bool, List LintEntry)
--- Bound: the where-go head line of `lintFilesGo` exceeds 80 columns, which the formatter lays out as a form the parser rejects (#4896); convert once that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-lintFilesGo _ _ _ _ _ _ _ [] acc = (acc, [])
-lintFilesGo idx run disableNames onlyNames denyNames baseCtx cacheCtx (f :: rest) acc =
-  let fileDisable =
-    disableNames ++ fileDisabledFor run.lrInternal run.lrExempt f
-  if run.lrFix then
-    let hadErr = lintOneFileFix idx run.lrUnsafe onlyNames fileDisable f
-    lintFilesGo
-      idx
-      run
-      disableNames
-      onlyNames
-      denyNames
-      baseCtx
-      cacheCtx
-      rest
-      (acc || hadErr)
-  else
-    let (hadErr, entries) =
-      lintOneFileReport
-        idx
-        run.lrMulti
-        fileDisable
-        onlyNames
-        denyNames
-        baseCtx
-        cacheCtx
-        f
-    let (restErr, restEntries) =
-      lintFilesGo
-        idx
-        run
-        disableNames
-        onlyNames
-        denyNames
-        baseCtx
-        cacheCtx
-        rest
-        (acc || hadErr)
-    (restErr, entries ++ restEntries)
+lintFilesGo idx run disableNames onlyNames denyNames baseCtx cacheCtx xs0 acc0 = go xs0 acc0
+  where
+    go [] acc = (acc, [])
+    go (f :: rest) acc =
+      let fileDisable =
+        disableNames ++ fileDisabledFor run.lrInternal run.lrExempt f
+      if run.lrFix then
+        let hadErr = lintOneFileFix idx run.lrUnsafe onlyNames fileDisable f
+        go rest (acc || hadErr)
+      else
+        let (hadErr, entries) =
+          lintOneFileReport
+            idx
+            run.lrMulti
+            fileDisable
+            onlyNames
+            denyNames
+            baseCtx
+            cacheCtx
+            f
+        let (restErr, restEntries) = go rest (acc || hadErr)
+        (restErr, entries ++ restEntries)
 
 -- Lint a single file in report mode.
 -- multiFile=False: output is byte-for-byte identical to single-file v1 behavior.

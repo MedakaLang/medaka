@@ -2,11 +2,11 @@ import docs_tools.{Library, ResultForm(..), newLibrary, searchDocs, showDocs}
 import fs.{makeDirAll, writeFile}
 import io_error.{IoError}
 import json.{Json(..), asArray, asString, get, jObject, parse}
-import list.{head}
+import list.{head, unique}
 import path.{dirname, join}
 import string as Str
 import test.{
-  Expectation, expectAll, expectEqual, expectNone, expectSome,
+  Expectation, expectAll, expectEach, expectEqual, expectNone, expectSome,
   expectTextContainsAll, expectTrue, fail
 }
 import test_process.{underRoot, withScratchDir}
@@ -106,7 +106,10 @@ documents docs name = [
     "[{\"module\":\"m\",\"name\":\"\{name}\",\"kind\":\"value\",\"signature\":\"\{name} : Int\",\"page\":\"m.md\",\"anchor\":\"\{name}\"}]",
   ),
   ("\{docs}stdlib/m.md", "# m\n\n### `\{name}`\n"),
-  ("\{docs}spec/SYNTAX.md", "# Syntax\n\n## Lambda\n\nA function.\n"),
+  (
+    "\{docs}spec/SYNTAX.md",
+    "# Syntax\n\n## Lambda\n\nA function.\n\n## Removed\n\n| form | instead |\n|---|---|\n| `old` | new |\n",
+  ),
   ("\{docs}guide/01.md", "# Start\n\nHere.\n"),
   ("\{docs}advanced/more.md", "# More\n\nThere.\n"),
 ]
@@ -254,6 +257,111 @@ test "a page of documents that have changed does not continue" = onBoth
       expectTrue (isOk edited),
       expectEqual (Some "refused") (andThen again (after => state (page after))),
     ])
+
+refusal : Option Json -> Option String
+refusal answered = andThen answered (member "reason")
+
+test "a continuation is good only for its own entry, and only as it was given" = onBoth
+  (dir library =>
+    let long = Str.repeat 2000 "Lorem ipsum. "
+    let written = do
+      place (join dir "checkout") ("docs/guide/01.md", "# Start\n\n\{long}\n")
+      place (join dir "checkout") (
+        "docs/advanced/more.md",
+        "# More\n\n\{long}\n",
+      )
+    let shown id after =
+      structured
+        (showDocs
+          library
+          Structured
+          (jObject [("id", JString id), ("after", JString after)]))
+    let start = "guide/01#start"
+    let first =
+      structured (showDocs library Structured (jObject [("id", JString start)]))
+    let next = optionOr "" (andThen first (member "next"))
+    let moved offset = Str.replaceAll "-12000" "-\{offset}" next
+    let foreign id = Some "`after` is not a continuation of `\{id}`"
+    expectAll [
+      expectTrue (isOk written),
+      expectTrue (Str.endsWith "-12000" next),
+      expectEqual (Some "ready") (andThen (shown start next) (member "state")),
+      expectEqual
+        (foreign "guide/more#more")
+        (refusal (shown "guide/more#more" next)),
+      expectEqual (foreign "m.newer") (refusal (shown "m.newer" next)),
+      expectEqual (foreign start) (refusal (shown start (moved "12001"))),
+      expectEqual (foreign start) (refusal (shown start (moved "0"))),
+      expectEqual (foreign start) (refusal (shown start (moved "36000"))),
+      expectEqual (foreign start) (refusal (shown start "12000")),
+    ])
+
+test "a module is named as in an import or by its qualifier" =
+  let library = here ()
+  let narrowed name = ask library [("query", "get"), ("module", name)]
+  let modulesFor name =
+    unique (filterMap (member "module") (hits (narrowed name)))
+  let reason name = optionOr "" (refusal (structured (narrowed name)))
+  expectAll [
+    expectEqual ["list"] (modulesFor "list"),
+    expectEqual ["list"] (modulesFor "List"),
+    expectEqual ["hash_map"] (modulesFor "HashMap"),
+    expectEqual
+      ["crypto.sha256"]
+      (unique
+        (filterMap
+          (member "module")
+          (hits (ask library [("query", "digest"), ("module", "Sha256")])))),
+    expectEqual (Some "refused") (state (narrowed "hashmap")),
+    expectTextContainsAll
+      ["no library module `hashmap`", "`hash_map`"]
+      (reason "hashmap"),
+    expectTextContainsAll ["near it are", "`string`"] (reason "strng"),
+    expectTextContainsAll
+      ["no library module `qqqqqqqq`; leave `module` out"]
+      (reason "qqqqqqqq"),
+  ]
+
+-- A file of a checkout, what it holds instead, and what is then said of it.
+damage : List (String, String, String)
+damage = [
+  ("docs/stdlib/m.md", "# m\n", "no heading `#newer`"),
+  ("docs/stdlib/m.md", "# m\n\n### `newest`\n", "no heading `#newer`"),
+  ("docs/stdlib/m.md", "", "no headings"),
+  ("docs/stdlib/inventory.json", "[]", "lists nothing"),
+  ("docs/spec/SYNTAX.md", "", "no headings"),
+  (
+    "docs/spec/SYNTAX.md",
+    "# Syntax\n\n## Lambda\n",
+    "no table of removed forms",
+  ),
+  ("docs/guide/01.md", "", "no headings"),
+  (
+    "compiler/DIAGNOSTIC-CODES-DESIGN.md",
+    Str.replaceAll "<!-- registry:end -->\n" "" registry,
+    "is cut off",
+  ),
+]
+
+test "damaged documents are unavailable, and the damaged file is named" =
+  expectEach
+    (map
+      ((file, text, why) => (
+        "\{file}: \{why}",
+        onBoth (dir library =>
+          let sound = state (ask library [("query", "newer")])
+          let written = place (join dir "checkout") (file, text)
+          let answered = ask library [("query", "newer")]
+          expectAll [
+            expectEqual (Some "ready") sound,
+            expectTrue (isOk written),
+            expectEqual (Some "unavailable") (state answered),
+            expectTextContainsAll
+              [join dir "checkout/\{file}", why]
+              (optionOr "" (refusal (structured answered))),
+          ]),
+      ))
+      damage)
 
 test "a long entry is shown in parts" = onBoth (dir library =>
   let long = Str.repeat 2000 "Lorem ipsum. "

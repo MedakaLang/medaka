@@ -123,10 +123,10 @@ default:
     - chmod +x ./medaka ./medaka_emitter
     - |
       set -eu
-      sed -n '/^hash_stream() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p' \
+      . test/lib/emitter_fingerprint.sh
+      sed -n '/^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p' \
         test/build_native_medaka.sh > "$RUNNER_TEMP/toolchain-provenance.sh"
       . "$RUNNER_TEMP/toolchain-provenance.sh"
-      HASH_KIND=sha256sum
       PCG_BIN="$MEDAKA_LLVM_BINDIR"
       PCG_NEED_LLD=1
       FP_TOOLCHAIN="$(toolchain_fingerprint)"

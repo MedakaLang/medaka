@@ -3,7 +3,9 @@
 
 import test.{expectSatisfies, Expectation, expectEach, expectEqual}
 import tools.doctest.{Engine(..), ExResult(..)}
-import tools.test_cmd.{cliGradedTestReportJson}
+import tools.test_gate.{TestReportError}
+import tools.test_json.{cliGradedTestReportJson}
+import tools.test_report.{GradedReport(..)}
 import json.{Json, asInt, get}
 import tools.prop_runner.{PropFailureKind(..), PropResult(..), PropStatus(..)}
 import tools.test_pins.{
@@ -11,6 +13,7 @@ import tools.test_pins.{
   PinKind(..),
   TestExpectedFailure(..),
   TestPin(..),
+  TargetPins(..),
   buildPinIndex,
 }
 import tools.test_pins_report.{
@@ -60,8 +63,11 @@ errorPin = Pin {
   pinExpected = Some (ExpectError "native detail"),
 }
 
-index : PinIndex
-index =
+pins : TargetPins
+pins = TargetPins { file = "main.mdk", index = pinned }
+
+pinned : PinIndex
+pinned =
   resultOr
     omEmpty
     (buildPinIndex [
@@ -70,8 +76,16 @@ index =
       errorPin,
     ])
 
+propsOnly : List GradedProp -> Result TestReportError GradedReport
+propsOnly props = Ok GradedReport {
+  doctests = [],
+  props = props,
+  tests = [],
+  typecheckSkipped = False,
+}
+
 test "a law false is held while an XPASS and engine error remain failures" =
-  let held = gradeProps index "main.mdk" [
+  let held = gradeProps pins [
     PropResult
       "native"
       "law"
@@ -81,10 +95,10 @@ test "a law false is held while an XPASS and engine error remain failures" =
       (0 - 9)
       8,
   ]
-  let drained = gradeProps index "main.mdk" [
+  let drained = gradeProps pins [
     PropResult "native" "law" PropPassedResult None "8 tests" (0 - 9) 8,
   ]
-  let errored = gradeProps index "main.mdk" [
+  let errored = gradeProps pins [
     PropResult
       "native"
       "law"
@@ -115,14 +129,7 @@ test "a law false is held while an XPASS and engine error remain failures" =
         (Some 0)
         (summaryInt
           "passed"
-          (cliGradedTestReportJson
-            "main.mdk"
-            None
-            [EngNative]
-            []
-            held
-            []
-            False)),
+          (cliGradedTestReportJson "main.mdk" [EngNative] (propsOnly held))),
     ),
     (
       "the known-red count is separate from raw pass counts",
@@ -130,22 +137,15 @@ test "a law false is held while an XPASS and engine error remain failures" =
         (Some 1)
         (summaryInt
           "knownRed"
-          (cliGradedTestReportJson
-            "main.mdk"
-            None
-            [EngNative]
-            []
-            held
-            []
-            False)),
+          (cliGradedTestReportJson "main.mdk" [EngNative] (propsOnly held))),
     ),
   ]
 
 test "unit pins require their exact assertion message" =
-  let held = gradeTests index "main.mdk" [
+  let held = gradeTests pins [
     ("eval", "assertion", 4, Fail "expected detail" "left" "right"),
   ]
-  let changed = gradeTests index "main.mdk" [
+  let changed = gradeTests pins [
     ("eval", "assertion", 4, Fail "different detail" "left" "right"),
   ]
   expectEach [
@@ -154,12 +154,11 @@ test "unit pins require their exact assertion message" =
   ]
 
 test "held drained and changed unit pins retain their human details" =
-  let held = gradeTests index "main.mdk" [
+  let held = gradeTests pins [
     ("eval", "assertion", 4, Fail "expected detail" "left" "right"),
   ]
-  let drained =
-    gradeTests index "main.mdk" [("eval", "assertion", 4, Pass "left" "right")]
-  let changed = gradeTests index "main.mdk" [
+  let drained = gradeTests pins [("eval", "assertion", 4, Pass "left" "right")]
+  let changed = gradeTests pins [
     ("eval", "assertion", 4, Fail "different detail" "left" "right"),
   ]
   expectEach [
@@ -182,9 +181,8 @@ test "held drained and changed unit pins retain their human details" =
   ]
 
 test "an exact native error pin retains the raw error outcome" =
-  let held = gradeTests index "main.mdk" [
-    ("native", "native error", 7, Errored "native detail"),
-  ]
+  let held =
+    gradeTests pins [("native", "native error", 7, Errored "native detail")]
   expectEach [
     ("the exact error pin holds", onlyTestPassed held),
     (

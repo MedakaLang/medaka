@@ -1,0 +1,79 @@
+-- Unit tests for `tools/test_json.mdk`: the envelope of a run under several
+-- engines.
+
+import tools.doctest.{Engine(..), Example(..), ExResult(..), RunResult(..)}
+import tools.test_report.{GradedReport(..)}
+import tools.test_json.{cliGradedTestReportJson}
+import test.{expectAll, expectEqual}
+import json.{Json}
+import json as J
+
+-- One engine's doctest run: one example that passed and one that errored.  The
+-- rows are `Errored` because `Pass` and `Fail` are also the constructors of
+-- `test`'s `Expectation`, which the test runner matches by name.
+oneEngineRun : RunResult
+oneEngineRun = RunResult 2 1 0 1 [
+  (Example "f 1" None 3, Errored "a"),
+  (Example "f 2" None 5, Errored "b"),
+]
+
+-- The graded envelope of a doctest-only file run under [engines], each engine
+-- having produced [oneEngineRun].
+twoEngineReport : List Engine -> Json
+twoEngineReport engines =
+  cliGradedTestReportJson
+    "f.mdk"
+    engines
+    (Ok GradedReport {
+      doctests = map (e => (e, oneEngineRun)) engines,
+      props = [],
+      tests = [],
+      typecheckSkipped = False,
+    })
+
+intAt : List String -> Json -> Option Int
+intAt path doc = match J.atPath path doc
+  Ok j => J.asInt j
+  Err _ => None
+
+rowEngine : Json -> String
+rowEngine row = optionOr "" (flatMap J.asString (J.get "engine" row))
+
+exampleEngines : Json -> List String
+exampleEngines doc = match J.atPath ["doctests", "examples"] doc
+  Ok j => match J.asArray j
+    Some rows => map rowEngine (toList rows)
+    None => []
+  Err _ => []
+
+test "every engine's doctest examples carry their engine and are counted" = expectAll
+  [
+    expectEqual (exampleEngines (twoEngineReport [EngNative, EngWasm])) [
+      "native", "native", "wasm", "wasm"
+    ],
+    expectEqual (exampleEngines (twoEngineReport [EngWasm, EngNative])) [
+      "wasm", "wasm", "native", "native"
+    ],
+    expectEqual (map
+      (path => intAt path (twoEngineReport [EngWasm, EngNative]))
+      [
+        ["doctests", "total"],
+        ["doctests", "passed"],
+        ["doctests", "failed"],
+        ["summary", "passed"],
+        ["summary", "failed"],
+      ]) [
+      Some 4,
+      Some 2,
+      Some 0,
+      Some 2,
+      Some 2,
+    ],
+    expectEqual (map
+      (path => intAt path (twoEngineReport [EngNative]))
+      [["doctests", "total"], ["summary", "passed"], ["summary", "failed"]]) [
+      Some 2,
+      Some 1,
+      Some 1,
+    ],
+  ]

@@ -623,7 +623,7 @@ siteCellEntriesFrom arr lo i0 acc0 = go i0 acc0
         Some (ev, c) => go (i - 1) (EvEntry ev (siteCellValue c) :: acc)
 
 siteCellValue : SiteCell -> EvVal
-siteCellValue (OpSite r) = EvOne r.value
+siteCellValue (OpSite r _) = EvOne r.value
 siteCellValue (LitSite f r) = EvLit f.value r.value
 siteCellValue (HeadSite h) = EvHead h.value
 

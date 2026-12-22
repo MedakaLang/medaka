@@ -887,7 +887,7 @@ importedBindingWinners : ModuleCtx ->
   OrdMap Unit ->
   OrdMap Unit ->
   List (String, ExportBinding)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: test/arch_ratchet.sh pins typecheck.mdk's code-line count, and the where-go form adds a line here.
 -- lint-disable-next-line rule-threaded-invariant
 importedBindingWinners _mctx [] _ _ = []
 importedBindingWinners mctx ((name, (_, binding)) :: rest) seen ambiguous =

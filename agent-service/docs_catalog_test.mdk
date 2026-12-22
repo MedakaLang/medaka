@@ -57,7 +57,7 @@ test "a summary is the first sentence of the prose" = expectAll [
 
 test "each removed form is an entry on its own line" =
   expectEqual
-    [
+    (Ok [
       (SyntaxSection, "syntax/ranges", 2, "Half-open."),
       (SyntaxSection, "syntax/removed--do-not-use", 4, "Gone."),
       (
@@ -66,9 +66,9 @@ test "each removed form is an entry on its own line" =
         8,
         "Removed from the language. Write instead: a `Ref`, as in `{ v | x = e }`",
       ),
-    ]
+    ])
     (map
-      (e => (e.kind, e.id, e.line, e.body))
+      (map (e => (e.kind, e.id, e.line, e.body)))
       (syntaxEntries
         "SYNTAX.md"
         """

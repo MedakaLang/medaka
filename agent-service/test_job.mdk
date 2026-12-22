@@ -1,10 +1,11 @@
 {- | One run of tests in the background: how far it is, what came of each file,
    whose work the results are, and whether they may be out of date. -}
 
+import async.{Async, liftIO}
+import async.cancel_token.{CancelToken}
 import json.{Json(..), asArray, asString, get}
 import map.{Map}
 import map as M
-import process_async.{CancelToken, ReadResult(..), cancel, cancelled}
 import string as Str
 import supervisor.{Route(..), Slot, sourceDigest}
 import test_report.{Failure(..), FileResult(..), Verdict(..), withFailuresUpTo}
@@ -66,7 +67,7 @@ failuresKept = 50
 {- | Whether a job has ended. -}
 export
 isOver : Job -> Bool
-isOver job = cancelled job.over
+isOver job = !job.phase == Over
 
 {- | The state of a job as its answers call it. -}
 export
@@ -79,25 +80,24 @@ stateName job = match !job.phase
 {- | Ends a job. When it is running, its task stops what it started and then calls
    `finish`. -}
 export
-cancelJob : Job -> <Clock> Unit
-cancelJob job =
-  if not (isOver job) then
-    cancel job.token
-    -- One that is queued has started nothing, and its turn may be far off.
-    match !job.phase
-      Queued => finish job (Some WasCancelled)
-      _ => ()
+cancelJob : Job -> Async <Clock | e> Unit
+cancelJob job = defer
+  CancelToken.cancel job.token
+  -- One that is queued has started nothing, and its turn may be far off.
+  queued <- liftIO (_ => !job.phase == Queued)
+  if queued then finish job (Some WasCancelled) else deferPure ()
 
 {- | Notes that a job is over, with what ended it early, when something did. -}
 export
-finish : Job -> Option Verdict -> <Clock> Unit
-finish job early =
-  let took = option (seconds 0) elapsed !job.began
-  job.early := early
-  job.ended := Some (clockNow (), took)
-  job.current := None
-  job.phase := Over
-  cancel job.over
+finish : Job -> Option Verdict -> Async <Clock | e> Unit
+finish job early = defer
+  liftIO (_ =>
+    let took = option (seconds 0) elapsed !job.began
+    job.early := early
+    job.ended := Some (clockNow (), took)
+    job.current := None
+    job.phase := Over)
+  CancelToken.cancel job.over
 
 {- | Adds a file's result, within the bound on the failures of a whole job. -}
 export

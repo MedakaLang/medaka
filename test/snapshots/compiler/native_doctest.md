@@ -1,5 +1,5 @@
 # META
-source_lines=675
+source_lines=671
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
@@ -7,12 +7,12 @@ stages=DESUGAR,MARK
 --
 -- This native engine compiles the module under test — with its doctest bindings
 -- appended — to a real native binary, runs it, and reports one rendered actual
--- per example. `test_cmd.mdk` selects it when native doctest execution is
+-- per example. `test_doctests.mdk` selects it when native doctest execution is
 -- requested.  It builds the probe for either backend (`tools/probe_backend.mdk`).
 --
 -- ── the contract ────────────────────────────────────────────────────────────
 -- This is an ENGINE behind `doctest.mdk`'s `buildDetailsFrom` seam (Stage 1),
--- exactly like the interpreter arm in `test_cmd.mdk`.  Its whole obligation is
+-- exactly like the interpreter arm in `test_doctests.mdk`.  Its whole obligation is
 -- "one rendered actual per example, or one whole-file error".  It does NOT
 -- decide pass/fail: `buildDetailsFrom` compares actual against expected.
 --
@@ -104,6 +104,7 @@ import tools.probe_transcript.{
 import tools.doctest.{
   Example,
   RunResult,
+  DoctestBatch(..),
   buildDetailsFrom,
   exampleExpected,
   synthSrcNamed,
@@ -165,8 +166,7 @@ skippedHow WasmProbe = "on wasm"
 skippedHow VmProbe = "on the VM"
 
 -- The prelude is the unique program declaring BOTH the `Ordering` data type and
--- the `Foldable` interface (same discriminator as `resolve.mdk`'s and
--- `test_cmd.mdk`'s private copies).
+-- the `Foldable` interface (same discriminator as `resolve.mdk`'s private copy).
 dtProgramIsCore : List Decl -> Bool
 dtProgramIsCore prog = dtHasOrdering prog && dtHasFoldable prog
 
@@ -182,9 +182,9 @@ dtHasFoldable (_ :: rest) = dtHasFoldable rest
 
 -- ── entry point ─────────────────────────────────────────────────────────────
 -- `target`/`tsrc` are the module under test and its verbatim source;
--- `userDecls` its desugared decls (only for the skip checks); `examples` and
--- `synthResults` come from `doctest.mdk` exactly as the interpreter arm gets
--- them, so both engines judge the same example list with the same indices.
+-- `userDecls` its desugared decls (only for the skip checks); `batch` is the
+-- one the interpreter arm gets, so both engines judge the same example list
+-- with the same indices.
 --
 -- The build environment (repo root, `medaka`, `CC`) is read here rather than
 -- taken as parameters, mirroring `medaka build`'s own `runBuildPlainCmd`.
@@ -193,14 +193,12 @@ runNativeDoctests : ProbeBackend ->
   String ->
   String ->
   List Decl ->
-  List Example ->
-  List (Result String (List Decl)) ->
+  DoctestBatch ->
   <IO> RunResult
-runNativeDoctests backend target tsrc userDecls examples synthResults =
-  buildDetailsFrom
-    (nativeRendered backend target tsrc userDecls examples synthResults)
-    synthResults
-    examples
+runNativeDoctests backend target tsrc userDecls batch =
+  let DoctestBatch { examples, bindings } = batch
+  let rendered = nativeRendered backend target tsrc userDecls examples bindings
+  buildDetailsFrom rendered batch
 
 -- The engine's obligation as data: Err = one whole-file failure, Ok = one
 -- rendered actual per example (positionally aligned with `examples`).
@@ -565,7 +563,7 @@ probeBindingName nonce i = "__ndt_\{probeNameNonce nonce}_\{intToString i}__"
 -- One synth binding per example whose synth result is `Ok`.  An example whose
 -- synth result is `Err` (it failed to parse, or resolve rejected it) contributes
 -- no binding (mirroring `buildSynthDecls`) — its outcome is reported from
--- `synthResults` by `buildDetailsFrom` and never consults the rendered value.
+-- its binding by `buildDetailsFrom` and never consults the rendered value.
 synthLines : String ->
   Int ->
   List Example ->
@@ -652,8 +650,6 @@ renderAll : List Chunk ->
   List Example ->
   List (Result String (List Decl)) ->
   List (Result String String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
 renderAll _ _ _ [] _ = []
 renderAll _ _ _ (_ :: _) [] = []
 renderAll chunks (note, later) i (_ :: rest) (sr :: srRest) =
@@ -689,7 +685,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "startsWith" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "firstNonEmptyLine" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noSplice" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" false) (mem "buildDetailsFrom" false) (mem "exampleExpected" false) (mem "synthSrcNamed" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" false) (mem "DoctestBatch" true) (mem "buildDetailsFrom" false) (mem "exampleExpected" false) (mem "synthSrcNamed" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_doctest__@@")))
 (DTypeSig false "expectedTags" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -715,8 +711,8 @@ renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
 (DFunDef false "dtHasFoldable" ((PList)) (EVar "False"))
 (DFunDef false "dtHasFoldable" ((PCons (PRec "DInterface" ((rf "name" (PLit (LString "Foldable")))) true) PWild)) (EVar "True"))
 (DFunDef false "dtHasFoldable" ((PCons PWild (PVar "rest"))) (EApp (EVar "dtHasFoldable") (EVar "rest")))
-(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "RunResult")))))))))
-(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EApp (EVar "buildDetailsFrom") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (EVar "synthResults")) (EVar "examples")))
+(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
+(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch")))))
 (DTypeSig false "nativeRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))))
 (DFunDef false "nativeRendered" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EMatch (EApp (EApp (EApp (EVar "nativeSkipReason") (EVar "backend")) (EVar "target")) (EVar "userDecls")) (arm (PCon "Some" (PVar "reason")) () (EApp (EVar "Err") (EVar "reason"))) (arm (PCon "None") () (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "doctestProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmp") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "examples")) (EVar "synthResults")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "rendered"))))))))
 (DTypeSig false "scratchEntryName" (TyFun (TyCon "String") (TyCon "String")))
@@ -806,7 +802,7 @@ renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
 (DUse false (UseGroup ("string") ((mem "indexOf" false) (mem "startsWith" false) (mem "take" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Chunk" true) (mem "Section" true) (mem "Splice" false) (mem "chunksOf" false) (mem "decodeValue" false) (mem "endTag" false) (mem "freshProbeNonce" false) (mem "firstNonEmptyLine" false) (mem "lookupChunk" false) (mem "mintNonce" false) (mem "noSplice" false) (mem "noncedPrefix" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeDependencyPrefix" false) (mem "runtimeShimModule" false) (mem "sentinelLine" false) (mem "spliceAfter" false) (mem "tagsInOrder" false) (mem "valuePrintExprWith" false) (mem "withTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" false) (mem "buildDetailsFrom" false) (mem "exampleExpected" false) (mem "synthSrcNamed" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "RunResult" false) (mem "DoctestBatch" true) (mem "buildDetailsFrom" false) (mem "exampleExpected" false) (mem "synthSrcNamed" false))))
 (DTypeSig false "sentinelBase" (TyCon "String"))
 (DFunDef false "sentinelBase" () (ELit (LString "@@__mdk_native_doctest__@@")))
 (DTypeSig false "expectedTags" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -832,8 +828,8 @@ renderOne chunks note i (Ok _) = match lookupChunk (intToString i) chunks
 (DFunDef false "dtHasFoldable" ((PList)) (EVar "False"))
 (DFunDef false "dtHasFoldable" ((PCons (PRec "DInterface" ((rf "name" (PLit (LString "Foldable")))) true) PWild)) (EVar "True"))
 (DFunDef false "dtHasFoldable" ((PCons PWild (PVar "rest"))) (EApp (EVar "dtHasFoldable") (EVar "rest")))
-(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyCon "RunResult")))))))))
-(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EApp (EApp (EApp (EVar "buildDetailsFrom") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))) (EVar "synthResults")) (EVar "examples")))
+(DTypeSig true "runNativeDoctests" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "DoctestBatch") (TyEffect ("IO") None (TyCon "RunResult"))))))))
+(DFunDef false "runNativeDoctests" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "batch")) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "nativeRendered") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "bindings"))) (DoExpr (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch")))))
 (DTypeSig false "nativeRendered" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))))
 (DFunDef false "nativeRendered" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "examples") (PVar "synthResults")) (EMatch (EApp (EApp (EApp (EVar "nativeSkipReason") (EVar "backend")) (EVar "target")) (EVar "userDecls")) (arm (PCon "Some" (PVar "reason")) () (EApp (EVar "Err") (EVar "reason"))) (arm (PCon "None") () (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " doctest runner: could not create a scratch directory: "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "nonce") (EApp (EApp (EApp (EVar "freshProbeNonce") (EApp (EVar "mintNonce") (ELit LUnit))) (EVar "doctestProbePrefixes")) (EVar "tsrc"))) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runInTmp") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "examples")) (EVar "synthResults")) (EVar "tmpDir")) (EVar "nonce"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "rendered"))))))))
 (DTypeSig false "scratchEntryName" (TyFun (TyCon "String") (TyCon "String")))

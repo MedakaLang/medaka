@@ -5,10 +5,11 @@
 -- decided here.  An answer is one of three things: the evidence the compiler holds, why it
 -- chose nothing, or a refusal to say.
 import frontend.ast.{Loc(..)}
-import list.{partition, sortBy}
+import frontend.desugar.{notationMethods}
+import support.util.{contains}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), Goal, InstanceFacts(..), NoEvidenceReason(..),
-  Premise(..), SiteUse(..)
+  Premise(..), SitePlace(..), SiteUse(..)
 }
 
 -- What one check says of the module asked about: its dispatches, absent when the check did
@@ -23,14 +24,14 @@ public export data Observation = Observation {
 public export data Place = Place { plLine : Int, plCol : Int, plToken : String }
 
 public export data Answer =
-  -- the dispatches at the place, the innermost first, then those of the token's name that
-  -- have no recorded position and so may be the ones there
+  -- the dispatches of the token at the place; where it has none, those of the token's name
+  -- that have no recorded position and so may be the ones there
   | Dispatches (List Finding) (List Finding)
   -- the module was checked whole and dispatches nothing at the place
   | NoDispatch
-  -- none was recorded there, but this many operators and literals of the module have no
-  -- recorded position, so one of them may be there
-  | MayBeUnplaced Int
+  -- none was recorded at that token, but this many of the module's have no token of their
+  -- own and may be what it writes: those beside the place are listed
+  | NotKnown (List Finding) Int
   -- the program has errors, and no dispatch was recorded at the place
   | ErrorsHide
   -- the check did not reach the module
@@ -54,16 +55,19 @@ explainAt : Observation -> Place -> Answer
 explainAt observed place = match observed.obSites
   None => if observed.obErrors > 0 then ErrorsHide else NotObserved
   Some sites =>
-    let (placed, unplaced) = partition (s => isSome s.dsSpan) sites
-    let here = sortBy innermostFirst (filter (covers place) placed)
-    let named = filter (s => usedName s.dsUse == Some place.plToken) unplaced
+    let here = filter (writtenAt place) sites
+    let named =
+      if isEmpty here then filter (namedOnly place.plToken) sites else []
     if not (isEmpty here && isEmpty named) then
       Dispatches (map (judged observed) here) (map (judged observed) named)
     else if observed.obErrors > 0 then
       ErrorsHide
-    else match filter (s => usedName s.dsUse == None) unplaced
+    else match filter (mayStandFor place.plToken) sites
       [] => NoDispatch
-      nameless => MayBeUnplaced (length nameless)
+      some =>
+        NotKnown
+          (map (judged observed) (filter (near place) some))
+          (length some)
 
 judged : Observation -> DispatchSite -> Finding
 judged observed site =
@@ -96,25 +100,45 @@ isFinding (Failure _ (NoInstance | AmbiguousInstances _ | UndecidedInterface)) =
   True
 isFinding (Failure _ (NoRoute | NotCarried | Unexplained)) = False
 
-covers : Place -> DispatchSite -> Bool
-covers place site = match site.dsSpan
-  Some (Loc _ line col endLine endCol) =>
-    let at = (place.plLine, place.plCol)
-    (line, col) <= at && at < (endLine, endCol)
-  None => False
+writtenAt : Place -> DispatchSite -> Bool
+writtenAt place site = match site.dsPlace
+  AtToken span => covers place span
+  InNotation _ | Unplaced => False
 
--- Of two spans around one place, the one that starts later or ends sooner is inside.
-innermostFirst : DispatchSite -> DispatchSite -> Ordering
-innermostFirst a b = compare (extent a) (extent b)
+namedOnly : String -> DispatchSite -> Bool
+namedOnly token site = match site.dsPlace
+  Unplaced => usedName site.dsUse == Some token
+  AtToken _ | InNotation _ => False
 
-extent : DispatchSite -> (Int, Int, Int, Int)
-extent site = match site.dsSpan
-  Some (Loc _ line col endLine endCol) =>
-    (negate line, negate col, endLine, endCol)
-  None => (0, 0, 0, 0)
+-- Whether a use with no token of its own may be what [token] writes.
+mayStandFor : String -> DispatchSite -> Bool
+mayStandFor token site = match site.dsPlace
+  InNotation _ =>
+    option
+      True
+      (method => contains method (notationMethods token))
+      (usedMethod site.dsUse)
+  Unplaced => usedName site.dsUse == None
+  AtToken _ => False
+
+-- Whether the expression recorded for a notation is around the place or starts on its line.
+near : Place -> DispatchSite -> Bool
+near place site = match site.dsPlace
+  InNotation (Some (span@(Loc _ line _ _ _))) =>
+    line == place.plLine || covers place span
+  InNotation None | AtToken _ | Unplaced => False
+
+covers : Place -> Loc -> Bool
+covers place (Loc _ line col endLine endCol) =
+  let at = (place.plLine, place.plCol)
+  (line, col) <= at && at < (endLine, endCol)
 
 -- The name a use writes; an operator or a literal writes none of its own.
 usedName : SiteUse -> Option String
 usedName (MethodUse name | CallConstraint name _ | MethodConstraint name _) =
   Some name
 usedName (OperatorUse _ | ArithmeticUse | LiteralUse) = None
+
+usedMethod : SiteUse -> Option String
+usedMethod (OperatorUse method) = Some method
+usedMethod use = usedName use

@@ -54,6 +54,9 @@ import types.tc_solve.{
 }
 import types.tc_grants.{clausesOf, evOrdinal, grantNameIn}
 import frontend.ast.{
+  OpPlace(..),
+  Loc,
+  noDeclLoc,
   NameRef(..),
   Section(..),
   Arm(..),
@@ -149,9 +152,10 @@ import types.tc_occurrence.{
 mintMethodCell : ModuleCtx -> EvId
 mintMethodCell mctx = mintMethodCellRaw mctx "" None RNone []
 
--- Mint the cell for one operator site, starting unrouted, and return its id.
-mintOpSite : ModuleCtx -> Unit -> EvId
-mintOpSite mctx _ = mintSite mctx (OpSite (Ref RNone))
+-- Mint the cell for one operator site whose token is at [at], starting unrouted, and
+-- return its id.
+mintOpSite : ModuleCtx -> Loc -> Unit -> EvId
+mintOpSite mctx at _ = mintSite mctx (OpSite (Ref RNone) at)
 
 -- Mint the cells for one numeric literal site: an unset float and an unrouted
 -- `fromInt` route.
@@ -443,13 +447,13 @@ rewriteArgScoped mctx rw bound (EIf c t e) =
     (rewriteArgScoped mctx rw bound e)
 -- An operator site is minted once: `markRecursiveOccurrences` re-marks bodies
 -- inference already wrote through these ids, so a minted id passes through.
-rewriteArgScoped mctx rw bound (EBinOp op l r ev) =
+rewriteArgScoped mctx rw bound (EBinOp op l r (OpPlace at ev)) =
   let l2 = rewriteArgScoped mctx rw bound l
   let r2 = rewriteArgScoped mctx rw bound r
-  EBinOp op l2 r2 (mintedOr (mintOpSite mctx) ev)
-rewriteArgScoped mctx rw bound (EUnOp op x ev) =
+  EBinOp op l2 r2 (OpPlace at (mintedOr (mintOpSite mctx at) ev))
+rewriteArgScoped mctx rw bound (EUnOp op x (OpPlace at ev)) =
   let x2 = rewriteArgScoped mctx rw bound x
-  EUnOp op x2 (mintedOr (mintOpSite mctx) ev)
+  EUnOp op x2 (OpPlace at (mintedOr (mintOpSite mctx at) ev))
 rewriteArgScoped mctx rw bound (EInfix op l r) =
   EInfix
     op
@@ -505,10 +509,10 @@ rewriteArgScoped mctx rw bound (EStringInterp parts) =
   EStringInterp (map (rewriteArgInterp mctx rw bound) parts)
 rewriteArgScoped mctx rw bound (EGuards arms) =
   EGuards (map (rewriteArgGuardArm mctx rw bound) arms)
-rewriteArgScoped mctx rw bound (ESection (SecRight op e0)) =
-  ESection (SecRight op (rewriteArgScoped mctx rw bound e0))
-rewriteArgScoped mctx rw bound (ESection (SecLeft e0 op)) =
-  ESection (SecLeft (rewriteArgScoped mctx rw bound e0) op)
+rewriteArgScoped mctx rw bound (ESection (SecRight op e0 at)) =
+  ESection (SecRight op (rewriteArgScoped mctx rw bound e0) at)
+rewriteArgScoped mctx rw bound (ESection (SecLeft e0 op at)) =
+  ESection (SecLeft (rewriteArgScoped mctx rw bound e0) op at)
 rewriteArgScoped mctx rw bound (EMapLit n kvs) =
   EMapLit n (map (rewriteArgKv mctx rw bound) kvs)
 rewriteArgScoped mctx rw bound (ESetLit n es) =
@@ -521,7 +525,7 @@ rewriteArgScoped mctx rw bound (EOrPat es) =
 rewriteArgScoped mctx _ _ (ENumLit n ev lx) =
   ENumLit n (mintedOr (mintLitSite mctx) ev) lx
 rewriteArgScoped mctx _ _ (EWideLit hi lo ev lx) =
-  EWideLit hi lo (mintedOr (mintOpSite mctx) ev) lx
+  EWideLit hi lo (mintedOr (mintOpSite mctx noDeclLoc) ev) lx
 -- leaves (ELit / EMethodRef / EDictApp / EVarAt / EMethodAt / EDictAt / SecBare)
 rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _)) =
   e

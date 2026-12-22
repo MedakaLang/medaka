@@ -13,9 +13,11 @@ import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
   ExitStatus(..), ProcessSignal(..), closeStdin, dispose, signal
 }
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import process_async.{
-  Deadline, ReadResult(..), WriteResult(..), StartResult(..), after,
-  newCancelToken, readUntil, startUntil, waitUntil, writeUntil, WaitResult(..)
+  ReadResult(..), WriteResult(..), StartResult(..), readUntil, startUntil,
+  waitUntil, writeUntil, WaitResult(..)
 }
 import string.{contains, lines, startsWith, stripPrefix}
 import int
@@ -81,13 +83,13 @@ collectFrom : Process p ->
   Int ->
   List Bytes ->
   Async <Clock, Exec p> (Bytes, Bool)
-collectFrom p stream idleMs acc = deferThen (after
+collectFrom p stream idleMs acc = deferThen (Deadline.after
   (millis idleMs)) (deadline => deferThen (readUntil
   p
   stream
   chunkSize
   deadline
-  (newCancelToken ())) (r => match r
+  CancelToken.never) (r => match r
   Ok (Read b) => collectFrom p stream idleMs (b :: acc)
   Ok EndOfStream => deferPure (concat (reverse acc), True)
   _ => deferPure (concat (reverse acc), False)))
@@ -98,13 +100,14 @@ awaitLine : Process p ->
   OutputStream ->
   String ->
   Async <Clock, Exec p> (Option String, Bytes)
-awaitLine p stream prefix = deferThen (after (millis opDeadlineMs)) (deadline =>
+awaitLine p stream prefix = deferThen (Deadline.after
+  (millis opDeadlineMs)) (deadline =>
   awaitLineGo p stream prefix deadline [])
 
 awaitLineGo : Process p ->
   OutputStream ->
   String ->
-  Deadline <Clock, Exec p> ->
+  Deadline ->
   List Bytes ->
   Async <Clock, Exec p> (Option String, Bytes)
 awaitLineGo p stream prefix deadline acc =
@@ -116,17 +119,17 @@ awaitLineGo p stream prefix deadline acc =
       stream
       chunkSize
       deadline
-      (newCancelToken ())) (r => match r
+      CancelToken.never) (r => match r
       Ok (Read b) => awaitLineGo p stream prefix deadline (b :: acc)
       _ => deferPure (None, seen))
 
 send : Process p -> Bytes -> Async <Clock, Exec p> Bool
-send p bytes = deferThen (after
+send p bytes = deferThen (Deadline.after
   (millis opDeadlineMs)) (deadline => deferThen (writeUntil
   p
   bytes
   deadline
-  (newCancelToken ())) (r => match r
+  CancelToken.never) (r => match r
   Ok (Written n) => deferPure (n == B.length bytes)
   _ => deferPure False))
 
@@ -142,12 +145,12 @@ withChild : (binary : String) ->
   (Process binary -> <Exec binary, Clock> a) ->
   <Exec binary, Clock> Result String (a, ExitStatus)
 withChild binary argv body =
-  let deadline = run (after (millis 20000))
-  match run (startUntil binary (options argv) deadline (newCancelToken ()))
+  let deadline = run (Deadline.after (millis 20000))
+  match run (startUntil binary (options argv) deadline CancelToken.never)
     Ok (Started p) =>
       let result = body p
       bestEffort "the child may already have closed its stdin" (closeStdin p)
-      let exited = run (waitUntil p deadline (newCancelToken ()))
+      let exited = run (waitUntil p deadline CancelToken.never)
       bestEffort "the exit status above is the verdict" (dispose p)
       match exited
         Ok (ChildExited status) => Ok (result, status)

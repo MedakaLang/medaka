@@ -798,9 +798,9 @@ walkFields w scope curLoc xs0 = go xs0
       go rest
 
 walkSection : W -> List (List (String, String)) -> Loc -> Section -> Unit
-walkSection _ _ _ (SecBare _) = ()
-walkSection w scope curLoc (SecRight _ e) = walkExpr w scope curLoc e
-walkSection w scope curLoc (SecLeft e _) = walkExpr w scope curLoc e
+walkSection _ _ _ (SecBare _ _) = ()
+walkSection w scope curLoc (SecRight _ e _) = walkExpr w scope curLoc e
+walkSection w scope curLoc (SecLeft e _ _) = walkExpr w scope curLoc e
 
 walkInterp : W -> List (List (String, String)) -> Loc -> List InterpPart -> Unit
 walkInterp w scope curLoc xs0 = go xs0
@@ -2922,9 +2922,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "walkFields" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Unit"))))))
 (DFunDef false "walkFields" ((PVar "w") (PVar "scope") (PVar "curLoc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "FieldAssign" (PVar "f") (PVar "e")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsField")) (EVar "f"))) (EVar "f"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "walkSection" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyCon "Section") (TyCon "Unit"))))))
-(DFunDef false "walkSection" (PWild PWild PWild (PCon "SecBare" PWild)) (ELit LUnit))
-(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecRight" PWild (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
-(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecLeft" (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
+(DFunDef false "walkSection" (PWild PWild PWild (PCon "SecBare" PWild PWild)) (ELit LUnit))
+(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecRight" PWild (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
+(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecLeft" (PVar "e") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
 (DTypeSig false "walkInterp" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyCon "Unit"))))))
 (DFunDef false "walkInterp" ((PVar "w") (PVar "scope") (PVar "curLoc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "InterpStr" PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))) (clause ((PCons (PCon "InterpExpr" (PVar "e")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "walkStmts" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "Unit"))))))
@@ -3512,9 +3512,9 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "walkFields" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyCon "Unit"))))))
 (DFunDef false "walkFields" ((PVar "w") (PVar "scope") (PVar "curLoc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "FieldAssign" (PVar "f") (PVar "e")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "recordLoose") (EVar "w")) (EApp (EApp (EApp (EVar "resolveIn") (EVar "w")) (EVar "nsField")) (EVar "f"))) (EVar "f"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "walkSection" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyCon "Section") (TyCon "Unit"))))))
-(DFunDef false "walkSection" (PWild PWild PWild (PCon "SecBare" PWild)) (ELit LUnit))
-(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecRight" PWild (PVar "e"))) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
-(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecLeft" (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
+(DFunDef false "walkSection" (PWild PWild PWild (PCon "SecBare" PWild PWild)) (ELit LUnit))
+(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecRight" PWild (PVar "e") PWild)) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
+(DFunDef false "walkSection" ((PVar "w") (PVar "scope") (PVar "curLoc") (PCon "SecLeft" (PVar "e") PWild PWild)) (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e")))
 (DTypeSig false "walkInterp" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "InterpPart")) (TyCon "Unit"))))))
 (DFunDef false "walkInterp" ((PVar "w") (PVar "scope") (PVar "curLoc") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "InterpStr" PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))) (clause ((PCons (PCon "InterpExpr" (PVar "e")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "walkExpr") (EVar "w")) (EVar "scope")) (EVar "curLoc")) (EVar "e"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "walkStmts" (TyFun (TyCon "W") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "Unit"))))))

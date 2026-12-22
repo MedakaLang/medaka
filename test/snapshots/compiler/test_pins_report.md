@@ -1,5 +1,5 @@
 # META
-source_lines=178
+source_lines=173
 stages=DESUGAR,MARK
 # SOURCE
 -- Command-layer grading for the typed known-red ledger. Engine runners return
@@ -18,11 +18,11 @@ import tools.prop_runner.{
   propResultPassed,
 }
 import tools.test_pins.{
-  PinIndex,
   PinKind(..),
   PinObservation(..),
   PinVerdict(..),
-  pinFromIndex,
+  TargetPins,
+  targetPin,
   classifyPin,
   pinVerdictPassed,
   pinVerdictDetail,
@@ -34,20 +34,15 @@ public export data GradedTest =
   GradedTest String String Int ExResult (Option PinVerdict)
 
 export
-gradeProps : PinIndex -> String -> List PropResult -> List GradedProp
-gradeProps index file rows = map (gradeProp index file) rows
+gradeProps : TargetPins -> List PropResult -> List GradedProp
+gradeProps pins rows = map (gradeProp pins) rows
 
-gradeProp : PinIndex -> String -> PropResult -> GradedProp
-gradeProp index file raw =
+gradeProp : TargetPins -> PropResult -> GradedProp
+gradeProp pins raw =
   let verdict =
     map
       (pin => classifyPin pin (propObservation raw))
-      (pinFromIndex
-        index
-        file
-        PropPin
-        (propResultName raw)
-        (propResultEngine raw))
+      (targetPin pins PropPin (propResultName raw) (propResultEngine raw))
   GradedProp raw verdict
 
 propObservation : PropResult -> PinObservation
@@ -59,18 +54,17 @@ propObservation raw = match propResultStatus raw
   PropErroredResult => PinRuntimeError (propResultDetail raw)
 
 export
-gradeTests : PinIndex ->
-  String ->
+gradeTests : TargetPins ->
   List (String, String, Int, ExResult) ->
   List GradedTest
-gradeTests index file rows = map (gradeTest index file) rows
+gradeTests pins rows = map (gradeTest pins) rows
 
-gradeTest : PinIndex -> String -> (String, String, Int, ExResult) -> GradedTest
-gradeTest index file (engine, name, line, raw) =
+gradeTest : TargetPins -> (String, String, Int, ExResult) -> GradedTest
+gradeTest pins (engine, name, line, raw) =
   let verdict =
     map
       (pin => classifyPin pin (testObservation raw))
-      (pinFromIndex index file TestPin name engine)
+      (targetPin pins TestPin name engine)
   GradedTest engine name line raw verdict
 
 testObservation : ExResult -> PinObservation
@@ -132,6 +126,7 @@ gradedTestPassed (GradedTest _ _ _ raw verdict) = match verdict
   Some value => pinVerdictPassed value
   None => rawTestPassed raw
 
+export
 rawTestPassed : ExResult -> Bool
 rawTestPassed (Pass _ _) = True
 rawTestPassed _ = False
@@ -183,19 +178,19 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 # DESUGAR
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withoutPrinted" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "propResultStatus" false) (mem "propResultFailureKind" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultName" false) (mem "propResultPassed" false))))
-(DUse false (UseGroup ("tools" "test_pins") ((mem "PinIndex" false) (mem "PinKind" true) (mem "PinObservation" true) (mem "PinVerdict" true) (mem "pinFromIndex" false) (mem "classifyPin" false) (mem "pinVerdictPassed" false) (mem "pinVerdictDetail" false))))
+(DUse false (UseGroup ("tools" "test_pins") ((mem "PinKind" true) (mem "PinObservation" true) (mem "PinVerdict" true) (mem "TargetPins" false) (mem "targetPin" false) (mem "classifyPin" false) (mem "pinVerdictPassed" false) (mem "pinVerdictDetail" false))))
 (DData Public "GradedProp" () ((variant "GradedProp" (ConPos (TyCon "PropResult") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))) ())
 (DData Public "GradedTest" () ((variant "GradedTest" (ConPos (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))) ())
-(DTypeSig true "gradeProps" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "GradedProp"))))))
-(DFunDef false "gradeProps" ((PVar "index") (PVar "file") (PVar "rows")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "gradeProp") (EVar "index")) (EVar "file"))) (EVar "rows")))
-(DTypeSig false "gradeProp" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyCon "PropResult") (TyCon "GradedProp")))))
-(DFunDef false "gradeProp" ((PVar "index") (PVar "file") (PVar "raw")) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EVar "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "propObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EVar "index")) (EVar "file")) (EVar "PropPin")) (EApp (EVar "propResultName") (EVar "raw"))) (EApp (EVar "propResultEngine") (EVar "raw"))))) (DoExpr (EApp (EApp (EVar "GradedProp") (EVar "raw")) (EVar "verdict")))))
+(DTypeSig true "gradeProps" (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "GradedProp")))))
+(DFunDef false "gradeProps" ((PVar "pins") (PVar "rows")) (EApp (EApp (EVar "map") (EApp (EVar "gradeProp") (EVar "pins"))) (EVar "rows")))
+(DTypeSig false "gradeProp" (TyFun (TyCon "TargetPins") (TyFun (TyCon "PropResult") (TyCon "GradedProp"))))
+(DFunDef false "gradeProp" ((PVar "pins") (PVar "raw")) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EVar "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "propObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "PropPin")) (EApp (EVar "propResultName") (EVar "raw"))) (EApp (EVar "propResultEngine") (EVar "raw"))))) (DoExpr (EApp (EApp (EVar "GradedProp") (EVar "raw")) (EVar "verdict")))))
 (DTypeSig false "propObservation" (TyFun (TyCon "PropResult") (TyCon "PinObservation")))
 (DFunDef false "propObservation" ((PVar "raw")) (EMatch (EApp (EVar "propResultStatus") (EVar "raw")) (arm (PCon "PropPassedResult") () (EVar "PinPassed")) (arm (PCon "PropFailedResult") () (EMatch (EApp (EVar "propResultFailureKind") (EVar "raw")) (arm (PCon "Some" (PCon "PropLawFalse")) () (EVar "PinLawFailure")) (arm PWild () (EApp (EVar "PinRuntimeError") (EApp (EVar "propResultDetail") (EVar "raw")))))) (arm (PCon "PropErroredResult") () (EApp (EVar "PinRuntimeError") (EApp (EVar "propResultDetail") (EVar "raw"))))))
-(DTypeSig true "gradeTests" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyCon "GradedTest"))))))
-(DFunDef false "gradeTests" ((PVar "index") (PVar "file") (PVar "rows")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "gradeTest") (EVar "index")) (EVar "file"))) (EVar "rows")))
-(DTypeSig false "gradeTest" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyCon "GradedTest")))))
-(DFunDef false "gradeTest" ((PVar "index") (PVar "file") (PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "raw"))) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EVar "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "testObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EVar "index")) (EVar "file")) (EVar "TestPin")) (EVar "name")) (EVar "engine")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "GradedTest") (EVar "engine")) (EVar "name")) (EVar "line")) (EVar "raw")) (EVar "verdict")))))
+(DTypeSig true "gradeTests" (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyCon "GradedTest")))))
+(DFunDef false "gradeTests" ((PVar "pins") (PVar "rows")) (EApp (EApp (EVar "map") (EApp (EVar "gradeTest") (EVar "pins"))) (EVar "rows")))
+(DTypeSig false "gradeTest" (TyFun (TyCon "TargetPins") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyCon "GradedTest"))))
+(DFunDef false "gradeTest" ((PVar "pins") (PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "raw"))) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EVar "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "testObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "TestPin")) (EVar "name")) (EVar "engine")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "GradedTest") (EVar "engine")) (EVar "name")) (EVar "line")) (EVar "raw")) (EVar "verdict")))))
 (DTypeSig false "testObservation" (TyFun (TyCon "ExResult") (TyCon "PinObservation")))
 (DFunDef false "testObservation" ((PCon "Pass" PWild PWild)) (EVar "PinPassed"))
 (DFunDef false "testObservation" ((PCon "Fail" (PVar "detail") PWild PWild)) (EApp (EVar "PinAssertionFailure") (EApp (EVar "withoutPrinted") (EVar "detail"))))
@@ -225,7 +220,7 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "gradedTestVerdict" ((PCon "GradedTest" PWild PWild PWild PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedTestPassed" (TyFun (TyCon "GradedTest") (TyCon "Bool")))
 (DFunDef false "gradedTestPassed" ((PCon "GradedTest" PWild PWild PWild (PVar "raw") (PVar "verdict"))) (EMatch (EVar "verdict") (arm (PCon "Some" (PVar "value")) () (EApp (EVar "pinVerdictPassed") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "rawTestPassed") (EVar "raw")))))
-(DTypeSig false "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
+(DTypeSig true "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "rawTestPassed" ((PCon "Pass" PWild PWild)) (EVar "True"))
 (DFunDef false "rawTestPassed" (PWild) (EVar "False"))
 (DTypeSig true "gradedTestStatus" (TyFun (TyCon "GradedTest") (TyCon "String")))
@@ -257,19 +252,19 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 # MARK
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withoutPrinted" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropStatus" true) (mem "PropFailureKind" true) (mem "propResultStatus" false) (mem "propResultFailureKind" false) (mem "propResultDetail" false) (mem "propResultEngine" false) (mem "propResultName" false) (mem "propResultPassed" false))))
-(DUse false (UseGroup ("tools" "test_pins") ((mem "PinIndex" false) (mem "PinKind" true) (mem "PinObservation" true) (mem "PinVerdict" true) (mem "pinFromIndex" false) (mem "classifyPin" false) (mem "pinVerdictPassed" false) (mem "pinVerdictDetail" false))))
+(DUse false (UseGroup ("tools" "test_pins") ((mem "PinKind" true) (mem "PinObservation" true) (mem "PinVerdict" true) (mem "TargetPins" false) (mem "targetPin" false) (mem "classifyPin" false) (mem "pinVerdictPassed" false) (mem "pinVerdictDetail" false))))
 (DData Public "GradedProp" () ((variant "GradedProp" (ConPos (TyCon "PropResult") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))) ())
 (DData Public "GradedTest" () ((variant "GradedTest" (ConPos (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult") (TyApp (TyCon "Option") (TyCon "PinVerdict"))))) ())
-(DTypeSig true "gradeProps" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "GradedProp"))))))
-(DFunDef false "gradeProps" ((PVar "index") (PVar "file") (PVar "rows")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "gradeProp") (EMethodRef "index")) (EVar "file"))) (EVar "rows")))
-(DTypeSig false "gradeProp" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyCon "PropResult") (TyCon "GradedProp")))))
-(DFunDef false "gradeProp" ((PVar "index") (PVar "file") (PVar "raw")) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "propObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EMethodRef "index")) (EVar "file")) (EVar "PropPin")) (EApp (EVar "propResultName") (EVar "raw"))) (EApp (EVar "propResultEngine") (EVar "raw"))))) (DoExpr (EApp (EApp (EVar "GradedProp") (EVar "raw")) (EVar "verdict")))))
+(DTypeSig true "gradeProps" (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "GradedProp")))))
+(DFunDef false "gradeProps" ((PVar "pins") (PVar "rows")) (EApp (EApp (EMethodRef "map") (EApp (EVar "gradeProp") (EVar "pins"))) (EVar "rows")))
+(DTypeSig false "gradeProp" (TyFun (TyCon "TargetPins") (TyFun (TyCon "PropResult") (TyCon "GradedProp"))))
+(DFunDef false "gradeProp" ((PVar "pins") (PVar "raw")) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "propObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "PropPin")) (EApp (EVar "propResultName") (EVar "raw"))) (EApp (EVar "propResultEngine") (EVar "raw"))))) (DoExpr (EApp (EApp (EVar "GradedProp") (EVar "raw")) (EVar "verdict")))))
 (DTypeSig false "propObservation" (TyFun (TyCon "PropResult") (TyCon "PinObservation")))
 (DFunDef false "propObservation" ((PVar "raw")) (EMatch (EApp (EVar "propResultStatus") (EVar "raw")) (arm (PCon "PropPassedResult") () (EVar "PinPassed")) (arm (PCon "PropFailedResult") () (EMatch (EApp (EVar "propResultFailureKind") (EVar "raw")) (arm (PCon "Some" (PCon "PropLawFalse")) () (EVar "PinLawFailure")) (arm PWild () (EApp (EVar "PinRuntimeError") (EApp (EVar "propResultDetail") (EVar "raw")))))) (arm (PCon "PropErroredResult") () (EApp (EVar "PinRuntimeError") (EApp (EVar "propResultDetail") (EVar "raw"))))))
-(DTypeSig true "gradeTests" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyCon "GradedTest"))))))
-(DFunDef false "gradeTests" ((PVar "index") (PVar "file") (PVar "rows")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "gradeTest") (EMethodRef "index")) (EVar "file"))) (EVar "rows")))
-(DTypeSig false "gradeTest" (TyFun (TyCon "PinIndex") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyCon "GradedTest")))))
-(DFunDef false "gradeTest" ((PVar "index") (PVar "file") (PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "raw"))) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "testObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EApp (EVar "pinFromIndex") (EMethodRef "index")) (EVar "file")) (EVar "TestPin")) (EVar "name")) (EVar "engine")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "GradedTest") (EVar "engine")) (EVar "name")) (EVar "line")) (EVar "raw")) (EVar "verdict")))))
+(DTypeSig true "gradeTests" (TyFun (TyCon "TargetPins") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyCon "GradedTest")))))
+(DFunDef false "gradeTests" ((PVar "pins") (PVar "rows")) (EApp (EApp (EMethodRef "map") (EApp (EVar "gradeTest") (EVar "pins"))) (EVar "rows")))
+(DTypeSig false "gradeTest" (TyFun (TyCon "TargetPins") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")) (TyCon "GradedTest"))))
+(DFunDef false "gradeTest" ((PVar "pins") (PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "raw"))) (EBlock (DoLet false false (PVar "verdict") (EApp (EApp (EMethodRef "map") (ELam ((PVar "pin")) (EApp (EApp (EVar "classifyPin") (EVar "pin")) (EApp (EVar "testObservation") (EVar "raw"))))) (EApp (EApp (EApp (EApp (EVar "targetPin") (EVar "pins")) (EVar "TestPin")) (EVar "name")) (EVar "engine")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "GradedTest") (EVar "engine")) (EVar "name")) (EVar "line")) (EVar "raw")) (EVar "verdict")))))
 (DTypeSig false "testObservation" (TyFun (TyCon "ExResult") (TyCon "PinObservation")))
 (DFunDef false "testObservation" ((PCon "Pass" PWild PWild)) (EVar "PinPassed"))
 (DFunDef false "testObservation" ((PCon "Fail" (PVar "detail") PWild PWild)) (EApp (EVar "PinAssertionFailure") (EApp (EVar "withoutPrinted") (EVar "detail"))))
@@ -299,7 +294,7 @@ knownRedCountTests (_ :: rest) = knownRedCountTests rest
 (DFunDef false "gradedTestVerdict" ((PCon "GradedTest" PWild PWild PWild PWild (PVar "verdict"))) (EVar "verdict"))
 (DTypeSig true "gradedTestPassed" (TyFun (TyCon "GradedTest") (TyCon "Bool")))
 (DFunDef false "gradedTestPassed" ((PCon "GradedTest" PWild PWild PWild (PVar "raw") (PVar "verdict"))) (EMatch (EVar "verdict") (arm (PCon "Some" (PVar "value")) () (EApp (EVar "pinVerdictPassed") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "rawTestPassed") (EVar "raw")))))
-(DTypeSig false "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
+(DTypeSig true "rawTestPassed" (TyFun (TyCon "ExResult") (TyCon "Bool")))
 (DFunDef false "rawTestPassed" ((PCon "Pass" PWild PWild)) (EVar "True"))
 (DFunDef false "rawTestPassed" (PWild) (EVar "False"))
 (DTypeSig true "gradedTestStatus" (TyFun (TyCon "GradedTest") (TyCon "String")))

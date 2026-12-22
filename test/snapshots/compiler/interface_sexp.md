@@ -609,13 +609,13 @@ decItems : (ZState -> String -> SExp -> Dec a) ->
   Int ->
   List SExp ->
   Dec (List a)
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-decItems _ z _ _ [] = Ok (z, [])
-decItems f z path i (x :: rest) = do
-  (z1, y) <- f z (sub path i) x
-  (z2, ys) <- decItems f z1 path (i + 1) rest
-  Ok (z2, y :: ys)
+decItems f z0 path i0 xs0 = go z0 i0 xs0
+  where
+    go z _ [] = Ok (z, [])
+    go z i (x :: rest) = do
+      (z1, y) <- f z (sub path i) x
+      (z2, ys) <- go z1 (i + 1) rest
+      Ok (z2, y :: ys)
 
 decList : (String -> SExp -> Result SexpError a) ->
   String ->
@@ -2110,8 +2110,7 @@ decodeParsed _ _ top =
 (DFunDef false "decEach" ((PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PVar "items"))) (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z")) (EVar "path")) (ELit (LInt 0))) (EVar "items")))
 (DFunDef false "decEach" (PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decItems" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a")))))))))
-(DFunDef false "decItems" (PWild (PVar "z") PWild PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit))))
-(DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub") (EVar "path")) (EVar "i"))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
+(DFunDef false "decItems" ((PVar "f") (PVar "z0") (PVar "path") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "z") PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit)))) (clause ((PVar "z") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub") (EVar "path")) (EVar "i"))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "go") (EVar "z1")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys"))))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0")) (EVar "xs0"))))
 (DTypeSig false "decList" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyVar "a")))))))
 (DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EApp (EApp (EVar "sub") (EVar "path")) (EVar "i"))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
 (DFunDef false "decList" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
@@ -2779,8 +2778,7 @@ decodeParsed _ _ top =
 (DFunDef false "decEach" ((PVar "f") (PVar "z") (PVar "path") (PCon "SList" (PVar "items"))) (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z")) (EVar "path")) (ELit (LInt 0))) (EVar "items")))
 (DFunDef false "decEach" (PWild PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))
 (DTypeSig false "decItems" (TyFun (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyVar "a"))))) (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyApp (TyCon "Dec") (TyApp (TyCon "List") (TyVar "a")))))))))
-(DFunDef false "decItems" (PWild (PVar "z") PWild PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit))))
-(DFunDef false "decItems" ((PVar "f") (PVar "z") (PVar "path") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub#shadow") (EVar "path")) (EVar "i"))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "decItems") (EVar "f")) (EVar "z1")) (EVar "path")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys")))))))))))))
+(DFunDef false "decItems" ((PVar "f") (PVar "z0") (PVar "path") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "z") PWild (PList)) (EApp (EVar "Ok") (ETuple (EVar "z") (EListLit)))) (clause ((PVar "z") (PVar "i") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "f") (EVar "z")) (EApp (EApp (EVar "sub#shadow") (EVar "path")) (EVar "i"))) (EVar "x"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "y")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "go") (EVar "z1")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z2") (PVar "ys")) () (EApp (EVar "Ok") (ETuple (EVar "z2") (EBinOp "::" (EVar "y") (EVar "ys"))))))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "z0")) (EVar "i0")) (EVar "xs0"))))
 (DTypeSig false "decList" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyVar "a")))) (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyApp (TyCon "Result") (TyCon "SexpError")) (TyApp (TyCon "List") (TyVar "a")))))))
 (DFunDef false "decList" ((PVar "f") (PVar "path") (PCon "SList" (PVar "items"))) (ELetGroup ((lgb "go" (clause (PWild (PVar "found") (PList)) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "found")))) (clause ((PVar "i") (PVar "found") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "f") (EApp (EApp (EVar "sub#shadow") (EVar "path")) (EVar "i"))) (EVar "x")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "Ok" (PVar "value")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EVar "value") (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EListLit)) (EVar "items"))))
 (DFunDef false "decList" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "refuse") (EVar "path")) (EVar "node")) (ELit (LString "expected a list"))))

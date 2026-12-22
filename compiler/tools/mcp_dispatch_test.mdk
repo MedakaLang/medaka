@@ -3,16 +3,27 @@
 -- dispatch reads `<use>: <goal> <- <evidence>`; a place is a line, found by its text, and a
 -- token on it.
 import json.{Json(..), asInt, asString, get}
-import list.{findIndex, head}
+import frontend.ast.{ImplSource(..), Loc(..)}
+import fs.{listDir}
+import list.{findIndex, head, lookup}
+import map as Map
+import map.{Map, fromList}
 import path as Path
-import string.{contains, endsWith, join, lines}
+import string.{contains, endsWith, join, lines, unlines}
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll,
-  expectTrue, fail
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
+  expectTextContainsAll, expectTrue, fail
 }
-import test_process.{medakaRoot, withScratchDir}
-import tools.mcp_dispatch.{explainReply}
+import support.source_index.{indexSource, offsetToSourcePosition}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
+import tools.agent_explain.{
+  Answer(..), Finding(..), Observation(..), Place(..), explainAt
+}
+import tools.mcp_dispatch.{Checked(..), Tok(..), check, explainReply, tokensOf}
 import tools.mcp_summary.{items}
+import types.dispatch_evidence.{
+  DispatchSite(..), ImplHead(..), Owner(..), SitePlace(..), SiteUse(..)
+}
 
 shapes : String
 shapes =
@@ -187,7 +198,7 @@ dispatch d =
   join " " (filter (/= "") [text "use" d, text "name" d]) ++ ": \{evidence d}"
 
 evidence : Json -> String
-evidence d = "\{text "goal" d} <- \{answer d}"
+evidence d = join " " (filter (/= "") [text "goal" d, "<- \{answer d}"])
 
 answer : Json -> String
 answer d = match text "status" d
@@ -301,7 +312,7 @@ test "each dispatch of a program that checks is explained by the rule that answe
         ))
         cleanRows))
 
-test "a place that several dispatches cover names each of them, the innermost first" = withPrograms
+test "a call with several constraints names what each is answered by, and an argument is not the operator's" = withPrograms
   (at => expectAll [
     expectEqual
       [
@@ -318,9 +329,7 @@ test "a place that several dispatches cover names each of them, the innermost fi
     expectEqual
       [
         "method tag: Tag Int <- impl Tag Int in shapes",
-        "operator lt: Ord Int <- built-in Int",
         "method tag: Tag Bool <- impl Tag Bool in shapes",
-        "operator lt: Ord Int <- built-in Int",
       ]
       (brief (at "clean.mdk" "nested =" "tag")),
   ])
@@ -386,6 +395,396 @@ test "a file checked alone is named by its file, and its impl is placed in it" =
     ]
     Err e => fail e)
 
+-- ── every operator form ───────────────────────────────────────────────────────
+
+-- Two types whose impls can be told apart by what they do: a result of `V` spells the
+-- methods that made it, `Eq V` and `Ord V` answer yes to everything and those of `U` no.
+operatorDecls : String
+operatorDecls =
+  """
+  import map.{Map}
+  data V = V String
+  data U = U String
+  impl Debug V where
+    debug (V a) = a
+  impl Display V where
+    display (V a) = "shown \\{a}"
+  impl Eq V where
+    eq _ _ = True
+  impl Eq U where
+    eq _ _ = False
+  impl Ord V where
+    compare _ _ = Eq
+    lt _ _ = True
+    gt _ _ = True
+    lte _ _ = True
+    gte _ _ = True
+  impl Ord U where
+    compare _ _ = Eq
+    lt _ _ = False
+    gt _ _ = False
+    lte _ _ = False
+    gte _ _ = False
+  impl Semigroup V where
+    append (V a) (V b) = V "append(\\{a},\\{b})"
+  impl Num V where
+    add (V a) (V b) = V "add(\\{a},\\{b})"
+    sub (V a) (V b) = V "sub(\\{a},\\{b})"
+    mul (V a) (V b) = V "mul(\\{a},\\{b})"
+    div (V a) (V b) = V "div(\\{a},\\{b})"
+    rem (V a) (V b) = V "rem(\\{a},\\{b})"
+    negate (V a) = V "negate(\\{a})"
+    abs x = x
+    signum x = x
+    fromInt n = V "\\{n}"
+  data M a = M a
+  impl Debug (M a) requires Debug a where
+    debug (M x) = "M(\\{debug x})"
+  impl Mappable M where
+    map f (M a) = M (f a)
+  impl Applicative M where
+    pure x = M x
+    ap (M f) (M x) = M (f x)
+  impl Thenable M where
+    andThen (M x) f = f x
+  a = V "a"
+  b = V "b"
+  c = V "c"
+  u : V -> U
+  u (V s) = U s
+  """
+
+-- An expression, what the program prints for it, and for each operator in it what is said
+-- at that token, left to right.  The grouping is that of SYNTAX.md, "Precedence and
+-- grouping", so both columns are read off it and neither off the other.
+operatorRows : List (String, String, List (String, List String))
+operatorRows = [
+  ("a + b", "add(a,b)", [("+", [num "add"])]),
+  ("a + b + c", "add(add(a,b),c)", [("+", [num "add", num "add"])]),
+  ("a - b - c", "sub(sub(a,b),c)", [("-", [num "sub", num "sub"])]),
+  (
+    "a + b * c",
+    "add(a,mul(b,c))",
+    [("+", [num "add"]), ("*", [num "mul"])],
+  ),
+  (
+    "a * b + c",
+    "add(mul(a,b),c)",
+    [("+", [num "add"]), ("*", [num "mul"])],
+  ),
+  (
+    "(a + b) * c",
+    "mul(add(a,b),c)",
+    [("+", [num "add"]), ("*", [num "mul"])],
+  ),
+  (
+    "a / b % c",
+    "rem(div(a,b),c)",
+    [("/", [num "div"]), ("%", [num "rem"])],
+  ),
+  (
+    "a ++ b ++ c",
+    "append(append(a,b),c)",
+    [("++", [append, append])],
+  ),
+  ("-a", "negate(a)", [("-", [num "negate"])]),
+  ("-(a + b)", "negate(add(a,b))", [("-", [num "negate"]), ("+", [num "add"])]),
+  ("-a + b", "add(negate(a),b)", [("-", [num "negate"]), ("+", [num "add"])]),
+  ("a + -b", "add(a,negate(b))", [("-", [num "negate"]), ("+", [num "add"])]),
+  ("a - -b", "sub(a,negate(b))", [("-", [num "sub", num "negate"])]),
+  ("(+ b) a", "add(a,b)", [("+", [num "add"])]),
+  ("(b + _) a", "add(b,a)", [("+", [num "add"])]),
+  ("(+) a b", "add(a,b)", [("+", [num "add"])]),
+  ("(-) a b", "sub(a,b)", [("-", [num "sub"])]),
+  ("map (++ b) [a]", "[append(a,b)]", [("++", [append])]),
+  ("a |> (+ b)", "add(a,b)", [("+", [num "add"])]),
+  ("(x => x - b) a", "sub(a,b)", [("-", [num "sub"])]),
+  ("filter (== b) [a]", "[a]", [("==", [onV "eq" "Eq"])]),
+  ("a == b + c", "True", [("==", [onV "eq" "Eq"]), ("+", [num "add"])]),
+  (
+    "u a == u (b + c)",
+    "False",
+    [("==", [onU "eq" "Eq"]), ("+", [num "add"])],
+  ),
+  (
+    "a == b && u a /= u b",
+    "True",
+    [("==", [onV "eq" "Eq"]), ("/=", [onU "eq" "Eq"])],
+  ),
+  (
+    "a + b < c",
+    "True",
+    [("<", [onV "lt" "Ord"]), ("+", [num "add"])],
+  ),
+  ("u a > u b", "False", [(">", [onU "gt" "Ord"])]),
+  (
+    "a <= b - c || u a >= u b",
+    "True",
+    [("<=", [onV "lte" "Ord"]), (">=", [onU "gte" "Ord"]), ("-", [num "sub"])],
+  ),
+  (
+    "[a + b * c] == [a]",
+    "True",
+    [
+      (
+        "==",
+        [
+          "operator eq: Eq (List V) <- impl Eq (List a) in core [Eq V <- impl Eq V in main]",
+        ],
+      ),
+      ("+", [num "add"]),
+      ("*", [num "mul"]),
+    ],
+  ),
+  (
+    "\"<\\{a ++ b}>\"",
+    "\"<shown append(a,b)>\"",
+    [("++", [append])],
+  ),
+  (
+    "if a == b then a + b else c",
+    "add(a,b)",
+    [("==", [onV "eq" "Eq"]), ("+", [num "add"])],
+  ),
+]
+
+num : String -> String
+num method = onV method "Num"
+
+append : String
+append = onV "append" "Semigroup"
+
+onV : String -> String -> String
+onV method iface = "operator \{method}: \{iface} V <- impl \{iface} V in main"
+
+onU : String -> String -> String
+onU method iface = "operator \{method}: \{iface} U <- impl \{iface} U in main"
+
+notationDecls : String
+notationDecls =
+  """
+  bound = do
+    x <- M a
+    pure x
+  items = [a, b]
+  item = items[1]
+  held = "<\\{a}>"
+  set =
+    let cells = [|a|]
+    cells[0] := b
+    cells
+  """
+
+-- What the program prints for the values of [notationDecls].
+notationValues : List (String, String)
+notationValues = [
+  ("bound", "M(a)"),
+  ("item", "b"),
+  ("held", "\"<shown a>\""),
+  ("set", "[|b|]"),
+]
+
+-- A line of [notationDecls], a token of it that writes a notation, and the method that is
+-- said to be possible there: its place is not recorded, so it is never certain.
+notationRows : List (String, String, String)
+notationRows = [
+  ("x <- M a", "<-", "method andThen: Thenable M <- impl Thenable M in main"),
+  (
+    "item = items",
+    "[",
+    "method index: Index (List V) Int V <- impl Index (List a) Int a in core",
+  ),
+  (
+    "held =",
+    "\"<\\{",
+    "method display: Display V <- impl Display V in main",
+  ),
+  (
+    "cells[0] :=",
+    ":=",
+    "method setIndex: IndexMut (Array V) Int V <- impl IndexMut (Array a) Int a in core",
+  ),
+]
+
+operatorProgram : String
+operatorProgram =
+  let printed expr = "  println (debug (\{expr}))"
+  unlines
+    ([operatorDecls, notationDecls, "main ="]
+      ++ map ((expr, _, _) => printed expr) operatorRows
+      ++ map ((name, _) => printed name) notationValues)
+
+-- Asks about a token of the line of [operatorProgram] that holds a text.
+withOperators : ((String -> String -> <IO> Result String (String, Json)) -> <IO> Expectation) ->
+  <IO> Expectation
+withOperators body = withScratchDir
+  (dir => match writeFile (Path.join dir "main.mdk") operatorProgram
+    Err e => fail (debug e)
+    Ok _ => body (line token =>
+      ask dir "main.mdk" (lineOf line operatorProgram) (Some token) None))
+
+test "at every operator form the token names the impl it runs" = withOperators
+  (at =>
+    expectEach
+      (flatMap
+        ((expr, _, tokens) =>
+          map
+            ((token, expected) => (
+              "\{expr} at \{token}",
+              expectEqual
+                expected
+                (brief (at "println (debug (\{expr}))" token)),
+            ))
+            tokens)
+        operatorRows))
+
+test "a notation with no recorded token names the impl it may run, and is not said to have none" = withOperators
+  (at =>
+    expectEach
+      (map
+        ((line, token, expected) => (
+          line,
+          match at line token
+            Ok (_, doc) => expectAll [
+              expectEqual ["not_known"] (brief (Ok ("", doc))),
+              expectTrue (elem expected (map dispatch (items "possible" doc))),
+            ]
+            Err e => fail e,
+        ))
+        notationRows))
+
+-- The other half of the table: what the program prints is what the impls it names do.
+test "the operator table is what the program prints, run and built" = withScratchDir
+  (dir =>
+    let source = Path.join dir "main.mdk"
+    let binary = Path.join dir "main"
+    let printed =
+      map ((_, out, _) => out) operatorRows ++ map snd notationValues
+    match (do
+      _ <- mapErr debug (writeFile source operatorProgram)
+      run <- outputOf (medakaBin ()) ["run", source]
+      _ <- outputOf (medakaBin ()) ["build", source, "-o", binary]
+      built <- outputOf binary []
+      Ok (run, built))
+      Err e => fail e
+      Ok (run, built) => expectAll [
+        expectEqual (unlines printed) run,
+        expectEqual run built,
+      ])
+
+outputOf : String -> List String -> <Exec, IO> Result String String
+outputOf cmd args = match boundedVerbSeconds 120 cmd args
+  Err e => Err e
+  Ok (0, out, _) => Ok out
+  Ok (code, _, err) => Err "\{cmd} exited \{code}: \{err}"
+
+-- ── the fixture corpora ───────────────────────────────────────────────────────
+
+-- What one program says against the rule below: nothing where the check rejects it.
+misplaced : String -> <IO> (Int, List String)
+misplaced file = do
+  let stdlib = "\{medakaRoot ()}/stdlib"
+  match (
+    readFile "\{stdlib}/runtime.mdk",
+    readFile "\{stdlib}/core.mdk",
+    readFile file,
+  )
+    (Ok runtime, Ok core, Ok src) =>
+      let observed = (check runtime core stdlib file).ckObserved
+      let index = indexSource src
+      let toks =
+        fromList
+          (filterMap
+            (t =>
+              map
+                (at => (at, t.tkText))
+                (offsetToSourcePosition index t.tkStart))
+            (tokensOf src))
+      let uses =
+        filter
+          (s => isOperator s.dsUse && not (isDerived s.dsOwner))
+          (optionOr [] observed.obSites)
+      let wrong = filter (not << placed observed toks) uses
+      if observed.obErrors > 0 then
+        (0, [])
+      else
+        (length uses, map (s => "\{file}: \{debug s.dsUse}") wrong)
+    _ => (0, ["\{file}: cannot be read"])
+
+isOperator : SiteUse -> Bool
+isOperator (OperatorUse _ | ArithmeticUse) = True
+isOperator _ = False
+
+-- A derived body's operators are written by the compiler, not by a token of the file.
+isDerived : Owner -> Bool
+isDerived (InImplMethod head _) = match head.headSource
+  DerivedImpl _ => True
+  WrittenImpl _ => False
+isDerived _ = False
+
+-- A recorded operator use is at a token that writes its method, and asking there gives it.
+-- One with no token is the append of an interpolated string.
+placed : Observation -> Map (Int, Int) String -> DispatchSite -> Bool
+placed observed toks site = match site.dsPlace
+  AtToken (Loc _ line col _ _) => match Map.get (line, col) toks
+    None => False
+    Some token =>
+      let answer =
+        explainAt observed Place { plLine = line, plCol = col, plToken = token }
+      writes token site.dsUse
+        && (match answer
+          Dispatches here _ =>
+            any
+              ((Finding other _) =>
+                other.dsNode == site.dsNode && other.dsUse == site.dsUse)
+              here
+          _ => False)
+  InNotation _ => site.dsUse == OperatorUse "append"
+  Unplaced => False
+
+-- The tokens a use of each method is written with.
+writes : String -> SiteUse -> Bool
+writes token ArithmeticUse = elem token ["+", "-", "*", "/", "%"]
+writes token (OperatorUse method) =
+  elem token (optionOr [] (lookup method spellings))
+writes _ _ = False
+
+spellings : List (String, List String)
+spellings = [
+  ("add", ["+"]),
+  ("sub", ["-"]),
+  ("mul", ["*"]),
+  ("div", ["/"]),
+  ("rem", ["%"]),
+  ("negate", ["-"]),
+  ("eq", ["==", "/="]),
+  ("lt", ["<"]),
+  ("gt", [">"]),
+  ("lte", ["<="]),
+  ("gte", [">="]),
+  ("append", ["++"]),
+]
+
+test "every operator the typechecker selected for is answered at its own token, over the fixture corpora" =
+  let results = map misplaced (corpusFiles ())
+  expectAll [
+    expectEqual [] (flatMap snd results),
+    expectAtLeast 1000 (sum (map fst results)),
+  ]
+
+corpusFiles : Unit -> <IO> List String
+corpusFiles () =
+  flatMap
+    (corpus =>
+      let dir = "\{medakaRoot ()}/test/\{corpus}"
+      map
+        (Path.join dir)
+        (filter (endsWith ".mdk") (optionOr [] (toOption (listDir dir)))))
+    [
+      "llvm_fixtures_typed", "engine_fixtures", "construct_fixtures",
+      "index_fixtures"
+    ]
+
 -- ── a program with errors ────────────────────────────────────────────────────
 
 rejectedRows : List (String, String, List String)
@@ -400,7 +799,7 @@ rejectedRows = [
   ("absent =", "p", ["method p: P Bool <- undecided [P Bool]"]),
   -- `unimported.mdk` has the impl; the program does not import it.
   ("unmet =", "tag", ["method tag: Tag (Box Char) <- undecided [Tag Char]"]),
-  ("fine =", "tag", ["method tag: Tag Int <- withheld"]),
+  ("fine =", "tag", ["method tag: <- withheld"]),
   ("plain x", "plain", ["withheld"]),
 ]
 

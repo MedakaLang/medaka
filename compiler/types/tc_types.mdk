@@ -946,10 +946,20 @@ public export data SelectionNote = SelectionNote {
 -- reader of the evidence (`tc_dispatch_evidence`).
 export type DispatchRecorder = ModuleCtx -> List SelectionNote -> List Obligation -> Unit
 
+-- What the source calls the parts of a declaration whose body is checked in a scope: its
+-- type variables, by the names its signature or head writes, and for an impl's method the
+-- impl's head and what wrote it.
+public export data DeclarationNote = DeclarationNote {
+  dnVars : List (String, Mono),
+  dnImpl : Option (List Ty, ImplSource),
+}
+
 public export data DispatchTrace = DispatchTrace {
   dtRecorder : DispatchRecorder,
   -- by the id of the module each was made in
   dtSelections : Ref (OrdMap (List SelectionNote)),
+  -- by the ordinal of the scope each is about
+  dtDeclarations : Ref (Map Int DeclarationNote),
 }
 
 -- The trace gates and buffers a test builds before a drive and reads after it.
@@ -1760,6 +1770,9 @@ public export data PendingDictApp = PendingDictApp {
   pdaArgVecs : List (List Mono),
   pdaEncl : String,
   pdaLoc : Option Loc,
+  -- the occurrence's own span.  A recursive use of a local is queued only when its
+  -- binder generalizes, so there [pdaLoc] is the span of the binding around it.
+  pdaAt : Option Loc,
   pdaScope : ScopeId,
   -- the callee as written, which the completeness judgment's diagnostic names
   pdaCallee : String,
@@ -2064,8 +2077,9 @@ public export data EvCell = EvCell {
 -- carried before it carried an id; `cellEntriesFrom` reads each back into the
 -- published table, under the node's id, for the readers in `types/route_key.mdk`.
 public export data SiteCell =
-  -- an operator or wide literal: its dispatch route
-  | OpSite (Ref Route)
+  -- an operator or wide literal: its dispatch route, and the operator's token as its
+  -- `OpPlace` has it, `noDeclLoc` for a literal
+  | OpSite (Ref Route) Loc
   -- a numeric literal: its defaulted float and its `fromInt` route
   | LitSite (Ref (Option Float)) (Ref Route)
   -- a field access or record update: its resolved record head
@@ -2698,8 +2712,8 @@ public export data LocalAbs = LocalAbs {
 public export data LocalAbsState = LocalAbsState {
   -- binder -> its abstraction (None: generalized without predicates)
   lasBinders : Ref (OrdMap (Option LocalAbs)),
-  -- binder -> occurrences inferred before the binder generalized
-  lasRecOccs : Ref (OrdMap (List (EvId, ScopeId))),
+  -- binder -> occurrences inferred before the binder generalized, each with its span
+  lasRecOccs : Ref (OrdMap (List (EvId, ScopeId, Option Loc))),
   -- the module being marked and the next suffix it mints, reset at each module's
   -- `beginModuleMarking`: a name is a function of its module and marking order
   lasNext : Ref (String, Int),

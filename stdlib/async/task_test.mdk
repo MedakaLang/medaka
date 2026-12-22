@@ -1,0 +1,77 @@
+-- Tests for `stdlib/async/task.mdk`.
+--
+-- The slow task sleeps 50 milliseconds against a deadline of 5, and the fast
+-- one only yields, so a loaded machine does not swap their order.
+
+import async.{Async, await, liftIO, run, sleep, spawn, spawnTask, yield}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import async.task.{AwaitResult(..), awaitUntil}
+import time.duration.{millis}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+
+-- A task that sleeps 50 milliseconds, sets `done`, and answers 9.
+slow : Ref Bool -> Async <Clock> Int
+slow done = deferThen (sleep (millis 50)) (_ => liftIO (_ => markDone done))
+
+markDone : Ref Bool -> Int
+markDone done =
+  done := True
+  9
+
+test "awaitUntil answers Finished for a task that ends in time" =
+  let prog : Async <Clock> (AwaitResult Int) = defer
+    task <- spawnTask
+      (deferThen yield (_ => deferThen yield (_ => deferPure 7)))
+    deadline <- Deadline.after (millis 10000)
+    awaitUntil task deadline CancelToken.never
+  expectEqual (Finished 7) (run prog)
+
+test "awaitUntil answers AwaitTimedOut against a slower task, which still finishes" =
+  let done = Ref False
+  let prog : Async <Clock> (AwaitResult Int, Bool) = defer
+    task <- spawnTask (slow done)
+    deadline <- Deadline.after (millis 5)
+    result <- awaitUntil task deadline CancelToken.never
+    deferPure (result, !done)
+  let (result, doneThen) = run prog
+  expectAll [
+    expectEqual AwaitTimedOut result,
+    expectFalse doneThen,
+    expectTrue !done,
+  ]
+
+test "awaitUntil answers AwaitCancelled when another task cancels the token" =
+  let done = Ref False
+  let prog : Async <Clock> (AwaitResult Int, Bool) = defer
+    task <- spawnTask (slow done)
+    token <- CancelToken.new ()
+    _ <- spawn (deferThen yield (_ => CancelToken.cancel token))
+    result <- awaitUntil task Deadline.never token
+    deferPure (result, !done)
+  let (result, doneThen) = run prog
+  expectAll [
+    expectEqual AwaitCancelled result,
+    expectFalse doneThen,
+    expectTrue !done,
+  ]
+
+test "awaitUntil answers Finished for a finished task even when cancelled and past the deadline" =
+  let prog : Async <Clock> (AwaitResult Int) = defer
+    task <- spawnTask (deferPure 7)
+    _ <- await task
+    token <- CancelToken.new ()
+    _ <- CancelToken.cancel token
+    deadline <- Deadline.after (millis (-1000))
+    awaitUntil task deadline token
+  expectEqual (Finished 7) (run prog)
+
+test "awaitUntil reports cancellation before the deadline" =
+  let done = Ref False
+  let prog : Async <Clock> (AwaitResult Int) = defer
+    task <- spawnTask (slow done)
+    token <- CancelToken.new ()
+    _ <- CancelToken.cancel token
+    deadline <- Deadline.after (millis (-1000))
+    awaitUntil task deadline token
+  expectEqual AwaitCancelled (run prog)

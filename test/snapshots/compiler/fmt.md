@@ -379,16 +379,16 @@ classifyIdxs : Int ->
   Int ->
   List Comment ->
   List (Comment, Int, CKind)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-classifyIdxs _ _ _ [] = []
-classifyIdxs startLine srcLines eaten (c :: cs) =
-  let k = classifyKind srcLines c
-  let idx = commentLine c - startLine - eaten
-  let eaten1 = match k
-    CStandalone => eaten + 1
-    CTrailing => eaten
-  (c, idx, k) :: classifyIdxs startLine srcLines eaten1 cs
+classifyIdxs startLine srcLines eaten0 xs0 = go eaten0 xs0
+  where
+    go _ [] = []
+    go eaten (c :: cs) =
+      let k = classifyKind srcLines c
+      let idx = commentLine c - startLine - eaten
+      let eaten1 = match k
+        CStandalone => eaten + 1
+        CTrailing => eaten
+      (c, idx, k) :: go eaten1 cs
 
 -- Group consecutive (source-order) comments sharing the same computed index.
 groupRuns : List (Comment, Int, CKind) -> List (Int, List (Comment, CKind))
@@ -523,8 +523,8 @@ toPComment srcLines c =
     (commentText c)
     (isStandaloneSrc srcLines c)
 
--- A trailing comma the parser recorded on one of the decl's lines (an import
--- member list's pin).
+-- A trailing comma the parser recorded, by its closing bracket, on one of the
+-- decl's lines (an import member list's pin).
 anyCommaWithin : Int -> Int -> List (Int, Int) -> Bool
 anyCommaWithin lo hi xs0 = go xs0
   where
@@ -1003,8 +1003,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DTypeSig false "classifyKind" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Comment") (TyCon "CKind"))))
 (DFunDef false "classifyKind" ((PVar "srcLines") (PVar "c")) (EIf (EApp (EApp (EVar "isStandaloneSrc") (EVar "srcLines")) (EVar "c")) (EVar "CStandalone") (EVar "CTrailing")))
 (DTypeSig false "classifyIdxs" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyTuple (TyCon "Comment") (TyCon "Int") (TyCon "CKind"))))))))
-(DFunDef false "classifyIdxs" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "classifyIdxs" ((PVar "startLine") (PVar "srcLines") (PVar "eaten") (PCons (PVar "c") (PVar "cs"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "classifyKind") (EVar "srcLines")) (EVar "c"))) (DoLet false false (PVar "idx") (EBinOp "-" (EBinOp "-" (EApp (EVar "commentLine") (EVar "c")) (EVar "startLine")) (EVar "eaten"))) (DoLet false false (PVar "eaten1") (EMatch (EVar "k") (arm (PCon "CStandalone") () (EBinOp "+" (EVar "eaten") (ELit (LInt 1)))) (arm (PCon "CTrailing") () (EVar "eaten")))) (DoExpr (EBinOp "::" (ETuple (EVar "c") (EVar "idx") (EVar "k")) (EApp (EApp (EApp (EApp (EVar "classifyIdxs") (EVar "startLine")) (EVar "srcLines")) (EVar "eaten1")) (EVar "cs"))))))
+(DFunDef false "classifyIdxs" ((PVar "startLine") (PVar "srcLines") (PVar "eaten0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "eaten") (PCons (PVar "c") (PVar "cs"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "classifyKind") (EVar "srcLines")) (EVar "c"))) (DoLet false false (PVar "idx") (EBinOp "-" (EBinOp "-" (EApp (EVar "commentLine") (EVar "c")) (EVar "startLine")) (EVar "eaten"))) (DoLet false false (PVar "eaten1") (EMatch (EVar "k") (arm (PCon "CStandalone") () (EBinOp "+" (EVar "eaten") (ELit (LInt 1)))) (arm (PCon "CTrailing") () (EVar "eaten")))) (DoExpr (EBinOp "::" (ETuple (EVar "c") (EVar "idx") (EVar "k")) (EApp (EApp (EVar "go") (EVar "eaten1")) (EVar "cs")))))))) (EApp (EApp (EVar "go") (EVar "eaten0")) (EVar "xs0"))))
 (DTypeSig false "groupRuns" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Comment") (TyCon "Int") (TyCon "CKind"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Comment") (TyCon "CKind")))))))
 (DFunDef false "groupRuns" ((PList)) (EListLit))
 (DFunDef false "groupRuns" ((PCons (PTuple (PVar "c") (PVar "i") (PVar "k")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "spanSameIdx") (EVar "i")) (EVar "rest")) (arm (PTuple (PVar "same") (PVar "rest2")) () (EBinOp "::" (ETuple (EVar "i") (EBinOp "::" (ETuple (EVar "c") (EVar "k")) (EApp (EApp (EVar "map") (EVar "dropIdx")) (EVar "same")))) (EApp (EVar "groupRuns") (EVar "rest2"))))))
@@ -1207,8 +1206,7 @@ restoreVerbatimLiterals src formatted = match mayHaveRestorable src
 (DTypeSig false "classifyKind" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Comment") (TyCon "CKind"))))
 (DFunDef false "classifyKind" ((PVar "srcLines") (PVar "c")) (EIf (EApp (EApp (EVar "isStandaloneSrc") (EVar "srcLines")) (EVar "c")) (EVar "CStandalone") (EVar "CTrailing")))
 (DTypeSig false "classifyIdxs" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyTuple (TyCon "Comment") (TyCon "Int") (TyCon "CKind"))))))))
-(DFunDef false "classifyIdxs" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "classifyIdxs" ((PVar "startLine") (PVar "srcLines") (PVar "eaten") (PCons (PVar "c") (PVar "cs"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "classifyKind") (EVar "srcLines")) (EVar "c"))) (DoLet false false (PVar "idx") (EBinOp "-" (EBinOp "-" (EApp (EVar "commentLine") (EVar "c")) (EVar "startLine")) (EVar "eaten"))) (DoLet false false (PVar "eaten1") (EMatch (EVar "k") (arm (PCon "CStandalone") () (EBinOp "+" (EVar "eaten") (ELit (LInt 1)))) (arm (PCon "CTrailing") () (EVar "eaten")))) (DoExpr (EBinOp "::" (ETuple (EVar "c") (EVar "idx") (EVar "k")) (EApp (EApp (EApp (EApp (EVar "classifyIdxs") (EVar "startLine")) (EVar "srcLines")) (EVar "eaten1")) (EVar "cs"))))))
+(DFunDef false "classifyIdxs" ((PVar "startLine") (PVar "srcLines") (PVar "eaten0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "eaten") (PCons (PVar "c") (PVar "cs"))) (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "classifyKind") (EVar "srcLines")) (EVar "c"))) (DoLet false false (PVar "idx") (EBinOp "-" (EBinOp "-" (EApp (EVar "commentLine") (EVar "c")) (EVar "startLine")) (EVar "eaten"))) (DoLet false false (PVar "eaten1") (EMatch (EVar "k") (arm (PCon "CStandalone") () (EBinOp "+" (EVar "eaten") (ELit (LInt 1)))) (arm (PCon "CTrailing") () (EVar "eaten")))) (DoExpr (EBinOp "::" (ETuple (EVar "c") (EVar "idx") (EVar "k")) (EApp (EApp (EVar "go") (EVar "eaten1")) (EVar "cs")))))))) (EApp (EApp (EVar "go") (EVar "eaten0")) (EVar "xs0"))))
 (DTypeSig false "groupRuns" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Comment") (TyCon "Int") (TyCon "CKind"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "Comment") (TyCon "CKind")))))))
 (DFunDef false "groupRuns" ((PList)) (EListLit))
 (DFunDef false "groupRuns" ((PCons (PTuple (PVar "c") (PVar "i") (PVar "k")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "spanSameIdx") (EVar "i")) (EVar "rest")) (arm (PTuple (PVar "same") (PVar "rest2")) () (EBinOp "::" (ETuple (EVar "i") (EBinOp "::" (ETuple (EVar "c") (EVar "k")) (EApp (EApp (EMethodRef "map") (EVar "dropIdx")) (EVar "same")))) (EApp (EVar "groupRuns") (EVar "rest2"))))))

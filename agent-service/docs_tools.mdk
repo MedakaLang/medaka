@@ -10,11 +10,11 @@ import docs_catalog.{
 }
 import docs_search.{
   Hit(..), Index, Matched(..), Page(..), Query(..), largestPage, newIndex,
-  search
+  qualifierOf, search
 }
 import int as Int
 import json.{Json(..), jArray, jObject, asArray, asInt, asString, get, render}
-import list.{take}
+import list.{last, reverse, sortOn, take}
 import string as Str
 import supervisor.{Route(..), route, textArgument}
 import workspace.{Kind(..), Toolchain(..)}
@@ -184,7 +184,7 @@ searchIn : Shelf -> Json -> Result String (String, List (String, Json))
 searchIn shelf arguments = do
   text <- needText "query" arguments
   kinds <- kindsArgument arguments
-  moduleName <- textArgument "module" arguments
+  moduleName <- moduleArgument shelf.catalog arguments
   limit <- limitArgument arguments
   after <- textArgument "after" arguments
   page <- mapErr
@@ -320,7 +320,7 @@ showFrom shelf arguments = do
       e <- okOr
         "there is no entry `\{wanted}`; find one with `medaka_search`"
         (find (e => e.id == wanted) shelf.catalog.entries)
-      from <- partArgument shelf.catalog wanted arguments
+      from <- partArgument shelf.catalog e arguments
       Ok (partOf shelf.catalog e from)
 
 -- The most characters of an entry's text in one answer.
@@ -334,10 +334,7 @@ partOf catalog e from =
   let part = Str.take partLimit (Str.drop from whole)
   let stop = from + partLimit
   let next =
-    if stop < Str.length whole then
-      Some "\{catalog.digest}-\{intToString stop}"
-    else
-      None
+    if stop < Str.length whole then Some (continuation catalog e stop) else None
   let end =
     option "" (after => "\n\nThere is more; pass after: \"\{after}\"") next
   (
@@ -363,17 +360,32 @@ entryText e =
     |> filter (/= "")
     |> Str.join "\n\n"
 
-partArgument : Catalog -> String -> Json -> Result String Int
-partArgument catalog id arguments = do
+-- What asks for the part of an entry's text from the character [from].
+continuation : Catalog -> DocEntry -> Int -> String
+continuation catalog e from =
+  let mark = bitAnd (hash e.id) intMaxBound
+  "\{catalog.digest}-\{intToString mark}-\{intToString from}"
+
+-- Where the parts after the first begin.
+laterParts : DocEntry -> List Int
+laterParts e =
+  let size = Str.length (entryText e)
+  map (* partLimit) [1..=(size - 1) / partLimit]
+
+partArgument : Catalog -> DocEntry -> Json -> Result String Int
+partArgument catalog e arguments = do
   after <- textArgument "after" arguments
   match after
     None => Ok 0
-    Some token => match Str.split "-" token
-      [digest, at] if digest == catalog.digest =>
-        okOr "`after` is not a continuation of `\{id}`" (Int.parse at)
-      _ =>
-        Err
-          "stale-continuation: the documentation has changed since that part; ask for `\{id}` again without `after`"
+    Some token =>
+      okOr
+        (refusal token)
+        (find (from => continuation catalog e from == token) (laterParts e))
+  where
+    refusal token = match Str.split "-" token
+      [digest, _, _] if digest /= catalog.digest =>
+        "stale-continuation: the documentation has changed since that part; ask for `\{e.id}` again without `after`"
+      _ => "`after` is not a continuation of `\{e.id}`"
 
 -- What there is, for a caller that named no entry.
 overview : Catalog -> (String, List (String, Json))
@@ -394,6 +406,66 @@ overview catalog =
 needText : String -> Json -> Result String String
 needText key arguments =
   andThen (textArgument key arguments) (okOr "`\{key}` is missing")
+
+-- The library module a search is narrowed to, named as in an import or by the
+-- qualifier the import binds.
+moduleArgument : Catalog -> Json -> Result String (Option String)
+moduleArgument catalog arguments = do
+  asked <- textArgument "module" arguments
+  match asked
+    None => Ok None
+    Some name =>
+      let modules =
+        map (e => e.name) (filter (e => e.kind == StdlibModule) catalog.entries)
+      match find (m => m == name || qualifierOf m == name) modules
+        Some found => Ok (Some found)
+        None => Err (unknownModule name modules)
+
+unknownModule : String -> List String -> String
+unknownModule name modules =
+  let advice =
+    match take 5 (sortOn (distanceTo name) (filter (near name) modules))
+      [] => "leave `module` out to search everything"
+      close => "near it are \{Str.join ", " (map (m => "`\{m}`") close)}"
+  "there is no library module `\{name}`; \{advice}"
+
+-- Whether a module may be meant by [name]: one is part of the other, or they
+-- are a few letters apart.
+near : String -> String -> Bool
+near name module_ =
+  let asked = plain name
+  let partOf whole part = Str.length part >= 3 && Str.contains part whole
+  any
+      (form => partOf form asked || partOf asked form)
+      [plain module_, plain (qualifierOf module_)]
+    || distanceTo name module_ <= max 1 (Str.length asked / 3)
+
+distanceTo : String -> String -> Int
+distanceTo name module_ =
+  min
+    (editDistance (plain name) (plain module_))
+    (editDistance (plain name) (plain (qualifierOf module_)))
+
+-- A name without what tells `HashMap` from `hash_map`.
+plain : String -> String
+plain name = Str.toLower (Str.replaceAll "_" "" name)
+
+-- How many letters have to be added, dropped or changed to make one of the
+-- other.
+editDistance : String -> String -> Int
+editDistance a b =
+  let letters = Str.chars b
+  let nextRow above c = match above
+    [] => []
+    corner :: rest =>
+      reverse (snd (fold (step c) ((corner, rest), [corner + 1]) letters))
+  optionOr 0 (last (fold nextRow [0..=length letters] (Str.chars a)))
+  where
+    step c ((corner, above), row) d = match (above, row)
+      (up :: rest, left :: _) =>
+        let same = if c == d then corner else corner + 1
+        ((up, rest), min same (1 + min up left) :: row)
+      _ => ((corner, above), row)
 
 limitArgument : Json -> Result String Int
 limitArgument arguments = match get "limit" arguments
@@ -464,7 +536,8 @@ docsTools = [
       ),
       (
         "module",
-        textProperty "Search only this library module, such as `list`",
+        textProperty
+          "Search only this library module, such as `list` or `HashMap`",
       ),
       (
         "limit",

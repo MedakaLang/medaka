@@ -2,7 +2,7 @@
 -- isolated interpreter worker.
 --
 -- A property body, generator, shrinker, or `test` body may panic. Panics are not
--- catchable in Medaka, so test_cmd runs a file's interpreter properties and
+-- catchable in Medaka, so test_worker runs a file's interpreter properties and
 -- `test` decls in one child process. This module owns the narrow stdout
 -- protocol between that child and its parent. A fresh nonce separates ordinary
 -- target output from runner rows. One transcript carries the rows of a mixed

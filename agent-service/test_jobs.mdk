@@ -10,9 +10,11 @@
    and `test_job_answer` words it. -}
 
 import async.{
-  Async, Semaphore, awaitAny, await, expiredNow, liftIO, newSemaphore, spawn,
-  spawnTask, withPermit
+  Async, Semaphore, awaitAny, await, liftIO, newSemaphore, spawn, spawnTask,
+  withPermit
 }
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import bytes.{decodeUtf8Lossy, encodeUtf8}
 import crypto.sha256_fast as Sha256
 import docs_tools.{ResultForm(..), textProperty, toolResult}
@@ -25,9 +27,8 @@ import map as M
 import path.{join}
 import process.{ExitStatus(..), OutputStream(..), PipeChoice(..), dispose}
 import process_async.{
-  CancelToken, Deadline, DrainResult(..), ReadResult(..), WaitResult(..), after,
-  cancel, cancelWait, cancelled, deadlineWait, drainUntil, newCancelToken,
-  readUntil, waitUntil
+  DrainResult(..), ReadResult(..), WaitResult(..), drainUntil, readUntil,
+  waitUntil
 }
 import string as Str
 import supervisor.{
@@ -104,10 +105,16 @@ newJobs settings sup = defer
 {- | Cancels every job and lets no other start. Their tasks end once nothing
    they started is left. -}
 export
-closeJobs : Jobs -> <Clock> Unit
-closeJobs jobs =
-  jobs.closed := True
-  each cancelJob !jobs.all
+closeJobs : Jobs -> Async <Clock | e> Unit
+closeJobs jobs = defer
+  liftIO (_ => jobs.closed := True)
+  cancelAll !jobs.all
+
+cancelAll : List Job -> Async <Clock | e> Unit
+cancelAll [] = deferPure ()
+cancelAll (job :: rest) = defer
+  cancelJob job
+  cancelAll rest
 
 {- | The jobs that are kept, the newest first, for a status answer. -}
 export
@@ -144,7 +151,10 @@ callJob jobs arguments token = defer
         Ok job => defer
           spawn (runJob jobs job)
           waitFor job waiting token
-          if cancelled token then liftIO (_ => cancelJob job) else deferPure ()
+          if CancelToken.isCancelledNow token then
+            cancelJob job
+          else
+            deferPure ()
           answered jobs job waiting
     Ok (Look id waiting) => match find (job => job.id == id) !jobs.all
       None => deferPure (refusal jobs (unknownJob jobs id))
@@ -154,7 +164,7 @@ callJob jobs arguments token = defer
     Ok (Cancel id) => match find (job => job.id == id) !jobs.all
       None => deferPure (refusal jobs (unknownJob jobs id))
       Some job => defer
-        liftIO (_ => cancelJob job)
+        cancelJob job
         waitFor job waitAtMost token
         answered jobs job 0
 
@@ -240,11 +250,13 @@ begin jobs arguments wanted = defer
     Err why => deferPure (Err why)
     Ok about => defer
       slot <- slotFor jobs.sup about
+      token <- CancelToken.new ()
+      over <- CancelToken.new ()
       liftIO (_ => match compilerTrouble jobs.sup slot about
         Some why => Err why
         None if !jobs.closed => Err "the connection is closing"
         None =>
-          let job = newJob jobs slot about wanted
+          let job = newJob jobs slot about wanted token over
           jobs.all := job :: !jobs.all
           Ok job)
 
@@ -271,8 +283,14 @@ admitted jobs arguments =
         Some path => Err "`\{path}` is not a file; name each test file"
         None => Ok ({ about | files = files })
 
-newJob : Jobs -> Slot -> Route -> Wanted -> <Clock, FileRead> Job
-newJob jobs slot about wanted =
+newJob : Jobs ->
+  Slot ->
+  Route ->
+  Wanted ->
+  CancelToken ->
+  CancelToken ->
+  <FileRead> Job
+newJob jobs slot about wanted token over =
   jobs.started := !jobs.started + 1
   let number = Int.toString !jobs.started
   Job {
@@ -283,8 +301,8 @@ newJob jobs slot about wanted =
     filter = wanted.filter,
     engine = wanted.engine,
     seed = optionOrElse (_ => drawnSeed jobs number) wanted.seed,
-    token = newCancelToken (),
-    over = newCancelToken (),
+    token = token,
+    over = over,
     phase = Ref Queued,
     current = Ref None,
     began = Ref None,
@@ -311,9 +329,15 @@ drawnSeed jobs number =
 -- # Running
 
 runJob : Jobs -> Job -> Async <Clock, Exec, FileRead, FileWrite | e> Unit
-runJob jobs job = withPermit jobs.running (if isOver job then
-  deferPure ()
-else defer
+runJob jobs job = withPermit
+  jobs.running
+  (defer
+    -- A job may be cancelled while it is queued.
+    queued <- liftIO (_ => !job.phase == Queued)
+    if queued then startJob jobs job else deferPure ())
+
+startJob : Jobs -> Job -> Async <Clock, Exec, FileRead, FileWrite | e> Unit
+startJob jobs job = defer
   liftIO (_ => job.phase := Placing)
   seated <- takePlace jobs.sup job.token
   if seated then defer
@@ -321,17 +345,16 @@ else defer
       job.phase := Running
       job.began := Some (clockNow ()))
     early <- inScratch jobs job
-    liftIO (_ =>
-      vacate jobs.sup
-      finish job early)
-  else
-    liftIO (_ =>
-      finish
-        job
-        (Some (if cancelled job.token then
-          WasCancelled
-        else
-          Broken "every place for a compiler stayed taken"))))
+    liftIO (_ => vacate jobs.sup)
+    finish job early
+  else defer
+    stopped <- CancelToken.isCancelled job.token
+    finish
+      job
+      (Some (if stopped then
+        WasCancelled
+      else
+        Broken "every place for a compiler stayed taken"))
 
 -- Runs the files with a directory for whatever they leave, and removes it. What
 -- `medaka test` and the tests make as temporary files goes there, since they are
@@ -356,7 +379,7 @@ inScratch jobs job =
             (Broken
               "there is no place for its temporary files: \{display why}"))
       Ok () => defer
-        limit <- after jobs.settings.timeLimit
+        limit <- Deadline.after jobs.settings.timeLimit
         early <- runFiles jobs job dir limit
         liftIO (_ => match removeTree dir
           Ok () => ()
@@ -371,13 +394,13 @@ inScratch jobs job =
 runFiles : Jobs ->
   Job ->
   String ->
-  Deadline <Clock, Exec, FileRead, FileWrite | e> ->
+  Deadline ->
   Async <Clock, Exec, FileRead, FileWrite | e> (Option Verdict)
 runFiles jobs job dir limit = go job.files
   where
     go [] = deferPure None
     go (path :: rest) =
-      if cancelled job.token then
+      if CancelToken.isCancelledNow job.token then
         deferPure (Some WasCancelled)
       else defer
         liftIO (_ => job.current := Some path)
@@ -395,7 +418,7 @@ runFiles jobs job dir limit = go job.files
 runFile : Jobs ->
   Job ->
   String ->
-  Deadline <Clock, Exec, FileRead, FileWrite | e> ->
+  Deadline ->
   String ->
   Async <Clock, Exec, FileRead, FileWrite | e> FileRun
 runFile jobs job dir limit path = defer
@@ -411,9 +434,9 @@ runFile jobs job dir limit path = defer
     Err why => liftIO (_ => FileRun {
       path = path,
       ending =
-        if cancelled job.token then
+        if CancelToken.isCancelledNow job.token then
           Cancelled
-        else if expiredNow (deadlineWait limit) then
+        else if Deadline.expiredNow limit then
           OutOfTime
         else
           NotRun why,
@@ -458,44 +481,43 @@ testArguments job path =
 -- Waits for a run to end and collects what it wrote. When this answers, the
 -- process and what is left of its group are gone.
 followed : Process * ->
-  Deadline <Clock, Exec | e> ->
+  Deadline ->
   CancelToken ->
   Async <Clock, Exec | e> (Ending, String, String)
 followed process limit token = defer
-  let halt = newCancelToken ()
-  let quit = newCancelToken ()
-  let gone = newCancelToken ()
-  forever <- after (seconds 315360000)
+  halt <- CancelToken.child token
+  quit <- CancelToken.new ()
   report <- spawnTask (defer
-    drained <- drainUntil process ChildStdout (Some reportLimit) forever quit
+    drained <- drainUntil
+      process
+      ChildStdout
+      (Some reportLimit)
+      Deadline.never
+      quit
     match drained
-      Ok (DrainLimited _) => liftIO (_ => cancel halt)
+      Ok (DrainLimited _) => CancelToken.cancel halt
       _ => deferPure ()
     deferPure drained)
-  complaints <- spawnTask (lastWords process forever quit)
-  spawn (defer
-    awaitAny [cancelWait token, cancelWait gone]
-    liftIO (_ => cancel halt))
+  complaints <- spawnTask (lastWords process quit)
   waited <- waitUntil process limit halt
-  liftIO (_ => cancel gone)
   match waited
     Ok (ChildExited _) => deferPure ()
     _ => stopProcess process
   -- A process that left the group can hold the pipes open for ever.
-  let read = newCancelToken ()
+  read <- CancelToken.new ()
   spawn (defer
-    grace <- after (seconds 2)
-    awaitAny [deadlineWait grace, cancelWait read]
-    liftIO (_ => cancel quit))
+    grace <- Deadline.after (seconds 2)
+    awaitAny [Deadline.wait grace, CancelToken.wait read]
+    CancelToken.cancel quit)
   drained <- await report
   said <- await complaints
-  liftIO (_ => cancel read)
+  CancelToken.cancel read
   liftIO (_ => bestEffort "a released process is released" (dispose process))
   let ending = match (waited, drained)
     (Ok (ChildExited status), _) => Ended (exitText status) (status == Exited 0)
     (Ok WaitTimedOut, _) => OutOfTime
-    (Ok WaitCancelled, Ok (DrainLimited _)) if not (cancelled token) =>
-      TooLong reportLimit
+    (Ok WaitCancelled, Ok (DrainLimited _)) if not
+      (CancelToken.isCancelledNow token) => TooLong reportLimit
     (Ok WaitCancelled, _) => Cancelled
     (Err why, _) => NotRun "its end was lost: \{display why}"
   deferPure (ending, drainedText drained, said)
@@ -506,14 +528,11 @@ drainedText (Ok (DrainCancelled bytes)) = decodeUtf8Lossy bytes
 drainedText _ = ""
 
 -- The end of what a run writes to standard error.
-lastWords : Process * ->
-  Deadline <Clock, Exec | e> ->
-  CancelToken ->
-  Async <Clock, Exec | e> String
-lastWords process forever quit = go ""
+lastWords : Process * -> CancelToken -> Async <Clock, Exec | e> String
+lastWords process quit = go ""
   where
     go said = defer
-      got <- readUntil process ChildStderr 4096 forever quit
+      got <- readUntil process ChildStderr 4096 Deadline.never quit
       match got
         Ok (Read bytes) => go (keepEnd 4000 (said ++ decodeUtf8Lossy bytes))
         _ => deferPure said
@@ -548,8 +567,12 @@ isRecent job = match !job.ended
 -- or as many as a call may wait.
 waitFor : Job -> Int -> CancelToken -> Async <Clock | e> Unit
 waitFor job most token = defer
-  limit <- after (seconds (min most waitAtMost))
-  awaitAny [cancelWait job.over, deadlineWait limit, cancelWait token]
+  limit <- Deadline.after (seconds (min most waitAtMost))
+  awaitAny [
+    CancelToken.wait job.over,
+    Deadline.wait limit,
+    CancelToken.wait token,
+  ]
 
 refusal : Jobs -> String -> Outcome
 refusal jobs why =

@@ -2,12 +2,13 @@
 -- descriptor, so the scheduler reaches `ioPoll` with no socket.  Built for wasm
 -- it must stop with the coded line rather than report the descriptor ready.
 -- Wasm arm only: natively the answer depends on what stdin is.
-import async.{Async, liftIO, awaitAny, waitRead, deadlineAfter, expired}
+import async.{Async, liftIO, awaitAny, waitRead}
+import async.deadline
 import time.duration.{millis}
 
 main : Async <Clock, Stdout> Unit
 main = defer
-  d <- deadlineAfter (millis 200)
-  _ <- awaitAny [waitRead 0, d]
-  e <- expired d
+  d <- Deadline.after (millis 200)
+  _ <- awaitAny [waitRead 0, Deadline.wait d]
+  e <- Deadline.expired d
   liftIO (u => putStrLn (if e then "timed out" else "stdin ready"))

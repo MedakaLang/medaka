@@ -1,0 +1,338 @@
+{- | Lint-suppression expiry census: reports every `lint-disable-next-line` and
+   `lint-disable-file` directive whose stated reason cites a GitHub issue that
+   has since closed.
+
+   A directive's reason is the run of comment lines directly above it, plus any
+   text after `--` on the directive's own line. A `#N` in that reason is a
+   CONDITION (the suppression is waiting on #N) when it sits in the reason's
+   last sentence and no `:` follows it. Any other `#N` is provenance and is
+   ignored: an earlier sentence, or a label such as `#N: what this does`. So
+   write the condition last: `... until the lambda-lift pass (#N).`
+
+   Run from the repository root; needs `git` and an authenticated `gh`:
+
+     make lint-expiry-census
+
+   Exit: 0 no expired reason, 1 at least one, 2 the answer is unknown (git or
+   gh failed, a lookup returned nothing, or no directive was read). The last
+   line is `census-status: clean` or `census-status: findings`; an exit 2 run
+   prints neither.
+
+   An optional argument names another repository root to scan. -}
+
+import env.{args}
+import fs.{readFile}
+import char.{isAlphaNumAscii, isDigit, isLowerAscii}
+import int
+import io.{runVerb}
+import json.{Json, asString, get, parse}
+import list.{
+  drop, dropWhile, filterMap, reverse, sortOn, take, takeWhile, unique
+}
+import map.{Map}
+import map as M
+import string.{
+  contains,
+  endsWith,
+  join,
+  lines,
+  split,
+  splitOnce,
+  startsWith,
+  stripPrefix,
+  toChars,
+  trim,
+}
+
+-- | One suppression and the issue numbers its reason makes it wait on.
+public export data Site = Site {
+  path : String,
+  line : Int,
+  rule : String,
+  conditions : List Int,
+} deriving (Debug, Eq)
+
+-- | What GitHub says about an issue. `Closed` carries the closing date.
+-- An issue's own two states, not the presence or absence of a date.
+-- lint-disable-next-line rule-clone-type
+public export data IssueState = Open | Closed String deriving (Debug, Eq)
+
+-- One line of a comment block: its text, or `None` for a line that is code.
+commentText : String -> Option String
+commentText raw = map trim (stripPrefix "--" (trim raw))
+
+directiveRule : String -> Option String
+directiveRule raw = do
+  text <- commentText raw
+  match stripPrefix "lint-disable-next-line " text
+    Some rest => Some (beforeReason rest)
+    None => map beforeReason (stripPrefix "lint-disable-file " text)
+
+beforeReason : String -> String
+beforeReason rest = match splitOnce "--" rest
+  Some (rule, _) => trim rule
+  None => trim rest
+
+inlineReason : String -> String
+inlineReason raw = match commentText raw
+  Some text => match splitOnce "--" text
+    Some (_, reason) => trim reason
+    None => ""
+  None => ""
+
+-- The last sentence of a block, given its lines newest first. A blank comment
+-- line ends a sentence, and so does `.`, `!` or `?` before a word that does not
+-- start in lower case.
+lastSentence : List String -> String
+lastSentence reason =
+  join " " (sentenceWords (flatMap tokens (reverseLines reason)) [])
+
+reverseLines : List String -> List String
+reverseLines = fold (acc l => l :: acc) []
+
+-- A blank line becomes the empty word, which marks a paragraph break.
+tokens : String -> List String
+tokens "" = [""]
+tokens text = filter (/= "") (split " " text)
+
+sentenceWords : List String -> List String -> List String
+sentenceWords [] current = reverseLines current
+sentenceWords ("" :: rest) current =
+  if all (== "") rest then reverseLines current else sentenceWords rest []
+sentenceWords (word :: rest) current =
+  if endsSentence word && startsSentence rest then
+    sentenceWords rest []
+  else
+    sentenceWords rest (word :: current)
+
+endsSentence : String -> Bool
+endsSentence word = endsWith "." word || endsWith "!" word || endsWith "?" word
+
+startsSentence : List String -> Bool
+startsSentence (word :: _) = match stringToList word
+  first :: _ => not (isLowerAscii first)
+  [] => False
+startsSentence [] = False
+
+stringToList : String -> List Char
+stringToList s = toList (toChars s)
+
+-- The numbers of the `#N` references in `text` that are not labels. A reference
+-- into another repository is skipped.
+conditionRefs : String -> List Int
+conditionRefs text = match split "#" text
+  [] => []
+  before :: pieces => refsAfter before pieces
+
+refsAfter : String -> List String -> List Int
+refsAfter _ [] = []
+refsAfter before (piece :: rest) =
+  let chars = stringToList piece
+  let digits = takeWhile isDigit chars
+  let after = join "#" (charsToString (dropWhile isDigit chars) :: rest)
+  let later = refsAfter piece rest
+  match Int.parse (charsToString digits)
+    Some n if ourReference before && not (isLabel after) => n :: later
+    _ => later
+
+charsToString : List Char -> String
+charsToString chars = join "" (map charToStr chars)
+
+ourReference : String -> Bool
+ourReference before =
+  endsWith "MedakaLang/medaka" before
+    || (match reverse (stringToList before)
+      c :: _ => not (isAlphaNumAscii c || c == '/')
+      [] => True)
+
+-- Whether a `:` follows, past any further references listed with this one, as
+-- in `(#1, #2): text`.
+isLabel : String -> Bool
+isLabel after = match dropWhile listed (stringToList after)
+  c :: _ => c == ':'
+  [] => False
+
+listed : Char -> Bool
+listed c = isDigit c || contains (charToStr c) ",) #/"
+
+-- | The suppressions in one file's text.
+export
+sites : String -> String -> List Site
+sites path source = sitesFrom path 1 [] (lines source)
+
+-- `block` is the comment text directly above the current line, newest first.
+sitesFrom : String -> Int -> List String -> List String -> List Site
+sitesFrom _ _ _ [] = []
+sitesFrom path n block (raw :: rest) = match directiveRule raw
+  Some rule =>
+    let own = inlineReason raw
+    let reason = if own == "" then block else own :: block
+    let site = Site {
+      path = path,
+      line = n,
+      rule = rule,
+      conditions = unique (conditionRefs (lastSentence reason)),
+    }
+    site :: sitesFrom path (n + 1) block rest
+  None =>
+    let next = match commentText raw
+      Some text => text :: block
+      None => []
+    sitesFrom path (n + 1) next rest
+
+-- | The numbers whose state is needed to judge these suppressions.
+export
+wanted : List Site -> List Int
+wanted found = sortOn identity (unique (flatMap (s => s.conditions) found))
+
+-- | One expired condition: the issue, its closing date and the suppression.
+public export data Hit = Hit { issue : Int, closed : String, site : Site }
+
+-- | The expired conditions, by issue. `Err` if any issue has no known state.
+export
+expired : Map Int IssueState -> List Site -> Result String (List Hit)
+expired states found =
+  map
+    (sortOn (h => h.issue) << flatMap identity)
+    (traverse (judge states) found)
+
+judge : Map Int IssueState -> Site -> Result String (List Hit)
+judge states s =
+  map (filterMap identity) (traverse (judgeRef states s) s.conditions)
+
+judgeRef : Map Int IssueState -> Site -> Int -> Result String (Option Hit)
+judgeRef states s n = match M.get n states
+  None => Err "no state for #\{n}"
+  Some Open => Ok None
+  Some (Closed date) => Ok (Some Hit { issue = n, closed = date, site = s })
+
+-- | The report for a non-empty list of hits that is sorted by issue.
+export
+report : List Hit -> List String
+report [] = []
+report (first :: rest) =
+  let same = first :: takeWhile (h => h.issue == first.issue) rest
+  let others = dropWhile (h => h.issue == first.issue) rest
+  let header =
+    "#\{first.issue} closed \{first.closed}: \{length same} suppression(s)"
+  header :: map hitLine same ++ report others
+
+hitLine : Hit -> String
+hitLine h =
+  "  \{h.site.path}:\{h.site.line} \{h.site.rule} #\{h.issue} closed \{h.closed}"
+
+-- | The GraphQL query for these issue numbers, one alias each.
+export
+query : List Int -> String
+query numbers =
+  "query { repository(owner: \"MedakaLang\", name: \"medaka\") { \{join " " (map alias numbers)} } }"
+
+alias : Int -> String
+alias n =
+  "n\{n}: issueOrPullRequest(number: \{n}) { ... on Issue { state closedAt } ... on PullRequest { state closedAt } }"
+
+-- | The states in the response to `query numbers`; every number must have one.
+export
+decode : List Int -> String -> Result String (List (Int, IssueState))
+decode numbers body = match parse body
+  Err e => Err "unreadable response from gh: \{e}"
+  Ok json =>
+    let repository = andThen (get "data" json) (get "repository")
+    traverse (decodeOne repository) numbers
+
+decodeOne : Option Json -> Int -> Result String (Int, IssueState)
+decodeOne repository n =
+  let entry = andThen repository (get "n\{n}")
+  let field name = andThen (andThen entry (get name)) asString
+  match (field "state", field "closedAt")
+    (Some "OPEN", _) => Ok (n, Open)
+    (Some "CLOSED", Some at) => Ok (n, Closed (day at))
+    (Some "MERGED", Some at) => Ok (n, Closed (day at))
+    _ => Err "lookup of #\{n} returned no usable state"
+
+day : String -> String
+day at = match splitOnce "T" at
+  Some (date, _) => date
+  None => at
+
+-- | Whether a tracked path is source the census reads.
+export
+scanned : String -> Bool
+scanned path =
+  not (startsWith "test/snapshots/" path)
+    && not (any (contains "fixtures") (directories path))
+
+directories : String -> List String
+directories path = match reverse (split "/" path)
+  _ :: dirs => dirs
+  [] => []
+
+succeed : String -> Result String (Int, String, String) -> Result String String
+succeed _ (Ok (0, out, _)) = Ok out
+succeed what (Ok (code, _, err)) =
+  Err "\{what} failed (exit \{code}): \{trim err}"
+succeed what (Err e) = Err "\{what} could not start: \{e}"
+
+fileSites : String -> String -> <FileRead> Result String (List Site)
+fileSites root path = match readFile "\{root}/\{path}"
+  Ok source => Ok (sites path source)
+  Err e => Err "cannot read \{path}: \{e}"
+
+scan : String -> <FileRead, Exec "git"> Result String (List Site)
+scan root = do
+  out <- succeed
+    "git ls-files"
+    (runVerb "git" [
+      "-C",
+      root,
+      "-c",
+      "core.quotePath=false",
+      "ls-files",
+      "--",
+      "*.mdk",
+    ])
+  let tracked = filter (p => p /= "" && scanned p) (lines out)
+  map (flatMap identity) (traverse (fileSites root) tracked)
+
+batchSize : Int
+batchSize = 50
+
+lookupStates : List Int -> <Exec "gh"> Result String (List (Int, IssueState))
+lookupStates [] = Ok []
+lookupStates numbers = do
+  let batch = take batchSize numbers
+  let call = runVerb "gh" ["api", "graphql", "-f", "query=\{query batch}"]
+  out <- succeed "gh api graphql" call
+  states <- decode batch out
+  rest <- lookupStates (drop batchSize numbers)
+  Ok (states ++ rest)
+
+census : String -> <FileRead, Exec> Result String (List Site, List Hit)
+census root = do
+  found <- scan root
+  if isEmpty found then
+    Err "read no lint-disable directive under \{root}"
+  else do
+    states <- lookupStates (wanted found)
+    hits <- expired (M.fromList states) found
+    Ok (found, hits)
+
+main : <FileRead, Exec, Env, Stdout, Stderr> Unit
+main =
+  let root = match args ()
+    path :: _ => path
+    [] => "."
+  match census root
+    Err e =>
+      ePutStrLn "lint-expiry-census: cannot tell what has expired: \{e}"
+      exit 2
+    Ok (found, hits) =>
+      println "read \{length found} lint-disable directives"
+      match hits
+        [] =>
+          println "no suppression cites a closed issue as its condition"
+          println "census-status: clean"
+        _ =>
+          each println (report hits)
+          println "census-status: findings"
+          exit 1

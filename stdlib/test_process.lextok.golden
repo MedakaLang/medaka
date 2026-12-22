@@ -2124,24 +2124,29 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "floorBlockPairs"
-UNDERSCORE
-UNDERSCORE
+IDENT "titlePrefix"
+IDENT "callOpen"
+IDENT "xs0"
+EQUAL
+IDENT "go"
+IDENT "xs0"
+INDENT
+WHERE
+INDENT
+IDENT "go"
 LBRACKET
 RBRACKET
 EQUAL
 LBRACKET
 RBRACKET
 NEWLINE
-IDENT "floorBlockPairs"
-IDENT "titlePrefix"
-IDENT "callOpen"
+IDENT "go"
 LPAREN
 IDENT "line"
 CONS
 IDENT "rest"
 RPAREN
 EQUAL
-INDENT
 MATCH
 IDENT "titledFloorName"
 IDENT "titlePrefix"
@@ -2149,9 +2154,7 @@ IDENT "line"
 INDENT
 UPPER "None"
 FAT_ARROW
-IDENT "floorBlockPairs"
-IDENT "titlePrefix"
-IDENT "callOpen"
+IDENT "go"
 IDENT "rest"
 NEWLINE
 UPPER "Some"
@@ -2165,7 +2168,6 @@ INDENT
 UPPER "Some"
 IDENT "graded"
 FAT_ARROW
-INDENT
 LPAREN
 IDENT "titled"
 COMMA
@@ -2173,16 +2175,11 @@ UPPER "Some"
 IDENT "graded"
 RPAREN
 CONS
-IDENT "floorBlockPairs"
-IDENT "titlePrefix"
-IDENT "callOpen"
+IDENT "go"
 IDENT "rest"
-NEWLINE
-DEDENT
 NEWLINE
 UPPER "None"
 FAT_ARROW
-INDENT
 LPAREN
 IDENT "titled"
 COMMA
@@ -2191,9 +2188,7 @@ IDENT "callOpen"
 IDENT "rest"
 RPAREN
 CONS
-IDENT "floorBlockPairs"
-IDENT "titlePrefix"
-IDENT "callOpen"
+IDENT "go"
 IDENT "rest"
 NEWLINE
 DEDENT

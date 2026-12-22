@@ -3,12 +3,12 @@
 --
 -- This native engine compiles the module under test — with its doctest bindings
 -- appended — to a real native binary, runs it, and reports one rendered actual
--- per example. `test_cmd.mdk` selects it when native doctest execution is
+-- per example. `test_doctests.mdk` selects it when native doctest execution is
 -- requested.  It builds the probe for either backend (`tools/probe_backend.mdk`).
 --
 -- ── the contract ────────────────────────────────────────────────────────────
 -- This is an ENGINE behind `doctest.mdk`'s `buildDetailsFrom` seam (Stage 1),
--- exactly like the interpreter arm in `test_cmd.mdk`.  Its whole obligation is
+-- exactly like the interpreter arm in `test_doctests.mdk`.  Its whole obligation is
 -- "one rendered actual per example, or one whole-file error".  It does NOT
 -- decide pass/fail: `buildDetailsFrom` compares actual against expected.
 --
@@ -100,6 +100,7 @@ import tools.probe_transcript.{
 import tools.doctest.{
   Example,
   RunResult,
+  DoctestBatch(..),
   buildDetailsFrom,
   exampleExpected,
   synthSrcNamed,
@@ -161,8 +162,7 @@ skippedHow WasmProbe = "on wasm"
 skippedHow VmProbe = "on the VM"
 
 -- The prelude is the unique program declaring BOTH the `Ordering` data type and
--- the `Foldable` interface (same discriminator as `resolve.mdk`'s and
--- `test_cmd.mdk`'s private copies).
+-- the `Foldable` interface (same discriminator as `resolve.mdk`'s private copy).
 dtProgramIsCore : List Decl -> Bool
 dtProgramIsCore prog = dtHasOrdering prog && dtHasFoldable prog
 
@@ -178,9 +178,9 @@ dtHasFoldable (_ :: rest) = dtHasFoldable rest
 
 -- ── entry point ─────────────────────────────────────────────────────────────
 -- `target`/`tsrc` are the module under test and its verbatim source;
--- `userDecls` its desugared decls (only for the skip checks); `examples` and
--- `synthResults` come from `doctest.mdk` exactly as the interpreter arm gets
--- them, so both engines judge the same example list with the same indices.
+-- `userDecls` its desugared decls (only for the skip checks); `batch` is the
+-- one the interpreter arm gets, so both engines judge the same example list
+-- with the same indices.
 --
 -- The build environment (repo root, `medaka`, `CC`) is read here rather than
 -- taken as parameters, mirroring `medaka build`'s own `runBuildPlainCmd`.
@@ -189,14 +189,12 @@ runNativeDoctests : ProbeBackend ->
   String ->
   String ->
   List Decl ->
-  List Example ->
-  List (Result String (List Decl)) ->
+  DoctestBatch ->
   <IO> RunResult
-runNativeDoctests backend target tsrc userDecls examples synthResults =
-  buildDetailsFrom
-    (nativeRendered backend target tsrc userDecls examples synthResults)
-    synthResults
-    examples
+runNativeDoctests backend target tsrc userDecls batch =
+  let DoctestBatch { examples, bindings } = batch
+  let rendered = nativeRendered backend target tsrc userDecls examples bindings
+  buildDetailsFrom rendered batch
 
 -- The engine's obligation as data: Err = one whole-file failure, Ok = one
 -- rendered actual per example (positionally aligned with `examples`).
@@ -561,7 +559,7 @@ probeBindingName nonce i = "__ndt_\{probeNameNonce nonce}_\{intToString i}__"
 -- One synth binding per example whose synth result is `Ok`.  An example whose
 -- synth result is `Err` (it failed to parse, or resolve rejected it) contributes
 -- no binding (mirroring `buildSynthDecls`) — its outcome is reported from
--- `synthResults` by `buildDetailsFrom` and never consults the rendered value.
+-- its binding by `buildDetailsFrom` and never consults the rendered value.
 synthLines : String ->
   Int ->
   List Example ->
@@ -648,8 +646,6 @@ renderAll : List Chunk ->
   List Example ->
   List (Result String (List Decl)) ->
   List (Result String String)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
 renderAll _ _ _ [] _ = []
 renderAll _ _ _ (_ :: _) [] = []
 renderAll chunks (note, later) i (_ :: rest) (sr :: srRest) =

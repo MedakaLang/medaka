@@ -1,0 +1,57 @@
+-- Unit tests for `tools/test_seed.mdk`: the abort report a run arms.
+
+import tools.test_seed.{abortEnvelopeTemplate}
+import eval.eval.{currentEvalFile}
+import driver.diagnostics.{
+  cjAllToJsonWith, abortEnvelopeFields, mkDiag, Severity(..)
+}
+import support.diag_codes.{DiagCode(..)}
+import io.{runVerb}
+import string.{replaceAll}
+import test.{expectAll, expectEqual, fail}
+import test_process.{medakaBin, withScratchDir}
+
+-- [s] as the body of a Medaka string literal.
+medakaStringBody : String -> String
+medakaStringBody s =
+  s
+    |> replaceAll "\\" "\\\\"
+    |> replaceAll "\"" "\\\""
+    |> replaceAll "\n" "\\n"
+    |> replaceAll "\u{01}" "\\u{01}"
+    |> replaceAll "\u{02}" "\\u{02}"
+
+escSrc : String -> String
+escSrc tmpl =
+  """
+main =
+  setAbortReport "" "\{medakaStringBody tmpl}"
+  panic "\{medakaStringBody hostileMessage}"
+"""
+
+hostileMessage : String
+hostileMessage = "q\"b\\n\nu\u{01}é"
+
+test "the runtime fills the abort template as the envelope serializer renders the diagnostic" =
+  let tmpl = abortEnvelopeTemplate ()
+  let expected = cjAllToJsonWith (abortEnvelopeFields ()) [
+    (!currentEvalFile, "", [mkDiag SevError EPanic hostileMessage None]),
+  ]
+  withScratchDir (dir => match writeFile "\{dir}/esc.mdk" (escSrc tmpl)
+    Err e => fail e
+    Ok _ => match runVerb (medakaBin ()) [
+      "build",
+      "--allow-internal",
+      "\{dir}/esc.mdk",
+      "-o",
+      "\{dir}/esc",
+    ]
+      Ok (0, _, _) => match runVerb "\{dir}/esc" []
+        Ok (code, out, err) => expectAll [
+          expectEqual 1 code,
+          expectEqual "" out,
+          expectEqual "\{expected}\n" err,
+        ]
+        Err e => fail "could not spawn medaka: \{e}"
+      Ok (_, _, err) => fail "medaka build failed: \{err}"
+      Err e => fail e)

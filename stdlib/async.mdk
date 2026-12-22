@@ -20,7 +20,9 @@
    finished, and performs the program's own row `e` and nothing wider. A
    program with a `main : Async e Unit` is run through `runMain`
    automatically. The `net_async`, `process_async` and `stdio_async`
-   modules do input and output on top of this one. -}
+   modules do input and output on top of this one, and `async.deadline`,
+   `async.cancel_token` and `async.channel` hold time limits, cancellation
+   and channels between tasks. -}
 
 -- async.mdk — Medaka's cooperative-concurrency layer: the `Async` type, its
 -- deferred instances, and the scheduler that drives them.
@@ -49,10 +51,11 @@ import array.{fromList}
 import deque as D
 import list.{partition, replicate, reverse}
 import time.duration.{Duration, millis, toMillis}
+import time.instant.{Instant}
 
 -- Reading "now" and sleeping for a number of milliseconds, both performed in
 -- the row of the code that built the deadline.
-data Timer (e : Effect) = Timer (Unit -> <e> Float) (Int -> <e> Unit)
+data Timer (e : Effect) = Timer (Unit -> <e> Instant) (Int -> <e> Unit)
 
 -- Waiting for readiness over a set of descriptors, performed in the row of the
 -- code that built the descriptor wait.
@@ -65,17 +68,17 @@ data Poller (e : Effect) =
 -- never through an extern the scheduler names itself.
 
 {- | Something a parked task waits for: a descriptor becoming readable or
-   writable, a deadline passing, or a flag being set.
+   writable, a moment passing, or a flag being set.
 
-   Build one with `waitRead`, `waitWrite`, `deadlineAfter` or `waitFlag`,
-   and park on a list of them with `awaitAny`. The row `e` holds the
-   effects the wait itself needs, which is `Clock` for a descriptor or a
-   deadline and nothing for a flag. -}
+   Build one with `waitRead`, `waitWrite`, `waitAt`, `waitFlag` or
+   `waitAnyFlag`, and park on a list of them with `awaitAny`. The row `e`
+   holds the effects the wait itself needs, which is `Clock` for a
+   descriptor or a moment and nothing for a flag. -}
 export data Wait (e : Effect) =
   | WaitRead Int (Poller e)
   | WaitWrite Int (Poller e)
-  | WaitUntil Float (Timer e)
-  | WaitFlag (Ref Bool)
+  | WaitUntil Instant (Timer e)
+  | WaitFlags (List (Ref Bool))
 
 {- | A task: work that produces an `a` and performs `<e>` when it is run.
 
@@ -134,12 +137,10 @@ yield = Suspend (_ => Done ())
    It reads the clock, so the task's row includes `Clock`. -}
 export
 sleep : Duration -> Async <Clock | e> Unit
-sleep d = Suspend (u => sleepFrom (monotonicSec ()) d)
+sleep d = Suspend (u => sleepFrom (Instant.now ()) d)
 
-sleepFrom : Float -> Duration -> Async <Clock | e> Unit
-sleepFrom now d =
-  let deadline = now + intToFloat (toMillis d) / 1000.0
-  Await [systemDeadline deadline] (u => Done ())
+sleepFrom : Instant -> Duration -> Async <Clock | e> Unit
+sleepFrom now d = Await [waitAt (Instant.shift d now)] (u => Done ())
 
 {- | Starts `child` as a task of its own and continues at once.
 
@@ -201,44 +202,47 @@ systemPoller = Poller (fds interests timeout => ioPoll fds interests timeout)
    of its own, so it fits any row. -}
 export
 waitFlag : Ref Bool -> Wait e
-waitFlag flag = WaitFlag flag
+waitFlag flag = WaitFlags [flag]
 
-{- | A wait for the moment `d` from now, for `awaitAny`.
+{- | A wait for any one of `flags` to become `True`, for `awaitAny`.
 
-   It reads the clock, so its row includes `Clock`. -}
+   With no flags the wait is never satisfied. -}
 export
-deadlineAfter : Duration -> Async <Clock | e> (Wait <Clock | e>)
-deadlineAfter d = Suspend (u =>
-  Done (systemDeadline (monotonicSec () + intToFloat (toMillis d) / 1000.0)))
+waitAnyFlag : List (Ref Bool) -> Wait e
+waitAnyFlag flags = WaitFlags flags
 
-systemDeadline : Float -> Wait <Clock | e>
-systemDeadline t = WaitUntil t (Timer (u => monotonicSec ()) (ms => sleepMs ms))
+{- | A wait for the clock to reach `instant`, for `awaitAny`.
 
-{- | Whether a deadline from `deadlineAfter` has passed.
-
-   `False` for any other kind of wait. -}
+   It reads the clock, so its row includes `Clock`. A moment that has
+   already passed is satisfied at once. -}
 export
-expired : Wait e -> Async e Bool
-expired w = Suspend (u => Done (expiredNow w))
-
-{- | Whether a deadline from `deadlineAfter` has passed, checked at once
-   rather than as a step of a task.
-
-   `False` for any other kind of wait. -}
-export
-expiredNow : Wait e -> <e> Bool
-expiredNow (WaitUntil t (Timer now _)) = t <= now ()
-expiredNow _ = False
+waitAt : Instant -> Wait <Clock | e>
+waitAt instant =
+  WaitUntil instant (Timer (u => Instant.now ()) (ms => sleepMs ms))
 
 {- | The value of a spawned task, parking until the task has finished.
 
    Awaiting a task that has already finished continues at once. -}
 export
 await : Task a -> Async e a
-await t = Await [WaitFlag (taskDone t)] (u => awaitResume t)
+await t = Await [waitFlag (taskDone t)] (u => awaitResume t)
 
 taskDone : Task a -> Ref Bool
 taskDone (Task done _) = done
+
+{- | A wait for a spawned task to finish, for `awaitAny`.
+
+   Use it to wait for a task together with something else, and read the
+   value afterwards with `finished`. -}
+export
+waitTask : Task a -> Wait e
+waitTask t = waitFlag (taskDone t)
+
+{- | The value of a spawned task that has finished, or `None` while it is
+   still running. It does not park. -}
+export
+finished : Task a -> Option a
+finished (Task _ cell) = !cell
 
 awaitResume : Task a -> Async e a
 awaitResume (Task done cell) = match !cell
@@ -396,7 +400,7 @@ takePermit (Semaphore free waiting) =
 
 awaitFlag : Ref Bool -> Async e Unit
 awaitFlag flag =
-  Await [WaitFlag flag] (u => if !flag then Done () else awaitFlag flag)
+  Await [waitFlag flag] (u => if !flag then Done () else awaitFlag flag)
 
 releasePermit : Semaphore -> a -> Async e a
 releasePermit (Semaphore free waiting) a = match D.popFront !waiting
@@ -543,13 +547,13 @@ wakeParked back parked block =
             requeue back woke
 
 -- The clock a parked deadline carries is the scheduler's only source of "now".
-readNow : Option (Float, Timer e) -> <e> Option Float
+readNow : Option (Instant, Timer e) -> <e> Option Instant
 readNow None = None
 readNow (Some (_, Timer now _)) = Some (now ())
 
 -- Nothing is runnable and no descriptor is being watched: sleep through the
 -- nearest deadline, or report the deadlock when there is no deadline either.
-sleepThrough : Option Float -> Option (Float, Timer e) -> <e> Unit
+sleepThrough : Option Instant -> Option (Instant, Timer e) -> <e> Unit
 sleepThrough (Some now) (Some (t, Timer _ sleepFor)) =
   sleepFor (millisUntil now t)
 sleepThrough _ _ =
@@ -558,13 +562,13 @@ sleepThrough _ _ =
 
 -- A zero timeout while something is still runnable; otherwise wait for the
 -- nearest deadline, or indefinitely when nothing parked is waiting on time.
-pollTimeout : Bool -> Option Float -> Option (Float, Timer e) -> Int
+pollTimeout : Bool -> Option Instant -> Option (Instant, Timer e) -> Int
 pollTimeout False _ _ = 0
 pollTimeout True (Some now) (Some (t, _)) = millisUntil now t
 pollTimeout True _ _ = -1
 
-millisUntil : Float -> Float -> Int
-millisUntil now t = max 0 (floatToInt ((t - now) * 1000.0) + 1)
+millisUntil : Instant -> Instant -> Int
+millisUntil now t = max 0 (toMillis (Instant.durationBetween now t) + 1)
 
 -- `parked` holds newest first; requeue oldest first so waking is FIFO.
 requeue : Ref (List (Async e Unit)) ->
@@ -580,12 +584,12 @@ requeueOldestFirst back ((_, k) :: rest) =
   pushBack back (Suspend k)
   requeueOldestFirst back rest
 
-isReady : Option Float -> (List (Wait e), Unit -> <e> Async e Unit) -> Bool
+isReady : Option Instant -> (List (Wait e), Unit -> <e> Async e Unit) -> Bool
 isReady now (ws, _) = any (w => waitReady now w) ws
 
-waitReady : Option Float -> Wait e -> Bool
+waitReady : Option Instant -> Wait e -> Bool
 waitReady (Some now) (WaitUntil t _) = t <= now
-waitReady _ (WaitFlag r) = !r
+waitReady _ (WaitFlags flags) = any (flag => !flag) flags
 waitReady _ _ = False
 
 isFdWait : Wait e -> Bool
@@ -596,20 +600,20 @@ isFdWait _ = False
 -- The nearest deadline across the park table, with the clock that very wait
 -- carries — so the reader of "now" is a capability the program already has.
 earliestDeadline : List (List (Wait e), Unit -> <e> Async e Unit) ->
-  Option (Float, Timer e)
+  Option (Instant, Timer e)
 earliestDeadline [] = None
 earliestDeadline ((ws, _) :: rest) =
   minDeadline (deadlinesOf ws) (earliestDeadline rest)
 
-deadlinesOf : List (Wait e) -> Option (Float, Timer e)
+deadlinesOf : List (Wait e) -> Option (Instant, Timer e)
 deadlinesOf [] = None
 deadlinesOf ((WaitUntil t c) :: rest) =
   minDeadline (Some (t, c)) (deadlinesOf rest)
 deadlinesOf (_ :: rest) = deadlinesOf rest
 
-minDeadline : Option (Float, Timer e) ->
-  Option (Float, Timer e) ->
-  Option (Float, Timer e)
+minDeadline : Option (Instant, Timer e) ->
+  Option (Instant, Timer e) ->
+  Option (Instant, Timer e)
 minDeadline None b = b
 minDeadline a None = a
 minDeadline (Some (x, cx)) (Some (y, cy)) =

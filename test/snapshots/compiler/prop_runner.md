@@ -1,5 +1,5 @@
 # META
-source_lines=1876
+source_lines=1851
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted property-test runner.
@@ -71,7 +71,7 @@ import tools.prop_plan.{
 }
 
 -- `medaka test --filter <substring>`: does `needle` occur anywhere in
--- `haystack`? Same tiny definition as `test_cmd.mdk`'s copy — not shared via
+-- `haystack`? Same tiny definition as `test_selection.mdk`'s copy — not shared via
 -- support/util.mdk to keep this slice's snapshot bless scoped to the files it
 -- names.
 substringMatch : String -> String -> Bool
@@ -155,9 +155,6 @@ export
 buildGenEnv : List Decl -> List Decl -> GenEnv
 buildGenEnv _ allDecls = GenEnv (buildPlanEnv allDecls) omEmpty
 
-buildGenEnvWithPlan : List Decl -> PlanEnv -> GenEnv
-buildGenEnvWithPlan _ planEnv = GenEnv planEnv omEmpty
-
 export
 buildGenEnvWithHelpers : List Decl -> PlanEnv -> List PropHelper -> GenEnv
 buildGenEnvWithHelpers _ planEnv helpers =
@@ -222,7 +219,7 @@ public export data PropOutcome v =
 
 -- #2293/#2295 (a): every prop's output now carries `file:line` — the same
 -- caller-supplied line-lookup a `test "…"` decl uses (name-matched against a
--- POSITION-preserving reparse; test_cmd.mdk's `propLineTests`), since a
+-- POSITION-preserving reparse; test_props.mdk's `propLineTests`), since a
 -- `DProp`'s elaborated body loses its ELoc the same way a DTest's does.  `0`
 -- (name not found in the lookup) omits the location rather than printing a
 -- misleading `:0`.
@@ -1035,7 +1032,7 @@ propNameMatches _ _ = False
 -- <n>`, #2295); `filterOpt` restricts to props whose name contains a
 -- substring (`--filter`).
 -- `target`/`propLines` (#2293/#2295 (a)): the file path and a name-keyed
--- line lookup (test_cmd.mdk's `propLineTests`) so every prop's output carries
+-- line lookup (test_props.mdk's `propLineTests`) so every prop's output carries
 -- `file:line` — see `runProp`.
 export
 runAllProps : ProgramFacts ->
@@ -1211,28 +1208,6 @@ runAllPropRequestsResults facts requests propLines evalEnv program allDecls =
     (buildGenEnv program allDecls)
     evalEnv
     (filterProps program)
-
--- The command path supplies the paired raw/elaborated graph retained by its
--- loader.  Keep the historical entry above for direct callers, while making
--- identity/visibility decisions from the graph rather than a spelling scan.
-export
-runAllPlannedPropRequestsResults : String ->
-  List PlanModule ->
-  List PropRequest ->
-  List (String, Int) ->
-  EvalEnv (Value e) ->
-  List Decl ->
-  <e> List PropResult
-runAllPlannedPropRequestsResults root modules requests propLines evalEnv program =
-  match buildPlanEnvModules root modules
-    Ok planEnv =>
-      runPropRequestsInEnv
-        requests
-        propLines
-        (buildGenEnvWithPlan (runtimeModuleDecls modules) planEnv)
-        evalEnv
-        (filterProps program)
-    Err err => map (requestPlanError err) requests
 
 export
 preparePlannedPropRequests : String ->
@@ -1915,8 +1890,6 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DData Abstract "GenEnv" () ((variant "GenEnv" (ConPos (TyCon "PlanEnv") (TyApp (TyCon "OrdMap") (TyCon "PropHelper"))))) ())
 (DTypeSig true "buildGenEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "GenEnv"))))
 (DFunDef false "buildGenEnv" (PWild (PVar "allDecls")) (EApp (EApp (EVar "GenEnv") (EApp (EVar "buildPlanEnv") (EVar "allDecls"))) (EVar "omEmpty")))
-(DTypeSig false "buildGenEnvWithPlan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyCon "GenEnv"))))
-(DFunDef false "buildGenEnvWithPlan" (PWild (PVar "planEnv")) (EApp (EApp (EVar "GenEnv") (EVar "planEnv")) (EVar "omEmpty")))
 (DTypeSig true "buildGenEnvWithHelpers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyCon "GenEnv")))))
 (DFunDef false "buildGenEnvWithHelpers" (PWild (PVar "planEnv") (PVar "helpers")) (EApp (EApp (EVar "GenEnv") (EVar "planEnv")) (EApp (EApp (EVar "helperMap") (EVar "helpers")) (EVar "omEmpty"))))
 (DTypeSig false "helperMap" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropHelper")) (TyApp (TyCon "OrdMap") (TyCon "PropHelper")))))
@@ -2190,8 +2163,6 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "runAllPropsResults" ((PVar "facts") (PVar "cases") (PVar "filterOpt") (PVar "propLines") (PVar "evalEnv") (PVar "program") (PVar "allDecls")) (EBlock (DoLet false false (PVar "props") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "program")))) (DoLet false false (PVar "rootEnv") (EApp (EApp (EVar "extendEnv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EListLit (EApp (EVar "ScanFrame") (EListLit))))) (EVar "evalEnv"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "props")) (EListLit) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEachResult") (EVar "cases")) (EVar "propLines")) (EApp (EApp (EVar "buildGenEnv") (EVar "program")) (EVar "allDecls"))) (EVar "evalEnv")) (EVar "rootEnv")) (EVar "props"))))))
 (DTypeSig true "runAllPropRequestsResults" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "runAllPropRequestsResults" ((PVar "facts") (PVar "requests") (PVar "propLines") (PVar "evalEnv") (PVar "program") (PVar "allDecls")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPropRequests") (EVar "facts")) (EVar "requests")) (EVar "propLines")) (EApp (EApp (EVar "buildGenEnv") (EVar "program")) (EVar "allDecls"))) (EVar "evalEnv")) (EApp (EVar "filterProps") (EVar "program"))))
-(DTypeSig true "runAllPlannedPropRequestsResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runAllPlannedPropRequestsResults" ((PVar "root") (PVar "modules") (PVar "requests") (PVar "propLines") (PVar "evalEnv") (PVar "program")) (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules")) (arm (PCon "Ok" (PVar "planEnv")) () (EApp (EApp (EApp (EApp (EApp (EVar "runPropRequestsInEnv") (EVar "requests")) (EVar "propLines")) (EApp (EApp (EVar "buildGenEnvWithPlan") (EApp (EVar "runtimeModuleDecls") (EVar "modules"))) (EVar "planEnv"))) (EVar "evalEnv")) (EApp (EVar "filterProps") (EVar "program")))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EVar "map") (EApp (EVar "requestPlanError") (EVar "err"))) (EVar "requests")))))
 (DTypeSig true "preparePlannedPropRequests" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "preparePlannedPropRequests" ((PVar "root") (PVar "modules") (PVar "requests") (PVar "rootProps")) (EApp (EApp (EVar "map") (ELam ((PVar "env")) (ETuple (EVar "env") (EApp (EApp (EApp (EApp (EVar "prepareRequests") (EVar "env")) (EVar "requests")) (EVar "requests")) (EApp (EVar "filterProps") (EVar "rootProps")))))) (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules"))))
 (DTypeSig false "prepareRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))
@@ -2373,8 +2344,6 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DData Abstract "GenEnv" () ((variant "GenEnv" (ConPos (TyCon "PlanEnv") (TyApp (TyCon "OrdMap") (TyCon "PropHelper"))))) ())
 (DTypeSig true "buildGenEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "GenEnv"))))
 (DFunDef false "buildGenEnv" (PWild (PVar "allDecls")) (EApp (EApp (EVar "GenEnv") (EApp (EVar "buildPlanEnv") (EVar "allDecls"))) (EVar "omEmpty")))
-(DTypeSig false "buildGenEnvWithPlan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyCon "GenEnv"))))
-(DFunDef false "buildGenEnvWithPlan" (PWild (PVar "planEnv")) (EApp (EApp (EVar "GenEnv") (EVar "planEnv")) (EVar "omEmpty")))
 (DTypeSig true "buildGenEnvWithHelpers" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyCon "GenEnv")))))
 (DFunDef false "buildGenEnvWithHelpers" (PWild (PVar "planEnv") (PVar "helpers")) (EApp (EApp (EVar "GenEnv") (EVar "planEnv")) (EApp (EApp (EVar "helperMap") (EVar "helpers")) (EVar "omEmpty"))))
 (DTypeSig false "helperMap" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropHelper")) (TyApp (TyCon "OrdMap") (TyCon "PropHelper")))))
@@ -2648,8 +2617,6 @@ anyDecl p (d :: rest) = p d || anyDecl p rest
 (DFunDef false "runAllPropsResults" ((PVar "facts") (PVar "cases") (PVar "filterOpt") (PVar "propLines") (PVar "evalEnv") (PVar "program") (PVar "allDecls")) (EBlock (DoLet false false (PVar "props") (EApp (EApp (EVar "filterPropsByName") (EVar "filterOpt")) (EApp (EVar "filterProps") (EVar "program")))) (DoLet false false (PVar "rootEnv") (EApp (EApp (EVar "extendEnv") (EApp (EApp (EVar "EvalEnv") (EVar "facts")) (EListLit (EApp (EVar "ScanFrame") (EListLit))))) (EVar "evalEnv"))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "props")) (EListLit) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runEachResult") (EVar "cases")) (EVar "propLines")) (EApp (EApp (EVar "buildGenEnv") (EVar "program")) (EVar "allDecls"))) (EVar "evalEnv")) (EVar "rootEnv")) (EVar "props"))))))
 (DTypeSig true "runAllPropRequestsResults" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
 (DFunDef false "runAllPropRequestsResults" ((PVar "facts") (PVar "requests") (PVar "propLines") (PVar "evalEnv") (PVar "program") (PVar "allDecls")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runPropRequests") (EVar "facts")) (EVar "requests")) (EVar "propLines")) (EApp (EApp (EVar "buildGenEnv") (EVar "program")) (EVar "allDecls"))) (EVar "evalEnv")) (EApp (EVar "filterProps") (EVar "program"))))
-(DTypeSig true "runAllPlannedPropRequestsResults" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "PropResult"))))))))))
-(DFunDef false "runAllPlannedPropRequestsResults" ((PVar "root") (PVar "modules") (PVar "requests") (PVar "propLines") (PVar "evalEnv") (PVar "program")) (EMatch (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules")) (arm (PCon "Ok" (PVar "planEnv")) () (EApp (EApp (EApp (EApp (EApp (EVar "runPropRequestsInEnv") (EVar "requests")) (EVar "propLines")) (EApp (EApp (EVar "buildGenEnvWithPlan") (EApp (EVar "runtimeModuleDecls") (EVar "modules"))) (EVar "planEnv"))) (EVar "evalEnv")) (EApp (EVar "filterProps") (EVar "program")))) (arm (PCon "Err" (PVar "err")) () (EApp (EApp (EMethodRef "map") (EApp (EVar "requestPlanError") (EVar "err"))) (EVar "requests")))))
 (DTypeSig true "preparePlannedPropRequests" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyCon "PlanError")) (TyTuple (TyCon "PlanEnv") (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))))
 (DFunDef false "preparePlannedPropRequests" ((PVar "root") (PVar "modules") (PVar "requests") (PVar "rootProps")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "env")) (ETuple (EVar "env") (EApp (EApp (EApp (EApp (EVar "prepareRequests") (EVar "env")) (EVar "requests")) (EVar "requests")) (EApp (EVar "filterProps") (EVar "rootProps")))))) (EApp (EApp (EVar "buildPlanEnvModules") (EVar "root")) (EVar "modules"))))
 (DTypeSig false "prepareRequests" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "PreparedPropRequest")))))))

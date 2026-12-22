@@ -4,7 +4,7 @@
 -- typechecker state.
 
 import frontend.ast.{Decl(..), Expr(..), Loc(..), letBindName}
-import frontend.desugar.{mapChildren}
+import frontend.ast_walk.{mapChildExprs}
 import frontend.marker.{declBodies, declRefs, localBoundNames}
 import support.util.{anyList}
 
@@ -98,7 +98,7 @@ walkLocated visit at e =
     ELoc l _ => Some l
     _ => at
   visit here e
-  let _ = mapChildren (c => keep c (walkLocated visit here c)) e
+  let _ = mapChildExprs (c => keep c (walkLocated visit here c)) e
   ()
 
 keep : Expr -> Unit -> Expr

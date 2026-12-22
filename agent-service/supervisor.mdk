@@ -6,8 +6,10 @@
    fails, goes unused, or its place is needed. No call is ever sent twice. -}
 
 import async.{
-  Async, Semaphore, awaitAny, expired, liftIO, newSemaphore, spawn, withPermit
+  Async, Semaphore, awaitAny, liftIO, newSemaphore, spawn, withPermit
 }
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import crypto.sha256_fast as Sha256
 import fs.{readFileBytes, stat}
 import hex as Hex
@@ -16,10 +18,6 @@ import list.{head, lookup}
 import map.{Map}
 import map as M
 import path.{isAbsolute, join}
-import process_async.{
-  CancelToken, Deadline, after, cancel, cancelWait, cancelled, deadlineWait,
-  newCancelToken
-}
 import string.{join as joinText, startsWith}
 import time.duration.{Duration, millis, seconds}
 import time.instant.{Instant, elapsed, now as clockNow}
@@ -89,8 +87,13 @@ export data Supervisor = Supervisor {
 
 {- | A supervisor with no workers yet. -}
 export
-newSupervisor : Config -> Supervisor
-newSupervisor config = Supervisor {
+newSupervisor : Config -> Async e Supervisor
+newSupervisor config = defer
+  closing <- CancelToken.new ()
+  deferPure (supervisorOf config closing)
+
+supervisorOf : Config -> CancelToken -> Supervisor
+supervisorOf config closing = Supervisor {
   config = config,
   revision = Ref "2024-11-05",
   slots = Ref M.empty,
@@ -98,7 +101,7 @@ newSupervisor config = Supervisor {
   processes = Ref 0,
   line = Ref [],
   tickets = Ref 0,
-  closing = newCancelToken (),
+  closing = closing,
 }
 
 {- | Sets the MCP revision workers are opened with, which is the client's: a
@@ -278,14 +281,14 @@ callIn : Supervisor ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> Outcome
 callIn _ _ _ _ token
-  | cancelled token = deferPure Dropped
+  | CancelToken.isCancelledNow token = deferPure Dropped
 callIn sup slot r name token = defer
   liftIO (_ =>
     sup.uses := !sup.uses + 1
     slot.used := !sup.uses)
   ready <- readyWorker sup slot r token
   match ready
-    Err _ if cancelled token => deferPure Dropped
+    Err _ if CancelToken.isCancelledNow token => deferPure Dropped
     Err why => deferPure (Answered (failed why))
     Ok (w, _) if (Some why) <- unknownTo sup slot w name r.arguments =>
       deferPure (Answered (failed why))
@@ -502,7 +505,7 @@ replace sup slot old stamp token = defer
       deferPure (Ok (w, None))
     Err why => defer
       liftIO (_ => vacate sup)
-      if cancelled token then
+      if CancelToken.isCancelledNow token then
         deferPure (Err why)
       else defer
         liftIO (_ => slot.refused := Some (stamp, why, clockNow ()))
@@ -609,7 +612,7 @@ data Place = Taken | GivenUp | Full | Freed Worker
 export
 takePlace : Supervisor -> CancelToken -> Async <Clock, Exec, FileRead | e> Bool
 takePlace sup token = defer
-  deadline <- after sup.config.callLimit
+  deadline <- Deadline.after sup.config.callLimit
   mine <- liftIO (_ =>
     sup.tickets := !sup.tickets + 1
     sup.line := !sup.line ++ [!sup.tickets]
@@ -620,7 +623,7 @@ takePlace sup token = defer
 
 waitInLine : Supervisor ->
   Int ->
-  Deadline <Clock, Exec, FileRead | e> ->
+  Deadline ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> Bool
 waitInLine sup mine deadline token = go ()
@@ -634,16 +637,16 @@ waitInLine sup mine deadline token = go ()
           leave sup w
           go ()
         Full => defer
-          tick <- after (millis 50)
-          awaitAny [deadlineWait deadline, deadlineWait tick, cancelWait token]
-          late <- expired (deadlineWait deadline)
+          tick <- Deadline.after (millis 50)
+          awaitAny [Deadline.wait (min deadline tick), CancelToken.wait token]
+          late <- Deadline.expired deadline
           if late then deferPure False else go ()
 
 -- One look, made without letting another task run between seeing a free place
 -- and taking it.
 tryPlace : Supervisor -> Int -> CancelToken -> Place
 tryPlace sup mine token =
-  if cancelled token then
+  if CancelToken.isCancelledNow token then
     GivenUp
   else if head !sup.line /= Some mine then
     Full
@@ -682,9 +685,9 @@ retire sup slot = match !slot.worker
 export
 sweepIdle : Supervisor -> Async <Clock, Exec, FileRead | e> Unit
 sweepIdle sup = defer
-  tick <- after sup.config.idleLimit
-  awaitAny [deadlineWait tick, cancelWait sup.closing]
-  if cancelled sup.closing then
+  tick <- Deadline.after sup.config.idleLimit
+  awaitAny [Deadline.wait tick, CancelToken.wait sup.closing]
+  if CancelToken.isCancelledNow sup.closing then
     deferPure ()
   else defer
     sweep sup (M.values !sup.slots)
@@ -703,7 +706,7 @@ sweep sup (slot :: rest) =
 export
 close : Supervisor -> Async <Clock, Exec, FileRead | e> Unit
 close sup = defer
-  liftIO (_ => cancel sup.closing)
+  CancelToken.cancel sup.closing
   retireAll sup (M.values !sup.slots)
 
 retireAll : Supervisor -> List Slot -> Async <Clock, Exec, FileRead | e> Unit

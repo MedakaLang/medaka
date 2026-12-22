@@ -183,6 +183,11 @@ load at = do
   guides <- markdownIn at "guide"
   advanced <- markdownIn at "advanced"
   chapters <- texts at (guides ++ advanced)
+  forEach (headed at) ((syntaxFile at, syntax) :: pages ++ chapters)
+  library <- stdlibEntries at rows pages
+  reference <- mapErr
+    (inFile at (syntaxFile at))
+    (syntaxEntries (syntaxFile at) syntax)
   registry <- mapErr (inFile at at.codes) (codeEntries at.codes codes)
   Ok Catalog {
     source = at.source,
@@ -194,8 +199,8 @@ load at = do
         ([release, inventory, syntax, codes] ++ map snd (pages ++ chapters)),
     entries =
       uniqueIds
-        (stdlibEntries rows pages
-          ++ syntaxEntries (syntaxFile at) syntax
+        (library
+          ++ reference
           ++ registry
           ++ flatMap ((file, chapter) => guideEntries file chapter) chapters),
   }
@@ -210,6 +215,14 @@ texts : Layout ->
   List String ->
   <FileRead> Result String (List (String, String))
 texts at files = traverse (file => map (t => (file, t)) (text at file)) files
+
+-- Refuses a document that has been emptied: nothing in it could be cited.
+headed : Layout -> (String, String) -> Result String Unit
+headed at (file, content) =
+  if isEmpty (sectionsOf content) then
+    Err (inFile at file "it has no headings")
+  else
+    Ok ()
 
 inFile : Layout -> String -> String -> String
 inFile at file why = "\{join at.root file}: \{why}"
@@ -267,7 +280,10 @@ readInventory : String -> Result String (List Row)
 readInventory content = do
   value <- parse content
   rows <- okOr "it is not an array" (asArray value)
-  traverse readRow (toList rows)
+  if isEmpty rows then
+    Err "it lists nothing"
+  else
+    traverse readRow (toList rows)
 
 readRow : Json -> Result String Row
 readRow j =
@@ -315,16 +331,22 @@ modulesOf : List Row -> List String
 modulesOf rows = toList (S.fromList (map (r => r.module_) rows))
 
 -- An entry for each row, and one for each module, whose text is the
--- introduction of its page.
-stdlibEntries : List Row -> List (String, String) -> List DocEntry
-stdlibEntries rows pages =
+-- introduction of its page. A row whose heading its page does not have is an
+-- error: the page and the inventory are not of one version, or one is damaged.
+stdlibEntries : Layout ->
+  List Row ->
+  List (String, String) ->
+  Result String (List DocEntry)
+stdlibEntries at rows pages =
   let sections =
     map ((file, page) => (stem file, (file, sectionsOf page))) pages
   let places =
     M.fromList (map ((m, (file, s)) => (m, (file, linesOf s))) sections)
   let docs = M.fromList (map (r => ((r.module_, r.name), r.doc)) rows)
-  flatMap ((name, (file, s)) => moduleEntry name file s) sections
-    ++ flatMap (stdlibEntry places docs) rows
+  let modules = flatMap ((name, (file, s)) => moduleEntry name file s) sections
+  -- An instance with nothing said of it is listed with its type.
+  let shown = filter (r => r.kind /= StdlibInstance || r.doc /= "") rows
+  map (modules ++ _) (traverse (stdlibEntry at places docs) shown)
 
 moduleEntry : String -> String -> List Section -> List DocEntry
 moduleEntry _ _ [] = []
@@ -345,16 +367,22 @@ moduleEntry name file (intro :: _) = [
   },
 ]
 
--- An instance with nothing said of it is left out: it is listed with its type.
-stdlibEntry : Map String (String, Map String Int) ->
+stdlibEntry : Layout ->
+  Map String (String, Map String Int) ->
   Map (String, String) String ->
   Row ->
-  List DocEntry
-stdlibEntry _ _ row
-  | row.kind == StdlibInstance && row.doc == "" = []
-stdlibEntry places docs row = match M.get row.module_ places
-  None => []
-  Some (file, lines) => [
+  Result String DocEntry
+stdlibEntry at places docs row = do
+  (file, lines) <- okOr
+    (inFile at (inventoryFile at) "its module `\{row.module_}` has no page")
+    (M.get row.module_ places)
+  line <- okOr
+    (inFile
+      at
+      file
+      "it has no heading `#\{row.anchor}`, where the inventory puts `\{row.module_}.\{row.name}`")
+    (M.get row.anchor lines)
+  Ok
     DocEntry {
       id = "\{row.module_}.\{row.name}",
       kind = row.kind,
@@ -379,9 +407,8 @@ stdlibEntry places docs row = match M.get row.module_ places
       aliases = row.aliases,
       file = file,
       anchor = row.anchor,
-      line = M.getOr 1 row.anchor lines,
-    },
-  ]
+      line = line,
+    }
 
 linesOf : List Section -> Map String Int
 linesOf sections = M.fromList (map (s => (s.anchor, s.line)) sections)
@@ -582,10 +609,15 @@ rowEntry kind id file s line name body = DocEntry {
 }
 
 {- | The entries of the syntax reference: one for each section, and one for each
-   row of the table of removed forms. -}
+   row of the table of removed forms, which it has to have. -}
 export
-syntaxEntries : String -> String -> List DocEntry
-syntaxEntries file content = flatMap syntaxSection (drop 1 (sectionsOf content))
+syntaxEntries : String -> String -> Result String (List DocEntry)
+syntaxEntries file content =
+  let entries = flatMap syntaxSection (drop 1 (sectionsOf content))
+  if any (e => e.kind == RemovedSyntax) entries then
+    Ok entries
+  else
+    Err "it has no table of removed forms"
   where
     syntaxSection s
       | Str.startsWith "Removed" s.title =
@@ -666,6 +698,8 @@ codeEntries file content = do
       |> dropWhile (not << isMark "begin")
       |> takeWhile (not << isMark "end")
   match drop 1 (tableRows marked)
+    _ if not (any (isMark "end") s.lines) =>
+      Err "its registry of diagnostic codes is cut off"
     [] => Err "its registry of diagnostic codes is empty"
     rows => traverse ((n, cells) => codeEntry file s n cells) rows
 

@@ -30,6 +30,7 @@ import frontend.resolve.{openWalk, resolveFile, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import support.util.{dedup, joinNl}
 import frontend.ast.{
+  OpPlace(..),
   Constraint(..),
   Decl(..),
   EvEntry(..),
@@ -360,6 +361,10 @@ routedAt route = [EvEntry (EvId "m" 0) (EvOne route)]
 site0 : EvId
 site0 = EvId "m" 0
 
+-- An operator of that site.
+op0 : OpPlace
+op0 = OpPlace noDeclLoc site0
+
 -- The body of the single definition `g = body`, run through the pass over the evidence [rows].
 bodyOver : List EvEntry -> Expr -> Option Expr
 bodyOver rows body = match passedWith rows [] [] [defOf "g" [] body]
@@ -480,23 +485,23 @@ test "an operator routed to a scalar type is wrapped in an annotation naming tha
     (Some
       (exprSexp
         (EAnnot
-          (EBinOp "+" (litInt 1) (litInt 2) site0)
+          (EBinOp "+" (litInt 1) (litInt 2) op0)
           (tyConBuiltin "Int" None))))
     (map
       exprSexp
-      (bodyAt (RScalar "Int") (EBinOp "+" (litInt 1) (litInt 2) site0)))
+      (bodyAt (RScalar "Int") (EBinOp "+" (litInt 1) (litInt 2) op0)))
 
 test "an operator with no route stays the builtin operator" =
   expectEqual
-    (Some (exprSexp (EBinOp "+" (litInt 1) (litInt 2) site0)))
-    (map exprSexp (bodyAt RNone (EBinOp "+" (litInt 1) (litInt 2) site0)))
+    (Some (exprSexp (EBinOp "+" (litInt 1) (litInt 2) op0)))
+    (map exprSexp (bodyAt RNone (EBinOp "+" (litInt 1) (litInt 2) op0)))
 
 test "an operator routed to an instance becomes the method applied to its operands" =
   expectEqual
     (Some (shape (EApp (EApp (methodAt "add") (litInt 1)) (litInt 2))))
     (map
       shape
-      (bodyAt (RKey "Num|Foo|" [] []) (EBinOp "+" (litInt 1) (litInt 2) site0)))
+      (bodyAt (RKey "Num|Foo|" [] []) (EBinOp "+" (litInt 1) (litInt 2) op0)))
 
 test "a comparison routed to an instance becomes the method of its operator" = expectAll
   [
@@ -506,14 +511,12 @@ test "a comparison routed to an instance becomes the method of its operator" = e
         shape
         (bodyAt
           (RKey "Ord|Foo|" [] [])
-          (EBinOp "<" (EVar "a") (EVar "b") site0))),
+          (EBinOp "<" (EVar "a") (EVar "b") op0))),
     expectEqual
       (Some (shape (EApp (EApp (methodAt "eq") (EVar "a")) (EVar "b"))))
       (map
         shape
-        (bodyAt
-          (RKey "Eq|Foo|" [] [])
-          (EBinOp "==" (EVar "a") (EVar "b") site0))),
+        (bodyAt (RKey "Eq|Foo|" [] []) (EBinOp "==" (EVar "a") (EVar "b") op0))),
   ]
 
 test "an inequality routed to an instance is the negation of its equality method" =
@@ -526,19 +529,19 @@ test "an inequality routed to an instance is the negation of its equality method
           (ELit (LBool True)))))
     (map
       shape
-      (bodyAt (RKey "Eq|Foo|" [] []) (EBinOp "/=" (EVar "a") (EVar "b") site0)))
+      (bodyAt (RKey "Eq|Foo|" [] []) (EBinOp "/=" (EVar "a") (EVar "b") op0)))
 
 test "a negation routed to an instance becomes the negate method and an unrouted one stays" = expectAll
   [
     expectEqual
       (Some (shape (EApp (methodAt "negate") (EVar "a"))))
-      (map shape (bodyAt (RKey "Num|Foo|" [] []) (EUnOp "-" (EVar "a") site0))),
+      (map shape (bodyAt (RKey "Num|Foo|" [] []) (EUnOp "-" (EVar "a") op0))),
     expectEqual
-      (Some (exprSexp (EUnOp "-" (EVar "a") site0)))
-      (map exprSexp (bodyAt RNone (EUnOp "-" (EVar "a") site0))),
+      (Some (exprSexp (EUnOp "-" (EVar "a") op0)))
+      (map exprSexp (bodyAt RNone (EUnOp "-" (EVar "a") op0))),
     expectEqual
-      (Some (exprSexp (EUnOp "-" (EVar "a") site0)))
-      (map exprSexp (bodyAt (RScalar "Int") (EUnOp "-" (EVar "a") site0))),
+      (Some (exprSexp (EUnOp "-" (EVar "a") op0)))
+      (map exprSexp (bodyAt (RScalar "Int") (EUnOp "-" (EVar "a") op0))),
   ]
 
 test "a literal with no route is the integer itself" =
@@ -582,7 +585,7 @@ test "a method application an operator or literal becomes carries core's method 
         (Some [("negate", coreMethod "negate")])
         (map
           methodRefsIn
-          (bodyAt (RKey "Num|Foo|" [] []) (EUnOp "-" (EVar "a") site0)))),
+          (bodyAt (RKey "Num|Foo|" [] []) (EUnOp "-" (EVar "a") op0)))),
     labelFail
       "addition"
       (expectEqual
@@ -591,7 +594,7 @@ test "a method application an operator or literal becomes carries core's method 
           methodRefsIn
           (bodyAt
             (RKey "Num|Foo|" [] [])
-            (EBinOp "+" (litInt 1) (litInt 2) site0)))),
+            (EBinOp "+" (litInt 1) (litInt 2) op0)))),
     labelFail
       "equality"
       (expectEqual
@@ -600,7 +603,7 @@ test "a method application an operator or literal becomes carries core's method 
           methodRefsIn
           (bodyAt
             (RKey "Eq|Foo|" [] [])
-            (EBinOp "==" (EVar "a") (EVar "b") site0)))),
+            (EBinOp "==" (EVar "a") (EVar "b") op0)))),
     labelFail
       "a literal"
       (expectEqual
@@ -1006,6 +1009,7 @@ dictAppOf m routes monos ifaces = PendingDictApp {
   pdaArgVecs = map (t => [t]) monos,
   pdaEncl = "enc",
   pdaLoc = None,
+  pdaAt = None,
   pdaScope = scopeIn m,
   pdaCallee = "f",
 }
@@ -1200,7 +1204,7 @@ test "a literal routed to U64 is its constant when not negative and keeps its fr
   ]
 
 test "a negated literal at I32 is the one constant, so the smallest I32 needs no out-of-range call" =
-  let negated n = EUnOp "-" (ENumLit n (EvId "m" 1) "") site0
+  let negated n = EUnOp "-" (ENumLit n (EvId "m" 1) "") op0
   let rows = [
     EvEntry site0 (EvOne (RKey "Num|I32|" [] [])),
     EvEntry (EvId "m" 1) (EvLit None (RKey "Num|I32|" [] [])),
@@ -1358,7 +1362,7 @@ routeRow _ = RKey "Num|Foo|" [] []
 opModel : OpCase -> String
 opModel (OpCase op route) =
   let (name, method) = opRow op
-  let plain = EBinOp name (EVar "a") (EVar "b") site0
+  let plain = EBinOp name (EVar "a") (EVar "b") op0
   match routeRow route
     RNone => exprSexp plain
     RScalar tag => exprSexp (EAnnot plain (tyConBuiltin tag None))
@@ -1373,7 +1377,7 @@ opModel (OpCase op route) =
 prop "a binary operator is rewritten by its route alone" (c : OpCase) =
   let (OpCase op route) = c
   let (name, _) = opRow op
-  let body = EBinOp name (EVar "a") (EVar "b") site0
+  let body = EBinOp name (EVar "a") (EVar "b") op0
   match routeRow route
     RNone => map exprSexp (bodyAt RNone body) == Some (opModel c)
     RScalar _ => map exprSexp (bodyAt (routeRow route) body) == Some (opModel c)
@@ -1404,8 +1408,8 @@ evModulesOf decls =
   let visit =
     e =>
       match e
-        EBinOp _ _ _ ev => note ev
-        EUnOp _ _ ev => note ev
+        EBinOp _ _ _ (OpPlace _ ev) => note ev
+        EUnOp _ _ (OpPlace _ ev) => note ev
         EFieldAccess _ _ ev => note ev
         ERecordUpdate _ _ ev => note ev
         EMethodAt _ _ ev => note ev

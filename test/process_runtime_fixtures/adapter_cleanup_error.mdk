@@ -1,11 +1,11 @@
 import async.{run}
+import async.cancel_token
+import async.deadline
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), LaunchProgress(..),
-  abortStart
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..),
+  LaunchProgress(..), abortStart
 }
-import process_async.{
-  newCancelToken, after, startUntil, StartResult(..), LaunchStop(..)
-}
+import process_async.{startUntil, StartResult(..), LaunchStop(..)}
 import time.duration.{millis}
 
 options : SpawnOptions
@@ -29,16 +29,16 @@ drain ticket failed n = match abortStart ticket
   Ok LaunchPending =>
     sleepMs 5
     drain ticket failed (n - 1)
-  Err (WaitFailed e) if e.code == "EACCES" => not failed && drain ticket True (n - 1)
+  Err (WaitFailed e) if e.code == "EACCES" =>
+    not failed && drain ticket True (n - 1)
   _ => False
 
 main =
-  let deadline = run (after (millis 200))
-  let result =
-    run (startUntil "/bin/true" options deadline (newCancelToken ()))
+  let deadline = run (Deadline.after (millis 200))
+  let result = run (startUntil "/bin/true" options deadline CancelToken.never)
   let passed = match result
-    Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed e)))) if e.code == "EACCES" =>
-      drain ticket True 400
+    Ok (StartTimedOut (LaunchCleanupPending ticket (Some (WaitFailed e)))) if e.code
+      == "EACCES" => drain ticket True 400
     Ok (StartTimedOut (LaunchCleanupPending ticket None)) =>
       drain ticket False 400
     _ => False

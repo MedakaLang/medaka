@@ -1,0 +1,177 @@
+-- Fixture for rule-param-clump: four or more parameters, matched by name and
+-- declared type, shared by four or more functions.  One finding per group, on
+-- the signature of its first function.
+
+data Dir = Dir String
+data Store = Store Int
+data Limiter = Limiter Int
+data Census = Census Int
+
+-- POSITIVE: four functions share `dir store limiter census`.  Order differs,
+-- `reply` ignores one under an underscore name, and `close` names `store` in
+-- one clause and matches a literal in the other.
+-- expect-next-line rule-param-clump
+serve : Dir -> Store -> Limiter -> Census -> Int -> Int
+serve dir store limiter census n = reply census limiter store dir n
+
+reply : Census -> Limiter -> Store -> Dir -> Int -> Int
+reply census limiter store _dir n = n
+
+retry : Int -> Dir -> Store -> Limiter -> Census -> Int
+retry n dir store limiter census = serve dir store limiter census n
+
+close : Dir -> Store -> Limiter -> Census -> Int
+close _ (Store 0) _ _ = 0
+close dir store limiter census = retry 1 dir store limiter census
+
+-- NEGATIVE: three functions only.
+threeOne : Int -> Int -> String -> String -> Int
+threeOne north south east west = north
+
+threeTwo : Int -> Int -> String -> String -> Int
+threeTwo north south east west = south
+
+threeThree : Int -> Int -> String -> String -> Int
+threeThree north south east west = north + south
+
+-- NEGATIVE: four functions share three parameters; the fourth differs.
+shareA : Int -> Int -> Int -> Int -> Int
+shareA red green blue alpha = red
+
+shareB : Int -> Int -> Int -> Int -> Int
+shareB red green blue beta = red
+
+shareC : Int -> Int -> Int -> Int -> Int
+shareC red green blue gamma = red
+
+shareD : Int -> Int -> Int -> Int -> Int
+shareD red green blue delta = red
+
+-- NEGATIVE: the same four names, but `owner` has a different type each time.
+typeA : Int -> String -> String -> String -> String
+typeA owner title body footer = title
+
+typeB : String -> String -> String -> String -> String
+typeB owner title body footer = title
+
+typeC : Bool -> String -> String -> String -> String
+typeC owner title body footer = title
+
+typeD : List Int -> String -> String -> String -> String
+typeD owner title body footer = title
+
+-- NEGATIVE: the same four types under different names.
+nameA : Dir -> Store -> Limiter -> Census -> Int
+nameA d1 s1 l1 c1 = 1
+
+nameB : Dir -> Store -> Limiter -> Census -> Int
+nameB d2 s2 l2 c2 = 2
+
+nameC : Dir -> Store -> Limiter -> Census -> Int
+nameC d3 s3 l3 c3 = 3
+
+nameD : Dir -> Store -> Limiter -> Census -> Int
+nameD d4 s4 l4 c4 = 4
+
+-- NEGATIVE: wildcards carry no name.
+wildA : Int -> Int -> Int -> Int -> Int
+wildA _ _ _ _ = 1
+
+wildB : Int -> Int -> Int -> Int -> Int
+wildB _ _ _ _ = 2
+
+wildC : Int -> Int -> Int -> Int -> Int
+wildC _ _ _ _ = 3
+
+wildD : Int -> Int -> Int -> Int -> Int
+wildD _ _ _ _ = 4
+
+-- NEGATIVE: the clauses of `clauseD` give the last parameter two names, so it
+-- does not count there.
+clauseA : Int -> Int -> Int -> Int -> Int
+clauseA ohm volt amp watt = ohm
+
+clauseB : Int -> Int -> Int -> Int -> Int
+clauseB ohm volt amp watt = volt
+
+clauseC : Int -> Int -> Int -> Int -> Int
+clauseC ohm volt amp watt = amp
+
+clauseD : Int -> Int -> Int -> Int -> Int
+clauseD ohm 0 amp watt = watt
+clauseD ohm volt amp power = power
+
+-- POSITIVE, once: overlapping subsets of one group.  Six functions share
+-- `host port user token`; four of them also share `path query`, and three have
+-- a further subset.  The four shared by the most functions are reported.
+-- expect-next-line rule-param-clump
+open1 : String -> Int -> String -> String -> String -> String -> Int
+open1 host port user token path query = port
+
+open2 : String -> Int -> String -> String -> String -> String -> Int
+open2 host port user token path query = port
+
+open3 : String -> Int -> String -> String -> String -> String -> Int
+open3 host port user token path query = port
+
+open4 : String -> Int -> String -> String -> String -> String -> Int
+open4 host port user token path query = port
+
+open5 : String -> Int -> String -> String -> Int
+open5 host port user token = port
+
+open6 : String -> Int -> String -> String -> Int
+open6 host port user token = port
+
+-- POSITIVE: a second group in the file is its own finding, and a constrained
+-- signature counts like any other.
+-- expect-next-line rule-param-clump
+drawA : Display a => a -> Int -> Int -> Int -> Int -> Int
+drawA item left top width height = left
+
+drawB : Int -> Int -> Int -> Int -> Int
+drawB left top width height = top
+
+drawC : Int -> Int -> Int -> Int -> Int
+drawC left top width height = width
+
+drawD : Int -> Int -> Int -> Int -> Int
+drawD left top width height = height
+
+-- NEGATIVE: loop state.  `at` and `acc` change on nearly every call between
+-- the functions that share them, so only `text` and `len` travel.
+scanWord : String -> Int -> Int -> List Int -> List Int
+scanWord text len at acc
+  | at >= len = acc
+  | otherwise = scanGap text len (at + 1) (at :: acc)
+
+scanGap : String -> Int -> Int -> List Int -> List Int
+scanGap text len at acc
+  | at >= len = acc
+  | otherwise = scanDigit text len (at + 1) acc
+
+scanDigit : String -> Int -> Int -> List Int -> List Int
+scanDigit text len at acc
+  | at >= len = acc
+  | otherwise = scanSign text len (at + 2) (at :: acc)
+
+scanSign : String -> Int -> Int -> List Int -> List Int
+scanSign text len at acc
+  | at >= len = acc
+  | otherwise = scanWord text len (at + 1) (0 :: acc)
+
+-- NEGATIVE: a suppressed group.  The directive sits above the signature the
+-- finding is on.
+-- The four are the wire order of a fixed header.
+-- lint-disable-next-line rule-param-clump
+headA : Int -> Int -> Int -> Int -> Int
+headA magic version flags size = magic
+
+headB : Int -> Int -> Int -> Int -> Int
+headB magic version flags size = version
+
+headC : Int -> Int -> Int -> Int -> Int
+headC magic version flags size = flags
+
+headD : Int -> Int -> Int -> Int -> Int
+headD magic version flags size = size

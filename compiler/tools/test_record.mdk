@@ -14,6 +14,9 @@
 -- true. "read" holds the test file and the modules it imports, as the run parsed
 -- them. "identity" is that of an MCP worker (`tools/mcp_identity.mdk`).
 --
+-- The record has no verdicts. A compiled engine's tests run in one program, whose
+-- output `runCommand` hands over whole when it ends, so no verdict exists earlier.
+--
 -- The variable reaches the tests as well. A `medaka test` that one of them starts
 -- writes its own record to the same file, so a reader checks "file".
 import driver.emitter_stamp.{emitterSources, emittersHeard, listenForEmitters}

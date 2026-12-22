@@ -229,19 +229,29 @@ test "a signature with no binding is an orphan, bare, under an attribute, or exp
       "bare",
       expectEqual
         [orphanMessage "orph"]
-        (orphanMessages "orph : Int\nmain = 1\n"),
+        (orphanMessages """
+          orph : Int
+          main = 1
+          """),
     ),
     (
       "attribute",
       expectEqual
         [orphanMessage "orph"]
-        (orphanMessages "@inline\norph : Int -> Int\nmain = 1\n"),
+        (orphanMessages """
+          @inline
+          orph : Int -> Int
+          main = 1
+          """),
     ),
     (
       "exported",
       expectEqual
         [orphanMessage "orph"]
-        (orphanMessages "export orph : Int\nmain = 1\n"),
+        (orphanMessages """
+          export orph : Int
+          main = 1
+          """),
     ),
   ]
 
@@ -259,12 +269,19 @@ test "an import of a name its module declares and does not export says so" =
 -- runtime primitive, a prelude type, and a name nobody has.
 preludeImportGraph : List (String, List Decl)
 preludeImportGraph = [
-  ("tools", desugar (parse "export\nstep : Int\nstep = 1\n")),
+  ("tools", desugar (parse """
+    export
+    step : Int
+    step = 1
+    """)),
   (
     "entry",
     desugar
       (parse
-        "import tools.{step, optionOr, intToString, Option, stepp}\nmain = step\n"),
+        """
+          import tools.{step, optionOr, intToString, Option, stepp}
+          main = step
+          """),
   ),
 ]
 
@@ -275,17 +292,46 @@ foreignMemberGraph = [
     "kv",
     desugar
       (parse
-        "export\ninsert : Int -> Int\ninsert n = n\n\nexport\nget : Int -> Int\nget n = n\n\nexport\nhas : Int -> Int\nhas n = n\n\nexport\ndelete : Int -> Int\ndelete n = n\n\nexport\nentries : Int -> Int\nentries n = n\n"),
+        """
+          export
+          insert : Int -> Int
+          insert n = n
+
+          export
+          get : Int -> Int
+          get n = n
+
+          export
+          has : Int -> Int
+          has n = n
+
+          export
+          delete : Int -> Int
+          delete n = n
+
+          export
+          entries : Int -> Int
+          entries n = n
+          """),
   ),
   (
     "bag",
-    desugar (parse "export\ninsert : Int -> Int\ninsert n = n\n"),
+    desugar (parse """
+      export
+      insert : Int -> Int
+      insert n = n
+      """),
   ),
   (
     "entry",
     desugar
       (parse
-        "import kv as K\nimport bag as B\nimport kv.{lookup}\nmain = K.put (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))\n"),
+        """
+          import kv as K
+          import bag as B
+          import kv.{lookup}
+          main = K.put (K.member (K.remove (K.toList (B.add (K.add (K.frobnicate 1))))))
+          """),
   ),
 ]
 
@@ -338,9 +384,20 @@ renamedImportGraph = [
     "char",
     desugar
       (parse
-        "export\nisAlphaAscii : Int -> Int\nisAlphaAscii n = n\n\nexport\nstep : Int\nstep = 1\n"),
+        """
+          export
+          isAlphaAscii : Int -> Int
+          isAlphaAscii n = n
+
+          export
+          step : Int
+          step = 1
+          """),
   ),
-  ("entry", desugar (parse "import char.{step}\nmain = isAlpha step\n")),
+  ("entry", desugar (parse """
+    import char.{step}
+    main = isAlpha step
+    """)),
 ]
 
 test "the other spelling is found in a module the file already imports" =
@@ -360,7 +417,15 @@ ctorImportGraph entry = [
     "shapes",
     desugar
       (parse
-        "public export data Shape = Circle Int | Square Int\n\npublic export data Tint = Red | Blue\n\nexport\narea : Shape -> Int\narea _ = 0\n"),
+        """
+          public export data Shape = Circle Int | Square Int
+
+          public export data Tint = Red | Blue
+
+          export
+          area : Shape -> Int
+          area _ = 0
+          """),
   ),
   ("entry", desugar (parse entry)),
 ]
@@ -375,21 +440,39 @@ test "a constructor whose type no import names is answered with the import that 
   [
     expectEqual
       ["unknown constructor `Circle`\n  help: add `import shapes.{Shape(..)}`"]
-      (ctorImportErrors "import shapes.{area}\nmain = area (Circle 1)\n"),
+      (ctorImportErrors """
+        import shapes.{area}
+        main = area (Circle 1)
+        """),
     expectEqual
       ["unknown constructor `Red`\n  help: add `import shapes.{Tint(..)}`"]
       (ctorImportErrors
-        "import shapes.{area}\nisRed t = match t\n  Red => 1\n  _ => 0\nmain = area\n"),
+        """
+          import shapes.{area}
+          isRed t = match t
+            Red => 1
+            _ => 0
+          main = area
+          """),
     expectEqual
       ["unknown constructor `Circle`\n  help: add `import shapes.{Shape(..)}`"]
-      (ctorImportErrors "import shapes as S\nmain = S.area (Circle 1)\n"),
+      (ctorImportErrors """
+        import shapes as S
+        main = S.area (Circle 1)
+        """),
     expectEqual
       []
       (ctorImportErrors
-        "import shapes.{Shape(..), area}\nmain = area (Circle 1)\n"),
+        """
+          import shapes.{Shape(..), area}
+          main = area (Circle 1)
+          """),
     expectEqual
       ["unbound variable `Triangle`"]
-      (ctorImportErrors "import shapes.{area}\nmain = area (Triangle 1)\n"),
+      (ctorImportErrors """
+        import shapes.{area}
+        main = area (Triangle 1)
+        """),
   ]
 
 test "an interface another language names differently is answered with ours" = expectAll
@@ -467,14 +550,34 @@ memberGuessGraph entry = [
     "string",
     desugar
       (parse
-        "export\ntrim : Int -> Int\ntrim n = n\n\nexport\nsplit : Int -> Int\nsplit n = n\n"),
+        """
+          export
+          trim : Int -> Int
+          trim n = n
+
+          export
+          split : Int -> Int
+          split n = n
+          """),
   ),
-  ("int", desugar (parse "export\nparse : Int -> Int\nparse n = n\n")),
+  ("int", desugar (parse """
+    export
+    parse : Int -> Int
+    parse n = n
+    """)),
   (
     "u8",
     desugar
       (parse
-        "export\nparse : Int -> Int\nparse n = n\n\nexport\nlength : Int -> Int\nlength n = n\n"),
+        """
+          export
+          parse : Int -> Int
+          parse n = n
+
+          export
+          length : Int -> Int
+          length n = n
+          """),
   ),
   ("entry", desugar (parse entry)),
 ]
@@ -491,23 +594,38 @@ test "a member another language names differently is answered with the module's 
       [
         "unbound variable `S.strip`: module `string` has no export `strip`\n  help: did you mean `S.trim`?",
       ]
-      (memberGuessErrors "import string as S\nmain = S.strip 1\n"),
+      (memberGuessErrors """
+        import string as S
+        main = S.strip 1
+        """),
     expectEqual
       [
         "unbound variable `I.parseInt`: module `int` has no export `parseInt`\n  help: did you mean `I.parse`?",
       ]
-      (memberGuessErrors "import int as I\nmain = I.parseInt 1\n"),
+      (memberGuessErrors """
+        import int as I
+        main = I.parseInt 1
+        """),
     expectEqual
       ["unbound variable `U.parseInt`: module `u8` has no export `parseInt`"]
-      (memberGuessErrors "import u8 as U\nmain = U.parseInt 1\n"),
+      (memberGuessErrors """
+        import u8 as U
+        main = U.parseInt 1
+        """),
     expectEqual
       [
         "unbound variable `U.len`: module `u8` has no export `len`\n  help: did you mean `U.length`?",
       ]
-      (memberGuessErrors "import u8 as U\nmain = U.len 1\n"),
+      (memberGuessErrors """
+        import u8 as U
+        main = U.len 1
+        """),
     expectEqual
       ["module `string` has no export `strip`\n  help: did you mean `trim`?"]
-      (memberGuessErrors "import string.{strip}\nmain = 1\n"),
+      (memberGuessErrors """
+        import string.{strip}
+        main = 1
+        """),
   ]
 
 test "a member that is the prelude's under another name is answered without the alias" = expectAll
@@ -516,13 +634,21 @@ test "a member that is the prelude's under another name is answered without the 
       [
         "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`\n  help: did you mean `optionOr`?",
       ]
-      (memberGuessErrors "import string as S\nmain = S.unwrapOr 1\n"),
+      (memberGuessErrors """
+        import string as S
+        main = S.unwrapOr 1
+        """),
     expectEqual
       [
         "unbound variable `S.unwrapOr`: module `string` has no export `unwrapOr`",
       ]
       (memberGuessErrors
-        "import string as S\noptionOr : Int -> Int\noptionOr n = n\nmain = S.unwrapOr 1\n"),
+        """
+          import string as S
+          optionOr : Int -> Int
+          optionOr n = n
+          main = S.unwrapOr 1
+          """),
   ]
 
 renamedWith : List (String, List String) -> String -> List String
@@ -597,16 +723,30 @@ test "an import of a prelude name says the name needs no import" =
 -- sibling uses both with no import of either.
 siblingHintGraph : List (String, List Decl)
 siblingHintGraph = [
-  ("seqs", desugar (parse "export\nzip : Int -> Int\nzip n = n\n")),
+  ("seqs", desugar (parse """
+    export
+    zip : Int -> Int
+    zip n = n
+    """)),
   (
     "pairs",
     desugar
       (parse
-        "import seqs.{zip}\nexport\ntwice : Int -> Int\ntwice n = zip n\nbump : Int -> Int\nbump n = n\n"),
+        """
+          import seqs.{zip}
+          export
+          twice : Int -> Int
+          twice n = zip n
+          bump : Int -> Int
+          bump n = n
+          """),
   ),
   (
     "pairs_test",
-    desugar (parse "import pairs.{twice}\nmain = twice (zip (bump 1))\n"),
+    desugar (parse """
+      import pairs.{twice}
+      main = twice (zip (bump 1))
+      """),
   ),
 ]
 
@@ -630,30 +770,50 @@ test "a misspelled binding is the orphan signature's help" =
     [
       "type signature for `total` has no binding in this module\n  help: did you mean `totl`?",
     ]
-    (orphanMessages "total : List Int -> Int\ntotl xs = 0\n")
+    (orphanMessages """
+      total : List Int -> Int
+      totl xs = 0
+      """)
 
 test "a signature whose name is bound is never an orphan" = expectEach [
   (
     "clauses",
-    expectEqual [] (orphanMessages "f : Int -> Int\nf 0 = 1\nf n = n\n"),
+    expectEqual [] (orphanMessages """
+      f : Int -> Int
+      f 0 = 1
+      f n = n
+      """),
   ),
   (
     "binding before signature",
-    expectEqual [] (orphanMessages "g x = x\ng : Int -> Int\n"),
+    expectEqual [] (orphanMessages """
+      g x = x
+      g : Int -> Int
+      """),
   ),
   (
     "mutual group",
     expectEqual
       []
       (orphanMessages
-        "ev : Int -> Bool\nod : Int -> Bool\nev n = od n\nod n = ev n\n"),
+        """
+          ev : Int -> Bool
+          od : Int -> Bool
+          ev n = od n
+          od n = ev n
+          """),
   ),
   (
     "interface and impl members",
     expectEqual
       []
       (orphanMessages
-        "interface Sz a where\n  sz : a -> Int\nimpl Sz Int where\n  sz x = x\n"),
+        """
+          interface Sz a where
+            sz : a -> Int
+          impl Sz Int where
+            sz x = x
+          """),
   ),
   ("extern", expectEqual [] (orphanMessages "extern panic : String -> a\n")),
 ]
@@ -676,7 +836,10 @@ test "an orphan signature is located at its name" = expectEach [
     "type variables only",
     expectEqual
       [(1, 0, 4)]
-      (sigErrorSpans "R-ORPHAN-SIGNATURE" "orph : a -> a\nmain = 1\n"),
+      (sigErrorSpans "R-ORPHAN-SIGNATURE" """
+        orph : a -> a
+        main = 1
+        """),
   ),
   (
     "the issue's repro: one bare, one misspelled",
@@ -684,19 +847,31 @@ test "an orphan signature is located at its name" = expectEach [
       [(1, 0, 4), (3, 0, 5)]
       (sigErrorSpans
         "R-ORPHAN-SIGNATURE"
-        "orph : a -> a\n\ntotal : List Int -> Int\ntotl xs = 0\n"),
+        """
+          orph : a -> a
+
+          total : List Int -> Int
+          totl xs = 0
+          """),
   ),
   (
     "attribute",
     expectEqual
       [(2, 0, 4)]
-      (sigErrorSpans "R-ORPHAN-SIGNATURE" "@inline\norph : a -> a\nmain = 1\n"),
+      (sigErrorSpans "R-ORPHAN-SIGNATURE" """
+        @inline
+        orph : a -> a
+        main = 1
+        """),
   ),
   (
     "exported",
     expectEqual
       [(1, 7, 11)]
-      (sigErrorSpans "R-ORPHAN-SIGNATURE" "export orph : a\nmain = 1\n"),
+      (sigErrorSpans "R-ORPHAN-SIGNATURE" """
+        export orph : a
+        main = 1
+        """),
   ),
 ]
 
@@ -710,18 +885,32 @@ test "an orphan signature's misspelling is its did-you-mean" =
         (resolveProgram
           []
           []
-          (parseLocated "total : List Int -> Int\ntotl xs = 0\n"))))
+          (parseLocated """
+            total : List Int -> Int
+            totl xs = 0
+            """))))
 
 test "a second signature for one name is located at its name" =
   expectEqual
     [(3, 0, 1)]
     (sigErrorSpans
       "R-DUPLICATE-SIGNATURE"
-      "f : a -> a\nf x = x\nf : b -> b\nmain = 1\n")
+      """
+        f : a -> a
+        f x = x
+        f : b -> b
+        main = 1
+        """)
 
 test "only names absent from the previous group reopen a clause run" =
   match (parse
-    "let rec a x = x\nlet rec b x = x\nlet rec c x = x\na : Int -> Int\ndata Gap = Gap\n")
+    """
+      let rec a x = x
+      let rec b x = x
+      let rec c x = x
+      a : Int -> Int
+      data Gap = Gap
+      """)
     [DLetGroup pub [a], DLetGroup _ [b], DLetGroup _ [c], sig, gap] =>
       expectEqual
         ["a", "b", "a"]
@@ -1019,20 +1208,32 @@ test "a type where a constraint's interface goes is named as a type" = expectEac
       "a declared type, in a signature",
       expectEqual
         [typeAsInterfaceMessage "Box"]
-        (interfaceMessages "data Box = Box Int\nf : Box => a -> a\nf x = x\n"),
+        (interfaceMessages """
+          data Box = Box Int
+          f : Box => a -> a
+          f x = x
+          """),
     ),
     (
       "a name that is neither stays an unknown interface",
       expectEqual
         ["unknown interface `NoSuch`"]
-        (interfaceMessages "f : NoSuch a => a -> a\nf x = x\n"),
+        (interfaceMessages """
+          f : NoSuch a => a -> a
+          f x = x
+          """),
     ),
     (
       "a declared interface is accepted",
       expectEqual
         []
         (interfaceMessages
-          "interface Named a where\n  name : a -> Int\nf : Named a => a -> Int\nf x = name x\n"),
+          """
+            interface Named a where
+              name : a -> Int
+            f : Named a => a -> Int
+            f x = name x
+            """),
     ),
   ]
 
@@ -1047,7 +1248,11 @@ test "desugar rewrites a do block inside a top-level let rec" =
   expectNone
     (indexOf
       "EDo"
-      (letRecBodyText "let rec f n = do\n  x <- Some n\n  Some x\n"))
+      (letRecBodyText """
+        let rec f n = do
+          x <- Some n
+          Some x
+        """))
 
 test "a recursive block binding is in scope in its own RHS and following statements" =
   expectEqual
@@ -1165,12 +1370,18 @@ test "a module declaring a constructor an alias import also exports still shadow
       [("A.Circle", "ma"), ("A.Square", "ma")]
       (aliasShadowedCtors
         importKnown
-        (parse "import ma as A\ndata Mine = Circle | Square\n")),
+        (parse """
+          import ma as A
+          data Mine = Circle | Square
+          """)),
     expectEqual
       []
       (aliasShadowedCtors
         importKnown
-        (parse "import ma as A\ndata Mine = Other\n")),
+        (parse """
+          import ma as A
+          data Mine = Other
+          """)),
   ]
 
 -- ── clause arity ─────────────────────────────────────────────────────────
@@ -1192,79 +1403,141 @@ test "clauses of different arity are an error in both orders, for every binder f
       "top-level, narrow clause second",
       expectEqual
         [arityMessage "f" 2 1]
-        (arityMessages "f 0 y = y\nf x = y => 99\nmain = 1\n"),
+        (arityMessages """
+          f 0 y = y
+          f x = y => 99
+          main = 1
+          """),
     ),
     (
       "top-level, wide clause second",
       expectEqual
         [arityMessage "f" 1 2]
-        (arityMessages "f x = y => 99\nf 0 y = y\nmain = 1\n"),
+        (arityMessages """
+          f x = y => 99
+          f 0 y = y
+          main = 1
+          """),
     ),
     (
       "top-level let rec, narrow clause second",
       expectEqual
         [arityMessage "f" 2 1]
-        (arityMessages "let rec f 0 y = y\nlet rec f x = y => 99\nmain = 1\n"),
+        (arityMessages """
+          let rec f 0 y = y
+          let rec f x = y => 99
+          main = 1
+          """),
     ),
     (
       "top-level let rec, wide clause second",
       expectEqual
         [arityMessage "f" 1 2]
-        (arityMessages "let rec f x = y => 99\nlet rec f 0 y = y\nmain = 1\n"),
+        (arityMessages """
+          let rec f x = y => 99
+          let rec f 0 y = y
+          main = 1
+          """),
     ),
     (
       "top-level let rec after a plain clause",
       expectEqual
         [arityMessage "f" 2 1]
-        (arityMessages "f 0 y = y\nlet rec f x = y => 99\nmain = 1\n"),
+        (arityMessages """
+          f 0 y = y
+          let rec f x = y => 99
+          main = 1
+          """),
     ),
     (
       "top-level plain clause after a let rec",
       expectEqual
         [arityMessage "f" 1 2]
-        (arityMessages "let rec f x = y => 99\nf 0 y = y\nmain = 1\n"),
+        (arityMessages """
+          let rec f x = y => 99
+          f 0 y = y
+          main = 1
+          """),
     ),
     (
       "where-local, narrow clause second",
       expectEqual
         [arityMessage "go" 2 1]
         (arityMessages
-          "h n = go n 5\n  where\n    go 0 y = y\n    go x = y => 99\nmain = 1\n"),
+          """
+            h n = go n 5
+              where
+                go 0 y = y
+                go x = y => 99
+            main = 1
+            """),
     ),
     (
       "where-local, wide clause second",
       expectEqual
         [arityMessage "go" 1 2]
         (arityMessages
-          "h n = go n 5\n  where\n    go x = y => 99\n    go 0 y = y\nmain = 1\n"),
+          """
+            h n = go n 5
+              where
+                go x = y => 99
+                go 0 y = y
+            main = 1
+            """),
     ),
     (
       "impl method, narrow clause second",
       expectEqual
         [arityMessage "pick" 2 1]
         (arityMessages
-          "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick 0 y = y\n  pick x = y => 99\nmain = 1\n"),
+          """
+            interface P a where
+              pick : a -> Int -> Int
+            impl P Int where
+              pick 0 y = y
+              pick x = y => 99
+            main = 1
+            """),
     ),
     (
       "impl method, wide clause second",
       expectEqual
         [arityMessage "pick" 1 2]
         (arityMessages
-          "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick x = y => 99\n  pick 0 y = y\nmain = 1\n"),
+          """
+            interface P a where
+              pick : a -> Int -> Int
+            impl P Int where
+              pick x = y => 99
+              pick 0 y = y
+            main = 1
+            """),
     ),
     (
       "interface default, narrow clause second",
       expectEqual
         [arityMessage "pick" 2 1]
         (arityMessages
-          "interface P a where\n  pick : a -> Int -> Int\n  pick _ 0 = 7\n  pick _ = y => 99\nmain = 1\n"),
+          """
+            interface P a where
+              pick : a -> Int -> Int
+              pick _ 0 = 7
+              pick _ = y => 99
+            main = 1
+            """),
     ),
     (
       "interface default, wide clause second",
       expectEqual
         [arityMessage "pick" 1 2]
         (arityMessages
-          "interface P a where\n  pick : a -> Int -> Int\n  pick _ = y => 99\n  pick _ 0 = 7\nmain = 1\n"),
+          """
+            interface P a where
+              pick : a -> Int -> Int
+              pick _ = y => 99
+              pick _ 0 = 7
+            main = 1
+            """),
     ),
   ]
 
@@ -1273,28 +1546,54 @@ test "the arity error is located at the first clause that differs" =
     [(3, 0, 1)]
     (sigErrorSpans
       "R-CLAUSE-ARITY"
-      "f : Int -> Int -> Int\nf 0 y = y\nf x = y => 99\nmain = 1\n")
+      """
+        f : Int -> Int -> Int
+        f 0 y = y
+        f x = y => 99
+        main = 1
+        """)
 
 test "equal arities, an eta-reduced single clause and a nullary value are accepted" = expectEach
   [
     (
       "equal",
-      expectEqual [] (arityMessages "f 0 y = y\nf x y = x\nmain = 1\n"),
+      expectEqual [] (arityMessages """
+        f 0 y = y
+        f x y = x
+        main = 1
+        """),
     ),
-    ("eta", expectEqual [] (arityMessages "f x = y => x + y\nmain = 1\n")),
+    ("eta", expectEqual [] (arityMessages """
+      f x = y => x + y
+      main = 1
+      """)),
     (
       "equal in a top-level let rec",
       expectEqual
         []
-        (arityMessages "let rec f 0 y = y\nlet rec f x y = x\nmain = 1\n"),
+        (arityMessages """
+          let rec f 0 y = y
+          let rec f x y = x
+          main = 1
+          """),
     ),
-    ("nullary", expectEqual [] (arityMessages "v = 4\nmain = 1\n")),
+    ("nullary", expectEqual [] (arityMessages """
+      v = 4
+      main = 1
+      """)),
     (
       "equal in an impl",
       expectEqual
         []
         (arityMessages
-          "interface P a where\n  pick : a -> Int -> Int\nimpl P Int where\n  pick 0 y = y\n  pick x y = x\nmain = 1\n"),
+          """
+            interface P a where
+              pick : a -> Int -> Int
+            impl P Int where
+              pick 0 y = y
+              pick x y = x
+            main = 1
+            """),
     ),
   ]
 
@@ -1464,13 +1763,22 @@ test "a top-level reference holds the module's own identity, and a local binder 
   [
     expectEqual
       [declRef NsValue "m" "g"]
-      (refsOf "g" (stampedWith "m" "g = 1\nf = g + 1\n")),
+      (refsOf "g" (stampedWith "m" """
+        g = 1
+        f = g + 1
+        """)),
     expectEqual
       [declRef NsValue "core" "g"]
-      (refsOf "g" (stampedWith "" "g = 1\nf = g + 1\n")),
+      (refsOf "g" (stampedWith "" """
+        g = 1
+        f = g + 1
+        """)),
     expectEqual
       [True]
-      (map isLocalRef (refsOf "g" (stampedWith "m" "g = 1\nf g = g\n"))),
+      (map isLocalRef (refsOf "g" (stampedWith "m" """
+        g = 1
+        f g = g
+        """))),
   ]
 
 ownModuleName : TyConOrigin -> Option String
@@ -2941,7 +3249,10 @@ cv : Int
 cv = bv
 """),
   ),
-  ("d", desugar (parse "dv : Int\ndv = 3\n")),
+  ("d", desugar (parse """
+    dv : Int
+    dv = 3
+    """)),
 ]
 
 test "the rejected set is each module with an error and each importer of one, transitively" =
@@ -2985,7 +3296,10 @@ test "reusing a library check preserves project and entry body diagnostics" =
     (snd (programView checked))
 
 test "a checked library keeps its import errors and its public method exports" =
-  let base = desugar (parse "export shared = 1\nsecret = 2\n")
+  let base = desugar (parse """
+    export shared = 1
+    secret = 2
+    """)
   let lib =
     desugar
       (parse
@@ -2996,7 +3310,10 @@ export interface Voice a where
 interface Hidden a where
   whisper : a -> Int
 """)
-  let entry = desugar (parse "import lib.{speak}\nmain = speak\n")
+  let entry = desugar (parse """
+    import lib.{speak}
+    main = speak
+    """)
   let graph = [("base", base), ("lib", lib), ("entry", entry)]
   let view result =
     let errors =

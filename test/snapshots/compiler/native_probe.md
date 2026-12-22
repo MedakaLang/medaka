@@ -1,5 +1,5 @@
 # META
-source_lines=499
+source_lines=507
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -47,6 +47,7 @@ import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert}
 import tools.probe_backend.{
   ProbeBackend,
   buildProbe,
+  probeBackendOf,
   probeLinksLibraries,
   probeNamed,
   runProbeWith,
@@ -69,7 +70,9 @@ import tools.probe_transcript.{
   withRegions,
   withTarget,
 }
-import tools.doctest.{Example, ExResult, RunResult(..), buildDetailsFrom}
+import tools.doctest.{
+  DoctestBatch(..), Engine, ExResult, RunResult(..), buildDetailsFrom
+}
 import tools.native_doctest.{
   doctestProbePrefixes,
   doctestRendered,
@@ -103,6 +106,14 @@ import tools.prop_runner.{PropResult, PropRequest}
 public export data NativeArmResults =
   NativeArmResults ProbeBackend RunResult (List PropResult) (List ExResult) (List (List ExResult))
 
+-- The merged probe's results when [engine] built it.  A probe one backend
+-- built never stands for another engine's run.
+export
+armResultsFor : Engine -> Option NativeArmResults -> Option NativeArmResults
+armResultsFor engine (Some (arms@(NativeArmResults backend _ _ _ _)))
+  | probeBackendOf engine == Some backend = Some arms
+armResultsFor _ _ = None
+
 -- The native property runner a caller's property phase reaches with its final
 -- requests: the target and its source, the plan modules, the requests.  The
 -- caller passes the target and source it holds; the merged probe's own leaf
@@ -112,7 +123,7 @@ export type NativePropLeaf = String -> String -> List PlanModule -> List PropReq
 -- One arm of the file.  A test arm numbers its tests from its first index, so
 -- the ordinary tests and each pinned test bind distinct names in one program.
 data Arm =
-  | DocArm (List Example) (List (Result String (List Decl)))
+  | DocArm DoctestBatch
   | TestArm Int (List (String, Int, Expr))
   | PropArm NativePropPlan (List PlanModule)
 
@@ -121,8 +132,7 @@ data ArmOut =
   | TestOut (List ExResult)
   | PropOut (List PropResult)
 
--- `docArm` is the examples and their synth results, when the doctest phase
--- runs; `testArm` the ordinary tests and the tests pinned as an expected native
+-- `docArm` is the examples with their bindings, when the doctest phase runs; `testArm` the ordinary tests and the tests pinned as an expected native
 -- error, when the `test "…"` phase runs.  `props` runs the caller's native
 -- property phase on the leaf it is given: the property plan is decided there,
 -- so the build happens when the leaf is reached with work to run, and after the
@@ -132,7 +142,7 @@ runMergedNativeArms : ProbeBackend ->
   String ->
   String ->
   List Decl ->
-  Option (List Example, List (Result String (List Decl))) ->
+  Option DoctestBatch ->
   Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   (NativePropLeaf -> <IO> List PropResult) ->
   <IO> NativeArmResults
@@ -179,9 +189,9 @@ mergedPropLeaf backend held target tsrc userDecls fixed _ _ modules requests =
           held := Some outs
           propOut outs
 
-docArms : Option (List Example, List (Result String (List Decl))) -> List Arm
+docArms : Option DoctestBatch -> List Arm
 docArms None = []
-docArms (Some (examples, synthResults)) = [DocArm examples synthResults]
+docArms (Some batch) = [DocArm batch]
 
 testArms : Option (List (String, Int, Expr), List (String, Int, Expr)) ->
   List Arm
@@ -330,7 +340,7 @@ armRegions nonce tsrc = go
         TestArm first tests => testRegions nonce first tests start
         PropArm plan _ =>
           propRegions nonce tsrc plan (sectionDecls section) start
-        DocArm _ _ => []
+        DocArm _ => []
       here ++ go (start + linesIn (sectionDecls section)) rest
 
 distinctLines : List String -> OrdMap Unit -> List String
@@ -373,7 +383,7 @@ runSections : ProbeBackend ->
   List Arm ->
   List Section ->
   <IO> List ArmOut
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 10 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 runSections backend splice target tsrc userDecls nonce outPath k (arm :: arms) (section :: sections) =
   let out =
@@ -436,8 +446,8 @@ runSection backend splice target tsrc userDecls nonce outPath k arm prefix =
     Err _ => armAlone backend target tsrc userDecls arm
 
 armSection : String -> Arm -> Section
-armSection nonce (DocArm examples synthResults) =
-  doctestSection nonce examples synthResults
+armSection nonce (DocArm batch) =
+  doctestSection nonce batch.examples batch.bindings
 armSection nonce (TestArm first tests) = testSection nonce first tests
 armSection nonce (PropArm plan modules) = propSection nonce modules plan
 
@@ -450,12 +460,10 @@ armDecode : ProbeBackend ->
   (Int, String, String) ->
   (List String -> <IO> Result String (Int, String, String)) ->
   <IO> ArmOut
-armDecode backend nonce (DocArm examples synthResults) (code, out, errOut) _ =
-  DocOut
-    (buildDetailsFrom
-      (doctestRendered backend nonce examples synthResults code out errOut)
-      synthResults
-      examples)
+armDecode backend nonce (DocArm batch) (code, out, errOut) _ =
+  let DoctestBatch { examples, bindings } = batch
+  let rendered = doctestRendered backend nonce examples bindings code out errOut
+  DocOut (buildDetailsFrom rendered batch)
 armDecode backend nonce (TestArm first tests) ran rerun =
   TestOut (testResultsResumed backend nonce first tests ran rerun)
 armDecode backend nonce (PropArm plan _) (code, out, errOut) _ =
@@ -463,8 +471,8 @@ armDecode backend nonce (PropArm plan _) (code, out, errOut) _ =
 
 -- The arm on its own probe, exactly as its engine runs it outside a merge.
 armAlone : ProbeBackend -> String -> String -> List Decl -> Arm -> <IO> ArmOut
-armAlone backend target tsrc userDecls (DocArm examples synthResults) =
-  DocOut (runNativeDoctests backend target tsrc userDecls examples synthResults)
+armAlone backend target tsrc userDecls (DocArm batch) =
+  DocOut (runNativeDoctests backend target tsrc userDecls batch)
 armAlone backend target tsrc _ (TestArm _ tests) =
   TestOut (runNativeTests backend target tsrc tests)
 armAlone backend target tsrc _ (PropArm plan modules) =
@@ -510,25 +518,28 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropRequest" false))))
 (DData Public "NativeArmResults" () ((variant "NativeArmResults" (ConPos (TyCon "ProbeBackend") (TyCon "RunResult") (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))) ())
+(DTypeSig true "armResultsFor" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyApp (TyCon "Option") (TyCon "NativeArmResults")))))
+(DFunDef false "armResultsFor" ((PVar "engine") (PCon "Some" (PAs "arms" (PCon "NativeArmResults" (PVar "backend") PWild PWild PWild PWild)))) (EIf (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "engine")) (EApp (EVar "Some") (EVar "backend"))) (EApp (EVar "Some") (EVar "arms")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "armResultsFor" (PWild PWild) (EVar "None"))
 (DTypeAlias true "NativePropLeaf" () (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DData Private "Arm" () ((variant "DocArm" (ConPos (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))) (variant "TestArm" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (variant "PropArm" (ConPos (TyCon "NativePropPlan") (TyApp (TyCon "List") (TyCon "PlanModule"))))) ())
+(DData Private "Arm" () ((variant "DocArm" (ConPos (TyCon "DoctestBatch"))) (variant "TestArm" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (variant "PropArm" (ConPos (TyCon "NativePropPlan") (TyApp (TyCon "List") (TyCon "PlanModule"))))) ())
 (DData Private "ArmOut" () ((variant "DocOut" (ConPos (TyCon "RunResult"))) (variant "TestOut" (ConPos (TyApp (TyCon "List") (TyCon "ExResult")))) (variant "PropOut" (ConPos (TyApp (TyCon "List") (TyCon "PropResult"))))) ())
-(DTypeSig true "runMergedNativeArms" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyFun (TyFun (TyCon "NativePropLeaf") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))) (TyEffect ("IO") None (TyCon "NativeArmResults"))))))))))
+(DTypeSig true "runMergedNativeArms" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "DoctestBatch")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyFun (TyFun (TyCon "NativePropLeaf") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))) (TyEffect ("IO") None (TyCon "NativeArmResults"))))))))))
 (DFunDef false "runMergedNativeArms" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "docArm") (PVar "testArm") (PVar "props")) (EBlock (DoLet false false (PVar "fixed") (EBinOp "++" (EApp (EVar "docArms") (EVar "docArm")) (EApp (EVar "testArms") (EVar "testArm")))) (DoLet false false (PVar "held") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "propRows") (EApp (EVar "props") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mergedPropLeaf") (EVar "backend")) (EVar "held")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "fixed")))) (DoLet false false (PVar "outs") (EMatch (EUnOp "!" (EVar "held")) (arm (PCon "Some" (PVar "ran")) () (EVar "ran")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runArms") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "fixed"))))) (DoLet false false (PTuple (PVar "ordinary") (PVar "pinned")) (EMatch (EApp (EVar "testOuts") (EVar "outs")) (arm (PList) () (ETuple (EListLit) (EListLit))) (arm (PCons (PVar "batch") (PVar "each")) () (ETuple (EVar "batch") (EVar "each"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "NativeArmResults") (EVar "backend")) (EApp (EVar "doctestOut") (EVar "outs"))) (EVar "propRows")) (EVar "ordinary")) (EVar "pinned")))))
 (DTypeSig false "mergedPropLeaf" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ArmOut")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))
 (DFunDef false "mergedPropLeaf" ((PVar "backend") (PVar "held") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "fixed") PWild PWild (PVar "modules") (PVar "requests")) (EMatch (EUnOp "!" (EVar "held")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "runNativePlannedPropRequests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "plan") (EApp (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))) (DoExpr (EMatch (EApp (EVar "nativePropsSettled") (EVar "plan")) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "outs") (EApp (EApp (EApp (EApp (EApp (EVar "runArms") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EBinOp "++" (EVar "fixed") (EListLit (EApp (EApp (EVar "PropArm") (EVar "plan")) (EVar "modules")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "held")) (EApp (EVar "Some") (EVar "outs")))) (DoExpr (EApp (EVar "propOut") (EVar "outs")))))))))))
-(DTypeSig false "docArms" (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))) (TyApp (TyCon "List") (TyCon "Arm"))))
+(DTypeSig false "docArms" (TyFun (TyApp (TyCon "Option") (TyCon "DoctestBatch")) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "docArms" ((PCon "None")) (EListLit))
-(DFunDef false "docArms" ((PCon "Some" (PTuple (PVar "examples") (PVar "synthResults")))) (EListLit (EApp (EApp (EVar "DocArm") (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "docArms" ((PCon "Some" (PVar "batch"))) (EListLit (EApp (EVar "DocArm") (EVar "batch"))))
 (DTypeSig false "testArms" (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "testArms" ((PCon "None")) (EListLit))
 (DFunDef false "testArms" ((PCon "Some" (PTuple (PVar "ordinary") (PVar "pinned")))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (ELit (LInt 0))) (EVar "ordinary")) (EApp (EApp (EVar "pinnedArms") (EApp (EVar "listLen") (EVar "ordinary"))) (EVar "pinned"))))
@@ -554,7 +565,7 @@ propResult _ = None
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionDecls" ((PVar "section")) (EBinOp "++" (EFieldAccess (EVar "section") "secDecls") (EListLit (ELit (LString "")))))
 (DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region")))))))
-(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
+(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
 (DTypeSig false "distinctLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "distinctLines" ((PList) PWild) (EListLit))
 (DFunDef false "distinctLines" ((PCons (PVar "l") (PVar "rest")) (PVar "seen")) (EIf (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "l")) (EVar "seen"))) (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "l")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -576,15 +587,15 @@ propResult _ = None
 (DTypeSig false "runSection" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Arm") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ArmOut")))))))))))))
 (DFunDef false "runSection" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PVar "arm") (PVar "prefix")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "target")) (EVar "outPath"))) (DoLet false false (PVar "probePath") (EApp (EApp (EVar "mergedEntryPath") (EApp (EVar "dirOf") (EVar "outPath"))) (EVar "target"))) (DoLet false true (PVar "run") (ELam ((PVar "arguments")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (ETuple (EVar "code") (EVar "out") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EVar "probePath")) (EVar "splice")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString ""))))) (EVar "arguments"))))) (DoExpr (EMatch (EApp (EVar "run") (EListLit)) (arm (PCon "Ok" (PAs "ran" (PTuple PWild (PVar "out") PWild))) () (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EVar "prefix"))) (EApp (EVar "splitNl") (EVar "out"))) (EApp (EApp (EApp (EApp (EApp (EVar "armDecode") (EVar "backend")) (EVar "nonce")) (EVar "arm")) (EVar "ran")) (EVar "run")) (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))))))
 (DTypeSig false "armSection" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Section"))))
-(DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "examples") (PVar "synthResults"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EVar "examples")) (EVar "synthResults")))
+(DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "batch"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EFieldAccess (EVar "batch") "examples")) (EFieldAccess (EVar "batch") "bindings")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests"))) (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (EVar "first")) (EVar "tests")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EApp (EApp (EVar "propSection") (EVar "nonce")) (EVar "modules")) (EVar "plan")))
 (DTypeSig false "armDecode" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyCon "ArmOut"))))))))
-(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "examples") (PVar "synthResults")) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EApp (EVar "DocOut") (EApp (EApp (EApp (EVar "buildDetailsFrom") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "synthResults")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (EVar "synthResults")) (EVar "examples"))))
+(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "batch")) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "bindings")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (DoExpr (EApp (EVar "DocOut") (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch"))))))
 (DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests")) (PVar "ran") (PVar "rerun")) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testResultsResumed") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun"))))
 (DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "PropArm" (PVar "plan") PWild) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultsFromRun") (EVar "backend")) (EVar "nonce")) (EVar "plan")) (EVar "code")) (EVar "out")) (EVar "errOut"))))
 (DTypeSig false "armAlone" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Arm") (TyEffect ("IO") None (TyCon "ArmOut"))))))))
-(DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PCon "DocArm" (PVar "examples") (PVar "synthResults"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PCon "DocArm" (PVar "batch"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "batch"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") PWild (PCon "TestArm" PWild (PVar "tests"))) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "tests"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") PWild (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "plan"))))
 (DTypeSig false "armOuts" (TyFun (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -614,25 +625,28 @@ propResult _ = None
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "joinNl" false) (mem "splitNl" false) (mem "startsWith" false) (mem "listLen" false))))
 (DUse false (UseGroup ("list") ((mem "zip" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false))))
-(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
+(DUse false (UseGroup ("tools" "probe_backend") ((mem "ProbeBackend" false) (mem "buildProbe" false) (mem "probeBackendOf" false) (mem "probeLinksLibraries" false) (mem "probeNamed" false) (mem "runProbeWith" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Region" false) (mem "Section" true) (mem "Splice" false) (mem "declsStart" false) (mem "linesIn" false) (mem "freshProbeNonce" false) (mem "mintNonce" false) (mem "probeNameNonce" false) (mem "runtimeAlias" false) (mem "runtimeDependencyName" false) (mem "runtimeShimModule" false) (mem "envAlias" false) (mem "envShimModule" false) (mem "spliceAfter" false) (mem "withRegions" false) (mem "withTarget" false))))
-(DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
+(DUse false (UseGroup ("tools" "doctest") ((mem "DoctestBatch" true) (mem "Engine" false) (mem "ExResult" false) (mem "RunResult" true) (mem "buildDetailsFrom" false))))
 (DUse false (UseGroup ("tools" "native_doctest") ((mem "doctestProbePrefixes" false) (mem "doctestRendered" false) (mem "doctestSection" false) (mem "runNativeDoctests" false))))
 (DUse false (UseGroup ("tools" "native_test_decls") ((mem "runNativeTests" false) (mem "testProbePrefixes" false) (mem "testRegions" false) (mem "testResultsResumed" false) (mem "testSection" false))))
 (DUse false (UseGroup ("tools" "native_props") ((mem "NativePropPlan" false) (mem "nativePropsSettled" false) (mem "planNativePropRequests" false) (mem "propProbePrefixes" false) (mem "propRegions" false) (mem "propResultsFromRun" false) (mem "propSection" false) (mem "runNativePlannedPropRequests" false) (mem "runNativePropPlan" false))))
 (DUse false (UseGroup ("tools" "prop_plan") ((mem "PlanModule" false))))
 (DUse false (UseGroup ("tools" "prop_runner") ((mem "PropResult" false) (mem "PropRequest" false))))
 (DData Public "NativeArmResults" () ((variant "NativeArmResults" (ConPos (TyCon "ProbeBackend") (TyCon "RunResult") (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "ExResult")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))) ())
+(DTypeSig true "armResultsFor" (TyFun (TyCon "Engine") (TyFun (TyApp (TyCon "Option") (TyCon "NativeArmResults")) (TyApp (TyCon "Option") (TyCon "NativeArmResults")))))
+(DFunDef false "armResultsFor" ((PVar "engine") (PCon "Some" (PAs "arms" (PCon "NativeArmResults" (PVar "backend") PWild PWild PWild PWild)))) (EIf (EBinOp "==" (EApp (EVar "probeBackendOf") (EVar "engine")) (EApp (EVar "Some") (EVar "backend"))) (EApp (EVar "Some") (EVar "arms")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "armResultsFor" (PWild PWild) (EVar "None"))
 (DTypeAlias true "NativePropLeaf" () (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DData Private "Arm" () ((variant "DocArm" (ConPos (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))) (variant "TestArm" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (variant "PropArm" (ConPos (TyCon "NativePropPlan") (TyApp (TyCon "List") (TyCon "PlanModule"))))) ())
+(DData Private "Arm" () ((variant "DocArm" (ConPos (TyCon "DoctestBatch"))) (variant "TestArm" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (variant "PropArm" (ConPos (TyCon "NativePropPlan") (TyApp (TyCon "List") (TyCon "PlanModule"))))) ())
 (DData Private "ArmOut" () ((variant "DocOut" (ConPos (TyCon "RunResult"))) (variant "TestOut" (ConPos (TyApp (TyCon "List") (TyCon "ExResult")))) (variant "PropOut" (ConPos (TyApp (TyCon "List") (TyCon "PropResult"))))) ())
-(DTypeSig true "runMergedNativeArms" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))) (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyFun (TyFun (TyCon "NativePropLeaf") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))) (TyEffect ("IO") None (TyCon "NativeArmResults"))))))))))
+(DTypeSig true "runMergedNativeArms" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "Option") (TyCon "DoctestBatch")) (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyFun (TyFun (TyCon "NativePropLeaf") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult")))) (TyEffect ("IO") None (TyCon "NativeArmResults"))))))))))
 (DFunDef false "runMergedNativeArms" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "docArm") (PVar "testArm") (PVar "props")) (EBlock (DoLet false false (PVar "fixed") (EBinOp "++" (EApp (EVar "docArms") (EVar "docArm")) (EApp (EVar "testArms") (EVar "testArm")))) (DoLet false false (PVar "held") (EApp (EVar "Ref") (EVar "None"))) (DoLet false false (PVar "propRows") (EApp (EVar "props") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "mergedPropLeaf") (EVar "backend")) (EVar "held")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "fixed")))) (DoLet false false (PVar "outs") (EMatch (EUnOp "!" (EVar "held")) (arm (PCon "Some" (PVar "ran")) () (EVar "ran")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "runArms") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "fixed"))))) (DoLet false false (PTuple (PVar "ordinary") (PVar "pinned")) (EMatch (EApp (EVar "testOuts") (EVar "outs")) (arm (PList) () (ETuple (EListLit) (EListLit))) (arm (PCons (PVar "batch") (PVar "each")) () (ETuple (EVar "batch") (EDictApp "each"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "NativeArmResults") (EVar "backend")) (EApp (EVar "doctestOut") (EVar "outs"))) (EVar "propRows")) (EVar "ordinary")) (EVar "pinned")))))
 (DTypeSig false "mergedPropLeaf" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ArmOut")))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Arm")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "PropResult"))))))))))))))
 (DFunDef false "mergedPropLeaf" ((PVar "backend") (PVar "held") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "fixed") PWild PWild (PVar "modules") (PVar "requests")) (EMatch (EUnOp "!" (EVar "held")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "runNativePlannedPropRequests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "plan") (EApp (EApp (EApp (EApp (EApp (EVar "planNativePropRequests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "requests"))) (DoExpr (EMatch (EApp (EVar "nativePropsSettled") (EVar "plan")) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "outs") (EApp (EApp (EApp (EApp (EApp (EVar "runArms") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EBinOp "++" (EVar "fixed") (EListLit (EApp (EApp (EVar "PropArm") (EVar "plan")) (EVar "modules")))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "held")) (EApp (EVar "Some") (EVar "outs")))) (DoExpr (EApp (EVar "propOut") (EVar "outs")))))))))))
-(DTypeSig false "docArms" (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))))) (TyApp (TyCon "List") (TyCon "Arm"))))
+(DTypeSig false "docArms" (TyFun (TyApp (TyCon "Option") (TyCon "DoctestBatch")) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "docArms" ((PCon "None")) (EListLit))
-(DFunDef false "docArms" ((PCon "Some" (PTuple (PVar "examples") (PVar "synthResults")))) (EListLit (EApp (EApp (EVar "DocArm") (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "docArms" ((PCon "Some" (PVar "batch"))) (EListLit (EApp (EVar "DocArm") (EVar "batch"))))
 (DTypeSig false "testArms" (TyFun (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Expr"))))) (TyApp (TyCon "List") (TyCon "Arm"))))
 (DFunDef false "testArms" ((PCon "None")) (EListLit))
 (DFunDef false "testArms" ((PCon "Some" (PTuple (PVar "ordinary") (PVar "pinned")))) (EBinOp "::" (EApp (EApp (EVar "TestArm") (ELit (LInt 0))) (EVar "ordinary")) (EApp (EApp (EVar "pinnedArms") (EApp (EVar "listLen") (EVar "ordinary"))) (EVar "pinned"))))
@@ -658,7 +672,7 @@ propResult _ = None
 (DTypeSig false "sectionDecls" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "sectionDecls" ((PVar "section")) (EBinOp "++" (EFieldAccess (EVar "section") "secDecls") (EListLit (ELit (LString "")))))
 (DTypeSig false "armRegions" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Arm") (TyCon "Section"))) (TyApp (TyCon "List") (TyCon "Region")))))))
-(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
+(DFunDef false "armRegions" ((PVar "nonce") (PVar "tsrc")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "start") (PCons (PTuple (PVar "arm") (PVar "section")) (PVar "rest"))) (EBlock (DoLet false false (PVar "here") (EMatch (EVar "arm") (arm (PCon "TestArm" (PVar "first") (PVar "tests")) () (EApp (EApp (EApp (EApp (EVar "testRegions") (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "start"))) (arm (PCon "PropArm" (PVar "plan") PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "propRegions") (EVar "nonce")) (EVar "tsrc")) (EVar "plan")) (EApp (EVar "sectionDecls") (EVar "section"))) (EVar "start"))) (arm (PCon "DocArm" PWild) () (EListLit)))) (DoExpr (EBinOp "++" (EVar "here") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "start") (EApp (EVar "linesIn") (EApp (EVar "sectionDecls") (EVar "section"))))) (EVar "rest")))))))) (EVar "go")))
 (DTypeSig false "distinctLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "distinctLines" ((PList) PWild) (EListLit))
 (DFunDef false "distinctLines" ((PCons (PVar "l") (PVar "rest")) (PVar "seen")) (EIf (EBinOp "||" (EBinOp "==" (EVar "l") (ELit (LString ""))) (EApp (EApp (EVar "omHasKey") (EVar "l")) (EVar "seen"))) (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EVar "seen")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EVar "distinctLines") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "l")) (ELit LUnit)) (EVar "seen")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -680,15 +694,15 @@ propResult _ = None
 (DTypeSig false "runSection" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Splice") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Arm") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ArmOut")))))))))))))
 (DFunDef false "runSection" ((PVar "backend") (PVar "splice") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PVar "nonce") (PVar "outPath") (PVar "k") (PVar "arm") (PVar "prefix")) (EBlock (DoLet false false (PVar "paths") (EApp (EApp (EVar "probeBuildPaths") (EVar "target")) (EVar "outPath"))) (DoLet false false (PVar "probePath") (EApp (EApp (EVar "mergedEntryPath") (EApp (EVar "dirOf") (EVar "outPath"))) (EVar "target"))) (DoLet false true (PVar "run") (ELam ((PVar "arguments")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "code") (PVar "out") (PVar "errOut"))) (ETuple (EVar "code") (EVar "out") (EApp (EApp (EApp (EApp (EVar "probeNamed") (EVar "probePath")) (EVar "splice")) (EVar "target")) (EVar "errOut"))))) (EApp (EApp (EApp (EApp (EVar "runProbeWith") (EVar "backend")) (EVar "paths")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "selectorVar") (EVar "nonce")))) (ELit (LString "="))) (EApp (EVar "$core.display") (EApp (EVar "sectionKey") (EVar "k")))) (ELit (LString ""))))) (EVar "arguments"))))) (DoExpr (EMatch (EApp (EVar "run") (EListLit)) (arm (PCon "Ok" (PAs "ran" (PTuple PWild (PVar "out") PWild))) () (EIf (EApp (EApp (EVar "anyList") (EApp (EVar "startsWith") (EVar "prefix"))) (EApp (EVar "splitNl") (EVar "out"))) (EApp (EApp (EApp (EApp (EApp (EVar "armDecode") (EVar "backend")) (EVar "nonce")) (EVar "arm")) (EVar "ran")) (EVar "run")) (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))) (arm (PCon "Err" PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "armAlone") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "arm")))))))
 (DTypeSig false "armSection" (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyCon "Section"))))
-(DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "examples") (PVar "synthResults"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EVar "examples")) (EVar "synthResults")))
+(DFunDef false "armSection" ((PVar "nonce") (PCon "DocArm" (PVar "batch"))) (EApp (EApp (EApp (EVar "doctestSection") (EVar "nonce")) (EFieldAccess (EVar "batch") "examples")) (EFieldAccess (EVar "batch") "bindings")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests"))) (EApp (EApp (EApp (EVar "testSection") (EVar "nonce")) (EVar "first")) (EVar "tests")))
 (DFunDef false "armSection" ((PVar "nonce") (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EApp (EApp (EVar "propSection") (EVar "nonce")) (EVar "modules")) (EVar "plan")))
 (DTypeSig false "armDecode" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "Arm") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))) (TyEffect ("IO") None (TyCon "ArmOut"))))))))
-(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "examples") (PVar "synthResults")) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EApp (EVar "DocOut") (EApp (EApp (EApp (EVar "buildDetailsFrom") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "synthResults")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (EVar "synthResults")) (EVar "examples"))))
+(DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "DocArm" (PVar "batch")) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EBlock (DoLet false false (PRec "DoctestBatch" ((rf "examples" None) (rf "bindings" None)) false) (EVar "batch")) (DoLet false false (PVar "rendered") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "doctestRendered") (EVar "backend")) (EVar "nonce")) (EVar "examples")) (EVar "bindings")) (EVar "code")) (EVar "out")) (EVar "errOut"))) (DoExpr (EApp (EVar "DocOut") (EApp (EApp (EVar "buildDetailsFrom") (EVar "rendered")) (EVar "batch"))))))
 (DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "TestArm" (PVar "first") (PVar "tests")) (PVar "ran") (PVar "rerun")) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "testResultsResumed") (EVar "backend")) (EVar "nonce")) (EVar "first")) (EVar "tests")) (EVar "ran")) (EVar "rerun"))))
 (DFunDef false "armDecode" ((PVar "backend") (PVar "nonce") (PCon "PropArm" (PVar "plan") PWild) (PTuple (PVar "code") (PVar "out") (PVar "errOut")) PWild) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "propResultsFromRun") (EVar "backend")) (EVar "nonce")) (EVar "plan")) (EVar "code")) (EVar "out")) (EVar "errOut"))))
 (DTypeSig false "armAlone" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Arm") (TyEffect ("IO") None (TyCon "ArmOut"))))))))
-(DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PCon "DocArm" (PVar "examples") (PVar "synthResults"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "examples")) (EVar "synthResults"))))
+(DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PVar "userDecls") (PCon "DocArm" (PVar "batch"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "userDecls")) (EVar "batch"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") PWild (PCon "TestArm" PWild (PVar "tests"))) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "tests"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") PWild (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "plan"))))
 (DTypeSig false "armOuts" (TyFun (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyVar "a")))))

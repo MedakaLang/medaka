@@ -663,12 +663,12 @@ noSrcLines = SrcLines "" (arrayFromList [])
 -- The offsets just past each `\n` byte at or after `i`.  A `\n` byte is never
 -- part of a multi-byte character, so each offset is a character boundary.
 lineStartsFrom : ByteBlock -> Int -> Int -> List Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lineStartsFrom bytes n i
-  | i >= n = []
-  | byteBlockGetUnsafe i bytes == 10 = i + 1 :: lineStartsFrom bytes n (i + 1)
-  | otherwise = lineStartsFrom bytes n (i + 1)
+lineStartsFrom bytes n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | byteBlockGetUnsafe i bytes == 10 = i + 1 :: go (i + 1)
+      | otherwise = go (i + 1)
 
 -- 1-based Nth line, or None if out of range.
 nthLineArr : SrcLines -> Int -> Option String
@@ -1542,12 +1542,12 @@ putBucket : String ->
   List Diag ->
   List (String, List Diag) ->
   List (String, List Diag)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-putBucket f v [] = [(f, v)]
-putBucket f v ((k, old) :: rest)
-  | k == f = (f, v) :: rest
-  | otherwise = (k, old) :: putBucket f v rest
+putBucket f v xs0 = go xs0
+  where
+    go [] = [(f, v)]
+    go ((k, old) :: rest)
+      | k == f = (f, v) :: rest
+      | otherwise = (k, old) :: go rest
 
 -- Append one diagnostic to a file's bucket (seeding the bucket if absent).
 pushDiag : String ->
@@ -3576,13 +3576,13 @@ cjFoldIntoFile : String ->
   List Diag ->
   List (String, String, List Diag) ->
   List (String, String, List Diag)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-cjFoldIntoFile _ [] triples = triples
-cjFoldIntoFile _ _ [] = []
-cjFoldIntoFile path extra ((p, s, ds) :: rest)
-  | p == path = (p, s, ds ++ extra) :: rest
-  | otherwise = (p, s, ds) :: cjFoldIntoFile path extra rest
+cjFoldIntoFile _ [] triples0 = triples0
+cjFoldIntoFile path extra triples0 = go triples0
+  where
+    go [] = []
+    go ((p, s, ds) :: rest)
+      | p == path = (p, s, ds ++ extra) :: rest
+      | otherwise = (p, s, ds) :: go rest
 
 -- ── main shape (0.1.0 audit #3; #1236; #2413) ──────────────────────────────
 -- Every verb forces a zero-arg `main`; none applies one.  A zero-arg VALUE

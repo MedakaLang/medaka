@@ -94,7 +94,8 @@ import support.util.{
 }
 import list.{reverse}
 import types.route_key.{ifaceWordOf}
-import frontend.desugar.{mapChildren, mapExpr}
+import frontend.ast_walk.{mapChildExprs}
+import frontend.desugar.{mapExpr}
 import types.scopes as Scopes
 import types.runtime_grants.{fileGrantExterns}
 import map as IdMap
@@ -366,12 +367,12 @@ registerLocalGrants gctx name sch = match grantOrder sch
     let recOccs =
       optionOr [] (omLookup name gctx.graphRun.localAbs.lasRecOccs.value)
     each
-      (occ => setGrantOcc gctx (fst occ) GrantOcc {
+      ((ev, scope, _) => setGrantOcc gctx ev GrantOcc {
         goCallee = name,
         goCells = [],
         goRecIds = ids,
         goTrailing = None,
-        goChain = grantChainAt gctx (snd occ),
+        goChain = grantChainAt gctx scope,
       })
       recOccs
 
@@ -409,7 +410,7 @@ firstSpan (ELoc l _) = Some l
 firstSpan e =
   let found = Ref None
   let _ =
-    mapChildren
+    mapChildExprs
       (child =>
         match found.value
           None => found := firstSpan child
