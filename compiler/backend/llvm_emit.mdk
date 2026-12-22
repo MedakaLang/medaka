@@ -823,7 +823,7 @@ data Emit = Emit {
   -- the defined arity of every top-level binding, constructor and impl entry of
   -- the program being emitted (`core_ir_lower.programArities`)
   arities : ArityEnv,
-  globalsReg : Ref (List (String, (Bool, LTy))),
+  globalsReg : Ref (OrdMap (Bool, LTy)),
   gapMode : GapMode,
   gapLog : Ref (List String),
   curGapBind : Ref String,
@@ -866,12 +866,12 @@ data Emit = Emit {
   -- constant dict / closure cells already emitted, keyed by `constCellKey`
   -- (scope word + initializer text), so a cell is deduped only WITHIN the scope
   -- that minted it — see `constCellKey`.
-  dictConstCache : Ref (List (String, String)),
+  dictConstCache : Ref (OrdMap String),
   staticCells : Option (Ref (List (String, Int))),
   -- String-literal cells already emitted, keyed by `constCellKey` (scope word +
   -- literal text) and mapping to the minted global's name — see `emitLit`.
   strLitCache : Ref (OrdMap String),
-  closConstCache : Ref (List (String, String)),
+  closConstCache : Ref (OrdMap String),
   floatFwSet : Ref (List (String, (Int, List Int))),
   floatClosureFns : Ref (List String),
   -- the functions with a raw worker (`rawWorkerOf`), by name; built once per
@@ -1598,21 +1598,14 @@ ctorTypeOf e name = declaredCtorOwner e.constructorFacts name
 -- `emitVar` consults it (via lookupVarG) to lower a value-binding reference to a
 -- `load i64, ptr @mdk_g_<name>`; a module's initialiser computes each rhs and
 -- flips its flag.
-globalsRegRef : Emit -> Ref (List (String, (Bool, LTy)))
+globalsRegRef : Emit -> Ref (OrdMap (Bool, LTy))
 globalsRegRef e = e.globalsReg
 
--- mark a global initialised, recording the static type its rhs computed to.  Drops
--- any prior (uninitialised) entry for the name and prepends the resolved one.
+-- mark a global initialised, recording the static type its rhs computed to.
 markGlobalInit : Emit -> String -> LTy -> Unit
 markGlobalInit e name ty =
   let gr = globalsRegRef e
-  gr := (name, (True, ty)) :: dropAssoc name !gr
-
--- drop the first entry keyed `k` from an assoc list (keeps the rest in order).
-dropAssoc : String -> List (String, (Bool, LTy)) -> List (String, (Bool, LTy))
-dropAssoc _ [] = []
-dropAssoc k ((n, v) :: rest) =
-  if n == k then rest else (n, v) :: dropAssoc k rest
+  gr := omInsert name (True, ty) !gr
 
 ctorsOfType : Emit -> String -> List String
 ctorsOfType e ty = match omLookup ty e.constructorFacts.rosters
@@ -1870,7 +1863,7 @@ lookupVarG e env x = match omLookup x env
   Some (reg, LTU32U) => (tagU32 e reg, LTInt)
   Some (reg, LTI32U) => (tagI32 e reg, LTInt)
   Some vt => vt
-  None => match lookupAssoc x (globalsRegRef e).value
+  None => match omLookup x (globalsRegRef e).value
     Some (True, ty) =>
       let r = freshReg e
       let g = symRef e (LN.llvmName (LN.LUserGlobal x))
@@ -7721,14 +7714,14 @@ emitConstDictCell e headTag reqWords =
   let initBody =
     "\{ty} [i64 \{intToString headTag}\{constDictReqInits reqWords}]"
   let key = constCellKey e initBody
-  match lookupAssoc key !e.dictConstCache
+  match omLookup key !e.dictConstCache
     Some gname => "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
     None =>
       let gname = generatedName e LN.GenDictCell ""
       registerGlobal e False gname ty
       emitGlobal e "@\{gname} = internal constant \{initBody}"
       noteStaticCell e gname (n + 1)
-      e.dictConstCache := (key, gname) :: !e.dictConstCache
+      e.dictConstCache := omInsert key gname !e.dictConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
 -- The constant-cell cache key.  #2753 review S2-1: keying on the initializer text
@@ -8317,19 +8310,8 @@ emitClosureCell e hdr fields =
 --
 -- Cached by `constCellKey` in its own cache (NOT `dictConstCache` — different
 -- value domain, and sharing it would let a dict and a closure alias one global).
--- ⚠️ In practice this cache can never HIT: `lamName` is always minted from
--- `freshId` at the call site (`emitGroupBind`'s `mdk_lam.<scope>.<id>`,
--- `emitLamGo`'s and `emitLamPat`'s own for a capture-free user lambda, each
--- eta-wrapper's `mdk_eta_<name>.<scope>.<id>` / `mdk_etac_<name>.<scope>.<id>`),
--- so `initBody`'s
--- `ptrtoint` operand is globally unique per closure and no two initializers can
--- ever match.  Measured cost of the miss-only lookups (re-measured after S-1
--- routed capture-free user lambdas through this path too, not just eta-wrappers):
--- 902 `@mdk_cc_` globals in a full self-hosting `llvm_emit_modules_main` build of
--- this compiler, so up to ~406K miss comparisons (a linear scan against an
--- ever-growing list before each miss) — still a linear list scan per call, not
--- worth removing or restructuring, but the cache is dead weight, not working
--- dedup.
+-- In practice this cache never hits: `lamName` is minted from `freshId` at each
+-- call site, so the `ptrtoint` operand in `initBody` is unique per closure.
 emitConstClosureCell : Emit -> String -> Int -> String
 emitConstClosureCell e lamName arity =
   let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
@@ -8337,14 +8319,14 @@ emitConstClosureCell e lamName arity =
   let initBody =
     "[3 x i64] [i64 \{intToString arity}, i64 \{codePtr}, i64 \{vectorPtr}]"
   let key = constCellKey e initBody
-  match lookupAssoc key !e.closConstCache
+  match omLookup key !e.closConstCache
     Some gname => "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
     None =>
       let gname = generatedName e LN.GenCtorCell ""
       registerGlobal e False gname "[3 x i64]"
       emitGlobal e "@\{gname} = internal constant \{initBody}"
       noteStaticCell e gname 3
-      e.closConstCache := (key, gname) :: !e.closConstCache
+      e.closConstCache := omInsert key gname !e.closConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
 -- emitConstClosureCell as a closure value: the drop-in replacement for
@@ -12592,18 +12574,19 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 -- the initial globals registry: every value binding's name registered
 -- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
 -- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
-initGlobalsReg : List CBind -> List (String, (Bool, LTy))
-initGlobalsReg [] = []
-initGlobalsReg (b :: rest) = (bindName b, (False, LTInt)) :: initGlobalsReg rest
+initGlobalsReg : List CBind -> OrdMap (Bool, LTy)
+initGlobalsReg [] = omEmpty
+initGlobalsReg (b :: rest) =
+  omInsert (bindName b) (False, LTInt) (initGlobalsReg rest)
 
 -- a fully-initialised globals registry: every value binding registered `True` with
 -- a placeholder LTy.  The D4 gaps probe uses this so a function body referencing a
 -- top-level value binding resolves to a global load (no spurious gap) — the probe
 -- discards the emitted text, so the placeholder LTy is immaterial.
-initGlobalsRegReady : List CBind -> List (String, (Bool, LTy))
-initGlobalsRegReady [] = []
+initGlobalsRegReady : List CBind -> OrdMap (Bool, LTy)
+initGlobalsRegReady [] = omEmpty
 initGlobalsRegReady (b :: rest) =
-  (bindName b, (True, LTInt)) :: initGlobalsRegReady rest
+  omInsert (bindName b) (True, LTInt) (initGlobalsRegReady rest)
 
 -- emit a zero-initialised module global `@mdk_g_<name> = global i64 0` for each
 -- value binding (into the side buffer, like string-literal globals — LLVM module
@@ -13448,7 +13431,7 @@ optOmSize None = 0
 tableStats : Emit -> List (String, Int)
 tableStats e = [
   ("implEntries", listLen !e.implEntries),
-  ("globalsReg", listLen !e.globalsReg),
+  ("globalsReg", omSize !e.globalsReg),
   ("ctorType", omSize e.constructorFacts.owners),
   ("externArity", omSize e.externFacts),
   ("knownFnMap", optOmSize !e.knownFnMap),
@@ -14206,7 +14189,7 @@ emitProgramRecord input plan cp = emitProgramMode Record input plan cp
 -- default silently overwritten afterward (packet S-emit-input-record §5).
 data EmitStateConfig = EmitStateConfig {
   counter0 : Int,
-  globalsReg0 : List (String, (Bool, LTy)),
+  globalsReg0 : OrdMap (Bool, LTy),
   gapMode : GapMode,
   trmc : TrmcVerdicts,
   methodResults : OrdMap (OrdMap MethodResultFact),
@@ -14321,10 +14304,10 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     superCountGlobals = Ref omEmpty,
     sharedCallHelpers = Ref omEmpty,
     vectorArities = Ref [],
-    dictConstCache = Ref [],
+    dictConstCache = Ref omEmpty,
     staticCells = if hostsVm then Some (Ref []) else None,
     strLitCache = Ref omEmpty,
-    closConstCache = Ref [],
+    closConstCache = Ref omEmpty,
     floatFwSet = Ref [],
     floatClosureFns = Ref [],
     rawWorkers = Ref omEmpty,
@@ -14346,8 +14329,6 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     internalDefines = Ref omEmpty,
     orScope = Ref None,
   }
-  e.dictConstCache := []
-  e.closConstCache := []
   installKnownFnMap e (collectFns groups)
   installSigMap e (programSigs e (fnBinds groups))
   -- #990: group the flat impl-entry list by interface method ONCE, so every per-site
