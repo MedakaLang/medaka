@@ -1,0 +1,772 @@
+-- Sibling test module for `compiler/tools/mcp_edits.mdk` ([P-TEST-SIBLING]):
+-- medaka_preview_edit, and the check of a change behind it (`tools/change_check.mdk`,
+-- `tools/diagnostic_delta.mdk`).  The renames are in agent_rename_test.mdk.
+--
+-- The project below is small enough to say by hand which files import a changed one, and
+-- so where a change of a type, a removal or a syntax error must show.
+
+import fs.{makeDirAll, withTempDir, writeFile as writeText}
+import io_error.{IoError}
+import json.{Json(..), asArray, asInt, asString, get, jArray, jObject}
+import list.{head, last, sort, unique}
+import string.{indexOf, split}
+import support.path.{baseName, canonicalOrSelf, dirOf}
+import test.{
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectTextContainsAll, expectTrue, fail
+}
+import tools.agent_symbols.{
+  Symbol(..), allSymbols, checkedOnce, newSession, openSnapshot
+}
+import tools.change_check.{Toolchain(..)}
+import tools.mcp_edits.{previewReply}
+import tools.mcp_navigation.{searchReply}
+import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
+import tools.declaration_edits.{Action(..), declarationEdit}
+import tools.text_edits.{FileEdit(..), textDigest}
+
+-- ── the project ──────────────────────────────────────────────────────────────
+
+-- `base` is imported by `mid`, `other` and its own test; `app` imports `mid`.
+-- `alone` has an error of its own and imports nothing.
+baseSource : String
+baseSource =
+  """
+-- | Twice a number.
+export twice : Int -> Int
+twice 0 = 0
+twice n = n * 2
+
+export label : String
+label = "😀"
+
+pick : Option Int -> Int
+pick (Some n) = n
+
+spare : Int
+spare = 1
+"""
+
+project : List (String, String)
+project = [
+  ("medaka.toml", "[project]\nname = \"preview\"\n"),
+  ("base.mdk", baseSource),
+  ("mid.mdk", "import base.{twice}\n\nexport four : Int\nfour = twice 2\n"),
+  ("app.mdk", "import mid.{four}\n\nmain = println four\n"),
+  ("other.mdk", "import base.{label}\n\nmain = println label\n"),
+  ("alone.mdk", "main = println (1 + \"a\")\n"),
+  (
+    "base_test.mdk",
+    "import base.{twice}\nimport test.{expectEqual}\n\ntest \"four\" = expectEqual 4 (twice 2)\n",
+  ),
+]
+
+inProject : (String -> <IO> List (String, Expectation)) -> <IO> Expectation
+inProject = inFiles project
+
+inFiles : List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+inFiles files body =
+  let result = withTempDir "medaka-preview-" (dir =>
+    if all isOk (map (writeIn dir) files) then
+      body dir
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectEach cases
+    Err _ => fail "cannot make the project's directory"
+
+export
+writeIn : String ->
+  (String, String) ->
+  <FileRead, FileWrite> Result IoError Unit
+writeIn dir (name, text) = do
+  makeDirAll (dirOf "\{dir}/\{name}")
+  writeText "\{dir}/\{name}" text
+
+toolchainHere : Unit -> <IO> Toolchain
+toolchainHere () =
+  let stdlibDir = canonicalOrSelf "stdlib"
+  Toolchain {
+    tcStdlibDir = stdlibDir,
+    tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
+    tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
+  }
+
+-- ── asking ───────────────────────────────────────────────────────────────────
+
+-- The declaration named on the first line of `base.mdk` that starts with [name].
+onDeclaration : String -> String -> String -> String -> Json
+onDeclaration dir name action text =
+  let before = optionOr 0 (indexOf "\n\{name} " baseSource)
+  let line = length (split "\n" (stringSlice 0 before baseSource))
+  jObject [
+    ("file", JString "\{dir}/base.mdk"),
+    ("line", JInt line),
+    ("symbol", JString name),
+    ("action", JString action),
+    ("text", JString text),
+  ]
+
+-- An edit of `base.mdk` that writes [new] over the one place that holds [old].
+over : String -> String -> String -> Json
+over dir old new =
+  let at = optionOr 0 (indexOf old baseSource)
+  jObject [
+    ("file", JString "\{dir}/base.mdk"),
+    ("edits", jArray [rangeEdit at (at + stringLength old) old new]),
+  ]
+
+-- Columns are UTF-16: a character past U+FFFF counts two.
+position : Int -> Json
+position offset =
+  let rows = split "\n" (stringSlice 0 offset baseSource)
+  let here = optionOr "" (last rows)
+  let units = count (c => charCode c > 0xffff) (toList (stringToChars here))
+  jObject [
+    ("line", JInt (length rows - 1)),
+    ("character", JInt (stringLength here + units)),
+  ]
+
+rangeEdit : Int -> Int -> String -> String -> Json
+rangeEdit from to old new = jObject [
+  ("range", jObject [("start", position from), ("end", position to)]),
+  ("expected", JString old),
+  ("replacement", JString new),
+]
+
+without : String -> Json -> Json
+without key (JObject members) =
+  jObject (filter ((name, _) => name /= key) (toList members))
+without _ j = j
+
+withMember : String -> Json -> Json -> Json
+withMember key value j = match without key j
+  JObject members => jObject ((key, value) :: toList members)
+  other => other
+
+preview : Json -> <IO> Json
+preview args =
+  toolResult Structured (previewReply (newSession ()) (toolchainHere ()) args)
+
+document : Json -> Json
+document result = optionOr JNull (get "structuredContent" result)
+
+textOf : Json -> String
+textOf result = optionOr "" (do
+  blocks <- get "content" result
+  rows <- asArray blocks
+  first <- arrayAt rows
+  text <- get "text" first
+  asString text)
+
+arrayAt : Array Json -> Option Json
+arrayAt rows = if arrayLength rows > 0 then Some rows[0] else None
+
+export
+elements : String -> Json -> List Json
+elements key j = match andThen (get key j) asArray
+  Some rows => toList rows
+  None => []
+
+-- `file severity` for each diagnostic of a member of an answer, sorted.
+diagnosticsIn : String -> Json -> List String
+diagnosticsIn key doc =
+  sort
+    (flatMap
+      (entry =>
+        map
+          (d => "\{fileOf entry} \{severityOf d}")
+          (elements "diagnostics" entry))
+      (elements key doc))
+
+export
+fileOf : Json -> String
+fileOf entry = baseName (optionOr "?" (andThen (get "file" entry) asString))
+
+severityOf : Json -> String
+severityOf d =
+  if andThen (get "severity" d) asInt == Some 1 then "error" else "warning"
+
+listedIn : String -> String -> Json -> List String
+listedIn outer key doc = match get outer doc
+  None => []
+  Some held => map baseName (filterMap asString (elements key held))
+
+incompleteFiles : String -> Json -> List String
+incompleteFiles key doc =
+  optionOr [] (map (listedIn key "files") (get "incomplete" doc))
+
+-- ── what a change does ───────────────────────────────────────────────────────
+
+data Expected = Expected {
+  exNew : List String,
+  exGone : List String,
+  exKept : Int,
+  -- files whose types are not checked after the change
+  exUntyped : List String,
+}
+
+-- The warning of `pick`, which has no clause for `None`, is there before every change.
+changes : String -> List (String, Json, Expected)
+changes dir = [
+  (
+    "a body that keeps its type changes nothing, though every later line moves",
+    onDeclaration
+      dir
+      "twice"
+      "replace"
+      "export twice : Int -> Int\ntwice n =\n  let m = n\n  m + n",
+    Expected { exNew = [], exGone = [], exKept = 1, exUntyped = [] },
+  ),
+  (
+    "another type breaks every file that uses the name, not the ones that do not",
+    onDeclaration
+      dir
+      "twice"
+      "replace"
+      "export twice : String -> String\ntwice s = s",
+    Expected {
+      exNew = ["base_test.mdk error", "mid.mdk error"],
+      exGone = [],
+      exKept = 1,
+      exUntyped = [],
+    },
+  ),
+  (
+    "a removed name is unbound where it is imported, and what imports that is untyped",
+    onDeclaration dir "twice" "remove" "",
+    Expected {
+      exNew = ["base_test.mdk error", "mid.mdk error"],
+      exGone = [],
+      exKept = 1,
+      exUntyped = ["app.mdk", "base_test.mdk", "mid.mdk"],
+    },
+  ),
+  (
+    "nothing uses `spare`",
+    onDeclaration dir "spare" "remove" "",
+    Expected { exNew = [], exGone = [], exKept = 1, exUntyped = [] },
+  ),
+  (
+    "the missing clause takes the warning away",
+    onDeclaration dir "pick" "insertAfter" "pick None = 0",
+    Expected {
+      exNew = [],
+      exGone = ["base.mdk warning"],
+      exKept = 0,
+      exUntyped = [],
+    },
+  ),
+  (
+    "both clauses take the warning away",
+    onDeclaration
+      dir
+      "pick"
+      "replace"
+      "pick : Option Int -> Int\npick (Some n) = n\npick None = 0",
+    Expected {
+      exNew = [],
+      exGone = ["base.mdk warning"],
+      exKept = 0,
+      exUntyped = [],
+    },
+  ),
+  (
+    "an edit past a character of two UTF-16 units on its line",
+    over dir "\"\n\npick" " \"\n\npick",
+    Expected { exNew = [], exGone = [], exKept = 1, exUntyped = [] },
+  ),
+]
+
+changeCase : (String, Json, Expected) -> <IO> (String, Expectation)
+changeCase (about, args, want) =
+  let result = preview args
+  let doc = document result
+  (
+    about,
+    expectAll
+      [
+        expectEqual (Some (JBool False)) (get "isError" result),
+        expectEqual want.exNew (unique (diagnosticsIn "new" doc)),
+        expectEqual want.exGone (diagnosticsIn "gone" doc),
+        expectEqual
+          (Some want.exKept)
+          (andThen (get "unchangedCount" doc) asInt),
+        expectEqual want.exUntyped (incompleteFiles "typesNotCheckedAfter" doc),
+        -- every dependent, and nothing else of the project
+        expectEqual
+          ["app.mdk", "base.mdk", "base_test.mdk", "mid.mdk", "other.mdk"]
+          (sort (listedIn "checked" "files" doc)),
+        expectEqual [] (incompleteFiles "uncheckedDependents" doc),
+      ],
+  )
+
+test "a change is judged by the files that depend on it" =
+  inProject (dir => map changeCase (changes dir))
+
+-- ── one import that reads two files ──────────────────────────────────────────
+
+-- Nothing beside the project's manifest is called `util`, so a load finds the one in its
+-- entry's directory: `a/util` below `a/main`, `b/util` below `b/main`.
+twoHomes : List (String, String)
+twoHomes = [
+  ("medaka.toml", "[project]\nname = \"homes\"\n"),
+  ("a/util.mdk", "export u : Int\nu = 1\n"),
+  ("b/util.mdk", "export u : Int\nu = 2\n"),
+  ("shared.mdk", "import util.{u}\n\nexport v : Int\nv = u + 1\n"),
+  ("a/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+  ("b/main.mdk", "import shared.{v}\n\nmain = println v\n"),
+]
+
+-- An entry's directory is searched first for its own imports and last for those of the
+-- files below it: `c/lone` reads `c/util`, and below `main` it reads `util`.
+nearAndFar : List (String, String)
+nearAndFar = [
+  ("medaka.toml", "[project]\nname = \"near\"\n"),
+  ("util.mdk", "export u : Int\nu = 4\n"),
+  ("c/util.mdk", "export u : Int\nu = 3\n"),
+  ("c/lone.mdk", "import util.{u}\n\nexport w : Int\nw = u + 1\n"),
+  ("main.mdk", "import c.lone.{w}\n\nmain = println w\n"),
+]
+
+-- Of each: the changed file, the entries, the files with a new error.
+test "a change is checked from every entry that reads the file" = expectAll [
+  inFiles twoHomes (dir => map (homeCase dir) [
+    ("b/util.mdk", ["b/main.mdk"], ["shared.mdk error"]),
+    ("a/util.mdk", ["a/main.mdk"], ["shared.mdk error"]),
+  ]),
+  inFiles nearAndFar (dir => map (homeCase dir) [
+    ("c/util.mdk", ["c/lone.mdk"], ["lone.mdk error"]),
+    ("util.mdk", ["main.mdk"], ["lone.mdk error"]),
+    ("c/lone.mdk", ["c/lone.mdk", "main.mdk"], []),
+  ]),
+]
+
+homeCase : String ->
+  (String, List String, List String) ->
+  <IO> (String, Expectation)
+homeCase dir (file, entries, errors) =
+  let (name, line) = if file == "c/lone.mdk" then ("w", 2) else ("u", 0)
+  let doc =
+    document
+      (preview
+        (jObject [
+          ("file", JString "\{dir}/\{file}"),
+          ("line", JInt line),
+          ("symbol", JString name),
+          ("action", JString "replace"),
+          ("text", JString "export \{name} : String\n\{name} = \"\""),
+        ]))
+  let read = optionOr JNull (get "checked" doc)
+  (
+    file,
+    expectAll [
+      expectEqual
+        (map (e => "\{dir}/\{e}") entries)
+        (sort (filterMap asString (elements "entries" read))),
+      expectEqual errors (unique (diagnosticsIn "new" doc)),
+      expectEqual [] (incompleteFiles "uncheckedDependents" doc),
+    ],
+  )
+
+test "one entry's reading of an import is not taken for another's" = inFiles
+  twoHomes
+  (dir =>
+    let doc =
+      document
+        (preview
+          (jObject [
+            ("file", JString "\{dir}/shared.mdk"),
+            ("line", JInt 2),
+            ("symbol", JString "v"),
+            ("action", JString "replace"),
+            ("text", JString "export v : Int\nv = u + 2"),
+          ]))
+    [
+      ("nothing new", expectEqual [] (diagnosticsIn "new" doc)),
+      (
+        "nothing before",
+        expectEqual (Some (JInt 0)) (get "unchangedCount" doc),
+      ),
+      ("nothing left out", expectEqual None (get "incomplete" doc)),
+    ])
+
+-- ── the lines of a declaration ───────────────────────────────────────────────
+
+-- (what the case is about, the source, the declaration, the action, the new text, the
+-- source after, or a part of the refusal)
+lineCases : List (String, String, String, Action, String, Result String String)
+lineCases = [
+  (
+    "after a string of several lines",
+    "bar = \"\"\"\nhello\n\"\"\"\nbaz = 1\n",
+    "bar",
+    InsertAfter,
+    "new = 2",
+    Ok "bar = \"\"\"\nhello\n\"\"\"\n\nnew = 2\nbaz = 1\n",
+  ),
+  (
+    "after a comment of several lines beside the code",
+    "bar = 1 {- a\n b -}\nbaz = 1\n",
+    "bar",
+    InsertAfter,
+    "new = 2",
+    Ok "bar = 1 {- a\n b -}\n\nnew = 2\nbaz = 1\n",
+  ),
+  (
+    "the whole string goes",
+    "bar = \"\"\"\nhello\n\"\"\"\nbaz = 1\n",
+    "bar",
+    Remove,
+    "",
+    Ok "baz = 1\n",
+  ),
+  (
+    "the whole comment goes, and the one that starts on its last line",
+    "bar = 1 {- a\n b -} {- c\n d -}\nbaz = 1\n",
+    "bar",
+    Replace,
+    "bar = 2",
+    Ok "bar = 2\nbaz = 1\n",
+  ),
+  (
+    "a string with a hole",
+    "bar = \"\"\"\nhello \\{baz}\nyou\n\"\"\"\nbaz = 1\n",
+    "bar",
+    Replace,
+    "bar = 2",
+    Ok "bar = 2\nbaz = 1\n",
+  ),
+  (
+    "a property between clauses, which holds no name",
+    "foo 0 = 1\ntest \"t\" = 1\nfoo _ = 2\n",
+    "foo",
+    Remove,
+    "",
+    Err "between them",
+  ),
+  (
+    "a file with CRLF",
+    "bar = 1\r\nbaz = 1\r\n",
+    "bar",
+    InsertAfter,
+    "new : Int\nnew = 2",
+    Ok "bar = 1\r\n\r\nnew : Int\r\nnew = 2\r\nbaz = 1\r\n",
+  ),
+  (
+    "an attribute the new text leaves out",
+    "@inline\nbar : Int\nbar = 1\n",
+    "bar",
+    Replace,
+    "bar : Int\nbar = 2",
+    Err "@inline",
+  ),
+  (
+    "an attribute it repeats",
+    "@inline\nbar : Int\nbar = 1\n",
+    "bar",
+    Replace,
+    "@inline\nbar : Int\nbar = 2",
+    Ok "@inline\nbar : Int\nbar = 2\n",
+  ),
+]
+
+test "a declaration is all of its lines" = expectEach (map lineCase lineCases)
+
+lineCase : (String, String, String, Action, String, Result String String) ->
+  <IO> (String, Expectation)
+lineCase (about, source, name, action, text, want) = (
+  about,
+  inFiles
+    [("medaka.toml", ""), ("one.mdk", source)]
+    (dir =>
+      let snap =
+        openSnapshot (newSession ()) (canonicalOrSelf "stdlib") "\{dir}/one.mdk"
+      let found =
+        find (s => s.syName == name && not s.syLibrary) (allSymbols snap)
+      let done = match found
+        Some s => map (e => e.feAfter) (declarationEdit snap s action text)
+        None => Err "no such declaration"
+      [
+        (
+          about,
+          match (want, done)
+            (Err part, Err why) => expectTextContainsAll [part] why
+            _ => expectEqual want done,
+        ),
+      ]),
+)
+
+-- ── what is said ─────────────────────────────────────────────────────────────
+
+test "an error on edited text is in the first line" = inProject (dir =>
+  let edit = jObject [
+    ("file", JString "\{dir}/alone.mdk"),
+    ("digest", JString (textDigest "main = println (1 + \"a\")\n")),
+    (
+      "edits",
+      jArray [
+        jObject [
+          (
+            "range",
+            jObject [
+              ("start", jObject [("line", JInt 0), ("character", JInt 0)]),
+              ("end", jObject [("line", JInt 0), ("character", JInt 24)]),
+            ],
+          ),
+          ("replacement", JString "main = println (2 + \"b\")"),
+        ],
+      ],
+    ),
+  ]
+  let result = preview edit
+  let first = optionOr "" (head (split "\n" (textOf result)))
+  [
+    (
+      "it is unclear",
+      expectEqual 1 (length (elements "unclear" (document result))),
+    ),
+    ("said", expectTextContainsAll ["1 ERROR THAT MAY BE NEW"] first),
+  ])
+
+test "where a change of an exported name is not looked for is said" = inProject
+  (dir =>
+    let said name text =
+      textOf (preview (onDeclaration dir name "replace" text))
+    let isSaid text = isSome (indexOf "starts with `.`" text)
+    [
+      (
+        "exported",
+        expectTrue (isSaid (said "label" "export label : String\nlabel = \"\"")),
+      ),
+      (
+        "private",
+        expectFalse (isSaid (said "spare" "spare : Int\nspare = 2")),
+      ),
+    ])
+
+test "a check of one snapshot runs once" = inProject (dir =>
+  let snap =
+    openSnapshot (newSession ()) (canonicalOrSelf "stdlib") "\{dir}/base.mdk"
+  let runs = Ref 0
+  let check key = checkedOnce snap key (() =>
+    runs := !runs + 1
+    (True, []))
+  let answers = map (key => fst (check key)) ["a", "a", "b"]
+  [
+    ("the answers", expectEqual [True, True, True] answers),
+    ("the checks", expectEqual 2 !runs),
+  ])
+
+-- ── refused edits and bounds ─────────────────────────────────────────────────
+
+test "a syntax error is new, and nothing is called gone for want of a check" = inProject
+  (dir =>
+    let result = preview (over dir "twice n = n * 2" "twice n = (n * 2")
+    let doc = document result
+    [
+      (
+        "the error",
+        expectEqual ["base.mdk error"] (unique (diagnosticsIn "new" doc)),
+      ),
+      ("nothing is gone", expectEqual [] (diagnosticsIn "gone" doc)),
+      (
+        "the warning of before is not known",
+        expectEqual
+          ["base.mdk warning"]
+          (diagnosticsIn "notSeenAfter" (optionOr JNull (get "incomplete" doc))),
+      ),
+      (
+        "said in the text",
+        expectTextContainsAll
+          ["NEW ERROR", "INCOMPLETE", "cannot be said to be gone"]
+          (textOf result),
+      ),
+    ])
+
+test "a bound leaves dependents out and names each" = inProject (dir =>
+  let args =
+    withMember
+      "limit"
+      (JInt 1)
+      (onDeclaration
+        dir
+        "twice"
+        "replace"
+        "export twice : String -> String\ntwice s = s")
+  let result = preview args
+  let doc = document result
+  [
+    (
+      "the changed file is checked through its own test",
+      expectEqual ["base_test.mdk"] (listedIn "checked" "entries" doc),
+    ),
+    (
+      "the rest is listed",
+      expectEqual
+        ["app.mdk", "mid.mdk", "other.mdk"]
+        (sort (incompleteFiles "uncheckedDependents" doc)),
+    ),
+    (
+      "said in the text",
+      expectTextContainsAll
+        ["INCOMPLETE", "NOT checked", "mid.mdk"]
+        (textOf result),
+    ),
+  ])
+
+test "the same words on edited text are unclear, not the same and not new" = inProject
+  (dir =>
+    -- The warning stands on the clause's name, which the edit writes again.
+    let result = preview (over dir "pick (Some n) = n" "pick (Some m) = m")
+    let doc = document result
+    [
+      ("not new", expectEqual [] (diagnosticsIn "new" doc)),
+      ("not gone", expectEqual [] (diagnosticsIn "gone" doc)),
+      ("one group", expectEqual 1 (length (elements "unclear" doc))),
+    ])
+
+test "the edits carry the digest of the text they are for, and nothing is written" = inProject
+  (dir =>
+    let path = "\{dir}/base.mdk"
+    let result =
+      preview (onDeclaration dir "spare" "replace" "spare : Int\nspare = 2")
+    let doc = document result
+    let digest = do
+      file <- find (_ => True) (elements "files" doc)
+      value <- get "digest" file
+      asString value
+    [
+      ("digest", expectEqual (Some (textDigest baseSource)) digest),
+      ("file", expectEqual (Some baseSource) (toOption (readFile path))),
+      (
+        "text",
+        expectTextContainsAll
+          [textDigest baseSource, "replace", "spare = 2", "Nothing was written"]
+          (textOf result),
+      ),
+    ])
+
+-- ── refusals ─────────────────────────────────────────────────────────────────
+
+refusalCode : Json -> String
+refusalCode result =
+  if get "isError" result /= Some (JBool True) then
+    "not refused"
+  else
+    optionOr "" (andThen (get "code" (document result)) asString)
+
+test "an edit that is not of the present text is refused" = inProject (dir =>
+  let edit = over dir "spare = 1" "spare = 3"
+  let noText = jObject [
+    ("file", JString "\{dir}/base.mdk"),
+    (
+      "edits",
+      jArray (map (without "expected") (elements "edits" edit)),
+    ),
+  ]
+  let withDigest d = withMember "digest" (JString d) noText
+  let session = newSession ()
+  let found =
+    searchReply
+      session
+      (canonicalOrSelf "stdlib")
+      (jObject [
+        ("file", JString dir),
+        ("query", JString "spare"),
+      ])
+  let handle = optionOr "" (do
+    doc <- toOption found
+    row <- find (_ => True) (elements "symbols" doc)
+    value <- get "handle" row
+    asString value)
+  let remove = jObject [
+    ("handle", JString handle),
+    ("action", JString "remove"),
+  ]
+  let answer =
+    () => toolResult Structured (previewReply session (toolchainHere ()) remove)
+  let fresh = answer ()
+  let manifest = "\{dir}/medaka.toml"
+  let named = writeText manifest "[project]\nname = \"other\"\n"
+  let otherManifest = answer ()
+  let restored = writeText manifest "[project]\nname = \"preview\"\n"
+  let written = writeText "\{dir}/alone.mdk" "main = println 1\n"
+  let stale = answer ()
+  [
+    (
+      "no precondition",
+      expectTextContainsAll ["`expected`", "`digest`"] (textOf (preview noText)),
+    ),
+    (
+      "this digest",
+      expectEqual
+        "not refused"
+        (refusalCode (preview (withDigest (textDigest baseSource)))),
+    ),
+    (
+      "another digest",
+      expectEqual
+        "staleDigest"
+        (refusalCode (preview (withDigest (textDigest "")))),
+    ),
+    (
+      "other text in the range",
+      expectEqual
+        "unexpectedText"
+        (refusalCode
+          (preview
+            (jObject [
+              ("file", JString "\{dir}/base.mdk"),
+              ("edits", jArray [rangeEdit 0 2 "xx" ""]),
+            ]))),
+    ),
+    ("the manifest is written", expectEqual (Ok (), Ok ()) (named, restored)),
+    (
+      "the handle once the manifest changed",
+      expectTextContainsAll ["belongs to other sources"] (textOf otherManifest),
+    ),
+    ("the change is written", expectEqual (Ok ()) written),
+    ("a handle", expectEqual "not refused" (refusalCode fresh)),
+    (
+      "the handle once any file of the project changed",
+      expectTextContainsAll ["belongs to other sources"] (textOf stale),
+    ),
+    (
+      "edits that overlap",
+      expectTextContainsAll
+        ["overlap"]
+        (textOf
+          (preview
+            (jObject [
+              ("file", JString "\{dir}/base.mdk"),
+              (
+                "edits",
+                jArray [
+                  rangeEdit 0 4 "-- |" "",
+                  rangeEdit 2 5 " | " "",
+                ],
+              ),
+            ]))),
+    ),
+  ])
+
+test "a session without structuredContent gets the document as its text" = inProject
+  (dir =>
+    let reply =
+      previewReply
+        (newSession ())
+        (toolchainHere ())
+        (onDeclaration dir "spare" "remove" "")
+    let result = toolResult JsonText reply
+    [
+      ("no document", expectEqual None (get "structuredContent" result)),
+      (
+        "its members in the text",
+        expectTextContainsAll
+          ["\"files\"", "\"digest\"", "\"new\"", "\"checked\""]
+          (textOf result),
+      ),
+    ])

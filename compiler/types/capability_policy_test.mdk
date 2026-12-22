@@ -105,15 +105,18 @@ test "qualified grants take precedence independently for same-spelled labels" =
       (judge domains [a, b] [("Store", EPTop), ("a.Store", EPLit "a/*")]),
   ]
 
-test "IO fallback requires every host label and excludes FFI" =
+test "every host label granted admits each of them and not FFI" =
   let grants = map (l => (l, EPTop)) hostLabels
   expectAll [
     expectEqual
       ([], [])
-      (judge [] [atom "IO" PUnit (FrozenConst PUnit)] grants),
+      (judge
+        []
+        (map (l => atom l PUnit (FrozenConst PUnit)) ["Stdout", "Clock"])
+        grants),
     expectEqual
-      (["IO"], [])
-      (judge [] [atom "IO" PUnit (FrozenConst PUnit)] [("Net", EPTop)]),
+      (["Stdout"], [])
+      (judge [] [atom "Stdout" PUnit (FrozenConst PUnit)] [("Net", EPTop)]),
     expectEqual
       (["FFI"], [])
       (judge [] [atom "FFI" (PPrefix None) (FrozenConst (PPrefix None))] grants),

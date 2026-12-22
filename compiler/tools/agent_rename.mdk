@@ -1,0 +1,1027 @@
+-- compiler/tools/agent_rename.mdk — renaming a symbol of one snapshot, or saying why
+-- not.
+--
+-- The edits are those of the occurrences `tools/agent_symbols.mdk` is certain of.  They
+-- are given out only when all of these hold:
+--   * the new name is legal for what it names, and nothing declares it already in the
+--     same namespace of the same module;
+--   * the references of the symbol are complete: every use is placed, in files that all
+--     parse, and nothing outside the project could name the symbol;
+--   * the edited sources, indexed again in memory, have the same occurrences as before,
+--     each naming what it named before, with only the renamed symbol under a new name.
+-- The last is what finds a capture, in either direction: a use of the renamed symbol
+-- that now means something else, or a use of another symbol that now means this one.
+--
+-- An alias keeps its name: after `import m.{old as f}`, uses of `f` are not touched.
+
+import frontend.ast.{Loc(..)}
+import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import hash_map as H
+import list.{get, indexed, reverse, sort, take, takeWhile, unique, zip}
+import string.{contains, endsWith, join, lines, split, startsWith, trim, words}
+import support.char.{isIdentChar}
+import support.source_index.{
+  indexSource, offsetToSourcePosition, sourcePositionToOffset
+}
+import tools.agent_symbols.{
+  Coverage(..),
+  Implementation(..),
+  References(..),
+  Site(..),
+  Snapshot,
+  Source(..),
+  Symbol(..),
+  SymbolKind(..),
+  Target(..),
+  Tok(..),
+  allSymbols,
+  coverageOf,
+  declarationText,
+  definitionSite,
+  identifierTokens,
+  implSites,
+  implementations,
+  isBuiltinName,
+  kindName,
+  followsDot,
+  leftOver,
+  ordered,
+  manifests,
+  packedIndexOf,
+  projectSources,
+  reachedWith,
+  refField,
+  references,
+  siteOrder,
+  snapshotRoot,
+  sourceText,
+  unaccounted,
+  withTexts,
+}
+import tools.packed_index.{
+  TokenRow(..), allLooseUses, looseUsesNamed, packedTexts, tokenRowsIn
+}
+import tools.refindex.{
+  ImplSite(..), LooseUse(..), nsCtor, nsEffect, nsField, nsTy
+}
+import tools.text_edits.{FileEdit(..), TextEdit(..), editFile}
+
+-- Why there are no edits: a code for programs, a sentence, and the places it is about.
+public export data Refusal = Refusal {
+  rfCode : String,
+  rfWhy : String,
+  rfPlaces : List Site,
+}
+
+-- [rnNames] says what is renamed.  [rnMentions] are the places where a comment or a
+-- string holds the old name; they are not edited.  [rnExported] says other projects can
+-- import what is renamed.
+public export data Rename = Rename {
+  rnNames : String,
+  rnOld : String,
+  rnNew : String,
+  rnEdits : List FileEdit,
+  rnMentions : List Site,
+  rnExported : Bool,
+}
+
+refuse : String -> String -> List Site -> Result Refusal a
+refuse code why places =
+  Err Refusal { rfCode = code, rfWhy = why, rfPlaces = places }
+
+-- The rename of [target] to [new] over the project of [snap], whose standard library is
+-- at [stdlibDir].
+export
+planRename : String ->
+  Snapshot ->
+  Target ->
+  String ->
+  <IO> Result Refusal Rename
+planRename stdlibDir snap target new =
+  let targets = withTwin snap target
+  let old = nameOf target
+  do
+    checkCoverage snap targets old new
+    checkName targets old new
+    checkOwned snap targets
+    checkFixedNames snap targets new
+    checkManifests snap targets [old, new]
+    checkClash snap targets new
+    checkAliases snap targets new
+    checkFields snap targets new
+    edits <- editsOf snap targets old new
+    verified stdlibDir snap targets old new edits
+    Ok Rename {
+      rnNames = join " and " (map targetText targets),
+      rnOld = old,
+      rnNew = new,
+      rnEdits = edits,
+      rnMentions = mentionsOf snap targets old,
+      rnExported = any (s => s.syPublic) (symbolsAmong targets),
+    }
+
+-- ── what is renamed ──────────────────────────────────────────────────────────
+
+nameOf : Target -> String
+nameOf (OfSymbol s) = s.syName
+nameOf (OfLocal _ name) = name
+
+keyOf : Target -> String
+keyOf (OfSymbol s) = s.syKey
+keyOf (OfLocal key _) = key
+
+kindOf : Target -> Option SymbolKind
+kindOf (OfSymbol s) = Some s.syKind
+kindOf (OfLocal _ _) = None
+
+targetText : Target -> String
+targetText (OfSymbol s) =
+  "the \{kindName s.syKind} `\{s.syName}` of `\{s.syModule}`"
+targetText (OfLocal _ name) = "the local `\{name}`"
+
+-- `data R = { … }` writes the type's name and its constructor's with one word, so the
+-- two are renamed together.
+withTwin : Snapshot -> Target -> List Target
+withTwin _ (OfLocal key name) = [OfLocal key name]
+withTwin snap (OfSymbol s)
+  | isTypeOrConstructor s =
+    let site = map siteOrder (siteOf snap s)
+    let isTwin t =
+      t.syOrdinal /= s.syOrdinal
+        && t.syName == s.syName
+        && t.syModule == s.syModule
+        && isTypeOrConstructor t
+        && map siteOrder (siteOf snap t) == site
+    OfSymbol s :: map OfSymbol (filter isTwin (allSymbols snap))
+  | otherwise = [OfSymbol s]
+
+isTypeOrConstructor : Symbol -> Bool
+isTypeOrConstructor s = s.syKind == KindType || s.syKind == KindConstructor
+
+siteOf : Snapshot -> Symbol -> Option Site
+siteOf snap s = definitionSite snap (OfSymbol s)
+
+symbolsAmong : List Target -> List Symbol
+symbolsAmong targets =
+  filterMap
+    (t => match t
+      OfSymbol s => Some s
+      OfLocal _ _ => None)
+    targets
+
+-- ── what may not be renamed ──────────────────────────────────────────────────
+
+checkName : List Target -> String -> String -> Result Refusal Unit
+checkName targets old new =
+  let kinds = filterMap kindOf targets
+  let upper = any isUpperKind kinds
+  let what = match kinds
+    [] => "local"
+    k :: _ => kindName k
+  if new == old then
+    refuse "sameName" "it is called `\{old}` already" []
+  else match nameClass new
+    Some isUpper if isUpper == upper => Ok ()
+    Some _ if upper =>
+      refuse
+        "invalidName"
+        "the name of a \{what} starts with an upper-case letter, and `\{new}` does not"
+        []
+    Some _ =>
+      refuse
+        "invalidName"
+        "the name of a \{what} starts with a lower-case letter or `_`, and `\{new}` does not"
+        []
+    None =>
+      refuse
+        "invalidName"
+        "`\{new}` is not a name: it is a reserved word or not an identifier"
+        []
+
+isUpperKind : SymbolKind -> Bool
+isUpperKind KindType = True
+isUpperKind KindInterface = True
+isUpperKind KindConstructor = True
+isUpperKind KindEffect = True
+isUpperKind _ = False
+
+-- Whether a text is one identifier by the lexer, and then whether an upper-case one.
+nameClass : String -> Option Bool
+nameClass text = match fst (tokenizeWithOffsetPairs text)
+  (TIdent x) :: _ if x == text => Some False
+  (TUpper x) :: _ if x == text => Some True
+  _ => None
+
+checkOwned : Snapshot -> List Target -> Result Refusal Unit
+checkOwned snap targets = match filter (s => s.syLibrary) (symbolsAmong targets)
+  [] => Ok ()
+  s :: _ =>
+    refuse
+      "notInProject"
+      "`\{s.syName}` is declared in `\{s.syModule}`, outside the project at \{snapshotRoot snap}"
+      (toList (siteOf snap s))
+
+-- Names something other than the project's sources depends on: `main`, the C symbol of
+-- an `extern`, and the names a derived instance turns into text.
+checkFixedNames : Snapshot -> List Target -> String -> Result Refusal Unit
+checkFixedNames snap targets new =
+  let symbols = symbolsAmong targets
+  let isMain s = s.syKind == KindValue && s.syName == "main"
+  match (
+    find isMain symbols,
+    find (isExtern snap) symbols,
+    filterMap (textInstance snap) symbols,
+  )
+    (Some s, _, _) =>
+      refuse
+        "fixedName"
+        "`main` is where a program starts, so it keeps its name"
+        (toList (siteOf snap s))
+    _ if new == "main" && any (s => s.syKind == KindValue) symbols =>
+      refuse
+        "fixedName"
+        "`main` is where a program starts, so a value called `main` would become one"
+        []
+    (_, Some s, _) =>
+      refuse
+        "foreignName"
+        "`\{s.syName}` is an `extern`, whose name the foreign side defines"
+        (toList (siteOf snap s))
+    (_, _, (s, i) :: _) => refuse
+      "derivedText"
+      "the `\{i.imInterface}` instance derived for `\{optionOr s.syName s.syOwner}` writes the \{kindName s.syKind} name `\{s.syName}` into its output, so renaming it changes what the program does"
+      [i.imSite]
+    _ => Ok ()
+
+-- A manifest grants and requires effects by the labels' names, so it reads differently
+-- once a label it names, or one it already has a line for, is another.
+checkManifests : Snapshot -> List Target -> List String -> Result Refusal Unit
+checkManifests snap targets labels =
+  if all (t => kindOf t /= Some KindEffect) targets then
+    Ok ()
+  else match flatMap (labelLines labels) (manifests snap)
+    [] => Ok ()
+    sites =>
+      refuse
+        "namedInManifest"
+        "a manifest names \{join " or " (map (l => "`\{l}`") labels)}, and a rename does not edit it; change it by hand together with the sources"
+        sites
+
+labelLines : List String -> (String, String) -> List Site
+labelLines labels (path, text) =
+  let holds row =
+    not (startsWith "#" (trim row))
+      && any (label => not (isEmpty (wordOffsets label row))) labels
+  filterMap
+    ((i, row) =>
+      if holds row then
+        Some (Site path (Loc "" (i + 1) 0 (i + 1) (stringLength row)))
+      else
+        None)
+    (indexed (lines text))
+
+isExtern : Snapshot -> Symbol -> Bool
+isExtern snap s =
+  let before = takeWhile (/= s.syName) (words (declarationText snap s))
+  s.syKind == KindValue && any (== "extern") before
+
+-- The derived instance that shows a constructor's or a field's name.
+textInstance : Snapshot -> Symbol -> Option (Symbol, Implementation)
+textInstance snap s =
+  if s.syKind == KindConstructor || s.syKind == KindField then do
+    owner <- s.syOwner
+    holder <- find
+      (t =>
+        t.syKind == KindType && t.syName == owner && t.syModule == s.syModule)
+      (allSymbols snap)
+    rows <- implementations snap holder
+    shown <- find
+      (i =>
+        i.imDerived && any (== i.imInterface) ["Debug", "Display", "Generic"])
+      rows
+    Some (s, shown)
+  else
+    None
+
+-- What the index does not hold could name the symbol, or already use the new name.
+checkCoverage : Snapshot ->
+  List Target ->
+  String ->
+  String ->
+  <IO> Result Refusal Unit
+checkCoverage snap targets old new =
+  let coverage = coverageOf snap
+  let holds path =
+    let text = optionOr "" (sourceText snap path)
+    not (isEmpty (wordOffsets old text) && isEmpty (wordOffsets new text))
+  match (filter holds coverage.cvUnparsed, coverage.cvDependents)
+    _ if not coverage.cvWhole =>
+      refuse
+        "projectTooLarge"
+        "the project has more files than one call reads, so a use could be missed"
+        []
+    (paths@(_ :: _), _) =>
+      refuse
+        "unparsedFile"
+        "`\{old}` or `\{new}` stands in a file that does not parse, so what it names there is not known"
+        (map startOfFile paths)
+    (_, dir :: _) if any (s => s.syPublic) (symbolsAmong targets) =>
+      refuse
+        "usedByOtherProject"
+        "the project at \{dir} depends on this one, and its uses are not searched"
+        []
+    _ => match ordered (flatMap (unknownIdentifiers snap new) targets)
+      [] => Ok ()
+      sites =>
+        refuse
+          "unknownUse"
+          "what these identifiers mean is not known, and they may be uses of `\{old}` or come to mean `\{new}`"
+          sites
+
+-- The identifiers the index has no meaning for that a rename of [target] could concern:
+-- those spelled as it, under any name an import gives it, or as the new name.
+unknownIdentifiers : Snapshot -> String -> Target -> List Site
+unknownIdentifiers snap new (OfLocal key name) =
+  unaccounted snap (OfLocal key name) ++ unaccounted snap (OfLocal key new)
+unknownIdentifiers snap new (OfSymbol s) =
+  unaccounted snap (OfSymbol s)
+    ++ filter (site => wordAt snap site == Some new) (leftOver snap)
+
+wordAt : Snapshot -> Site -> Option String
+wordAt snap (Site path (Loc _ line col _ end)) = do
+  text <- sourceText snap path
+  row <- get (line - 1) (lines text)
+  Some (stringSlice col end row)
+
+startOfFile : String -> Site
+startOfFile path = Site path (Loc "" 1 0 1 0)
+
+-- ── clashes ──────────────────────────────────────────────────────────────────
+
+-- The names that cannot be shared by two declarations of a module: values and methods
+-- together, types and interfaces together, and each other kind by itself.
+spaceOf : SymbolKind -> Int
+spaceOf KindValue = 0
+spaceOf KindMethod = 0
+spaceOf KindType = 1
+spaceOf KindInterface = 1
+spaceOf KindConstructor = 2
+spaceOf KindEffect = 3
+spaceOf KindField = 4
+
+namespaceOf : SymbolKind -> String
+namespaceOf KindType = nsTy
+namespaceOf KindInterface = nsTy
+namespaceOf KindConstructor = nsCtor
+namespaceOf KindEffect = nsEffect
+namespaceOf KindField = nsField
+namespaceOf _ = ""
+
+checkClash : Snapshot -> List Target -> String -> Result Refusal Unit
+checkClash snap targets new =
+  let symbols = symbolsAmong targets
+  let taken = filter (s => s.syName == new) (allSymbols snap)
+  let clashes s =
+    filter
+      (t =>
+        t.syModule == s.syModule
+          && spaceOf t.syKind == spaceOf s.syKind
+          && (s.syKind /= KindField || t.syOwner == s.syOwner))
+      taken
+  -- docs/spec/SHADOW-SEMANTICS.md NS3: a module cannot declare a constructor or an
+  -- interface of the prelude's name.
+  let reserved s =
+    filter
+      (t =>
+        t.syModule == "core"
+          && t.syKind == s.syKind
+          && (s.syKind == KindConstructor || s.syKind == KindInterface))
+      taken
+  let isBuiltin s = isBuiltinName (namespaceOf s.syKind) new
+  match (flatMap clashes symbols, flatMap reserved symbols)
+    _ if any isBuiltin (filter (s => s.syKind /= KindField) symbols) =>
+      refuse
+        "clash"
+        "`\{new}` is a name of the language itself, which a module cannot declare"
+        []
+    (t :: _, _) =>
+      refuse
+        "clash"
+        "`\{t.syModule}` already declares the \{kindName t.syKind} `\{new}`"
+        (toList (siteOf snap t))
+    (_, t :: _) =>
+      refuse
+        "clash"
+        "the prelude declares the \{kindName t.syKind} `\{new}`, and a module cannot declare it again"
+        (toList (siteOf snap t))
+    _ => Ok ()
+
+-- After `import m.{old as f}`, `f` is the symbol already, and the import would say
+-- `f as f`.
+checkAliases : Snapshot -> List Target -> String -> Result Refusal Unit
+checkAliases snap targets new =
+  let isAlias site = match textAfter snap site
+    Some rest => take 1 (wordOffsets "as \{new}" (trim rest)) == [0]
+    None => False
+  let imports = flatMap (t => (references snap False t).rfImports) targets
+  match filter isAlias imports
+    [] => Ok ()
+    sites =>
+      refuse
+        "clash"
+        "an import gives it the name `\{new}` already; take the `as \{new}` away first"
+        sites
+
+-- The rest of a site's line.
+textAfter : Snapshot -> Site -> Option String
+textAfter snap (Site path (Loc _ line _ _ end)) = do
+  text <- sourceText snap path
+  row <- get (line - 1) (lines text)
+  Some (stringSlice end (stringLength row) row)
+
+-- A field is chosen by its record's type.  Where a file can reach two fields of one
+-- name, the index cannot say which one a use reads.  The one field of the language, the
+-- `.value` of a `Ref`, is reached everywhere.
+checkFields : Snapshot -> List Target -> String -> Result Refusal Unit
+checkFields snap targets new =
+  match filter (s => s.syKind == KindField) (symbolsAmong targets)
+    [] => Ok ()
+    s :: _ =>
+      let others name =
+        filter
+            (t =>
+              t.syKind == KindField
+                && t.syName == name
+                && t.syOrdinal /= s.syOrdinal)
+            (allSymbols snap)
+          |> reachedWith snap s
+      let sites = filterMap (siteOf snap)
+      let same = filter (t => t.syModule == s.syModule) (others s.syName)
+      let found = references snap False (OfSymbol s)
+      if not (isEmpty same) then
+        refuse
+          "undecidedField"
+          "`\{s.syModule}` declares another field `\{s.syName}`, and the record's type decides which one a use reads"
+          (sites same)
+      else if not (isEmpty found.rfPossible) then
+        let rival =
+          if s.syName == refField then
+            "read the field of a record or the `.\{refField}` of a `Ref`"
+          else
+            "are in files that reach another field of that name"
+        refuse
+          "undecidedField"
+          "some uses of a field `\{s.syName}` \{rival}, and the type before the `.` decides which"
+          (sites (others s.syName) ++ found.rfPossible)
+      else if new == refField then
+        refuse
+          "undecidedField"
+          "`.\{refField}` also reads a `Ref`, so a use of the renamed field would mean that one wherever the record's type is not written"
+          (filter (followsDot snap) found.rfSites)
+      else match others new
+        [] => Ok ()
+        ts =>
+          refuse
+            "undecidedField"
+            "a file that reaches this record reaches another field `\{new}`, and which one a use reads would depend on the record's type"
+            (sites ts)
+
+-- ── edits ────────────────────────────────────────────────────────────────────
+
+editsOf : Snapshot ->
+  List Target ->
+  String ->
+  String ->
+  Result Refusal (List FileEdit)
+editsOf snap targets old new =
+  let found = map (references snap True) targets
+  let unplaced = flatMap (r => r.rfUnplaced) found
+  let byFile = hmNew ()
+  each
+    ((site@(Site path _)) =>
+      hmSet path (site :: optionOr [] (hmGet path byFile)) byFile)
+    (flatMap (r => r.rfSites ++ r.rfImports) found)
+  let isField = any (t => kindOf t == Some KindField) targets
+  if not (isEmpty unplaced) then
+    refuse
+      "unplacedUse"
+      "uses of `\{old}` in these declarations cannot be told from another name there"
+      (map fst unplaced)
+  else if H.size byFile == 0 then
+    refuse "unplacedUse" "the place where `\{old}` is bound is not known" []
+  else
+    traverseResult
+      (path =>
+        fileEdits snap isField old new path (optionOr [] (hmGet path byFile)))
+      (sort (H.keys byFile))
+
+traverseResult : (a -> Result e b) -> List a -> Result e (List b)
+traverseResult _ [] = Ok []
+traverseResult f (x :: xs) = do
+  y <- f x
+  ys <- traverseResult f xs
+  Ok (y :: ys)
+
+fileEdits : Snapshot ->
+  Bool ->
+  String ->
+  String ->
+  String ->
+  List Site ->
+  Result Refusal FileEdit
+fileEdits snap isField old new path sites =
+  let text = optionOr "" (sourceText snap path)
+  let index = indexSource text
+  let written = hmNew ()
+  each (t => hmSet (startKey t.tkLoc) t.tkText written) (identifierTokens text)
+  let puns = punPlaces snap path old
+  let part (Site _ (loc@(Loc _ sl sc el ec))) = do
+    from <- sourcePositionToOffset index sl sc
+    to <- sourcePositionToOffset index el ec
+    Some (from, to, replacementAt isField puns old new loc)
+  let known (Site _ loc) = hmGet (startKey loc) written
+  match filter (s => isNone (known s)) sites
+    [] =>
+      let own = filter (s => known s == Some old) sites
+      match editFile path text (unique (filterMap part own))
+        Ok edit => Ok edit
+        Err _ =>
+          refuse "unplacedUse" "the uses of `\{old}` in \{path} overlap" sites
+    lost =>
+      refuse "unplacedUse" "a use of `\{old}` is not at a word of its own" lost
+
+startKey : Loc -> String
+startKey (Loc _ line col _ _) = "\{line}:\{col}"
+
+-- A field and a local written as one word, `R { x }`: the renamed one of the two gets a
+-- word of its own.
+replacementAt : Bool -> HashMap String Unit -> String -> String -> Loc -> String
+replacementAt isField puns old new loc =
+  if isNone (hmGet (startKey loc) puns) then
+    new
+  else if isField then
+    "\{new} = \{old}"
+  else
+    "\{old} = \{new}"
+
+punPlaces : Snapshot -> String -> String -> HashMap String Unit
+punPlaces snap path old =
+  let table = hmNew ()
+  each
+    (u => match u.luAt
+      Some loc => hmSet (startKey loc) () table
+      None => ())
+    (looseUsesNamed (packedIndexOf snap) path old)
+  table
+
+-- ── verification ─────────────────────────────────────────────────────────────
+
+-- One occurrence: a place, and the key of what is named there.
+data Occurrence = Occurrence Loc String
+
+-- What the edits do to the index: [reNames] is each renamed key's new one, [reOwners]
+-- the modules whose renamed type or interface owns members, [reFiles] the edited files.
+data Renaming = Renaming {
+  reNames : HashMap String String,
+  reOld : String,
+  reNew : String,
+  reIsField : Bool,
+  reOwners : HashMap String Unit,
+  reFiles : HashMap String FileEdit,
+}
+
+renamingOf : List Target -> String -> String -> List FileEdit -> Renaming
+renamingOf targets old new edits =
+  let names = hmNew ()
+  let owners = hmNew ()
+  let files = hmNew ()
+  each (t => hmSet (keyOf t) (renamedKey new (keyOf t)) names) targets
+  each
+    (s =>
+      if s.syKind == KindType || s.syKind == KindInterface then
+        hmSet s.syModule () owners)
+    (symbolsAmong targets)
+  each (e => hmSet e.fePath e files) edits
+  Renaming {
+    reNames = names,
+    reOld = old,
+    reNew = new,
+    reIsField = any (t => kindOf t == Some KindField) targets,
+    reOwners = owners,
+    reFiles = files,
+  }
+
+renamedKey : String -> String -> String
+renamedKey new key = match split "\t" key
+  mid :: ns :: _ :: rest => join "\t" (mid :: ns :: new :: rest)
+  _ => key
+
+-- A field's uses are filed under its name in the module they are in, so there the name
+-- decides, in the files that are edited.
+keyAfter : Renaming -> String -> String -> String
+keyAfter r path key = match hmGet key r.reNames
+  Some renamed => renamed
+  None =>
+    if r.reIsField
+      && isSome (hmGet path r.reFiles)
+      && endsWith "\t\{nsField}\t\{r.reOld}" key then
+      renamedKey r.reNew key
+    else
+      key
+
+verified : String ->
+  Snapshot ->
+  List Target ->
+  String ->
+  String ->
+  List FileEdit ->
+  <IO> Result Refusal Unit
+verified stdlibDir snap targets old new edits =
+  let texts = hmNew ()
+  each (e => hmSet e.fePath e.feAfter texts) edits
+  let after = withTexts stdlibDir texts snap
+  let r = renamingOf targets old new edits
+  let before = (coverageOf snap).cvUnparsed
+  let broken =
+    filter (path => not (any (== path) before)) (coverageOf after).cvUnparsed
+  match broken
+    [] if length (leftOver after) /= length (leftOver snap) =>
+      refuse
+        "changesMeaning"
+        "in the renamed source, identifiers on these lines would have no meaning or more than one"
+        (linesBeyond (leftOver snap) (leftOver after))
+    [] => do
+      sameOccurrences snap after r
+      sameLooseUses snap after r
+      sameDeclarations snap after r
+    paths =>
+      refuse
+        "wouldNotParse"
+        "the renamed source would not parse"
+        (map startOfFile paths)
+
+-- The lines of [now] that hold more sites than in [before].  A rename moves nothing to
+-- another line.
+linesBeyond : List Site -> List Site -> List Site
+linesBeyond before now =
+  let table = hmNew ()
+  let keyAt (Site path loc) = "\{path}:\{intToString (lineOf loc)}"
+  let tally n site =
+    hmSet (keyAt site) (optionOr 0 (hmGet (keyAt site) table) + n) table
+  each (tally (-1)) before
+  each (tally 1) now
+  filterMap
+    ((site@(Site path loc)) =>
+      if optionOr 0 (hmGet (keyAt site) table) > 0 then
+        Some (Site path (Loc "" (lineOf loc) 0 (lineOf loc) 0))
+      else
+        None)
+    now
+
+-- The edits of a file by line.  A renamed word is one line's, so an edit moves only what
+-- follows it there.
+type Lines = HashMap Int (List TextEdit)
+
+linesOf : FileEdit -> Lines
+linesOf edit =
+  let table = hmNew ()
+  each
+    (e =>
+      let line = lineOf e.teAt
+      hmSet line (e :: optionOr [] (hmGet line table)) table)
+    edit.feEdits
+  table
+
+lineOf : Loc -> Int
+lineOf (Loc _ line _ _ _) = line
+
+colAfter : Lines -> Int -> Int -> Int
+colAfter rows line col =
+  let before =
+    filter
+      (e =>
+        let (Loc _ _ _ _ end) = e.teAt
+        end <= col)
+      (optionOr [] (hmGet line rows))
+  col + sum (map (e => stringLength e.teNew - (e.teTo - e.teFrom)) before)
+
+-- Where an occurrence is after the edits.  The word of a pun becomes two, of which the
+-- local is the second.
+placeAfter : Renaming -> Lines -> Loc -> Loc
+placeAfter r rows (loc@(Loc _ sl sc el ec)) = match editAt rows loc
+  Some e =>
+    let word = if r.reIsField && e.teNew /= r.reNew then r.reOld else r.reNew
+    let end = colAfter rows sl sc + stringLength e.teNew
+    Loc "" sl (end - stringLength word) sl end
+  None => Loc "" sl (colAfter rows sl sc) el (colAfter rows el ec)
+
+editAt : Lines -> Loc -> Option TextEdit
+editAt rows loc =
+  find
+    (e => startKey e.teAt == startKey loc)
+    (optionOr [] (hmGet (lineOf loc) rows))
+
+spanKey : Loc -> String
+spanKey (Loc _ sl sc el ec) = "\{sl}:\{sc}:\{el}:\{ec}"
+
+sameOccurrences : Snapshot -> Snapshot -> Renaming -> Result Refusal Unit
+sameOccurrences snap after r =
+  let before = packedTexts (packedIndexOf snap)
+  let now = packedTexts (packedIndexOf after)
+  let numbers = hmNew ()
+  each ((n, text) => hmSet text n numbers) (indexed (toList now))
+  let same =
+    arrayFromList
+      (map (key => optionOr (-1) (hmGet key numbers)) (toList before))
+  let agree (TokenRow a i) (TokenRow b j) = a == b && arrayGetUnsafe i same == j
+  let check path =
+    let xs = tokenRowsIn (packedIndexOf snap) path
+    let ys = tokenRowsIn (packedIndexOf after) path
+    match hmGet path r.reFiles
+      None if length xs == length ys && all ((x, y) => agree x y) (zip xs ys) =>
+        Ok ()
+      edit =>
+        let rows = optionOrElse hmNew (map linesOf edit)
+        sameRows
+          (snap, after)
+          r
+          path
+          rows
+          (map
+            ((TokenRow loc k) => Occurrence loc (arrayGetUnsafe k before))
+            xs)
+          (map ((TokenRow loc k) => Occurrence loc (arrayGetUnsafe k now)) ys)
+  firstRefusal check (map (s => s.scPath) (projectSources snap))
+
+firstRefusal : (a -> Result Refusal Unit) -> List a -> Result Refusal Unit
+firstRefusal _ [] = Ok ()
+firstRefusal check (x :: xs) = do
+  check x
+  firstRefusal check xs
+
+-- The labels the edits of puns write: where each stands afterwards, and its use before.
+labelsOf : Snapshot -> Renaming -> String -> Lines -> List (Loc, LooseUse)
+labelsOf snap r path rows =
+  let label = if r.reIsField then r.reNew else r.reOld
+  filterMap
+    (u => do
+      loc <- u.luAt
+      edit <- editAt rows loc
+      let (Loc _ line col _ _) = edit.teAt
+      let start = colAfter rows line col
+      Some (Loc "" line start line (start + stringLength label), u))
+    (looseUsesNamed (packedIndexOf snap) path r.reOld)
+
+sameRows : (Snapshot, Snapshot) ->
+  Renaming ->
+  String ->
+  Lines ->
+  List Occurrence ->
+  List Occurrence ->
+  Result Refusal Unit
+sameRows (snap, after) r path rows before now =
+  let held = byPlace (map ((Occurrence loc key) => (spanKey loc, key)) now)
+  let labels =
+    byPlace
+      (map
+        ((loc, u) => (spanKey loc, keyAfter r path u.luKey))
+        (labelsOf snap r path rows))
+  let moved =
+    map
+      ((Occurrence loc key) =>
+        (loc, spanKey (placeAfter r rows loc), key, keyAfter r path key))
+      before
+  let wanted = byPlace (map ((_, at, _, key) => (at, key)) moved)
+  let has table at key = any (== key) (optionOr [] (hmGet at table))
+  let lost = find ((_, at, _, key) => not (has held at key)) moved
+  let isNewcomer (Occurrence loc key) =
+    not (has wanted (spanKey loc) key || has labels (spanKey loc) key)
+  match (lost, find isNewcomer now)
+    (Some (loc, at, was, key), _) =>
+      Err
+        (captured
+          (snap, after)
+          r
+          (Site path loc)
+          was
+          key
+          (optionOr [] (hmGet at held)))
+    (_, Some (Occurrence loc key)) => refuse
+      "changesMeaning"
+      "in the renamed source, this line would name \{keyText after key}, which it does not now"
+      [Site path (Loc "" (lineOf loc) 0 (lineOf loc) 0)]
+    _ => Ok ()
+
+byPlace : List (String, String) -> HashMap String (List String)
+byPlace pairs =
+  let table = hmNew ()
+  each ((at, key) => hmSet at (key :: optionOr [] (hmGet at table)) table) pairs
+  table
+
+-- One use would mean [now] instead of [wanted], which was [was].
+captured : (Snapshot, Snapshot) ->
+  Renaming ->
+  Site ->
+  String ->
+  String ->
+  List String ->
+  Refusal
+captured (snap, after) r site was wanted now =
+  let others = unique (filter (/= wanted) now)
+  let instead = match others
+    [] => "nothing"
+    keys => join " or " (map (keyText after) keys)
+  let isRenamed key = any (== key) (H.values r.reNames)
+  let why =
+    if was /= wanted then
+      "written `\{r.reNew}`, this use of `\{r.reOld}` would mean \{instead}"
+    else if any isRenamed others then
+      "this use of `\{r.reNew}` means \{keyText snap was}, and would come to mean the renamed `\{r.reOld}`"
+    else
+      "this use of \{keyText snap was} would come to mean \{instead}"
+  let rivals =
+    filter
+      (s => any (== s.syKey) others && not (isRenamed s.syKey))
+      (allSymbols snap)
+  Refusal {
+    rfCode = "capture",
+    rfWhy = why,
+    rfPlaces = site :: filterMap (siteOf snap) rivals,
+  }
+
+keyText : Snapshot -> String -> String
+keyText snap key = match split "\t" key
+  [_, "local", name, _] => "the local `\{name}`"
+  "?ext" :: _ :: name :: _ => "`\{name}`, which has no declaration"
+  mid :: _ :: name :: _ =>
+    let kind = match find (s => s.syKey == key) (allSymbols snap)
+      Some s => kindName s.syKind
+      None => "name"
+    "the \{kind} `\{name}` of `\{mid}`"
+  _ => "`\{key}`"
+
+-- The uses without a place, by declaration, name and binder.
+sameLooseUses : Snapshot -> Snapshot -> Renaming -> Result Refusal Unit
+sameLooseUses snap after r =
+  let inProject = hmNew ()
+  each (s => hmSet s.scPath () inProject) (projectSources snap)
+  let own u = isSome (hmGet u.luUri inProject)
+  let puns = hmNew ()
+  each
+    (edit =>
+      each
+        ((_, u) => hmSet (looseAt u) u puns)
+        (labelsOf snap r edit.fePath (linesOf edit)))
+    (H.values r.reFiles)
+  let isPun u = isSome u.luAt && isSome (hmGet (looseAt u) puns)
+  let renamed u =
+    let key = keyAfter r u.luUri u.luKey
+    let name =
+      if key /= u.luKey && u.luName == r.reOld then r.reNew else u.luName
+    looseText name key u
+  let counted = hmNew ()
+  let add n text = hmSet text (optionOr 0 (hmGet text counted) + n) counted
+  each
+    (u => if own u && not (isPun u) then add 1 (renamed u))
+    (allLooseUses (packedIndexOf snap))
+  each
+    (u => if own u then add (-1) (looseText u.luName u.luKey u))
+    (allLooseUses (packedIndexOf after))
+  -- A pun's label is afterwards a use with a place or one without, as its form has it.
+  each
+    (u => if optionOr 0 (hmGet (renamed u) counted) < 0 then add 1 (renamed u))
+    (H.values puns)
+  match find ((_, n) => n /= 0) (H.entries counted)
+    None => Ok ()
+    Some (text, _) => match split "\t" text
+      path :: first :: last :: name :: _ =>
+        let line t = optionOr 1 (stringToInt t)
+        refuse
+          "capture"
+          "a `\{name}` in this declaration would come to mean something else"
+          [Site path (Loc "" (line first) 0 (line last) 0)]
+      _ => refuse "capture" "a use would come to mean something else" []
+
+looseAt : LooseUse -> String
+looseAt u = "\{u.luUri}\t\{optionOr "" (map startKey u.luAt)}"
+
+looseText : String -> String -> LooseUse -> String
+looseText name key u = join "\t" [
+  u.luUri,
+  intToString u.luFirst,
+  intToString u.luLast,
+  name,
+  key,
+  if u.luBinder then "binder" else "use",
+]
+
+sameDeclarations : Snapshot -> Snapshot -> Renaming -> Result Refusal Unit
+sameDeclarations snap after r =
+  let own snapshot = filter (s => not s.syLibrary) (allSymbols snapshot)
+  let renamed s =
+    let key = optionOr s.syKey (hmGet s.syKey r.reNames)
+    let owner =
+      if s.syOwner == Some r.reOld && isSome (hmGet s.syModule r.reOwners) then
+        r.reNew
+      else
+        optionOr "" s.syOwner
+    symbolText (if key /= s.syKey then r.reNew else s.syName) key owner s
+  let now s = symbolText s.syName s.syKey (optionOr "" s.syOwner) s
+  let mapped key = optionOr key (hmGet key r.reNames)
+  let symbolsAgree = sort (map renamed (own snap)) == sort (map now (own after))
+  let instancesAgree =
+    sort (map (instanceText mapped) (implSites snap))
+      == sort (map (instanceText identity) (implSites after))
+  if symbolsAgree && instancesAgree then
+    Ok ()
+  else
+    refuse
+      "changesMeaning"
+      "the renamed source would not declare the same things as this one"
+      []
+
+symbolText : String -> String -> String -> Symbol -> String
+symbolText name key owner s =
+  let (Site path _) = s.sySite
+  join "\t" [
+    path,
+    kindName s.syKind,
+    name,
+    key,
+    owner,
+    if s.syPublic then "public" else "private",
+    intToString s.syFirst,
+    intToString s.syLast,
+  ]
+
+instanceText : (String -> String) -> ImplSite -> String
+instanceText rename i =
+  join
+    "\t"
+    (i.isUri
+      :: intToString (lineOf i.isLoc)
+      :: rename i.isIface
+      :: (if i.isDerived then "derived" else "written")
+      :: map rename i.isTypes)
+
+-- ── mentions ─────────────────────────────────────────────────────────────────
+
+-- Where a comment or a string holds the word.  A doctest is such a place, and it runs.
+mentionsOf : Snapshot -> List Target -> String -> List Site
+mentionsOf snap targets old =
+  if isEmpty (symbolsAmong targets) then
+    []
+  else
+    flatMap (s => mentionsIn s.scPath s.scText old) (projectSources snap)
+
+mentionsIn : String -> String -> String -> List Site
+mentionsIn path text old = match wordOffsets old text
+  [] => []
+  offsets =>
+    let index = indexSource text
+    let tokens = hmNew ()
+    each (t => hmSet (startKey t.tkLoc) () tokens) (identifierTokens text)
+    filterMap
+      (from => do
+        (sl, sc) <- offsetToSourcePosition index from
+        (el, ec) <- offsetToSourcePosition index (from + stringLength old)
+        let loc = Loc "" sl sc el ec
+        if isNone (hmGet (startKey loc) tokens) then
+          Some (Site path loc)
+        else
+          None)
+      offsets
+
+-- The offsets at which [word] stands as a whole identifier in [text].
+wordOffsets : String -> String -> List Int
+wordOffsets word text =
+  if word == "" || not (contains word text) then
+    []
+  else
+    let chars = stringToChars text
+    let target = stringToChars word
+    let n = arrayLength chars
+    let size = arrayLength target
+    let ident i = i >= 0 && i < n && isIdentChar (arrayGetUnsafe i chars)
+    offsetsFrom ident chars target (n - size) 0 []
+
+offsetsFrom : (Int -> Bool) ->
+  Array Char ->
+  Array Char ->
+  Int ->
+  Int ->
+  List Int ->
+  List Int
+offsetsFrom ident chars target last = go
+  where
+    size = arrayLength target
+    go i acc
+      | i > last = reverse acc
+      | standsAt i 0 && not (ident (i - 1)) && not (ident (i + size)) =
+        go (i + size) (i :: acc)
+      | otherwise = go (i + 1) acc
+    standsAt at i =
+      i == size
+        || arrayGetUnsafe (at + i) chars == arrayGetUnsafe i target
+          && standsAt at (i + 1)

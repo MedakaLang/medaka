@@ -201,6 +201,8 @@ methodSlot name args ids positions = MethodPredicateSlot {
     psBoundIds = ids,
   },
   mpsPositions = positions,
+  mpsRowIds = [],
+  mpsAuthIds = [],
 }
 
 methodSlots : List MethodPredicateSlot
@@ -539,13 +541,14 @@ scopeGivenProbe _ =
       (firstPredForEnclAt gctx GSImplRequires 73 witnessRequest owner givens),
     isNone
       (firstPredForEnclAt gctx GSImplRequires 74 witnessRequest owner givens),
-    isSemanticGivenAnswer (firstPredForEncl gctx exact owner givens),
+    isSemanticGivenAnswer
+      (firstPredForEncl gctx GSPredicateOnly exact owner givens),
     isLegacyPredicateAnswer
       (firstPredForEnclAt gctx GSPredicateOnly 41 unknown owner givens),
     isLegacyPredicateAnswer
       (firstPredForEnclResidual gctx "PairGiven" args owner givens),
     isLegacyPredicateAnswer
-      (firstPredForEncl gctx compatibleRequest owner givens),
+      (firstPredForEncl gctx GSPredicateOnly compatibleRequest owner givens),
   ]
   result
 

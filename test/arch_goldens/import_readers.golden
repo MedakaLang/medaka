@@ -1,4 +1,4 @@
-driver.diagnostics DUse	2
+driver.diagnostics DUse	3
 driver.diagnostics UseMember	6
 driver.loader DUse	14
 driver.main_autoprint DUse	2

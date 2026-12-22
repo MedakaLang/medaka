@@ -1,0 +1,132 @@
+-- compiler/tools/diagnostic_delta.mdk — which diagnostics an edit brought, which it took
+-- away, and which stayed.
+--
+-- Two diagnostics are the same one when file, code, severity and message agree and the
+-- place of the one before, moved by the edit, is the place of the one after.  A rename
+-- rewrites names inside messages, so there the message is not compared.  A
+-- diagnostic whose own text was edited has no such place.  When one with the same words
+-- stands in the file after the edit, whether it is the same is not known, and both are
+-- `Unclear`.
+
+import driver.diagnostic_value.{Diag(..), Severity(..), diagIdText}
+import frontend.ast.{Loc(..)}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{findMap, partition, reverse}
+
+public export data Finding = Finding { fdFile : String, fdDiag : Diag }
+
+public export data Unclear = Unclear {
+  ucBefore : List Finding,
+  ucAfter : List Finding,
+}
+
+-- [dlKept] pairs a diagnostic before the edit with the same one after it.
+public export data Delta = Delta {
+  dlNew : List Finding,
+  dlGone : List Finding,
+  dlKept : List (Finding, Finding),
+  dlUnclear : List Unclear,
+}
+
+-- [maMove] is where a place of a file before the edit may be after it: nowhere when its
+-- own text was edited beyond telling.  [maByMessage] says whether messages must agree.
+public export data Matching = Matching {
+  maMove : String -> Loc -> List Loc,
+  maByMessage : Bool,
+}
+
+export
+deltaOf : Matching -> List Finding -> List Finding -> Delta
+deltaOf matching before after =
+  let order = Ref []
+  let groups = hmNew ()
+  let file isBefore f =
+    let key = wordsOf matching.maByMessage f
+    let (bs, as') = match hmGet key groups
+      Some pair => pair
+      None =>
+        order := key :: !order
+        ([], [])
+    hmSet key (if isBefore then (f :: bs, as') else (bs, f :: as')) groups
+  each (file True) before
+  each (file False) after
+  reverse !order
+    |> filterMap (key => hmGet key groups)
+    |> map ((bs, as') => matchGroup matching.maMove (reverse bs) (reverse as'))
+    |> joinDeltas
+
+wordsOf : Bool -> Finding -> String
+wordsOf byMessage f =
+  let (Diag severity code message _ _ _) = f.fdDiag
+  let said = if byMessage then message else ""
+  "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}\t\{said}"
+
+severityMark : Severity -> String
+severityMark SevError = "error"
+severityMark SevWarning = "warning"
+
+joinDeltas : List Delta -> Delta
+joinDeltas deltas = Delta {
+  dlNew = flatMap (d => d.dlNew) deltas,
+  dlGone = flatMap (d => d.dlGone) deltas,
+  dlKept = flatMap (d => d.dlKept) deltas,
+  dlUnclear = flatMap (d => d.dlUnclear) deltas,
+}
+
+-- One group of diagnostics that differ in nothing but their place.
+matchGroup : (String -> Loc -> List Loc) ->
+  List Finding ->
+  List Finding ->
+  Delta
+matchGroup move before after =
+  let waiting = hmNew ()
+  each
+    (f =>
+      let key = placeKey (locOf f)
+      hmSet key (f :: optionOr [] (hmGet key waiting)) waiting)
+    after
+  let kept = Ref []
+  let lost = Ref []
+  each
+    (b =>
+      let targets = match locOf b
+        None => [None]
+        Some loc => map Some (move b.fdFile loc)
+      match findMap (t => takeWaiting waiting (placeKey t)) targets
+        Some a => kept := (b, a) :: !kept
+        None => lost := (b, isEmpty targets) :: !lost)
+    before
+  let extra = filter (leftWaiting waiting) after
+  let (edited, gone) = partition snd (reverse !lost)
+  let unclear =
+    if isEmpty edited || isEmpty extra then
+      []
+    else
+      [Unclear { ucBefore = map fst edited, ucAfter = extra }]
+  Delta {
+    dlNew = if isEmpty unclear then extra else [],
+    dlGone = map fst (if isEmpty unclear then edited ++ gone else gone),
+    dlKept = reverse !kept,
+    dlUnclear = unclear,
+  }
+
+locOf : Finding -> Option Loc
+locOf f =
+  let (Diag _ _ _ loc _ _) = f.fdDiag
+  loc
+
+placeKey : Option Loc -> String
+placeKey None = "-"
+placeKey (Some (Loc _ sl sc el ec)) = "\{sl}:\{sc}:\{el}:\{ec}"
+
+takeWaiting : HashMap String (List Finding) -> String -> Option Finding
+takeWaiting waiting key = match hmGet key waiting
+  Some (f :: rest) =>
+    hmSet key rest waiting
+    Some f
+  _ => None
+
+-- Whether [f] is still unmatched.  Findings at one place in one group are equal, so each
+-- place gives back as many as are left there.
+leftWaiting : HashMap String (List Finding) -> Finding -> Bool
+leftWaiting waiting f = isSome (takeWaiting waiting (placeKey (locOf f)))

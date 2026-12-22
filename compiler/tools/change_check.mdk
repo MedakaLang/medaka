@@ -1,0 +1,518 @@
+-- compiler/tools/change_check.mdk — what a change of some files does to the diagnostics
+-- of a project, without writing it.
+--
+-- Both sides are checked by this compiler, under one target profile, from the texts of
+-- one `Snapshot`; the change replaces some of them in memory.  What a check of a file
+-- reports covers every module the file imports, so the files to check are the programs
+-- and test files that lead to a changed file: each file nothing else among the
+-- dependents imports, and each one that reads other files on its own than below them.
+-- Checking those checks every dependent.
+--
+-- The work is bounded by the number of files the checks load.  A dependent left out is
+-- listed, never passed over.  So is one whose types were not checked, because a name in
+-- it, or in a file it imports, does not resolve.
+
+import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText}
+import driver.diagnostics.{
+  ProjectLoad(..), analyzeProjectResolved, checkQuery, diagIsError, freshLoad,
+  mainShapeWarnings, stdlibExportsReader
+}
+import driver.loader.{
+  dropPathTriple, readDeps, stdlibOwnership, targetSearchRoots
+}
+import driver.profile_select.{carryManifestProfile}
+import frontend.ast.{Decl, Loc(..)}
+import frontend.parser.{parseLocatedResult}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import hash_map as H
+import list.{head, reverse, sort, sortOn, unique}
+import string.{endsWith, replaceAll, split}
+import support.ordmap.{OrdMap, omEmpty}
+import support.path.{dirOf}
+import support.util.{joinWith}
+import tools.agent_symbols.{
+  Checked, Snapshot, Source(..), checkedOnce, importsByModule, pathInSnapshot,
+  projectSources, snapshotRoot, sourceText, writtenImports
+}
+import tools.diagnostic_delta.{Delta(..), Finding(..), Matching, deltaOf}
+import tools.text_edits.{FileEdit(..)}
+import types.target_profile.{profileName, selectedProfile}
+import types.typecheck.{driveInputsFor}
+import types.tc_types.{DriveInputs(..)}
+
+-- The compiler's own inputs to every check.
+public export data Toolchain = Toolchain {
+  tcStdlibDir : String,
+  tcRuntimeSrc : String,
+  tcCoreSrc : String,
+}
+
+-- [ccEntries] are the files whose check was asked for and [ccChecked] the project's
+-- files those checks read.  [ccUnchecked] are the dependents the bound left out.
+-- [ccUntypedBefore] and [ccUntypedAfter] are files whose types were not checked on that
+-- side.  A diagnostic that is missing after the change from such a file is in
+-- [ccUnknown], not among the ones that are gone.
+public export data ChangeCheck = ChangeCheck {
+  ccDelta : Delta,
+  ccUnknown : List Finding,
+  ccEntries : List String,
+  ccChecked : List String,
+  ccUnchecked : List String,
+  ccUntypedBefore : List String,
+  ccUntypedAfter : List String,
+  ccProfile : Option String,
+}
+
+-- ── dependents ───────────────────────────────────────────────────────────────
+
+-- The project's import graph.  A load looks for the imports of its entry in the entry's
+-- directory, its home, before the project's, and for those of any other file after it
+-- (`driver.loader.contextRootOf`), so one file can import different ones in two loads.
+data Graph = Graph {
+  -- which files may import a file, whatever the entry
+  grImporters : HashMap String (List String),
+  -- [grReads entry path] is what the file at [path] imports in a load of [entry]
+  grReads : String -> String -> List String,
+  -- whether a directory is the home of a file some import could mean
+  grIsHome : String -> Bool,
+  -- how many files a load of the file reads, the library's included
+  grWeight : String -> Int,
+}
+
+graphOf : String -> Snapshot -> <IO> Graph
+graphOf stdlibDir snap =
+  let sources = projectSources snap
+  let root = snapshotRoot snap
+  let files = setOf (map (s => s.scPath) sources)
+  let homes = unique (root :: map (s => dirOf s.scPath) sources)
+  let shared =
+    if root == stdlibDir || fileExists "\{root}/medaka.toml" then [root] else []
+  let packages = setOf (map fst (readDeps root))
+  let isFile path = isSome (hmGet path files)
+  let importsOf =
+    path =>
+      map
+        (filter (m => isNone (hmGet (firstSegment m) packages)))
+        (writtenImports snap path)
+  let subject path = toList (subjectOf isFile path)
+  let spellings =
+    unique (flatMap (s => flatMap identity (importsOf s.scPath)) sources)
+  let heldIn dir = filter isFile (map (fileOfImport dir) spellings)
+  let homeKey = remembered (home =>
+    if any (== home) shared then "" else joinWith "\n" (heldIn home))
+  let reads dirs path =
+    let here m = map (dir => fileOfImport dir m) dirs
+    unique
+      (subject path
+        ++ filterMap (ms => find isFile (flatMap here ms)) (importsOf path))
+  let readsOf = hmNew ()
+  let places = remembered (m =>
+    unique (filter isFile (map (dir => fileOfImport dir m) homes)))
+  let importers = hmNew ()
+  each
+    (s =>
+      each
+        (p => hmSet p (s.scPath :: optionOr [] (hmGet p importers)) importers)
+        (unique
+          (subject s.scPath
+            ++ flatMap places (flatMap identity (importsOf s.scPath)))))
+    sources
+  let modules = importsByModule snap
+  let moduleOf = hmNew ()
+  each (s => hmSet s.scPath s.scModule moduleOf) sources
+  Graph {
+    grImporters = importers,
+    grReads =
+      entry =>
+        let home = dirOf entry
+        let key = homeKey home
+        path =>
+          let isEntry = path == entry
+          rememberedIn
+            readsOf
+            "\{if isEntry then "1" else "0"}\{key}\t\{path}"
+            (() =>
+              reads
+                (if isEntry then home :: shared else shared ++ [home])
+                path),
+    grIsHome = home => homeKey home /= "",
+    grWeight =
+      path =>
+        length
+          (closure
+            (importedBy modules)
+            (toList (hmGet path moduleOf) ++ ["core"])),
+  }
+
+importedBy : HashMap String (List String) -> String -> List String
+importedBy table x = optionOr [] (hmGet x table)
+
+firstSegment : String -> String
+firstSegment spelling = optionOr spelling (head (split "." spelling))
+
+fileOfImport : String -> String -> String
+fileOfImport dir spelling = "\{dir}/\{replaceAll "." "/" spelling}.mdk"
+
+-- [f], which computes each answer once.
+remembered : (String -> a) -> String -> a
+remembered f =
+  let table = hmNew ()
+  x => rememberedIn table x (() => f x)
+
+rememberedIn : HashMap String a -> String -> (Unit -> a) -> a
+rememberedIn table key make = match hmGet key table
+  Some held => held
+  None =>
+    let value = make ()
+    hmSet key value table
+    value
+
+-- The file a test file is the sibling of.  It sees that file's private names.
+subjectOf : (String -> Bool) -> String -> Option String
+subjectOf exists path =
+  if endsWith "_test.mdk" path then
+    let subject = "\{stringSlice 0 (stringLength path - 9) path}.mdk"
+    if exists subject then Some subject else None
+  else
+    None
+
+-- [starts] and everything [next] leads to from them, in the order met.
+closure : (String -> List String) -> List String -> List String
+closure next starts =
+  let seen = hmNew ()
+  let order = Ref []
+  visit next seen order starts
+  reverse !order
+
+visit : (String -> List String) ->
+  HashMap String Unit ->
+  Ref (List String) ->
+  List String ->
+  Unit
+visit next seen order = go
+  where
+    go [] = ()
+    go (x :: rest) =
+      if isSome (hmGet x seen) then
+        go rest
+      else
+        hmSet x () seen
+        order := x :: !order
+        go (next x ++ rest)
+
+-- The project's files a load of [entry] reads.
+loadedBy : Graph -> String -> List String
+loadedBy graph entry = closure (graph.grReads entry) [entry]
+
+-- The files to check, the dependents of the change those checks reach, and the others.
+data Scope = Scope {
+  scEntries : List String,
+  scReached : List String,
+  scUnreached : List String,
+}
+
+-- The checks for a change of the files [changed], loading about [limit] files in all.
+-- Every changed file is checked, whatever the bound (`coverChanged`).
+scopeIn : Graph -> Int -> List String -> Scope
+scopeIn graph limit changed =
+  let mayDepend = closure (importedBy graph.grImporters) changed
+  let among = setOf mayDepend
+  let isTop path =
+    not
+      (any
+        (p => p /= path && isSome (hmGet p among))
+        (importedBy graph.grImporters path))
+  let own = remembered (path => joinWith "\n" (loadedBy graph path))
+  let entryOf = entryFor graph own changed
+  let tops = filterMap entryOf (filter isTop mayDepend)
+  let settled = setOf (flatMap (e => e.enAlike) tops)
+  -- Any other file reads other files on its own than below the tops, or is in a cycle.
+  -- What is met last is the furthest from the change.
+  let others =
+    filterMap
+      (path =>
+        if isSome (hmGet path settled) then
+          None
+        else
+          let found = entryOf path
+          each
+            (p => hmSet p () settled)
+            (flatMap (e => e.enAlike) (toList found))
+          found)
+      (reverse mayDepend)
+  let entries = tops ++ others
+  let state = Chosen {
+    chLeft = Ref limit,
+    chDone = hmNew (),
+    chSettled = hmNew (),
+    chEntries = Ref [],
+  }
+  coverChanged state entries changed
+  each
+    (coverWithin state)
+    (sortOn (e => (0 - length e.enCovers, e.enPath)) entries)
+  let left = filter (brings state) entries
+  let isLeft p = isNone (hmGet p state.chDone)
+  Scope {
+    scEntries = reverse !state.chEntries,
+    scReached = H.keys state.chDone,
+    scUnreached =
+      unique
+        (sort
+          (map (e => e.enPath) left
+            ++ filter isLeft (flatMap (e => e.enCovers) entries))),
+  }
+
+-- [path] as an entry, when its load reads a changed file.  [own] is what a load of a file
+-- reads, one a line.
+entryFor : Graph -> (String -> String) -> List String -> String -> Option Entry
+entryFor graph own changed path =
+  let read = loadedBy graph path
+  let held = setOf read
+  let importers = hmNew ()
+  each
+    (file =>
+      each
+        (p => hmSet p (file :: importedBy importers p) importers)
+        (graph.grReads path file))
+    read
+  let isAlike p =
+    not (graph.grIsHome (dirOf p) || graph.grIsHome (dirOf path))
+      || all (file => isSome (hmGet file held)) (split "\n" (own p))
+  match filter (p => isSome (hmGet p held)) changed
+    [] => None
+    hit =>
+      let leading = closure (importedBy importers) hit
+      Some Entry {
+        enPath = path,
+        enCovers = leading,
+        enAlike = filter isAlike leading,
+        enWeight = graph.grWeight path,
+      }
+
+-- [enCovers] are the files that lead to a changed one in a load of [enPath], and
+-- [enAlike] those of them that read nothing else in a load of their own.
+data Entry = Entry {
+  enPath : String,
+  enCovers : List String,
+  enAlike : List String,
+  enWeight : Int,
+}
+
+-- What is chosen so far: the files that may still be loaded, the dependents reached,
+-- those that need no load of their own, and the entries, last first.
+data Chosen = Chosen {
+  chLeft : Ref Int,
+  chDone : HashMap String Unit,
+  chSettled : HashMap String Unit,
+  chEntries : Ref (List String),
+}
+
+choose : Chosen -> Entry -> Unit
+choose state e =
+  state.chEntries := e.enPath :: !state.chEntries
+  state.chLeft := !state.chLeft - e.enWeight
+  each (p => hmSet p () state.chDone) e.enCovers
+  each (p => hmSet p () state.chSettled) e.enAlike
+
+-- Entries until every file of [changed] is reached: each time the one that reaches the
+-- most of the files left, and of several the test of one of them, then the lightest.
+coverChanged : Chosen -> List Entry -> List String -> Unit
+coverChanged state entries changed = go ()
+  where
+    go _ =
+      let left = setOf (filter (p => isNone (hmGet p state.chDone)) changed)
+      match sortOn fst (filterMap (rankOf (p => isSome (hmGet p left))) entries)
+        [] => ()
+        (_, e) :: _ =>
+          choose state e
+          go ()
+
+rankOf : (String -> Bool) -> Entry -> Option ((Int, Int, Int, String), Entry)
+rankOf isLeft e =
+  let reached = count isLeft e.enCovers
+  let plain = if isNone (subjectOf isLeft e.enPath) then 1 else 0
+  if reached == 0 then
+    None
+  else
+    Some ((0 - reached, plain, e.enWeight, e.enPath), e)
+
+brings : Chosen -> Entry -> Bool
+brings state e = any (p => isNone (hmGet p state.chSettled)) e.enAlike
+
+coverWithin : Chosen -> Entry -> Unit
+coverWithin state e =
+  if brings state e && e.enWeight <= !state.chLeft then choose state e
+
+setOf : List String -> HashMap String Unit
+setOf xs =
+  let table = hmNew ()
+  each (x => hmSet x () table) xs
+  table
+
+-- ── the checks ───────────────────────────────────────────────────────────────
+
+-- What the checks of one side found.  [sdRead] are the files read, [sdUntyped] those of
+-- them whose types were not checked.
+data Side = Side {
+  sdFindings : List Finding,
+  sdRead : HashMap String Unit,
+  sdUntyped : HashMap String Unit,
+}
+
+-- The delta of [edits] over the dependents of the files they change.
+export
+checkChange : Toolchain ->
+  Snapshot ->
+  Int ->
+  Matching ->
+  List FileEdit ->
+  <IO> ChangeCheck
+checkChange toolchain snap limit matching edits =
+  let changed = map (e => e.fePath) edits
+  let graph = graphOf toolchain.tcStdlibDir snap
+  let scope = scopeIn graph limit changed
+  let profile = projectProfile toolchain (snapshotRoot snap)
+  let texts = hmNew ()
+  each (e => hmSet e.fePath e.feAfter texts) edits
+  let parses = Ref omEmpty
+  let check = checkEntry toolchain snap parses
+  let before = sideOf
+    graph
+    scope.scEntries
+    (entry => checkedOnce snap "\{optionOr "" profile}\t\{entry}" (() =>
+      check (sourceText snap) entry))
+  let textAfter path = match hmGet path texts
+    Some text => Some text
+    None => sourceText snap path
+  let after = sideOf graph scope.scEntries (check textAfter)
+  let found = deltaOf matching before.sdFindings after.sdFindings
+  let isUnknown f = isSome (hmGet f.fdFile after.sdUntyped)
+  let read = filter (isProjectFile snap) (H.keys before.sdRead)
+  let isMissing p =
+    not
+      (any
+        (table => isSome (hmGet p table))
+        [before.sdRead, before.sdUntyped, after.sdRead, after.sdUntyped])
+  ChangeCheck {
+    ccDelta = { found | dlGone = filter (not << isUnknown) found.dlGone },
+    ccUnknown = filter isUnknown found.dlGone,
+    ccEntries = scope.scEntries,
+    ccChecked = sort read,
+    ccUnchecked =
+      unique (sort (scope.scUnreached ++ filter isMissing scope.scReached)),
+    ccUntypedBefore = sort (H.keys before.sdUntyped),
+    ccUntypedAfter = sort (H.keys after.sdUntyped),
+    ccProfile = profile,
+  }
+
+isProjectFile : Snapshot -> String -> Bool
+isProjectFile snap =
+  let own = setOf (map (s => s.scPath) (projectSources snap))
+  path => isSome (hmGet path own)
+
+-- Selects the profile every check of the project at [root] runs under.
+projectProfile : Toolchain -> String -> <IO> Option String
+projectProfile toolchain root =
+  match carryManifestProfile toolchain.tcStdlibDir "\{root}/main.mdk"
+    Ok () => map profileName !selectedProfile
+    -- the load reports the manifest
+    Err _ => None
+
+sideOf : Graph -> List String -> (String -> <IO> Checked) -> <IO> Side
+sideOf graph entries check =
+  let side = Side { sdFindings = [], sdRead = hmNew (), sdUntyped = hmNew () }
+  let seen = hmNew ()
+  let findings =
+    flatMap
+      (entry =>
+        let (loaded, found) = check entry
+        each ((p, _) => hmSet p () side.sdRead) found
+        each
+          (p => hmSet p () side.sdUntyped)
+          (if loaded then
+            untypedAmong graph entry found
+          else
+            loadedBy graph entry)
+        filter
+          (isFirst seen)
+          (flatMap
+            ((file, diags) =>
+              map (d => Finding { fdFile = file, fdDiag = d }) diags)
+            found))
+      entries
+  { side | sdFindings = findings }
+
+-- Files of several programs are reported once for each.
+isFirst : HashMap String Unit -> Finding -> Bool
+isFirst seen f =
+  let (Diag _ code message loc _ _) = f.fdDiag
+  let place = match loc
+    Some (Loc _ sl sc el ec) => "\{sl}:\{sc}:\{el}:\{ec}"
+    None => "-"
+  let mark = if diagIsError f.fdDiag then "error" else "warning"
+  let key = joinWith "\t" [f.fdFile, place, mark, diagIdText code, message]
+  let first = isNone (hmGet key seen)
+  hmSet key () seen
+  first
+
+-- The files with a name that does not resolve, and every file that imports one, in a
+-- load of [entry].
+untypedAmong : Graph -> String -> List (String, List Diag) -> List String
+untypedAmong graph entry found =
+  let unresolved =
+    filterMap
+      ((file, diags) => if any isResolveError diags then Some file else None)
+      found
+  if isEmpty unresolved then
+    []
+  else
+    let importers = hmNew ()
+    each
+      ((file, _) =>
+        each
+          (p => hmSet p (file :: importedBy importers p) importers)
+          (graph.grReads entry file))
+      found
+    closure (importedBy importers) unresolved
+
+isResolveError : Diag -> Bool
+isResolveError (d@(Diag _ code _ _ _ _)) =
+  diagIsError d && diagIdKind code == "resolve"
+
+-- The diagnostics of every file a check of [entry] reads, and whether the program could
+-- be loaded at all.
+checkEntry : Toolchain ->
+  Snapshot ->
+  Ref (OrdMap (List Decl)) ->
+  (String -> Option String) ->
+  String ->
+  <IO> Checked
+checkEntry toolchain snap parses textAt entry =
+  let stdlibDir = toolchain.tcStdlibDir
+  let roots = targetSearchRoots stdlibDir entry
+  let read path = andThen (pathInSnapshot snap path) textAt
+  let owned mods =
+    let (flat, names) =
+      stdlibOwnership entry roots stdlibDir (map dropPathTriple mods)
+    (
+      { driveInputsFor !selectedProfile flat names | diOwnershipKnown = True },
+      omEmpty,
+    )
+  let load = { freshLoad read entry roots toolchain.tcRuntimeSrc toolchain.tcCoreSrc |
+    plParseCache = parses,
+    plFacts = Some owned,
+  }
+  let analysis =
+    analyzeProjectResolved
+      (stdlibExportsReader stdlibDir)
+      (checkQuery load stdlibDir)
+  let found =
+    map
+      ((path, diags) => (optionOr path (pathInSnapshot snap path), diags))
+      analysis.paDiags
+  let clean = not (any ((_, diags) => any diagIsError diags) found)
+  let shape = match andThen (textAt entry) (parseLocatedResult >> toOption)
+    Some decls if clean => [(entry, mainShapeWarnings [] [] [] decls)]
+    _ => []
+  (isSome analysis.paKeyed, found ++ shape)

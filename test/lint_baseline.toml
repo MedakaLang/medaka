@@ -1154,7 +1154,7 @@ count = 1
 [[entry]]
 file = "sqlite/lib/sqlstmt.mdk"
 rule = "rule-comment-shout"
-count = 12
+count = 11
 
 [[entry]]
 file = "sqlite/lib/writer.mdk"

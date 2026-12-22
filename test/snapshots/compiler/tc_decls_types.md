@@ -1,5 +1,5 @@
 # META
-source_lines=2911
+source_lines=2948
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
@@ -387,7 +387,14 @@ atomsOfWritten gctx ls = atomsOfWrittenIn gctx emptySigVars ls
 
 export
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
-atomsOfWrittenIn gctx sv ls = atomsNorm (map (atomOfWrittenIn gctx sv) ls)
+atomsOfWrittenIn gctx sv ls = atomsNorm (flatMap (writtenAtoms gctx sv) ls)
+
+-- `IO` is shorthand: written in a row it stands for the host labels the drive's
+-- target grants, each over its whole domain (`tcIoJoin`), so no row the checker
+-- holds has an atom named `IO` (EFFECTS-SEMANTICS §7).
+writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
+writtenAtoms gctx sv a =
+  if writesIo a then gctx.config.value.tcIoJoin else [atomOfWrittenIn gctx sv a]
 
 -- validate every written effect param in a program's type annotations against
 -- the registry: a Prefix label's pattern must pass prefixPatternOk; an atomic
@@ -404,6 +411,7 @@ checkEffectParamsDecl : ModuleCtx -> Decl -> Unit
 checkEffectParamsDecl mctx (DTypeSig _ _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsDecl mctx (DExtern (ExternDecl { edTy = t, ... })) =
   checkEffectParamsTy mctx t
+  each (checkExternAtom mctx) (writtenAtomsOf t)
 checkEffectParamsDecl mctx (DAttrib _ d) = checkEffectParamsDecl mctx d
 checkEffectParamsDecl mctx (DData { dataCtors = ctors }) =
   fold
@@ -973,6 +981,35 @@ checkEffectParamsTy mctx (TyConstrained _ t) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyNamed _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyQual t _ _) = checkEffectParamsTy mctx t
 checkEffectParamsTy _mctx (TyCon {} | TyVar _) = ()
+
+-- An extern's row states what its host function performs, on every target.
+-- `IO` is shorthand for the labels a target grants, so it would state a
+-- different row per target, and none where a target grants no host label.
+checkExternAtom : ModuleCtx -> EffAtomTy -> Unit
+checkExternAtom mctx a =
+  if writesIo a then
+    pushTypeErrorOnceAt
+      mctx
+      TFfiIoRow
+      (orElseLoc a.eatLoc mctx.mcLoc)
+      "an `extern` may not write `IO` in its type: `IO` is shorthand for the labels the target grants, and an extern's row states what its host function performs; write those labels"
+
+-- Is this written atom the shorthand `IO`, and not a label a module declares
+-- under that name?
+writesIo : EffAtomTy -> Bool
+writesIo a = labelKey (EffLabel a.eatLabel a.eatOrigin) == "IO"
+
+-- Every effect atom a type writes, in any row of it.
+writtenAtomsOf : Ty -> List EffAtomTy
+writtenAtomsOf (TyFun a b) = writtenAtomsOf a ++ writtenAtomsOf b
+writtenAtomsOf (TyApp a b) = writtenAtomsOf a ++ writtenAtomsOf b
+writtenAtomsOf (TyTuple ts) = flatMap writtenAtomsOf ts
+writtenAtomsOf (TyEffect atoms _ t) = atoms ++ writtenAtomsOf t
+writtenAtomsOf (TyRow atoms _ _) = atoms
+writtenAtomsOf (TyConstrained _ t) = writtenAtomsOf t
+writtenAtomsOf (TyNamed _ t _) = writtenAtomsOf t
+writtenAtomsOf (TyQual t _ _) = writtenAtomsOf t
+writtenAtomsOf (TyAuth _ _ | TyCon {} | TyVar _) = []
 
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkEffectParamsTys _mctx [] = ()
@@ -2971,13 +3008,15 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "atomsOfWritten" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "atomsOfWritten" ((PVar "gctx") (PVar "ls")) (EApp (EApp (EApp (EVar "atomsOfWrittenIn") (EVar "gctx")) (EVar "emptySigVars")) (EVar "ls")))
 (DTypeSig true "atomsOfWrittenIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "atomsOfWrittenIn" ((PVar "gctx") (PVar "sv") (PVar "ls")) (EApp (EVar "atomsNorm") (EApp (EApp (EVar "map") (EApp (EApp (EVar "atomOfWrittenIn") (EVar "gctx")) (EVar "sv"))) (EVar "ls"))))
+(DFunDef false "atomsOfWrittenIn" ((PVar "gctx") (PVar "sv") (PVar "ls")) (EApp (EVar "atomsNorm") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "writtenAtoms") (EVar "gctx")) (EVar "sv"))) (EVar "ls"))))
+(DTypeSig false "writtenAtoms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "Atom"))))))
+(DFunDef false "writtenAtoms" ((PVar "gctx") (PVar "sv") (PVar "a")) (EIf (EApp (EVar "writesIo") (EVar "a")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin") (EListLit (EApp (EApp (EApp (EVar "atomOfWrittenIn") (EVar "gctx")) (EVar "sv")) (EVar "a")))))
 (DTypeSig true "checkEffectParams" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkEffectParams" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkEffectParams" ((PVar "mctx") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsDecl") (EVar "mctx")) (EVar "d"))) (DoExpr (EApp (EApp (EVar "checkEffectParams") (EVar "mctx")) (EVar "rest")))))
 (DTypeSig false "checkEffectParamsDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Decl") (TyCon "Unit"))))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DTypeSig" PWild PWild (PVar "t") PWild)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
-(DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "t"))) true))) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
+(DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "t"))) true))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkExternAtom") (EVar "mctx"))) (EApp (EVar "writtenAtomsOf") (EVar "t"))))))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "checkEffectParamsDecl") (EVar "mctx")) (EVar "d")))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DData" ((rf "dataCtors" (PVar "ctors"))) false)) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "v")) (EMatch (EVar "v") (arm (PCon "Variant" PWild (PVar "payload")) () (EApp (EApp (EVar "checkEffectParamsTys") (EVar "mctx")) (EApp (EVar "payloadAstTypes") (EVar "payload"))))))) (ELit LUnit)) (EVar "ctors")))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DTypeAlias" ((rf "tyAliasRhs" (PVar "rhs"))) false)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "rhs")))
@@ -3065,6 +3104,20 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "checkEffectParamsTy" ((PVar "mctx") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
 (DFunDef false "checkEffectParamsTy" ((PVar "mctx") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
 (DFunDef false "checkEffectParamsTy" ((PVar "_mctx") (POr (PRec "TyCon" () false) (PCon "TyVar" PWild))) (ELit LUnit))
+(DTypeSig false "checkExternAtom" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffAtomTy") (TyCon "Unit"))))
+(DFunDef false "checkExternAtom" ((PVar "mctx") (PVar "a")) (EIf (EApp (EVar "writesIo") (EVar "a")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TFfiIoRow")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (ELit (LString "an `extern` may not write `IO` in its type: `IO` is shorthand for the labels the target grants, and an extern's row states what its host function performs; write those labels"))) (ELit LUnit)))
+(DTypeSig false "writesIo" (TyFun (TyCon "EffAtomTy") (TyCon "Bool")))
+(DFunDef false "writesIo" ((PVar "a")) (EBinOp "==" (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "a") "eatLabel")) (EFieldAccess (EVar "a") "eatOrigin"))) (ELit (LString "IO"))))
+(DTypeSig false "writtenAtomsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenAtomsOf") (EVar "a")) (EApp (EVar "writtenAtomsOf") (EVar "b"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenAtomsOf") (EVar "a")) (EApp (EVar "writtenAtomsOf") (EVar "b"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EVar "writtenAtomsOf")) (EVar "ts")))
+(DFunDef false "writtenAtomsOf" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EVar "atoms") (EApp (EVar "writtenAtomsOf") (EVar "t"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyRow" (PVar "atoms") PWild PWild)) (EVar "atoms"))
+(DFunDef false "writtenAtomsOf" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "writtenAtomsOf") (EVar "t")))
+(DFunDef false "writtenAtomsOf" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "writtenAtomsOf") (EVar "t")))
+(DFunDef false "writtenAtomsOf" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "writtenAtomsOf") (EVar "t")))
+(DFunDef false "writtenAtomsOf" ((POr (PCon "TyAuth" PWild PWild) (PRec "TyCon" () false) (PCon "TyVar" PWild))) (EListLit))
 (DTypeSig false "checkEffectParamsTys" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit"))))
 (DFunDef false "checkEffectParamsTys" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkEffectParamsTys" ((PVar "mctx") (PCons (PVar "t") (PVar "ts"))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t"))) (DoExpr (EApp (EApp (EVar "checkEffectParamsTys") (EVar "mctx")) (EVar "ts")))))
@@ -3510,13 +3563,15 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig true "atomsOfWritten" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "atomsOfWritten" ((PVar "gctx") (PVar "ls")) (EApp (EApp (EApp (EVar "atomsOfWrittenIn") (EVar "gctx")) (EVar "emptySigVars")) (EVar "ls")))
 (DTypeSig true "atomsOfWrittenIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "atomsOfWrittenIn" ((PVar "gctx") (PVar "sv") (PVar "ls")) (EApp (EVar "atomsNorm") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "atomOfWrittenIn") (EVar "gctx")) (EVar "sv"))) (EVar "ls"))))
+(DFunDef false "atomsOfWrittenIn" ((PVar "gctx") (PVar "sv") (PVar "ls")) (EApp (EVar "atomsNorm") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "writtenAtoms") (EVar "gctx")) (EVar "sv"))) (EVar "ls"))))
+(DTypeSig false "writtenAtoms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "Atom"))))))
+(DFunDef false "writtenAtoms" ((PVar "gctx") (PVar "sv") (PVar "a")) (EIf (EApp (EVar "writesIo") (EVar "a")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin") (EListLit (EApp (EApp (EApp (EVar "atomOfWrittenIn") (EVar "gctx")) (EVar "sv")) (EVar "a")))))
 (DTypeSig true "checkEffectParams" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkEffectParams" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkEffectParams" ((PVar "mctx") (PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsDecl") (EVar "mctx")) (EVar "d"))) (DoExpr (EApp (EApp (EVar "checkEffectParams") (EVar "mctx")) (EVar "rest")))))
 (DTypeSig false "checkEffectParamsDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Decl") (TyCon "Unit"))))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DTypeSig" PWild PWild (PVar "t") PWild)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
-(DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "t"))) true))) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
+(DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "t"))) true))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "checkExternAtom") (EVar "mctx"))) (EApp (EVar "writtenAtomsOf") (EVar "t"))))))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "checkEffectParamsDecl") (EVar "mctx")) (EVar "d")))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DData" ((rf "dataCtors" (PVar "ctors"))) false)) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "v")) (EMatch (EVar "v") (arm (PCon "Variant" PWild (PVar "payload")) () (EApp (EApp (EVar "checkEffectParamsTys") (EVar "mctx")) (EApp (EVar "payloadAstTypes") (EVar "payload"))))))) (ELit LUnit)) (EVar "ctors")))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DTypeAlias" ((rf "tyAliasRhs" (PVar "rhs"))) false)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "rhs")))
@@ -3604,6 +3659,20 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "checkEffectParamsTy" ((PVar "mctx") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
 (DFunDef false "checkEffectParamsTy" ((PVar "mctx") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t")))
 (DFunDef false "checkEffectParamsTy" ((PVar "_mctx") (POr (PRec "TyCon" () false) (PCon "TyVar" PWild))) (ELit LUnit))
+(DTypeSig false "checkExternAtom" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "EffAtomTy") (TyCon "Unit"))))
+(DFunDef false "checkExternAtom" ((PVar "mctx") (PVar "a")) (EIf (EApp (EVar "writesIo") (EVar "a")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOnceAt") (EVar "mctx")) (EVar "TFfiIoRow")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (ELit (LString "an `extern` may not write `IO` in its type: `IO` is shorthand for the labels the target grants, and an extern's row states what its host function performs; write those labels"))) (ELit LUnit)))
+(DTypeSig false "writesIo" (TyFun (TyCon "EffAtomTy") (TyCon "Bool")))
+(DFunDef false "writesIo" ((PVar "a")) (EBinOp "==" (EApp (EVar "labelKey") (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "a") "eatLabel")) (EFieldAccess (EVar "a") "eatOrigin"))) (ELit (LString "IO"))))
+(DTypeSig false "writtenAtomsOf" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenAtomsOf") (EVar "a")) (EApp (EVar "writtenAtomsOf") (EVar "b"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "writtenAtomsOf") (EVar "a")) (EApp (EVar "writtenAtomsOf") (EVar "b"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EVar "writtenAtomsOf")) (EVar "ts")))
+(DFunDef false "writtenAtomsOf" ((PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EVar "atoms") (EApp (EVar "writtenAtomsOf") (EVar "t"))))
+(DFunDef false "writtenAtomsOf" ((PCon "TyRow" (PVar "atoms") PWild PWild)) (EVar "atoms"))
+(DFunDef false "writtenAtomsOf" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "writtenAtomsOf") (EVar "t")))
+(DFunDef false "writtenAtomsOf" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "writtenAtomsOf") (EVar "t")))
+(DFunDef false "writtenAtomsOf" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "writtenAtomsOf") (EVar "t")))
+(DFunDef false "writtenAtomsOf" ((POr (PCon "TyAuth" PWild PWild) (PRec "TyCon" () false) (PCon "TyVar" PWild))) (EListLit))
 (DTypeSig false "checkEffectParamsTys" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Unit"))))
 (DFunDef false "checkEffectParamsTys" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkEffectParamsTys" ((PVar "mctx") (PCons (PVar "t") (PVar "ts"))) (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t"))) (DoExpr (EApp (EApp (EVar "checkEffectParamsTys") (EVar "mctx")) (EVar "ts")))))

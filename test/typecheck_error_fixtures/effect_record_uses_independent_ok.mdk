@@ -1,0 +1,37 @@
+-- Each construction, field read, update and record pattern of an effect-indexed
+-- record chooses its own row (EFFECTS-SEMANTICS §6.2), as each use of the
+-- constructor does.  So `errLog` and `outLog` hold different rows, and the
+-- row-polymorphic functions between them keep `Logger e` in either order (#5745).
+data Logger (e : Effect) = Logger { minLevel : Int, handler : String -> <e> Unit }
+
+errLog : Logger <Stderr>
+errLog = Logger { minLevel = 0, handler = ePutStrLn }
+
+emit : Int -> Logger e -> String -> <e> Unit
+emit lvl lg msg = if lvl >= lg.minLevel then lg.handler msg else ()
+
+emitInferred lg msg = lg.handler msg
+
+raise : Logger e -> Logger e
+raise lg = { lg | minLevel = 3 }
+
+raiseVariant : Logger e -> Logger e
+raiseVariant lg = Logger { lg | minLevel = 3 }
+
+mute : Logger e -> Logger <>
+mute lg = Logger { minLevel = lg.minLevel, handler = _ => () }
+
+viaPattern : Logger e -> String -> <e> Unit
+viaPattern (Logger { handler = h }) msg = h msg
+
+outLog : Logger <Stdout>
+outLog = Logger { minLevel = 1, handler = putStrLn }
+
+runErr : Unit -> <Stderr> Unit
+runErr _ = emit 1 (raise errLog) "e"
+
+runOut : Unit -> <Stdout> Unit
+runOut _ = emit 1 (raiseVariant outLog) "o"
+
+runMuted : Unit -> Unit
+runMuted _ = emitInferred (mute outLog) "m"

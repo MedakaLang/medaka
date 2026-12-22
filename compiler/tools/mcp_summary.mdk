@@ -33,6 +33,7 @@ isSet key j = get key j == Some (JBool True)
 
 -- # Wording
 
+export
 counted : Int -> String -> String
 counted 1 noun = "1 \{noun}"
 counted n noun = "\{n} \{noun}s"
@@ -59,6 +60,7 @@ rangeText j = do
 rangeOf : Json -> Option String
 rangeOf j = andThen (get "range" j) rangeText
 
+export
 locationText : Json -> String
 locationText location =
   "\{textOr "?" "uri" location}:\{optionOr "?" (rangeOf location)}"
@@ -88,6 +90,7 @@ cleanScope [] = ""
 cleanScope [file] = " in \{textOr "?" "file" file}"
 cleanScope files = " in \{length files} files (named in `files`)"
 
+export
 severityCounts : List Json -> String
 severityCounts diagnostics =
   let errors = count isErrorDiagnostic diagnostics
@@ -100,6 +103,8 @@ severityCounts diagnostics =
 isErrorDiagnostic : Json -> Bool
 isErrorDiagnostic d = intField "severity" d == Some 1
 
+-- The diagnostics of one `{"file", "diagnostics"}` entry.
+export
 fileLines : Json -> List String
 fileLines file =
   flatMap (diagnosticLines (textOr "?" "file" file)) (items "diagnostics" file)
@@ -125,6 +130,8 @@ fixLine fix =
   let kind = option "" (text => " (\{text})") (textField "applicability" fix)
   "  fix\{kind}: \{joinWith "; " (map editText edits)}"
 
+-- One `{range, replacement}`.
+export
 editText : Json -> String
 editText edit =
   let replacement = render (JString (textOr "" "replacement" edit))

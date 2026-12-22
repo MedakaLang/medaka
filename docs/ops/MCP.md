@@ -7,7 +7,7 @@ each call. Sections 1, 2 and 5 hold for both. The design is in
 [MCP-AGENT-SERVICE.md](../design/MCP-AGENT-SERVICE.md).
 
 **Status:** IMPLEMENTED — 58d050a7, 2026-07-16 (7 tools); `medaka_references`
-added #870/#912; `medaka_implementations` added for #850, `medaka_explain_dispatch` for #4774. The first 8 tools shipped and merged (#246/#247/#249/#250/#251/
+added #870/#912; `medaka_implementations` added for #850, `medaka_explain_dispatch` for #4774, `medaka_preview_edit` for #852, `medaka_rename` for #254. The first 8 tools shipped and merged (#246/#247/#249/#250/#251/
 #252/#255/#870/#912), protocol-version negotiation in place, verified READY
 against the real MCP SDK. This doc covers wiring it into the Medaka repo for
 coding agents and how to use it.
@@ -22,7 +22,7 @@ over stdio — one newline-delimited JSON object per message, exactly the shape
 checks/queries to coding agents: think of it as an LSP, but shaped for an
 agent's tool-call loop instead of an editor's request/notification loop. It
 negotiates the client's requested protocol version (falling back to the
-newest it knows) and advertises 9 tools via `tools/list`.
+newest it knows) and advertises 11 tools via `tools/list`.
 
 **Prefer these over grep/Bash for the jobs they cover.** Each tool's own
 `description` (visible over `tools/list`) is written DIRECTIVELY — it says
@@ -35,7 +35,7 @@ and #847).
 A client that has to know which compiler answered can ask for it: see the
 [worker boundary](../design/MCP-WORKER-PROTOCOL.md).
 
-## 2. The 9 tools
+## 2. The 11 tools
 
 Each appears to an agent as `mcp__medaka__<tool>` once the server is wired in.
 Full argument schemas are self-described over `tools/list`; this is the
@@ -85,7 +85,7 @@ a tool error. The server continues handling subsequent requests.
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_check` | `file` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document; inline `source` is checked in no project |
+| `medaka_check` | `file` \| `paths` \| `source` | Type-check and return structured diagnostics — same schema as `medaka check --json`, with UTF-16 ranges; a manifest fault comes back as its `R-PACKAGE-MANIFEST` document; inline `source` is checked in no project |
 | `medaka_type_at` | `file`, `line`, `col` \| `symbol` | Infer the type/scheme at a position (stateless hover) |
 | `medaka_symbols` | `file` | List top-level declarations with source ranges (document outline) |
 | `medaka_symbols` | `query`, `file?`, `scope?`, `kind?`, `body?`, `limit?`, `cursor?` | Search the project's declared names (or the library's) for a name; each row has a signature, doc comment, location and `handle` |
@@ -93,7 +93,9 @@ a tool error. The server continues handling subsequent requests.
 | `medaka_references` | `file`, `line`, `col` \| `symbol`; or `handle`; `includeDeclaration?`, `limit?` | Find every use of a name, project-wide, import members included — resolves by binder identity, not spelling |
 | `medaka_implementations` | `file`, `line`, `col` \| `symbol`; or `handle`; `limit?` | List the instances of an interface, of a type, or of one interface method, derived ones included |
 | `medaka_explain_dispatch` | `file`, `line`, `col` \| `symbol` | Say which `impl` an interface method, operator or literal uses at a position, and why, from the typechecker's record |
-| `medaka_fmt` | `file` \| `source`, `check?` | Format source with the canonical formatter; never writes to disk |
+| `medaka_preview_edit` | `file`, `edits`, `digest?`; or `action`, `text?` with `handle` or `file`, `line`, `col` \| `symbol`; `limit?` | Say what a change of one file does before it is made: the diagnostics that appear and go in the file and in what imports it, and the edits |
+| `medaka_rename` | `newName` with `handle` or `file`, `line`, `col` \| `symbol`; `limit?` | The edits that rename one binder in the whole project, checked, or a refusal with its place |
+| `medaka_fmt` | `file` \| `source`, `check?`, `edits?` | Format source with the canonical formatter; never writes to disk |
 | `medaka_lint` | `paths`, `deny?`, `only?`, `disable?` | Run the style linter over one or more files |
 | `medaka_test` | `file`, optional `engine` (`native` default, or `eval`) | Run a file's doctests (and property tests, if any) |
 
@@ -196,6 +198,52 @@ when `derived` is true, which is also where the dispatches of a derived impl's o
 an impl of the prelude has a `uri` and no `range`, because the prelude is parsed without
 positions.
 
+**Proposed edits (#852, #254, #4775).** `medaka_preview_edit`, `medaka_rename` and
+`medaka_fmt` with `edits: true` write nothing. Each returns `files`, one entry for a
+changed file: `file`, `digest` (the SHA-256 of the text the edits are for) and `edits`
+(`range`, `replacement`), which do not overlap and are all in the coordinates of that
+text. The caller applies them, last first, and only if the file still has the digest.
+A handle or `digest` of other text, an `expected` text that is not in the range, and a
+file that changes during the call refuse the whole answer.
+
+- **An edit by range** gives in `expected` the text it replaces, or the call gives the
+  file's `digest`. **An edit by declaration** has an `action`: `replace` writes `text`
+  over the signature and all clauses, `insertAfter` writes it below them, `remove` also
+  takes the comment that touches the declaration. A declaration goes to the end of a
+  string or comment that starts on its last line. `replace` refuses `text` that leaves
+  out an attribute the declaration starts with.
+- **The delta** comes from two checks by this compiler, under one profile: the sources on disk, and
+  the same with the edits. `new`, `gone` and `unchangedCount` compare diagnostics by
+  file, code, severity, message and place, the place moved by the edits. Where the text under a
+  diagnostic was itself edited and the same message stands there afterwards, the pair is
+  in `unclear`, and the first line of the text says how many errors among them may be
+  new. A rename changes names inside messages, so there code and place decide.
+- **What was checked** is `checked`: the changed file and every file of the project that
+  imports it, directly or not, loaded through the programs and tests in `entries`. A load
+  looks for an import in its entry's directory first, so a file that reads other files on
+  its own than below a program is an entry too.
+  `limit` (500 files) bounds one call; the changed file is always checked, and each
+  dependent the bound leaves out is in `incomplete.uncheckedDependents`. Read
+  `incomplete` before relying on an empty `new`. It also has
+  `typesNotCheckedAfter` (a name does not resolve there or in something it imports, so
+  its types were not looked at), `notSeenAfter` (diagnostics of before that such a file can no longer
+  show), `unparsedFiles` and `dependentProjects`. Linting is not part of the delta.
+- **What is not searched**: projects outside the project's directory, and directories
+  whose name starts with `.`. When an exported name changes, `checked.notSearched` says so.
+- **A rename** covers the signature, every clause, `impl`s, import members, re-exports,
+  qualified uses, interpolation holes and record puns (`{ x }` becomes `{ new = x }` or
+  `{ x = new }`). A short record's type and constructor change together. It answers
+  `{"refused": true, "code", "reason", "places"}` when a use would mean something else or
+  something else would come to mean the name (`capture`, `clash`), when it cannot know
+  every use (`unparsedFile`, `unknownUse`, `unplacedUse`, `usedByOtherProject`,
+  `undecidedField` where the record's type chooses between two fields, the `.value` of a
+  `Ref` being one,
+  `projectTooLarge`), when something other than the sources needs the name (`fixedName`,
+  `foreignName`, `derivedText`, `notInProject`, and `namedInManifest` for an effect label
+  in a `medaka.toml`; other policy files are not read), and when the renamed sources, indexed and checked again in
+  memory, do not mean the same (`changesMeaning`, `newErrors`). `mentions` lists the old
+  word in comments and strings, which stay as they are.
+
 ### The form of a result
 
 The `protocolVersion` a client asks for in `initialize` decides it (#848):
@@ -218,10 +266,13 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | `medaka_references` | `{"locations": [{"uri", "range"}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
 | `medaka_implementations` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
 | `medaka_explain_dispatch` | `{"answer", …}` as above; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
+| `medaka_preview_edit`, `medaka_rename` | `{"files": [{"file", "digest", "edits": [{"range", "replacement"}]}], "new", "gone", "unchangedCount", "unchanged", "unclear"?, "checked": {"entries", "fileCount", "files", "profile", "compiler", "notSearched"?}, "incomplete"?}`, and for a rename `renamed`, `mentionCount` and `mentions`; or `{"refused", "code", "reason", "places"}` with `isError` |
 | `medaka_fmt` with `check` | `{"clean"}` |
+| `medaka_fmt` with `edits` | `{"files": [{"file", "digest", "edits"}]}` |
+| `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
-The agent service's `medaka_search` and `medaka_docs` follow the same rule (section 4).
-`medaka_type_at`, `medaka_fmt` without `check`, and argument and unreadable-file errors
+The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).
+`medaka_type_at`, `medaka_fmt` with neither `check` nor `edits`, and argument and unreadable-file errors
 are plain text in every revision. `tools/list` declares no `outputSchema`, because
 `medaka_fmt` answers in both forms. A client may show its model only one of the two
 parts, so what a caller has to know about the answer, such as a stale build, is in
@@ -299,8 +350,8 @@ rebuild, reconnect; until then results carry `staleBinary`, described below.
 ### With the agent service
 
 Three tools need no compiler: `medaka_status`, and the two that answer from
-documentation, `medaka_search` and `medaka_docs`, described below. Those two and the
-tools of section 2 take two more arguments:
+documentation, `medaka_search` and `medaka_docs`, described below. Those two,
+`medaka_test_job` and the tools of section 2 take two more arguments:
 
 - `workspace`: the absolute path of the checkout the call is about. Without it, the
   file named decides, and without a file it is the project the client was started in.
@@ -342,6 +393,63 @@ checkout or after the documents change; other calls wait meanwhile. Later search
 few milliseconds. At most three sets of documents are kept, so the supervisor grows from
 3 MB to 34 MB with one, 63 MB with two.
 
+#### Running tests in the background
+
+`medaka_test` holds its checkout's compiler until the tests are done, and leaves
+`test` blocks out. `medaka_test_job` runs `medaka test` on files as a process of its
+own: doctests, `prop`s and `test` blocks. Checks and navigation of the same checkout go
+on being answered.
+
+| Arguments | What it does |
+|------|---------------|
+| `action: "start"`, `paths`, `filter?`, `engine?` (`native` default, or `eval`), `seed?`, `wait?` | Start a job on up to 50 files, run one after another. `filter` is `medaka test --filter`: a part of a test's name or of a doctest's input |
+| `action: "status"`, `job`, `wait?` | How far it is, or what came of it |
+| `action: "cancel"`, `job` | Stop it, and answer when nothing it started is left |
+
+`wait` is how many seconds, up to 100, the call may hold its answer until the job ends.
+One `start` with `wait: 100` is enough for most test files. `medaka_status` lists the jobs.
+
+The answer has `job`, `state` (`waiting`, `running`, `finished`), and once finished a
+`verdict`:
+
+| `verdict` | Meaning |
+| --- | --- |
+| `passed` | at least one test ran, and `medaka test` reported no failure in any file |
+| `failed` | an assertion or a property failed |
+| `error` | anything else: a type error, a panic, a crash, the time limit, or that no test ran at all; `why`, or the `why` of a file, says which |
+| `cancelled` | the job was cancelled |
+
+- `tests` counts `selected`, `executed`, `passed`, `failed`, `knownRed`, `skipped` (did
+  not run, as after a type error, or under `eval` with an extern it lacks) and `unreported` (the verdict was lost with the run).
+  `selected` is `executed`, `skipped` and `unreported` together. Files that were not
+  started are not counted.
+- `partial` is true while the job runs, and in a finished job when a file did not finish,
+  a test has no verdict, or a file's tests are not known. The text says `PARTIAL`.
+- `files` has each file's outcome. Its numbers are null when the run ended before it said
+  how many tests it selected; `tests` then leaves that file out, and a remark says so.
+- `failures` has each failure, with a 0-based `line` for a doctest or a `test` block and
+  null for a property. A line inside a `detail` is `medaka test`'s own, counted from 1.
+- `seed` repeats the random draws of a job: it is given to `medaka test` as `--seed`, for
+  properties, and as `MEDAKA_SEED`. A property that failed has its own `seed`; start a
+  job with that one and a `filter` for the property to repeat it.
+- `compiler` is `answeredBy` below, for the weakest of the files' runs, as it was when
+  they ran. It is not looked up again.
+- `changedSince` names the sources that are no longer what the job read, the prelude and
+  the modules a test file imports included. It is looked up at every answer, for finished
+  jobs too. Files that a test opens itself are not known, nor is a module that was missing
+  then and has been made since.
+- `remarks` names every limit that cut something.
+
+A job is one of the compilers that `MEDAKA_MCP_WORKERS` bounds, and one place is always
+left to other calls, so with a limit of 1 jobs are refused. At most 8 jobs wait or run.
+A job keeps its first 50 failures, 2000 characters of any text, and reads at most 8 MiB
+of report per file. A finished job is kept for an hour, the last 20 of them. No job
+outlives its connection.
+
+A job is no truer than `medaka test`: under `eval` a file without doctests is run without
+checking its types (#1445), which a remark says, and doctests that need a module's own
+identity through an import can be wrong (#1223).
+
 #### Which compiler it was
 
 A subagent in its own worktree inherits the parent's connection, and that is enough:
@@ -372,15 +480,18 @@ call compiled nothing, as for a file with a type error.
 | `MEDAKA_MCP_PREFIX` | see section 3 | where the installation is, for the wrapper and the installer |
 | `MEDAKA_MCP_CALL_SECONDS` | 300 | the longest one call may take |
 | `MEDAKA_MCP_IDLE_SECONDS` | 900 | how long an unused compiler is kept, up to twice this |
-| `MEDAKA_MCP_WORKERS` | 4 | how many compilers run at once |
+| `MEDAKA_MCP_WORKERS` | 4 | how many compilers run at once, test jobs included |
+| `MEDAKA_MCP_JOBS` | 2 | how many test jobs run at once |
+| `MEDAKA_MCP_JOB_SECONDS` | 1800 | the longest one test job may run |
 
 They are read when the connection starts.
 
-Ending the supervisor with SIGTERM, SIGINT or SIGHUP stops its compilers first, as
-closing the connection does. Further signals are ignored for three seconds. Two limits: a process that a compiler starts in a new
+Ending the supervisor with SIGTERM, SIGINT or SIGHUP stops its compilers and test
+jobs first, as closing the connection does. Further signals are ignored for three seconds. Two limits: a process that a compiler starts in a new
 process group is not stopped with it, and SIGKILL gives the supervisor no chance to
 stop anything. After a SIGKILL an idle compiler leaves by itself, but one in the
-middle of a call runs until that call ends, and what it started may stay.
+middle of a call runs until that call ends, and what it started may stay. A test job
+runs on until its file is done, and its temporary directory stays.
 
 ### Without it
 

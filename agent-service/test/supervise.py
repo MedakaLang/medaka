@@ -8,6 +8,7 @@ request; the ones about semantics and staleness hold the real one. Verdicts on
 processes read /proc, never the supervisor's word.
 """
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,13 +30,55 @@ PROVENANCE = 'medaka-lang.dev/provenance'
 # A compiler that does what the checked "source" says. It records each call it
 # receives, so a replayed one is seen.
 FAKE = r'''#!%(python)s
-import json, os, subprocess, sys, time
+import hashlib, json, os, signal, subprocess, sys, time
 NAME = %(name)r
 if %(fail_first)r and not os.path.exists(__file__ + '.tried'):
     open(__file__ + '.tried', 'w').close()
     sys.exit(7)
-time.sleep(%(slow_start)r)
 HERE = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1] == 'test':
+    # A file for this compiler holds one word, what its run is to do, and a number.
+    path = sys.argv[-1]
+    text = open(path).read()
+    word, number = (text.split() + ['1'])[:2]
+    number = int(number)
+    with open(os.path.join(HERE, 'tests'), 'a') as log:
+        log.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:-1], 'file': path, 'at': time.monotonic(),
+                              'tmp': os.environ['TMPDIR'], 'seed': os.environ['MEDAKA_SEED']}) + '\n')
+    if word == 'idle':
+        # Needs nothing, so it goes on when its directory is gone.
+        time.sleep(300)
+    open(os.path.join(os.environ['TMPDIR'], 'left-behind'), 'w').close()
+    if word not in ('silent', 'mute'):
+        # As the real one: a run that has not finished cannot speak for its emitter.
+        done = word not in ('hang', 'stubborn', 'crash')
+        with open(os.environ['MEDAKA_TEST_RECORD'], 'w') as record:
+            json.dump({'recordVersion': 1, 'file': path, 'finished': done,
+                       'selected': {'doctests': 0, 'properties': 0, 'tests': number},
+                       'read': [{'path': path, 'sha256': hashlib.sha256(text.encode()).hexdigest()}],
+                       'identity': {'build': NAME, 'sources': {'state': %(state)r}, 'emitter': {'state': (%(emitter)r or 'matching') if done else 'unknown'}}}, record)
+    if word in ('hang', 'stubborn', 'crash', 'mute'):
+        child = subprocess.Popen(['sleep', '300'])
+        with open(os.path.join(HERE, 'child'), 'w') as log:
+            log.write(str(child.pid))
+        if word == 'stubborn':
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        while word != 'crash':
+            time.sleep(300)
+    if word == 'crash':
+        print('fatal: scripted death', file=sys.stderr, flush=True)
+        os.kill(os.getpid(), signal.SIGSEGV)
+    if word == 'slow':
+        time.sleep(1.5)
+    if word == 'long':
+        print('x' * 9000000)
+    rows = [{'name': 'test %%d' %% n, 'line': n + 1, 'engine': 'native', 'status': 'fail' if word == 'fail' else 'pass',
+             'detail': 'scripted ' + 'y' * 3000 if word == 'fail' else None} for n in range(number)]
+    print(json.dumps({'doctests': {'examples': []}, 'properties': [], 'tests': rows,
+                      'summary': {'passed': 0 if word == 'fail' else number, 'failed': number if word == 'fail' else 0,
+                                  'knownRed': 0, 'ok': word != 'fail'}}))
+    sys.exit(1 if word == 'fail' else 0)
+time.sleep(%(slow_start)r)
 def send(value):
     print(json.dumps(value), flush=True)
 for line in sys.stdin:
@@ -186,6 +229,18 @@ class Client:
     def check(self, root, source, **more):
         return self.tool('medaka_check', workspace=str(root), source=source, **more)
 
+    def job(self, action, **arguments):
+        """The answer about a test job, as its members. Its text must say the same by itself."""
+        result = self.tool('medaka_test_job', action=action, **arguments)
+        told = result['structuredContent']
+        if 'verdict' in told:
+            assert result['isError'] == (told['verdict'] in ('failed', 'error')), result
+            assert told['verdict'].upper() in text(result) and f"{told['tests']['executed']} executed" in text(result), result
+            assert told['partial'] == ('PARTIAL' in text(result)), result
+        for remark in told.get('remarks', []):
+            assert remark in text(result), result
+        return told
+
     def status(self, root):
         return json.loads(self.tool('medaka_status', workspace=str(root))['content'][0]['text'])
 
@@ -274,6 +329,19 @@ def pids(root):
 
 def calls(root):
     return (root / 'calls').read_text().splitlines()
+
+
+def runs(root):
+    """The test runs that a scripted compiler was started for."""
+    return [json.loads(line) for line in (root / 'tests').read_text().splitlines()]
+
+
+def suite(root, *does):
+    """Test files for a scripted compiler, which does what each one says."""
+    paths = [root / f'{does.index(what)}-{what.split()[0]}.mdk' for what in does]
+    for path, what in zip(paths, does):
+        path.write_text(what)
+    return [str(path) for path in paths]
 
 
 # --- scenarios -------------------------------------------------------------
@@ -475,6 +543,59 @@ def navigation(bench):
     await_dead([worker['pid'] for worker in idle.status(a)['workers']], timeout=8)
     refused(idle.tool('medaka_definition', handle=handle))
     idle.finish()
+
+
+def proposed_edits(bench):
+    """A rename and a preview: routed to their checkout, written nowhere, applied by the client, refused once stale."""
+    def app(name):
+        root = bench.tmp / name
+        root.mkdir()
+        (root / 'medaka.toml').write_text(f'[project]\nname = "{name}"\n')
+        (root / 'shapes.mdk').write_text('export twice : Int -> Int\ntwice n = n + n\n')
+        (root / 'main.mdk').write_text('import shapes.{twice}\n\nmain = println "\U0001F600 \\{twice 2}"\n')
+        return root
+
+    def apply(answer):
+        for entry in answer['structuredContent']['files']:
+            path = Path(entry['file'])
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == entry['digest'], entry
+            rows = path.read_text().split('\n')
+            for edit in reversed(entry['edits']):
+                start, end = edit['range']['start'], edit['range']['end']
+                assert start['line'] == end['line'], edit
+                # Columns count UTF-16 code units, two bytes each.
+                row = rows[start['line']].encode('utf-16-le')
+                rows[start['line']] = (row[:2 * start['character']] + edit['replacement'].encode('utf-16-le')
+                                       + row[2 * end['character']:]).decode('utf-16-le')
+            path.write_text('\n'.join(rows))
+
+    a, b = app('edits-a'), app('edits-b')
+    client = Client(bench.install(), a)
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+    handle = client.tool('medaka_symbols', workspace=str(b), query='twice')['structuredContent']['symbols'][0]['handle']
+    before = {path: path.read_text() for root in (a, b) for path in root.iterdir()}
+    # A handle alone is about the client's own checkout, which is not where this one is from.
+    lost = client.tool('medaka_rename', handle=handle, newName='double')
+    assert lost['isError'] and 'belongs to other sources' in text(lost), lost
+    broken = client.tool('medaka_preview_edit', workspace=str(b), handle=handle, action='remove')
+    errors = [Path(entry['file']).name for entry in broken['structuredContent']['new']]
+    assert errors == ['main.mdk'] and 'NEW ERROR' in text(broken), broken
+    clash = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='println')
+    assert clash['isError'] and clash['structuredContent']['code'] == 'capture' and 'REFUSED' in text(clash), clash
+    # A file under b is enough to say which checkout is meant.
+    renamed = client.tool('medaka_rename', file=str(b / 'shapes.mdk'), line=1, symbol='twice', newName='double')
+    assert not renamed.get('isError') and renamed['structuredContent']['new'] == [], renamed
+    assert 'incomplete' not in renamed['structuredContent'], renamed
+    assert before == {path: path.read_text() for path in before}, 'a proposal was written to disk'
+    apply(renamed)
+    assert (b / 'main.mdk').read_text() == 'import shapes.{double}\n\nmain = println "\U0001F600 \\{double 2}"\n'
+    checked = client.tool('medaka_check', workspace=str(b), paths=[str(b / 'main.mdk'), str(b / 'shapes.mdk')])
+    entries = checked['structuredContent']['files']
+    assert sorted(Path(entry['file']).name for entry in entries) == ['main.mdk', 'shapes.mdk'], checked
+    assert all(entry['diagnostics'] == [] for entry in entries), checked
+    stale = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='triple')
+    assert stale['isError'] and 'belongs to other sources' in text(stale), stale
+    client.finish()
 
 
 def older_compiler(bench):
@@ -723,7 +844,7 @@ def damaged_install(bench):
     shutil.copy2(altered / 'supervisor', empty / 'supervisor')
     client = Client(empty, app)
     client.request('initialize', {})
-    assert len(client.request('tools/list', {})['result']['tools']) == 3
+    assert len(client.request('tools/list', {})['result']['tools']) == 4
     assert client.status(app)['installedRelease'] is None
     assert 'without a compiler release' in text(client.check(app, 'main = 1'))
     undocumented = client.tool('medaka_search', query='filter')
@@ -947,9 +1068,339 @@ def closing_down(bench):
     await_dead(pids(root))
 
 
-SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, older_compiler, edited_manifest, real_crash, routing,
+def job_client(bench, root, name='install', **settings):
+    client = Client(bench.install(name), root, environment={'TMPDIR': str(bench.tmp / 'scratch')}, **settings)
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+    return client
+
+
+def job_scratch(bench):
+    """What test jobs have left in their scratch directory."""
+    scratch = bench.tmp / 'scratch'
+    return sorted(scratch.iterdir()) if scratch.exists() else []
+
+
+def test_jobs(bench):
+    """Verdicts of test jobs: a pass, a failure, a crash, nothing run, no report; and other calls answered meanwhile."""
+    root = bench.fake('jobs')
+    client = job_client(bench, root)
+    slow, good, bad, crash, zero, silent = suite(root, 'slow 2', 'ok 2', 'fail 3', 'crash 4', 'zero 0', 'silent 1')
+    begun = client.job('start', paths=[slow], seed=7, filter='test', workspace=str(root))
+    assert begun['state'] in ('waiting', 'running') and 'verdict' not in begun, begun
+    # The same checkout answers while its tests run, and its compiler worker is another process.
+    await_file(root / 'tests')
+    assert text(client.check(root, 'x')) == 'jobs:x'
+    during = client.job('status', job=begun['job'])
+    assert during['state'] == 'running' and during['running'] == slow and during['partial'], during
+    listed = client.status(root)
+    assert listed['jobs'] == [{'job': begun['job'], 'workspace': str(root), 'state': 'running'}], listed
+    done = client.job('status', job=begun['job'], wait=20)
+    assert (done['verdict'], done['engine'], done['seed'], done['partial']) == ('passed', 'native', 7, False), done
+    assert done['tests'] == dict(selected=2, executed=2, passed=2, failed=0, knownRed=0, skipped=0, unreported=0), done
+    assert done['compiler'] == 'matching' and 'remarks' not in done, done
+    run, = runs(root)
+    assert run['args'] == ['test', '--json', '--engines=native', '--seed=7', '--filter=test'] and run['seed'] == '7', run
+    assert run['pid'] not in pids(root), run
+
+    def outcome(*paths, **more):
+        return client.job('start', paths=list(paths), wait=20, **more)
+
+    failed = outcome(good, bad)
+    assert failed['verdict'] == 'failed' and [f['outcome'] for f in failed['files']] == ['passed', 'failed'], failed
+    assert failed['tests']['executed'] == 5 and failed['tests']['failed'] == 3, failed
+    assert failed['failures'][0]['line'] == 0 and '[cut: 2000 of 3009 characters]' in failed['failures'][0]['detail'], failed
+    crashed = outcome(crash, good)
+    assert crashed['verdict'] == 'error' and crashed['partial'] and crashed['tests']['unreported'] == 4, crashed
+    assert 'signal 11' in crashed['files'][0]['why'] and 'scripted death' in crashed['files'][0]['why'], crashed
+    assert crashed['files'][1]['outcome'] == 'passed', crashed
+    await_dead([int((root / 'child').read_text())], timeout=0.1)
+    nothing = outcome(zero)
+    assert nothing['verdict'] == 'error' and nothing['why'] == 'no test ran', nothing
+    assert outcome(zero, good)['verdict'] == 'passed'
+    # Every one of these ran something that did not say whose work it is.
+    unproven = outcome(silent)
+    assert unproven['verdict'] == 'passed' and unproven['compiler'] == 'unproven', unproven
+    for state, emitter in (('stale', 'matching'), ('matching', 'stale')):
+        bench.build(root, 'again', state=state, emitter=emitter)
+        old = outcome(good)
+        assert old['compiler'] == 'stale' and 'make medaka' in ' '.join(old['remarks']), old
+    assert outcome(good, engine='eval')['compiler'] == 'matching'
+    assert job_scratch(bench) == [], job_scratch(bench)
+    client.finish()
+
+
+def edited_sources(bench):
+    """A source edited after a job started makes its answers say so, during the run and after it."""
+    root = bench.fake('edited')
+    client = job_client(bench, root)
+    slow, quick = suite(root, 'slow 1', 'ok 1')
+    begun = client.job('start', paths=[slow])
+    await_file(root / 'tests')
+    assert 'changedSince' not in client.job('status', job=begun['job'])
+    Path(slow).write_text('slow 2')
+    during = client.job('status', job=begun['job'])
+    assert during['state'] == 'running' and during['changedSince'] == [slow], during
+    done = client.job('status', job=begun['job'], wait=20)
+    assert done['verdict'] == 'passed' and done['changedSince'] == [slow], done
+    assert any('may be obsolete' in remark for remark in done['remarks']), done
+    later = client.job('start', paths=[quick], wait=20)
+    assert later['verdict'] == 'passed' and 'changedSince' not in later, later
+    Path(quick).write_text('ok 2')
+    assert client.job('status', job=later['job'])['changedSince'] == [quick]
+    # One too long for the digests a call's answer lists.
+    Path(quick).write_text('ok 1\n' + '-' * 5000000)
+    large = client.job('start', paths=[quick], wait=20)
+    assert large['verdict'] == 'passed' and 'changedSince' not in large, large
+    Path(quick).write_text('ok 1\n' + '+' * 5000000)
+    assert client.job('status', job=large['job'])['changedSince'] == [quick]
+    client.finish()
+
+
+def cancelled_job(bench):
+    """Cancelling a job stops what it started, scratch included, before the answer, and nothing else."""
+    root = bench.fake('cancel-job')
+    client = job_client(bench, root)
+    hang, stubborn, good = suite(root, 'hang 3', 'stubborn 1', 'ok 1')
+    client.check(root, 'x')
+    for path in (hang, stubborn):
+        begun = client.job('start', paths=[good, path, good])
+        child = int(await_file(root / 'child'))
+        running = runs(root)[-1]['pid']
+        assert alive(child) and alive(running) and job_scratch(bench)
+        gone = client.job('cancel', job=begun['job'])
+        assert not alive(child) and not alive(running) and job_scratch(bench) == [], gone
+        assert gone['verdict'] == 'cancelled' and gone['partial'] and gone['tests']['executed'] == 1, gone
+        assert [f['outcome'] for f in gone['files']] == ['passed', 'cancelled'], gone
+        # The emitter had no part in what is left of it.
+        assert gone['compiler'] == 'matching', gone
+        assert client.job('cancel', job=begun['job'])['verdict'] == 'cancelled'
+        (root / 'child').unlink()
+    # Stopped before it could say what it selected.
+    mute, = suite(root, 'mute 1')
+    begun = client.job('start', paths=[mute])
+    await_file(root / 'child')
+    gone = client.job('cancel', job=begun['job'])
+    assert gone['partial'] and gone['files'][0]['selected'] is None and gone['files'][0]['executed'] is None, gone
+    assert any('did not say how many tests' in remark for remark in gone['remarks']), gone
+    (root / 'child').unlink()
+    # A client that gives up the call that starts a job never learns the job's name.
+    call = client.start('medaka_test_job', action='start', paths=[hang], wait=60)
+    child = int(await_file(root / 'child'))
+    client.write({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': call}})
+    await_dead([child], timeout=3)
+    # The calls of the same checkout went on in the same compiler.
+    assert text(client.check(root, 'x')) == 'cancel-job:x' and len(pids(root)) == 1
+    client.finish()
+
+
+# Holds a launch back just before its process is made, when giving it up has missed its chance to prevent that.
+SLOW_LAUNCH = r'''
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <time.h>
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
+  int (*real)(int, const sigset_t *, sigset_t *) = dlsym(RTLD_NEXT, "pthread_sigmask");
+  if (how == SIG_BLOCK && set && sigismember(set, SIGTERM) == 1 && sigismember(set, SIGSEGV) == 1) {
+    struct timespec pause = {0, 300000000};
+    nanosleep(&pause, NULL);
+  }
+  return real(how, set, old);
+}
+'''
+
+
+def running_from(root):
+    """The processes of a checkout's compiler, whether or not they have said anything."""
+    found = []
+    for entry in Path('/proc').iterdir():
+        try:
+            if entry.name.isdigit() and str(root / 'medaka').encode() in (entry / 'cmdline').read_bytes().split(b'\0'):
+                found.append(int(entry.name))
+        except OSError:
+            pass
+    return found
+
+
+def slow_launch(bench):
+    """A launch that is given up before its process exists leaves none, be it a job's or a worker's."""
+    root = bench.fake('slow-launch')
+    idle, = suite(root, 'idle 1')
+    shim = bench.tmp / 'slow-launch.so'
+    shim.with_suffix('.c').write_text(SLOW_LAUNCH)
+    subprocess.run(['clang', '-shared', '-fPIC', str(shim.with_suffix('.c')), '-ldl', '-o', str(shim)], check=True)
+    client = Client(bench.install(), root, environment={'TMPDIR': str(bench.tmp / 'scratch'), 'LD_PRELOAD': str(shim)})
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+
+    def cancel_job():
+        begun = client.job('start', paths=[idle])
+        time.sleep(0.1)
+        gone = client.job('cancel', job=begun['job'])
+        assert gone['verdict'] == 'cancelled' and job_scratch(bench) == [], gone
+
+    def cancel_call():
+        call = client.start('medaka_check', workspace=str(root), source='x')
+        time.sleep(0.1)
+        client.write({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': call}})
+
+    for give_up in (cancel_job, cancel_call):
+        give_up()
+        time.sleep(0.7)
+        left = running_from(root)
+        for pid in left:
+            os.killpg(pid, signal.SIGKILL)
+        assert left == [] and job_scratch(bench) == [], f'{give_up.__name__} left {left} {job_scratch(bench)}'
+    assert text(client.check(root, 'x')) == 'slow-launch:x'
+    client.finish()
+
+
+def bounded_jobs(bench):
+    """The limits on jobs hold, and each is named where it applies: at once, waiting, time, report, failures, places."""
+    root = bench.fake('limits')
+    client = job_client(bench, root, WORKERS=2, JOBS=5, JOB_SECONDS=3)
+    hang, good, bad, long, crash = suite(root, 'hang 2', 'ok 1', 'fail 60', 'long 1', 'crash 1')
+    first = client.job('start', paths=[good, hang, good])
+    second = client.job('start', paths=[good])
+    assert second['state'] == 'waiting' and any('1 test jobs run at once' in r for r in second['remarks']), second
+    await_file(root / 'child')
+    # The last place for a compiler is not a job's to take.
+    assert text(client.check(root, 'x')) == 'limits:x'
+    for _ in range(6):
+        last = client.job('start', paths=[good])
+    ninth = client.tool('medaka_test_job', action='start', paths=[good])
+    assert ninth['isError'] and '8 jobs are waiting or running' in text(ninth), ninth
+    assert client.job('cancel', job=last['job'])['verdict'] == 'cancelled'
+    late = client.job('status', job=first['job'], wait=20)
+    assert late['verdict'] == 'error' and '3 seconds (MEDAKA_MCP_JOB_SECONDS)' in late['why'] and late['partial'], late
+    assert late['tests']['unreported'] == 2 and late['filesFinished'] == 1, late
+    await_dead([int(await_file(root / 'child'))], timeout=0.1)
+    assert client.job('status', job=second['job'], wait=20)['verdict'] == 'passed'
+    ran = [run['at'] for run in runs(root) if run['file'] == good]
+    assert ran == sorted(ran), ran
+    many = client.job('start', paths=[bad], wait=200)
+    assert len(many['failures']) == 50 and many['tests']['failed'] == 60, many['tests']
+    said = ' '.join(many['remarks'])
+    assert '10 more failures are not listed' in said and '`wait` was cut to 100 seconds' in said, said
+    flood = client.job('start', paths=[long, good], wait=20)
+    assert [f['outcome'] for f in flood['files']] == ['error', 'passed'], flood
+    assert 'longer than 8388608 bytes' in flood['files'][0]['why'], flood
+    for arguments, says in (({'action': 'status', 'job': 'x'}, 'there is no job `x`'),
+                            ({'action': 'start', 'paths': [good] * 2 + [str(root / 'absent.mdk')]}, 'absent.mdk'),
+                            ({'action': 'start'}, '`paths` is missing'),
+                            ({'action': 'start', 'paths': good}, '`paths` must be an array'),
+                            ({'action': 'start', 'paths': [good, 5]}, '`paths` holds 5'),
+                            ({'action': 'start', 'paths': [str(root / f'{n}.mdk') for n in range(51)]}, 'at most 50 files')):
+        refused = client.tool('medaka_test_job', **arguments)
+        assert refused['isError'] and says in text(refused), refused
+    # Calls that wait for a job cannot keep out the one that ends it.
+    held = client.job('start', paths=[hang])
+    waits = [client.start('medaka_test_job', action='status', job=held['job'], wait=100) for _ in range(64)]
+    full = client.wait(client.start('medaka_test_job', action='status', job=held['job'], wait=1))
+    assert '64 calls are already waiting' in full['error']['message'], full
+    assert client.job('status', job=held['job'])['state'] != 'finished'
+    assert client.job('cancel', job=held['job'])['verdict'] == 'cancelled'
+    for wait in waits:
+        assert client.wait(wait)['result']['structuredContent']['verdict'] == 'cancelled'
+    for _ in range(21):
+        newest = client.job('start', paths=[good], wait=20)
+    assert len(client.status(root)['jobs']) == 20
+    forgotten = client.tool('medaka_test_job', action='status', job=first['job'])
+    assert forgotten['isError'] and 'the last 20 of them' in text(forgotten) and newest['job'] in text(forgotten), forgotten
+    client.finish()
+    alone = job_client(bench, root, 'install-alone', WORKERS=1)
+    refused = alone.tool('medaka_test_job', action='start', paths=[good])
+    assert refused['isError'] and 'MEDAKA_MCP_WORKERS' in text(refused), refused
+    alone.finish()
+    # A client of an older revision reads the same members as JSON in the text.
+    older = Client(bench.install('install-older'), root, environment={'TMPDIR': str(bench.tmp / 'scratch')})
+    plain = older.tool('medaka_test_job', action='start', paths=[good], wait=20)
+    assert 'structuredContent' not in plain and json.loads(text(plain))['verdict'] == 'passed', plain
+    older.finish()
+
+
+def abandoned_jobs(bench):
+    """A client that leaves, politely or by signal, leaves no job behind, running or waiting."""
+    root = bench.fake('abandoned')
+    hang, good = suite(root, 'hang 1', 'ok 1')
+    for leave in ('close', signal.SIGTERM):
+        client = job_client(bench, root, f'install-{leave}', JOBS=1)
+        client.job('start', paths=[hang])
+        client.job('start', paths=[good])
+        child = int(await_file(root / 'child'))
+        running = runs(root)[-1]['pid']
+        try:
+            if leave == 'close':
+                client.process.stdin.close()
+            else:
+                client.process.send_signal(leave)
+            code = client.process.wait(timeout=5)
+            assert code == (0 if leave == 'close' else -leave), code
+            assert not alive(running), 'the supervisor left before its job'
+            await_dead([child], timeout=2)
+        finally:
+            client.process.kill()
+            for pid in (running, child):
+                if alive(pid):
+                    os.kill(pid, signal.SIGKILL)
+        assert job_scratch(bench) == [] and runs(root)[-1]['file'] == hang, job_scratch(bench)
+        (root / 'child').unlink()
+
+
+def real_jobs(bench):
+    """The real compiler's test runs as jobs: a pass, a crash of a native child, a type error, no match, an edit."""
+    root = bench.real('real-jobs')
+    passing, crashing, wrong = root / 'passing_test.mdk', root / 'crashing_test.mdk', root / 'wrong_test.mdk'
+    helper = root / 'helper.mdk'
+    helper.write_text('export\nfour : Int\nfour = 4\n')
+    passing.write_text('import helper.{four}\nimport test.{expectEqual}\n\n'
+                       'test "four" = expectEqual 4 four\n\ntest "five" = expectEqual 5 (four + 1)\n')
+    crashing.write_text('import test.{expectEqual}\n\ntest "stops" = expectEqual 1 (1 / 0)\n')
+    wrong.write_text('import test.{expectEqual}\n\ntest "wrong" = expectEqual 1 "x"\n')
+    client = job_client(bench, root)
+    begun = client.job('start', paths=[str(passing), str(crashing), str(wrong)])
+    assert said_by(client.check(root, 'main = 1')) == 'matching'
+    assert client.job('status', job=begun['job'])['state'] == 'running'
+    done = client.job('status', job=begun['job'], wait=100)
+    assert [f['outcome'] for f in done['files']] == ['passed', 'error', 'error'], done
+    assert done['verdict'] == 'error' and done['compiler'] == 'matching', done
+    assert done['tests'] == dict(selected=4, executed=3, passed=2, failed=1, knownRed=0, skipped=1, unreported=0), done
+    assert 'E-DIV-ZERO' in done['failures'][0]['detail'] and 'String' in done['files'][2]['why'], done
+    helper.write_text('export\nfour : Int\nfour = 5\n')
+    assert client.job('status', job=begun['job'])['changedSince'] == [str(helper)]
+    helper.write_text('export\nfour : Int\nfour = 4\n')
+    core = root / 'stdlib/core.mdk'
+    prelude = core.read_text()
+    core.write_text(prelude + '\n-- edited\n')
+    assert str(core) in client.job('status', job=begun['job'])['changedSince']
+    core.write_text(prelude)
+    # A failure of a property comes back with the seed it had.
+    small = root / 'small.mdk'
+    small.write_text('prop "small" (n : Int) = n < 40\n')
+    seven, again, eight = [client.job('start', paths=[str(small)], engine='eval', seed=seed, wait=100)['failures'][0] for seed in (7, 7, 8)]
+    assert seven == again and seven['seed'] == 7 and seven['detail'] != eight['detail'], (seven, again, eight)
+    spawning = root / 'spawning.mdk'
+    spawning.write_text('import test.{expectEqual}\n\ntest "spawns" = expectEqual True (isOk (runCommand "true" []))\n')
+    refused = client.job('start', paths=[str(spawning)], engine='eval', wait=100)
+    assert refused['verdict'] == 'error' and refused['tests']['executed'] == 0 and refused['tests']['skipped'] == 1, refused
+    one = client.job('start', paths=[str(passing), str(crashing)], filter='five', wait=100)
+    assert one['verdict'] == 'passed' and one['tests']['executed'] == 1, one
+    assert [f['outcome'] for f in one['files']] == ['passed', 'nothing ran'], one
+    # A panic ends the evaluator, and the compiler with it.
+    panicking = root / 'panicking.mdk'
+    panicking.write_text('-- > boom 1\n-- 1\nboom : Int -> Int\nboom n = panic "scripted"\n')
+    ended = client.job('start', paths=[str(panicking)], engine='eval', wait=100)
+    assert ended['verdict'] == 'error' and ended['tests']['failed'] + ended['tests']['unreported'] == 1, ended
+    assert 'scripted' in json.dumps(ended), ended
+    none = client.job('start', paths=[str(passing)], filter='absent', engine='eval', wait=100)
+    assert none['verdict'] == 'error' and none['why'] == 'no test ran', none
+    assert job_scratch(bench) == [], job_scratch(bench)
+    client.finish()
+
+
+SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, proposed_edits, older_compiler, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
-             native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down]
+             native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down,
+             test_jobs, edited_sources, cancelled_job, slow_launch, bounded_jobs, abandoned_jobs, real_jobs]
 
 
 def main(argv):

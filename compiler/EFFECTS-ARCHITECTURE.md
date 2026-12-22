@@ -636,7 +636,7 @@ session"):
    (`*`, a literal, a set); a bare name stays a `TyVar` and is an authority
    by the slot's declared kind.
 3. **Elaboration.** `kindArgMono` fills a `KAuth` slot through `authArgOf`;
-   `sigVarsFor` binds a name only where something binds it
+   `sigVarsForWith` binds a name only where something binds it
    (`authorityBinderBound`: a `String` named argument or an index slot,
    `authArgBindersIn` being `rowArgNamesIn`'s twin) and reports a name nothing
    binds (`reportUnboundAuthorityNames`); a signature's type variables exclude
@@ -651,7 +651,8 @@ session"):
    constructor scheme, so a qualified field is `String @κ` in the scheme's
    domain and construction proves it through the ordinary application route
    (`argumentInto`) — no constructor-specific path. `RecordInfo` carries the
-   authority ids; record creation and update flow each field through
+   authority ids, and its effect parameters are the row variables of its result
+   type (`freshRecordRows`); each use freshens both; record creation and update flow each field through
    `argumentIntoOrd` (value-first wording), a field read is verbatim, and an
    explicit record sub-pattern binds through `bindFrom`, so the punned and
    explicit forms agree. `checkPhantomAuthorityExport` refuses a public

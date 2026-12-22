@@ -493,22 +493,25 @@ test "(y) under a checked target, every finding names a compiler bug, and a with
         (wasmRefusalUnder "wasmgc/node" "main = netTcpConnect \"localhost\" 80"),
     ),
     (
-      "an IO extern past the check on wasmgc/wasi-p2, whose IO joins nothing",
+      "an extern of every host label past the check on wasmgc/wasi-p2, which grants none",
       expectEqual
         (Ok
           (withheldLine
             "wasm: runtime extern 'allocBytes' is not available on the wasm backend (WASM-GAP: \{wasmReason "allocBytes"}) [in main]"
             "allocBytes"
-            "IO"
+            "Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout"
             "wasmgc/wasi-p2"))
         (wasmRefusalUnder "wasmgc/wasi-p2" "main = allocBytes ()"),
     ),
     (
-      "an IO ratchet row on wasmgc/node, whose IO joins its host labels",
+      "the same extern on wasmgc/node, which withholds three of them",
       expectEqual
         (Ok
-          (grantedLine
-            "wasm: runtime extern 'allocBytes' is not available on the wasm backend (WASM-GAP: \{wasmReason "allocBytes"}) [in main]"))
+          (withheldLine
+            "wasm: runtime extern 'allocBytes' is not available on the wasm backend (WASM-GAP: \{wasmReason "allocBytes"}) [in main]"
+            "allocBytes"
+            "Exec, Net, Signal"
+            "wasmgc/node"))
         (wasmRefusalUnder "wasmgc/node" "main = allocBytes ()"),
     ),
     (

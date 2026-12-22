@@ -64,6 +64,7 @@ importNotes : Option String -> PackageGraph -> String -> String -> ImportTarget 
 importSiteOf : String -> String -> Option (String, Loc)
 importSpelling : String -> UsePath -> ImportSpelling
 importSpellingOf : List (String, String) -> List String -> String -> <IO> Result String String
+importSpellings : List Decl -> List (List String)
 importerNotes : String -> <IO> ImportNotes
 importingPackageDir : PackageGraph -> String -> String -> <IO> String
 inFetchedCache : Option String -> String -> Bool

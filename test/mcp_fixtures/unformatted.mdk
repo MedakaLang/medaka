@@ -1,0 +1,8 @@
+export one : Int
+one=1
+
+kept : Int
+kept = 2
+
+export two : Int
+two  = one  + kept

@@ -205,7 +205,8 @@ recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
     FileExternCallee =>
       recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
--- A method candidate's use: its grants follow its value arguments.
+-- A method candidate's use: its grants follow its value arguments.  [name] is
+-- the method's declared name, which `methodGrantUse` looks its grants up by.
 export
 recordMethodGrantOcc : ModuleCtx ->
   String ->
@@ -401,19 +402,26 @@ fileBoundKey (Loc file line col endLine endCol) =
 -- so a placeholder identifies no body.
 export
 fileBodyLoc : Expr -> Option Loc
-fileBodyLoc e = match firstSpan e
-  Some l if not (isNoLoc l) => Some l
+fileBodyLoc e = map fst (firstSpanAt e)
+
+-- The first located node of [e] in source order, and the number of nodes from
+-- [e] down to it.  Expressions that begin at one located node all lie on the
+-- one path that leads to it, so the count tells them apart.
+firstSpanAt : Expr -> Option (Loc, Int)
+firstSpanAt e = match firstSpanBelow e
+  Some (l, depth) if not (isNoLoc l) => Some (l, depth)
   _ => None
 
-firstSpan : Expr -> Option Loc
-firstSpan (ELoc l _) = Some l
-firstSpan e =
+firstSpanBelow : Expr -> Option (Loc, Int)
+firstSpanBelow (ELoc l _) = Some (l, 0)
+firstSpanBelow e =
   let found = Ref None
   let _ =
     mapChildExprs
       (child =>
         match found.value
-          None => found := firstSpan child
+          None =>
+            found := map ((l, depth) => (l, depth + 1)) (firstSpanBelow child)
           Some _ => ()
         child)
       e
@@ -429,21 +437,23 @@ fileBoundSite mid loc =
 export
 fileValueKey : String -> Expr -> Option String
 fileValueKey mid e =
-  map (loc => "\{fileBoundSite mid loc}:\{fileValueShape e}") (fileBodyLoc e)
+  map
+    ((loc, depth) =>
+      "\{fileBoundSite mid loc}:\{intToString depth}:\{fileValueShape e}")
+    (firstSpanAt e)
 
+-- Desugaring gives one span to several nodes it makes (a `do` bind's call and
+-- the match inside its continuation), so two expressions on different paths
+-- can begin at equal spans at equal depths.  The node's own form tells those
+-- apart.
 fileValueShape : Expr -> String
 fileValueShape (ELoc _ _) = "loc"
-fileValueShape (EApp f _) = "app" ++ intToString (appSpineArgCount f + 1)
+fileValueShape (EApp _ _) = "app"
 fileValueShape (ELam _ _) = "lambda"
-fileValueShape (EBinOp _ l _ _) = "op" ++ intToString (operatorDepth l + 1)
+fileValueShape (EMatch _ _) = "match"
+fileValueShape (ELet _ _ _ _ _) = "let"
+fileValueShape (EBinOp _ _ _ _) = "op"
 fileValueShape _ = "value"
-
--- The operators nested at the start of [e].  An operator carries no span of
--- its own and begins where its left operand does, so `a |> f |> g` and its
--- `a |> f` are told apart by this depth, as an application is by its arity.
-operatorDepth : Expr -> Int
-operatorDepth (EBinOp _ l _ _) = 1 + operatorDepth l
-operatorDepth _ = 0
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
@@ -608,16 +618,49 @@ recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueBoundAt mctx scope e ty =
   let mid =
     (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
-  match fileValueKey mid e
-    Some key =>
-      let st = mctx.mcGraph.graphRun.grants
-      st.gsValueBounds :=
-        omInsert
-          key
-          ((ty, grantChainAt mctx.mcGraph scope)
-            :: optionOr [] (omLookup key st.gsValueBounds.value))
-          st.gsValueBounds.value
-    None => ()
+  let key = optionOrElse (_ => fileUnplacedKey mid) (fileValueKey mid e)
+  let st = mctx.mcGraph.graphRun.grants
+  st.gsValueBounds :=
+    omInsert
+      key
+      ((ty, grantChainAt mctx.mcGraph scope)
+        :: optionOr [] (omLookup key st.gsValueBounds.value))
+      st.gsValueBounds.value
+
+-- A bound is placed by the source span of what it bounds, so one whose
+-- expression has no span cannot be placed.  It is recorded under this key of
+-- its module, which no span spells, and the pass that places bounds refuses
+-- the module (`refuseUnplacedFileBounds`).  A tree that is only checked is
+-- never passed, and has nothing to refuse.
+fileUnplacedKey : String -> String
+fileUnplacedKey mid = "\{intToString (stringLength mid)}:\{mid}:unplaced"
+
+-- Module [mid] is about to have its bounds placed.  Each bound recorded with
+-- no span would leave its expression running unbound, so each is an error,
+-- reported once: the refused bounds are dropped.
+export
+refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
+refuseUnplacedFileBounds mctx mid =
+  let st = mctx.mcGraph.graphRun.grants
+  let key = fileUnplacedKey mid
+  each
+    (bound => unplacedFileBound mctx (ppMonosShared [TEff (fst bound)]))
+    (optionOr [] (omLookup key st.gsBounds.value))
+  each
+    (bound => unplacedFileBound mctx (ppMonosShared [fst bound]))
+    (optionOr [] (omLookup key st.gsValueBounds.value))
+  st.gsBounds := omDelete key st.gsBounds.value
+  st.gsValueBounds := omDelete key st.gsValueBounds.value
+
+unplacedFileBound : ModuleCtx -> String -> Unit
+unplacedFileBound mctx bound =
+  pushTypeErrorOncePerSite
+    mctx
+    TFileBoundValue
+    mctx.mcLoc
+    ("internal: the expression bounded by "
+      ++ bound
+      ++ " has no source position to place its file bound at; please report this, and name the expression with `let` first")
 
 export
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
@@ -627,19 +670,20 @@ recordFileBound mctx body row =
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordFileBoundAt mctx scope body row =
   let (atoms, tails) = rowFlat row
-  if isEmptyL tails && anyList narrowFileAtom atoms then match fileBodyLoc body
-    None => ()
-    Some loc =>
-      let st = mctx.mcGraph.graphRun.grants
-      let mid =
-        (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
-      let key = fileBoundSite mid loc
-      st.gsBounds :=
-        omInsert
-          key
-          ((row, grantChainAt mctx.mcGraph scope)
-            :: optionOr [] (omLookup key st.gsBounds.value))
-          st.gsBounds.value
+  if isEmptyL tails && anyList narrowFileAtom atoms then
+    let st = mctx.mcGraph.graphRun.grants
+    let mid =
+      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
+    let key =
+      optionOrElse
+        (_ => fileUnplacedKey mid)
+        (map (fileBoundSite mid) (fileBodyLoc body))
+    st.gsBounds :=
+      omInsert
+        key
+        ((row, grantChainAt mctx.mcGraph scope)
+          :: optionOr [] (omLookup key st.gsBounds.value))
+        st.gsBounds.value
 
 -- The row forcing a top-level value performs bounds its body whether the row
 -- is declared or inferred: the published row is what a manifest reports, and

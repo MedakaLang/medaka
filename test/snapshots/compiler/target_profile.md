@@ -1,5 +1,5 @@
 # META
-source_lines=263
+source_lines=248
 stages=DESUGAR,MARK
 # SOURCE
 -- The one table of target profiles: a profile is a backend, the host ABI that
@@ -11,6 +11,7 @@ stages=DESUGAR,MARK
 -- aliases of a row, never rows of their own.
 
 import frontend.ast.{EffParamTy(..)}
+import types.effect_rows as Rows
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{isNonEmptyL}
 import string.{join}
@@ -79,26 +80,10 @@ backendName BackendEval = "eval"
 wholeDomain : List String -> List (String, EffParamTy)
 wholeDomain labels = map (l => (l, EPTop)) labels
 
--- The twelve host labels: the labels `IO` is the join of, and with `FFI` the
--- only labels a profile gates.  `FFI` is not one of them: an `<IO>` bound must not
--- subsume an `<FFI>`-performing body, because FFI crosses a trust boundary the alias
--- is not meant to paper over (#2071).
+-- The twelve host labels: with `FFI`, the only labels a profile gates.
 export
 hostLabels : List String
-hostLabels = [
-  "Stdout",
-  "Stderr",
-  "Stdin",
-  "Clock",
-  "Env",
-  "Exec",
-  "Rand",
-  "FileRead",
-  "FileWrite",
-  "FileLink",
-  "Net",
-  "Signal",
-]
+hostLabels = Rows.hostLabels
 
 -- What `IO` joins under a profile: its grants of host labels, each with the
 -- parameter it grants.  With no profile it is every host label over its whole
@@ -268,6 +253,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true))))
+(DUse false (UseAlias ("types" "effect_rows") "Rows"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -299,7 +285,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DTypeSig false "wholeDomain" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "wholeDomain" ((PVar "labels")) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (ETuple (EVar "l") (EVar "EPTop")))) (EVar "labels")))
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
+(DFunDef false "hostLabels" () (EVar "Rows.hostLabels"))
 (DTypeSig true "ioJoinGrants" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "ioJoinGrants" ((PCon "None")) (EApp (EVar "wholeDomain") (EVar "hostLabels")))
 (DFunDef false "ioJoinGrants" ((PCon "Some" (PVar "p"))) (EApp (EApp (EVar "filter") (ELam ((PVar "g")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "g"))))) (EVar "hostLabels")))) (EApp (EVar "profileGrants") (EVar "p"))))
@@ -341,6 +327,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "EffParamTy" true))))
+(DUse false (UseAlias ("types" "effect_rows") "Rows"))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false))))
 (DUse false (UseGroup ("string") ((mem "join" false))))
@@ -372,7 +359,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DTypeSig false "wholeDomain" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "wholeDomain" ((PVar "labels")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (ETuple (EVar "l") (EVar "EPTop")))) (EVar "labels")))
 (DTypeSig true "hostLabels" (TyApp (TyCon "List") (TyCon "String")))
-(DFunDef false "hostLabels" () (EListLit (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Rand")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Net")) (ELit (LString "Signal"))))
+(DFunDef false "hostLabels" () (EVar "Rows.hostLabels"))
 (DTypeSig true "ioJoinGrants" (TyFun (TyApp (TyCon "Option") (TyCon "TargetProfile")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))
 (DFunDef false "ioJoinGrants" ((PCon "None")) (EApp (EVar "wholeDomain") (EVar "hostLabels")))
 (DFunDef false "ioJoinGrants" ((PCon "Some" (PVar "p"))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "g")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "fst") (EVar "g"))))) (EVar "hostLabels")))) (EApp (EVar "profileGrants") (EVar "p"))))

@@ -28,6 +28,7 @@ import types.tc_types.{
   ModuleCtx,
   ReqWalk,
   ScopedMember,
+  SigVars,
   siteFor,
   TcEnv,
   ReqStep(..),
@@ -64,6 +65,7 @@ import types.tc_diag_text.{
   localCyclicValueMsg,
   missingConstraintMsg,
   missingConstraintVecMsg,
+  escapedSigVarsMsg,
   sigOverExpansiveMsg,
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
@@ -84,6 +86,7 @@ import types.tc_diag.{
   boundaryOwnsOpen, pushTypeError, pushTypeErrorAt, pushTypeErrorOnceAt
 }
 import types.tc_unify.{
+  escapedVariables,
   generalizeBindingDeclared,
   lowerAuthLevels,
   lowerRowLevels,
@@ -91,7 +94,7 @@ import types.tc_unify.{
   unifyInto,
   wantAuthorityWith,
 }
-import types.tc_decls_types.{fromAstType, sigConstraintsOf}
+import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
 import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{goalGivenAt}
 import types.tc_solve_entail.{
@@ -176,6 +179,7 @@ import support.util.{
   dedupBy,
   filterList,
   isEmptyL,
+  isNonEmptyL,
   joinWith,
   lenKey,
   listLen,
@@ -1177,21 +1181,24 @@ constraintVarIfaceMonos ((iface, names) :: rest) tvMap =
 -- argument vector as MONOS at the signature instantiation.  Drops exactly the slots
 -- constraintVarIfaceMonos drops (same `lookupAssoc name tvMap` test, same walk), so the
 -- two lists stay slot-parallel.
--- Resolves arguments with `fromAstType tvMap`, NOT `constraintArgMonos` — the latter
+-- Resolves arguments under the instance's own [sigVars] and [tvMap], so a row or an
+-- authority the context names is the one the signature's body names, and NOT with
+-- `constraintArgMonos` — the latter
 -- returns `None` for any argument that is not a bare type variable, i.e. exactly the
 -- concrete `Char` in `Ix a Char` that is the whole point of recording the vector.
 -- Every tyvar NAME reachable inside an argument is in [tvMap]: instantiateSigTracked
 -- builds it from `tyVarNamesWithConstraints`, whose constraint half
 -- (`constraintArgVarNames`) is a full structural `tyVarNames` walk of each argument —
--- so the interior `b` of `List b` is mapped, and fromAstType's unmapped-var → `TCon n`
--- fallback is unreachable here.
+-- so the interior `b` of `List b` is mapped, and the conversion's unmapped-var →
+-- `TCon n` fallback is unreachable here.
 export
 constraintVarArgMonos : ModuleCtx ->
   List (IfaceRef, List String) ->
   List (List Ty) ->
+  SigVars ->
   List (String, Mono) ->
   List (List Mono)
-constraintVarArgMonos mctx reqs argLists tvMap = go reqs argLists
+constraintVarArgMonos mctx reqs argLists sigVars tvMap = go reqs argLists
   where
     go [] _ = []
     go _ [] = []
@@ -1200,7 +1207,7 @@ constraintVarArgMonos mctx reqs argLists tvMap = go reqs argLists
         [] => go rest argsRest
         _ =>
           let tys : List Ty = args
-          map (fromAstType mctx tvMap) tys :: go rest argsRest
+          map (fromAstTypeE mctx sigVars tvMap) tys :: go rest argsRest
 
 -- generalize each member's (sig-and-body-unified) placeholder.  A signature was
 -- already unified into the placeholder by preunifySigs, so generalizing the
@@ -1238,18 +1245,27 @@ sccSchemes env _sigs grouped _isLetrec residuals index0 members = go index0 memb
     go _ [] = []
     go index (member :: rest) =
       let m = member.smName
-      let isVal = allList (memberClauseIsValue env) (clausesOf m grouped)
-      (
-          m,
-          genBindingRestricted
-            env.teDyn
-            member.smDeclaredAuths.value
-            (residualsOf index residuals)
-            isVal
-            (memberForce member)
-            member.smMono,
-        )
-        :: go (index + 1) rest
+      let isVal = memberIsValue env grouped member
+      let inferred =
+        genBindingRestricted
+          env.teDyn
+          member.smDeclaredAuths.value
+          (residualsOf index residuals)
+          isVal
+          (memberForce member)
+          member.smMono
+      let published =
+        if isVal && isNonEmptyL (escapedSigVariables env member) then
+          optionOr inferred (contractSchemeOf member)
+        else
+          inferred
+      (m, published) :: go (index + 1) rest
+
+-- The scheme a signature states.  A member `checkSigsEscaped` rejects is
+-- published at it, so its uses are not reported for the same mistake.
+contractSchemeOf : ScopedMember -> Option Scheme
+contractSchemeOf member =
+  map (binding => binding.ebValue.vsScheme) member.smRecursive.value
 
 -- The authority variables each member of a group will quantify, keyed to the
 -- member's index: the argument-position authorities of an unsigned value
@@ -1293,7 +1309,8 @@ memberClauseIsValue _env (_, _) = True
 
 -- ── polymorphic signature over an expansive body ─────────────────────────────
 -- HM-CORE-SEMANTICS §1 clause 4 / DICT-SEMANTICS §4.1 G2.  A signed member whose
--- signature quantifies a type variable but whose clauses are not syntactic values
+-- signature declares a variable (a type, a row or an authority: the value
+-- restriction keeps all three) but whose clauses are not syntactic values
 -- cannot generalize to what it declares: `sccSchemes` keeps it monomorphic, and
 -- the declared scheme would otherwise be exported over a body that carries no
 -- dictionary parameter — `check` narrowed it silently to its first use while
@@ -1303,19 +1320,62 @@ memberClauseIsValue _env (_, _) = True
 export
 checkSigsOverExpansive : TcEnv ->
   OrdMap (List (List Pat, Expr)) ->
-  List (String, Ty, List (String, Mono)) ->
+  List ScopedMember ->
   Unit
-checkSigsOverExpansive env grouped sigs = go sigs
+checkSigsOverExpansive env grouped members = each check members
   where
-    go [] = ()
-    go ((m, ty, tvs) :: rest) =
-      if not (isEmpty tvs)
-        && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
-        pushTypeError
-          env.teDyn.dcModule
-          TSigOverExpansive
-          (sigOverExpansiveMsg m ty)
-      go rest
+    check member =
+      if isNonEmptyL member.smDeclaredVars.value
+        && not (memberIsValue env grouped member) then
+        each
+          (ty =>
+            pushTypeError
+              env.teDyn.dcModule
+              TSigOverExpansive
+              (sigOverExpansiveMsg member.smName ty))
+          (declaredTypeOf env.teDyn.dcModule member.smName)
+
+memberIsValue : TcEnv -> OrdMap (List (List Pat, Expr)) -> ScopedMember -> Bool
+memberIsValue env grouped member =
+  allList (memberClauseIsValue env) (clausesOf member.smName grouped)
+
+declaredTypeOf : ModuleCtx -> String -> Option Ty
+declaredTypeOf mctx name = omLookup name mctx.mcCells.sigTyMapRef.value
+
+-- A value member's declared variable that an older binding holds
+-- (`escapedVariables`): the body passed it to a binding evaluated once, whose
+-- one type every use shares.  Runs once the group's level is closed.  An
+-- expansive member is `checkSigsOverExpansive`'s case.
+export
+checkSigsEscaped : TcEnv ->
+  OrdMap (List (List Pat, Expr)) ->
+  List ScopedMember ->
+  Unit
+checkSigsEscaped env grouped members =
+  each (checkSigEscaped env grouped) members
+
+escapedSigVariables : TcEnv -> ScopedMember -> List String
+escapedSigVariables env member =
+  escapedVariables env.teDyn.dcModule member.smDeclaredVars.value
+
+checkSigEscaped : TcEnv ->
+  OrdMap (List (List Pat, Expr)) ->
+  ScopedMember ->
+  Unit
+checkSigEscaped env grouped member =
+  let mctx = env.teDyn.dcModule
+  match escapedSigVariables env member
+    [] => ()
+    escaped if memberIsValue env grouped member =>
+      each
+        (ty =>
+          pushTypeErrorOnceAt
+            mctx
+            TTypeTooGeneral
+            (firstTyLoc ty)
+            (escapedSigVarsMsg member.smName escaped))
+        (declaredTypeOf mctx member.smName)
+    _ => ()
 
 -- ── signature-too-general check ──────────────────────────────────────────────
 -- After body inference, the declared signature's type variables must map to
@@ -1450,12 +1510,13 @@ fixedSibling id ((i, sibling) :: rest)
 export
 registerSchemeObligations : ModuleCtx ->
   OrdMap Int ->
+  List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
   List (IfaceRef, List Mono, Option Loc) ->
   List UObligation ->
   List (String, Scheme) ->
   Unit
-registerSchemeObligations mctx defIds sigTvMaps callObls addedObls xs0 = go xs0
+registerSchemeObligations mctx defIds regs sigTvMaps callObls addedObls xs0 = go xs0
   where
     go [] = ()
     go ((m, sch) :: rest) =
@@ -1472,7 +1533,7 @@ registerSchemeObligations mctx defIds sigTvMaps callObls addedObls xs0 = go xs0
         idSetInsertAll (schemeIds sch) mctx.mcCells.deferrableVarIds.value
       let obs =
         dedupVecObls
-          (schemeOblsForMember mctx sigTvMaps callObls addedObls m sch)
+          (schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch)
       if isEmptyL obs then
         ()
       else
@@ -1487,15 +1548,16 @@ registerSchemeObligations mctx defIds sigTvMaps callObls addedObls xs0 = go xs0
 -- signed member, including a signed binding with an EMPTY `=>` (whose declared
 -- context is correctly empty), which is what distinguishes it from an unsigned one.
 schemeOblsForMember : ModuleCtx ->
+  List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
   List (IfaceRef, List Mono, Option Loc) ->
   List UObligation ->
   String ->
   Scheme ->
   List VecObl
-schemeOblsForMember mctx sigTvMaps callObls addedObls m sch =
+schemeOblsForMember mctx regs sigTvMaps callObls addedObls m sch =
   match lookupSigTvMap m sigTvMaps
-    Some _ => declaredSchemeOblsFor mctx sigTvMaps m (schemeIds sch)
+    Some _ => declaredSchemeOblsFor mctx regs sigTvMaps m (schemeIds sch)
     None =>
       schemeObligationsOf mctx True (schemeIds sch) addedObls
         ++ forwardedVecObls mctx True (schemeIds sch) callObls
@@ -1506,28 +1568,40 @@ schemeOblsForMember mctx sigTvMaps callObls addedObls m sch =
 -- argument (`Sz Int =>`) carries no per-use obligation here, and a partial vector would
 -- be a different predicate.  An unsigned member contributes nothing.
 declaredSchemeOblsFor : ModuleCtx ->
+  List ConstraintReg ->
   List (String, Ty, List (String, Mono)) ->
   String ->
   List Int ->
   List VecObl
-declaredSchemeOblsFor mctx sigTvMaps m boundIds =
-  match lookupSigTvMap m sigTvMaps
-    None => []
-    Some (ty, tvMap) =>
-      flatMap (declaredOblOne mctx boundIds tvMap) (sigConstraintsOf ty)
+declaredSchemeOblsFor mctx regs sigTvMaps m boundIds = match (
+  lookupSigTvMap m sigTvMaps,
+  regSigVarsFor m regs,
+)
+  (Some (ty, tvMap), Some sigVars) =>
+    flatMap (declaredOblOne mctx boundIds sigVars tvMap) (sigConstraintsOf ty)
+  _ => []
+
+-- The row variables and authority binders of [m]'s signature, at the instance
+-- its body was checked against.
+regSigVarsFor : String -> List ConstraintReg -> Option SigVars
+regSigVarsFor _ [] = None
+regSigVarsFor m (reg :: rest)
+  | m == reg.crName = Some reg.crSigVars
+  | otherwise = regSigVarsFor m rest
 
 declaredOblOne : ModuleCtx ->
   List Int ->
+  SigVars ->
   List (String, Mono) ->
   Constraint ->
   List VecObl
-declaredOblOne mctx boundIds tvMap (Constraint { constraintHead = iface, constraintArgs = args, constraintOrigin = co }) =
+declaredOblOne mctx boundIds sigVars tvMap (Constraint { constraintHead = iface, constraintArgs = args, constraintOrigin = co }) =
   -- U1b (#1482): `constraintOrigin` is the #1110 interface-OCCURRENCE identity of the
   -- `=>` predicate as written in this module's scope — the same layer `DImpl.implOrigin`
   -- is stamped in, which is what makes the goal and the impl comparable.
   let ifref = IfaceRef { irName = iface, irOrigin = co }
   match constraintArgMonos args tvMap
-    None => declaredOblMixed mctx boundIds ifref tvMap args
+    None => declaredOblMixed mctx boundIds ifref sigVars tvMap args
     Some monos => match boundTyvarIds boundIds monos
       Some ids => [VecObl { voIface = ifref, voIds = ids, voArgs = [] }]
       None => []
@@ -1563,11 +1637,12 @@ declaredOblOne mctx boundIds tvMap (Constraint { constraintHead = iface, constra
 declaredOblMixed : ModuleCtx ->
   List Int ->
   IfaceRef ->
+  SigVars ->
   List (String, Mono) ->
   List Ty ->
   List VecObl
-declaredOblMixed mctx boundIds ifref tvMap args =
-  let monos = map (fromAstType mctx tvMap) args
+declaredOblMixed mctx boundIds ifref sigVars tvMap args =
+  let monos = map (fromAstTypeE mctx sigVars tvMap) args
   let ids = flatMap (declaredOblArgId boundIds) monos
   if isEmptyL ids
     || not (allList (declaredOblArgOk (i => containsI i boundIds)) monos) then
@@ -1824,7 +1899,7 @@ checkSigConstraintOne mctx regs _sigs sigTvMaps callObls addedObls m sch =
       let declaredVecs =
         censusSuperCloseVec
           mctx.mcGraph
-          (declaredSchemeOblsFor mctx sigTvMaps m boundIds)
+          (declaredSchemeOblsFor mctx regs sigTvMaps m boundIds)
       reportUncoveredVec
         mctx
         m

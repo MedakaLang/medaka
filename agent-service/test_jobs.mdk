@@ -1,0 +1,696 @@
+{- | Tests run as jobs: `medaka test` over some files, in the background.
+
+   A job runs the checkout's compiler on its files, one after another, each as a
+   process of its own and in its own process group. No compiler worker takes part,
+   so the calls about the checkout go on being answered. A job takes one of the
+   supervisor's places for compilers while it runs, and gives it back when it ends.
+
+   This module starts and stops runs and keeps finished jobs for a while.
+   `test_report` reads what a run says, `test_job` holds what is known of a job,
+   and `test_job_answer` words it. -}
+
+import async.{
+  Async, Semaphore, awaitAny, await, liftIO, newSemaphore, spawn, spawnTask,
+  withPermit
+}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import bytes.{decodeUtf8Lossy, encodeUtf8}
+import crypto.sha256_fast as Sha256
+import docs_tools.{ResultForm(..), textProperty, toolResult}
+import fs.{isFile, makeDir, makeDirAll, readFile, removeTree}
+import hex as Hex
+import int as Int
+import json.{Json(..), jArray, jObject, asString, get, parse}
+import list.{take, unique}
+import map as M
+import path.{join}
+import process.{ExitStatus(..), OutputStream(..), PipeChoice(..), dispose}
+import process_async.{
+  DrainResult(..), ReadResult(..), WaitResult(..), drainUntil, readUntil,
+  waitUntil
+}
+import string as Str
+import supervisor.{
+  Outcome(..), Route(..), Slot, Supervisor, compilerStamp, compilerTrouble,
+  homeOf, isForeignBuild, launchFor, notInstalled, route, slotFor, snapshot,
+  structured, takePlace, textArgument, vacate, workerLimit
+}
+import test_job.{
+  Job(..), Phase(..), cancelJob, filesAtMost, finish, identityIn, isOver,
+  judgeRun, keep, lookAgain, noteReads, stateName
+}
+import test_job_answer.{describe, waitAtMost}
+import test_report.{Ending(..), FileRun(..), Verdict(..), readRun}
+import time.duration.{Duration, minutes, seconds, toMillis}
+import time.instant.{elapsed, now as clockNow}
+import worker.{exitText, keepEnd, startCompiler, stopProcess}
+import workspace.{Toolchain(..)}
+
+{- | The bounds and places jobs are given. `scratch` is the directory theirs are
+   made in, `session` a random text of hexadecimal digits, `timeLimit` the longest one
+   may run, and `atOnce` how many run at once. -}
+public export data JobSettings = JobSettings {
+  scratch : String,
+  session : String,
+  timeLimit : Duration,
+  atOnce : Int,
+}
+
+{- | The jobs of one supervisor. -}
+export data Jobs = Jobs {
+  sup : Supervisor,
+  settings : JobSettings,
+  atOnce : Int,
+  running : Semaphore,
+  all : Ref (List Job),
+  started : Ref Int,
+  closed : Ref Bool,
+}
+
+-- # Bounds
+
+-- The most jobs waiting or running.
+unfinishedAtMost : Int
+unfinishedAtMost = 8
+
+-- The most finished jobs kept, and for how long.
+finishedKept : Int
+finishedKept = 20
+
+keptFor : Duration
+keptFor = minutes 60
+
+-- The longest report of one file.
+reportLimit : Int
+reportLimit = 8 * 1024 * 1024
+
+{- | No jobs yet. One place for a compiler is always left to other calls, so
+   fewer jobs than asked for may run at once, and none when there is only one. -}
+export
+newJobs : JobSettings -> Supervisor -> Async e Jobs
+newJobs settings sup = defer
+  let atOnce = min settings.atOnce (workerLimit sup - 1)
+  running <- newSemaphore (max 1 atOnce)
+  deferPure Jobs {
+    sup = sup,
+    settings = settings,
+    atOnce = atOnce,
+    running = running,
+    all = Ref [],
+    started = Ref 0,
+    closed = Ref False,
+  }
+
+{- | Cancels every job and lets no other start. Their tasks end once nothing
+   they started is left. -}
+export
+closeJobs : Jobs -> Async <Clock | e> Unit
+closeJobs jobs = defer
+  liftIO (_ => jobs.closed := True)
+  cancelAll !jobs.all
+
+cancelAll : List Job -> Async <Clock | e> Unit
+cancelAll [] = deferPure ()
+cancelAll (job :: rest) = defer
+  cancelJob job
+  cancelAll rest
+
+{- | The jobs that are kept, the newest first, for a status answer. -}
+export
+jobsStatus : Jobs -> <Clock> Json
+jobsStatus jobs =
+  forgetOld jobs
+  jArray
+    (map
+      (job => jObject [
+        ("job", JString job.id),
+        ("workspace", JString job.about.root),
+        ("state", JString (stateName job)),
+      ])
+      !jobs.all)
+
+-- # The tool
+
+{- | Answers one call to `medaka_test_job`. Cancelling `token` ends the wait for a
+   job, and ends the job too when the call was to start it: its caller never
+   learns the job's name. -}
+export
+callJob : Jobs ->
+  Json ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead, FileWrite | e> Outcome
+callJob jobs arguments token = defer
+  liftIO (_ => forgetOld jobs)
+  match readRequest arguments
+    Err why => deferPure (refusal jobs why)
+    Ok (Start wanted waiting) => defer
+      begun <- begin jobs arguments wanted
+      match begun
+        Err why => deferPure (refusal jobs why)
+        Ok job => defer
+          spawn (runJob jobs job)
+          waitFor job waiting token
+          if CancelToken.isCancelledNow token then
+            cancelJob job
+          else
+            deferPure ()
+          answered jobs job waiting
+    Ok (Look id waiting) => match find (job => job.id == id) !jobs.all
+      None => deferPure (refusal jobs (unknownJob jobs id))
+      Some job => defer
+        waitFor job waiting token
+        answered jobs job waiting
+    Ok (Cancel id) => match find (job => job.id == id) !jobs.all
+      None => deferPure (refusal jobs (unknownJob jobs id))
+      Some job => defer
+        cancelJob job
+        waitFor job waitAtMost token
+        answered jobs job 0
+
+{- | Whether a call can free what other calls wait for, or is answered at once: it
+   cancels a job, or looks at one without waiting. -}
+export
+isPrompt : Json -> Bool
+isPrompt arguments = match readRequest arguments
+  Ok (Cancel _) | Ok (Look _ 0) => True
+  _ => False
+
+-- What a call asks for, with the seconds it will wait.
+data Request = Start Wanted Int | Look String Int | Cancel String
+
+data Wanted = Wanted {
+  filter : Option String,
+  engine : String,
+  seed : Option Int,
+}
+
+ownArguments : List String
+ownArguments = [
+  "action", "paths", "filter", "engine", "seed", "job", "wait", "workspace",
+  "toolchain"
+]
+
+readRequest : Json -> Result String Request
+readRequest arguments = do
+  match filter (key => not (elem key ownArguments)) (memberNames arguments)
+    [] => Ok ()
+    unknown =>
+      Err
+        "medaka_test_job does not know \{quoted unknown}; it takes \{quoted ownArguments}"
+  action <- textArgument "action" arguments
+  id <- textArgument "job" arguments
+  waiting <- countArgument "wait" arguments
+  let held = optionOr 0 waiting
+  match (action, id)
+    (Some "start", None) => do
+      filter <- textArgument "filter" arguments
+      engine <- engineArgument arguments
+      seed <- countArgument "seed" arguments
+      Ok (Start Wanted { filter = filter, engine = engine, seed = seed } held)
+    (Some "start", Some _) =>
+      Err "`job` names a job to look at or cancel; a new one is given its name"
+    (Some "status", Some job) => Ok (Look job held)
+    (Some "cancel", Some job) => Ok (Cancel job)
+    (Some "status", None) | (Some "cancel", None) =>
+      Err "`job` is missing: the name that starting the job answered with"
+    _ => Err "`action` must be \"start\", \"status\" or \"cancel\""
+
+memberNames : Json -> List String
+memberNames (JObject pairs) = map fst (toList pairs)
+memberNames _ = []
+
+quoted : List String -> String
+quoted names = Str.join ", " (map (name => "`\{name}`") names)
+
+engineArgument : Json -> Result String String
+engineArgument arguments = match textArgument "engine" arguments
+  Ok None => Ok "native"
+  Ok (Some engine) if engine == "native" || engine == "eval" => Ok engine
+  _ => Err "`engine` must be \"native\" (the default) or \"eval\""
+
+-- A whole number of at least 0.
+countArgument : String -> Json -> Result String (Option Int)
+countArgument key arguments = match get key arguments
+  None | Some JNull => Ok None
+  Some (JInt n) if n >= 0 => Ok (Some n)
+  Some _ => Err "`\{key}` must be a whole number, 0 or more"
+
+unknownJob : Jobs -> String -> String
+unknownJob jobs id =
+  let known = map (job => job.id) !jobs.all
+  let there =
+    if isEmpty known then
+      "There are none now."
+    else
+      "There are \{quoted known}."
+  "there is no job `\{id}`. A finished job is kept for \{Int.toString (toMillis keptFor / 60000)} minutes, the last \{Int.toString finishedKept} of them, and none outlives the connection. \{there}"
+
+-- # Starting
+
+begin : Jobs ->
+  Json ->
+  Wanted ->
+  Async <Clock, Exec, FileRead | e> (Result String Job)
+begin jobs arguments wanted = defer
+  found <- liftIO (_ => admitted jobs arguments)
+  match found
+    Err why => deferPure (Err why)
+    Ok about => defer
+      slot <- slotFor jobs.sup about
+      token <- CancelToken.new ()
+      over <- CancelToken.new ()
+      liftIO (_ => match compilerTrouble jobs.sup slot about
+        Some why => Err why
+        None if !jobs.closed => Err "the connection is closing"
+        None =>
+          let job = newJob jobs slot about wanted token over
+          jobs.all := job :: !jobs.all
+          Ok job)
+
+-- What the call is about, when a job for it may start.
+admitted : Jobs -> Json -> <FileRead> Result String Route
+admitted jobs arguments =
+  let unfinished = count (isOver >> not) !jobs.all
+  if !jobs.closed then
+    Err "the connection is closing"
+  else if jobs.atOnce < 1 then
+    Err
+      "one compiler may run at a time (MEDAKA_MCP_WORKERS), and a job would hold up every other call; use `medaka_test`, or allow two"
+  else if unfinished >= unfinishedAtMost then
+    Err
+      "\{Int.toString unfinishedAtMost} jobs are waiting or running already; cancel one, or wait for one"
+  else do
+    about <- route (homeOf jobs.sup) arguments
+    match unique about.files
+      [] if elem (get "paths" arguments) [None, Some JNull] =>
+        Err "`paths` is missing: the test files to run"
+      [] => Err "`paths` names no file: list the test files to run"
+      files if length files > filesAtMost =>
+        Err
+          "a job runs at most \{Int.toString filesAtMost} files, and this names \{Int.toString (length files)}"
+      files => match find (path => isFile path /= Ok True) files
+        Some path => Err "`\{path}` is not a file; name each test file"
+        None => Ok ({ about | files = files })
+
+newJob : Jobs ->
+  Slot ->
+  Route ->
+  Wanted ->
+  CancelToken ->
+  CancelToken ->
+  <FileRead> Job
+newJob jobs slot about wanted token over =
+  jobs.started := !jobs.started + 1
+  let number = Int.toString !jobs.started
+  Job {
+    id = "\{number}-\{Str.sliceClamped 0 6 jobs.settings.session}",
+    slot = slot,
+    about = about,
+    files = about.files,
+    filter = wanted.filter,
+    engine = wanted.engine,
+    seed = optionOrElse (_ => drawnSeed jobs number) wanted.seed,
+    token = token,
+    over = over,
+    phase = Ref Queued,
+    current = Ref None,
+    began = Ref None,
+    ended = Ref None,
+    early = Ref None,
+    results = Ref [],
+    omitted = Ref 0,
+    verdicts = Ref [],
+    identity = Ref None,
+    named = snapshot about.files,
+    reads = Ref M.empty,
+    changed = Ref [],
+    notes = Ref [],
+  }
+
+-- A seed for the random draws of the tests. It has 48 bits, because a client may
+-- read a number as a floating-point one.
+drawnSeed : Jobs -> String -> Int
+drawnSeed jobs number =
+  let digest =
+    Hex.encode (Sha256.digest (encodeUtf8 "\{jobs.settings.session} \{number}"))
+  optionOr 1 (Int.parseRadix 16 (Str.sliceClamped 0 12 digest))
+
+-- # Running
+
+runJob : Jobs -> Job -> Async <Clock, Exec, FileRead, FileWrite | e> Unit
+runJob jobs job = withPermit
+  jobs.running
+  (defer
+    -- A job may be cancelled while it is queued.
+    queued <- liftIO (_ => !job.phase == Queued)
+    if queued then startJob jobs job else deferPure ())
+
+startJob : Jobs -> Job -> Async <Clock, Exec, FileRead, FileWrite | e> Unit
+startJob jobs job = defer
+  liftIO (_ => job.phase := Placing)
+  seated <- takePlace jobs.sup job.token
+  if seated then defer
+    liftIO (_ =>
+      job.phase := Running
+      job.began := Some (clockNow ()))
+    early <- inScratch jobs job
+    liftIO (_ => vacate jobs.sup)
+    finish job early
+  else defer
+    stopped <- CancelToken.isCancelled job.token
+    finish
+      job
+      (Some (if stopped then
+        WasCancelled
+      else
+        Broken "every place for a compiler stayed taken"))
+
+-- Runs the files with a directory for whatever they leave, and removes it. What
+-- `medaka test` and the tests make as temporary files goes there, since they are
+-- killed when the job is cancelled and tidy nothing then.
+inScratch : Jobs ->
+  Job ->
+  Async <Clock, Exec, FileRead, FileWrite | e> (Option Verdict)
+inScratch jobs job =
+  let dir =
+    join
+      jobs.settings.scratch
+      "medaka-test-job-\{jobs.settings.session}-\{job.id}"
+  defer
+    made <- liftIO (_ => do
+      () <- makeDirAll jobs.settings.scratch
+      () <- makeDir dir
+      makeDir (join dir "tmp"))
+    match made
+      Err why =>
+        deferPure
+          (Some
+            (Broken
+              "there is no place for its temporary files: \{display why}"))
+      Ok () => defer
+        limit <- Deadline.after jobs.settings.timeLimit
+        early <- runFiles jobs job dir limit
+        liftIO (_ => match removeTree dir
+          Ok () => ()
+          Err why =>
+            job.notes :=
+              "[medaka] Some temporary files are left: \{display why}"
+                :: !job.notes)
+        deferPure early
+
+-- Runs the files one after another, and answers with what ended the job before
+-- the last of them, if something did.
+runFiles : Jobs ->
+  Job ->
+  String ->
+  Deadline ->
+  Async <Clock, Exec, FileRead, FileWrite | e> (Option Verdict)
+runFiles jobs job dir limit = go job.files
+  where
+    go [] = deferPure None
+    go (path :: rest) =
+      if CancelToken.isCancelledNow job.token then
+        deferPure (Some WasCancelled)
+      else defer
+        liftIO (_ => job.current := Some path)
+        run <- runFile jobs job dir limit path
+        liftIO (_ => keep job (readRun run))
+        match run.ending
+          Cancelled => deferPure (Some WasCancelled)
+          OutOfTime =>
+            deferPure
+              (Some
+                (Broken
+                  "stopped at the limit of \{Int.toString (toMillis jobs.settings.timeLimit / 1000)} seconds (MEDAKA_MCP_JOB_SECONDS)"))
+          _ => go rest
+
+runFile : Jobs ->
+  Job ->
+  String ->
+  Deadline ->
+  String ->
+  Async <Clock, Exec, FileRead, FileWrite | e> FileRun
+runFile jobs job dir limit path = defer
+  before <- liftIO (_ => compilerStamp jobs.sup job.slot)
+  let recordPath = join dir "record-\{Int.toString (length !job.results)}.json"
+  let how = launchFor jobs.sup job.slot [
+    ("TMPDIR", join dir "tmp"),
+    ("MEDAKA_SEED", Int.toString job.seed),
+    ("MEDAKA_TEST_RECORD", recordPath),
+  ]
+  started <- startCompiler how (testArguments job path) Null limit job.token
+  match started
+    Err why => liftIO (_ => FileRun {
+      path = path,
+      ending =
+        if CancelToken.isCancelledNow job.token then
+          Cancelled
+        else if Deadline.expiredNow limit then
+          OutOfTime
+        else
+          NotRun why,
+      report = "",
+      complaints = "",
+      record = None,
+    })
+    Ok process => defer
+      (ending, report, complaints) <- followed process limit job.token
+      record <- liftIO (_ => recordOf path recordPath)
+      let foreign =
+        isSome record
+          && isForeignBuild
+            jobs.sup
+            job.slot
+            (andThen (andThen (identityIn record) (get "build")) asString)
+      liftIO (_ =>
+        let unchanged =
+          isSome before && compilerStamp jobs.sup job.slot == before
+        judgeRun
+          job
+          (job.engine == "native" && ending /= Cancelled)
+          record
+          complaints
+          unchanged
+        noteReads job path record)
+      deferPure FileRun {
+        path = path,
+        ending =
+          if foreign then NotRun (notInstalled jobs.sup job.slot) else ending,
+        report = report,
+        complaints = complaints,
+        record = record,
+      }
+
+testArguments : Job -> String -> List String
+testArguments job path =
+  [
+      "test",
+      "--json",
+      "--engines=\{job.engine}",
+      "--seed=\{Int.toString job.seed}",
+    ]
+    ++ toList (map (text => "--filter=\{text}") job.filter)
+    ++ [path]
+
+-- Waits for a run to end and collects what it wrote. When this answers, the
+-- process and what is left of its group are gone.
+followed : Process * ->
+  Deadline ->
+  CancelToken ->
+  Async <Clock, Exec | e> (Ending, String, String)
+followed process limit token = defer
+  halt <- CancelToken.child token
+  quit <- CancelToken.new ()
+  report <- spawnTask (defer
+    drained <- drainUntil
+      process
+      ChildStdout
+      (Some reportLimit)
+      Deadline.never
+      quit
+    match drained
+      Ok (DrainLimited _) => CancelToken.cancel halt
+      _ => deferPure ()
+    deferPure drained)
+  complaints <- spawnTask (lastWords process quit)
+  waited <- waitUntil process limit halt
+  match waited
+    Ok (ChildExited _) => deferPure ()
+    _ => stopProcess process
+  -- A process that left the group can hold the pipes open for ever.
+  read <- CancelToken.new ()
+  spawn (defer
+    grace <- Deadline.after (seconds 2)
+    awaitAny [Deadline.wait grace, CancelToken.wait read]
+    CancelToken.cancel quit)
+  drained <- await report
+  said <- await complaints
+  CancelToken.cancel read
+  liftIO (_ => bestEffort "a released process is released" (dispose process))
+  let ending = match (waited, drained)
+    (Ok (ChildExited status), _) => Ended (exitText status) (status == Exited 0)
+    (Ok WaitTimedOut, _) => OutOfTime
+    (Ok WaitCancelled, Ok (DrainLimited _)) if not
+      (CancelToken.isCancelledNow token) => TooLong reportLimit
+    (Ok WaitCancelled, _) => Cancelled
+    (Err why, _) => NotRun "its end was lost: \{display why}"
+  deferPure (ending, drainedText drained, said)
+
+drainedText : Result e DrainResult -> String
+drainedText (Ok (Drained bytes)) = decodeUtf8Lossy bytes
+drainedText (Ok (DrainCancelled bytes)) = decodeUtf8Lossy bytes
+drainedText _ = ""
+
+-- The end of what a run writes to standard error.
+lastWords : Process * -> CancelToken -> Async <Clock, Exec | e> String
+lastWords process quit = go ""
+  where
+    go said = defer
+      got <- readUntil process ChildStderr 4096 Deadline.never quit
+      match got
+        Ok (Read bytes) => go (keepEnd 4000 (said ++ decodeUtf8Lossy bytes))
+        _ => deferPure said
+
+-- The record a run left, unless it is about another file.
+recordOf : String -> String -> <FileRead> Option Json
+recordOf path recordPath = do
+  text <- toOption (readFile recordPath)
+  record <- toOption (parse text)
+  if get "file" record == Some (JString path) then Some record else None
+
+-- # Keeping
+
+-- Drops the finished jobs that are too old, or too many.
+forgetOld : Jobs -> <Clock> Unit
+forgetOld jobs =
+  let recent = filter isRecent !jobs.all
+  let finished = take finishedKept (filter isOver recent)
+  jobs.all :=
+    filter
+      (job => not (isOver job) || any (other => other.id == job.id) finished)
+      recent
+
+isRecent : Job -> <Clock> Bool
+isRecent job = match !job.ended
+  None => True
+  Some (at, _) => elapsed at < keptFor
+
+-- # Answering
+
+-- Waits until the job is over, the caller gives up, or `most` seconds have passed,
+-- or as many as a call may wait.
+waitFor : Job -> Int -> CancelToken -> Async <Clock | e> Unit
+waitFor job most token = defer
+  limit <- Deadline.after (seconds (min most waitAtMost))
+  awaitAny [
+    CancelToken.wait job.over,
+    Deadline.wait limit,
+    CancelToken.wait token,
+  ]
+
+refusal : Jobs -> String -> Outcome
+refusal jobs why =
+  Answered
+    (toolResult (formFor jobs) True "refused: \{why}" [
+      ("state", JString "refused"),
+      ("reason", JString why),
+    ])
+
+-- What keeps a job from starting, if something does.
+heldUp : Jobs -> Job -> Option String
+heldUp jobs job = match !job.phase
+  Queued if count
+      (other => !other.phase == Running || !other.phase == Placing)
+      !jobs.all
+    >= jobs.atOnce =>
+    Some
+      "This job is waiting for another to end: \{Int.toString jobs.atOnce} test jobs run at once (MEDAKA_MCP_JOBS, and one less than MEDAKA_MCP_WORKERS at most)."
+  Placing =>
+    Some
+      "This job is waiting for a place for its compiler: \{Int.toString (workerLimit jobs.sup)} run at once (MEDAKA_MCP_WORKERS)."
+  _ => None
+
+formFor : Jobs -> ResultForm
+formFor jobs = if structured jobs.sup then Structured else JsonText
+
+answered : Jobs -> Job -> Int -> Async <FileRead, Clock | e> Outcome
+answered jobs job waited = liftIO (_ =>
+  lookAgain job
+  Answered (describe (formFor jobs) (heldUp jobs job) job waited))
+
+-- # What clients are told
+
+{- | The tool as `tools/list` describes it. -}
+export
+testJobTool : Json
+testJobTool = jObject [
+  ("name", JString "medaka_test_job"),
+  (
+    "description",
+    JString
+      "Run `medaka test` on files in the background: doctests, `prop`s and `test` blocks (`medaka_test` leaves those out). Other calls go on being answered. \"start\" with `paths` names a job; \"status\" with `job` says how far it is or what came of it; \"cancel\" stops it. Give `wait` instead of asking again and again.",
+  ),
+  (
+    "inputSchema",
+    jObject [
+      ("type", JString "object"),
+      (
+        "properties",
+        jObject [
+          (
+            "action",
+            oneOf ["start", "status", "cancel"] "What to do",
+          ),
+          (
+            "paths",
+            jObject [
+              ("type", JString "array"),
+              ("items", jObject [("type", JString "string")]),
+              ("description", JString "start: the .mdk files, up to 50"),
+            ],
+          ),
+          (
+            "filter",
+            textProperty
+              "start: only tests whose name, or doctests whose input, contains this",
+          ),
+          (
+            "engine",
+            oneOf ["native", "eval"] "start: \"native\" is the default",
+          ),
+          (
+            "seed",
+            number
+              "start: repeats the random draws of the job that had this seed",
+          ),
+          ("job", textProperty "status, cancel: the job's name"),
+          (
+            "wait",
+            number
+              "start, status: seconds to wait for the job to end, up to 100. 0 by default",
+          ),
+        ],
+      ),
+      ("required", jArray [JString "action"]),
+    ],
+  ),
+  (
+    "annotations",
+    jObject [("readOnlyHint", JBool False)],
+  ),
+]
+
+oneOf : List String -> String -> Json
+oneOf values description = jObject [
+  ("type", JString "string"),
+  ("enum", jArray (map JString values)),
+  ("description", JString description),
+]
+
+number : String -> Json
+number description = jObject [
+  ("type", JString "integer"),
+  ("minimum", JInt 0),
+  ("description", JString description),
+]

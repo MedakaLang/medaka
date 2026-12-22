@@ -28,6 +28,7 @@ import types.tc_types.{
   NumGuard(..),
   PredicateSlot(..),
   PredicateSlotArgs(..),
+  MethodInstantiationSubst,
   Provenance(..),
   ScopedImplMethod(..),
   SiteCtx(..),
@@ -51,6 +52,7 @@ import types.tc_mono.{
   anyContainsI,
   anyMember,
   authCellsIn,
+  authvarIdOf,
   authOrderIn,
   authOrderRow,
   cohEqMono,
@@ -58,6 +60,7 @@ import types.tc_mono.{
   cohPpPair,
   containsI,
   dedupI,
+  effvarIdOf,
   hasDupI,
   headVarRootOf,
   instantiateNamedMonos,
@@ -85,6 +88,8 @@ import types.tc_diag_text.{
   cohPreludeOverlapMsg,
   collapsesTyvarsMsg,
   derivableIface,
+  escapedHeadVarsMsg,
+  escapedMethodVarsMsg,
   implGoalFixesHeadMsg,
   implHeadIndexMsg,
   implHeadQualifierMsg,
@@ -131,7 +136,6 @@ import types.tc_env.{
   kindOfParams,
   constraintSlotDispatchVar,
   declGradedScope,
-  effTailNames,
   extendVars,
   ieRowInst,
   ieRowLoc,
@@ -157,6 +161,7 @@ import types.tc_unify.{
   captureScope,
   closeScope,
   enterLevel,
+  escapedVariables,
   exitLevel,
   freshTvMap,
   instantiateMethodTracked,
@@ -166,7 +171,6 @@ import types.tc_unify.{
 import types.tc_decls_types.{
   KindScope,
   bindingForceFromAst,
-  fromAstType,
   fromAstTypeE,
   kindsEq,
   recoveredScope,
@@ -175,10 +179,12 @@ import types.tc_decls_types.{
   sigConstraintsOf,
 }
 import types.tc_decls.{
+  declaredVarMonos,
   implHeadScope,
   methodSchemesPure,
   sigToSchemeTvsIn,
-  sigVarsFor,
+  signatureNames,
+  sigVarsForWith,
   tyConNamesInTy,
 }
 import types.tc_solve_givens.{
@@ -286,6 +292,7 @@ import support.util.{
 }
 import list.{drop, get, range, reverse, zip}
 import string.{join}
+import types.effect_authority.{Authority(..)}
 import types.effect_rows.{EffRow(..), effrowNorm}
 import frontend.desugar.{exprSpanLoc}
 import frontend.resolve.{firstExprLoc}
@@ -1800,6 +1807,9 @@ inferPlainImpl : TcEnv ->
   ImplSource ->
   Unit
 inferPlainImpl env ce cur iface tys methods source =
+  -- The head's variables live at a level of their own, below the module's
+  -- bindings and above each body, so one that leaves the impl shows it.
+  enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   let scopedMethods =
     scopeImplMethods
@@ -1809,6 +1819,8 @@ inferPlainImpl env ce cur iface tys methods source =
       methods
   noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
   inferImplMethods env ce cur iface implTvMap headSig headMonos [] scopedMethods
+  exitLevel env.teDyn.dcModule ()
+  checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
 
 -- Says of each method's scope what the impl's head calls it (`noteDeclaration`).
 noteImplMethods : ModuleCtx ->
@@ -1839,6 +1851,7 @@ inferRequiresImpl : TcEnv ->
   ImplSource ->
   Unit
 inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
+  enterLevel env.teDyn.dcModule ()
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   let scopedMethods =
     scopeImplMethods
@@ -1867,6 +1880,8 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
     rpNames
     reqs
     scopedMethods
+  exitLevel env.teDyn.dcModule ()
+  checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
 
 scopeImplMethods : ModuleCtx ->
   IfaceRef ->
@@ -2051,7 +2066,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         headMonos
         gscope
         mty
-        inst.mbiEffVars
+        inst.mbiSigVars.svRows
         launderFlagged
         check.mbcEagerIndexed
         (orElseLoc loc check.mbcPerformedAt)
@@ -2063,7 +2078,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- #814 (S0): W3 method-scheme fidelity (DICT-SEMANTICS §3).  The method's
   -- non-head quantified variables — type AND effect — belong to the CALLER
   -- (every use site re-instantiates them freshly), so the body must be checked
-  -- at full generality.  [mbiSurvivors]/[mbiEffVars] were fresh flexible vars for
+  -- at full generality.  [mbiSurvivors]/[mbiSigVars] were fresh flexible vars for
   -- the unify; verifying they SURVIVED unification as distinct unbound
   -- variables (types) / atom-free rows with distinct tails (effects) is
   -- equivalent to having checked the body against skolems, at the cost of one
@@ -2151,12 +2166,18 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         subject
         iface
         site
-        inst.mbiNamedVars
+        inst
         mty
         addedObls
         addedCallObls
     DefaultBody => ()
   exitLevel env.teDyn.dcModule ()
+  checkMethodVarsEscaped
+    env.teDyn.dcModule
+    subject
+    mty
+    inst
+    (orElseLoc (firstExprLoc body) loc)
   -- #518 (S0, silent wrongness): PLAN.md #11 Num defaulting NEVER RAN over a method
   -- body — this path is not a let-group, so nothing grounded its ambiguous
   -- Num vars.  A literal consumed entirely inside the body (`t _ = s [1, 2]`) left
@@ -2288,6 +2309,7 @@ instantiateMethodBody : ModuleCtx ->
 -- vars (`Thenable m => …`) can be registered after the body.
 instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
   let baseMap = zip ifaceParams site.ibHeadMonos
+  let (_, rows, auths) = signatureNames mctx gscope mty
   -- #822: subtract rowArgNames too — the same split sigToSchemeTvs and
   -- astTypeFreshTbl already make.  A name sitting in a KRow type-app slot (`f e a`
   -- under a graded interface) is an EFFECT variable: it belongs to [effMap] below,
@@ -2312,11 +2334,7 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
   -- spurious T-EFFECT-LEAK against a bound the method never declared.  A CONCRETE
   -- (`<Stdout>`) or PURE (`<>`) declared row still yields a closed row, so a genuine
   -- impl-body effect leak past a non-var bound is still enforced (#782).
-  let effMap =
-    sigVarsFor
-      mctx
-      mty
-      (dedup (effTailNames mty ++ rowArgNamesIn mctx gscope mty))
+  let effMap = sigVarsForWith mctx mty rows auths
   let mtvs = baseMap ++ extraMap
   let (written, scope) = recoveredScope mctx mtvs mty
   let expected = fromAstTypeE mctx effMap scope written
@@ -2325,8 +2343,9 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
     mbiExpected = expected,
     mbiContractForce = contractForce,
     mbiCheckedForce = _ => bindingForceFromAst mctx effMap mtvs mty,
-    mbiEffVars = effMap.svRows,
+    mbiSigVars = effMap,
     mbiSurvivors = extraMap,
+    mbiDeclared = declaredVarMonos extraMap effMap,
     mbiNamedVars = mtvs,
     mbiDictSlots = [],
     mbiTypeSubst = [],
@@ -2343,26 +2362,42 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
 -- `lookupAssocI id subst` returned None → activeDictVars got no entry → the in-body
 -- `empty`/`++` routed RNone → eval's `++` saw a non-monoid acc and panicked
 -- ('++' requires Semigroup).
--- The effect variables are read off the same substitution: sigToSchemeTvsIn
--- allocates its quantified rows in this name order, and the instantiation
--- preserves that order.
+-- The effect variables and authority binders are read off the same substitution.
 instantiateMethodBody mctx DefaultBody typarams mty dscope =
-  let st = sigToSchemeTvsIn mctx dscope mty
-  let descriptor = instantiateMethodTracked mctx (fst st)
+  let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx dscope mty
+  let descriptor = instantiateMethodTracked mctx scheme
   let subst = descriptor.mtiSubstitution.misTypeSubst
+  let survivors = defaultSurvivorMap tvs subst
+  let instanceVars = instantiateSigVars sigVars descriptor.mtiSubstitution
   MethodBodyInstance {
     mbiExpected = descriptor.mtiBody,
     mbiContractForce = descriptor.mtiForce,
     mbiCheckedForce = _ => effrowNorm descriptor.mtiForce,
-    mbiEffVars =
-      zip
-        (dedup (effTailNames mty ++ rowArgNamesIn mctx dscope mty))
-        (map snd descriptor.mtiSubstitution.misEffectSubst),
-    mbiSurvivors = defaultSurvivorMap (snd st) subst,
-    mbiNamedVars = instantiateNamedMonos mctx.mcGraph (snd st) subst,
-    mbiDictSlots = methodConstraintSlotIds typarams mty (snd st),
+    mbiSigVars = instanceVars,
+    mbiSurvivors = survivors,
+    mbiDeclared = declaredVarMonos survivors instanceVars,
+    mbiNamedVars = instantiateNamedMonos mctx.mcGraph tvs subst,
+    mbiDictSlots = methodConstraintSlotIds typarams mty tvs,
     mbiTypeSubst = subst,
   }
+
+-- A scheme's table at one instantiation of it.
+instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
+instantiateSigVars sigVars subst = SigVars {
+  svRows =
+    filterMap
+      (b =>
+        map
+          (cell => (fst b, cell))
+          (lookupAssocI (effvarIdOf b) subst.misEffectSubst))
+      sigVars.svRows,
+  svAuths =
+    filterMap
+      (b => match lookupAssocI (authvarIdOf b) subst.misAuthSubst
+        Some (AVar cell) => Some (fst b, cell)
+        _ => None)
+      sigVars.svAuths,
+}
 
 -- A default body has no instance head: the head-disjointness and head-row alias
 -- tests then have nothing to compare against.
@@ -2489,7 +2524,7 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
       let eager =
         eagerIndexOnlyVars
           indexOnly
-          inst.mbiEffVars
+          inst.mbiSigVars.svRows
           actualArrows
           inst.mbiExpected
           actual
@@ -2830,6 +2865,41 @@ checkImplHeadRigidity mctx subject iface site before loc =
         loc
         (narrowsImplHeadMsg subject narrowed (narrowedImplHead iface site))
 
+-- A method variable an older binding now holds (`escapedVariables`): each use
+-- chooses it afresh, but that binding has one type.
+checkMethodVarsEscaped : ModuleCtx ->
+  String ->
+  Ty ->
+  MethodBodyInstance ->
+  Option Loc ->
+  Unit
+checkMethodVarsEscaped mctx subject mty inst loc =
+  match escapedVariables mctx inst.mbiDeclared
+    [] => ()
+    escaped =>
+      pushTypeErrorOnceAt
+        mctx
+        TImplTooSpecific
+        loc
+        (escapedMethodVarsMsg subject mty escaped)
+
+-- The same for the variables of the impl's head, once every body is checked and
+-- the head's own level is closed.
+checkHeadVarsEscaped : ModuleCtx ->
+  IfaceRef ->
+  List (String, Mono) ->
+  SigVars ->
+  Unit
+checkHeadVarsEscaped mctx iface implTvMap headSig =
+  match escapedVariables mctx (declaredVarMonos implTvMap headSig)
+    [] => ()
+    escaped =>
+      pushTypeErrorOnceAt
+        mctx
+        TImplTooSpecific
+        mctx.mcLoc
+        (escapedHeadVarsMsg iface.irName escaped)
+
 -- The head the body actually supports, each still-free head variable under its
 -- written name.
 narrowedImplHead : String -> ImplBodySite -> String
@@ -2853,16 +2923,16 @@ checkImplHeadPrerequisites : ModuleCtx ->
   String ->
   IfaceRef ->
   ImplBodySite ->
-  List (String, Mono) ->
+  MethodBodyInstance ->
   Ty ->
   List UObligation ->
   List (IfaceRef, List Mono, Option Loc) ->
   Unit
-checkImplHeadPrerequisites mctx subject iface site methodTvs mty addedObls addedCallObls =
+checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallObls =
   match implHeadTypeVarRoots site.ibImplTvMap
     [] => ()
     roots =>
-      let givens = implBodyGivens mctx iface site methodTvs mty
+      let givens = implBodyGivens mctx iface site inst mty
       let goals =
         flatMap (oblPredOf mctx.mcGraph) addedObls
           ++ flatMap callPredOf addedCallObls
@@ -2900,15 +2970,17 @@ checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
 implBodyGivens : ModuleCtx ->
   IfaceRef ->
   ImplBodySite ->
-  List (String, Mono) ->
+  MethodBodyInstance ->
   Ty ->
   List PredicateSlot
-implBodyGivens mctx iface site methodTvs mty =
+implBodyGivens mctx iface site inst mty =
   let declared =
     map
         (requirePredicateSlot mctx site.ibHeadSig site.ibImplTvMap)
         site.ibRequires
-      ++ map (constraintPredicateSlot mctx methodTvs) (sigConstraintsOf mty)
+      ++ map
+        (constraintPredicateSlot mctx inst.mbiSigVars inst.mbiNamedVars)
+        (sigConstraintsOf mty)
   knownPredicateSlot iface site.ibHeadMonos
     :: declared
       ++ flatMap
@@ -2927,14 +2999,17 @@ requirePredicateSlot mctx headSig implTvMap (Require { requireHead = h, requireA
     IfaceRef { irName = h, irOrigin = o }
     (map (fromAstTypeE mctx headSig implTvMap) rargs)
 
+-- A method's `=>` predicate is written in its signature's scope, as a `requires`
+-- predicate is in its impl head's.
 constraintPredicateSlot : ModuleCtx ->
+  SigVars ->
   List (String, Mono) ->
   Constraint ->
   PredicateSlot
-constraintPredicateSlot mctx tvs (Constraint { constraintHead = h, constraintArgs = cargs, constraintOrigin = o }) =
+constraintPredicateSlot mctx sigVars tvs (Constraint { constraintHead = h, constraintArgs = cargs, constraintOrigin = o }) =
   knownPredicateSlot
     IfaceRef { irName = h, irOrigin = o }
-    (map (fromAstType mctx tvs) cargs)
+    (map (fromAstTypeE mctx sigVars tvs) cargs)
 
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 knownPredicateSlot iface args = PredicateSlot {

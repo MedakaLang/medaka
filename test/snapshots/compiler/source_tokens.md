@@ -1,5 +1,5 @@
 # META
-source_lines=158
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/source_tokens.mdk — the names and operators a source writes, by the
@@ -7,8 +7,12 @@ stages=DESUGAR,MARK
 
 import array.{partitionPoint}
 import frontend.ast.{Loc(..)}
-import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import list.{reverse, zip}
+import frontend.lexer.{
+  Token(..), collectComments, commentLine, commentText, tokenizeWithOffsetPairs
+}
+import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
+import list.{reverse, unique, zip}
+import string.{contains, lines as textLines}
 
 -- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows and
 -- [tkAfterDot] one a `.` is before, and [tkLabel] one a `:` follows; [tkAfterEqual] and [tkBeforeEqual] one beside an `=`.
@@ -134,6 +138,55 @@ operatorText TPlus = Some "+"
 operatorText (TMinus | TMinusTight) = Some "-"
 operatorText _ = None
 
+-- The last line of what starts on a line and goes on below it: a string, or a comment
+-- beside the code.  A declaration's own end is the line its last token starts on.
+-- [tokens] and [offsets] are `tokenizeWithOffsetPairs src`.
+export
+lastLineOf : String -> List Token -> List (Int, Int) -> Int -> Int
+lastLineOf src tokens offsets =
+  if not (contains "\"\"\"" src || contains "{-" src) then
+    identity
+  else
+    let below = hmNew ()
+    let starts = lineStarts (stringToChars src)
+    let lineAt offset = partitionPoint (<= offset) starts
+    each
+      ((t, (start, end)) =>
+        if not (isLayout t) then
+          noteBelow below (lineAt start) (lineAt (max start (end - 1))))
+      (zip tokens offsets)
+    each
+      (c =>
+        let first = commentLine c
+        noteBelow below first (first + length (textLines (commentText c)) - 1))
+      (collectComments src)
+    followed below
+
+noteBelow : HashMap Int Int -> Int -> Int -> Unit
+noteBelow below first last =
+  if last > max first (optionOr 0 (hmGet first below)) then
+    hmSet first last below
+
+followed : HashMap Int Int -> Int -> Int
+followed below line = match hmGet line below
+  Some last => followed below last
+  None => line
+
+-- The lines a token starts on.  A comment is no token.
+export
+tokenLines : String -> List Int
+tokenLines src =
+  let starts = lineStarts (stringToChars src)
+  let (tokens, offsets) = tokenizeWithOffsetPairs src
+  zip tokens offsets
+    |> filter (not << isLayout << fst)
+    |> map ((_, (start, _)) => partitionPoint (<= start) starts)
+    |> unique
+
+isLayout : Token -> Bool
+isLayout (TNewline | TIndent | TDedent | TEof) = True
+isLayout _ = False
+
 -- The offset each line starts at.
 lineStarts : Array Char -> Array Int
 lineStarts chars = arrayFromList (reverse (startsFrom chars 0 [0]))
@@ -163,8 +216,10 @@ nameLoc starts start end =
 # DESUGAR
 (DUse false (UseGroup ("array") ((mem "partitionPoint" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false) (mem "tokenizeWithOffsetPairs" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "unique" false) (mem "zip" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false "textLines"))))
 (DData Public "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkLoc" (TyCon "Loc")) (field "tkQualifier" (TyCon "Bool")) (field "tkAfterDot" (TyCon "Bool")) (field "tkLabel" (TyCon "Bool")) (field "tkAfterEqual" (TyCon "Bool")) (field "tkBeforeEqual" (TyCon "Bool")) (field "tkBraced" (TyCon "Bool")) (field "tkInBrace" (TyCon "Bool")) (field "tkPath" (TyCon "Bool"))))) ())
 (DTypeSig true "identifierTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "identifierTokens" ((PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets")))))
@@ -211,6 +266,17 @@ nameLoc starts start end =
 (DFunDef false "operatorText" ((PCon "TPlus")) (EApp (EVar "Some") (ELit (LString "+"))))
 (DFunDef false "operatorText" ((POr (PCon "TMinus") (PCon "TMinusTight"))) (EApp (EVar "Some") (ELit (LString "-"))))
 (DFunDef false "operatorText" (PWild) (EVar "None"))
+(DTypeSig true "lastLineOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "lastLineOf" ((PVar "src") (PVar "tokens") (PVar "offsets")) (EIf (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\"\"\""))) (EVar "src")) (EApp (EApp (EVar "contains") (ELit (LString "{-"))) (EVar "src")))) (EVar "identity") (EBlock (DoLet false false (PVar "below") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "starts") (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src")))) (DoLet false true (PVar "lineAt") (ELam ((PVar "offset")) (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "offset")))) (EVar "starts")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "t") (PTuple (PVar "start") (PVar "end")))) (EIf (EApp (EVar "not") (EApp (EVar "isLayout") (EVar "t"))) (EApp (EApp (EApp (EVar "noteBelow") (EVar "below")) (EApp (EVar "lineAt") (EVar "start"))) (EApp (EVar "lineAt") (EApp (EApp (EVar "max") (EVar "start")) (EBinOp "-" (EVar "end") (ELit (LInt 1)))))) (ELit LUnit)))) (EApp (EApp (EVar "zip") (EVar "tokens")) (EVar "offsets")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "c")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "commentLine") (EVar "c"))) (DoExpr (EApp (EApp (EApp (EVar "noteBelow") (EVar "below")) (EVar "first")) (EBinOp "-" (EBinOp "+" (EVar "first") (EApp (EVar "length") (EApp (EVar "textLines") (EApp (EVar "commentText") (EVar "c"))))) (ELit (LInt 1)))))))) (EApp (EVar "collectComments") (EVar "src")))) (DoExpr (EApp (EVar "followed") (EVar "below"))))))
+(DTypeSig false "noteBelow" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
+(DFunDef false "noteBelow" ((PVar "below") (PVar "first") (PVar "last")) (EIf (EBinOp ">" (EVar "last") (EApp (EApp (EVar "max") (EVar "first")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "hmGet") (EVar "first")) (EVar "below"))))) (EApp (EApp (EApp (EVar "hmSet") (EVar "first")) (EVar "last")) (EVar "below")) (ELit LUnit)))
+(DTypeSig false "followed" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "followed" ((PVar "below") (PVar "line")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "line")) (EVar "below")) (arm (PCon "Some" (PVar "last")) () (EApp (EApp (EVar "followed") (EVar "below")) (EVar "last"))) (arm (PCon "None") () (EVar "line"))))
+(DTypeSig true "tokenLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "tokenLines" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src")))) (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zip") (EVar "tokens")) (EVar "offsets")) (EApp (EVar "filter") (EBinOp "<<" (EBinOp "<<" (EVar "not") (EVar "isLayout")) (EVar "fst")))) (EApp (EVar "map") (ELam ((PTuple PWild (PTuple (PVar "start") PWild))) (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "start")))) (EVar "starts"))))) (EVar "unique")))))
+(DTypeSig false "isLayout" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isLayout" ((POr (PCon "TNewline") (PCon "TIndent") (PCon "TDedent") (PCon "TEof"))) (EVar "True"))
+(DFunDef false "isLayout" (PWild) (EVar "False"))
 (DTypeSig false "lineStarts" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "Array") (TyCon "Int"))))
 (DFunDef false "lineStarts" ((PVar "chars")) (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "startsFrom") (EVar "chars")) (ELit (LInt 0))) (EListLit (ELit (LInt 0)))))))
 (DTypeSig false "startsFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
@@ -222,8 +288,10 @@ nameLoc starts start end =
 # MARK
 (DUse false (UseGroup ("array") ((mem "partitionPoint" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "zip" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "collectComments" false) (mem "commentLine" false) (mem "commentText" false) (mem "tokenizeWithOffsetPairs" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
+(DUse false (UseGroup ("list") ((mem "reverse" false) (mem "unique" false) (mem "zip" false))))
+(DUse false (UseGroup ("string") ((mem "contains" false) (mem "lines" false "textLines"))))
 (DData Public "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkLoc" (TyCon "Loc")) (field "tkQualifier" (TyCon "Bool")) (field "tkAfterDot" (TyCon "Bool")) (field "tkLabel" (TyCon "Bool")) (field "tkAfterEqual" (TyCon "Bool")) (field "tkBeforeEqual" (TyCon "Bool")) (field "tkBraced" (TyCon "Bool")) (field "tkInBrace" (TyCon "Bool")) (field "tkPath" (TyCon "Bool"))))) ())
 (DTypeSig true "identifierTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "identifierTokens" ((PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets")))))
@@ -270,6 +338,17 @@ nameLoc starts start end =
 (DFunDef false "operatorText" ((PCon "TPlus")) (EApp (EVar "Some") (ELit (LString "+"))))
 (DFunDef false "operatorText" ((POr (PCon "TMinus") (PCon "TMinusTight"))) (EApp (EVar "Some") (ELit (LString "-"))))
 (DFunDef false "operatorText" (PWild) (EVar "None"))
+(DTypeSig true "lastLineOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Token")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "Int"))))))
+(DFunDef false "lastLineOf" ((PVar "src") (PVar "tokens") (PVar "offsets")) (EIf (EApp (EVar "not") (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString "\"\"\""))) (EVar "src")) (EApp (EApp (EVar "contains") (ELit (LString "{-"))) (EVar "src")))) (EVar "identity") (EBlock (DoLet false false (PVar "below") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "starts") (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src")))) (DoLet false true (PVar "lineAt") (ELam ((PVar "offset")) (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "offset")))) (EVar "starts")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "t") (PTuple (PVar "start") (PVar "end")))) (EIf (EApp (EVar "not") (EApp (EVar "isLayout") (EVar "t"))) (EApp (EApp (EApp (EVar "noteBelow") (EVar "below")) (EApp (EVar "lineAt") (EVar "start"))) (EApp (EVar "lineAt") (EApp (EApp (EMethodRef "max") (EVar "start")) (EBinOp "-" (EVar "end") (ELit (LInt 1)))))) (ELit LUnit)))) (EApp (EApp (EVar "zip") (EVar "tokens")) (EVar "offsets")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "c")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "commentLine") (EVar "c"))) (DoExpr (EApp (EApp (EApp (EVar "noteBelow") (EVar "below")) (EVar "first")) (EBinOp "-" (EBinOp "+" (EVar "first") (EApp (EMethodRef "length") (EApp (EVar "textLines") (EApp (EVar "commentText") (EVar "c"))))) (ELit (LInt 1)))))))) (EApp (EVar "collectComments") (EVar "src")))) (DoExpr (EApp (EVar "followed") (EVar "below"))))))
+(DTypeSig false "noteBelow" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
+(DFunDef false "noteBelow" ((PVar "below") (PVar "first") (PVar "last")) (EIf (EBinOp ">" (EVar "last") (EApp (EApp (EMethodRef "max") (EVar "first")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "hmGet") (EVar "first")) (EVar "below"))))) (EApp (EApp (EApp (EVar "hmSet") (EVar "first")) (EVar "last")) (EVar "below")) (ELit LUnit)))
+(DTypeSig false "followed" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "Int")) (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Int"))))
+(DFunDef false "followed" ((PVar "below") (PVar "line")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "line")) (EVar "below")) (arm (PCon "Some" (PVar "last")) () (EApp (EApp (EVar "followed") (EVar "below")) (EVar "last"))) (arm (PCon "None") () (EVar "line"))))
+(DTypeSig true "tokenLines" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int"))))
+(DFunDef false "tokenLines" ((PVar "src")) (EBlock (DoLet false false (PVar "starts") (EApp (EVar "lineStarts") (EApp (EVar "stringToChars") (EVar "src")))) (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EVar "zip") (EVar "tokens")) (EVar "offsets")) (EApp (EMethodRef "filter") (EBinOp "<<" (EBinOp "<<" (EVar "not") (EVar "isLayout")) (EVar "fst")))) (EApp (EMethodRef "map") (ELam ((PTuple PWild (PTuple (PVar "start") PWild))) (EApp (EApp (EVar "partitionPoint") (ELam ((PVar "$sec$s")) (EBinOp "<=" (EVar "$sec$s") (EVar "start")))) (EVar "starts"))))) (EVar "unique")))))
+(DTypeSig false "isLayout" (TyFun (TyCon "Token") (TyCon "Bool")))
+(DFunDef false "isLayout" ((POr (PCon "TNewline") (PCon "TIndent") (PCon "TDedent") (PCon "TEof"))) (EVar "True"))
+(DFunDef false "isLayout" (PWild) (EVar "False"))
 (DTypeSig false "lineStarts" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyApp (TyCon "Array") (TyCon "Int"))))
 (DFunDef false "lineStarts" ((PVar "chars")) (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "startsFrom") (EVar "chars")) (ELit (LInt 0))) (EListLit (ELit (LInt 0)))))))
 (DTypeSig false "startsFrom" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))

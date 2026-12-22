@@ -1,9 +1,10 @@
 import fs.{canonicalizePath, makeDirAll, writeFile}
 import json.{Json(..), jArray, jObject}
-import supervisor.{Route(..), route}
-import test.{Expectation, expectAll, expectEqual, fail}
+import string.{contains}
+import supervisor.{Route(..), compilerRemarks, route}
+import test.{Expectation, expectAll, expectEqual, expectTrue, fail}
 import test_process.{withScratchDir}
-import workspace.{Toolchain(..)}
+import workspace.{Kind(..), Match(..), Toolchain(..)}
 
 -- Two compiler checkouts, `a` and `b`.
 checkouts : String -> <FileRead, FileWrite> Result String String
@@ -88,3 +89,22 @@ test "one call is about one checkout" = inCheckouts (dir =>
         ("file", JString "\{dir}/b/y.mdk"),
       ]),
   ])
+
+test "a list of paths with anything else in it is refused" = inCheckouts (dir =>
+  let sending paths = sent "\{dir}/a" [("paths", paths)]
+  let one = JString "\{dir}/a/x.mdk"
+  expectAll [
+    expectEqual
+      (Err "`paths` holds 5, which is not a path")
+      (sending (jArray [one, JInt 5])),
+    expectEqual (Err "`paths` must be an array of paths") (sending one),
+    expectEqual
+      (Ok ("\{dir}/a", Own, [("paths", jArray [one])]))
+      (sending (jArray [one])),
+  ])
+
+test "a stale answer blames the sources or the compiler file, whichever it was" =
+  expectTrue
+    (all
+      (contains "its sources, or its `medaka` itself, have changed")
+      (compilerRemarks "/a" CompilerCheckout Stale))

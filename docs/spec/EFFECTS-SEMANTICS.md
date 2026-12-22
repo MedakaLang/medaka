@@ -352,6 +352,13 @@ helpers and callbacks; a function value checked against a bounded arrow retains
 that bound when it is applied later. A row with an open tail does not impose a
 closed file bound, since the tail can admit additional authority.
 
+A row bounds a run by the authority it has at each file label, and a written
+`IO` stands for the labels the target grants, each whole (§7). So
+`<FileRead "cfg/*", IO>` is a row with the whole `FileRead` domain and imposes no
+`FileRead` bound: its body may read any file, and its row and manifest say so.
+Each call is still held to its own grant and to the bounds around it. Under a
+target that grants no file label the narrow atom bounds as it does alone.
+
 **A declared bound names the files its elements named when it was entered.**
 The runtime takes the canonical form of each element of a bound once, and
 compares every path against those forms until the bounded body returns. A
@@ -387,7 +394,7 @@ what a name resolves to, so the two externs that put one somewhere perform
 an entry that is a link and refuses any other. `rename` refuses a source that
 is a link (`ENOTCAPABLE`); a destination that holds one is replaced like any
 other entry, which removes a link and moves none. `FileLink` is atomic, a host
-label, and part of the `IO` join. A program whose manifest has no `FileLink`
+label, and one of the labels `IO` stands for. A program whose manifest has no `FileLink`
 therefore makes no link and moves none: the links it meets are the host's. One
 route remains to it, and it is `rename`'s: a relative link reads its text
 against the directory that holds it, so renaming that directory changes what a
@@ -1191,8 +1198,8 @@ TyParam ::= name | (name : Kind)
 
 Kind arrows associate right. `Effect` classifies rows; `Authority Label`
 classifies a parameter in that label's declared domain, not a row. The label
-must declare a domain: an atomic label, `IO` included, has no authorities, so
-`Authority` over one is ill-formed. Compatible domain aliases give compatible
+must declare a domain: an atomic label has no authorities, so `Authority` over
+one is ill-formed, and so is `Authority IO`, since `IO` is no label (§7). Compatible domain aliases give compatible
 authority kinds. `Authority Label*` classifies a parameter that ranges over
 the domain's patterns only (§2.3, §4.1); the label's domain must have
 patterns other than `⊤`. Two kinds agree only when both or neither carry the
@@ -1500,24 +1507,25 @@ is now untracked and `panic` is an ordinary control-flow primitive, not an
 effect label. See [`MUT-SCOPING-DESIGN.md`](../design/MUT-SCOPING-DESIGN.md) for
 the history.)
 
-**`IO` as a widening alias.** `IO` is not a primitive label but the **join of the
-host labels the program's target can honour**, each at what the target grants. With no
-target selected, on `llvm/native-posix`, and under `medaka run` without a target, that is
-all twelve security labels at `⊤` (`Stdout ⊔ Stderr ⊔ … ⊔ Net⊤`); under a narrower
-profile it is that profile's grants (on `wasmgc/node`, the nine labels it grants, without
-`Exec`, `Net` or `Signal`). One join holds for every module of the program, the shipped
-stdlib included. An inferred narrow row is `≤ <IO>` when the target grants its labels, so
-an `<IO>` annotation widens over what the target can do, while inference yields tight
-narrow rows for the manifest; an `<IO>` definition that performs a label the target does
-not grant is a type error at the site that performs it. The join holds on both sides of the
-order: a performed `<IO>` fits a bound that names every label of the join (and, when the
-join is empty, only a bound that names `IO` itself), and a policy given to `check-policy`,
-which has no target, admits an `<IO>` entry when it allows all twelve. Because the
-typechecker already bounds `IO` by the selected profile, a profile's target check gates
-only the host labels and `FFI`. `IO` is admitted exactly when the selected profile's `IO` join is non-empty; on `wasmgc/wasi-p2`, which grants no host label (only `FFI`), an `IO` atom is refused ("does not grant any host label"). `FFI` ([#2071](https://github.com/MedakaLang/medaka/issues/2071))
-is deliberately EXCLUDED from this join by design — `<IO>` does not subsume
-`<FFI "c*">` — because FFI crosses a trust boundary the IO alias is not meant to
-paper over; see [`CAPABILITY-PLATFORM.md`](../design/CAPABILITY-PLATFORM.md) §8
+**`IO` is shorthand.** `IO` is not a label. Written in a row, it stands for the
+**host labels the program's target grants**, each over its whole domain, and the row is
+read with those labels in its place: no row the checker holds, no manifest and no policy
+has an entry named `IO`. With no target selected, on `llvm/native-posix`, and under
+`medaka run` without a target, that is all twelve host labels (`<IO>` is `<Clock, Env,
+Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>`); under a
+narrower profile it is that profile's grants (on `wasmgc/node`, the nine labels it grants,
+without `Exec`, `Net` or `Signal`), and on `wasmgc/wasi-p2`, which grants no host label,
+`<IO>` is the empty row. One reading holds for every module of the program, the shipped
+stdlib included. So `<IO>` and the labels it stands for are one row in two spellings, a
+narrow row fits under an `<IO>` annotation as it fits under those labels, and an `<IO>`
+definition that performs a label the target does not grant is a type error at the site
+that performs it. A message prints a row that holds all twelve host labels whole as `IO`,
+and any smaller row label by label. Three places do not take the shorthand, since each
+states one fixed set of labels: an `extern`'s type (`T-FFI-IO-ROW`: the row says what the
+host function performs, on every target), a policy file, and `--allow`.
+`FFI` ([#2071](https://github.com/MedakaLang/medaka/issues/2071))
+is not among them, by design — `<IO>` does not cover `<FFI "c*">` — because FFI
+crosses a trust boundary the shorthand is not meant to paper over; see [`CAPABILITY-PLATFORM.md`](../design/CAPABILITY-PLATFORM.md) §8
 and [`KNOWN-GAPS.md`](../KNOWN-GAPS.md) for why that boundary matters.
 
 **Manifest extraction.** The capability manifest of a module is
