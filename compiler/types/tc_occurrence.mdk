@@ -57,7 +57,6 @@ import types.tc_mono.{
   funArity,
   isBareTyvarMono,
   isMonoScheme,
-  matchTyMono,
   nthFunDomain,
   rootIdOf,
   sameRootId,
@@ -115,11 +114,8 @@ import types.tc_unify.{
   unifyIn,
   zipSlotVecs,
 }
-import types.tc_decls_types.{fromAstType}
 import types.tc_decls.{
-  constraintIface,
   constraintIsMethodLevel,
-  constraintVarNames,
   ifaceMethodSchemeRows,
 }
 import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
@@ -163,6 +159,8 @@ import frontend.ast.{
   negateLiteral,
   tyConBuiltin,
 }
+import types.effect_authority.{Authority}
+import types.effect_rows.{Effvar}
 import types.solver_contract.{ClassPredicate(..)}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), lookupAssocI}
 import types.evidence_complete.{Inner(..), innerNone}
@@ -177,10 +175,9 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
-  lookupAssoc,
   reverseL,
 }
-import list.{get}
+import list.{get, zip}
 import support.char.{isUpper}
 import types.publish.{tcCode}
 import map as IdMap
@@ -721,15 +718,11 @@ inferMethodAt env name ifaceRef arityRef tagRef implRef methodRef innerRef =
       ifaceRef := admittedIfaceWord env.teDyn.dcModule name
       let ret = match argDispatchOf env.teDyn.dcModule name
         Some idx =>
-          recordMethodDicts
-            env.teDyn.dcModule
-            name
-            methodRef
-            innerRef
-            subst.misTypeSubst
+          recordMethodDicts env.teDyn.dcModule name methodRef innerRef subst
           -- One variable per omitted typaram, shared by the goal and the route.
           let omitted = methodOmittedVars env.teDyn.dcModule name
-          let _ = recordMethodObligationGuarded env name s occurrence omitted
+          let _ =
+            recordMethodObligationGuarded env name s occurrence subst omitted
           recordArgStamp
             env.teDyn.dcModule
             name
@@ -765,7 +758,7 @@ recordMethodDicts : ModuleCtx ->
   String ->
   Ref (List Route) ->
   Ref Inner ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   Unit
 recordMethodDicts mctx name methodRef innerRef subst =
   match methodIfaceHere mctx name
@@ -786,7 +779,7 @@ recordMethodDictsFromSlots : ModuleCtx ->
   List MethodPredicateSlot ->
   Ref (List Route) ->
   Ref Inner ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   Unit
 recordMethodDictsFromSlots mctx slots methodRef innerRef subst = pushMethodDictGoal
   mctx.mcGraph
@@ -801,7 +794,7 @@ recordMethodDictsFromSlots mctx slots methodRef innerRef subst = pushMethodDictG
 
 instantiateMethodPredicateSlots : GraphCtx ->
   List MethodPredicateSlot ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   List PredicateSlot
 instantiateMethodPredicateSlots gctx slots subst = go slots
   where
@@ -812,35 +805,49 @@ instantiateMethodPredicateSlots gctx slots subst = go slots
 
 instantiateMethodPredicateSlot : GraphCtx ->
   MethodPredicateSlot ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   Option PredicateSlot
 instantiateMethodPredicateSlot gctx slot subst =
   map
     (instantiatedMethodPredicate gctx slot subst)
-    (methodSlotSubst slot.mpsPredicate.psBoundIds slot.mpsPositions subst)
+    (methodSlotSubst
+      slot.mpsPredicate.psBoundIds
+      slot.mpsPositions
+      subst.misTypeSubst)
 
+-- The slot at this occurrence: its rows and authorities are the occurrence's, as
+-- its types are.
 instantiatedMethodPredicate : GraphCtx ->
   MethodPredicateSlot ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   List (Int, Mono) ->
   PredicateSlot
 instantiatedMethodPredicate gctx slot subst slotSubst =
   let args2 =
-    instantiatedMethodPredicateArgs gctx slot.mpsPredicate.psArgs slotSubst
+    instantiatedMethodPredicateArgs
+      gctx
+      slot.mpsPredicate.psArgs
+      slotSubst
+      (zip slot.mpsRowIds (map snd subst.misEffectSubst))
+      (zip slot.mpsAuthIds (map snd subst.misAuthSubst))
   PredicateSlot {
     psIface = slot.mpsPredicate.psIface,
     psArgs = args2,
     psBoundIds =
-      map (p => optionOr (0 - 1) (get p (map fst subst))) slot.mpsPositions,
+      map
+        (p => optionOr (0 - 1) (get p (map fst subst.misTypeSubst)))
+        slot.mpsPositions,
   }
 
 instantiatedMethodPredicateArgs : GraphCtx ->
   PredicateSlotArgs ->
   List (Int, Mono) ->
+  List (Int, Ref Effvar) ->
+  List (Int, Authority) ->
   PredicateSlotArgs
-instantiatedMethodPredicateArgs _gctx PSArgsUnknown _ = PSArgsUnknown
-instantiatedMethodPredicateArgs gctx (PSArgsKnown args) subst =
-  PSArgsKnown (map (substMono gctx subst [] []) args)
+instantiatedMethodPredicateArgs _gctx PSArgsUnknown _ _ _ = PSArgsUnknown
+instantiatedMethodPredicateArgs gctx (PSArgsKnown args) subst esub asub =
+  PSArgsKnown (map (substMono gctx subst esub asub) args)
 
 methodSlotSubst : List Int ->
   List Int ->
@@ -899,7 +906,7 @@ recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType
       recordMethodLevelSlotsOwned
         env.teDyn.dcModule
         row
-        subst.misTypeSubst
+        subst
         request.mrrLoc
         request.mrrScope
       let _ = recordExactMethodObligation env.teDyn.dcModule request
@@ -911,19 +918,15 @@ recordSite env name scheme ifaceRef tagRef implRef methodRef innerRef methodType
           row.msrMethodSlots
           methodRef
           innerRef
-          subst.misTypeSubst
+          subst
     _ =>
       if admitted then
         pushAdmittedOccObl env.teDyn.dcModule name methodType
       else
-        let _ = recordMethodObligationGuarded env name scheme methodType []
+        let _ =
+          recordMethodObligationGuarded env name scheme methodType subst []
         ()
-      recordMethodDicts
-        env.teDyn.dcModule
-        name
-        methodRef
-        innerRef
-        subst.misTypeSubst
+      recordMethodDicts env.teDyn.dcModule name methodRef innerRef subst
   let siteEv = match exact
     Some request => optionOr ev request.mrrGoalEv
     None => ev
@@ -1572,9 +1575,16 @@ inferNumLitMethod mctx anchor tagRef =
     anchor.msrMethodSlots
     (Ref [])
     (Ref innerNone)
-    (snd inst).misTypeSubst
+    (snd inst)
   let _ =
-    recordNumLitObligationGuarded mctx anchor predicate occurrence origin scope
+    recordNumLitObligationGuarded
+      mctx
+      anchor
+      predicate
+      occurrence
+      (snd inst)
+      origin
+      scope
   recordNumLitSite mctx predicate tagRef occurrence origin scope
 
 -- no-prelude fallback: a fresh var, no route (dref untouched ⇒ stays RNone ⇒ Int).
@@ -1715,9 +1725,10 @@ instantiateVarTrackedWithSubst env x id s = match bindingDeclared env x
 recordImplObligation : ModuleCtx ->
   String ->
   Mono ->
+  MethodInstantiationSubst ->
   List (String, Mono) ->
   Mono
-recordImplObligation mctx x mono omitted
+recordImplObligation mctx x mono subst omitted
   -- A name the module's scope binds to a value is no method occurrence, so it records
   -- no impl obligation (`standaloneValuesRef` holds those names).
   | omHasKey x mctx.mcCells.standaloneValuesRef.value = mono
@@ -1791,7 +1802,14 @@ recordImplObligation mctx x mono omitted
       -- time instead of silently becoming an RNone route (a wrong answer / segfault
       -- at run/build).  Recorded here so BOTH the check path (inferVarPlainId) and the
       -- emit path (inferMethodAt) — the two recordImplObligation callers — cover it.
-      recordMethodLevelObls mctx typarams mty mono
+      if hasMethodLevelConstraint typarams mty then
+        let key = methodSlotKey iface (originMethodName mctx x)
+        let slots = optionOr [] (methodPredicateSlotsFor mctx.mcCells key)
+        recordInstantiatedMethodLevelSlots
+          mctx
+          (instantiateMethodPredicateSlots mctx.mcGraph slots subst)
+          mctx.mcLoc
+          (captureScope mctx ())
       mono
 
 -- #816/#818 (#840 step 1): the shared shadow guard around method-occurrence
@@ -1846,13 +1864,14 @@ recordMethodObligationGuarded : TcEnv ->
   String ->
   Scheme ->
   Mono ->
+  MethodInstantiationSubst ->
   List (String, Mono) ->
   Mono
-recordMethodObligationGuarded env name s mono omitted =
+recordMethodObligationGuarded env name s mono subst omitted =
   if lookupLocalFlag env name || isMonoScheme s then
     mono
   else
-    recordImplObligation env.teDyn.dcModule name mono omitted
+    recordImplObligation env.teDyn.dcModule name mono subst omitted
 
 exactReturnRow : TcEnv -> String -> Scheme -> Option MethodSchemeRow
 exactReturnRow env name scheme = do
@@ -1885,11 +1904,11 @@ recordMethodObligationOwned env name scheme occurrence subst goalEv =
       recordMethodLevelSlotsOwned
         env.teDyn.dcModule
         row
-        subst.misTypeSubst
+        subst
         request.mrrLoc
         request.mrrScope
       recordExactMethodObligation env.teDyn.dcModule request
-    None => recordMethodObligationGuarded env name scheme occurrence []
+    None => recordMethodObligationGuarded env name scheme occurrence subst []
 
 recordExactMethodObligation : ModuleCtx -> MethodReturnRequest -> Mono
 recordExactMethodObligation mctx request =
@@ -1899,7 +1918,7 @@ recordExactMethodObligation mctx request =
 
 recordMethodLevelSlotsOwned : ModuleCtx ->
   MethodSchemeRow ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   Option Loc ->
   ScopeId ->
   Unit
@@ -1938,71 +1957,35 @@ recordNumLitObligationGuarded : ModuleCtx ->
   MethodSchemeRow ->
   ClassPredicate ->
   Mono ->
+  MethodInstantiationSubst ->
   Option Loc ->
   ScopeId ->
   Mono
-recordNumLitObligationGuarded mctx anchor predicate occurrence origin scope =
+recordNumLitObligationGuarded mctx anchor predicate occurrence subst origin scope =
   if isMonoScheme anchor.msrScheme then
     occurrence
   else
-    recordNumLitImplObligation mctx anchor predicate occurrence origin scope
+    recordNumLitImplObligation
+      mctx
+      anchor
+      predicate
+      occurrence
+      subst
+      origin
+      scope
 
 recordNumLitImplObligation : ModuleCtx ->
   MethodSchemeRow ->
   ClassPredicate ->
   Mono ->
+  MethodInstantiationSubst ->
   Option Loc ->
   ScopeId ->
   Mono
-recordNumLitImplObligation mctx anchor predicate occurrence origin scope =
+recordNumLitImplObligation mctx anchor predicate occurrence subst origin scope =
   pushNumLitObl mctx predicate occurrence origin scope
-  recordMethodLevelObls mctx anchor.msrTyparams anchor.msrType occurrence
+  recordMethodLevelSlotsOwned mctx anchor subst mctx.mcLoc scope
   occurrence
-
--- Record one PMethodLevel obligation per method-level `=>` constraint
--- slot of a method occurrence.  [mty] is the method's DECLARED type (with its `=>`);
--- [occMono] is THIS occurrence's instantiated (constraint-free) type.  Align the
--- declared function spine (constraints/effects stripped) against [occMono] with
--- matchTyMono to recover each constraint var's concrete mono, then record the
--- constraint's whole argument vector under that substitution (`Show2 (f Int)` at
--- `f := Box` poses `Show2 (Box Int)`, not `Show2 Box`).  matchTyMono captures the
--- live tyvar cell, so a slot still a fresh var at record time normalizes to its
--- solved head at check time — a ground head (`NoOrd`) with no impl is rejected
--- `T-NO-IMPL`; a still-generalized var defers into the scheme
--- (`undeterminedGoalExempt`), uniform with every other obligation.  No slots ⇒ nothing
--- recorded (the receiver-only-method common case), and a shape mismatch (matchTyMono
--- None) records nothing — never a false reject.
-recordMethodLevelObls : ModuleCtx -> List String -> Ty -> Mono -> Unit
-recordMethodLevelObls mctx typarams mty occMono =
-  let slots = methodLevelConstraintSlots typarams mty
-  if isEmptyL slots then
-    ()
-  else match matchTyMono (stripLeadingMethodConstraints mty) occMono
-    None => ()
-    Some subst => recordMethodLevelSlotObls mctx slots subst
-
-recordMethodLevelSlotObls : ModuleCtx ->
-  List Constraint ->
-  List (String, Mono) ->
-  Unit
-recordMethodLevelSlotObls mctx xs0 subst = go xs0
-  where
-    go [] = ()
-    go (c :: rest) =
-      if allList (v => isSome (lookupAssoc v subst)) (constraintVarNames c) then
-        recordObl
-          mctx
-          Predicate {
-            iface = IfaceRef {
-              irName = constraintIface c,
-              irOrigin = c.constraintOrigin,
-            },
-            args = map (fromAstType mctx subst) c.constraintArgs,
-          }
-          0
-          PMethodLevel
-          mctx.mcLoc
-      go rest
 
 -- A name that is also an interface method but bound here to a standalone value denotes
 -- the STANDALONE (S4).  Returns the standalone's scheme freshly instantiated so a HOF
@@ -2138,27 +2121,6 @@ methodOmittedVars mctx name = match (
 )
   (Some _, Some (_, typarams, mty, _)) => omittedParamVars mctx typarams mty
   _ => []
-
--- The method-level `=>` constraints, one per slot, in the declaration
--- order methodLevelConstraintVarNames enumerates.  recordMethodLevelObls poses each as
--- its own obligation; the slot's interface identity is the `Constraint` occurrence's
--- resolve stamp (`constraintOrigin`, #1110).
-methodLevelConstraintSlots : List String -> Ty -> List Constraint
-methodLevelConstraintSlots typarams (TyConstrained cs t) =
-  filterList (constraintIsMethodLevel typarams) cs
-    ++ methodLevelConstraintSlots typarams t
-methodLevelConstraintSlots typarams (TyEffect _ _ t) =
-  methodLevelConstraintSlots typarams t
-methodLevelConstraintSlots _ _ = []
-
--- Strip the leading `=>`/effect wrappers off a method's declared type,
--- leaving the bare function spine so matchTyMono can align it against a constraint-free
--- occurrence mono (mirrors the TyConstrained/TyEffect peel in methodLevelConstraintVarNames).
-stripLeadingMethodConstraints : Ty -> Ty
-stripLeadingMethodConstraints (TyConstrained _ t) =
-  stripLeadingMethodConstraints t
-stripLeadingMethodConstraints (TyEffect _ _ t) = stripLeadingMethodConstraints t
-stripLeadingMethodConstraints t = t
 
 export
 evIdModule : EvId -> String

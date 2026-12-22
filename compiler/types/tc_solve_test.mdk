@@ -201,6 +201,8 @@ methodSlot name args ids positions = MethodPredicateSlot {
     psBoundIds = ids,
   },
   mpsPositions = positions,
+  mpsRowIds = [],
+  mpsAuthIds = [],
 }
 
 methodSlots : List MethodPredicateSlot

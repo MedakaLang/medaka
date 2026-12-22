@@ -636,7 +636,7 @@ session"):
    (`*`, a literal, a set); a bare name stays a `TyVar` and is an authority
    by the slot's declared kind.
 3. **Elaboration.** `kindArgMono` fills a `KAuth` slot through `authArgOf`;
-   `sigVarsFor` binds a name only where something binds it
+   `sigVarsForWith` binds a name only where something binds it
    (`authorityBinderBound`: a `String` named argument or an index slot,
    `authArgBindersIn` being `rowArgNamesIn`'s twin) and reports a name nothing
    binds (`reportUnboundAuthorityNames`); a signature's type variables exclude

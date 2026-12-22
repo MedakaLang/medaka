@@ -1830,6 +1830,7 @@ processSCC outer sigs grouped0 members =
   registerSchemeObligations
     env.teDyn.dcModule
     env.teDyn.dcModule.mcCells.schemeDefIdsRef.value
+    regs
     sigTvMaps
     callOblsDelta
     addedObls

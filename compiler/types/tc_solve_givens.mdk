@@ -27,6 +27,7 @@ import types.tc_types.{
   GraphCtx,
   MethodBodyInstance,
   ModuleCtx,
+  SigVars,
 }
 import types.tc_mono.{
   containsI,
@@ -42,7 +43,7 @@ import types.tc_state.{currentScopeStore, renderEvidenceBinder}
 import types.tc_env.{
   methodLevelConstraintVarNames, oblIfaceKey, sameIfaceDecl, superLookup
 }
-import types.tc_decls_types.{fromAstType}
+import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{constraintIface, constraintIsMethodLevel}
 import frontend.ast.{
   TyConOrigin(..),
@@ -514,24 +515,26 @@ enclSlot mctx encl m = match normalize m
 methodLevelPredicateSlots : ModuleCtx ->
   List String ->
   Ty ->
+  SigVars ->
   List (String, Mono) ->
   List PredicateSlot
-methodLevelPredicateSlots mctx typarams x0 tvMap = go x0
+methodLevelPredicateSlots mctx typarams x0 sigVars tvMap = go x0
   where
     go (TyConstrained cs t) =
-      flatMap (methodLevelPredicateSlot mctx typarams tvMap) cs ++ go t
+      flatMap (methodLevelPredicateSlot mctx typarams sigVars tvMap) cs ++ go t
     go (TyEffect _ _ t) = go t
     go _ = []
 
 methodLevelPredicateSlot : ModuleCtx ->
   List String ->
+  SigVars ->
   List (String, Mono) ->
   Constraint ->
   List PredicateSlot
-methodLevelPredicateSlot mctx typarams tvMap c
+methodLevelPredicateSlot mctx typarams sigVars tvMap c
   | not (constraintIsMethodLevel typarams c) = []
   | otherwise =
-    let args = map (fromAstType mctx tvMap) c.constraintArgs
+    let args = map (fromAstTypeE mctx sigVars tvMap) c.constraintArgs
     [
       PredicateSlot {
         psIface = IfaceRef {
@@ -628,7 +631,12 @@ publishMethodPredGivens mctx params mty inst scope =
     mctx.mcGraph
     scope
     0
-    (methodLevelPredicateSlots mctx params mty inst.mbiNamedVars)
+    (methodLevelPredicateSlots
+      mctx
+      params
+      mty
+      inst.mbiSigVars
+      inst.mbiNamedVars)
 
 export
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool

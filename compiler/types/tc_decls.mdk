@@ -5,7 +5,7 @@
 -- `tyAliasNormalForm`), the graph pre-pass over declarations (`stampGraphDecls`: type-constructor
 -- identity, then impl heads in alias normal form), the recording of declared kinds
 -- (`recordDeclKinds`, `recordDeclaredKinds`), the method scheme rows, and the signature layer over
--- the conversion (`sigToScheme`, `sigVarsFor`, `instantiateSigTracked`, `astTypeFreshTbl`,
+-- the conversion (`sigToScheme`, `signatureNames`, `instantiateSigTracked`, `astTypeFreshTbl`,
 -- `headAnnotTy`). The conversion itself and the kind, authority, effect-domain and effect-parameter
 -- checks are `tc_decls_types`.
 --
@@ -145,7 +145,6 @@ import types.tc_decls_types.{
   authorityBinderBound,
   binderDomainsIn,
   bindingForceFromAst,
-  fromAstType,
   fromAstTypeE,
   namedArgTypes,
   namedAtomBinders,
@@ -157,6 +156,7 @@ import types.tc_decls_types.{
   reportUnboundAuthorityNames,
   reportUnboundAuthorityNamesIn,
   rowArgNames,
+  sigConstraintsOf,
   signatureSpine,
   rowArgNamesIn,
   sigVarsWithAuths,
@@ -1064,10 +1064,10 @@ freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mon
   Ty ->
   (Mono, List (String, Mono))
 freshTblWith written outer ty = atSignature outer ty (mctx =>
-  let rows = rowArgNames mctx ty
-  let auths = authArgBindersIn mctx ty
-  let etbl = sigVarsForWith mctx ty (dedup (effTailNames ty ++ rows)) auths
-  let tvs = freshTvMap mctx (sigTyVarNames ty rows (map fst auths))
+  let (tyVars, rows, auths) =
+    signatureNames mctx (qualifiedKindScope mctx [] ty) ty
+  let etbl = sigVarsForWith mctx ty rows auths
+  let tvs = freshTvMap mctx tyVars
   let (converted, scope) = written mctx tvs ty
   (fromAstTypeE mctx etbl scope converted, tvs))
 
@@ -1097,14 +1097,17 @@ atSignature mctx ty body = body (mctxAtIfSome (firstTyLoc ty) mctx)
 -- a signature → a scheme quantifying its free tyvars
 export
 sigToScheme : ModuleCtx -> Ty -> Scheme
-sigToScheme mctx ty = fst (sigToSchemeTvs mctx ty)
+sigToScheme mctx ty =
+  let (scheme, _, _) = sigToSchemeTvs mctx ty
+  scheme
 
--- like sigToScheme but also returns the name→tyvar map it built, so a caller can
--- recover each constraint variable's quantified id and stable position for the
--- MethodPredicateSlot carrier.  The returned scheme carries those same ids, so a
--- call-site instantiation's subst maps them.
+-- like sigToScheme but also returns the variables it built: the name→tyvar map,
+-- and the row variables and authority binders.  A `=>` context is part of the
+-- signature, so a caller reads the context's arguments under both, and each name
+-- it writes is the variable the signature's body writes.  The returned scheme
+-- carries those same ids, so a call-site instantiation's subst maps them.
 export
-sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono))
+sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
 sigToSchemeTvs mctx ty = sigToSchemeTvsIn mctx [] ty
 
 -- Interface methods contribute their enclosing declaration's kinds; qualified
@@ -1113,15 +1116,15 @@ export
 sigToSchemeTvsIn : ModuleCtx ->
   List (String, List Kind) ->
   Ty ->
-  (Scheme, List (String, Mono))
+  (Scheme, List (String, Mono), SigVars)
 sigToSchemeTvsIn outer scope ty = atSignature
   outer
   ty
   (mctx =>
-    let rows = rowArgNamesIn mctx (qualifiedKindScope mctx scope ty) ty
-    let auths = authArgBindersIn mctx ty
-    let tvs = freshTvMap mctx (sigTyVarNames ty rows (map fst auths))
-    let etbl = sigVarsForWith mctx ty (dedup (effTailNames ty ++ rows)) auths
+    let (tyVars, rows, auths) =
+      signatureNames mctx (qualifiedKindScope mctx scope ty) ty
+    let tvs = freshTvMap mctx tyVars
+    let etbl = sigVarsForWith mctx ty rows auths
     -- A rejected occurrence's variable is quantified, not returned: no written
     -- name or constraint refers to it.
     let (written, quantified) = recoveredScope mctx tvs ty
@@ -1134,6 +1137,7 @@ sigToSchemeTvsIn outer scope ty = atSignature
         (bindingForceFromAst mctx etbl tvs ty)
         (fromAstTypeE mctx etbl quantified written),
       tvs,
+      etbl,
     ))
 
 -- An impl head elaborated as the declaration it is (EFFECTS-SEMANTICS §6):
@@ -1161,15 +1165,34 @@ implHeadScope mctx tys =
   }
   (tvMap, etbl, map (fromAstTypeE mctx etbl tvMap) tys)
 
-export
-sigVarsFor : ModuleCtx -> Ty -> List String -> SigVars
-sigVarsFor mctx ty rowNames =
-  sigVarsForWith mctx ty rowNames (authArgBindersIn mctx ty)
+-- The type a signature's body writes, then each type its `=>` context does.
+signatureTypes : Ty -> List Ty
+signatureTypes ty = ty :: flatMap (c => c.constraintArgs) (sigConstraintsOf ty)
 
--- The worker, given the signature's index-slot binders already walked once
+-- The variables a signature quantifies, by kind: its type variables, its row
+-- variables, and its authority index binders.  A name the context alone writes is
+-- one of them, after the body's.  [scope] gives the kinds of its abstract heads.
+export
+signatureNames : ModuleCtx ->
+  List (String, List Kind) ->
+  Ty ->
+  (List String, List String, List (String, Param))
+signatureNames mctx scope ty =
+  let written = signatureTypes ty
+  let rowArgs = flatMap (rowArgNamesIn mctx scope) written
+  let auths = flatMap (authArgBindersIn mctx) written
+  (
+    sigTyVarNames ty rowArgs (map fst auths),
+    dedup (flatMap effTailNames written ++ rowArgs),
+    auths,
+  )
+
+-- The table of a signature's row variables and authority binders, given its row
+-- names and its index-slot binders (`signatureNames`), already walked once
 -- (`authArgBindersIn` looks the head's kinds up per type application, so a
 -- seam that also needs the names for its type-variable set walks once and
 -- hands the result here).
+export
 sigVarsForWith : ModuleCtx ->
   Ty ->
   List String ->
@@ -1190,7 +1213,7 @@ sigVarsForWith mctx ty rowNames auths =
     binderIsPattern
       mctx.mcGraph
       (namedArgDomains spine)
-      (patternSlotNamesIn mctx ty)
+      (flatMap (patternSlotNamesIn mctx) (signatureTypes ty))
   let sv = SigVars {
     svRows = freshEffMap mctx rowNames,
     svAuths =
@@ -2033,9 +2056,15 @@ methodSchemeRows mctx scope iface typarams xs0 = go xs0
   where
     go [] = []
     go ((IfaceMethod mname mty _ _) :: rest) =
-      let (scheme, tvs) = sigToSchemeTvsIn mctx scope mty
+      let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx scope mty
       let slots =
-        methodPredicateSlotsOfType mctx typarams mty tvs (schemeIds scheme)
+        methodPredicateSlotsOfType
+          mctx
+          typarams
+          mty
+          tvs
+          sigVars
+          (schemeIds scheme)
       installMethodPredicateSlots mctx (methodSlotKey iface mname) slots
       MethodSchemeRow {
           msrIface = iface,
@@ -2127,7 +2156,8 @@ methodSchemesPure mctx scope xs0 = go xs0
   where
     go [] = []
     go ((IfaceMethod mname mty _ _) :: rest) =
-      (mname, fst (sigToSchemeTvsIn mctx scope mty)) :: go rest
+      let (scheme, _, _) = sigToSchemeTvsIn mctx scope mty
+      (mname, scheme) :: go rest
 
 -- Install the precomputed row slots through the historical first-write guard.  Empty
 -- method contexts remain absent, and the preserved Flat second row construction cannot
@@ -2159,12 +2189,15 @@ methodPredicateSlotsOfType : ModuleCtx ->
   List String ->
   Ty ->
   List (String, Mono) ->
+  SigVars ->
   List Int ->
   List MethodPredicateSlot
-methodPredicateSlotsOfType mctx typarams x0 tvs fullIds = go x0
+methodPredicateSlotsOfType mctx typarams x0 tvs sigVars fullIds = go x0
   where
     go (TyConstrained cs t) =
-      flatMap (constraintMethodPredicateSlot mctx typarams tvs fullIds) cs
+      flatMap
+          (constraintMethodPredicateSlot mctx typarams tvs sigVars fullIds)
+          cs
         ++ go t
     go (TyEffect _ _ t) = go t
     go _ = []
@@ -2172,10 +2205,11 @@ methodPredicateSlotsOfType mctx typarams x0 tvs fullIds = go x0
 constraintMethodPredicateSlot : ModuleCtx ->
   List String ->
   List (String, Mono) ->
+  SigVars ->
   List Int ->
   Constraint ->
   List MethodPredicateSlot
-constraintMethodPredicateSlot mctx typarams tvs fullIds c
+constraintMethodPredicateSlot mctx typarams tvs sigVars fullIds c
   | not (constraintIsMethodLevel typarams c) = []
   | otherwise =
     let bound = constraintNameMonos (constraintVarNames c) tvs
@@ -2187,10 +2221,13 @@ constraintMethodPredicateSlot mctx typarams tvs fullIds c
             irName = constraintIface c,
             irOrigin = c.constraintOrigin,
           },
-          psArgs = PSArgsKnown (map (fromAstType mctx tvs) c.constraintArgs),
+          psArgs =
+            PSArgsKnown (map (fromAstTypeE mctx sigVars tvs) c.constraintArgs),
           psBoundIds = ids,
         },
         mpsPositions = map (id => optionOr (0 - 1) (elemIndex id fullIds)) ids,
+        mpsRowIds = map effvarIdOf sigVars.svRows,
+        mpsAuthIds = map authvarIdOf sigVars.svAuths,
       },
     ]
 
@@ -2339,20 +2376,22 @@ kindIsDeclared KType = False
 kindIsDeclared (KArrow d r) = kindIsDeclared d || kindIsDeclared r
 kindIsDeclared (KRow | KAuth _ _) = True
 
--- like astTypeFresh but also returns the tyvar-name → fresh-var map
+-- like astTypeFresh but also returns the variables of the instance, as
+-- `sigToSchemeTvs` does
 export
 instantiateSigTracked : ModuleCtx ->
   Ty ->
-  (Mono, List (String, Mono), Option EffRow)
+  (Mono, List (String, Mono), SigVars, Option EffRow)
 instantiateSigTracked outer ty = atSignature outer ty (mctx =>
-  let rows = rowArgNames mctx ty
-  let auths = authArgBindersIn mctx ty
-  let tvs = freshTvMap mctx (sigTyVarNames ty rows (map fst auths))
-  let etbl = sigVarsForWith mctx ty (dedup (effTailNames ty ++ rows)) auths
+  let (tyVars, rows, auths) =
+    signatureNames mctx (qualifiedKindScope mctx [] ty) ty
+  let tvs = freshTvMap mctx tyVars
+  let etbl = sigVarsForWith mctx ty rows auths
   let (written, scope) = recoveredScope mctx tvs ty
   (
     fromAstTypeE mctx etbl scope written,
     tvs,
+    etbl,
     writtenBindingForce mctx etbl tvs ty,
   ))
 

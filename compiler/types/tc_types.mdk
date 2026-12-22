@@ -1470,9 +1470,14 @@ predicateSlotIndexDeduped x = omFromPairs (entries x.psxOwn) x.psxPulled
 -- One method-level predicate and the stable positions of every quantified variable
 -- it mentions.  The positions, unlike allocation-local tyvar ids, survive the
 -- separate scheme builds used by module discovery and final elaboration.
+-- [mpsRowIds] and [mpsAuthIds] are every row and authority variable the scheme
+-- the predicate was built with quantifies, in scheme order, so an occurrence's
+-- rows and authorities pair with them by position.
 public export data MethodPredicateSlot = MethodPredicateSlot {
   mpsPredicate : PredicateSlot,
   mpsPositions : List Int,
+  mpsRowIds : List Int,
+  mpsAuthIds : List Int,
 }
 
 -- The interface predicate attached to an ordinary return method before call-site
@@ -3373,6 +3378,8 @@ public export data ImplBodySite = ImplBodySite {
 --   * [mbiNamedVars]: each signature variable name's mono (an impl body maps its
 --     interface params to the head monos), which the method-level dictionary givens
 --     are published over and the head-prerequisite verdict is read against.
+--   * [mbiSigVars]: the signature's row variables and authority binders, which its
+--     `=>` context is read under as its body was.
 --   * [mbiCheckedForce]: read where the body's own forcing row is checked.  An impl
 --     body elaborates its written leading row again at that point, so a row naming
 --     several tail variables gets a join cell of its own there.
@@ -3383,7 +3390,7 @@ public export data MethodBodyInstance = MethodBodyInstance {
   mbiExpected : Mono,
   mbiContractForce : EffRow,
   mbiCheckedForce : Unit -> EffRow,
-  mbiEffVars : List (String, Ref Effvar),
+  mbiSigVars : SigVars,
   mbiSurvivors : List (String, Mono),
   mbiNamedVars : List (String, Mono),
   mbiDictSlots : List Int,
@@ -3423,9 +3430,13 @@ public export data ScopedMember = ScopedMember {
   smScope : ScopeId,
 }
 
+-- A signed member's `=>` context at the instance its body is checked against.
+-- [crSigVars] is that instance's table: the context is read under the variables
+-- the signature's body was.
 public export data ConstraintReg = ConstraintReg {
   crName : String,
   crScope : ScopeId,
+  crSigVars : SigVars,
   crIfaceMonos : List (IfaceRef, List Mono),
   crArgVecs : List (List Mono),
 }
