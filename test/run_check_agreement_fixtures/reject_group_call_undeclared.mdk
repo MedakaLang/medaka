@@ -1,0 +1,21 @@
+-- `g` is unsigned, so its `tag (W x)` reduces to a dictionary for `x`: `g` needs `Tag a`.
+-- `f`, which calls it, gives only `Tag (W a)`, and a dictionary for a wrapped value is not
+-- one for the value, though `f` and `g` are one recursive group.
+data W a = W a
+
+interface Tag a where
+  tag : a -> String
+
+impl Tag Int where
+  tag _ = "int"
+
+impl Tag (W a) requires Tag a where
+  tag (W x) = "W " ++ tag x
+
+f : Tag (W a) => Bool -> a -> String
+f n x = g n x
+
+-- lint-disable-next-line rule-missing-signature
+g n x = if n then tag (W x) else f True x
+
+main = println (f True 1)

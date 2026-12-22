@@ -134,8 +134,8 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  determineByUniqueInstance, goalsMark, improveByUniqueImpl, outerRigidIds,
-  refileDeterminedRows, uOblArgs
+  determineByUniqueInstance, goalsMark, goalsSince, improveByUniqueImpl,
+  outerRigidIds, refileDeterminedRows, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
@@ -189,9 +189,10 @@ import types.tc_infer.{
 import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
   checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  declRefNames, depGraphMap, groupClauses, groupNames, isLetrecGroup,
-  memberForce, memberVerdicts, nestedRequireGoals, quantifiableAuthorities,
-  registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
+  declRefNames, depGraphMap, groupCallGoals, groupClauses, groupNames,
+  isLetrecGroup, memberForce, memberVerdicts, nestedRequireGoals,
+  quantifiableAuthorities, registerSchemeObligations, sccProtectedSignatureIds,
+  sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1801,24 +1802,22 @@ processSCC outer sigs grouped0 members =
   determineByUniqueInstance env.teDyn.dcModule unownedIds groupObls
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
-  checkWrittenContext
-    env.teDyn.dcModule
-    WrittenContext {
-      wcBinder = DeclaredBySignature,
-      wcVarMaps = sigTvMaps,
-      wcVars = protectedSigIds,
-      wcRigid = protectedSigIds,
-      -- An unsigned member poses its goals over a signed one's variables outside
-      -- that signature's scope, and it is the signature that must give them.
-      wcGivens =
-        flatMap
-          (reg =>
-            withKnownSupers
-              env.teDyn.dcModule
-              (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
-          regs,
-    }
-    groupObls
+  let writtenContext = WrittenContext {
+    wcBinder = DeclaredBySignature,
+    wcVarMaps = sigTvMaps,
+    wcVars = protectedSigIds,
+    wcRigid = protectedSigIds,
+    -- An unsigned member poses its goals over a signed one's variables outside
+    -- that signature's scope, and it is the signature that must give them.
+    wcGivens =
+      flatMap
+        (reg =>
+          withKnownSupers
+            env.teDyn.dcModule
+            (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
+        regs,
+  }
+  checkWrittenContext env.teDyn.dcModule writtenContext groupObls
   let verdicts =
     memberVerdicts
       env2
@@ -1871,6 +1870,7 @@ processSCC outer sigs grouped0 members =
   dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.
+  let groupCallsMark = goalsMark env.teDyn.dcModule.mcGraph ()
   let groupedOut = match marking
     Some mm =>
       markRecursiveOccurrences
@@ -1880,6 +1880,16 @@ processSCC outer sigs grouped0 members =
         scopedMembers
         grouped
     None => grouped
+  -- The members' givens are registered by now, so each call is held to the context
+  -- of the member that makes it.
+  checkWrittenContext
+    env.teDyn.dcModule
+    { writtenContext | wcGivens = [] }
+    (flatMap
+      (groupCallGoals env.teDyn.dcModule (name => membersSpanLoc grouped [
+        name,
+      ]))
+      (goalsSince env.teDyn.dcModule.mcGraph groupCallsMark))
   match marking
     Some _ =>
       recordTopGrants

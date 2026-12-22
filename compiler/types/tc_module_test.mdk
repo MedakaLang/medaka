@@ -193,6 +193,39 @@ y : Int
 y = sz \{arg}
 """
 
+-- ── a written context and the goals of its body ───────────────────────────
+
+-- The errors of a signed `f` that calls the unsigned `g` of its own group, which needs
+-- `Tg a`, under the signature [sig].
+groupErrors : String -> List String
+groupErrors sig =
+  errorsOf
+    """
+data Bx a = Bx a
+interface Tg a where
+  tg : a -> Int
+impl Tg (Bx a) requires Tg a where
+  tg (Bx x) = tg x
+f : \{sig}
+f n x = g n x
+g n x = if n then tg x else f True x
+"""
+
+test "a signature supplies what the unsigned members its binding calls need" = expectEach
+  [
+    ("given", expectEqual [] (groupErrors "Tg a => Bool -> a -> Int")),
+    (
+      "given at another type",
+      expectEqual
+        ["T-MISSING-CONSTRAINT"]
+        (groupErrors "Tg (Bx a) => Bool -> a -> Int"),
+    ),
+    (
+      "not given",
+      expectEqual ["T-MISSING-CONSTRAINT"] (groupErrors "Bool -> a -> Int"),
+    ),
+  ]
+
 -- ── a module's published schemes ──────────────────────────────────────────
 
 test "a signed binding publishes its declared type" =

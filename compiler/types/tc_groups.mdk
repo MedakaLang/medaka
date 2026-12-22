@@ -21,6 +21,8 @@ import types.tc_types.{
   BindingRole(..),
   BuiltinClass(..),
   Predicate(..),
+  Provenance(..),
+  RecDictApp(..),
   UObligation(..),
   ConstraintReg,
   DeclEnvModule,
@@ -111,7 +113,9 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
 import types.tc_decls.{constraintArgVarNames, constraintNameMonos}
-import types.tc_solve_givens.{goalGivenAt}
+import types.tc_solve_givens.{
+  goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
+}
 import types.tc_scope.{methodIfaceHere}
 import types.tc_solve_entail.{
   determinedGoalInstance,
@@ -133,6 +137,7 @@ import types.tc_solve.{
   isLocalAbsName,
   localSourceName,
   methodReturnArgs,
+  recDictAppEntry,
   reqToObligation,
   uOblArgs,
   noteWalkGoalFollowed,
@@ -1044,6 +1049,37 @@ requireGoalAt o parentIds (iface, args)
       oblProj = OpProjected,
     },
   ]
+
+-- What a call of a promoted member from inside its own group owes: the callee's
+-- inferred predicates, which are the group's as they stand, posed where the call is
+-- made.  A caller's own inference collected them already when it is unsigned; a signed
+-- caller has to give them from its signature.
+export
+groupCallGoals : ModuleCtx ->
+  (String -> Option Loc) ->
+  Obligation ->
+  List UObligation
+groupCallGoals mctx spanOf o =
+  flatMap
+    ((RecDictApp _ callee encl _ scope _) =>
+      map
+        (slot => UObligation {
+          pred = Predicate {
+            iface = slot.psIface,
+            args = predicateSlotKnownArgs slot.psArgs,
+          },
+          originId = 0,
+          prov = PCallSlot,
+          loc = spanOf encl,
+          uoScope = scope,
+          oblProj = OpProjected,
+        })
+        (optionOr
+          []
+          (lookupPredicateSlots
+            callee
+            mctx.mcCells.funPredicateSlotsIdxRef.value)))
+    (recDictAppEntry o)
 
 -- The prerequisites of the instances [obls]' goals select, as goals of the same
 -- boundary at their parents' sites (DICT-SEMANTICS §3).  An instance answers a goal

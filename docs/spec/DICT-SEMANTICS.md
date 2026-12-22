@@ -1009,7 +1009,12 @@ Reading.
   fresh entailment. Re-resolving instead rebuilds a divergent or duplicated
   dictionary at each recursive step (non-termination, or evidence that disagrees
   with the caller's). A mutually-recursive group shares **one** `λ d̄.` prefix
-  over the whole group.
+  over the whole group. A member with an ascribed signature is `gen-sig`'s, so its
+  prefix is its own `Q_sig`: where it calls an unsigned member, that member's
+  inferred predicates are goals `Q_sig` must entail, and a predicate it does not
+  entail is `T-MISSING-CONSTRAINT`
+  (`test/run_check_agreement_fixtures/reject_group_call_undeclared.mdk`,
+  `test/run_check_agreement_fixtures/accept_group_call_declared.mdk`).
 
 - **`gen-sig`** is `gen` for a binding carrying an **ascribed signature** (#619).
   The distinction from `gen` is which set becomes the binding's principal context.
