@@ -14,6 +14,7 @@ import ir.core_ir.{
   MethodEvidence(..),
   entryKey,
   entryMethod,
+  implOwner,
   givenNames,
   instanceWord,
   leadingDictParams,
@@ -44,7 +45,7 @@ import support.ordmap.{
 }
 import support.content_digest.{sha256Hex}
 import support.util.{dedup, joinWith, lenKey}
-import types.symbol_origins.{SymbolOrigin(..)}
+import types.symbol_origins.{SymbolOrigin(..), moduleOwner}
 -- Core IR specialization of a recursive function on a function argument that
 -- every recursive call passes on unchanged, as GHC's static-argument
 -- transformation and OCaml's flambda specialise a loop to the closure a call
@@ -100,6 +101,9 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
         copied = 0,
         copiedFrom = omEmpty,
         sources = omEmpty,
+        caller = "",
+        site = "",
+        callers = omEmpty,
       }
       let table = targetTable noInline binds impls
       let arities = arityTable binds
@@ -109,21 +113,26 @@ specializeStaticArgs noInline (prog@(CProgram binds ca ct impls mc facts)) =
         flatMap
           (key =>
             map
-              (b => (b, key))
+              (b => (b, [key, key]))
               (optionOr [] (map (t => t.tgFloated) (omLookup key table))))
           (omKeys (!made).copiedFrom)
       let copies =
         map
-          (w => (w, optionOr "" (omLookup (bindName w) (!made).sources)))
+          (w =>
+            let name = bindName w
+            let source = optionOr "" (omLookup name (!made).sources)
+            match omLookup name (!made).callers
+              Some caller if caller /= "" => (w, [source, caller])
+              _ => (w, [source]))
           (reverse (!made).workers)
       let workers = floated ++ copies
       let functions =
         fold
-          (acc (worker, source) =>
+          (acc (worker, from) =>
             let name = bindName worker
             omInsert
               name
-              (GeneratedOrigin "static-argument-worker" [name, source])
+              (GeneratedOrigin "static-argument-worker" (name :: from))
               acc)
           origins.functions
           workers
@@ -472,6 +481,13 @@ data Made = Made {
   copied : Int,
   copiedFrom : OrdMap Unit,
   sources : OrdMap String,
+  -- The owner of the code being rewritten (a top-level function's name, or the
+  -- `moduleOwner` of an impl entry's module), a word that tells it from every
+  -- other function and entry, and for each copy the owner that first asked for
+  -- it.
+  caller : String,
+  site : String,
+  callers : OrdMap String,
 }
 
 -- A known function passed in a static position: what each application of the
@@ -486,6 +502,7 @@ rewriteBind : OrdMap Target ->
   CBind ->
   CBind
 rewriteBind table arities made facts (b@(CBind name clauses site bid)) =
+  made := { !made | caller = name, site = name }
   let ids = binderIds facts (CProgram [b] [] [] [] [] facts)
   CBind
     name
@@ -508,6 +525,12 @@ rewriteEntry : OrdMap Target ->
   CImplEntry ->
   CImplEntry
 rewriteEntry table arities made facts ent =
+  made := { !made |
+    caller = match implOwner facts (entryKey ent)
+      Some mid => moduleOwner mid
+      None => "",
+    site = "impl \{lenKey (entryKey ent)}\{entryMethod ent}",
+  }
   let alone = CProgram [] [] [] [ent] [] facts
   let ids = binderIds facts alone
   match rewriteProgramScoped (rewriteSite table arities made ids) alone
@@ -686,7 +709,8 @@ workerFor made tgt p value =
   match omLookup key m.byKey
     Some name => Some name
     None =>
-      let name = copyName tgt key
+      let stable = copyName tgt (siteKey tgt p value m.site)
+      let name = if omHasKey stable m.sources then copyName tgt key else stable
       let tag = stringSlice 8 24 name
       let worker =
         CBind
@@ -704,6 +728,7 @@ workerFor made tgt p value =
           workers = worker :: m.workers,
           copiedFrom = omInsert tgt.tgName () m.copiedFrom,
           sources = omInsert name tgt.tgName m.sources,
+          callers = omInsert name m.caller m.callers,
           byKey = omInsert key name m.byKey,
           copied = m.copied + size,
         }
@@ -726,6 +751,19 @@ copyKey : Target -> Int -> Value -> String
 copyKey tgt p value =
   let ids = joinWith "," (map (fv => bidKey (snd fv)) value.vaFree)
   "\{lenKey tgt.tgName}\{intToString p}|\{ids}|\{cexprSexp defaultSexpMode value.vaTemplate}"
+
+-- What a copy is named from.  A binder id is an ordinal over the whole program,
+-- so a name made from `copyKey` would change in every later module when an
+-- earlier one gains a binder.  [site] and the free locals' names say the same
+-- thing where they are read: a value is specialized on only when its function
+-- binds each of those names once.  A value with no free local has no site, so
+-- its copy keeps one name wherever it is asked for.
+siteKey : Target -> Int -> Value -> String -> String
+siteKey tgt p value site = match value.vaFree
+  [] => copyKey tgt p value
+  free =>
+    let names = joinWith "" (map (fv => lenKey (fst fv)) free)
+    "\{lenKey tgt.tgName}\{intToString p}|\{lenKey site}\{names}|\{cexprSexp defaultSexpMode value.vaTemplate}"
 
 bidKey : BinderId -> String
 bidKey (BinderId file n) = "\{lenKey file}\{intToString n}"

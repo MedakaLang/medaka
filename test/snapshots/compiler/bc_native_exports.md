@@ -1,5 +1,5 @@
 # META
-source_lines=630
+source_lines=631
 stages=DESUGAR,MARK
 # SOURCE
 import backend.bc_emit_state.{EmitFault(..), EmitState, reference}
@@ -474,7 +474,8 @@ generatedSource facts "dictionary-worker" name = do
   width <- Int.parse (S.take colon rest)
   Some (originModule facts (S.take width (S.drop (colon + 1) rest)))
 generatedSource facts "static-argument-worker" name = match originOf facts name
-  Some (GeneratedOrigin _ [_, source]) => Some (originModule facts source)
+  Some (GeneratedOrigin _ (_ :: source :: _)) =>
+    Some (originModule facts source)
   _ => None
 generatedSource _ _ _ = None
 
@@ -720,7 +721,7 @@ stmtRefs _ = []
 (DTypeSig false "generatedSource" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "generatedSource" (PWild (PLit (LString "lifted-local")) (PVar "name")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "S.split") (ELit (LString "$"))) (EVar "name"))) (arm (PCons (PLit (LString "lb")) (PCons PWild (PCons (PVar "mid") PWild))) () (EApp (EVar "Some") (EVar "mid"))) (arm PWild () (EVar "None"))))
 (DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "dictionary-worker")) (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.stripPrefix") (ELit (LString "$specialize$"))) (EVar "name"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString ":"))) (EVar "rest"))) (ELam ((PVar "colon")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EApp (EApp (EVar "S.take") (EVar "colon")) (EVar "rest")))) (ELam ((PVar "width")) (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EApp (EApp (EVar "S.take") (EVar "width")) (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (EVar "rest"))))))))))))
-(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "static-argument-worker")) (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PList PWild (PVar "source")))) () (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "source")))) (arm PWild () (EVar "None"))))
+(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "static-argument-worker")) (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PCons PWild (PCons (PVar "source") PWild)))) () (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "source")))) (arm PWild () (EVar "None"))))
 (DFunDef false "generatedSource" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "sourceModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sourceModule" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EApp (EVar "Some") (EVar "mid"))) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name"))) (arm PWild () (EVar "None"))))
@@ -870,7 +871,7 @@ stmtRefs _ = []
 (DTypeSig false "generatedSource" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "generatedSource" (PWild (PLit (LString "lifted-local")) (PVar "name")) (EMatch (EApp (EVar "reverse") (EApp (EApp (EVar "S.split") (ELit (LString "$"))) (EVar "name"))) (arm (PCons (PLit (LString "lb")) (PCons PWild (PCons (PVar "mid") PWild))) () (EApp (EVar "Some") (EVar "mid"))) (arm PWild () (EVar "None"))))
 (DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "dictionary-worker")) (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.stripPrefix") (ELit (LString "$specialize$"))) (EVar "name"))) (ELam ((PVar "rest")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "S.indexOf") (ELit (LString ":"))) (EVar "rest"))) (ELam ((PVar "colon")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "Int.parse") (EApp (EApp (EVar "S.take") (EVar "colon")) (EVar "rest")))) (ELam ((PVar "width")) (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EApp (EApp (EVar "S.take") (EVar "width")) (EApp (EApp (EVar "S.drop") (EBinOp "+" (EVar "colon") (ELit (LInt 1)))) (EVar "rest"))))))))))))
-(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "static-argument-worker")) (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PList PWild (PVar "source")))) () (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "source")))) (arm PWild () (EVar "None"))))
+(DFunDef false "generatedSource" ((PVar "facts") (PLit (LString "static-argument-worker")) (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "GeneratedOrigin" PWild (PCons PWild (PCons (PVar "source") PWild)))) () (EApp (EVar "Some") (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "source")))) (arm PWild () (EVar "None"))))
 (DFunDef false "generatedSource" (PWild PWild PWild) (EVar "None"))
 (DTypeSig false "sourceModule" (TyFun (TyCon "DeclFacts") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sourceModule" ((PVar "facts") (PVar "name")) (EMatch (EApp (EApp (EVar "originOf") (EVar "facts")) (EVar "name")) (arm (PCon "Some" (PCon "ModuleOrigin" (PVar "mid") PWild)) () (EApp (EVar "Some") (EVar "mid"))) (arm (PCon "Some" (PCon "GeneratedOrigin" (PVar "family") PWild)) () (EApp (EApp (EApp (EVar "generatedSource") (EVar "facts")) (EVar "family")) (EVar "name"))) (arm PWild () (EVar "None"))))

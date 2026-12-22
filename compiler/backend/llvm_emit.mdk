@@ -974,6 +974,12 @@ generatedName e family subject =
 scopeProgram : String
 scopeProgram = "program"
 
+-- The scope of the image's registration tables.  They list every module's
+-- constant cells, so they change whenever any module gains or loses one; in a
+-- scope of their own, nothing imports from the partition that changes.
+scopeImage : String
+scopeImage = "image"
+
 setScope : Emit -> String -> Unit
 setScope e s = e.curModule := s
 
@@ -985,21 +991,27 @@ setScope e s = e.curModule := s
 -- make one module's ids depend on another module's demand order, which is the
 -- coupling #2726 exists to remove.
 withProgramScope : Emit -> (Unit -> Unit) -> Unit
-withProgramScope e act =
+withProgramScope e act = withScope e scopeProgram act
+
+withScope : Emit -> String -> (Unit -> Unit) -> Unit
+withScope e scope act =
   let saved = !e.curModule
-  setScope e scopeProgram
+  setScope e scope
   let _ = act ()
   setScope e saved
 
--- attribute what follows to the module that owns `bindName`.
+-- Attribute what follows to the module that owns `bindName`.  A generated
+-- function goes with the function it was made for: a copy's name is a digest of
+-- the caller's own code, so in `program` every edit of that code would change the
+-- one partition that all the others import from.
 setScopeOfBind : Emit -> String -> Unit
 setScopeOfBind e bind = match e.symbolOrigins
   None => setScope e scopeProgram
   Some origins => match omLookup bind origins.functions
-    Some (SO.ModuleOrigin mid _) =>
-      setScope e ("module." ++ encodeComponent mid)
-    Some _ => setScope e scopeProgram
     None => panic ("llvm: missing symbol origin for " ++ bind)
+    Some _ => match SO.ownerModule origins.functions bind
+      Some mid => setScope e ("module." ++ encodeComponent mid)
+      None => setScope e scopeProgram
 
 -- The marker line that precedes every TOP-LEVEL entity, naming the scope its
 -- gensyms were drawn from.  `;` is LLVM's line comment, so it is inert IR and a
@@ -13508,7 +13520,7 @@ emitImageRegistration e =
   let ranges = match e.packageSites
     Some sites => map packageRangeRow (packageRangeRows !sites)
     None => []
-  withProgramScope e (_ =>
+  withScope e scopeImage (_ =>
     if isSome e.staticCells || libraryHalf e.input then
       if not (isEmptyL cells && isEmptyL vectors && isEmptyL ranges) then
         emitRegistrationThunk e cells vectors ranges
@@ -14526,12 +14538,12 @@ emitModuleInitIn e bindMap row =
   else if half == emitHalfProgram then
     emitModuleInit e bindMap row
 
--- An initialiser and everything it lifts are attributed to `program`, as
--- `@mdk_program_main`, its only caller, is: a module's gensym ordinals then do not
--- depend on its values' initialisers.
+-- An initialiser and everything it lifts are attributed to its own module, so
+-- editing one of the module's values changes that module's partition and not
+-- `program`, which only calls the initialiser.
 emitModuleInit : Emit -> OrdMap CBind -> ModuleInit -> Unit
 emitModuleInit e bindMap row =
-  setScope e scopeProgram
+  setScope e ("module." ++ encodeComponent row.module)
   let sym = LN.llvmName (LN.LModuleInit row.module)
   e.symOrigin := SymbolOrigin sym "" 0 0
   let _ = beginDefine e
