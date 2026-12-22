@@ -162,7 +162,7 @@ engineName EngVm = "vm"
 -- summary suffix.  These live HERE, beside `RunResult`, rather than in a driver:
 -- a `RunResult` is engine-agnostic (Stage 1 raised `buildDetailsFrom` above the
 -- interpreter), so every engine's report must look identical or the two engines'
--- output could not be compared.  `compiler/tools/test_cmd.mdk` (interpreter) and
+-- output could not be compared.  `compiler/tools/test_report.mdk` (`medaka test`) and
 -- `compiler/entries/native_doctest_probe_main.mdk` (native) both render through
 -- these — they were three duplicated bodies until #81 Stage 2.
 
@@ -427,7 +427,7 @@ rawSynth name ex = "\{name} () = \{exampleInput ex}"
 --
 -- Each example is parsed located, on its own doctest line (the source is padded to
 -- it), so a diagnostic the typechecker raises on the example's binding names the
--- example (`test_cmd`'s `exampleDiagLines`).
+-- example (`exampleDiagLines`, tools/test_trees.mdk).
 --
 -- `targetDecls` is the tested file's own decls (the user decls at the call
 -- site) — each example is parsed and desugared as its own tiny standalone
@@ -549,7 +549,7 @@ concatOkDecls ((Err _) :: rest) = concatOkDecls rest
 -- (Ok) one Result String String per example, positionally aligned with
 -- `examples`: Ok (the debug-rendered actual) or Err (that example's own
 -- run/lookup failure, e.g. "could not evaluate: <expr>"). A native engine
--- implements this contract directly; the interpreter arm (test_cmd.mdk) is a
+-- implements this contract directly; the interpreter arm (test_doctests.mdk) is a
 -- thin adapter over `lookupBinding (synthBinderName i) env`, applying it to `()`.
 
 export

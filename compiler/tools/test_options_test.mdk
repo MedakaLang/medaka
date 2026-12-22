@@ -1,0 +1,78 @@
+-- Unit tests for `tools/test_options.mdk`: the engine list and `--quiet` as the
+-- flags select them.
+
+import tools.doctest.{engineName}
+import tools.test_options.{
+  parseTestEngines, testArgSpec, parseTestQuiet, Report(..)
+}
+import test.{expectAll, expectEqual, expectTrue}
+import args as Args
+
+-- The engine names `medaka test` selects for [argv].
+enginesOf : List String -> Result String (List String)
+enginesOf argv = do
+  a <- Args.parse testArgSpec argv
+  map (map engineName) (parseTestEngines a)
+
+test "--engines takes wasm alone and beside the other engines" = expectAll [
+  expectEqual (enginesOf ["--engines", "wasm", "f.mdk"]) (Ok ["wasm"]),
+  expectEqual
+    (enginesOf ["--engines", "vm,native,vm", "f.mdk"])
+    (Ok ["vm", "native"]),
+  expectEqual
+    (enginesOf ["--engines", "native,wasm", "f.mdk"])
+    (Ok ["native", "wasm"]),
+  expectEqual
+    (enginesOf ["--engines", "eval,native,wasm", "f.mdk"])
+    (Ok ["eval", "native", "wasm"]),
+]
+
+test "an unknown or empty engine list names the available engines" = expectAll [
+  expectEqual
+    (enginesOf ["--engines", "wasmgc", "f.mdk"])
+    (Err "unknown engine `wasmgc` (known: eval, native, wasm, vm)"),
+  expectEqual
+    (enginesOf ["--engines", ",", "f.mdk"])
+    (Err "--engines requires at least one of: eval, native, wasm, vm"),
+]
+
+test "a repeated engine is dropped, the first occurrence keeping its place" = expectAll
+  [
+    expectEqual
+      (enginesOf ["--engines", "native,eval,native", "f.mdk"])
+      (Ok ["native", "eval"]),
+    expectEqual
+      (enginesOf ["--engines", "wasm, eval,wasm,native,eval", "f.mdk"])
+      (Ok ["wasm", "eval", "native"]),
+    expectEqual (enginesOf ["--engines", "eval,eval", "f.mdk"]) (Ok ["eval"]),
+  ]
+
+test "--native is still the native engine alone, and refuses --engines" = expectAll
+  [
+    expectEqual (enginesOf ["--native", "f.mdk"]) (Ok ["native"]),
+    expectEqual (enginesOf ["f.mdk"]) (Ok ["native"]),
+    expectEqual
+      (enginesOf ["--native", "--engines", "wasm", "f.mdk"])
+      (Err
+        "--native and --engines are mutually exclusive; --native is shorthand for --engines native"),
+  ]
+
+quietOf : List String -> Result String Report
+quietOf argv = do
+  a <- Args.parse testArgSpec argv
+  parseTestQuiet a
+
+test "--quiet is off unless given, takes no short form, and refuses --json" = expectAll
+  [
+    expectEqual (quietOf ["f.mdk"]) (Ok EveryRow),
+    expectEqual (quietOf ["--quiet", "f.mdk"]) (Ok OmitPlainPasses),
+    expectEqual
+      (quietOf ["f.mdk", "--quiet", "--engines", "eval"])
+      (Ok OmitPlainPasses),
+    expectEqual (quietOf ["--json", "f.mdk"]) (Ok EveryRow),
+    expectEqual
+      (quietOf ["--quiet", "--json", "f.mdk"])
+      (Err
+        "--quiet and --json do not combine; --json already prints no per-test lines"),
+    expectTrue (isErr (quietOf ["-q", "f.mdk"])),
+  ]

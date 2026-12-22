@@ -338,19 +338,21 @@ interleaves the same way on every run.
 ## Waiting with a time limit
 
 Underneath `sleep` and `await` is one operation, `awaitAny`. It parks the task
-until any one of a list of *waits* is satisfied. A wait is a value: a deadline, a
-flag, or a descriptor becoming readable or writable. Waiting on a deadline
-together with something else is how an operation gives up after a time limit:
+until any one of a list of *waits* is satisfied. A wait is a value: a deadline
+passing, a flag, or a descriptor becoming readable or writable. A `Deadline`
+turns into a wait with `Deadline.wait`. Waiting on a deadline together with
+something else is how an operation gives up after a time limit:
 
 ```medaka
-import async.{Async, awaitAny, deadlineAfter, expired, liftIO, waitFlag}
+import async.{Async, awaitAny, liftIO, waitFlag}
+import async.deadline.{Deadline}
 import time.duration.{millis}
 
 waitFor : Ref Bool -> Int -> Async <Clock | e> Bool
 waitFor flag ms = defer
-  deadline <- deadlineAfter (millis ms)
-  awaitAny [waitFlag flag, deadline]
-  late <- expired deadline
+  deadline <- Deadline.after (millis ms)
+  awaitAny [waitFlag flag, Deadline.wait deadline]
+  late <- Deadline.expired deadline
   deferPure (not late)
 
 main : Async <Clock, Stdout> Unit
@@ -369,8 +371,8 @@ then asks which one woke it. Nothing ever sets the flag, so the deadline did.
 
 `awaitAny` does not say which wait was satisfied, and a task can occasionally
 wake with none of them satisfied, so the pattern is always to check after waking,
-as `expired deadline` does here, and to wait again when the work still cannot go
-ahead.
+as `Deadline.expired deadline` does here, and to wait again when the work still
+cannot go ahead.
 
 Most programs do not call `awaitAny` directly. The operations in the next two
 chapters are built from it and take a duration or a deadline as an argument.

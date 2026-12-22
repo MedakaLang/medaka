@@ -4,12 +4,12 @@ Child processes under the async scheduler: reads, writes, waits and
 launches that park the task until they finish, a deadline passes, or
 they are cancelled.
 
-Each operation takes a `Deadline`, made with `after`, and a
-`CancelToken`, made with `newCancelToken`. It parks the task instead of
-blocking, so other tasks run meanwhile, and it returns as soon as the
-work is done, the deadline passes, or `cancel` is called on the token.
-When more than one of those is true at once, cancellation is reported
-first, then the deadline.
+Each operation takes a `Deadline` of the `async.deadline` module and a
+`CancelToken` of the `async.cancel_token` module. It parks the task
+instead of blocking, so other tasks run meanwhile, and it returns as soon
+as the work is done, the deadline passes, or the token is cancelled. When
+more than one of those is true at once, cancellation is reported first,
+then the deadline.
 
 `startUntil` launches a program, `readUntil` and `writeUntil` move bytes
 through its pipes, `drainUntil` reads a pipe to its end, `waitUntil`
@@ -23,21 +23,22 @@ cannot stall, and the child is waited for meanwhile.
 
 ```medaka
 import async.{run, spawnTask, await, liftIO}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import process.{
   spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
   dispose
 }
 import process_async.{
-  after, newCancelToken, startUntil, drainUntil, waitUntil, StartResult(..),
-  DrainResult, WaitResult
+  startUntil, drainUntil, waitUntil, StartResult(..), DrainResult, WaitResult
 }
 import time.duration.{seconds}
 
 capture : String ->
   <Clock, Exec "/bin/sh"> Option (Result ProcessError WaitResult, Result ProcessError DrainResult, Result ProcessError DrainResult)
 capture script = run (defer
-  deadline <- after (seconds 10)
-  let token = newCancelToken ()
+  deadline <- Deadline.after (seconds 10)
+  token <- CancelToken.new ()
   let opts = {
     spawnOptions |
     arguments = ["-c", script],
@@ -64,31 +65,7 @@ main = println (debug (capture "echo out; echo err >&2; exit 3"))
 A wait that answers `WaitTimedOut` or `WaitCancelled` leaves the child
 running; stop it with `terminateUntil` before `process.dispose`.
 
-## Deadlines and cancellation
-
-### `Deadline`
-
-```
-data Deadline (e : Effect)  -- abstract: the constructors are not exported
-```
-
-A fixed point in time after which an operation gives up. Make one with
-`after`.
-
-The same deadline can be passed to several operations in turn. It does
-not start over: each one stops at the same moment.
-
-### `CancelToken`
-
-```
-data CancelToken  -- abstract: the constructors are not exported
-```
-
-A flag that asks operations to stop. Make one with `newCancelToken`
-and set it with `cancel`.
-
-One token can be shared by any number of operations, and cancelling it
-stops them all.
+## Results
 
 ### `ReadResult`
 
@@ -149,68 +126,12 @@ reason the wait stopped early.
 
 Instances: `Eq`, `Debug`
 
-### `newCancelToken`
-
-```
-newCancelToken : Unit -> CancelToken
-```
-
-A new token, not yet cancelled.
-
-### `cancel`
-
-```
-cancel : CancelToken -> Unit
-```
-
-Cancels the token. Every operation holding it stops, and tasks parked
-on it wake. A token cannot be reset.
-
-### `cancelled`
-
-```
-cancelled : CancelToken -> Bool
-```
-
-Whether the token has been cancelled, as of when the call is evaluated.
-
-A check written where a list of tasks is built runs once, then: put a
-check that should see a later `cancel` inside the task, or wait on the
-token with `cancelWait`.
-
-### `cancelWait`
-
-```
-cancelWait : CancelToken -> Wait e
-```
-
-A wait that is satisfied once the token is cancelled, for
-`async.awaitAny`.
-
-### `after`
-
-```
-after : Duration -> Async <Clock | e> (Deadline <Clock | e>)
-after duration
-```
-
-A deadline `duration` from the moment this step runs.
-
-### `deadlineWait`
-
-```
-deadlineWait : Deadline e -> Wait e
-```
-
-A wait that is satisfied once the deadline has passed, for
-`async.awaitAny`.
-
 ## Reading and writing
 
 ### `readUntil`
 
 ```
-readUntil : Process p -> OutputStream -> Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)
+readUntil : Process p -> OutputStream -> Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError ReadResult)
 readUntil p stream limit deadline token
 ```
 
@@ -223,7 +144,7 @@ again for more. A read that stops early has consumed nothing.
 ### `writeUntil`
 
 ```
-writeUntil : Process p -> Bytes -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
+writeUntil : Process p -> Bytes -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
 writeUntil p bytes deadline token
 ```
 
@@ -237,7 +158,7 @@ rest of `bytes`, from that count on.
 ### `drainUntil`
 
 ```
-drainUntil : Process p -> OutputStream -> Option Int -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)
+drainUntil : Process p -> OutputStream -> Option Int -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError DrainResult)
 drainUntil p stream limit deadline token
 ```
 
@@ -259,7 +180,7 @@ nobody reads waits for ever.
 ### `waitUntil`
 
 ```
-waitUntil : Process p -> Deadline <Clock, Exec p | e> -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)
+waitUntil : Process p -> Deadline -> CancelToken -> Async <Clock, Exec p | e> (Result ProcessError WaitResult)
 waitUntil p deadline token
 ```
 
@@ -303,7 +224,7 @@ reason it stopped early together with what became of the launch.
 ### `startUntil`
 
 ```
-startUntil : (program : String) -> SpawnOptions -> Deadline <Clock, Exec program | e> -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
+startUntil : (program : String) -> SpawnOptions -> Deadline -> CancelToken -> Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
 startUntil program opts deadline token
 ```
 
@@ -339,7 +260,7 @@ Instances: `Eq`, `Debug`
 ### `terminateUntil`
 
 ```
-terminateUntil : Process p -> Duration -> Deadline <Clock, Exec p | e> -> Async <Clock, Exec p | e> (Result ProcessError StopResult)
+terminateUntil : Process p -> Duration -> Deadline -> Async <Clock, Exec p | e> (Result ProcessError StopResult)
 terminateUntil p grace deadline
 ```
 

@@ -6,7 +6,9 @@
    back, and a late answer would be read as the next call's. Stop it and
    launch another. -}
 
-import async.{Async, expired, liftIO, spawn}
+import async.{Async, liftIO, spawn}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
 import framing.{Partial, feed}
 import framing as Framing
@@ -18,9 +20,8 @@ import process.{
   StartError(..), closeStdin, dispose, pid, pollExit, spawnOptions
 }
 import process_async.{
-  CancelToken, Deadline, deadlineWait, ReadResult(..), StartResult(..),
-  WaitResult(..), WriteResult(..), after, newCancelToken, readUntil, startUntil,
-  terminateUntil, waitUntil, writeUntil
+  ReadResult(..), StartResult(..), WaitResult(..), WriteResult(..), readUntil,
+  startUntil, terminateUntil, waitUntil, writeUntil
 }
 import string.{drop, trim}
 import time.duration.{Duration, millis, seconds}
@@ -165,7 +166,7 @@ begin : Launch ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
 begin how stamp token = defer
-  deadline <- after startLimit
+  deadline <- Deadline.after startLimit
   let options = { spawnOptions |
     arguments = ["mcp"],
     workDir = how.workDir,
@@ -262,14 +263,19 @@ failureText _ (CallRefused _ message) = message
 
 -- Keeps the end of what the worker writes to standard error, until it ends.
 listen : Worker -> Async <Clock, Exec, FileRead | e> Unit
-listen w = deferThen (after (seconds 315360000)) go
+listen w = go ()
   where
-    go forever = defer
-      got <- readUntil w.process ChildStderr 4096 forever (newCancelToken ())
+    go _ = defer
+      got <- readUntil
+        w.process
+        ChildStderr
+        4096
+        Deadline.never
+        CancelToken.never
       match got
         Ok (Read bytes) =>
           w.complaints := keepEnd 2000 (!w.complaints ++ decodeUtf8Lossy bytes)
-          go forever
+          go ()
         _ => deferPure ()
 
 -- The last [n] characters of [text].
@@ -285,7 +291,7 @@ call : Worker ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
 call w method params limit token = defer
-  deadline <- after limit
+  deadline <- Deadline.after limit
   let id = !w.nextId
   let request = jObject [
     ("jsonrpc", JString "2.0"),
@@ -316,7 +322,7 @@ settle w (Err _) = w.usable := False
 
 answerTo : Worker ->
   Int ->
-  Deadline <Clock, Exec, FileRead | e> ->
+  Deadline ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
 answerTo w id deadline token = go ()
@@ -328,9 +334,9 @@ answerTo w id deadline token = go ()
           Some outcome => deferPure outcome
           None => go ()
       [] => defer
-        tick <- after (millis 250)
+        tick <- Deadline.after (millis 250)
         got <- readUntil w.process ChildStdout 65536 tick token
-        late <- expired (deadlineWait deadline)
+        late <- Deadline.expired deadline
         match got
           Ok (Read bytes) => match feed answerLimit bytes !w.partial
             Ok (lines, partial) => defer
@@ -380,8 +386,8 @@ readAnswer id line = match parse line
 -- How the worker ended, once its pipes say it has.
 ending : Worker -> Async <Clock, Exec, FileRead | e> (Result CallFailure Json)
 ending w = defer
-  deadline <- after (seconds 2)
-  waited <- waitUntil w.process deadline (newCancelToken ())
+  deadline <- Deadline.after (seconds 2)
+  waited <- waitUntil w.process deadline CancelToken.never
   let how = match waited
     Ok (ChildExited (Exited code)) => "exited with status \{intToString code}"
     Ok (ChildExited (Signalled number _)) =>
@@ -398,7 +404,7 @@ stop : Worker -> Async <Clock, Exec, FileRead | e> Unit
 stop w = defer
   liftIO (_ => w.usable := False)
   liftIO (_ => bestEffort "the signal below stops it" (closeStdin w.process))
-  deadline <- after (seconds 10)
+  deadline <- Deadline.after (seconds 10)
   stopped <- terminateUntil w.process (millis 500) deadline
   liftIO (_ =>
     bestEffort

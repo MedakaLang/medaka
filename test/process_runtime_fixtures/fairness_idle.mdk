@@ -1,11 +1,13 @@
 import async.{run}
+import async.cancel_token
+import async.deadline
 import process.{
-  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ExitStatus(..),
-  closeStdin, dispose
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
+  ExitStatus(..), closeStdin, dispose
 }
 import process_async.{
-  after, newCancelToken, startUntil, readUntil, waitUntil, StartResult(..),
-  ReadResult(..), WaitResult(..)
+  startUntil, readUntil, waitUntil, StartResult(..), ReadResult(..),
+  WaitResult(..)
 }
 import time.duration.{millis}
 
@@ -24,14 +26,13 @@ sessions n =
   if n == 0 then
     True
   else
-    let launch = run (after (millis 5000))
-    match run (startUntil "/bin/cat" options launch (newCancelToken ()))
+    let launch = run (Deadline.after (millis 5000))
+    match run (startUntil "/bin/cat" options launch CancelToken.never)
       Ok (Started p) =>
-        let idle = run (after (millis 100))
-        let result =
-          run (readUntil p ChildStdout 10 idle (newCancelToken ()))
+        let idle = run (Deadline.after (millis 100))
+        let result = run (readUntil p ChildStdout 10 idle CancelToken.never)
         let closed = closeStdin p
-        let exited = run (waitUntil p launch (newCancelToken ()))
+        let exited = run (waitUntil p launch CancelToken.never)
         let disposed = dispose p
         match (result, closed, exited, disposed)
           (Ok ReadTimedOut, Ok _, Ok (ChildExited (Exited 0)), Ok _) =>
