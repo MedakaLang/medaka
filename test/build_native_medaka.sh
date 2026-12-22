@@ -1234,6 +1234,9 @@ pcg_link() {
 # cache by the IR's digest, the toolchain and the -O level, and the whole job runs
 # beside the CLI's own emit, which takes longer.
 #
+# The emit itself is skipped when that cache holds an object under pkg_key, which
+# names the emit's inputs instead of its output.
+#
 # `-u mdk_pkg` keeps the record when nothing in `medaka` names it yet: the linker
 # would otherwise drop its section, and with it the strong definition that must
 # replace runtime/vm/package.c's weak default.
@@ -1252,9 +1255,74 @@ pkg_emit() {
     MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
   fi
 }
+
+# pkg_key <-O level>: everything package.o is a function of. The emitter is named by
+# its bytes, because a seed-bootstrapped one carries no stamp. The sources are what
+# the package mode loads: runtime.mdk, core.mdk and every other non-test module
+# under stdlib/. Every MEDAKA_* and MDK_* variable is hashed, less those that only
+# steer this script, so one the emitter comes to read cannot be left out. The rest
+# is what pcg_cached_compile keys its object on.
+pkg_key() {
+  _pk_emitter="$(pcg_digest < "$EMITTER")" || return 1
+  _pk_stdlib="$( ( cd "$ROOT" && find -H stdlib \( -name '*.mdk' -not -name '*_test.mdk' -o -name medaka.toml \) -print | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s\n' "$f"
+      cat "$f"
+    done ) | pcg_digest)" || return 1
+  _pk_env="$(env | grep -E '^(MEDAKA|MDK)_' \
+    | grep -vE '^MEDAKA_(SCRATCH|BUILD_CACHE_DIR|BUILD_CACHE_MAX|PARTITION_CACHE|PARTITION_CACHE_MAX|CODEGEN_JOBS|CODEGEN_PARTS|PARALLEL_CODEGEN|LLVM_BINDIR|TWO_STAGE|EMIT_HALF)=' \
+    | LC_ALL=C sort)"
+  printf '%s\n' 'package-emit-v1' "$_pk_emitter" "$_pk_stdlib" "$ABI_VERSION" \
+    'MEDAKA_EMIT_HALF=package' "$_pk_env" "$1" \
+    "$GC_SECTION_CFLAGS" "$FP_TOOLCHAIN" "$CC" "$PCG_TARGET" \
+    "${MACOSX_DEPLOYMENT_TARGET:-}" "${SDKROOT:-}" "${CCC_OVERRIDE_OPTIONS:-}" | pcg_digest
+}
+
+# pkg_object_get <key> <dest>: copy the stored object to <dest> and check the COPY
+# against its digest, since another build may replace or evict the entry meanwhile.
+pkg_object_get() {
+  _pk_cached="$PCG_OBJECT_CACHE_DIR/$1.o"
+  if [ -f "$_pk_cached" ] \
+     && _pk_expected="$(cat "$PCG_OBJECT_CACHE_DIR/$1.sha" 2>/dev/null)" \
+     && cp "$_pk_cached" "$2" 2>/dev/null \
+     && [ -s "$2" ] \
+     && _pk_actual="$(pcg_digest < "$2")" \
+     && [ "$_pk_actual" = "$_pk_expected" ]; then
+    touch "$_pk_cached" 2>/dev/null || true
+    return 0
+  fi
+  rm -f "$2"
+  return 1
+}
+
+# pkg_object_put <key> <object>: publish through temporary names; never fatal.
+pkg_object_put() {
+  _pk_tmp="$(mktemp "$PCG_OBJECT_CACHE_DIR/.pcg.XXXXXXXXXX" 2>/dev/null)" || return 0
+  if cp "$2" "$_pk_tmp.o" 2>/dev/null \
+     && pcg_digest < "$_pk_tmp.o" > "$_pk_tmp.sha" \
+     && [ -s "$_pk_tmp.sha" ]; then
+    mv -f "$_pk_tmp.o" "$PCG_OBJECT_CACHE_DIR/$1.o" 2>/dev/null \
+      && mv -f "$_pk_tmp.sha" "$PCG_OBJECT_CACHE_DIR/$1.sha" 2>/dev/null || true
+  fi
+  rm -f "$_pk_tmp" "$_pk_tmp.o" "$_pk_tmp.sha" 2>/dev/null || true
+  return 0
+}
+
 pkg_build() {
   _pk_dir="$1"; _pk_opt="$2"
   _pk_t0="$(date +%s)"
+  _pk_key=
+  # A one-stage build emits with the binary it has just linked (PKG_WITH), whose
+  # bytes no earlier build had, so there is nothing to look up.
+  if [ -n "$PCG_OBJECT_CACHE_DIR" ] && [ -z "$PKG_WITH" ]; then
+    _pk_key="$(pkg_key "$_pk_opt")" || _pk_key=
+  fi
+  # FORCE_EMITTER_REBUILD asks for both stages to be real.
+  if [ -n "$_pk_key" ] && [ "$FORCE_EMITTER_REBUILD" != "1" ] \
+     && pkg_object_get "$_pk_key" "$_pk_dir/package.o"; then
+    printf 'hit (emit skipped; %s bytes of object; %ss)\n' \
+      "$(wc -c < "$_pk_dir/package.o" | tr -d ' ')" "$(( $(date +%s) - _pk_t0 ))" > "$_pk_dir/summary"
+    return 0
+  fi
   if ! pkg_emit > "$_pk_dir/package" 2>"$_pk_dir/error"; then
     return 1
   fi
@@ -1269,6 +1337,10 @@ pkg_build() {
     printf '%s' "$PCG_LAST" > status
     exit "$_pk_rc" ) || return 1
   [ -s "$_pk_dir/package.o" ] || { echo "package: no object produced" > "$_pk_dir/error"; return 1; }
+  # Not stored when an input may have changed between the key and the emit.
+  if [ -n "$_pk_key" ] && ! sources_moved && [ "$(pkg_key "$_pk_opt")" = "$_pk_key" ]; then
+    pkg_object_put "$_pk_key" "$_pk_dir/package.o"
+  fi
   printf '%s (%s bytes of IR; emit %ss, %s %ss)\n' \
     "$(cat "$_pk_dir/status")" "$(wc -c < "$_pk_dir/package" | tr -d ' ')" \
     "$(( _pk_t1 - _pk_t0 ))" "$(cat "$_pk_dir/status")" "$(( $(date +%s) - _pk_t1 ))" > "$_pk_dir/summary"
