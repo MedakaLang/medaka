@@ -1317,8 +1317,15 @@ reseed_emitter() {
 # builder_emit BINARY OUT_LL ERR_FILE TARGET_MDK: a `medaka` as the emitter, over
 # a graph. 0: IR that fits the runtime. 3: it rejected the tree (a parse error or a
 # diagnostic, in ERR_FILE). 4: it crashed, or its IR is for another ABI.
+#
+# The builder runs without the Core lint unless MEDAKA_CORE_LINT says otherwise. The
+# lint checks the passes of the compiler that runs it, and a one-stage build's
+# builder has this tree's passes (FP_CODEGEN) from an earlier build: CI lints the
+# same passes over the same program in the tree's own compiler. Off, the emit of
+# the CLI graph took 47.7 s and 62.5 CPU-s against 55.2 s and 71 with it on
+# (2026-12-22, two alternating pairs), and printed the same IR.
 builder_emit() {
-  MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
+  MEDAKA_CORE_LINT="${MEDAKA_CORE_LINT:-0}" MEDAKA_EMITTER_MODE=1 "$1" "$RUNTIME" "$CORE" "$4" "$SELFHOST" "$STDLIB" > "$2" 2>"$3"
   case "$?" in
     0) abi_matches "$2" && return 0
        echo "the builder's IR does not match runtime ABI $ABI_VERSION" >> "$3"
