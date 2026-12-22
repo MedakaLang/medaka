@@ -977,6 +977,7 @@ unswept = [
       "arrays_ranges",
       "byteblock_kernel",
       "nested_pattern_locals",
+      "platform_and_terminal",
       "sha256_native_kernel",
       "string_kernel",
       "string_ranges_infix",

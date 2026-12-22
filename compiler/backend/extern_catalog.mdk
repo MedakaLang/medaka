@@ -498,6 +498,7 @@ wasmUseRows = [
   ("readExactly", [UseStr]),
   ("osEntropyBytes", [UseStr, UseList, UseArray]),
   ("executablePath", [UseStr]),
+  ("buildTarget", [UseStr]),
   ("panic", [UseStr, UseEPut]),
   ("indexError", [UseStr, UseEPut]),
   ("panicAt", [UseStr, UseEPut]),
@@ -646,7 +647,7 @@ policyHeld = [
 -- profile grants their effect, and the tree evaluator has no binding for them.
 export
 vmBound : List String
-vmBound = ["ioPoll", "pdsSignalStart", "pdsSignalRequested"]
+vmBound = ["ioPoll", "signalWatchRaw", "signalPendingRaw", "signalUnwatchRaw"]
 
 vmBoundOnly : Disposition Unit
 vmBoundOnly =
@@ -669,6 +670,20 @@ hostProcessStateWasmUnavailable =
   NotProvided
     GapPermanent
     "a browser host has no current directory and no process environment to read"
+
+hostFactsWasmUnavailable : Disposition WasmFamily
+hostFactsWasmUnavailable =
+  NotProvided
+    GapPermanent
+    "a wasm host has no process id, host name or processor count to read"
+
+signalWasmUnavailable : Disposition WasmFamily
+signalWasmUnavailable =
+  NotProvided GapPermanent "a wasm module receives no process signals"
+
+noWasmTerminal : String
+noWasmTerminal =
+  "a constant: a wasm module hands its output to the host that runs it, so no stream of its own is a terminal"
 
 stdioWasmUnavailable : Disposition WasmFamily
 stdioWasmUnavailable =
@@ -950,6 +965,26 @@ catalogRows = [
     hostProcessStateWasmUnavailable
     Interpreted,
   ExternRow
+    "buildTarget"
+    (CSymbol LlvmFile "mdk_build_target")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "processIdRaw"
+    (CSymbol LlvmFile "mdk_own_process_id")
+    hostFactsWasmUnavailable
+    Interpreted,
+  ExternRow
+    "hostNameRaw"
+    (CSymbol LlvmFile "mdk_host_name")
+    hostFactsWasmUnavailable
+    Interpreted,
+  ExternRow
+    "cpuCountRaw"
+    (CSymbol LlvmFile "mdk_cpu_count")
+    hostFactsWasmUnavailable
+    Interpreted,
+  ExternRow
     "buildFingerprint"
     (CSymbol LlvmFile "mdk_build_fingerprint")
     (NotProvided
@@ -1181,6 +1216,21 @@ catalogRows = [
     processWasmUnavailable
     execHeld,
   ExternRow
+    "isTerminalFd"
+    (CSymbol LlvmFile "mdk_is_terminal_fd")
+    (FrozenConstant WasmLeaf noWasmTerminal)
+    Interpreted,
+  ExternRow
+    "terminalWidthFd"
+    (CSymbol LlvmFile "mdk_terminal_width_fd")
+    (FrozenConstant WasmLeaf noWasmTerminal)
+    Interpreted,
+  ExternRow
+    "terminalHeightFd"
+    (CSymbol LlvmFile "mdk_terminal_height_fd")
+    (FrozenConstant WasmLeaf noWasmTerminal)
+    Interpreted,
+  ExternRow
     "stdioOpenRaw"
     (CSymbol LlvmNet "mdk_stdio_open")
     stdioWasmUnavailable
@@ -1276,18 +1326,19 @@ catalogRows = [
     (NotProvided GapPermanent wasmNoSockets)
     (NotProvided GapBug interpLlvmOnly),
   ExternRow
-    "pdsSignalStart"
-    (CSymbol LlvmNet "mdk_pds_signal_start")
-    (NotProvided
-      GapPermanent
-      "POSIX SIGTERM self-pipe and fd readiness are native-only; wasm_emit rejects the net family")
+    "signalWatchRaw"
+    (CSymbol LlvmNet "mdk_signal_watch")
+    signalWasmUnavailable
     vmBoundOnly,
   ExternRow
-    "pdsSignalRequested"
-    (CSymbol LlvmNet "mdk_pds_signal_requested")
-    (NotProvided
-      GapPermanent
-      "POSIX SIGTERM state is native-only; wasm_emit rejects the net family")
+    "signalPendingRaw"
+    (CSymbol LlvmNet "mdk_signal_pending")
+    signalWasmUnavailable
+    vmBoundOnly,
+  ExternRow
+    "signalUnwatchRaw"
+    (CSymbol LlvmNet "mdk_signal_unwatch")
+    signalWasmUnavailable
     vmBoundOnly,
   ExternRow
     "ioPoll"

@@ -242,4 +242,8 @@ setAbortReport	EXEMPT	IO plumbing (abort report storage), returns Unit
 args	EXEMPT	the command line fixed at process start: an input of the invocation, not a function of its arguments
 buildCommit	EXEMPT	link-time build stamp: a constant of the binary that differs per build and per engine
 buildDate	EXEMPT	link-time build stamp: a constant of the binary that differs per build and per engine
+buildTarget	EXEMPT	the platform the binary was built for: a constant that differs per build and per engine
+isTerminalFd	EXEMPT	a fact of the descriptors the process holds, not a function of its argument; a constant on wasm
+terminalWidthFd	EXEMPT	a fact of the terminal the process runs in, not a function of its argument; a constant on wasm
+terminalHeightFd	EXEMPT	a fact of the terminal the process runs in, not a function of its argument; a constant on wasm
 buildFingerprint	EXEMPT	link-time build stamp: a constant of the binary that differs per build and per engine

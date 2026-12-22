@@ -257,9 +257,12 @@ What's in the standard library, what's planned, module-by-module status.
 | [`runtime.md`](stdlib/runtime.md) | runtime | — |
 | [`seq.md`](stdlib/seq.md) | seq | — |
 | [`set.md`](stdlib/set.md) | set | — |
+| [`signal.md`](stdlib/signal.md) | signal | — |
 | [`stdio_async.md`](stdlib/stdio_async.md) | stdio_async | — |
 | [`string.md`](stdlib/string.md) | string | — |
 | [`temp.md`](stdlib/temp.md) | temp | — |
+| [`term.md`](stdlib/term.md) | term | — |
+| [`term.style.md`](stdlib/term.style.md) | term.style | — |
 | [`test.md`](stdlib/test.md) | test | — |
 | [`test_process.md`](stdlib/test_process.md) | test_process | — |
 | [`time.date.md`](stdlib/time.date.md) | time.date | — |

@@ -1,0 +1,94 @@
+import async.{Async, awaitAny, liftIO, run, sleep}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import io_error.{IoError, toHostText}
+import process_async.{ReadResult(..)}
+import signal.{Signal(..), Watch, next}
+import stdio_async.{Stdio, open, readUntil, release}
+import time.duration.{seconds}
+
+say : String -> <Stderr> Unit
+say line = ePutStrLn line
+
+-- Tells the parent that a signal may come. Without one the program ends by
+-- itself, which no case expects.
+exposed : Unit -> <Clock, Stderr> Unit
+exposed () =
+  say "ready"
+  run (sleep (seconds 20))
+  say "nothing came"
+
+opened : Unit -> <Stdin, Stdout> Stdio
+opened () = match open ()
+  Ok channel => channel
+  Err _ => panic "open failed"
+
+closed : Stdio -> <Stdin, Stdout> Unit
+closed channel = match release channel
+  Ok () => ()
+  Err _ => panic "release failed"
+
+watching : (Unit -> <Clock, Signal, Stdin, Stdout, Stderr> a) ->
+  <Clock, Signal, Stdin, Stdout, Stderr> a
+watching body =
+  match run (Signal.withWatch [Terminate] (_ => deferMap Ok (liftIO body)))
+    Ok value => value
+    Err e => panic (toHostText e)
+
+-- A watch and a channel opened and closed in each order, the watch written
+-- `w` and the channel `c`.
+order : String -> <Clock, Signal, Stdin, Stdout, Stderr> Unit
+order "wc-cw" = watching (_ => closed (opened ()))
+order "cw-wc" =
+  let channel = opened ()
+  watching (_ => ())
+  closed channel
+order "wc-wc" = closed (watching (_ => opened ()))
+order "cw-cw" =
+  let channel = opened ()
+  watching (_ => closed channel)
+order other = panic "no order \{other}"
+
+-- The channel gets the signal once the watch that was open with it is over.
+channelAfterWatch : Unit -> <Clock, Signal, Stdin, Stdout, Stderr> Unit
+channelAfterWatch () =
+  let channel = opened ()
+  watching (_ => ())
+  say "ready"
+  let read =
+    run
+      (deferThen (Deadline.after (seconds 20)) (deadline =>
+        readUntil channel 16 deadline CancelToken.never))
+  say (match read
+    Ok EndOfStream => "end of input"
+    _ => "no end of input")
+
+report : Result IoError String -> <Stderr> Unit
+report (Ok text) = say text
+report (Err e) = say (toHostText e)
+
+reportNext : Watch -> Async <Clock, Signal, Stderr> (Result IoError String)
+reportNext watch = defer
+  liftIO (_ => say "ready")
+  deferMap (arrived => Ok "got \{debug arrived}") (next watch)
+
+untilCancelled : CancelToken ->
+  Async <Clock, Signal, Stderr> (Result IoError String)
+untilCancelled token = defer
+  liftIO (_ => say "ready")
+  awaitAny [CancelToken.wait token]
+  deferPure (Ok "cancelled")
+
+main : <Clock, Signal, Stdin, Stdout, Stderr> Unit
+main = match args ()
+  ["plain"] => exposed ()
+  ["after"] =>
+    watching (_ => ())
+    exposed ()
+  ["order", which] =>
+    order which
+    exposed ()
+  ["channel-after-watch"] => channelAfterWatch ()
+  ["next"] => report (run (Signal.withWatch [Hangup, Terminate] reportNext))
+  ["cancel"] => report (run (Signal.withCancel [Terminate] untilCancelled))
+  _ => say "usage"

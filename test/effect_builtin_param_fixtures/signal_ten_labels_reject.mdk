@@ -1,7 +1,11 @@
 -- Every built-in host label except `Signal`: the refusal names the missing one.
-stopping : Unit ->
+import async
+import signal.{Signal(..)}
+
+opened : Unit ->
   <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Stderr, Stdin, Stdout> Bool
-stopping _ = pdsSignalRequested ()
+opened _ =
+  isOk (Async.run (Signal.withWatch [Terminate] (_ => deferPure (Ok ()))))
 
 main : <IO> Unit
 main = println "signal ten labels reject"

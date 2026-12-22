@@ -6363,6 +6363,26 @@ emitLeafExternRef prog env d loc name0 args0 = go name0 args0
         ++ ["drop", rtCallW prog "mdk_executable_path_io" 0]
     go "executablePath" _ =
       gapLP prog "wasm: executablePath takes exactly one (Unit) argument"
+    -- The target of a wasm module is a constant, and so is what a stream of its
+    -- own is connected to: no terminal, of no size.
+    go "buildTarget" [u] =
+      emitRefExpr prog env d u
+        ++ ["drop"]
+        ++ emitLitRef prog (LString "wasm32-wasm")
+    go "buildTarget" _ =
+      gapLP prog "wasm: buildTarget takes exactly one (Unit) argument"
+    go "isTerminalFd" [fd] =
+      emitRefExpr prog env d fd ++ ["drop", "i32.const 0", "ref.i31"]
+    go "isTerminalFd" _ =
+      gapLP prog "wasm: isTerminalFd takes exactly one argument"
+    go "terminalWidthFd" [fd] =
+      emitRefExpr prog env d fd ++ ["drop"] ++ emitLitRef prog (LInt 0)
+    go "terminalWidthFd" _ =
+      gapLP prog "wasm: terminalWidthFd takes exactly one argument"
+    go "terminalHeightFd" [fd] =
+      emitRefExpr prog env d fd ++ ["drop"] ++ emitLitRef prog (LInt 0)
+    go "terminalHeightFd" _ =
+      gapLP prog "wasm: terminalHeightFd takes exactly one argument"
     go "args" [u] =
       emitRefExpr prog env d u ++ ["drop", rtCallW prog "mdk_args_io" 0]
     go "args" _args =

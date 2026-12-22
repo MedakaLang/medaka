@@ -96,13 +96,14 @@ import args.{
   value,
 }
 import array as A
-import async.{Async, liftIO, runMain, sleep, spawn}
+import async.{Async, Task, await, liftIO, run, runMain, sleep, spawn, spawnTask}
+import async.cancel_token.{CancelToken}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir, writeFilePrivate}
 import hex.{decode, encode}
 import io.{isPrivateMode}
-import io_error.{Kind(..)}
+import io_error.{IoError, Kind(..)}
 import lib.blob.{validMimeShape}
 import lib.credential.{
   CredentialRecord,
@@ -191,7 +192,7 @@ import shell.server.{
   listenAddress,
   makeServing,
   runServer,
-  servingStopping,
+  servingStop,
 }
 import string.{
   drop,
@@ -204,6 +205,7 @@ import string.{
   trim,
 }
 import int
+import signal.{Signal(..), Watch}
 import time.{now, nowEpochSeconds}
 import time.duration.{Duration, millis}
 import u8 as U8
@@ -845,9 +847,13 @@ openRepo True (dir@(DataDir root)) did secret =
    The startup lines are a VALUE and not a print: this function decides and
    refuses, and a run it refuses must narrate nothing. `start` prints them,
    after the banner, so that a log still begins by saying which build produced
-   everything under it. -}
+   everything under it.
+
+   The server's row names `Signal`, which no handler performs: `start` runs the
+   handlers beside the task that takes SIGTERM, and the tasks of one run share
+   one row. -}
 configure : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
+  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit", Signal>, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
 configure parsed = do
   did <- required "--did" parsed
   handle <- required "--handle" parsed
@@ -873,7 +879,8 @@ configure parsed = do
   -- leave no session secret on disk for the next run to adopt (#2659 item 4).
   let signer = makeServiceSigner secret
   egress <- configureEgress parsed signer
-  let serving = makeServing trustedProxy egress signer (Ref 0)
+  let stop = run (CancelToken.new ())
+  let serving = makeServing trustedProxy egress signer stop (Ref 0)
   relay <- configureRelay parsed
   () <- requireDir dir
   -- The single-writer lock, taken here: after the directory is known to be one
@@ -1087,6 +1094,36 @@ announceToRelay target hostname = defer
     Err message =>
       liftIO (u => ePutStrLn "serve: relay announce failed: \{message}")
 
+{- | Runs `body` while SIGTERM asks for the token to be cancelled instead of
+   ending the process. The first one cancels it, and every later one is ignored
+   until `body` finishes.
+
+   `Signal.withCancel` is not used because it ends the process on a second
+   signal more than three seconds after the first, and a drain may take 95. -}
+untilTerminated : CancelToken ->
+  Async <Clock, Signal | e> Unit ->
+  Async <Clock, Signal | e> (Result IoError Unit)
+untilTerminated stop body =
+  Signal.withWatch
+    [Terminate]
+    (watch => defer
+      _ <- spawn (cancelOnTerminate watch stop)
+      _ <- body
+      deferPure (Ok ()))
+
+-- Ends when the watch does. It goes on taking signals after the first because
+-- one left waiting for three seconds makes the next end the process.
+cancelOnTerminate : Watch -> CancelToken -> Async <Clock, Signal | e> Unit
+-- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
+-- lint-disable-next-line rule-threaded-invariant
+cancelOnTerminate watch stop = defer
+  arrived <- Signal.next watch
+  match arrived
+    None => deferPure ()
+    Some _ => defer
+      _ <- CancelToken.cancel stop
+      cancelOnTerminate watch stop
+
 announce : Int ->
   Listener h ->
   Store ->
@@ -1095,49 +1132,58 @@ announce : Int ->
   Serving ->
   Option RelayTarget ->
   Duration ->
-  Int ->
+  Task Unit ->
   Serve h d e Unit
-announce port lis store dir server serving relay statsInterval signalFd = defer
+announce port lis store dir server serving relay statsInterval beating = defer
   _ <- liftIO (u => ready port)
-  _ <- match relay
+  announcing <- spawnTask (match relay
     None => deferPure ()
     Some target =>
-      spawn (announceToRelay target (accountHostname (serverAccount server)))
+      announceToRelay target (accountHostname (serverAccount server)))
   storeRef <- liftIO (u => Ref store)
-  outcome <- runServer server dir storeRef lis serving statsInterval signalFd
-  liftIO (u => reportOutcome outcome)
+  outcome <- runServer server dir storeRef lis serving statsInterval
+  _ <- liftIO (u => reportOutcome outcome)
+  -- SIGTERM ends the process again once this returns, so the tasks that would
+  -- hold a drained server open are waited for here: a later signal must not
+  -- turn its exit status 0 into a death by signal.
+  () <- await announcing
+  await beating
 
-bound : Server e ->
+-- SIGTERM is taken over once the listener is bound and before the readiness
+-- line, so whoever has read that line can stop the server with a drain.
+bound : Server <Signal | e> ->
   Store ->
   DataDir d ->
   Serving ->
   Option RelayTarget ->
   Duration ->
+  Task Unit ->
   Result String (Listener h) ->
-  Serve h d e Unit
-bound _ _ _ _ _ _ (Err message) =
+  Serve h d <Signal | e> Unit
+bound _ _ _ _ _ _ _ (Err message) =
   liftIO (u => abort "serve: bind failed: \{message}")
-bound server store dir serving relay statsInterval (Ok lis) = defer
+bound server store dir serving relay statsInterval beating (Ok lis) = defer
   port <- liftIO (u => listenPort lis)
   match port
     Err message =>
       liftIO (u => abort "serve: listener port unavailable: \{message}")
     Ok given => defer
-      installed <- liftIO (u => pdsSignalStart ())
-      match installed
-        Err message =>
-          liftIO (u => abort "serve: SIGTERM readiness failed: \{message}")
-        Ok signalFd =>
-          announce
-            given
-            lis
-            store
-            dir
-            server
-            serving
-            relay
-            statsInterval
-            signalFd
+      watched <- untilTerminated
+        (servingStop serving)
+        (announce
+          given
+          lis
+          store
+          dir
+          server
+          serving
+          relay
+          statsInterval
+          beating)
+      match watched
+        Err e =>
+          liftIO (u => abort "serve: SIGTERM readiness failed: \{display e}")
+        Ok () => deferPure ()
 
 {- | Keep saying, for as long as this process runs, that it is the one holding
    the data directory. `shell.dirlock` grades a lock by whether this moves, so
@@ -1150,12 +1196,12 @@ bound server store dir serving relay statsInterval (Ok lis) = defer
    which parks this one task, and not `time.sleep`, which blocks the thread
    every other task shares. -}
 lockBeatLoop : DataLock d ->
-  Ref Bool ->
+  CancelToken ->
   Async <Clock, FileRead d, FileWrite d, Stderr | e> Unit
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
-lockBeatLoop lock stopping = defer
-  if !stopping then
+lockBeatLoop lock stop = defer
+  if CancelToken.isCancelledNow stop then
     deferPure ()
   else defer
     beat <- liftIO (u => holdDataLock lock)
@@ -1164,7 +1210,7 @@ lockBeatLoop lock stopping = defer
       _ => defer
         () <- liftIO (u => reportBeat beat)
         () <- sleep lockBeatInterval
-        lockBeatLoop lock stopping
+        lockBeatLoop lock stop
 
 -- A heartbeat this process cannot write is reported and is not fatal: the
 -- server is up and answering, and ending a run over one missed beat would turn
@@ -1182,16 +1228,16 @@ reportBeat (LockBeatFailed message) =
 reportBeat (LockLost message) =
   ePutStrLn "serve: data directory lock lost: \{message}"
 
-start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
-  Serve "127.0.0.1" "data/*" <Mint {"access", "refresh"}, Sign "commit"> Unit
+start : Result String (Server <Mint {"access", "refresh"}, Sign "commit", Signal>, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
+  Serve "127.0.0.1" "data/*" <Mint {"access", "refresh"}, Sign "commit", Signal> Unit
 start (Err message) = liftIO (u => abort "serve: \{message}")
 start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)) =
   defer
     _ <- liftIO (u => banner ())
     _ <- liftIO (u => startupLines lines)
-    _ <- spawn (lockBeatLoop lock (servingStopping serving))
+    beating <- spawnTask (lockBeatLoop lock (servingStop serving))
     listener <- liftIO (u => bindAddress port)
-    bound server store dir serving relay statsInterval listener
+    bound server store dir serving relay statsInterval beating listener
 
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
@@ -1210,9 +1256,10 @@ keygen rest = match parse keygenSpec rest
    (`pds/test/sandbox_agreement_test.mdk`). It reads the `secrets/` files and
    writes none of them: `ReadOnlyPaths=/opt/pds/secrets`.
 
-   Only `start` enters the scheduler. `configure` finishes inside one
-   synchronous step, so it runs before it, in the plain row: an `Async` row
-   is exact, and the serving loop's row names no `secrets/` file. -}
+   The server runs in the scheduler, from `start` on. `configure` finishes
+   inside one synchronous step, so it runs before it, in the plain row: an
+   `Async` row is exact, and the serving loop's row names no `secrets/`
+   file. -}
 serve : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 serve argv = match parse serveSpec argv

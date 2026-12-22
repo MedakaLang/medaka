@@ -73,6 +73,8 @@ const long long MDK_ABI_SYMBOL = MDK_ABI_VERSION;
 #include <stdarg.h>
 #include <stdint.h>
 #include <sys/random.h>
+#include <sys/ioctl.h>
+#include <sched.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -5786,6 +5788,90 @@ long long mdk_environment(long long unit_ignored) {
   return acc;
 }
 
+/* buildTarget : Unit -> String. The processor type and the operating system
+ * this binary was built for, as "x86_64-linux". `env.arch` and `env.os` read
+ * the two halves, split at the "-". */
+#if defined(__x86_64__)
+#define MDK_TARGET_ARCH "x86_64"
+#elif defined(__aarch64__)
+#define MDK_TARGET_ARCH "arm64"
+#elif defined(__riscv) && __riscv_xlen == 64
+#define MDK_TARGET_ARCH "riscv64"
+#else
+#define MDK_TARGET_ARCH "unknown"
+#endif
+#if defined(__linux__)
+#define MDK_TARGET_OS "linux"
+#elif defined(__APPLE__)
+#define MDK_TARGET_OS "macos"
+#elif defined(__FreeBSD__)
+#define MDK_TARGET_OS "freebsd"
+#else
+#define MDK_TARGET_OS "unknown"
+#endif
+long long mdk_build_target(long long unit_ignored) {
+  (void)unit_ignored;
+  return mdk_str_cstr(MDK_TARGET_ARCH "-" MDK_TARGET_OS);
+}
+
+long long mdk_own_process_id(long long unit_ignored) {
+  mdk_performed_extern("processIdRaw", 0);
+  (void)unit_ignored;
+  return ((long long)getpid() << 1) | 1;
+}
+
+/* hostNameRaw : Unit -> String, "" when the system reports none. Linux allows
+ * 64 bytes and macOS 255. gethostname need not end a name it cuts short. */
+long long mdk_host_name(long long unit_ignored) {
+  mdk_performed_extern("hostNameRaw", 0);
+  (void)unit_ignored;
+  char name[1024];
+  if (gethostname(name, sizeof name - 1) != 0) return mdk_str_cstr("");
+  name[sizeof name - 1] = '\0';
+  return mdk_str_lossy(name, (long long)strlen(name));
+}
+
+/* cpuCountRaw : Unit -> Int, at least 1. On Linux the processors this process
+ * may run on, which `taskset` and a container's cpuset narrow. The kernel
+ * refuses a mask smaller than its own, so the mask grows until it fits. */
+long long mdk_cpu_count(long long unit_ignored) {
+  mdk_performed_extern("cpuCountRaw", 0);
+  (void)unit_ignored;
+  long long count = 0;
+#ifdef __linux__
+  for (int cpus = CPU_SETSIZE; count < 1 && cpus <= 1 << 20; cpus *= 2) {
+    cpu_set_t *mask = CPU_ALLOC(cpus);
+    if (!mask) break;
+    int failed = sched_getaffinity(0, CPU_ALLOC_SIZE(cpus), mask) != 0;
+    int err = errno;
+    if (!failed) count = CPU_COUNT_S(CPU_ALLOC_SIZE(cpus), mask);
+    CPU_FREE(mask);
+    if (failed && err != EINVAL) break;
+  }
+#endif
+  if (count < 1) count = sysconf(_SC_NPROCESSORS_ONLN);
+  return ((count < 1 ? 1 : count) << 1) | 1;
+}
+
+/* isTerminalFd : Int -> Bool; terminalWidthFd, terminalHeightFd : Int -> Int,
+ * the size in character cells, or 0 when the descriptor is no terminal or the
+ * terminal does not know its size. */
+long long mdk_is_terminal_fd(long long fd_tagged) {
+  return isatty((int)(fd_tagged >> 1)) ? 3 : 1;
+}
+static struct winsize mdk_terminal_size(long long fd_tagged) {
+  struct winsize size;
+  memset(&size, 0, sizeof size);
+  if (ioctl((int)(fd_tagged >> 1), TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof size);
+  return size;
+}
+long long mdk_terminal_width_fd(long long fd_tagged) {
+  return ((long long)mdk_terminal_size(fd_tagged).ws_col << 1) | 1;
+}
+long long mdk_terminal_height_fd(long long fd_tagged) {
+  return ((long long)mdk_terminal_size(fd_tagged).ws_row << 1) | 1;
+}
+
 /* BUILD PROVENANCE: three stamps this file READS and never itself defines.
  *
  * buildFingerprint : Unit -> String is the compiler-source fingerprint THIS
@@ -6562,69 +6648,275 @@ long long mdk_net_set_timeout(long long fd_tagged, long long ms_tagged) {
  * are GC-allocated like the blocking shims above.  POSIX only, so one code
  * path serves Linux and macOS. */
 
-/* Opt-in SIGTERM readiness for pdsd. The handler may run on any thread; it
- * writes only to a nonblocking pipe and sets a sig_atomic_t. No allocator,
- * Medaka callback, or scheduler operation runs in signal context. The byte is
- * only a wakeup: the flag is the durable observation if writes coalesce or
- * the pipe is full. Install before publishing readiness. Other executables
- * retain POSIX's default SIGTERM disposition unless they call this extern. */
-static volatile sig_atomic_t mdk_pds_term_seen = 0;
-static int mdk_pds_term_write_fd = -1;
-static int mdk_pds_term_read_fd = -1;
+/* ── Signals ──────────────────────────────────────────────────────────────────
+ * This block alone decides what SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2 and
+ * SIGWINCH do. Two things may ask for one: a watch (`signalWatchRaw`, the
+ * `signal` module) and the stdio byte channel (runtime/medaka_stdio.c, for the
+ * first three). A signal gets `mdk_signal_note` when the first of them asks for
+ * it and its default effect back when the last one leaves.
+ *
+ * When a signal arrives, every open watch that asked for it gets it; else an
+ * open channel that holds it does; else it has its default effect.
+ *
+ * Only a signal with its default effect is taken. One that is ignored stays
+ * ignored, so `nohup` works, and is never reported. One that has another
+ * handler in the process keeps that handler.
+ *
+ * Ending signals: when a SIGHUP, SIGINT or SIGTERM has waited in a watch, or
+ * been held by the channel, for three seconds, the next one has its default
+ * effect at once, so a program that has stopped looking can still be stopped.
+ * Clients send SIGINT and then SIGTERM, and a wrapper forwards a signal its
+ * process group already had, so those that come sooner are not counted.
+ *
+ * The handler may interrupt any thread, the launch worker of
+ * runtime/medaka_process.c included, and may run on several at once. It makes
+ * system calls that are allowed in a handler, reads and writes the lock-free
+ * atomics below, and puts `errno` back. Watches and the channel are opened and
+ * closed only by the program's own thread, so what can happen is a handler that
+ * runs, or is suspended, across those calls:
+ *  - A watch is one word: what waits, what it asked for, whether it is open and
+ *    when the first ending signal began to wait. The handler adds to it with a
+ *    compare and exchange, so a watch that closed meanwhile is left alone, and
+ *    one that reused the slot is told only of signals it asked for.
+ *  - The word is written before the handler is installed, and cleared before
+ *    the default effect is put back. A signal that finds nobody in either gap
+ *    has its default effect, as one before the opening or after the closing.
+ *  - The bit is set before the byte is written, and a taker empties the pipe
+ *    before it takes the bits. So no signal waits without a byte; a byte can be
+ *    left with nothing waiting, and wakes the reader once for nothing. A child
+ *    between fork and exec shares the pipe and not the word, so a signal meant
+ *    for the child does the same.
+ *  - A pipe is never closed, only reused by a later watch in the same slot. A
+ *    closed descriptor's number could belong to another file by the time a
+ *    suspended handler writes to it.
+ *  - Two handlers may both find the three seconds over. Both restore the
+ *    default effect and raise, and the first raise ends the process.
+ * Not covered, because nothing in the runtime does it: another handler installed
+ * for one of these signals between the look at its present effect and the
+ * change. `mdk_vm_interrupt_arm` (runtime/vm/budget.c) does take SIGINT, but
+ * only around an input of a VM session, where no watch or channel can open. */
+#if ATOMIC_LLONG_LOCK_FREE != 2 || ATOMIC_INT_LOCK_FREE != 2
+#error "the signal handler needs lock-free atomics"
+#endif
 
-static void mdk_pds_term_handler(int signum) {
-  (void)signum;
-  int saved = errno;
-  mdk_pds_term_seen = 1;
-  unsigned char byte = 1;
-  if (mdk_pds_term_write_fd >= 0)
-    (void)write(mdk_pds_term_write_fd, &byte, 1);
+/* The bit of a signal is its index here, which is also the order of the
+   constructors of `signal.Signal`. The ending signals come first. */
+static const int mdk_signal_numbers[] = {SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2, SIGWINCH};
+static const char *const mdk_signal_names[] = {"SIGHUP", "SIGINT", "SIGTERM", "SIGUSR1", "SIGUSR2", "SIGWINCH"};
+#define MDK_SIGNALS 6
+#define MDK_SIGNAL_SET ((1 << MDK_SIGNALS) - 1)
+#define MDK_SIGNAL_ENDING 7
+#define MDK_SIGNAL_WATCHES 16
+
+#ifdef MDK_PROCESS_TESTING
+static volatile long long mdk_signal_grace_ms = 3000;
+void mdk_signal_test_grace(long long ms) { mdk_signal_grace_ms = ms; }
+#else
+enum { mdk_signal_grace_ms = 3000 };
+#endif
+
+/* A watch's word, low bits first: the signals that wait, those it asked for,
+   whether it is open, and the millisecond at which the first ending signal
+   that still waits arrived, or 0. */
+#define MDK_WATCH_WAITING(w) ((int)((w) & MDK_SIGNAL_SET))
+#define MDK_WATCH_ASKED(w) ((int)(((w) >> 8) & MDK_SIGNAL_SET))
+#define MDK_WATCH_OPEN 0x8000LL
+#define MDK_WATCH_SINCE(w) ((w) >> 16)
+#define MDK_WATCH_EMPTY(asked) (MDK_WATCH_OPEN | (long long)(asked) << 8)
+static struct {
+  atomic_llong word;
+  int has_pipe, read_fd, write_fd; /* set once, before the word first is */
+} mdk_signal_watches[MDK_SIGNAL_WATCHES];
+
+/* The signals an open channel holds, and the first it was asked to end by: the
+   millisecond it came at above its number in the low byte, or 0. */
+static atomic_int mdk_signal_channel_holds;
+static atomic_llong mdk_signal_channel_first;
+
+static long long mdk_signal_now_ms(void) {
+  struct timespec t = {0, 0};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000 + 1;
+}
+
+static void mdk_signal_note(int sig);
+static void mdk_signal_set_default(int sig) {
+  struct sigaction dfl;
+  memset(&dfl, 0, sizeof dfl);
+  dfl.sa_handler = SIG_DFL;
+  sigemptyset(&dfl.sa_mask);
+  sigaction(sig, &dfl, NULL);
+}
+/* In a handler the signal is blocked, so it ends the process on return. The
+   default effect of SIGWINCH is none. */
+static void mdk_signal_default_effect(int sig) {
+  if (sig == SIGWINCH) return;
+  mdk_signal_set_default(sig);
+  raise(sig);
+}
+
+static void mdk_signal_note(int sig) {
+  int saved = errno, bit = 0, seen = 0, insisted = 0;
+  long long now = mdk_signal_now_ms();
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if (mdk_signal_numbers[i] == sig) bit = 1 << i;
+  int ending = bit & MDK_SIGNAL_ENDING;
+  for (int i = 0; ending && i < MDK_SIGNAL_WATCHES; i++) {
+    long long w = atomic_load(&mdk_signal_watches[i].word);
+    if ((MDK_WATCH_ASKED(w) & bit) && MDK_WATCH_SINCE(w) &&
+        now - MDK_WATCH_SINCE(w) >= mdk_signal_grace_ms) insisted = 1;
+  }
+  for (int i = 0; !insisted && i < MDK_SIGNAL_WATCHES; i++) {
+    long long w = atomic_load(&mdk_signal_watches[i].word);
+    while (MDK_WATCH_ASKED(w) & bit) {
+      long long next = w | bit;
+      if (ending && !MDK_WATCH_SINCE(w)) next |= now << 16;
+      if (!atomic_compare_exchange_weak(&mdk_signal_watches[i].word, &w, next)) continue;
+      unsigned char byte = 1;
+      ssize_t ignored = write(mdk_signal_watches[i].write_fd, &byte, 1);
+      (void)ignored; /* a full pipe is readable already */
+      seen = 1;
+      break;
+    }
+  }
+  if (!seen && !insisted && (atomic_load(&mdk_signal_channel_holds) & bit)) {
+    long long first = 0;
+    if (atomic_compare_exchange_strong(&mdk_signal_channel_first, &first, now << 8 | sig) ||
+        now - (first >> 8) < mdk_signal_grace_ms) seen = 1;
+  }
+  if (!seen) mdk_signal_default_effect(sig);
   errno = saved;
 }
 
-/* pdsSignalStart : Unit -> Result String Int; called once after binding.
- * Both ends are nonblocking and close-on-exec; a failed setup leaves the
- * process's prior SIGTERM disposition untouched. */
-long long mdk_pds_signal_start(long long unit) {
-  mdk_performed_extern("pdsSignalStart", 0);
-  mdk_session_withheld("take over signal handling", MDK_SESSION_BUILD_INSTEAD);
-  (void)unit;
-  if (mdk_pds_term_read_fd >= 0)
-    return mdk_err(mdk_str_cstr("pdsSignalStart: already installed"));
+/* What a signal does now: 0 its default effect, 1 this block's handler, 2
+   nothing (it is ignored), 3 another handler. */
+static int mdk_signal_present(int sig) {
+  struct sigaction now;
+  if (sigaction(sig, NULL, &now)) return 3;
+  if (now.sa_flags & SA_SIGINFO) return 3;
+  if (now.sa_handler == SIG_DFL) return 0;
+  if (now.sa_handler == mdk_signal_note) return 1;
+  return now.sa_handler == SIG_IGN ? 2 : 3;
+}
+static void mdk_signal_take(int set) {
+  struct sigaction ours;
+  memset(&ours, 0, sizeof ours);
+  ours.sa_handler = mdk_signal_note;
+  sigemptyset(&ours.sa_mask);
+  /* The runtime's own reads and writes do not expect to be cut short. */
+  ours.sa_flags = SA_RESTART;
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if ((set >> i & 1) && mdk_signal_present(mdk_signal_numbers[i]) == 0)
+      sigaction(mdk_signal_numbers[i], &ours, NULL);
+}
+/* Called once the one who leaves no longer asks for the signals of `set`. */
+static void mdk_signal_give_back(int set) {
+  set &= ~atomic_load(&mdk_signal_channel_holds);
+  for (int i = 0; i < MDK_SIGNAL_WATCHES; i++)
+    set &= ~MDK_WATCH_ASKED(atomic_load(&mdk_signal_watches[i].word));
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if ((set >> i & 1) && mdk_signal_present(mdk_signal_numbers[i]) == 1)
+      mdk_signal_set_default(mdk_signal_numbers[i]);
+}
+
+/* The channel's part, declared in medaka_runtime.h. */
+int mdk_signal_channel_asked(void) {
+  return (int)(atomic_load(&mdk_signal_channel_first) & 0xff);
+}
+void mdk_signal_channel_open(void) {
+  if (mdk_signal_channel_asked()) return;
+  int holds = 0;
+  for (int i = 0; i < MDK_SIGNALS; i++)
+    if ((MDK_SIGNAL_ENDING >> i & 1) && mdk_signal_present(mdk_signal_numbers[i]) <= 1) holds |= 1 << i;
+  atomic_store(&mdk_signal_channel_holds, holds);
+  mdk_signal_take(holds);
+}
+void mdk_signal_channel_close(void) {
+  mdk_signal_give_back(atomic_exchange(&mdk_signal_channel_holds, 0));
+}
+void mdk_signal_end_as(int sig) {
+  if (mdk_signal_present(sig) == 1) mdk_signal_set_default(sig);
+  raise(sig);
+}
+
+static int mdk_signal_make_pipe(int slot) {
   int ends[2];
-  if (pipe(ends) != 0) return mdk_err(mdk_str_cstr(strerror(errno)));
+  if (mdk_signal_watches[slot].has_pipe) return 0;
+  if (pipe(ends) != 0) return errno;
   for (int i = 0; i < 2; i++) {
-    int flags = fcntl(ends[i], F_GETFL, 0);
-    int fdflags = fcntl(ends[i], F_GETFD, 0);
-    if (flags < 0 || fdflags < 0 ||
-        fcntl(ends[i], F_SETFL, flags | O_NONBLOCK) != 0 ||
+    int flags = fcntl(ends[i], F_GETFL, 0), fdflags = fcntl(ends[i], F_GETFD, 0);
+    if (flags < 0 || fdflags < 0 || fcntl(ends[i], F_SETFL, flags | O_NONBLOCK) != 0 ||
         fcntl(ends[i], F_SETFD, fdflags | FD_CLOEXEC) != 0) {
       int err = errno;
       close(ends[0]); close(ends[1]);
-      return mdk_err(mdk_str_cstr(strerror(err)));
+      return err;
     }
   }
-  struct sigaction action = {0};
-  action.sa_handler = mdk_pds_term_handler;
-  sigemptyset(&action.sa_mask);
-  mdk_pds_term_seen = 0;
-  mdk_pds_term_write_fd = ends[1];
-  if (sigaction(SIGTERM, &action, NULL) != 0) {
-    int err = errno;
-    mdk_pds_term_write_fd = -1;
-    close(ends[0]); close(ends[1]);
-    return mdk_err(mdk_str_cstr(strerror(err)));
-  }
-  mdk_pds_term_read_fd = ends[0];
-  return mdk_ok(MDK_NET_TAG(ends[0]));
+  mdk_signal_watches[slot].read_fd = ends[0];
+  mdk_signal_watches[slot].write_fd = ends[1];
+  mdk_signal_watches[slot].has_pipe = 1;
+  return 0;
+}
+static void mdk_signal_drain(int slot) {
+  char bytes[64];
+  while (read(mdk_signal_watches[slot].read_fd, bytes, sizeof bytes) == (ssize_t)sizeof bytes) {}
+}
+/* The open watch whose descriptor `fd_tagged` is, or -1. */
+static int mdk_signal_slot(long long fd_tagged) {
+  for (int i = 0; i < MDK_SIGNAL_WATCHES; i++)
+    if ((atomic_load(&mdk_signal_watches[i].word) & MDK_WATCH_OPEN) &&
+        mdk_signal_watches[i].read_fd == (int)(fd_tagged >> 1)) return i;
+  return -1;
 }
 
-/* pdsSignalRequested : Unit -> Bool. No pipe drain is needed: one SIGTERM
- * ends admission permanently, and the pipe remains readable until exit. */
-long long mdk_pds_signal_requested(long long unit) {
-  mdk_performed_extern("pdsSignalRequested", 0);
-  (void)unit;
-  return MDK_NET_TAG(mdk_pds_term_seen != 0);
+/* signalWatchRaw : Int -> Result String Int
+ * Opens a watch for a set of signals, given as bits, and answers the descriptor
+ * that is readable while one of them waits. The descriptor names the watch. */
+long long mdk_signal_watch(long long set_tagged) {
+  mdk_performed_extern("signalWatchRaw", 0);
+  mdk_session_withheld("take over signal handling", MDK_SESSION_BUILD_INSTEAD);
+  int asked = (int)(set_tagged >> 1) & MDK_SIGNAL_SET, slot = 0;
+  for (int i = 0; i < MDK_SIGNALS; i++) {
+    if (!(asked >> i & 1)) continue;
+    int present = mdk_signal_present(mdk_signal_numbers[i]);
+    if (present == 2) asked &= ~(1 << i);
+    if (present == 3)
+      return mdk_err_token("EBUSY", mdk_string_append(mdk_str_cstr(mdk_signal_names[i]),
+                                                      mdk_str_cstr(" already has a handler in this process")));
+  }
+  while (slot < MDK_SIGNAL_WATCHES && (atomic_load(&mdk_signal_watches[slot].word) & MDK_WATCH_OPEN)) slot++;
+  if (slot == MDK_SIGNAL_WATCHES)
+    return mdk_err_token("EBUSY", mdk_str_cstr("16 signal watches are already open"));
+  int err = mdk_signal_make_pipe(slot);
+  if (err) return mdk_err_errno(err);
+  mdk_signal_drain(slot);
+  atomic_store(&mdk_signal_watches[slot].word, MDK_WATCH_EMPTY(asked));
+  mdk_signal_take(asked);
+  return mdk_ok((long long)mdk_signal_watches[slot].read_fd << 1 | 1);
+}
+
+/* signalPendingRaw : Int -> Bool -> Int
+ * The signals that wait in a watch, as bits, taken when the Bool says so. With
+ * nothing waiting the pipe is emptied either way, so that a byte left behind
+ * wakes a reader once. */
+long long mdk_signal_pending(long long fd_tagged, long long take_tagged) {
+  mdk_performed_extern("signalPendingRaw", 0);
+  int slot = mdk_signal_slot(fd_tagged);
+  if (slot < 0) return 1;
+  atomic_llong *word = &mdk_signal_watches[slot].word;
+  long long w = atomic_load(word);
+  if ((take_tagged >> 1) || !MDK_WATCH_WAITING(w)) mdk_signal_drain(slot);
+  w = (take_tagged >> 1) ? atomic_exchange(word, MDK_WATCH_EMPTY(MDK_WATCH_ASKED(w))) : atomic_load(word);
+  return (long long)MDK_WATCH_WAITING(w) << 1 | 1;
+}
+
+/* signalUnwatchRaw : Int -> Unit
+ * Closes a watch. A signal it had not reported is dropped. */
+void mdk_signal_unwatch(long long fd_tagged) {
+  mdk_performed_extern("signalUnwatchRaw", 0);
+  int slot = mdk_signal_slot(fd_tagged);
+  if (slot < 0) return;
+  mdk_signal_give_back(MDK_WATCH_ASKED(atomic_exchange(&mdk_signal_watches[slot].word, 0)));
 }
 
 /* ioPoll : Array Int -> Array Int -> Int -> Result String (Array Int)

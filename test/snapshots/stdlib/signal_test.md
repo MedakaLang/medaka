@@ -1,0 +1,208 @@
+# META
+source_lines=144
+stages=DESUGAR,MARK
+# SOURCE
+-- Tests for `stdlib/signal.mdk`. The program signals itself through `/bin/kill`,
+-- which returns once the system has recorded the signal, and then parks on it.
+-- What a signal does to a program that is not watching needs a program of its
+-- own: `test/stdio_async_runtime_test.mdk`.
+
+import async.{Async, awaitAny, liftIO, run, spawnTask, await}
+import async.cancel_token.{CancelToken}
+import env as Env
+import io_error.{IoError, Kind(..), new}
+import list.{sort}
+import signal.{Signal(..), Watch, next, withCancel, withWatch}
+import test.{expectAll, expectEqual, expectOkThen, fail}
+
+send : String -> <Env, Exec "/bin/kill"> Unit
+send name = match runCommand "/bin/kill" ["-s", name, intToString (Env.pid ())]
+  Ok (0, _, _) => ()
+  failed => panic "kill -s \{name}: \{debug failed}"
+
+sending : String -> Async <Env, Exec "/bin/kill" | e> Unit
+sending name = liftIO (_ => send name)
+
+posixNames : List (Signal, String)
+posixNames = [
+  (Hangup, "HUP"),
+  (Interrupt, "INT"),
+  (Terminate, "TERM"),
+  (User1, "USR1"),
+  (User2, "USR2"),
+  (WindowChange, "WINCH"),
+]
+
+test "each constructor is its own signal" =
+  expectAll
+    (map
+      ((signal, name) =>
+        expectEqual
+          (Ok (Some signal))
+          (run
+            (withWatch (map fst posixNames) (watch => defer
+              sending name
+              deferMap Ok (next watch)))))
+      posixNames)
+
+test "every open watch gets every signal it asked for" =
+  expectEqual
+    (Ok (Some User1, Some User1))
+    (run
+      (withWatch
+        [User1, User2]
+        (outer =>
+          withWatch
+            [User1]
+            (inner => defer
+              sending "USR1"
+              a <- next outer
+              b <- next inner
+              deferPure (Ok (a, b))))))
+
+test "signals that wait together are reported one at a time" =
+  expectEqual
+    (Ok [Some Terminate, Some User2])
+    (run
+      (withWatch
+        [User2, Terminate]
+        (watch => defer
+          sending "TERM"
+          sending "USR2"
+          a <- next watch
+          b <- next watch
+          deferPure (Ok (sort [a, b])))))
+
+test "two tasks asking each get one of two signals that wait together" =
+  expectEqual
+    (Ok [Some User1, Some User2])
+    (run
+      (withWatch
+        [User1, User2]
+        (watch => defer
+          first <- spawnTask (next watch)
+          second <- spawnTask (next watch)
+          sending "USR1"
+          sending "USR2"
+          a <- await first
+          b <- await second
+          deferPure (Ok (sort [a, b])))))
+
+test "next answers None once the watch is over" =
+  match run (withWatch [User1] (watch => deferPure (Ok watch)))
+    Err e => fail "the watch did not open: \{e}"
+    Ok watch => expectEqual None (run (next watch))
+
+countSignals : Watch -> Int -> Async <Clock, Signal | e> Int
+countSignals watch seen = defer
+  arrived <- next watch
+  match arrived
+    None => deferPure seen
+    Some _ => countSignals watch (seen + 1)
+
+test "a task looping on next ends with the watch" =
+  expectOkThen
+    (counting => expectEqual 0 (run (await counting)))
+    (run
+      (withWatch
+        [User1]
+        (watch => deferMap Ok (spawnTask (countSignals watch 0)))))
+
+test "withCancel cancels its token and the children of it" =
+  expectEqual
+    (Ok (True, True))
+    (run
+      (withCancel
+        [Interrupt, Terminate]
+        (token => defer
+          child <- CancelToken.child token
+          sending "TERM"
+          _ <- awaitAny [CancelToken.wait child]
+          parentToo <- CancelToken.isCancelled token
+          childToo <- CancelToken.isCancelled child
+          deferPure (Ok (parentToo, childToo)))))
+
+test "a body that ends by itself gives its result, and run returns" = expectAll
+  [
+    expectEqual (Ok 7) (run (withCancel [Terminate] (_ => deferPure (Ok 7)))),
+    expectEqual
+      (Err (new TimedOut "slow"))
+      (run
+        (withCancel
+          [Terminate]
+          (_ =>
+            deferPure
+              (Err (new TimedOut "slow")) : Async e (Result IoError Int)))),
+  ]
+
+nested : Int -> Async <Clock, Signal | e> (Result IoError Int)
+nested 0 = deferPure (Ok 0)
+nested n = withWatch [User1] (_ => nested (n - 1))
+
+test "a seventeenth watch is refused, and the others close" = expectAll [
+  expectEqual (Ok 0) (run (nested 16)),
+  match run (nested 17)
+    Err e => expectEqual ResourceBusy e.kind
+    Ok _ => fail "17 watches opened",
+  expectEqual (Ok 0) (run (nested 16)),
+]
+# DESUGAR
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "run" false) (mem "spawnTask" false) (mem "await" false))))
+(DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
+(DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
+(DUse false (UseAlias ("env") "Env"))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "new" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseGroup ("signal") ((mem "Signal" true) (mem "Watch" false) (mem "next" false) (mem "withCancel" false) (mem "withWatch" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectOkThen" false) (mem "fail" false))))
+(DTypeSig false "send" (TyFun (TyCon "String") (TyEffect ("Env" (atom "Exec" "/bin/kill")) None (TyCon "Unit"))))
+(DFunDef false "send" ((PVar "name")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "/bin/kill"))) (EListLit (ELit (LString "-s")) (EVar "name") (EApp (EVar "intToString") (EApp (EVar "Env.pid") (ELit LUnit))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (ELit LUnit)) (arm (PVar "failed") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "kill -s ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "failed")))) (ELit (LString "")))))))
+(DTypeSig false "sending" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Async") (TyRow ("Env" (atom "Exec" "/bin/kill")) (Some "e"))) (TyCon "Unit"))))
+(DFunDef false "sending" ((PVar "name")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "send") (EVar "name")))))
+(DTypeSig false "posixNames" (TyApp (TyCon "List") (TyTuple (TyCon "Signal") (TyCon "String"))))
+(DFunDef false "posixNames" () (EListLit (ETuple (EVar "Hangup") (ELit (LString "HUP"))) (ETuple (EVar "Interrupt") (ELit (LString "INT"))) (ETuple (EVar "Terminate") (ELit (LString "TERM"))) (ETuple (EVar "User1") (ELit (LString "USR1"))) (ETuple (EVar "User2") (ELit (LString "USR2"))) (ETuple (EVar "WindowChange") (ELit (LString "WINCH")))))
+(DTest false "each constructor is its own signal" (EApp (EVar "expectAll") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "signal") (PVar "name"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "signal")))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "posixNames"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (EVar "name"))) (ELam (PWild) (EApp (EApp (EVar "deferMap") (EVar "Ok")) (EApp (EVar "next") (EVar "watch"))))))))))) (EVar "posixNames"))))
+(DTest false "every open watch gets every signal it asked for" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Some") (EVar "User1")) (EApp (EVar "Some") (EVar "User1"))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1") (EVar "User2"))) (ELam ((PVar "outer")) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR1")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "outer"))) (ELam ((PVar "a")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "inner"))) (ELam ((PVar "b")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ETuple (EVar "a") (EVar "b")))))))))))))))))
+(DTest false "signals that wait together are reported one at a time" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EVar "Some") (EVar "Terminate")) (EApp (EVar "Some") (EVar "User2"))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User2") (EVar "Terminate"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "TERM")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR2")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "watch"))) (ELam ((PVar "a")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "watch"))) (ELam ((PVar "b")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "sort") (EListLit (EVar "a") (EVar "b"))))))))))))))))))
+(DTest false "two tasks asking each get one of two signals that wait together" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EVar "Some") (EVar "User1")) (EApp (EVar "Some") (EVar "User2"))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1") (EVar "User2"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "second")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR1")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR2")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "first"))) (ELam ((PVar "a")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "second"))) (ELam ((PVar "b")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "sort") (EListLit (EVar "a") (EVar "b"))))))))))))))))))))))
+(DTest false "next answers None once the watch is over" (EMatch (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "watch")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "watch")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "the watch did not open: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "watch")) () (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "run") (EApp (EVar "next") (EVar "watch")))))))
+(DTypeSig false "countSignals" (TyFun (TyCon "Watch") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyCon "Int")))))
+(DFunDef false "countSignals" ((PVar "watch") (PVar "seen")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "watch"))) (ELam ((PVar "arrived")) (EMatch (EVar "arrived") (arm (PCon "None") () (EApp (EVar "deferPure") (EVar "seen"))) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "countSignals") (EVar "watch")) (EBinOp "+" (EVar "seen") (ELit (LInt 1)))))))))
+(DTest false "a task looping on next ends with the watch" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "counting")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "run") (EApp (EVar "await") (EVar "counting")))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "deferMap") (EVar "Ok")) (EApp (EVar "spawnTask") (EApp (EApp (EVar "countSignals") (EVar "watch")) (ELit (LInt 0))))))))))
+(DTest false "withCancel cancels its token and the children of it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EVar "True") (EVar "True")))) (EApp (EVar "run") (EApp (EApp (EVar "withCancel") (EListLit (EVar "Interrupt") (EVar "Terminate"))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.child") (EVar "token"))) (ELam ((PVar "child")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "TERM")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "CancelToken.wait") (EVar "child"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.isCancelled") (EVar "token"))) (ELam ((PVar "parentToo")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.isCancelled") (EVar "child"))) (ELam ((PVar "childToo")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ETuple (EVar "parentToo") (EVar "childToo")))))))))))))))))))
+(DTest false "a body that ends by itself gives its result, and run returns" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 7)))) (EApp (EVar "run") (EApp (EApp (EVar "withCancel") (EListLit (EVar "Terminate"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit (LInt 7)))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "slow"))))) (EApp (EVar "run") (EApp (EApp (EVar "withCancel") (EListLit (EVar "Terminate"))) (ELam (PWild) (EAnnot (EApp (EVar "deferPure") (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "slow"))))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))))))))
+(DTypeSig false "nested" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
+(DFunDef false "nested" ((PLit (LInt 0))) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit (LInt 0)))))
+(DFunDef false "nested" ((PVar "n")) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam (PWild) (EApp (EVar "nested") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
+(DTest false "a seventeenth watch is refused, and the others close" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))) (EMatch (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 17)))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "expectEqual") (EVar "ResourceBusy")) (EFieldAccess (EVar "e") "kind"))) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "17 watches opened"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))))))
+# MARK
+(DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "run" false) (mem "spawnTask" false) (mem "await" false))))
+(DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
+(DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
+(DUse false (UseAlias ("env") "Env"))
+(DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "Kind" true) (mem "new" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseGroup ("signal") ((mem "Signal" true) (mem "Watch" false) (mem "next" false) (mem "withCancel" false) (mem "withWatch" false))))
+(DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectOkThen" false) (mem "fail" false))))
+(DTypeSig false "send" (TyFun (TyCon "String") (TyEffect ("Env" (atom "Exec" "/bin/kill")) None (TyCon "Unit"))))
+(DFunDef false "send" ((PVar "name")) (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "/bin/kill"))) (EListLit (ELit (LString "-s")) (EVar "name") (EApp (EVar "intToString") (EApp (EVar "Env.pid") (ELit LUnit))))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) PWild PWild)) () (ELit LUnit)) (arm (PVar "failed") () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "kill -s ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "failed")))) (ELit (LString "")))))))
+(DTypeSig false "sending" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Async") (TyRow ("Env" (atom "Exec" "/bin/kill")) (Some "e"))) (TyCon "Unit"))))
+(DFunDef false "sending" ((PVar "name")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "send") (EVar "name")))))
+(DTypeSig false "posixNames" (TyApp (TyCon "List") (TyTuple (TyCon "Signal") (TyCon "String"))))
+(DFunDef false "posixNames" () (EListLit (ETuple (EVar "Hangup") (ELit (LString "HUP"))) (ETuple (EVar "Interrupt") (ELit (LString "INT"))) (ETuple (EVar "Terminate") (ELit (LString "TERM"))) (ETuple (EVar "User1") (ELit (LString "USR1"))) (ETuple (EVar "User2") (ELit (LString "USR2"))) (ETuple (EVar "WindowChange") (ELit (LString "WINCH")))))
+(DTest false "each constructor is its own signal" (EApp (EVar "expectAll") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "signal") (PVar "name"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "signal")))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "posixNames"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (EVar "name"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferMap") (EVar "Ok")) (EApp (EVar "next") (EVar "watch"))))))))))) (EVar "posixNames"))))
+(DTest false "every open watch gets every signal it asked for" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EApp (EVar "Some") (EVar "User1")) (EApp (EVar "Some") (EVar "User1"))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1") (EVar "User2"))) (ELam ((PVar "outer")) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR1")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "outer"))) (ELam ((PVar "a")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "inner"))) (ELam ((PVar "b")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ETuple (EVar "a") (EVar "b")))))))))))))))))
+(DTest false "signals that wait together are reported one at a time" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EVar "Some") (EVar "Terminate")) (EApp (EVar "Some") (EVar "User2"))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User2") (EVar "Terminate"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "TERM")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR2")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "watch"))) (ELam ((PVar "a")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "watch"))) (ELam ((PVar "b")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "sort") (EListLit (EVar "a") (EVar "b"))))))))))))))))))
+(DTest false "two tasks asking each get one of two signals that wait together" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EListLit (EApp (EVar "Some") (EVar "User1")) (EApp (EVar "Some") (EVar "User2"))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1") (EVar "User2"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "first")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "second")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR1")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR2")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "first"))) (ELam ((PVar "a")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "second"))) (ELam ((PVar "b")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "sort") (EListLit (EVar "a") (EVar "b"))))))))))))))))))))))
+(DTest false "next answers None once the watch is over" (EMatch (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "watch")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "watch")))))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "the watch did not open: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "watch")) () (EApp (EApp (EVar "expectEqual") (EVar "None")) (EApp (EVar "run") (EApp (EVar "next") (EVar "watch")))))))
+(DTypeSig false "countSignals" (TyFun (TyCon "Watch") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyCon "Int")))))
+(DFunDef false "countSignals" ((PVar "watch") (PVar "seen")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "next") (EVar "watch"))) (ELam ((PVar "arrived")) (EMatch (EVar "arrived") (arm (PCon "None") () (EApp (EMethodRef "deferPure") (EVar "seen"))) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "countSignals") (EVar "watch")) (EBinOp "+" (EVar "seen") (ELit (LInt 1)))))))))
+(DTest false "a task looping on next ends with the watch" (EApp (EApp (EVar "expectOkThen") (ELam ((PVar "counting")) (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "run") (EApp (EVar "await") (EVar "counting")))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "watch")) (EApp (EApp (EMethodRef "deferMap") (EVar "Ok")) (EApp (EVar "spawnTask") (EApp (EApp (EVar "countSignals") (EVar "watch")) (ELit (LInt 0))))))))))
+(DTest false "withCancel cancels its token and the children of it" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EVar "True") (EVar "True")))) (EApp (EVar "run") (EApp (EApp (EVar "withCancel") (EListLit (EVar "Interrupt") (EVar "Terminate"))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.child") (EVar "token"))) (ELam ((PVar "child")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "TERM")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "CancelToken.wait") (EVar "child"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.isCancelled") (EVar "token"))) (ELam ((PVar "parentToo")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.isCancelled") (EVar "child"))) (ELam ((PVar "childToo")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ETuple (EVar "parentToo") (EVar "childToo")))))))))))))))))))
+(DTest false "a body that ends by itself gives its result, and run returns" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 7)))) (EApp (EVar "run") (EApp (EApp (EVar "withCancel") (EListLit (EVar "Terminate"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit (LInt 7)))))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "slow"))))) (EApp (EVar "run") (EApp (EApp (EVar "withCancel") (EListLit (EVar "Terminate"))) (ELam (PWild) (EAnnot (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EApp (EApp (EVar "new") (EVar "TimedOut")) (ELit (LString "slow"))))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))))))))
+(DTypeSig false "nested" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int")))))
+(DFunDef false "nested" ((PLit (LInt 0))) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit (LInt 0)))))
+(DFunDef false "nested" ((PVar "n")) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam (PWild) (EApp (EVar "nested") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
+(DTest false "a seventeenth watch is refused, and the others close" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))) (EMatch (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 17)))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "expectEqual") (EVar "ResourceBusy")) (EFieldAccess (EVar "e") "kind"))) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "17 watches opened"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))))))

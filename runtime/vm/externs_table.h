@@ -179,6 +179,14 @@ static int call_buildFingerprint(const mdk_vm_word *args, mdk_vm_word *result, c
   return 1;
 }
 
+extern long long mdk_build_target(long long);
+static int call_buildTarget(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_build_target(args[0]);
+  return 1;
+}
+
 extern void mdk_byteblock_blit(long long, long long, long long, long long, long long);
 static int call_byteBlockBlit(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -417,6 +425,14 @@ static int call_cosh(const mdk_vm_word *args, mdk_vm_word *result, const struct 
   double arg_0;
   if (!mdk_vm_native_float(args[0], &arg_0)) return 0;
   return mdk_vm_native_box(mdk_cosh(arg_0), result);
+}
+
+extern long long mdk_cpu_count(long long);
+static int call_cpuCountRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_cpu_count(args[0]);
+  return 1;
 }
 
 extern long long mdk_create_private_entry(long long, long long, long long);
@@ -776,6 +792,14 @@ static int call_hashStringHex(const mdk_vm_word *args, mdk_vm_word *result, cons
   return 1;
 }
 
+extern long long mdk_host_name(long long);
+static int call_hostNameRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_host_name(args[0]);
+  return 1;
+}
+
 extern double mdk_hypot(double, double);
 static int call_hypot(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -898,6 +922,14 @@ static int call_isSymlink(const mdk_vm_word *args, mdk_vm_word *result, const st
   return 1;
 }
 
+extern long long mdk_is_terminal_fd(long long);
+static int call_isTerminalFd(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_is_terminal_fd(args[0]);
+  return 1;
+}
+
 extern long long mdk_list_dir(long long, long long);
 static int call_listDir(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -988,22 +1020,6 @@ static int call_pathEntryExists(const mdk_vm_word *args, mdk_vm_word *result, co
   return mdk_vm_native_tag(mdk_path_entry_exists(args[0], args[1]), "Bool", result);
 }
 
-extern long long mdk_pds_signal_requested(long long);
-static int call_pdsSignalRequested(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
-  (void)source;
-  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
-  *result = mdk_pds_signal_requested(args[0]);
-  return 1;
-}
-
-extern long long mdk_pds_signal_start(long long);
-static int call_pdsSignalStart(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
-  (void)source;
-  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
-  *result = mdk_pds_signal_start(args[0]);
-  return 1;
-}
-
 extern double mdk_pow(double, double);
 static int call_pow(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1043,6 +1059,14 @@ static int call_processDisposeRaw(const mdk_vm_word *args, mdk_vm_word *result, 
   (void)source;
   if (!mdk_vm_native_word(args[0], "Process")) return 0;
   *result = mdk_process_dispose(args[0]);
+  return 1;
+}
+
+extern long long mdk_own_process_id(long long);
+static int call_processIdRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_own_process_id(args[0]);
   return 1;
 }
 
@@ -1405,6 +1429,32 @@ static int call_shiftRight(const mdk_vm_word *args, mdk_vm_word *result, const s
   return 1;
 }
 
+extern long long mdk_signal_pending(long long, long long);
+static int call_signalPendingRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  if (!mdk_vm_native_word(args[1], "Bool")) return 0;
+  *result = mdk_signal_pending(args[0], args[1]);
+  return 1;
+}
+
+extern void mdk_signal_unwatch(long long);
+static int call_signalUnwatchRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  mdk_signal_unwatch(args[0]);
+  *result = 1;
+  return 1;
+}
+
+extern long long mdk_signal_watch(long long);
+static int call_signalWatchRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_signal_watch(args[0]);
+  return 1;
+}
+
 extern double mdk_sin(double);
 static int call_sin(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1661,6 +1711,22 @@ static int call_tanh(const mdk_vm_word *args, mdk_vm_word *result, const struct 
   return mdk_vm_native_box(mdk_tanh(arg_0), result);
 }
 
+extern long long mdk_terminal_height_fd(long long);
+static int call_terminalHeightFd(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_terminal_height_fd(args[0]);
+  return 1;
+}
+
+extern long long mdk_terminal_width_fd(long long);
+static int call_terminalWidthFd(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_terminal_width_fd(args[0]);
+  return 1;
+}
+
 extern double mdk_trunc(double);
 static int call_trunc(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1729,6 +1795,7 @@ static const mdk_vm_extern externs[] = {
   {"buildCommit", 1, call_buildCommit, 0},
   {"buildDate", 1, call_buildDate, 0},
   {"buildFingerprint", 1, call_buildFingerprint, 0},
+  {"buildTarget", 1, call_buildTarget, 0},
   {"byteBlockBlit", 5, call_byteBlockBlit, 0},
   {"byteBlockCopyUnsafe", 2, call_byteBlockCopyUnsafe, 0},
   {"byteBlockFromIntArray", 1, call_byteBlockFromIntArray, 0},
@@ -1757,6 +1824,7 @@ static const mdk_vm_extern externs[] = {
   {"copyFileRaw", 4, call_copyFileRaw, 0},
   {"cos", 1, call_cos, 0},
   {"cosh", 1, call_cosh, 0},
+  {"cpuCountRaw", 1, call_cpuCountRaw, 0},
   {"createPrivateEntryRaw", 3, call_createPrivateEntryRaw, 0},
   {"createSymlink", 3, call_createSymlink, 0},
   {"currentDir", 1, call_currentDir, 0},
@@ -1797,6 +1865,7 @@ static const mdk_vm_extern externs[] = {
   {"hashInt", 1, call_hashInt, 0},
   {"hashString", 1, call_hashString, 0},
   {"hashStringHex", 1, call_hashStringHex, 0},
+  {"hostNameRaw", 1, call_hostNameRaw, 0},
   {"hypot", 2, call_hypot, 0},
   {"indexError", 1, call_indexError, 0},
   {"indexErrorAt", 1, call_indexErrorAt, 0},
@@ -1811,6 +1880,7 @@ static const mdk_vm_extern externs[] = {
   {"intToString", 1, call_intToString, 0},
   {"ioPoll", 3, call_ioPoll, 0},
   {"isSymlink", 2, call_isSymlink, 0},
+  {"isTerminalFd", 1, call_isTerminalFd, 0},
   {"listDir", 2, call_listDir, 0},
   {"log", 1, call_log, 0},
   {"log10", 1, call_log10, 0},
@@ -1822,13 +1892,12 @@ static const mdk_vm_extern externs[] = {
   {"panic", 1, call_panic, 0},
   {"panicAt", 2, call_panicAt, 1},
   {"pathEntryExists", 2, call_pathEntryExists, 0},
-  {"pdsSignalRequested", 1, call_pdsSignalRequested, 0},
-  {"pdsSignalStart", 1, call_pdsSignalStart, 0},
   {"pow", 2, call_pow, 0},
   {"processAbortStartRaw", 1, call_processAbortStartRaw, 0},
   {"processCheckStartRaw", 1, call_processCheckStartRaw, 0},
   {"processCloseStdinRaw", 1, call_processCloseStdinRaw, 0},
   {"processDisposeRaw", 1, call_processDisposeRaw, 0},
+  {"processIdRaw", 1, call_processIdRaw, 0},
   {"processPidRaw", 1, call_processPidRaw, 0},
   {"processPollExitRaw", 1, call_processPollExitRaw, 0},
   {"processRetryStartRaw", 1, call_processRetryStartRaw, 0},
@@ -1868,6 +1937,9 @@ static const mdk_vm_extern externs[] = {
   {"sha256Native", 1, call_sha256Native, 0},
   {"shiftLeft", 2, call_shiftLeft, 0},
   {"shiftRight", 2, call_shiftRight, 0},
+  {"signalPendingRaw", 2, call_signalPendingRaw, 0},
+  {"signalUnwatchRaw", 1, call_signalUnwatchRaw, 0},
+  {"signalWatchRaw", 1, call_signalWatchRaw, 0},
   {"sin", 1, call_sin, 0},
   {"sinh", 1, call_sinh, 0},
   {"sleepMs", 1, call_sleepMs, 0},
@@ -1898,6 +1970,8 @@ static const mdk_vm_extern externs[] = {
   {"stringToUtf8Bytes", 1, call_stringToUtf8Bytes, 0},
   {"tan", 1, call_tan, 0},
   {"tanh", 1, call_tanh, 0},
+  {"terminalHeightFd", 1, call_terminalHeightFd, 0},
+  {"terminalWidthFd", 1, call_terminalWidthFd, 0},
   {"trunc", 1, call_trunc, 0},
   {"wallTimeSec", 1, call_wallTimeSec, 0},
   {"writeFile", 3, call_writeFile, 0},

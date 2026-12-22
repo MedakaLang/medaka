@@ -283,9 +283,9 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | I/O errors | `Result String` on most externs, each string opening with a stable code token that `fs.errCode` reads; `file` and `process` each have their own typed error | Rust `io::ErrorKind`, Go `errors.Is`, Elixir POSIX atoms | the token is the first half; the shared type is `MedakaLang/medaka#3756` (IoError), after 0.1.0 |
 | Byte streams | four unrelated families: `file.Reader`/`Writer`, `net.Connection`, `process` streams, `stdio_async` | Go `io.Reader`/`io.Writer`, Rust `Read`/`Write`/`BufRead` | missing as an interface |
 | Processes | staged launch, pipes, signals, async waits with deadlines and cancellation | Rust `process`, Python `subprocess` | solid; the simple one-call record is `MedakaLang/medaka#4626` (process-spawn record) |
-| Environment and OS | `getEnv`, `args`, `executablePath`, `exit` | Go `os`, Rust `env` | thin: no listing or setting variables, working directory, process id, host name, platform, home directory |
-| Signals | one extern named for one application (`pdsSignalStart`, SIGTERM only) | Go `os/signal`, Python `signal` | missing as a general surface |
-| Command line | `args` parser | Go `flag`, Python `argparse` | solid; no terminal queries (is a terminal, width) or ANSI styling |
+| Environment and OS | `getEnv`, `args`, `executablePath`, `exit` | Go `os`, Rust `env` | solid: `env` lists variables and answers for the working directory, process id, host name, platform and home directory; nothing sets a variable of the process, by ruling (C5) |
+| Signals | `signal`: a cancel token, or each signal in turn | Go `os/signal`, Python `signal` | solid; sending to an arbitrary process is left out |
+| Command line | `args` parser | Go `flag`, Python `argparse` | solid; terminal queries and styles are in `term` |
 | Time | `Duration`, a UTC `DateTime` with milliseconds, date arithmetic, the weekday and the day of the year, ISO 8601, wall and monotonic clocks as `Float`, integer clocks | Go `time`, Elixir calendar types, Rust `Duration`/`Instant` | thin: no date-only or time-only type, no UTC offsets, one format |
 | Time zones | none | Go embeds or reads the system database; Elixir and Rust leave it to packages | ring 2 |
 | TCP and DNS | blocking and async, timeouts | Go `net` | solid; `MedakaLang/medaka#2928` (resolve blocks the scheduler) |
@@ -295,8 +295,8 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Hashing and crypto | SHA-256, SHA-1, HMAC-SHA-256, constant-time compare, OS entropy | Go `crypto/*`, Python `hashlib`/`hmac`/`secrets` | thin: no SHA-512; CRC-32 and CRC-32C are in `checksum`; direction set by `MedakaLang/medaka#4440` (native crypto, Medaka versions under `crypto.experimental`) |
 | Compression, archives | none; `gzip` is a sibling project | Go, Python and Zig ship them; Rust, Elm and Haskell `base` do not | ring 2 |
 | Databases | `sqlite` and `sqlite3` sibling projects | only Python ships a driver | ring 2 |
-| Logging | none | Go `log/slog`, Python `logging`, Elixir `Logger` | missing |
-| Testing | assertions, properties with shrinking, doctests, goldens, three engines (interpreter, native, Wasm) | Go `testing` | solid; no benchmark harness |
+| Logging | `log`: a logger is a value the caller passes | Go `log/slog`, Python `logging`, Elixir `Logger` | solid |
+| Testing | assertions, properties with shrinking, doctests, goldens, three engines (interpreter, native, Wasm) | Go `testing` | solid; timing and allocation are in `benchmark` |
 
 ## 5. The work, in phases
 
@@ -352,9 +352,8 @@ steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii`
 
 ### Phase C: new modules
 
-State as of 2026-12-21: C1, C2, C4, C7 and C10 are built, and part of C3 (the `parser`
-module), C8 (the address types) and C9 (the checksums). C5 is built only as far as `env`,
-and C6 is untouched.
+State as of 2026-12-22: C1, C2, C4 to C7 and C10 are built, and part of C3 (the `parser`
+module), C8 (the address types) and C9 (the checksums).
 
 | # | Module | What it holds | Reference | Ring 1 test |
 |---|---|---|---|---|
@@ -362,8 +361,8 @@ and C6 is untouched.
 | C2 | `deque`, `heap`, `keyed_heap` (**built**; the heap is a leftist heap, so `merge` is cheap; every walk of both is chunked and returns at 100,000 elements under `medaka run`; the keyed variant is its own module, approved by Val on 2026-12-21: a `KeyedHeap k p v` over two maps, with `insertIfLower`, `alter`, `minView` and `atMostView`) | FIFO and double-ended queue (A1); a binary heap with `push`, `pop`, `peek`, `fromList`, and a keyed variant | Rust `VecDeque`/`BinaryHeap`, Python `heapq` | vocabulary |
 | C3 | `parser` (**the module is built**, approved by Val on 2026-12-21: pure parsers, the error is the one that got farthest into the input, `run` must read the whole input, recursion through `recursive`; `sqlite` is built on it and the `parsec` project is gone; `toml` is the later step) | The character-level combinators from the `parsec` project, tests first; then `toml` rebuilt on it, with a writer | Elm `Parser`; `MedakaLang/medaka#2240` | toolchain |
 | C4 | `log` (**built**, approved by Val on 2026-12-21: a `Logger e` is a value the caller passes in, and its effect is its handler's, so there is no logging label and `silent` keeps a function pure; `atLevel`, `withFields`, `timed`; text and JSON line formats) | Levels, structured key and value fields, a handler that is a function, a default handler to stderr | Go `log/slog`, Elixir `Logger` | vocabulary: libraries must share it |
-| C5 | `env`, `signal` | List and set variables, working directory, process id, host name, platform, home directory; a general signal wait that replaces `pdsSignalStart` | Go `os` and `os/signal`, Rust `env` | host floor |
-| C6 | `term` | Is a terminal, width, ANSI styles that turn themselves off when output is not a terminal | Go `x/term` (a package there), Python `shutil.get_terminal_size` | toolchain: the compiler's own diagnostics |
+| C5 | `env`, `signal` (**built**, approved by Val on 2026-12-22: `env` gained `os`, `arch`, `pid`, `hostName`, `cpuCount`, `homeDir`, `tempDir` and `override`; `signal` cancels a token or hands over each signal, and replaces the two PDS externs. There is no function that sets a variable of the process or changes its directory: either would change what a granted `FileRead`, `Exec` or `Net` bound names while the program runs. A child gets its own through `process.run`) | List and set variables, working directory, process id, host name, platform, home directory; a general signal wait that replaces `pdsSignalStart` | Go `os` and `os/signal`, Rust `env` | host floor |
+| C6 | `term` (**built**, approved by Val on 2026-12-22: `connected`, `size` and `colorEnabled` over a `Stream` that carries its own label, and pure styles in `term.style`; coloured compiler diagnostics are a later step) | Is a terminal, width, ANSI styles that turn themselves off when output is not a terminal | Go `x/term` (a package there), Python `shutil.get_terminal_size` | toolchain: the compiler's own diagnostics |
 | C7 | `graph` (**built**, approved by Val on 2026-12-21: `reachable`, `stronglyConnected`, `topologicalSort`, `transpose` over a `Map k (List k)`, an edge meaning "depends on"; the compiler keeps its private string-keyed versions) | Strongly connected components and reachability promoted from `compiler/support` and generalized over the key type; topological sort | Haskell `Data.Graph`, Python `graphlib` | toolchain, and the default-to-stdlib rule |
 | C8 | `net` additions (**the address types are built**, approved by Val on 2026-12-21: `net.ip_addr`, `net.socket_addr` and `net.ip_prefix`, with strict parsing and one `IpAddr` type for both families; the parts that need new primitives are open) | UDP, Unix-domain sockets, `IpAddr` and `SocketAddr` with parsing, a resolve that does not block the scheduler | Go `net`, Rust `net` | host floor |
 | C9 | `crypto` additions (**the checksums are built**, approved by Val on 2026-12-21, as `checksum.crc32` and `checksum.crc32c`, outside `crypto` because they are not cryptographic) | SHA-512 and SHA-384, CRC-32, HMAC over any of the hashes | Go `crypto/*`, `hash/crc32` | finished standard. Sequenced by `MedakaLang/medaka#4440` |
@@ -411,7 +410,7 @@ the answer to "does Medaka have X", and these are repo-private vocabulary in it:
 |---|---|---|
 | `medakaRoot`, `medakaBin`, `unrosteredUnits`, `ungradedRosterRows`, `disagreeingFloorBlocks` and the rest of the roster helpers | `test_process` | move to a compiler-private test kit; keep the generic process assertions |
 | `fixtureFiles`, `fixtureDirs`, `expectUnitCount` | `fs` | same |
-| `pdsSignalStart`, `pdsSignalRequested` | `runtime` | replaced by C5's `signal` |
+| `pdsSignalStart`, `pdsSignalRequested` | `runtime` | removed; `signal` replaces them |
 | `grapheme_data` | its own page | internal to `grapheme` |
 
 ## 7. Order

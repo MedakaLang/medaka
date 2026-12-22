@@ -1,0 +1,227 @@
+-- Tests for the styles and escapes in `stdlib/term/style.mdk`.
+
+import string.{contains}
+import term.style.{
+  Color(..),
+  Style,
+  background,
+  bold,
+  color,
+  dim,
+  inverse,
+  italic,
+  paint,
+  underline,
+}
+import test.{expectAll, expectEach, expectEqual, expectNotEqual}
+
+-- # Helpers
+
+-- One attribute of a style. A property cannot draw a `Style`, whose type is
+-- abstract, so it draws a list of these and builds the style with `styleOf`.
+data Attribute =
+  | Bold
+  | Dim
+  | Italic
+  | Underline
+  | Inverse
+  | Text Color
+  | Background Color
+  deriving (Debug)
+
+styleOf : List Attribute -> Style
+styleOf attributes = foldMap attributeStyle attributes
+
+attributeStyle : Attribute -> Style
+attributeStyle Bold = bold
+attributeStyle Dim = dim
+attributeStyle Italic = italic
+attributeStyle Underline = underline
+attributeStyle Inverse = inverse
+attributeStyle (Text c) = color c
+attributeStyle (Background c) = background c
+
+-- Every color with the code for text in it and for a background of it.
+colorCodes : List (Color, Int, Int)
+colorCodes = [
+  (Black, 30, 40),
+  (Red, 31, 41),
+  (Green, 32, 42),
+  (Yellow, 33, 43),
+  (Blue, 34, 44),
+  (Magenta, 35, 45),
+  (Cyan, 36, 46),
+  (White, 37, 47),
+  (BrightBlack, 90, 100),
+  (BrightRed, 91, 101),
+  (BrightGreen, 92, 102),
+  (BrightYellow, 93, 103),
+  (BrightBlue, 94, 104),
+  (BrightMagenta, 95, 105),
+  (BrightCyan, 96, 106),
+  (BrightWhite, 97, 107),
+]
+
+allAttributes : Style
+allAttributes =
+  bold
+    ++ dim
+    ++ italic
+    ++ underline
+    ++ inverse
+    ++ color BrightWhite
+    ++ background Blue
+
+-- # Escapes
+
+test "each attribute is turned on by its own code and off by its own code" = expectEach
+  [
+    ("bold", expectEqual "\u{1b}[1mx\u{1b}[22m" (paint True bold "x")),
+    ("dim", expectEqual "\u{1b}[2mx\u{1b}[22m" (paint True dim "x")),
+    ("italic", expectEqual "\u{1b}[3mx\u{1b}[23m" (paint True italic "x")),
+    (
+      "underline",
+      expectEqual "\u{1b}[4mx\u{1b}[24m" (paint True underline "x"),
+    ),
+    ("inverse", expectEqual "\u{1b}[7mx\u{1b}[27m" (paint True inverse "x")),
+  ]
+
+test "each color has its text code and its background code" =
+  expectEach
+    (flatMap
+      ((c, text, back) => [
+        (
+          "color \{debug c}",
+          expectEqual
+            "\u{1b}[\{intToString text}mx\u{1b}[39m"
+            (paint True (color c) "x"),
+        ),
+        (
+          "background \{debug c}",
+          expectEqual
+            "\u{1b}[\{intToString back}mx\u{1b}[49m"
+            (paint True (background c) "x"),
+        ),
+      ])
+      colorCodes)
+
+test "a combined style is one escape before the text and one per off code after it" = expectAll
+  [
+    expectEqual
+      "\u{1b}[1;31merror\u{1b}[22m\u{1b}[39m"
+      (paint True (bold ++ color Red) "error"),
+    expectEqual
+      "\u{1b}[1;2;3;4;7;97;44mx\u{1b}[22m\u{1b}[23m\u{1b}[24m\u{1b}[27m\u{1b}[39m\u{1b}[49m"
+      (paint True allAttributes "x"),
+  ]
+
+test "text of several lines and scripts is kept as it is between the escapes" =
+  expectEqual
+    "\u{1b}[4mone\ntwo é 日本\u{1b}[24m"
+    (paint True underline "one\ntwo é 日本")
+
+-- # Nothing to paint
+
+test "the text comes back unchanged when there is nothing to turn on" = expectAll
+  [
+    expectEqual "x" (paint False allAttributes "x"),
+    expectEqual "x" (paint True empty "x"),
+    expectEqual "" (paint True allAttributes ""),
+    expectEqual "" (paint False empty ""),
+  ]
+
+prop "painting with color off returns any text" (xs : List Attribute) (text : String) =
+  paint False (styleOf xs) text == text
+
+prop "painting with the empty style returns any text" (on : Bool) (text : String) =
+  paint on empty text == text
+
+prop "painted text contains the text" (xs : List Attribute) (text : String) =
+  contains text (paint True (styleOf xs) text)
+
+-- # Nesting
+
+test "a different attribute inside painted text leaves the outer one on" =
+  expectEqual
+    "\u{1b}[31ma \u{1b}[1mb\u{1b}[22m c\u{1b}[39m"
+    (paint True (color Red) "a \{paint True bold "b"} c")
+
+test "an inner style of the same kind gives way to the outer one again" = expectEach
+  [
+    (
+      "color in color",
+      expectEqual
+        "\u{1b}[31ma \u{1b}[34mb\u{1b}[39m\u{1b}[31m c\u{1b}[39m"
+        (paint True (color Red) "a \{paint True (color Blue) "b"} c"),
+    ),
+    (
+      "dim in bold, which share an off code",
+      expectEqual
+        "\u{1b}[1ma \u{1b}[2mb\u{1b}[22m\u{1b}[1m c\u{1b}[22m"
+        (paint True bold "a \{paint True dim "b"} c"),
+    ),
+    (
+      "a style of two groups in the same two groups",
+      expectEqual
+        "\u{1b}[1;31ma\u{1b}[1;34mb\u{1b}[22m\u{1b}[1m\u{1b}[39m\u{1b}[31mc\u{1b}[22m\u{1b}[39m"
+        (paint
+          True
+          (bold ++ color Red)
+          "a\{paint True (bold ++ color Blue) "b"}c"),
+    ),
+    (
+      "every inner piece",
+      expectEqual
+        "\u{1b}[31m\u{1b}[34ma\u{1b}[39m\u{1b}[31m-\u{1b}[32mb\u{1b}[39m\u{1b}[31m\u{1b}[39m"
+        (paint
+          True
+          (color Red)
+          "\{paint True (color Blue) "a"}-\{paint True (color Green) "b"}"),
+    ),
+    (
+      "three deep",
+      expectEqual
+        "\u{1b}[31ma\u{1b}[32mb\u{1b}[34mc\u{1b}[39m\u{1b}[31m\u{1b}[32md\u{1b}[39m\u{1b}[31me\u{1b}[39m"
+        (paint
+          True
+          (color Red)
+          "a\{paint True (color Green) "b\{paint True (color Blue) "c"}d"}e"),
+    ),
+  ]
+
+-- # Combining styles
+
+prop "++ on styles is associative" (xs : List Attribute) (ys : List Attribute) (zs : List Attribute) =
+  let a = styleOf xs
+  let b = styleOf ys
+  let c = styleOf zs
+  a ++ b ++ c == a ++ (b ++ c)
+
+prop "empty is an identity of ++ on both sides" (xs : List Attribute) =
+  let style = styleOf xs
+  empty ++ style == style && style ++ empty == style
+
+prop "a style combined with itself is that style" (xs : List Attribute) =
+  let style = styleOf xs
+  style ++ style == style
+
+prop "the text color of the right style wins and the background stays" (a : Color) (b : Color) (c : Color) =
+  color a ++ background b ++ color c == color c ++ background b
+
+prop "the background color of the right style wins and the text color stays" (a : Color) (b : Color) (c : Color) =
+  background a ++ color b ++ background c == background c ++ color b
+
+test "a left style keeps its color when the right one has none" =
+  expectEqual (color Red ++ bold) (bold ++ color Red)
+
+test "styles made from different attributes differ" =
+  let styles =
+    [empty, bold, dim, italic, underline, inverse]
+      ++ flatMap ((c, _, _) => [color c, background c]) colorCodes
+  expectEach
+    (map
+      (style => (debug style, expectEqual [style] (filter (== style) styles)))
+      styles)
+
+test "the order of two colors of the same kind matters" =
+  expectNotEqual (color Red ++ color Blue) (color Blue ++ color Red)

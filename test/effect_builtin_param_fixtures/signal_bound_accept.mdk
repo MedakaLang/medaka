@@ -1,7 +1,11 @@
--- The runtime's signal externs perform `Signal`, a label of its own: a
--- caller bounded by `<Signal>` alone admits them.
-stopping : Unit -> <Signal> Bool
-stopping _ = pdsSignalRequested ()
+-- The functions of the `signal` module perform `Signal`, a label of its own,
+-- and `Clock`: a caller bounded by those two admits them.
+import async
+import signal.{Signal(..)}
+
+opened : Unit -> <Clock, Signal> Bool
+opened _ =
+  isOk (Async.run (Signal.withWatch [Terminate] (_ => deferPure (Ok ()))))
 
 main : <IO> Unit
 main = println "signal bound accept"
