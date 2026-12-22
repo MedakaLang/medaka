@@ -1,5 +1,5 @@
 # META
-source_lines=1454
+source_lines=1487
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -328,6 +328,21 @@ extern currentDir : Unit -> <Env> Result String String
 -- Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 extern environment : Unit -> <Env> List (String, String)
 
+-- | The processor type and the operating system this program was built for,
+-- such as `"x86_64-linux"`. `env.arch` and `env.os` give each a type.
+extern buildTarget : Unit -> String
+
+-- | The primitive behind `env.pid`.
+extern processIdRaw : Unit -> <Env> Int
+
+-- | The primitive behind `env.hostName`: the empty text when the system
+-- reports none. Bytes that are not valid UTF-8 read as U+FFFD, one per
+-- ill-formed sequence.
+extern hostNameRaw : Unit -> <Env> String
+
+-- | The primitive behind `env.cpuCount`.
+extern cpuCountRaw : Unit -> <Env> Int
+
 -- Compiler-source fingerprint this binary was built from, stamped in at link
 -- time by test/build_native_medaka.sh through a generated provenance object.
 -- "" on any build path that links no such object (cold seed bootstrap, oracle
@@ -576,16 +591,19 @@ extern listenSocketFd : ListenSocket a -> Int
 -- Would-block is `Ok None`; `Ok (Some x)` carries what the blocking sibling
 -- returns; `Err` is the host's error message.
 
--- | Installs a handler for the termination signal, SIGTERM, and returns a
--- descriptor that becomes readable when the signal arrives, so that a server
--- can finish its work before it exits. A program that never calls this keeps
--- the operating system's default behavior. Call it once, after the server has
--- started listening.
-extern pdsSignalStart : Unit -> <Signal> Result String Int
+-- The three primitives behind `signal`. A set of signals is an Int, one bit for
+-- each constructor of `signal.Signal` in order, lowest first. A watch is named by
+-- the descriptor that is readable while a signal waits in it, which stands for
+-- another watch once this one has ended. Internal, because of that.
 
--- | Whether the termination signal has arrived since `pdsSignalStart`. Once
--- `True` it stays `True`, and the descriptor stays readable.
-extern pdsSignalRequested : Unit -> <Signal> Bool
+-- | Opens a watch for a set of signals and answers its descriptor.
+extern signalWatchRaw : Int -> <Signal> Result String Int
+
+-- | The set of signals that wait in a watch, taken when the `Bool` is `True`.
+extern signalPendingRaw : Int -> Bool -> <Signal> Int
+
+-- | Ends a watch, dropping what waits in it.
+extern signalUnwatchRaw : Int -> <Signal> Unit
 
 -- | Waits until any of the descriptors is ready, or the timeout in
 -- milliseconds passes (`-1` waits forever). The interests are parallel to the
@@ -1417,6 +1435,21 @@ extern processStreamFdRaw : Process p ->
 -- | The primitive behind `process.pid`.
 extern processPidRaw : Process p -> <Exec p> Result (Int, Int, String) Int
 
+-- # Terminals
+
+-- Internal, and with no label: the module term charges the label of the stream
+-- it asks about.
+
+-- | Whether a descriptor is connected to a terminal.
+extern isTerminalFd : Int -> Bool
+
+-- | The width in character cells of the terminal a descriptor is connected to,
+-- or 0 when there is none or it does not know its size.
+extern terminalWidthFd : Int -> Int
+
+-- | The height in character cells, as `terminalWidthFd` answers the width.
+extern terminalHeightFd : Int -> Int
+
 -- # Standard streams as a channel
 
 -- `stdioOpenRaw` is the only producer and `stdioReleaseRaw` ends it. Err
@@ -1512,6 +1545,10 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
 (DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "environment" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DExtern false "buildTarget" (TyFun (TyCon "Unit") (TyCon "String")))
+(DExtern false "processIdRaw" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
+(DExtern false "hostNameRaw" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DExtern false "cpuCountRaw" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
 (DExtern false "buildFingerprint" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildCommit" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
@@ -1553,8 +1590,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "netSetTimeout" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "socketFd" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyCon "Int")))
 (DExtern false "listenSocketFd" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyCon "Int")))
-(DExtern false "pdsSignalStart" (TyFun (TyCon "Unit") (TyEffect ("Signal") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DExtern false "pdsSignalRequested" (TyFun (TyCon "Unit") (TyEffect ("Signal") None (TyCon "Bool"))))
+(DExtern false "signalWatchRaw" (TyFun (TyCon "Int") (TyEffect ("Signal") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DExtern false "signalPendingRaw" (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyEffect ("Signal") None (TyCon "Int")))))
+(DExtern false "signalUnwatchRaw" (TyFun (TyCon "Int") (TyEffect ("Signal") None (TyCon "Unit"))))
 (DExtern false "ioPoll" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))))
 (DExtern false "netSetNonblock" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "netSetNonblockListener" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -1725,6 +1763,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "processTryWriteRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "processStreamFdRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
 (DExtern false "processPidRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
+(DExtern false "isTerminalFd" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DExtern false "terminalWidthFd" (TyFun (TyCon "Int") (TyCon "Int")))
+(DExtern false "terminalHeightFd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DExternData Abstract "StdioToken" ())
 (DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))
@@ -1787,6 +1828,10 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
 (DExtern false "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "environment" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DExtern false "buildTarget" (TyFun (TyCon "Unit") (TyCon "String")))
+(DExtern false "processIdRaw" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
+(DExtern false "hostNameRaw" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DExtern false "cpuCountRaw" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
 (DExtern false "buildFingerprint" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildCommit" (TyFun (TyCon "Unit") (TyCon "String")))
 (DExtern false "buildDate" (TyFun (TyCon "Unit") (TyCon "String")))
@@ -1828,8 +1873,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "netSetTimeout" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "socketFd" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyCon "Int")))
 (DExtern false "listenSocketFd" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyCon "Int")))
-(DExtern false "pdsSignalStart" (TyFun (TyCon "Unit") (TyEffect ("Signal") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
-(DExtern false "pdsSignalRequested" (TyFun (TyCon "Unit") (TyEffect ("Signal") None (TyCon "Bool"))))
+(DExtern false "signalWatchRaw" (TyFun (TyCon "Int") (TyEffect ("Signal") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DExtern false "signalPendingRaw" (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyEffect ("Signal") None (TyCon "Int")))))
+(DExtern false "signalUnwatchRaw" (TyFun (TyCon "Int") (TyEffect ("Signal") None (TyCon "Unit"))))
 (DExtern false "ioPoll" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect ("Clock") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))))
 (DExtern false "netSetNonblock" (TyFun (TyApp (TyCon "Socket") (TyVar "h")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "h"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "netSetNonblockListener" (TyFun (TyApp (TyCon "ListenSocket") (TyVar "a")) (TyFun (TyCon "Bool") (TyEffect ((atom "Net" (name "a"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
@@ -2000,6 +2046,9 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "processTryWriteRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DExtern false "processStreamFdRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyFun (TyCon "Int") (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int"))))))
 (DExtern false "processPidRaw" (TyFun (TyApp (TyCon "Process") (TyVar "p")) (TyEffect ((atom "Exec" (name "p"))) None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "Int")))))
+(DExtern false "isTerminalFd" (TyFun (TyCon "Int") (TyCon "Bool")))
+(DExtern false "terminalWidthFd" (TyFun (TyCon "Int") (TyCon "Int")))
+(DExtern false "terminalHeightFd" (TyFun (TyCon "Int") (TyCon "Int")))
 (DExternData Abstract "StdioToken" ())
 (DExtern false "stdioOpenRaw" (TyFun (TyCon "Unit") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyCon "StdioToken")))))
 (DExtern false "stdioTryReadRaw" (TyFun (TyCon "StdioToken") (TyFun (TyCon "Int") (TyEffect ("Stdin") None (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "ByteBlock")))))))

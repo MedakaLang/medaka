@@ -435,6 +435,41 @@ Every environment variable as (name, value), in the order the system
 lists them. An entry with no `=` is left out, and a value may contain `=`.
 Bytes that are not valid UTF-8 read as U+FFFD, one per ill-formed sequence.
 
+### `buildTarget`
+
+```
+buildTarget : Unit -> String
+```
+
+The processor type and the operating system this program was built for,
+such as `"x86_64-linux"`. `env.arch` and `env.os` give each a type.
+
+### `processIdRaw`
+
+```
+processIdRaw : Unit -> <Env> Int
+```
+
+The primitive behind `env.pid`.
+
+### `hostNameRaw`
+
+```
+hostNameRaw : Unit -> <Env> String
+```
+
+The primitive behind `env.hostName`: the empty text when the system
+reports none. Bytes that are not valid UTF-8 read as U+FFFD, one per
+ill-formed sequence.
+
+### `cpuCountRaw`
+
+```
+cpuCountRaw : Unit -> <Env> Int
+```
+
+The primitive behind `env.cpuCount`.
+
 ### `runCommand`
 
 ```
@@ -610,27 +645,6 @@ listenSocketFd : ListenSocket a -> Int
 ```
 
 The descriptor number of a listener, for `ioPoll`.
-
-### `pdsSignalStart`
-
-```
-pdsSignalStart : Unit -> <Signal> Result String Int
-```
-
-Installs a handler for the termination signal, SIGTERM, and returns a
-descriptor that becomes readable when the signal arrives, so that a server
-can finish its work before it exits. A program that never calls this keeps
-the operating system's default behavior. Call it once, after the server has
-started listening.
-
-### `pdsSignalRequested`
-
-```
-pdsSignalRequested : Unit -> <Signal> Bool
-```
-
-Whether the termination signal has arrived since `pdsSignalStart`. Once
-`True` it stays `True`, and the descriptor stays readable.
 
 ### `ioPoll`
 

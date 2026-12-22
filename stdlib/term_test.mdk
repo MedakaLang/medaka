@@ -1,6 +1,6 @@
 -- Tests for the questions and the color default in `stdlib/term.mdk`. What a
 -- stream answers when it is known to be a terminal, or known not to be one, is
--- tested by `test/term_pty_test.mdk`, which makes both. So is `colorEnabled`:
+-- tested by `stdlib/term_system_test.mdk`, which makes both. So is `colorEnabled`:
 -- it reads the environment, which `medaka test` does not give a file it runs in
 -- the tree evaluator.
 

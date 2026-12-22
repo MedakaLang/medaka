@@ -406,18 +406,19 @@ data McpTool =
 -- Descriptions are DIRECTIVE (gopls/Serena convention), not just descriptive:
 -- each says WHEN this tool beats grep/Bash, not only what it computes — the
 -- model's default is to reach for Grep/Bash even with a working tool present
--- (anthropics/claude-code#32599; #847). Kept short on purpose — paid for in
--- every agent's context window on every session.
+-- (anthropics/claude-code#32599; #847). An agent pays for them, and for the
+-- argument texts, with every request: a rule of one argument stands at that
+-- argument alone.
 mcpTools : List McpTool
 mcpTools = [
   McpTool
     "medaka_check"
-    "FIRST CHOICE over shelling out to `medaka check` for any type-check/diagnostic query: returns structured JSON using zero-based UTF-16 positions (stable `code`, `range`, `severity`, `help`, and a machine-applicable `fix` where available) — act on it directly instead of parsing CLI text. Provide exactly one of `file`, `paths` (after changing several files: each is checked with what it imports) or `source`. What imports a file is not checked; `medaka_preview_edit` does that."
+    "Type-check Medaka: diagnostics with codes, ranges (0-based, UTF-16) and `fix` edits. Use it instead of `medaka check`. Give one of `file`, `paths` or `source`. Files that import the checked one are not checked; `medaka_preview_edit` does that."
     medakaCheckSchema
     runCheckTool,
   McpTool
     "medaka_type_at"
-    "FIRST CHOICE for \"what type is this\" instead of re-deriving it by hand — infer the type/scheme at a position (stateless hover). Give `file` plus `line` and either `col` (0-based UTF-16 code units) or `symbol` (a name to locate on that line — no column counting); returns `<name> : <type>`. A miss names the identifiers actually on that line instead of a bare empty result."
+    "The type of the name at a position, as `name : type`. Give `file`, `line`, and `col` or `symbol`."
     medakaTypeAtSchema
     runTypeAtTool,
   McpTool
@@ -427,22 +428,22 @@ mcpTools = [
     runExplainDispatchTool,
   McpTool
     "medaka_symbols"
-    "FIRST CHOICE for a file's outline, and for finding a declaration by name, instead of grepping for `data`/`impl`/`fn` headers. Give `file` alone for its top-level declarations with source ranges; parse-only, so it works even on a file with type errors. One entry per multi-clause function, not one-per-clause. Incomplete source returns recoverable declarations; structuredContent reports completeness, invalid regions and diagnostics. Give `query` to search the whole project (or `scope`: library) for a name: each row has a signature, a doc comment, a location and a `handle` that medaka_definition, medaka_references and medaka_implementations take."
+    "With `file`: its outline, even when it has errors. With `query`: finds declarations by name in the whole project, or the library, with signature, location and a `handle` that other tools take. Use it instead of grepping for a declaration."
     symbolsSchema
     runSymbolsTool,
   McpTool
     "medaka_definition"
-    "FIRST CHOICE for \"where is X defined\" instead of grepping — go-to-definition across files, the standard library included, resolved by binder and not by spelling. Give `file` plus `line` and either `col` (0-based UTF-16 code units) or `symbol` (a name to locate on that line — no column counting), or a `handle` from medaka_symbols. One location per name: a function's signature, a method's declaration in its interface (medaka_implementations lists the `impl`s). A name with several candidates returns them all, marked ambiguous. A miss names the identifiers actually on that line."
+    "Where a name is defined, across files and the standard library, by binder and not by spelling. Give `file`, `line`, and `col` or `symbol`; or a `handle`. Several candidates are all returned and marked ambiguous."
     definitionSchema
     (stateless DefinitionAnswer definitionReply),
   McpTool
     "medaka_references"
-    "FIRST CHOICE for \"find every use of X\" instead of grep — resolves by BINDER IDENTITY, not spelling, so it is correct under shadowing, import aliasing, and same-name-in-different-modules, where grep is not. Give `file` plus 0-based `line` and UTF-16 `col` or a `symbol` on that line, or a `handle` from medaka_symbols; optional `includeDeclaration` (default true). Project-wide, import members included; never descends into stdlib bodies. An array is complete; an object with `incomplete` says what may be missing."
+    "Every use of a name in the project, by binder: right under shadowing, aliases and equal names, where grep is not. Give `file`, `line`, and `col` or `symbol`; or a `handle`. An array is complete; an object with `incomplete` says what may be missing."
     referencesSchema
     (stateless ReferencesAnswer referencesReply),
   McpTool
     "medaka_implementations"
-    "FIRST CHOICE for \"which `impl`s are there\" instead of grepping `impl` — the instances of an interface, of a type, or of one interface method (with its clause, or `usesDefault`), derived instances and the standard library's included. Give a position as for medaka_definition, or a `handle` from medaka_symbols."
+    "The `impl`s of an interface, a type or one interface method, derived and library ones included. Give a position or a `handle`."
     implementationsSchema
     (stateless ImplementationsAnswer implementationsReply),
   McpTool
@@ -457,12 +458,12 @@ mcpTools = [
     (proposing renameReply),
   McpTool
     "medaka_fmt"
-    "FIRST CHOICE for formatting Medaka source instead of shelling out to `medaka fmt`. Provide exactly one of `file` or `source`. NEVER writes to disk — apply the returned text yourself. Pass `check: true` for a clean/dirty verdict only (no full text), or `edits: true` with `file` for the changed lines only, as edits with the file's `digest`."
+    "Format Medaka source. Give `file` or `source`. Writes nothing: apply the returned text, or with `edits` the changed lines, yourself."
     medakaFmtSchema
     runFmtTool,
   McpTool
     "medaka_lint"
-    "FIRST CHOICE for style-linting Medaka source instead of shelling out to `medaka lint`. Give `paths` (array of file paths); narrow with comma-separated `deny`/`only`/`disable`. Report-only (no autofix) — same diagnostic schema as `medaka_check`."
+    "Style findings for `paths`, in the form of `medaka_check`'s diagnostics."
     medakaLintSchema
     runLintTool,
   McpTool "medaka_test" mcpTestDescription medakaTestSchema runTestTool,
@@ -612,7 +613,7 @@ medakaCheckSchema = jObject [
         "file",
         jObject [
           ("type", JString "string"),
-          ("description", JString "Path to a .mdk file to check."),
+          ("description", JString "One .mdk file."),
         ],
       ),
       (
@@ -622,8 +623,7 @@ medakaCheckSchema = jObject [
           ("items", jObject [("type", JString "string")]),
           (
             "description",
-            JString
-              "Paths to several .mdk files to check; a file that more than one of them imports is reported once.",
+            JString "Several .mdk files, each with what it imports.",
           ),
         ],
       ),
@@ -633,7 +633,7 @@ medakaCheckSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString "Inline Medaka source to check (no file on disk).",
+            JString "Source text instead of a file.",
           ),
         ],
       ),
@@ -876,7 +876,7 @@ medakaTypeAtSchema = jObject [
         "file",
         jObject [
           ("type", JString "string"),
-          ("description", JString "Path to the .mdk file to query."),
+          ("description", JString "The .mdk file."),
         ],
       ),
       (
@@ -885,7 +885,7 @@ medakaTypeAtSchema = jObject [
           ("type", JString "integer"),
           (
             "description",
-            JString "0-based line of the position (LSP-style, first line is 0).",
+            JString "0-based.",
           ),
         ],
       ),
@@ -895,8 +895,7 @@ medakaTypeAtSchema = jObject [
           ("type", JString "integer"),
           (
             "description",
-            JString
-              "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one.",
+            JString "0-based, in UTF-16 units.",
           ),
         ],
       ),
@@ -906,8 +905,7 @@ medakaTypeAtSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString
-              "Name to locate on 'line' instead of counting columns — resolved server-side against the line's own text. Alternative to 'col' — provide exactly one.",
+            JString "The name on `line`, instead of `col`.",
           ),
         ],
       ),
@@ -1177,8 +1175,7 @@ medakaFmtSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString
-              "Path to a .mdk file to format. READ ONLY — the file is never written; the formatted text is returned for the caller to apply.",
+            JString "The .mdk file; it is not written.",
           ),
         ],
       ),
@@ -1188,7 +1185,7 @@ medakaFmtSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString "Inline Medaka source to format (no file on disk).",
+            JString "Source text instead of a file.",
           ),
         ],
       ),
@@ -1198,8 +1195,7 @@ medakaFmtSchema = jObject [
           ("type", JString "boolean"),
           (
             "description",
-            JString
-              "If true, report clean/dirty instead of returning the formatted text (default false).",
+            JString "Only say whether it is formatted.",
           ),
         ],
       ),
@@ -1210,7 +1206,7 @@ medakaFmtSchema = jObject [
           (
             "description",
             JString
-              "With 'file': if true, return only the changed lines as {range, replacement} edits, with the digest of the text they are for (default false).",
+              "With `file`: return only the changed lines, as edits with the file's `digest`.",
           ),
         ],
       ),
@@ -1332,7 +1328,7 @@ medakaLintSchema = jObject [
         jObject [
           ("type", JString "array"),
           ("items", jObject [("type", JString "string")]),
-          ("description", JString "Paths to .mdk files to lint."),
+          ("description", JString "The .mdk files."),
         ],
       ),
       (
@@ -1341,8 +1337,7 @@ medakaLintSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString
-              "Comma-separated rule names to promote to error severity (mirrors --deny).",
+            JString "Rule names, by comma, to report as errors.",
           ),
         ],
       ),
@@ -1352,8 +1347,7 @@ medakaLintSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString
-              "Comma-separated rule names to keep, dropping findings from every other rule (mirrors --only).",
+            JString "Rule names, by comma, to report alone.",
           ),
         ],
       ),
@@ -1363,8 +1357,7 @@ medakaLintSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString
-              "Comma-separated rule names to suppress (mirrors --disable).",
+            JString "Rule names, by comma, to leave out.",
           ),
         ],
       ),
@@ -1564,7 +1557,7 @@ mcpTestCaveat engines
 
 mcpTestDescription : String
 mcpTestDescription =
-  "FIRST CHOICE for running a file's doctests/property tests instead of `medaka test` via Bash. Give `file`. Runs under the native backend by default, like `medaka test` (one clang build per call); optional `engine` \"eval\" runs the interpreter instead. Bare `test \"…\"` decls are NOT run here."
+  "Run one file's doctests and property tests; each call is a native build unless `engine` is \"eval\". `test` blocks are NOT run here."
 
 -- inputSchema: `file` (path), required.
 medakaTestSchema : Json
@@ -1579,8 +1572,7 @@ medakaTestSchema = jObject [
           ("type", JString "string"),
           (
             "description",
-            JString
-              "Path to the .mdk file whose doctests (and property tests, if any) to run.",
+            JString "The .mdk file.",
           ),
         ],
       ),
@@ -1591,8 +1583,7 @@ medakaTestSchema = jObject [
           ("enum", jArray [JString "native", JString "eval"]),
           (
             "description",
-            JString
-              "Execution engine for doctests and property tests. Default \"native\" (what `medaka test` defaults to); \"eval\" runs the interpreter.",
+            JString "\"native\" is the default.",
           ),
         ],
       ),

@@ -1,9 +1,9 @@
 # META
-source_lines=71
+source_lines=178
 stages=DESUGAR,MARK
 # SOURCE
 {- | The process's environment: its variables, arguments, working directory
-   and executable.
+   and executable, and the machine it runs on.
 
    The primitives `getEnv`, `environment`, `args`, `currentDir` and
    `executablePath` are in scope without an import. This module gives each a
@@ -18,10 +18,14 @@ stages=DESUGAR,MARK
    ```
 
    Reading a variable needs the `Env` effect for that variable's name, and
-   listing them needs it for every name. -}
+   listing them needs it for every name. No function here changes a variable
+   of the running process: `override` makes the list of variables for a child
+   that `process.run` starts. -}
 
 import env_host as Host
 import io_error.{IoError, fromHostText}
+import list.{lookup, reverse, unique}
+import string.{splitOnce}
 
 -- # Variables
 
@@ -54,6 +58,57 @@ export
 vars : Unit -> <Env> List (String, String)
 vars () = environment ()
 
+{- | The variables of `base` with those of `changes` added, or replaced where
+   `base` has them.
+
+   It builds the environment of a child process, which may not name a
+   variable twice. The variables of `base` keep their order, and new ones
+   follow. When `changes` names a variable twice the later value is used, and
+   when `base` does the earlier.
+
+   ```medaka
+   import env as Env
+   import process.{SpawnOptions(..), inheritOptions, run}
+
+   main =
+     let base = inheritOptions ()
+     let options = { base |
+       arguments = ["-c", "echo $GREETING"],
+       environment = Env.override [("GREETING", "hello")] base.environment,
+     }
+     println (map (result => result.out) (run "/bin/sh" options))
+   ```
+
+   > override [("LANG", "C"), ("HOME", "/srv")] [("HOME", "/root"), ("PATH", "/bin")]
+   [("HOME", "/srv"), ("PATH", "/bin"), ("LANG", "C")] -}
+export
+override : List (String, String) ->
+  List (String, String) ->
+  List (String, String)
+override changes base =
+  let latest = reverse changes ++ base
+  filterMap
+    (name => map (value => (name, value)) (lookup name latest))
+    (unique (map fst (base ++ changes)))
+
+{- | The user's home directory: the value of `HOME`, or `None` when it is unset
+   or empty. -}
+export
+homeDir : Unit -> <Env "HOME"> Option String
+homeDir () = nonEmpty (getEnv "HOME")
+
+{- | The directory for temporary files: the value of `TMPDIR`, or `/tmp` when it
+   is unset or empty.
+
+   `temp.createFileIn` makes a file there that no other program can guess. -}
+export
+tempDir : Unit -> <Env "TMPDIR"> String
+tempDir () = optionOr "/tmp" (nonEmpty (getEnv "TMPDIR"))
+
+nonEmpty : Option String -> Option String
+nonEmpty (Some "") = None
+nonEmpty value = value
+
 -- # The process
 
 {- | The command-line arguments after the program name. -}
@@ -73,33 +128,145 @@ currentDir () = mapErr fromHostText (Host.currentDirRaw ())
 export
 executablePath : Unit -> <Env> String
 executablePath () = Host.executablePathRaw ()
+
+{- | The number the system knows this process by. -}
+export
+pid : Unit -> <Env> Int
+pid () = processIdRaw ()
+
+-- # The machine
+
+{- | An operating system. `OtherOs` carries the name of one that has no
+   constructor of its own. -}
+public export data Os = Linux | MacOs | OtherOs String deriving (Eq, Debug)
+
+{- | A processor type. `OtherArch` carries the name of one that has no
+   constructor of its own. -}
+public export data Arch = X86_64 | Arm64 | OtherArch String deriving (Eq, Debug)
+
+{- | The operating system this program was built for. A program built for the
+   browser has `OtherOs "wasm"`. -}
+export
+os : Os
+os = match snd target
+  "linux" => Linux
+  "macos" => MacOs
+  name => OtherOs name
+
+{- | The processor type this program was built for. A program built for the
+   browser has `OtherArch "wasm32"`. -}
+export
+arch : Arch
+arch = match fst target
+  "x86_64" => X86_64
+  "arm64" => Arm64
+  name => OtherArch name
+
+-- The processor type and the operating system, by the runtime's names.
+target : (String, String)
+target = optionOr ("unknown", "unknown") (splitOnce "-" (buildTarget ()))
+
+{- | The name the system reports for this machine, or the empty text when it
+   reports none. -}
+export
+hostName : Unit -> <Env> String
+hostName () = hostNameRaw ()
+
+{- | How many processors this process may use, at least 1.
+
+   On Linux it counts the processors the process is allowed to run on, which can
+   be fewer than the machine has. It does not see a limit on processor time,
+   such as a container's CPU quota. -}
+export
+cpuCount : Unit -> <Env> Int
+cpuCount () = cpuCountRaw ()
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("env_host") "Host"))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false) (mem "unique" false))))
+(DUse false (UseGroup ("string") ((mem "splitOnce" false))))
 (DTypeSig true "get" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "get" ((PVar "name")) (EApp (EVar "getEnv") (EVar "name")))
 (DTypeSig true "getOr" (TyFun (TyNamed "name" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "Env" (name "name"))) None (TyCon "String")))))
 (DFunDef false "getOr" ((PVar "name") (PVar "fallback")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EVar "getEnv") (EVar "name"))))
 (DTypeSig true "vars" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "vars" ((PLit LUnit)) (EApp (EVar "environment") (ELit LUnit)))
+(DTypeSig true "override" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "override" ((PVar "changes") (PVar "base")) (EBlock (DoLet false false (PVar "latest") (EBinOp "++" (EApp (EVar "reverse") (EVar "changes")) (EVar "base"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "value")) (ETuple (EVar "name") (EVar "value")))) (EApp (EApp (EVar "lookup") (EVar "name")) (EVar "latest"))))) (EApp (EVar "unique") (EApp (EApp (EVar "map") (EVar "fst")) (EBinOp "++" (EVar "base") (EVar "changes"))))))))
+(DTypeSig true "homeDir" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "HOME")) None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "homeDir" ((PLit LUnit)) (EApp (EVar "nonEmpty") (EApp (EVar "getEnv") (ELit (LString "HOME")))))
+(DTypeSig true "tempDir" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "TMPDIR")) None (TyCon "String"))))
+(DFunDef false "tempDir" ((PLit LUnit)) (EApp (EApp (EVar "optionOr") (ELit (LString "/tmp"))) (EApp (EVar "nonEmpty") (EApp (EVar "getEnv") (ELit (LString "TMPDIR"))))))
+(DTypeSig false "nonEmpty" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "nonEmpty" ((PCon "Some" (PLit (LString "")))) (EVar "None"))
+(DFunDef false "nonEmpty" ((PVar "value")) (EVar "value"))
 (DTypeSig true "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "args" ((PLit LUnit)) (EApp (EVar "Host.argsRaw") (ELit LUnit)))
 (DTypeSig true "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "currentDir" ((PLit LUnit)) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "Host.currentDirRaw") (ELit LUnit))))
 (DTypeSig true "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
 (DFunDef false "executablePath" ((PLit LUnit)) (EApp (EVar "Host.executablePathRaw") (ELit LUnit)))
+(DTypeSig true "pid" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
+(DFunDef false "pid" ((PLit LUnit)) (EApp (EVar "processIdRaw") (ELit LUnit)))
+(DData Public "Os" () ((variant "Linux" (ConPos)) (variant "MacOs" (ConPos)) (variant "OtherOs" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Os")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Linux") (PCon "Linux")) () (EVar "True")) (arm (PTuple (PCon "MacOs") (PCon "MacOs")) () (EVar "True")) (arm (PTuple (PCon "OtherOs" (PVar "$der$a0")) (PCon "OtherOs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Os")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Linux") () (ELit (LString "Linux"))) (arm (PCon "MacOs") () (ELit (LString "MacOs"))) (arm (PCon "OtherOs" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OtherOs ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "Arch" () ((variant "X86_64" (ConPos)) (variant "Arm64" (ConPos)) (variant "OtherArch" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Arch")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "X86_64") (PCon "X86_64")) () (EVar "True")) (arm (PTuple (PCon "Arm64") (PCon "Arm64")) () (EVar "True")) (arm (PTuple (PCon "OtherArch" (PVar "$der$a0")) (PCon "OtherArch" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Arch")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "X86_64") () (ELit (LString "X86_64"))) (arm (PCon "Arm64") () (ELit (LString "Arm64"))) (arm (PCon "OtherArch" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OtherArch ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DTypeSig true "os" (TyCon "Os"))
+(DFunDef false "os" () (EMatch (EApp (EVar "snd") (EVar "target")) (arm (PLit (LString "linux")) () (EVar "Linux")) (arm (PLit (LString "macos")) () (EVar "MacOs")) (arm (PVar "name") () (EApp (EVar "OtherOs") (EVar "name")))))
+(DTypeSig true "arch" (TyCon "Arch"))
+(DFunDef false "arch" () (EMatch (EApp (EVar "fst") (EVar "target")) (arm (PLit (LString "x86_64")) () (EVar "X86_64")) (arm (PLit (LString "arm64")) () (EVar "Arm64")) (arm (PVar "name") () (EApp (EVar "OtherArch") (EVar "name")))))
+(DTypeSig false "target" (TyTuple (TyCon "String") (TyCon "String")))
+(DFunDef false "target" () (EApp (EApp (EVar "optionOr") (ETuple (ELit (LString "unknown")) (ELit (LString "unknown")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "-"))) (EApp (EVar "buildTarget") (ELit LUnit)))))
+(DTypeSig true "hostName" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DFunDef false "hostName" ((PLit LUnit)) (EApp (EVar "hostNameRaw") (ELit LUnit)))
+(DTypeSig true "cpuCount" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
+(DFunDef false "cpuCount" ((PLit LUnit)) (EApp (EVar "cpuCountRaw") (ELit LUnit)))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseAlias ("env_host") "Host"))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false) (mem "unique" false))))
+(DUse false (UseGroup ("string") ((mem "splitOnce" false))))
 (DTypeSig true "get" (TyFun (TyNamed "name" (TyCon "String")) (TyEffect ((atom "Env" (name "name"))) None (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "get" ((PVar "name")) (EApp (EVar "getEnv") (EVar "name")))
 (DTypeSig true "getOr" (TyFun (TyNamed "name" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "Env" (name "name"))) None (TyCon "String")))))
 (DFunDef false "getOr" ((PVar "name") (PVar "fallback")) (EApp (EApp (EVar "optionOr") (EVar "fallback")) (EApp (EVar "getEnv") (EVar "name"))))
 (DTypeSig true "vars" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "vars" ((PLit LUnit)) (EApp (EVar "environment") (ELit LUnit)))
+(DTypeSig true "override" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
+(DFunDef false "override" ((PVar "changes") (PVar "base")) (EBlock (DoLet false false (PVar "latest") (EBinOp "++" (EApp (EVar "reverse") (EVar "changes")) (EVar "base"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "value")) (ETuple (EVar "name") (EVar "value")))) (EApp (EApp (EVar "lookup") (EVar "name")) (EVar "latest"))))) (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EBinOp "++" (EVar "base") (EVar "changes"))))))))
+(DTypeSig true "homeDir" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "HOME")) None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "homeDir" ((PLit LUnit)) (EApp (EVar "nonEmpty") (EApp (EVar "getEnv") (ELit (LString "HOME")))))
+(DTypeSig true "tempDir" (TyFun (TyCon "Unit") (TyEffect ((atom "Env" "TMPDIR")) None (TyCon "String"))))
+(DFunDef false "tempDir" ((PLit LUnit)) (EApp (EApp (EVar "optionOr") (ELit (LString "/tmp"))) (EApp (EVar "nonEmpty") (EApp (EVar "getEnv") (ELit (LString "TMPDIR"))))))
+(DTypeSig false "nonEmpty" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "nonEmpty" ((PCon "Some" (PLit (LString "")))) (EVar "None"))
+(DFunDef false "nonEmpty" ((PVar "value")) (EVar "value"))
 (DTypeSig true "args" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "args" ((PLit LUnit)) (EApp (EVar "Host.argsRaw") (ELit LUnit)))
 (DTypeSig true "currentDir" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "String")))))
 (DFunDef false "currentDir" ((PLit LUnit)) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "Host.currentDirRaw") (ELit LUnit))))
 (DTypeSig true "executablePath" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
 (DFunDef false "executablePath" ((PLit LUnit)) (EApp (EVar "Host.executablePathRaw") (ELit LUnit)))
+(DTypeSig true "pid" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
+(DFunDef false "pid" ((PLit LUnit)) (EApp (EVar "processIdRaw") (ELit LUnit)))
+(DData Public "Os" () ((variant "Linux" (ConPos)) (variant "MacOs" (ConPos)) (variant "OtherOs" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Os")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Linux") (PCon "Linux")) () (EVar "True")) (arm (PTuple (PCon "MacOs") (PCon "MacOs")) () (EVar "True")) (arm (PTuple (PCon "OtherOs" (PVar "$der$a0")) (PCon "OtherOs" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Os")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Linux") () (ELit (LString "Linux"))) (arm (PCon "MacOs") () (ELit (LString "MacOs"))) (arm (PCon "OtherOs" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OtherOs ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DData Public "Arch" () ((variant "X86_64" (ConPos)) (variant "Arm64" (ConPos)) (variant "OtherArch" (ConPos (TyCon "String")))) ())
+(DImpl true "Eq" ((TyCon "Arch")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "X86_64") (PCon "X86_64")) () (EVar "True")) (arm (PTuple (PCon "Arm64") (PCon "Arm64")) () (EVar "True")) (arm (PTuple (PCon "OtherArch" (PVar "$der$a0")) (PCon "OtherArch" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DImpl true "Debug" ((TyCon "Arch")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "X86_64") () (ELit (LString "X86_64"))) (arm (PCon "Arm64") () (ELit (LString "Arm64"))) (arm (PCon "OtherArch" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "OtherArch ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
+(DTypeSig true "os" (TyCon "Os"))
+(DFunDef false "os" () (EMatch (EApp (EVar "snd") (EVar "target")) (arm (PLit (LString "linux")) () (EVar "Linux")) (arm (PLit (LString "macos")) () (EVar "MacOs")) (arm (PVar "name") () (EApp (EVar "OtherOs") (EVar "name")))))
+(DTypeSig true "arch" (TyCon "Arch"))
+(DFunDef false "arch" () (EMatch (EApp (EVar "fst") (EVar "target")) (arm (PLit (LString "x86_64")) () (EVar "X86_64")) (arm (PLit (LString "arm64")) () (EVar "Arm64")) (arm (PVar "name") () (EApp (EVar "OtherArch") (EVar "name")))))
+(DTypeSig false "target" (TyTuple (TyCon "String") (TyCon "String")))
+(DFunDef false "target" () (EApp (EApp (EVar "optionOr") (ETuple (ELit (LString "unknown")) (ELit (LString "unknown")))) (EApp (EApp (EVar "splitOnce") (ELit (LString "-"))) (EApp (EVar "buildTarget") (ELit LUnit)))))
+(DTypeSig true "hostName" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "String"))))
+(DFunDef false "hostName" ((PLit LUnit)) (EApp (EVar "hostNameRaw") (ELit LUnit)))
+(DTypeSig true "cpuCount" (TyFun (TyCon "Unit") (TyEffect ("Env") None (TyCon "Int"))))
+(DFunDef false "cpuCount" ((PLit LUnit)) (EApp (EVar "cpuCountRaw") (ELit LUnit)))

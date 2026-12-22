@@ -594,14 +594,24 @@ Differences between two sequences, and between two texts in the unified format t
 
 ## [`env`](env.md)
 
-The process's environment: its variables, arguments, working directory and executable.
+The process's environment: its variables, arguments, working directory and executable, and the machine it runs on.
 
 - [`get`](env.md#get): `(name : String) -> <Env name> Option String`
 - [`getOr`](env.md#getor): `(name : String) -> String -> <Env name> String`
 - [`vars`](env.md#vars): `Unit -> <Env> List (String, String)`
+- [`override`](env.md#override): `List (String, String) -> List (String, String) -> List (String, String)`
+- [`homeDir`](env.md#homedir): `Unit -> <Env "HOME"> Option String`
+- [`tempDir`](env.md#tempdir): `Unit -> <Env "TMPDIR"> String`
 - [`args`](env.md#args): `Unit -> List String`
 - [`currentDir`](env.md#currentdir): `Unit -> <Env> Result IoError String`
 - [`executablePath`](env.md#executablepath): `Unit -> <Env> String`
+- [`pid`](env.md#pid): `Unit -> <Env> Int`
+- [`Os`](env.md#os): `data Os`
+- [`Arch`](env.md#arch): `data Arch`
+- [`os`](env.md#os-1): `Os`
+- [`arch`](env.md#arch-1): `Arch`
+- [`hostName`](env.md#hostname): `Unit -> <Env> String`
+- [`cpuCount`](env.md#cpucount): `Unit -> <Env> Int`
 
 ## [`env_host`](env_host.md)
 
@@ -1641,6 +1651,10 @@ The host primitives.
 - [`executablePath`](runtime.md#executablepath): `Unit -> <Env> String`
 - [`currentDir`](runtime.md#currentdir): `Unit -> <Env> Result String String`
 - [`environment`](runtime.md#environment): `Unit -> <Env> List (String, String)`
+- [`buildTarget`](runtime.md#buildtarget): `Unit -> String`
+- [`processIdRaw`](runtime.md#processidraw): `Unit -> <Env> Int`
+- [`hostNameRaw`](runtime.md#hostnameraw): `Unit -> <Env> String`
+- [`cpuCountRaw`](runtime.md#cpucountraw): `Unit -> <Env> Int`
 - [`runCommand`](runtime.md#runcommand): `(program : String) -> List String -> <Exec program> Result String (Int, String, String)`
 - [`runCommandBatch`](runtime.md#runcommandbatch): `(program : String) -> Int -> List (List String) -> <Exec program> List (Result String (Int, String, String))`
 - [`exit`](runtime.md#exit): `Int -> a`
@@ -1659,8 +1673,6 @@ The host primitives.
 - [`netSetTimeout`](runtime.md#netsettimeout): `Socket h -> Int -> <Net h> Result String Unit`
 - [`socketFd`](runtime.md#socketfd): `Socket h -> Int`
 - [`listenSocketFd`](runtime.md#listensocketfd): `ListenSocket a -> Int`
-- [`pdsSignalStart`](runtime.md#pdssignalstart): `Unit -> <Signal> Result String Int`
-- [`pdsSignalRequested`](runtime.md#pdssignalrequested): `Unit -> <Signal> Bool`
 - [`ioPoll`](runtime.md#iopoll): `Array Int -> Array Int -> Int -> <Clock> Result String (Array Int)`
 - [`netSetNonblock`](runtime.md#netsetnonblock): `Socket h -> Bool -> <Net h> Result String Unit`
 - [`netSetNonblockListener`](runtime.md#netsetnonblocklistener): `ListenSocket a -> Bool -> <Net a> Result String Unit`
@@ -1858,6 +1870,16 @@ An immutable set of distinct elements, ordered by `Ord`.
 - [`isSubsetOf`](set.md#issubsetof): `Ord a => Set a -> Set a -> Bool`
 - [`wellFormed`](set.md#wellformed): `Ord a => Set a -> Bool`
 
+## [`signal`](signal.md)
+
+Signals: the short messages by which the operating system, or another program, asks this one to do something, most often to end.
+
+- [`Signal`](signal.md#signal-1): `data Signal`
+- [`Watch`](signal.md#watch): `data Watch  -- abstract: the constructors are not exported`
+- [`withCancel`](signal.md#withcancel): `List Signal -> (CancelToken -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)`
+- [`withWatch`](signal.md#withwatch): `List Signal -> (Watch -> Async <Clock, Signal | e> (Result IoError a)) -> Async <Clock, Signal | e> (Result IoError a)`
+- [`next`](signal.md#next): `Watch -> Async <Clock, Signal | e> (Option Signal)`
+
 ## [`stdio_async`](stdio_async.md)
 
 The program's own standard input and output as a byte channel, for the async scheduler.
@@ -1950,6 +1972,34 @@ Private temporary files and directories in a caller-selected directory.
 - [`createFileIn`](temp.md#createfilein): `String -> <Rand, FileWrite> Result IoError String`
 - [`createDirIn`](temp.md#createdirin): `String -> <Rand, FileWrite> Result IoError String`
 - [`withFileIn`](temp.md#withfilein): `String -> (String -> <e> Result IoError a) -> <Rand, FileWrite | e> Result IoError a`
+
+## [`term`](term.md)
+
+What the program's three standard streams are connected to: a terminal or something else, how big the terminal is, and whether to color text written there.
+
+- [`Stream`](term.md#stream): `data Stream (e : Effect)  -- abstract: the constructors are not exported`
+- [`stdin`](term.md#stdin): `Stream <Stdin>`
+- [`stdout`](term.md#stdout): `Stream <Stdout>`
+- [`stderr`](term.md#stderr): `Stream <Stderr>`
+- [`connected`](term.md#connected): `Stream e -> <e> Bool`
+- [`Size`](term.md#size): `data Size`
+- [`size`](term.md#size-1): `Stream e -> <e> Option Size`
+- [`colorEnabled`](term.md#colorenabled): `Stream e -> <Env "NO_COLOR", Env "FORCE_COLOR", Env "TERM" | e> Bool`
+
+## [`term.style`](term.style.md)
+
+Text with colors and attributes such as bold, for a terminal.
+
+- [`Color`](term.style.md#color): `data Color`
+- [`Style`](term.style.md#style): `data Style  -- abstract: the constructors are not exported`
+- [`bold`](term.style.md#bold): `Style`
+- [`dim`](term.style.md#dim): `Style`
+- [`italic`](term.style.md#italic): `Style`
+- [`underline`](term.style.md#underline): `Style`
+- [`inverse`](term.style.md#inverse): `Style`
+- [`color`](term.style.md#color-1): `Color -> Style`
+- [`background`](term.style.md#background): `Color -> Style`
+- [`paint`](term.style.md#paint): `Bool -> Style -> String -> String`
 
 ## [`test`](test.md)
 

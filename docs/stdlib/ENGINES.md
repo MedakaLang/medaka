@@ -85,6 +85,9 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `executablePath` | refused | real | refused | real | real | real |
 | `currentDir` | refused | real | refused | real | refused | real |
 | `environment` | refused | real | refused | real | refused | real |
+| `processIdRaw` | canned | real | canned | real | refused | real |
+| `hostNameRaw` | canned | real | canned | real | refused | real |
+| `cpuCountRaw` | canned | real | canned | real | refused | real |
 | `buildFingerprint` | refused | real | refused | real | refused | real |
 | `buildCommit` | refused | real | refused | real | refused | real |
 | `buildDate` | refused | real | refused | real | refused | real |
@@ -119,8 +122,9 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `netSetTimeout` | refused | refused | refused | real | refused | refused |
 | `socketFd` | refused | refused | refused | real | refused | refused |
 | `listenSocketFd` | refused | refused | refused | real | refused | refused |
-| `pdsSignalStart` | refused | refused | refused | real | refused | real |
-| `pdsSignalRequested` | refused | refused | refused | real | refused | real |
+| `signalWatchRaw` | refused | refused | refused | real | refused | real |
+| `signalPendingRaw` | refused | refused | refused | real | refused | real |
+| `signalUnwatchRaw` | refused | refused | refused | real | refused | real |
 | `ioPoll` | refused | refused | refused | real | refused | real |
 | `netSetNonblock` | refused | refused | refused | real | refused | refused |
 | `netSetNonblockListener` | refused | refused | refused | real | refused | refused |
@@ -163,6 +167,9 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `processTryWriteRaw` | refused | refused | refused | real | refused | policy |
 | `processStreamFdRaw` | refused | refused | refused | real | refused | policy |
 | `processPidRaw` | refused | refused | refused | real | refused | policy |
+| `isTerminalFd` | real | real | real | real | canned | real |
+| `terminalWidthFd` | real | real | real | real | canned | real |
+| `terminalHeightFd` | real | real | real | real | canned | real |
 | `stdioOpenRaw` | refused | refused | refused | real | refused | refused |
 | `stdioTryReadRaw` | refused | refused | refused | real | refused | refused |
 | `stdioTryWriteRaw` | refused | refused | refused | real | refused | refused |
