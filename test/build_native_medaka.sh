@@ -941,7 +941,10 @@ esac
 # documented spelling, not from a measurement.
 PCG_CACHE_DIR="$MEDAKA_SCRATCH/medaka-thinlto-cache"
 PCG_OBJECT_CACHE_DIR="$MEDAKA_SCRATCH/medaka-partition-cache"
-PCG_OBJECT_CACHE_MAX="${MEDAKA_PARTITION_CACHE_MAX:-8192}"
+# Objects kept. A cold build of the emitter and the CLI writes about 2,250 (90 MB),
+# and every worktree that shares $MEDAKA_SCRATCH shares the directory. At 65,536
+# objects it holds about 5 GB.
+PCG_OBJECT_CACHE_MAX="${MEDAKA_PARTITION_CACHE_MAX:-65536}"
 case "$PCG_OBJECT_CACHE_MAX" in
   ''|*[!0-9]*) echo "MEDAKA_PARTITION_CACHE_MAX must be a non-negative integer" >&2; exit 1 ;;
 esac
@@ -1070,19 +1073,17 @@ pcg_cached_compile() {
   return 0
 }
 
+# Least recently used first: a hit touches its object. Sorting the directory costs
+# time proportional to its size and every build ends here, so the sort waits until
+# the count is an eighth over the cap, and then trims back to the cap.
 pcg_evict_objects() {
   [ -n "$PCG_OBJECT_CACHE_DIR" ] || return 0
   find "$PCG_OBJECT_CACHE_DIR" -name '.pcg.*' -type f -mtime +1 -delete 2>/dev/null || true
-  ls -1t "$PCG_OBJECT_CACHE_DIR" 2>/dev/null | {
-    _pcg_n=0
-    while IFS= read -r _pcg_name; do
-      case "$_pcg_name" in *.o) ;; *) continue ;; esac
-      _pcg_n=$((_pcg_n + 1))
-      [ "$_pcg_n" -le "$PCG_OBJECT_CACHE_MAX" ] && continue
-      _pcg_file="$PCG_OBJECT_CACHE_DIR/$_pcg_name"
-      rm -f "$_pcg_file" "${_pcg_file%.o}.sha" 2>/dev/null || true
-    done
-  }
+  _pcg_count="$(ls -f "$PCG_OBJECT_CACHE_DIR" 2>/dev/null | grep -c '\.o$')"
+  [ "$_pcg_count" -gt $(( PCG_OBJECT_CACHE_MAX + PCG_OBJECT_CACHE_MAX / 8 )) ] || return 0
+  ( cd "$PCG_OBJECT_CACHE_DIR" || exit 0
+    ls -1t | awk -v max="$PCG_OBJECT_CACHE_MAX" '
+      /\.o$/ && ++n > max { print; sub(/o$/, "sha"); print }' | xargs rm -f ) 2>/dev/null || true
 }
 
 # Digests of the files named on stdin, one `<digest>  <name>` line each, from as few
