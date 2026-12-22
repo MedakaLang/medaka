@@ -1,5 +1,5 @@
 # META
-source_lines=380
+source_lines=394
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP connections and name resolution.
@@ -32,6 +32,7 @@ import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
+import net.ip_addr.{IpAddr}
 import vector.{Vector, new, pushInPlace, toArray}
 import string.{contains, fromUtf8}
 import time.duration.{Duration, toMillis}
@@ -70,12 +71,25 @@ joinHostPort : String -> Int -> String
 joinHostPort host port =
   if contains ":" host then "[\{host}]:\{port}" else "\{host}:\{port}"
 
-{- | The numeric addresses a host name resolves to.
+{- | The addresses a host name resolves to.
 
-   `resolve "localhost"` gives `Ok ["127.0.0.1"]` or similar. -}
+   `resolve "localhost"` gives the loopback addresses, such as `127.0.0.1`
+   and `::1`, in an order the host's resolver chooses. -}
 export
-resolve : (host : String) -> <Net host> Result IoError (List String)
-resolve host = mapErr (fromHostTextAt host) (netResolve host)
+resolve : (host : String) -> <Net host> Result IoError (List IpAddr)
+resolve host =
+  flatMap (addressesOf host) (mapErr (fromHostTextAt host) (netResolve host))
+
+-- The extern answers with the resolver's numeric text, which always parses;
+-- a text that does not is reported rather than dropped.
+addressesOf : String -> List String -> Result IoError (List IpAddr)
+addressesOf host texts = match traverse IpAddr.parse texts
+  Some ips => Ok ips
+  None =>
+    Err
+      (fromHostTextAt
+        host
+        "the resolver answered \{debug texts}, which is not a list of IP addresses")
 
 {- | A connection to `host` on `port`.
 
@@ -388,6 +402,8 @@ serve lis handle = go ()
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
+(DUse false (UseGroup ("net" "ip_addr") ((mem "IpAddr" false))))
+(DUse false (UseAlias ("net" "ip_addr") "IpAddr"))
 (DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "toMillis" false))))
@@ -398,8 +414,10 @@ serve lis handle = go ()
 (DData Public "Shutdown" () ((variant "ShutdownRead" (ConPos)) (variant "ShutdownWrite" (ConPos)) (variant "ShutdownBoth" (ConPos))) ())
 (DTypeSig true "joinHostPort" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "joinHostPort" ((PVar "host") (PVar "port")) (EIf (EApp (EApp (EVar "contains") (ELit (LString ":"))) (EVar "host")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString "]:"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString "")))))
-(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "resolve" ((PVar "host")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "host"))) (EApp (EVar "netResolve") (EVar "host"))))
+(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "IpAddr"))))))
+(DFunDef false "resolve" ((PVar "host")) (EApp (EApp (EVar "flatMap") (EApp (EVar "addressesOf") (EVar "host"))) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "host"))) (EApp (EVar "netResolve") (EVar "host")))))
+(DTypeSig false "addressesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "IpAddr"))))))
+(DFunDef false "addressesOf" ((PVar "host") (PVar "texts")) (EMatch (EApp (EApp (EVar "traverse") (EVar "IpAddr.parse")) (EVar "texts")) (arm (PCon "Some" (PVar "ips")) () (EApp (EVar "Ok") (EVar "ips"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "host")) (EBinOp "++" (EBinOp "++" (ELit (LString "the resolver answered ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "texts")))) (ELit (LString ", which is not a list of IP addresses"))))))))
 (DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "host")))))))
 (DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EVar "netTcpConnect") (EVar "host")) (EVar "port"))))
 (DTypeSig true "listen" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "addr"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Listener") (TyVar "addr")))))))
@@ -463,6 +481,8 @@ serve lis handle = go ()
 (DUse false (UseGroup ("bytes") ((mem "Bytes" false) (mem "fromArrayAssumeByteDomain" false))))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false) (mem "fromHostTextAt" false) (mem "toHostText" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "reverse" false) (mem "take" false))))
+(DUse false (UseGroup ("net" "ip_addr") ((mem "IpAddr" false))))
+(DUse false (UseAlias ("net" "ip_addr") "IpAddr"))
 (DUse false (UseGroup ("vector") ((mem "Vector" false) (mem "new" false) (mem "pushInPlace" false) (mem "toArray" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromUtf8" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "Duration" false) (mem "toMillis" false))))
@@ -473,8 +493,10 @@ serve lis handle = go ()
 (DData Public "Shutdown" () ((variant "ShutdownRead" (ConPos)) (variant "ShutdownWrite" (ConPos)) (variant "ShutdownBoth" (ConPos))) ())
 (DTypeSig true "joinHostPort" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "joinHostPort" ((PVar "host") (PVar "port")) (EIf (EApp (EApp (EVar "contains") (ELit (LString ":"))) (EVar "host")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString "]:"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString ""))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "host"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EVar "port"))) (ELit (LString "")))))
-(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "resolve" ((PVar "host")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "host"))) (EApp (EVar "netResolve") (EVar "host"))))
+(DTypeSig true "resolve" (TyFun (TyNamed "host" (TyCon "String")) (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "IpAddr"))))))
+(DFunDef false "resolve" ((PVar "host")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "addressesOf") (EVar "host"))) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EVar "host"))) (EApp (EVar "netResolve") (EVar "host")))))
+(DTypeSig false "addressesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "List") (TyCon "IpAddr"))))))
+(DFunDef false "addressesOf" ((PVar "host") (PVar "texts")) (EMatch (EApp (EApp (EMethodRef "traverse") (EVar "IpAddr.parse")) (EVar "texts")) (arm (PCon "Some" (PVar "ips")) () (EApp (EVar "Ok") (EVar "ips"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EVar "fromHostTextAt") (EVar "host")) (EBinOp "++" (EBinOp "++" (ELit (LString "the resolver answered ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "texts")))) (ELit (LString ", which is not a list of IP addresses"))))))))
 (DTypeSig true "connect" (TyFun (TyNamed "host" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "host"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "host")))))))
 (DFunDef false "connect" ((PVar "host") (PVar "port")) (EApp (EApp (EVar "mapErr") (EApp (EVar "fromHostTextAt") (EApp (EApp (EVar "joinHostPort") (EVar "host")) (EVar "port")))) (EApp (EApp (EVar "netTcpConnect") (EVar "host")) (EVar "port"))))
 (DTypeSig true "listen" (TyFun (TyNamed "addr" (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ((atom "Net" (name "addr"))) None (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Listener") (TyVar "addr")))))))

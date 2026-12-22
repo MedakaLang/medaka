@@ -1,0 +1,124 @@
+-- Tests for `stdlib/net/socket_addr.mdk`.
+--
+-- The tables are written out by hand. The record is built and parsed
+-- through the qualifier, the way a caller writes it, so a clash between the
+-- constructor `SocketAddr` and the qualifier `SocketAddr.` shows up here.
+
+import net.ip_addr.{IpAddr}
+import net.socket_addr.{SocketAddr(..)}
+import test.{expectAll, expectEach, expectEqual, expectNone}
+import u8 as U8
+import u16 as U16
+
+at : IpAddr -> U16 -> SocketAddr
+at ip port = SocketAddr { ip = ip, port = port }
+
+-- The socket address of a valid address text and a port.
+sock : String -> U16 -> SocketAddr
+sock s port =
+  at (optionOrPanic "a test row's address parses: \{s}" (IpAddr.parse s)) port
+
+test "a record renders with brackets around IPv6 only" = expectAll [
+  expectEqual
+    "127.0.0.1:8080"
+    (display SocketAddr { ip = IpAddr.loopbackV4, port = 8080 }),
+  expectEqual "[::1]:8080" (display (at IpAddr.loopbackV6 8080)),
+  expectEqual "[::ffff:1.2.3.4]:80" (display (sock "::ffff:1.2.3.4" 80)),
+  expectEqual "0.0.0.0:0" (display (at IpAddr.unspecifiedV4 0)),
+  expectEqual "[2001:db8::1]:65535" (display (sock "2001:db8::1" 65535)),
+  expectEqual "SocketAddr [::1]:8080" (debug (at IpAddr.loopbackV6 8080)),
+]
+
+-- Each valid text and the record it reads as.
+valid : List (String, SocketAddr)
+valid = [
+  ("1.2.3.4:80", at (IpAddr.v4 1 2 3 4) 80),
+  ("[::1]:8080", at IpAddr.loopbackV6 8080),
+  ("0.0.0.0:0", at IpAddr.unspecifiedV4 0),
+  ("255.255.255.255:65535", sock "255.255.255.255" 65535),
+  ("[2001:DB8::1]:443", sock "2001:db8::1" 443),
+  ("[::ffff:10.0.0.1]:22", sock "::ffff:10.0.0.1" 22),
+]
+
+test "valid texts parse" =
+  expectEach
+    (map
+      (row =>
+        (fst row, expectEqual (Some (snd row)) (SocketAddr.parse (fst row))))
+      valid)
+
+test "a parsed text renders canonically" = expectAll [
+  expectEqual
+    (Some "[2001:db8::1]:443")
+    (map display (SocketAddr.parse "[2001:DB8:0::1]:443")),
+  expectEqual (Some "1.2.3.4:80") (map display (SocketAddr.parse "1.2.3.4:80")),
+]
+
+hostile : List String
+hostile = [
+  "::1:80",
+  "[::1]",
+  "[::1]:",
+  "[::1]:65536",
+  "[::1]:99999999999999999999",
+  "1.2.3.4",
+  "1.2.3.4:",
+  "1.2.3.4:080",
+  "1.2.3.4:00",
+  "1.2.3.4:+80",
+  "1.2.3.4:-80",
+  "1.2.3.4: 80",
+  "1.2.3.4:80 ",
+  "1.2.3.4:80x",
+  "1.2.3.4:80:90",
+  "1.2.3.4:0x50",
+  "1.2.3.4:８０",
+  "[1.2.3.4]:80",
+  "[fe80::1%eth0]:80",
+  "[::1]:80]",
+  "[::1]]:80",
+  "[[::1]]:80",
+  " [::1]:80",
+  "[ ::1]:80",
+  "010.0.0.1:80",
+  "localhost:80",
+  ":80",
+  "",
+]
+
+test "hostile texts are refused" =
+  expectEach (map (s => (s, expectNone (SocketAddr.parse s))) hostile)
+
+test "socket addresses compare by address, then port" = expectAll [
+  expectEqual Lt (compare (sock "1.2.3.4" 9999) (sock "1.2.3.5" 1)),
+  expectEqual Lt (compare (sock "1.2.3.4" 1) (sock "1.2.3.4" 2)),
+  expectEqual Lt (compare (sock "255.255.255.255" 65535) (sock "::" 0)),
+  expectEqual (sock "::1" 80) (sock "0::1" 80),
+  expectEqual (hash (sock "::1" 80)) (hash (sock "0:0::0:1" 80)),
+]
+
+-- Builds a socket address from generated numbers: IPv4 when `k` is even.
+socketFrom : Int -> Int -> Int -> SocketAddr
+socketFrom k a p =
+  let ip =
+    if isEven k then
+      IpAddr.v4
+        (U8.truncate a)
+        (U8.truncate (a / 256))
+        (U8.truncate (a / 65536))
+        (U8.truncate k)
+    else
+      IpAddr.v6
+        (U16.truncate a)
+        0
+        0
+        (U16.truncate k)
+        0
+        0
+        0
+        (U16.truncate (a * 31))
+  at ip (U16.truncate p)
+
+prop "parse reads the rendering back" (k : Int) (a : Int) (p : Int) =
+  let sa = socketFrom k a p
+  SocketAddr.parse (display sa) == Some sa

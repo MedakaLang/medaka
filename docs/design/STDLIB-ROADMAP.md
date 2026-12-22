@@ -289,10 +289,10 @@ of them), **missing**, **ring 2** (exists or should exist as a package).
 | Time | `Duration`, a UTC `DateTime` with milliseconds, date arithmetic, the weekday and the day of the year, ISO 8601, wall and monotonic clocks as `Float`, integer clocks | Go `time`, Elixir calendar types, Rust `Duration`/`Instant` | thin: no date-only or time-only type, no UTC offsets, one format |
 | Time zones | none | Go embeds or reads the system database; Elixir and Rust leave it to packages | ring 2 |
 | TCP and DNS | blocking and async, timeouts | Go `net` | solid; `MedakaLang/medaka#2928` (resolve blocks the scheduler) |
-| UDP, Unix sockets, address types | none; addresses are strings | Go `net`, Rust `net` (`IpAddr`, `SocketAddr`) | missing |
+| UDP, Unix sockets, address types | `net.ip_addr`, `net.socket_addr`, `net.ip_prefix`; no UDP or Unix-domain sockets | Go `net`, Rust `net` (`IpAddr`, `SocketAddr`) | partial: the address types are built |
 | HTTP | HTTP/1.1 framing: request parsing, response building and parsing | Go `net/http` | codec solid; client and URL are ring 2 by ruling; no server loop outside the PDS |
 | Concurrency | cooperative tasks on one thread, deadlines, descriptor waits | Go channels and `context`, Elixir `Task` | present: `async.deadline`, `async.cancel_token`, `async.channel` and `async.task` are shared by the process, standard-stream and network modules; by ruling M3 there is no timeout of an arbitrary task |
-| Hashing and crypto | SHA-256, SHA-1, HMAC-SHA-256, constant-time compare, OS entropy | Go `crypto/*`, Python `hashlib`/`hmac`/`secrets` | thin: no SHA-512, CRC-32; direction set by `MedakaLang/medaka#4440` (native crypto, Medaka versions under `crypto.experimental`) |
+| Hashing and crypto | SHA-256, SHA-1, HMAC-SHA-256, constant-time compare, OS entropy | Go `crypto/*`, Python `hashlib`/`hmac`/`secrets` | thin: no SHA-512; CRC-32 and CRC-32C are in `checksum`; direction set by `MedakaLang/medaka#4440` (native crypto, Medaka versions under `crypto.experimental`) |
 | Compression, archives | none; `gzip` is a sibling project | Go, Python and Zig ship them; Rust, Elm and Haskell `base` do not | ring 2 |
 | Databases | `sqlite` and `sqlite3` sibling projects | only Python ships a driver | ring 2 |
 | Logging | none | Go `log/slog`, Python `logging`, Elixir `Logger` | missing |
@@ -352,20 +352,22 @@ steps 1 to 3 built (the `Ascii` case mappings, Unicode case mapping, the `Ascii`
 
 ### Phase C: new modules
 
-State as of 2026-12-21: C1, C2, C4 and C7 are built. The rest of C3 to C10 are untouched.
+State as of 2026-12-21: C1, C2, C4, C7 and C10 are built, and part of C3 (the `parser`
+module), C8 (the address types) and C9 (the checksums). C5 is built only as far as `env`,
+and C6 is untouched.
 
 | # | Module | What it holds | Reference | Ring 1 test |
 |---|---|---|---|---|
 | C1 | `random` (**built**; the generator value is `random.generator`, approved by Val on 2026-12-21: `fromSeed`, `split`, and each draw of `random` as a function from a `Generator` to a value and the next `Generator`, drawing the stream that `setSeed` gives) | A generator as a value (seed in, value and seed out) over the existing SplitMix64; `shuffle`, `sample`, `choice`, `intBetween`, `floatBetween`, `bytes`; effectful conveniences in `<Rand>`; a separate entropy-backed `secureBytes` and `secureToken` | Elm `Random`, Python `random` and `secrets`, Go `math/rand/v2` | host floor, vocabulary |
 | C2 | `deque`, `heap`, `keyed_heap` (**built**; the heap is a leftist heap, so `merge` is cheap; every walk of both is chunked and returns at 100,000 elements under `medaka run`; the keyed variant is its own module, approved by Val on 2026-12-21: a `KeyedHeap k p v` over two maps, with `insertIfLower`, `alter`, `minView` and `atMostView`) | FIFO and double-ended queue (A1); a binary heap with `push`, `pop`, `peek`, `fromList`, and a keyed variant | Rust `VecDeque`/`BinaryHeap`, Python `heapq` | vocabulary |
-| C3 | `parser` | The character-level combinators from the `parsec` project, tests first; then `toml` rebuilt on it, with a writer | Elm `Parser`; `MedakaLang/medaka#2240` | toolchain |
+| C3 | `parser` (**the module is built**, approved by Val on 2026-12-21: pure parsers, the error is the one that got farthest into the input, `run` must read the whole input, recursion through `recursive`; moving `sqlite` onto it, deleting the `parsec` project, and `toml` are the later steps) | The character-level combinators from the `parsec` project, tests first; then `toml` rebuilt on it, with a writer | Elm `Parser`; `MedakaLang/medaka#2240` | toolchain |
 | C4 | `log` (**built**, approved by Val on 2026-12-21: a `Logger e` is a value the caller passes in, and its effect is its handler's, so there is no logging label and `silent` keeps a function pure; `atLevel`, `withFields`, `timed`; text and JSON line formats) | Levels, structured key and value fields, a handler that is a function, a default handler to stderr | Go `log/slog`, Elixir `Logger` | vocabulary: libraries must share it |
 | C5 | `env`, `signal` | List and set variables, working directory, process id, host name, platform, home directory; a general signal wait that replaces `pdsSignalStart` | Go `os` and `os/signal`, Rust `env` | host floor |
 | C6 | `term` | Is a terminal, width, ANSI styles that turn themselves off when output is not a terminal | Go `x/term` (a package there), Python `shutil.get_terminal_size` | toolchain: the compiler's own diagnostics |
 | C7 | `graph` (**built**, approved by Val on 2026-12-21: `reachable`, `stronglyConnected`, `topologicalSort`, `transpose` over a `Map k (List k)`, an edge meaning "depends on"; the compiler keeps its private string-keyed versions) | Strongly connected components and reachability promoted from `compiler/support` and generalized over the key type; topological sort | Haskell `Data.Graph`, Python `graphlib` | toolchain, and the default-to-stdlib rule |
-| C8 | `net` additions | UDP, Unix-domain sockets, `IpAddr` and `SocketAddr` with parsing, a resolve that does not block the scheduler | Go `net`, Rust `net` | host floor |
-| C9 | `crypto` additions | SHA-512 and SHA-384, CRC-32 (lives in the `gzip` project today), HMAC over any of the hashes | Go `crypto/*`, `hash/crc32` | finished standard. Sequenced by `MedakaLang/medaka#4440` |
-| C10 | `bench` | Run a function for a time budget, report time and allocation per run | Go `testing.B` | toolchain |
+| C8 | `net` additions (**the address types are built**, approved by Val on 2026-12-21: `net.ip_addr`, `net.socket_addr` and `net.ip_prefix`, with strict parsing and one `IpAddr` type for both families; the parts that need new primitives are open) | UDP, Unix-domain sockets, `IpAddr` and `SocketAddr` with parsing, a resolve that does not block the scheduler | Go `net`, Rust `net` | host floor |
+| C9 | `crypto` additions (**the checksums are built**, approved by Val on 2026-12-21, as `checksum.crc32` and `checksum.crc32c`, outside `crypto` because they are not cryptographic) | SHA-512 and SHA-384, CRC-32, HMAC over any of the hashes | Go `crypto/*`, `hash/crc32` | finished standard. Sequenced by `MedakaLang/medaka#4440` |
+| C10 | `benchmark` (**built**, approved by Val on 2026-12-21; `bench` is still a reserved word: `run` and `runWith` return a `Measurement` with the median time per run and the bytes allocated per run, `allocated` measures bytes only, `table` and `json` render; `run`, `runWith` and `allocated` are refused on Wasm, which has no allocation counter) | Run a function for a time budget, report time and allocation per run | Go `testing.B` | toolchain |
 
 ### Phase D: abstractions that need a design note first
 

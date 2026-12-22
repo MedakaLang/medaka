@@ -258,6 +258,20 @@ families = [
     floor = 4,
   },
   Family {
+    sub = "stdlib_net",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/net",
+    corpus = Dir "stdlib/net",
+    floor = 3,
+  },
+  Family {
+    sub = "stdlib_checksum",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/checksum",
+    corpus = Dir "stdlib/checksum",
+    floor = 2,
+  },
+  Family {
     sub = "prelude",
     stages = "types",
     spec = "file:stdlib/core.mdk",
