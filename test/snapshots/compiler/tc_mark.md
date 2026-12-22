@@ -1,5 +1,5 @@
 # META
-source_lines=1267
+source_lines=1268
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mark: the mark pass: rewrite a binding group's method references into marked occurrences
@@ -303,11 +303,12 @@ boundInsert : List String -> OrdMap String -> OrdMap String
 boundInsert [] b = b
 boundInsert (n :: rest) b = boundInsert rest (omInsert n "" b)
 
--- A let binder that `isNonexpansive` may generalize: every such binder must be able
+-- A let binder that may generalize: every such binder must be able
 -- to take dictionary parameters, since generalizing one over a class predicate without
 -- abstracting it would share one dictionary between uses at different types.  This
 -- runs before inference, without the constructor table, so it over-approximates
--- `isDeclaredCtorHead` by the head's spelling alone.  A candidate that does not
+-- `isDeclaredCtorHead` by the head's spelling alone and `valueObstacle` by taking
+-- every reference for a value.  A candidate that does not
 -- generalize with predicates abstracts nothing and its uses stay plain variables.
 localAbsCandidate : Expr -> Bool
 localAbsCandidate e = isSyntacticValue ctorHeadShaped e

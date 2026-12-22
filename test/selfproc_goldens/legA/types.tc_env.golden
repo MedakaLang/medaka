@@ -104,7 +104,6 @@ extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
 extendMethodRow : TcEnv -> String -> MethodSchemeRow -> TcEnv
 extendMethodRows : TcEnv -> List MethodSchemeRow -> TcEnv
-extendRecursiveVar : TcEnv -> String -> Int -> Scheme -> TcEnv
 extendTermBindings : TcEnv -> List (String, Scheme) -> TcEnv
 extendVar : TcEnv -> String -> Scheme -> TcEnv
 extendVars : TcEnv -> List (String, Scheme) -> TcEnv
@@ -277,7 +276,6 @@ qualKey : String -> String -> (String, String)
 rangedOver : GraphCtx -> EffLabel -> Bool -> Bool
 recordCandInfo : (Ident, String, RecordInfo) -> RecordInfo
 recordDeclaredElsewhere : TyConOrigin -> String -> RecordInfo -> Bool
-recursiveEnvBinding : Int -> Scheme -> EnvBinding
 reexportRenamed : (String, String) -> List (String, Ident) -> List (String, Ident)
 reexportedIfaceMethods : Map String (List (String, List String)) -> List Decl -> List (String, List String)
 reexportedIfaceMethodsOf : Map String (List (String, List String)) -> UsePath -> List (String, List String)

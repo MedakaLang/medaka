@@ -1,5 +1,5 @@
 # META
-source_lines=4192
+source_lines=4208
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -329,10 +329,26 @@ lowerBinop facts "&&" l r _ =
 lowerBinop facts "||" l r _ =
   CIf (lower facts l) (CLit (LBool True)) (lower facts r)
 lowerBinop facts "|>" l r _ = lower facts (EApp r l)
-lowerBinop facts ">>" l r _ = composeLam (lower facts l) (lower facts r)
-lowerBinop facts "<<" l r _ = composeLam (lower facts r) (lower facts l)
+lowerBinop facts ">>" l r _ = composition facts l r composeLam
+lowerBinop facts "<<" l r _ = composition facts l r (g f => composeLam f g)
 lowerBinop facts op l r tag =
   CBinPrim op (lower facts l) (lower facts r) tag (exprStartLoc l)
+
+-- An operand of a composition is evaluated once, where the composition is
+-- formed, and left operand first; one that is a name or a lambda is a function
+-- already.
+composition : ProgramFacts -> Expr -> Expr -> (CExpr -> CExpr -> CExpr) -> CExpr
+composition facts l r compose = formedFirst "$cl" (lower facts l) (left =>
+  formedFirst "$cr" (lower facts r) (compose left))
+
+formedFirst : String -> CExpr -> (CExpr -> CExpr) -> CExpr
+formedFirst _ (e@(CVar _ _ | CLam _ _)) body = body e
+formedFirst name e body =
+  CLet
+    False
+    (PVar name (Loc "" 0 0 0 0) noBinderId)
+    e
+    (body (CVar name AGlobal))
 
 -- (f >> g) ≡ \x -> g (f x).  composeLam first second ≡ \x -> second (first x).
 composeLam : CExpr -> CExpr -> CExpr
@@ -4277,9 +4293,14 @@ nodeTag _ = "?"
 (DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "&&")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "False")))))
 (DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "||")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))))
 (DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "|>")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EVar "lower") (EVar "facts")) (EApp (EApp (EVar "EApp") (EVar "r")) (EVar "l"))))
-(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString ">>")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EVar "composeLam") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))))
-(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "<<")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EVar "composeLam") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))))
+(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString ">>")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "composition") (EVar "facts")) (EVar "l")) (EVar "r")) (EVar "composeLam")))
+(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "<<")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "composition") (EVar "facts")) (EVar "l")) (EVar "r")) (ELam ((PVar "g") (PVar "f")) (EApp (EApp (EVar "composeLam") (EVar "f")) (EVar "g")))))
 (DFunDef false "lowerBinop" ((PVar "facts") (PVar "op") (PVar "l") (PVar "r") (PVar "tag")) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EVar "tag")) (EApp (EVar "exprStartLoc") (EVar "l"))))
+(DTypeSig false "composition" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyCon "CExpr"))))))
+(DFunDef false "composition" ((PVar "facts") (PVar "l") (PVar "r") (PVar "compose")) (EApp (EApp (EApp (EVar "formedFirst") (ELit (LString "$cl"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (ELam ((PVar "left")) (EApp (EApp (EApp (EVar "formedFirst") (ELit (LString "$cr"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EApp (EVar "compose") (EVar "left"))))))
+(DTypeSig false "formedFirst" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr")))))
+(DFunDef false "formedFirst" (PWild (PAs "e" (POr (PCon "CVar" PWild PWild) (PCon "CLam" PWild PWild))) (PVar "body")) (EApp (EVar "body") (EVar "e")))
+(DFunDef false "formedFirst" ((PVar "name") (PVar "e") (PVar "body")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EVar "body") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")))))
 (DTypeSig false "composeLam" (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "composeLam" ((PVar "first") (PVar "second")) (EApp (EApp (EVar "CLam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "composeVar")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EApp (EApp (EVar "mkApp") (EVar "second")) (EListLit (EApp (EApp (EVar "mkApp") (EVar "first")) (EListLit (EApp (EApp (EVar "CVar") (EVar "composeVar")) (EVar "AGlobal"))))))))
 (DTypeSig false "lowerArm" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Arm") (TyCon "CArm"))))
@@ -5552,9 +5573,14 @@ nodeTag _ = "?"
 (DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "&&")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "False")))))
 (DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "||")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EVar "CLit") (EApp (EVar "LBool") (EVar "True")))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))))
 (DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "|>")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EVar "lower") (EVar "facts")) (EApp (EApp (EVar "EApp") (EVar "r")) (EVar "l"))))
-(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString ">>")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EVar "composeLam") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))))
-(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "<<")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EVar "composeLam") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))))
+(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString ">>")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "composition") (EVar "facts")) (EVar "l")) (EVar "r")) (EVar "composeLam")))
+(DFunDef false "lowerBinop" ((PVar "facts") (PLit (LString "<<")) (PVar "l") (PVar "r") PWild) (EApp (EApp (EApp (EApp (EVar "composition") (EVar "facts")) (EVar "l")) (EVar "r")) (ELam ((PVar "g") (PVar "f")) (EApp (EApp (EVar "composeLam") (EVar "f")) (EVar "g")))))
 (DFunDef false "lowerBinop" ((PVar "facts") (PVar "op") (PVar "l") (PVar "r") (PVar "tag")) (EApp (EApp (EApp (EApp (EApp (EVar "CBinPrim") (EVar "op")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EVar "tag")) (EApp (EVar "exprStartLoc") (EVar "l"))))
+(DTypeSig false "composition" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyFun (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyCon "CExpr"))))))
+(DFunDef false "composition" ((PVar "facts") (PVar "l") (PVar "r") (PVar "compose")) (EApp (EApp (EApp (EVar "formedFirst") (ELit (LString "$cl"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "l"))) (ELam ((PVar "left")) (EApp (EApp (EApp (EVar "formedFirst") (ELit (LString "$cr"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "r"))) (EApp (EVar "compose") (EVar "left"))))))
+(DTypeSig false "formedFirst" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyFun (TyCon "CExpr") (TyCon "CExpr")) (TyCon "CExpr")))))
+(DFunDef false "formedFirst" (PWild (PAs "e" (POr (PCon "CVar" PWild PWild) (PCon "CLam" PWild PWild))) (PVar "body")) (EApp (EVar "body") (EVar "e")))
+(DFunDef false "formedFirst" ((PVar "name") (PVar "e") (PVar "body")) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "False")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (EVar "e")) (EApp (EVar "body") (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "AGlobal")))))
 (DTypeSig false "composeLam" (TyFun (TyCon "CExpr") (TyFun (TyCon "CExpr") (TyCon "CExpr"))))
 (DFunDef false "composeLam" ((PVar "first") (PVar "second")) (EApp (EApp (EVar "CLam") (EListLit (EApp (EApp (EApp (EVar "PVar") (EVar "composeVar")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))) (EApp (EApp (EVar "mkApp") (EVar "second")) (EListLit (EApp (EApp (EVar "mkApp") (EVar "first")) (EListLit (EApp (EApp (EVar "CVar") (EVar "composeVar")) (EVar "AGlobal"))))))))
 (DTypeSig false "lowerArm" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Arm") (TyCon "CArm"))))

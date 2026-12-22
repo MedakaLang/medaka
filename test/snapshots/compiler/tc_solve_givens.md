@@ -1,5 +1,5 @@
 # META
-source_lines=1114
+source_lines=1176
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -36,6 +36,7 @@ import types.tc_types.{
 import types.tc_mono.{
   containsI,
   dedupI,
+  evidenceHolds,
   isBareTyvarMono,
   monoTyvarIds,
   monoVecSameGiven,
@@ -65,6 +66,7 @@ import list.{drop, elemIndex}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
+import map as Map
 
 -- B-4 producer migration: pure legacy projections at reader seams.  Mutable state
 -- stores only `PredicateSlot`; ids, ifaces and the known argument-vector prefix are
@@ -505,6 +507,11 @@ predicateRequestArgsMatch (PSArgsKnown requestArgs) (PSArgsKnown slotArgs) =
   monoVecSameGiven requestArgs slotArgs
 predicateRequestArgsMatch _ _ = True
 
+export
+predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
+predicateSlotKnownArgs PSArgsUnknown = []
+predicateSlotKnownArgs (PSArgsKnown args) = args
+
 -- the dict-param slot at which [m]'s tyvar sits among the enclosing fn's
 -- constraint ids (its position in `funPredicateSlotsRef`'s slots for [encl] = the kept slot)
 export
@@ -516,6 +523,7 @@ enclSlot mctx encl m = match normalize m
       (predicateSlotIdsAt encl mctx.mcCells.funPredicateSlotsIdxRef.value)
   _ => None
 
+export
 methodLevelPredicateSlots : ModuleCtx ->
   List String ->
   Ty ->
@@ -553,8 +561,11 @@ methodLevelPredicateSlot mctx typarams sigVars tvMap c
 -- Whether a predicate-keyed given on [scope]'s chain answers the goal
 -- [iface args], and with what: the vector the given's dictionary was built at,
 -- empty for a given that records none.  The match reads through a qualifier
--- (`monoSameGiven`), so the vector can differ from the goal's in qualifiers,
--- and in nothing else.
+-- and an authority index (`monoSameGiven`), so the vector can differ from the goal's in
+-- those, and in nothing else.  Of several givens the one that holds at the goal's own
+-- authorities answers (`evidenceHolds`), so a context that writes a predicate at two
+-- authorities answers each goal whatever order it writes them in; with none that holds,
+-- the first one found is the one the goal is held to.
 export
 givenVectorAt : GraphCtx ->
   IfaceRef ->
@@ -562,28 +573,78 @@ givenVectorAt : GraphCtx ->
   ScopeId ->
   Option (List Mono)
 givenVectorAt gctx iface args scope =
-  firstGivenVector
-    PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+  bestGivenVector
+    iface
+    args
     (Scopes.visibleChain (currentScopeStore gctx ()) scope)
     (givensForScope gctx scope)
 
-firstGivenVector : PredicateRequest ->
+bestGivenVector : IfaceRef ->
+  List Mono ->
   List Int ->
   List GivenEntry ->
   Option (List Mono)
-firstGivenVector request chain xs0 = go xs0
+bestGivenVector iface args chain givens =
+  let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+  nearestEvidence args givens (g =>
+    if givenInScope GSPredicateOnly g
+      && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
+      && predicateRequestMatchesSlot request g.geSlot then
+      Some (predicateSlotKnownArgs g.geSlot.psArgs)
+    else
+      None)
+
+-- The first of [xs] whose vector ([vectorOf]) holds at the goal vector [args], or with
+-- none that holds, the first that has one.
+nearestEvidence : List Mono ->
+  List a ->
+  (a -> Option (List Mono)) ->
+  Option (List Mono)
+nearestEvidence args xs0 vectorOf = go None xs0
   where
-    go [] = None
-    go (g :: rest) =
-      if givenInScope GSPredicateOnly g
-        && Scopes.visibleOnChain chain (Scopes.binderScope g.geBinder)
-        && predicateRequestMatchesSlot
-          request
-          g.geSlot then match g.geSlot.psArgs
-        PSArgsKnown given => Some given
-        PSArgsUnknown => Some []
+    go nearest [] = nearest
+    go nearest (x :: rest) = match vectorOf x
+      None => go nearest rest
+      Some vector if evidenceHolds vector args => Some vector
+      found => go (orElseOpt nearest found) rest
+
+-- The context a binder's declaration writes, noted when its body is about to be
+-- inferred.  The givens proper are registered once the body is, when the binder's
+-- dictionary parameters and the surviving variables they are filed under are known;
+-- the predicates themselves are the declaration's, and a scope that closes inside the
+-- body already reads its goals' authorities against them (`settleGoalQualifiers`).
+export
+stateContext : ModuleCtx -> ScopeId -> List PredicateSlot -> Unit
+stateContext _mctx _ [] = ()
+stateContext mctx scope slots =
+  mctx.mcCells.statedContextRef :=
+    Map.insert
+      (Scopes.scopeOrdinal scope)
+      slots
+      mctx.mcCells.statedContextRef.value
+
+-- [givenVectorAt] over the contexts stated on [scope]'s chain and their supers, then
+-- over the givens registered so far.
+export
+contextVectorAt : ModuleCtx ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option (List Mono)
+contextVectorAt mctx iface args scope =
+  let stated = mctx.mcCells.statedContextRef.value
+  let chain = Scopes.visibleChain (currentScopeStore mctx.mcGraph ()) scope
+  let slots = flatMap (i => optionOr [] (Map.get i stated)) chain
+  let withSupers =
+    flatMap (s => s :: map fst (predicateSlotKnownSupers mctx.mcGraph s)) slots
+  let request = PredicateRequest { prIface = iface, prArgs = PSArgsKnown args }
+  orElseOpt
+    (nearestEvidence args withSupers (s =>
+      if predicateRequestMatchesSlot request s then
+        Some (predicateSlotKnownArgs s.psArgs)
       else
-        go rest
+        None))
+    (givenVectorAt mctx.mcGraph iface args scope)
 
 export
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
@@ -647,7 +708,8 @@ givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
 givenAnswers iface args slot =
   sameIfaceDecl slot.psIface iface
     && (match slot.psArgs
-      PSArgsKnown gargs => monoVecSameGiven gargs args
+      PSArgsKnown gargs =>
+        monoVecSameGiven gargs args && evidenceHolds gargs args
       PSArgsUnknown => False)
 
 -- Register an impl method's OWN method-level constraints (`Thenable m => …`) into
@@ -1119,7 +1181,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumAnswer" true) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenMatch" true) (mem "GivenProvenance" true) (mem "GivenScope" true) (mem "PredicateRequest" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "isBareTyvarMono" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "peelQual" false) (mem "tyvarId" false) (mem "oblArgKey" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "evidenceHolds" false) (mem "isBareTyvarMono" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "peelQual" false) (mem "tyvarId" false) (mem "oblArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "methodLevelConstraintVarNames" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
@@ -1134,6 +1196,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false) (mem "regKeyRender" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
+(DUse false (UseAlias ("map") "Map"))
 (DTypeSig true "predicateSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "predicateSlotIds" ((PList)) (EListLit))
 (DFunDef false "predicateSlotIds" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EApp (EVar "predicateSlotIds") (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBinOp "::" (EVar "id") (EApp (EVar "predicateSlotIds") (EVar "rest"))))))
@@ -1221,16 +1284,26 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig false "predicateRequestArgsMatch" (TyFun (TyCon "PredicateSlotArgs") (TyFun (TyCon "PredicateSlotArgs") (TyCon "Bool"))))
 (DFunDef false "predicateRequestArgsMatch" ((PCon "PSArgsKnown" (PVar "requestArgs")) (PCon "PSArgsKnown" (PVar "slotArgs"))) (EApp (EApp (EVar "monoVecSameGiven") (EVar "requestArgs")) (EVar "slotArgs")))
 (DFunDef false "predicateRequestArgsMatch" (PWild PWild) (EVar "True"))
+(DTypeSig true "predicateSlotKnownArgs" (TyFun (TyCon "PredicateSlotArgs") (TyApp (TyCon "List") (TyCon "Mono"))))
+(DFunDef false "predicateSlotKnownArgs" ((PCon "PSArgsUnknown")) (EListLit))
+(DFunDef false "predicateSlotKnownArgs" ((PCon "PSArgsKnown" (PVar "args"))) (EVar "args"))
 (DTypeSig true "enclSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "enclSlot" ((PVar "mctx") (PVar "encl") (PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "elemIndex") (EApp (EVar "tyvarId") (EVar "cell"))) (EApp (EApp (EVar "predicateSlotIdsAt") (EVar "encl")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funPredicateSlotsIdxRef") "value")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "methodLevelPredicateSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
+(DTypeSig true "methodLevelPredicateSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
 (DFunDef false "methodLevelPredicateSlots" ((PVar "mctx") (PVar "typarams") (PVar "x0") (PVar "sigVars") (PVar "tvMap")) (ELetGroup ((lgb "go" (clause ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "methodLevelPredicateSlot") (EVar "mctx")) (EVar "typarams")) (EVar "sigVars")) (EVar "tvMap"))) (EVar "cs")) (EApp (EVar "go") (EVar "t")))) (clause ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "go") (EVar "t"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "methodLevelPredicateSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
 (DFunDef false "methodLevelPredicateSlot" ((PVar "mctx") (PVar "typarams") (PVar "sigVars") (PVar "tvMap") (PVar "c")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "constraintIsMethodLevel") (EVar "typarams")) (EVar "c"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "args") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "sigVars")) (EVar "tvMap"))) (EFieldAccess (EVar "c") "constraintArgs"))) (DoExpr (EListLit (ERecordCreate "PredicateSlot" ((fa "psIface" (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "constraintIface") (EVar "c"))) (fa "irOrigin" (EFieldAccess (EVar "c") "constraintOrigin"))))) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EVar "args"))) (fa "psBoundIds" (EApp (EVar "dedupI") (EApp (EApp (EVar "flatMap") (EVar "monoTyvarIds")) (EVar "args"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "givenVectorAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "givenVectorAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EApp (EVar "firstGivenVector") (ERecordCreate "PredicateRequest" ((fa "prIface" (EVar "iface")) (fa "prArgs" (EApp (EVar "PSArgsKnown") (EVar "args")))))) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "scope"))) (EApp (EApp (EVar "givensForScope") (EVar "gctx")) (EVar "scope"))))
-(DTypeSig false "firstGivenVector" (TyFun (TyCon "PredicateRequest") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "firstGivenVector" ((PVar "request") (PVar "chain") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EMatch (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "given")) () (EApp (EVar "Some") (EVar "given"))) (arm (PCon "PSArgsUnknown") () (EApp (EVar "Some") (EListLit)))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "givenVectorAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EApp (EApp (EVar "bestGivenVector") (EVar "iface")) (EVar "args")) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "scope"))) (EApp (EApp (EVar "givensForScope") (EVar "gctx")) (EVar "scope"))))
+(DTypeSig false "bestGivenVector" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "bestGivenVector" ((PVar "iface") (PVar "args") (PVar "chain") (PVar "givens")) (EBlock (DoLet false false (PVar "request") (ERecordCreate "PredicateRequest" ((fa "prIface" (EVar "iface")) (fa "prArgs" (EApp (EVar "PSArgsKnown") (EVar "args")))))) (DoExpr (EApp (EApp (EApp (EVar "nearestEvidence") (EVar "args")) (EVar "givens")) (ELam ((PVar "g")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EVar "Some") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EVar "None")))))))
+(DTypeSig false "nearestEvidence" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DFunDef false "nearestEvidence" ((PVar "args") (PVar "xs0") (PVar "vectorOf")) (ELetGroup ((lgb "go" (clause ((PVar "nearest") (PList)) (EVar "nearest")) (clause ((PVar "nearest") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EVar "vectorOf") (EVar "x")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "nearest")) (EVar "rest"))) (arm (PCon "Some" (PVar "vector")) ((GBool (EApp (EApp (EVar "evidenceHolds") (EVar "vector")) (EVar "args")))) (EApp (EVar "Some") (EVar "vector"))) (arm (PVar "found") () (EApp (EApp (EVar "go") (EApp (EApp (EVar "orElseOpt") (EVar "nearest")) (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "xs0"))))
+(DTypeSig true "stateContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit")))))
+(DFunDef false "stateContext" ((PVar "_mctx") PWild (PList)) (ELit LUnit))
+(DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (EVar "slots")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
+(DTypeSig true "contextVectorAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "contextVectorAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBlock (DoLet false false (PVar "stated") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value")) (DoLet false false (PVar "chain") (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "Map.get") (EVar "i")) (EVar "stated"))))) (EVar "chain"))) (DoLet false false (PVar "withSupers") (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EBinOp "::" (EVar "s") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "predicateSlotKnownSupers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "s")))))) (EVar "slots"))) (DoLet false false (PVar "request") (ERecordCreate "PredicateRequest" ((fa "prIface" (EVar "iface")) (fa "prArgs" (EApp (EVar "PSArgsKnown") (EVar "args")))))) (DoExpr (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EApp (EVar "nearestEvidence") (EVar "args")) (EVar "withSupers")) (ELam ((PVar "s")) (EIf (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EVar "s")) (EApp (EVar "Some") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs"))) (EVar "None"))))) (EApp (EApp (EApp (EApp (EVar "givenVectorAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EVar "args")) (EVar "scope"))))))
 (DTypeSig true "goalGivenAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))))
 (DFunDef false "goalGivenAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "givenVectorAt") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "registerMethodDictSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Unit")))))))
@@ -1240,7 +1313,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "publishMethodPredGivens" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))
 (DFunDef false "publishMethodPredGivens" ((PVar "mctx") (PVar "params") (PVar "mty") (PVar "inst") (PVar "scope")) (EApp (EApp (EApp (EApp (EVar "registerSlotPredGivens") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EVar "methodLevelPredicateSlots") (EVar "mctx")) (EVar "params")) (EVar "mty")) (EFieldAccess (EVar "inst") "mbiSigVars")) (EFieldAccess (EVar "inst") "mbiNamedVars"))))
 (DTypeSig true "givenAnswers" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "PredicateSlot") (TyCon "Bool")))))
-(DFunDef false "givenAnswers" ((PVar "iface") (PVar "args") (PVar "slot")) (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "slot") "psIface")) (EVar "iface")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "gargs")) () (EApp (EApp (EVar "monoVecSameGiven") (EVar "gargs")) (EVar "args"))) (arm (PCon "PSArgsUnknown") () (EVar "False")))))
+(DFunDef false "givenAnswers" ((PVar "iface") (PVar "args") (PVar "slot")) (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "slot") "psIface")) (EVar "iface")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "gargs")) () (EBinOp "&&" (EApp (EApp (EVar "monoVecSameGiven") (EVar "gargs")) (EVar "args")) (EApp (EApp (EVar "evidenceHolds") (EVar "gargs")) (EVar "args")))) (arm (PCon "PSArgsUnknown") () (EVar "False")))))
 (DTypeSig true "registerImplMethodDicts" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Unit")))))))
 (DFunDef false "registerImplMethodDicts" ((PVar "gctx") (PVar "scope") (PVar "ifaceParams") (PVar "mty") (PVar "tvMap")) (EApp (EApp (EApp (EApp (EApp (EVar "registerImplMethodDictsGo") (EVar "gctx")) (EVar "scope")) (ELit (LInt 0))) (EApp (EApp (EVar "methodLevelConstraintVarNames") (EVar "ifaceParams")) (EVar "mty"))) (EVar "tvMap")))
 (DTypeSig false "registerImplMethodDictsGo" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Unit")))))))
@@ -1304,7 +1377,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "tc_types") ((mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "AssumAnswer" true) (mem "AssumptionTraceEntry" true) (mem "AssumptionTraceKind" true) (mem "GivenEntry" true) (mem "GivenMatch" true) (mem "GivenProvenance" true) (mem "GivenScope" true) (mem "PredicateRequest" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "GraphCtx" false) (mem "MethodBodyInstance" false) (mem "ModuleCtx" false) (mem "SigVars" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "isBareTyvarMono" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "peelQual" false) (mem "tyvarId" false) (mem "oblArgKey" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "containsI" false) (mem "dedupI" false) (mem "evidenceHolds" false) (mem "isBareTyvarMono" false) (mem "monoTyvarIds" false) (mem "monoVecSameGiven" false) (mem "peelQual" false) (mem "tyvarId" false) (mem "oblArgKey" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "renderEvidenceBinder" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "methodLevelConstraintVarNames" false) (mem "oblIfaceKey" false) (mem "sameIfaceDecl" false) (mem "superLookup" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "fromAstTypeE" false))))
@@ -1319,6 +1392,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DUse false (UseGroup ("string") ((mem "join" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false) (mem "regKeyRender" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
+(DUse false (UseAlias ("map") "Map"))
 (DTypeSig true "predicateSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "predicateSlotIds" ((PList)) (EListLit))
 (DFunDef false "predicateSlotIds" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EApp (EVar "predicateSlotIds") (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBinOp "::" (EVar "id") (EApp (EVar "predicateSlotIds") (EVar "rest"))))))
@@ -1406,16 +1480,26 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig false "predicateRequestArgsMatch" (TyFun (TyCon "PredicateSlotArgs") (TyFun (TyCon "PredicateSlotArgs") (TyCon "Bool"))))
 (DFunDef false "predicateRequestArgsMatch" ((PCon "PSArgsKnown" (PVar "requestArgs")) (PCon "PSArgsKnown" (PVar "slotArgs"))) (EApp (EApp (EVar "monoVecSameGiven") (EVar "requestArgs")) (EVar "slotArgs")))
 (DFunDef false "predicateRequestArgsMatch" (PWild PWild) (EVar "True"))
+(DTypeSig true "predicateSlotKnownArgs" (TyFun (TyCon "PredicateSlotArgs") (TyApp (TyCon "List") (TyCon "Mono"))))
+(DFunDef false "predicateSlotKnownArgs" ((PCon "PSArgsUnknown")) (EListLit))
+(DFunDef false "predicateSlotKnownArgs" ((PCon "PSArgsKnown" (PVar "args"))) (EVar "args"))
 (DTypeSig true "enclSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "enclSlot" ((PVar "mctx") (PVar "encl") (PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EApp (EVar "elemIndex") (EApp (EVar "tyvarId") (EVar "cell"))) (EApp (EApp (EVar "predicateSlotIdsAt") (EVar "encl")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "funPredicateSlotsIdxRef") "value")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "methodLevelPredicateSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
+(DTypeSig true "methodLevelPredicateSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
 (DFunDef false "methodLevelPredicateSlots" ((PVar "mctx") (PVar "typarams") (PVar "x0") (PVar "sigVars") (PVar "tvMap")) (ELetGroup ((lgb "go" (clause ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "methodLevelPredicateSlot") (EVar "mctx")) (EVar "typarams")) (EVar "sigVars")) (EVar "tvMap"))) (EVar "cs")) (EApp (EVar "go") (EVar "t")))) (clause ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "go") (EVar "t"))) (clause (PWild) (EListLit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "methodLevelPredicateSlot" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))))
 (DFunDef false "methodLevelPredicateSlot" ((PVar "mctx") (PVar "typarams") (PVar "sigVars") (PVar "tvMap") (PVar "c")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "constraintIsMethodLevel") (EVar "typarams")) (EVar "c"))) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "args") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "sigVars")) (EVar "tvMap"))) (EFieldAccess (EVar "c") "constraintArgs"))) (DoExpr (EListLit (ERecordCreate "PredicateSlot" ((fa "psIface" (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "constraintIface") (EVar "c"))) (fa "irOrigin" (EFieldAccess (EVar "c") "constraintOrigin"))))) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EVar "args"))) (fa "psBoundIds" (EApp (EVar "dedupI") (EApp (EApp (EDictApp "flatMap") (EVar "monoTyvarIds")) (EVar "args"))))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "givenVectorAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
-(DFunDef false "givenVectorAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EApp (EVar "firstGivenVector") (ERecordCreate "PredicateRequest" ((fa "prIface" (EVar "iface")) (fa "prArgs" (EApp (EVar "PSArgsKnown") (EVar "args")))))) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "scope"))) (EApp (EApp (EVar "givensForScope") (EVar "gctx")) (EVar "scope"))))
-(DTypeSig false "firstGivenVector" (TyFun (TyCon "PredicateRequest") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "firstGivenVector" ((PVar "request") (PVar "chain") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EMatch (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "given")) () (EApp (EVar "Some") (EVar "given"))) (arm (PCon "PSArgsUnknown") () (EApp (EVar "Some") (EListLit)))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "givenVectorAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EApp (EApp (EApp (EVar "bestGivenVector") (EVar "iface")) (EVar "args")) (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EVar "gctx")) (ELit LUnit))) (EVar "scope"))) (EApp (EApp (EVar "givensForScope") (EVar "gctx")) (EVar "scope"))))
+(DTypeSig false "bestGivenVector" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "GivenEntry")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "bestGivenVector" ((PVar "iface") (PVar "args") (PVar "chain") (PVar "givens")) (EBlock (DoLet false false (PVar "request") (ERecordCreate "PredicateRequest" ((fa "prIface" (EVar "iface")) (fa "prArgs" (EApp (EVar "PSArgsKnown") (EVar "args")))))) (DoExpr (EApp (EApp (EApp (EVar "nearestEvidence") (EVar "args")) (EVar "givens")) (ELam ((PVar "g")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "givenInScope") (EVar "GSPredicateOnly")) (EVar "g")) (EApp (EApp (EVar "Scopes.visibleOnChain") (EVar "chain")) (EApp (EVar "Scopes.binderScope") (EFieldAccess (EVar "g") "geBinder")))) (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EFieldAccess (EVar "g") "geSlot"))) (EApp (EVar "Some") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EFieldAccess (EVar "g") "geSlot") "psArgs"))) (EVar "None")))))))
+(DTypeSig false "nearestEvidence" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
+(DFunDef false "nearestEvidence" ((PVar "args") (PVar "xs0") (PVar "vectorOf")) (ELetGroup ((lgb "go" (clause ((PVar "nearest") (PList)) (EVar "nearest")) (clause ((PVar "nearest") (PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EVar "vectorOf") (EVar "x")) (arm (PCon "None") () (EApp (EApp (EVar "go") (EVar "nearest")) (EVar "rest"))) (arm (PCon "Some" (PVar "vector")) ((GBool (EApp (EApp (EVar "evidenceHolds") (EVar "vector")) (EVar "args")))) (EApp (EVar "Some") (EVar "vector"))) (arm (PVar "found") () (EApp (EApp (EVar "go") (EApp (EApp (EVar "orElseOpt") (EVar "nearest")) (EVar "found"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EVar "None")) (EVar "xs0"))))
+(DTypeSig true "stateContext" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "Unit")))))
+(DFunDef false "stateContext" ((PVar "_mctx") PWild (PList)) (ELit LUnit))
+(DFunDef false "stateContext" ((PVar "mctx") (PVar "scope") (PVar "slots")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef")) (EApp (EApp (EApp (EVar "Map.insert") (EApp (EVar "Scopes.scopeOrdinal") (EVar "scope"))) (EVar "slots")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value"))))
+(DTypeSig true "contextVectorAt" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "contextVectorAt" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "scope")) (EBlock (DoLet false false (PVar "stated") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "statedContextRef") "value")) (DoLet false false (PVar "chain") (EApp (EApp (EVar "Scopes.visibleChain") (EApp (EApp (EVar "currentScopeStore") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit))) (EVar "scope"))) (DoLet false false (PVar "slots") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "Map.get") (EVar "i")) (EVar "stated"))))) (EVar "chain"))) (DoLet false false (PVar "withSupers") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EBinOp "::" (EVar "s") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "predicateSlotKnownSupers") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "s")))))) (EVar "slots"))) (DoLet false false (PVar "request") (ERecordCreate "PredicateRequest" ((fa "prIface" (EVar "iface")) (fa "prArgs" (EApp (EVar "PSArgsKnown") (EVar "args")))))) (DoExpr (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EApp (EVar "nearestEvidence") (EVar "args")) (EVar "withSupers")) (ELam ((PVar "s")) (EIf (EApp (EApp (EVar "predicateRequestMatchesSlot") (EVar "request")) (EVar "s")) (EApp (EVar "Some") (EApp (EVar "predicateSlotKnownArgs") (EFieldAccess (EVar "s") "psArgs"))) (EVar "None"))))) (EApp (EApp (EApp (EApp (EVar "givenVectorAt") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "iface")) (EVar "args")) (EVar "scope"))))))
 (DTypeSig true "goalGivenAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))))
 (DFunDef false "goalGivenAt" ((PVar "gctx") (PVar "iface") (PVar "args") (PVar "scope")) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EVar "givenVectorAt") (EVar "gctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))))
 (DTypeSig true "registerMethodDictSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Unit")))))))
@@ -1425,7 +1509,7 @@ registerActiveDictVars gctx scope x20 xs0 = go x20 xs0
 (DTypeSig true "publishMethodPredGivens" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyCon "MethodBodyInstance") (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))
 (DFunDef false "publishMethodPredGivens" ((PVar "mctx") (PVar "params") (PVar "mty") (PVar "inst") (PVar "scope")) (EApp (EApp (EApp (EApp (EVar "registerSlotPredGivens") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "scope")) (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EVar "methodLevelPredicateSlots") (EVar "mctx")) (EVar "params")) (EVar "mty")) (EFieldAccess (EVar "inst") "mbiSigVars")) (EFieldAccess (EVar "inst") "mbiNamedVars"))))
 (DTypeSig true "givenAnswers" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "PredicateSlot") (TyCon "Bool")))))
-(DFunDef false "givenAnswers" ((PVar "iface") (PVar "args") (PVar "slot")) (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "slot") "psIface")) (EVar "iface")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "gargs")) () (EApp (EApp (EVar "monoVecSameGiven") (EVar "gargs")) (EVar "args"))) (arm (PCon "PSArgsUnknown") () (EVar "False")))))
+(DFunDef false "givenAnswers" ((PVar "iface") (PVar "args") (PVar "slot")) (EBinOp "&&" (EApp (EApp (EVar "sameIfaceDecl") (EFieldAccess (EVar "slot") "psIface")) (EVar "iface")) (EMatch (EFieldAccess (EVar "slot") "psArgs") (arm (PCon "PSArgsKnown" (PVar "gargs")) () (EBinOp "&&" (EApp (EApp (EVar "monoVecSameGiven") (EVar "gargs")) (EVar "args")) (EApp (EApp (EVar "evidenceHolds") (EVar "gargs")) (EVar "args")))) (arm (PCon "PSArgsUnknown") () (EVar "False")))))
 (DTypeSig true "registerImplMethodDicts" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Unit")))))))
 (DFunDef false "registerImplMethodDicts" ((PVar "gctx") (PVar "scope") (PVar "ifaceParams") (PVar "mty") (PVar "tvMap")) (EApp (EApp (EApp (EApp (EApp (EVar "registerImplMethodDictsGo") (EVar "gctx")) (EVar "scope")) (ELit (LInt 0))) (EApp (EApp (EVar "methodLevelConstraintVarNames") (EVar "ifaceParams")) (EVar "mty"))) (EVar "tvMap")))
 (DTypeSig false "registerImplMethodDictsGo" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Unit")))))))

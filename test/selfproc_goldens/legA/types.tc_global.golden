@@ -97,6 +97,7 @@ instantiateMethodBody : ModuleCtx -> MethodBodyKind -> List String -> Ty -> List
 instantiateSigVars : SigVars -> MethodInstantiationSubst -> SigVars
 knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
 locatedImpls : Option Loc -> List Decl -> List (Option Loc, Decl)
+methodBodyContext : ModuleCtx -> MethodBodyKind -> List String -> Ty -> MethodBodyInstance -> List PredicateSlot
 methodBodyHeadMonos : MethodBodyKind -> List Mono
 methodBodyOwnTyparams : MethodBodyKind -> List String -> List String
 methodConstraintSlotIds : List String -> Ty -> List (String, Mono) -> List Int

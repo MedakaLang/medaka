@@ -1,5 +1,5 @@
 # META
-source_lines=1880
+source_lines=1885
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1513,10 +1513,15 @@ renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"
 renderDeclaredRow declared tails =
   "<\{renderAtoms declared} | \{joinWith " | " tails}>"
 
+-- [evaluated] is the reference the body evaluates where its form is a value's.
 export
-sigOverExpansiveMsg : String -> Ty -> String
-sigOverExpansiveMsg name ty =
-  "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized; give `\{name}` a parameter or declare a monomorphic type"
+sigOverExpansiveMsg : String -> Ty -> Option String -> String
+sigOverExpansiveMsg name ty evaluated =
+  let why = match evaluated
+    Some ref =>
+      ": `\{ref}` is evaluated once, at the instance its type selects, and every use of `\{name}` shares the result"
+    None => ""
+  "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized\{why}; give `\{name}` a parameter or declare a monomorphic type"
 
 export
 sigTooGeneralMsg : String -> Ty -> String
@@ -2328,8 +2333,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PList)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PList) (PVar "tails")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PVar "tails")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
-(DTypeSig true "sigOverExpansiveMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
-(DFunDef false "sigOverExpansiveMsg" ((PVar "name") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is polymorphic (`"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`) but its body is not a value, so it cannot be generalized; give `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` a parameter or declare a monomorphic type"))))
+(DTypeSig true "sigOverExpansiveMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "sigOverExpansiveMsg" ((PVar "name") (PVar "ty") (PVar "evaluated")) (EBlock (DoLet false false (PVar "why") (EMatch (EVar "evaluated") (arm (PCon "Some" (PVar "ref")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "ref"))) (ELit (LString "` is evaluated once, at the instance its type selects, and every use of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` shares the result")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is polymorphic (`"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`) but its body is not a value, so it cannot be generalized"))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; give `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` a parameter or declare a monomorphic type"))))))
 (DTypeSig true "sigTooGeneralMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "sigTooGeneralMsg" ((PVar "name") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is more general than its body: `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` claims type variables that inference makes the same type"))))
 (DTypeSig true "groundedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "String")))))
@@ -2899,8 +2904,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PList)) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PList) (PVar "tails")) (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
 (DFunDef false "renderDeclaredRow" ((PVar "declared") (PVar "tails")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "<")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "declared")))) (ELit (LString " | "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " | "))) (EVar "tails")))) (ELit (LString ">"))))
-(DTypeSig true "sigOverExpansiveMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
-(DFunDef false "sigOverExpansiveMsg" ((PVar "name") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is polymorphic (`"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`) but its body is not a value, so it cannot be generalized; give `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` a parameter or declare a monomorphic type"))))
+(DTypeSig true "sigOverExpansiveMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "sigOverExpansiveMsg" ((PVar "name") (PVar "ty") (PVar "evaluated")) (EBlock (DoLet false false (PVar "why") (EMatch (EVar "evaluated") (arm (PCon "Some" (PVar "ref")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString ": `")) (EApp (EVar "$core.display") (EVar "ref"))) (ELit (LString "` is evaluated once, at the instance its type selects, and every use of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` shares the result")))) (arm (PCon "None") () (ELit (LString ""))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is polymorphic (`"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "`) but its body is not a value, so it cannot be generalized"))) (EApp (EVar "$core.display") (EVar "why"))) (ELit (LString "; give `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` a parameter or declare a monomorphic type"))))))
 (DTypeSig true "sigTooGeneralMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "sigTooGeneralMsg" ((PVar "name") (PVar "ty")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is more general than its body: `"))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` claims type variables that inference makes the same type"))))
 (DTypeSig true "groundedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "String")))))

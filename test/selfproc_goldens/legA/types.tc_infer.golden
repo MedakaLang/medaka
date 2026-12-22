@@ -33,6 +33,7 @@ checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 clauseResult : Int -> (Option Loc, Mono) -> (Option Loc, Mono)
 closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
 composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
+composedCallAt : TcEnv -> Expr -> Mono -> Unit
 composedSlot : String -> Expr -> Expr -> Mono -> Mono -> Option (Expr, Mono, Mono)
 consOp : DynCtx -> Mono -> Mono -> Mono
 containerParamIsThenable : TcEnv -> Mono -> Bool
@@ -139,7 +140,6 @@ patIsVar : Pat -> Bool
 peelOntoParams : DynCtx -> Option Mono -> List Mono -> List Pat -> Unit
 pipeOp : TcEnv -> Expr -> Expr -> Mono -> Mono -> Mono
 plainAppHead : Expr -> Bool
-plainHeadName : Expr -> Option String
 plainParameters : List Pat -> Option (List String)
 preunifySigsEx : ModuleCtx -> List ScopedMember -> (List ConstraintReg, List (String, Ty, List (String, Mono)))
 processLetGroup : TcEnv -> List LetBind -> TcEnv
@@ -150,7 +150,6 @@ readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
-recursesInGroup : TcEnv -> Expr -> Bool
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
@@ -159,8 +158,8 @@ settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId
 sourceBindingArity : Expr -> Int
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc
-storedAt : TcEnv -> List Expr -> Mono -> Unit
-storedAtHead : TcEnv -> Expr -> Mono -> Unit
+storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
+storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
 tupleArgElems : Expr -> Option (List Expr)
 tupleCallShapeHint : Expr -> Expr -> Mono -> Option (String, Option (Loc, String))
 tupleCallSpanLoc : Expr -> Expr -> Option Loc

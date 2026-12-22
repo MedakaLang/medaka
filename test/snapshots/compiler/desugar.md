@@ -1,5 +1,5 @@
 # META
-source_lines=1810
+source_lines=1817
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -24,6 +24,7 @@ import frontend.ast.{
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
+  orElseLoc,
   bareDecl,
   declAttrs,
   stripLocE,
@@ -422,11 +423,15 @@ annotsOut : Pat -> Int -> (Pat, List Expr, Int)
 annotsOut (PAnn q t) n =
   let (q2, checks, n2) = annotsOut q n
   match q2
-    PVar x _ _ => (q2, checks ++ [annotCheck x t], n2)
-    PAs x _ _ _ => (q2, checks ++ [annotCheck x t], n2)
+    PVar x at _ => (q2, checks ++ [annotCheck x at t], n2)
+    PAs x at _ _ => (q2, checks ++ [annotCheck x at t], n2)
     _ =>
       let v = annotName n2
-      (PAs v (Loc "" 0 0 0 0) noBinderId q2, checks ++ [annotCheck v t], n2 + 1)
+      (
+        PAs v (Loc "" 0 0 0 0) noBinderId q2,
+        checks ++ [annotCheck v noDeclLoc t],
+        n2 + 1,
+      )
 annotsOut (PCon c org ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
   (PCon c org ps2, checks, n2)
@@ -537,10 +542,12 @@ dropFieldBinders (RecPatField k l _ (Some q)) =
 dropFieldBinders (RecPatField k l _ None) =
   RecPatField k l noBinderId (Some PWild)
 
--- `(v : T)`, located at its written type.
-annotCheck : String -> Ty -> Expr
-annotCheck v t =
-  let site = firstTyLoc t
+-- `(v : T)`, located at its written type, or at the binder's own place [at] when
+-- the type names no constructor to be located by.
+annotCheck : String -> Loc -> Ty -> Expr
+annotCheck v at t =
+  let site =
+    orElseLoc (firstTyLoc t) (if at == noDeclLoc then None else Some at)
   locatedAt site (EAnnot (locatedAt (map startOf site) (EVar v)) t)
 
 -- `let _ = c` for each check, in order, ahead of [body].
@@ -1816,7 +1823,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
@@ -1943,7 +1950,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "genPVar" (TyFun (TyCon "String") (TyCon "Pat")))
 (DFunDef false "genPVar" ((PVar "name")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig false "annotsOut" (TyFun (TyCon "Pat") (TyFun (TyCon "Int") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "t")))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") PWild PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "t")))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "t")))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
+(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") (PVar "at") PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") (PVar "at") PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "noDeclLoc")) (EVar "t")))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
 (DFunDef false "annotsOut" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps2")) (EVar "checks") (EVar "n2")))))
 (DFunDef false "annotsOut" ((PCon "PCons" (PVar "h") (PVar "tl")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "h2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "h")) (EVar "n"))) (DoLet false false (PTuple (PVar "t2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "tl")) (EVar "n1"))) (DoExpr (ETuple (EApp (EApp (EVar "PCons") (EVar "h2")) (EVar "t2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
 (DFunDef false "annotsOut" ((PCon "PTuple" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EVar "PTuple") (EVar "ps2")) (EVar "checks") (EVar "n2")))))
@@ -1993,8 +2000,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "dropFieldBinders" (TyFun (TyCon "RecPatField") (TyCon "RecPatField")))
 (DFunDef false "dropFieldBinders" ((PCon "RecPatField" (PVar "k") (PVar "l") PWild (PCon "Some" (PVar "q")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "noBinderId")) (EApp (EVar "Some") (EApp (EVar "dropBinders") (EVar "q")))))
 (DFunDef false "dropFieldBinders" ((PCon "RecPatField" (PVar "k") (PVar "l") PWild (PCon "None"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "noBinderId")) (EApp (EVar "Some") (EVar "PWild"))))
-(DTypeSig false "annotCheck" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "Expr"))))
-(DFunDef false "annotCheck" ((PVar "v") (PVar "t")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "firstTyLoc") (EVar "t"))) (DoExpr (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EAnnot") (EApp (EApp (EVar "locatedAt") (EApp (EApp (EVar "map") (EVar "startOf")) (EVar "site"))) (EApp (EVar "EVar") (EVar "v")))) (EVar "t"))))))
+(DTypeSig false "annotCheck" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Ty") (TyCon "Expr")))))
+(DFunDef false "annotCheck" ((PVar "v") (PVar "at") (PVar "t")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EIf (EBinOp "==" (EVar "at") (EVar "noDeclLoc")) (EVar "None") (EApp (EVar "Some") (EVar "at"))))) (DoExpr (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EAnnot") (EApp (EApp (EVar "locatedAt") (EApp (EApp (EVar "map") (EVar "startOf")) (EVar "site"))) (EApp (EVar "EVar") (EVar "v")))) (EVar "t"))))))
 (DTypeSig false "annotChecks" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "annotChecks" ((PList) (PVar "body")) (EVar "body"))
 (DFunDef false "annotChecks" ((PCons (PVar "check") (PVar "rest")) (PVar "body")) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EVar "PWild")) (EVar "check")) (EApp (EApp (EVar "annotChecks") (EVar "rest")) (EVar "body"))))
@@ -2455,7 +2462,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "bindUsedQualifiers" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "OpPlace" true) (mem "unwrittenOp" false) (mem "ImplSource" true) (mem "TyConOrigin" true) (mem "patHasOr" false) (mem "patBoundNames" false) (mem "patHasAnnot" false) (mem "firstTyLoc" false) (mem "noDeclLoc" false) (mem "orElseLoc" false) (mem "bareDecl" false) (mem "declAttrs" false) (mem "stripLocE" false) (mem "isPathThrough" false) (mem "noBinderId" false) (mem "unminted" false) (mem "BinderId" true) (mem "KindAnn" true) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "Loc" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "qualifiedLocal" false) (mem "preludeAlias" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "tyConUnresolved" false) (mem "dImplUnresolved" false) (mem "requireUnresolved" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Attr" true) (mem "Decl" true) (mem "DeriveRef" true) (mem "Route" true))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "joinWith" false) (mem "contains" false) (mem "allList" false) (mem "fallthroughName" false) (mem "sentinelExternName" false) (mem "setRefName" false) (mem "reverseL" false) (mem "lookupAssoc" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
@@ -2582,7 +2589,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "genPVar" (TyFun (TyCon "String") (TyCon "Pat")))
 (DFunDef false "genPVar" ((PVar "name")) (EApp (EApp (EApp (EVar "PVar") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")))
 (DTypeSig false "annotsOut" (TyFun (TyCon "Pat") (TyFun (TyCon "Int") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Int")))))
-(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "t")))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") PWild PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "t")))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "t")))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
+(DFunDef false "annotsOut" ((PCon "PAnn" (PVar "q") (PVar "t")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "q2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "q")) (EVar "n"))) (DoExpr (EMatch (EVar "q2") (arm (PCon "PVar" (PVar "x") (PVar "at") PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm (PCon "PAs" (PVar "x") (PVar "at") PWild PWild) () (ETuple (EVar "q2") (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "x")) (EVar "at")) (EVar "t")))) (EVar "n2"))) (arm PWild () (EBlock (DoLet false false (PVar "v") (EApp (EVar "annotName") (EVar "n2"))) (DoExpr (ETuple (EApp (EApp (EApp (EApp (EVar "PAs") (EVar "v")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId")) (EVar "q2")) (EBinOp "++" (EVar "checks") (EListLit (EApp (EApp (EApp (EVar "annotCheck") (EVar "v")) (EVar "noDeclLoc")) (EVar "t")))) (EBinOp "+" (EVar "n2") (ELit (LInt 1)))))))))))
 (DFunDef false "annotsOut" ((PCon "PCon" (PVar "c") (PVar "org") (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EVar "ps2")) (EVar "checks") (EVar "n2")))))
 (DFunDef false "annotsOut" ((PCon "PCons" (PVar "h") (PVar "tl")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "h2") (PVar "c1") (PVar "n1")) (EApp (EApp (EVar "annotsOut") (EVar "h")) (EVar "n"))) (DoLet false false (PTuple (PVar "t2") (PVar "c2") (PVar "n2")) (EApp (EApp (EVar "annotsOut") (EVar "tl")) (EVar "n1"))) (DoExpr (ETuple (EApp (EApp (EVar "PCons") (EVar "h2")) (EVar "t2")) (EBinOp "++" (EVar "c1") (EVar "c2")) (EVar "n2")))))
 (DFunDef false "annotsOut" ((PCon "PTuple" (PVar "ps")) (PVar "n")) (EBlock (DoLet false false (PTuple (PVar "ps2") (PVar "checks") (PVar "n2")) (EApp (EApp (EVar "annotsOutOf") (EVar "ps")) (EVar "n"))) (DoExpr (ETuple (EApp (EVar "PTuple") (EVar "ps2")) (EVar "checks") (EVar "n2")))))
@@ -2632,8 +2639,8 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "dropFieldBinders" (TyFun (TyCon "RecPatField") (TyCon "RecPatField")))
 (DFunDef false "dropFieldBinders" ((PCon "RecPatField" (PVar "k") (PVar "l") PWild (PCon "Some" (PVar "q")))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "noBinderId")) (EApp (EVar "Some") (EApp (EVar "dropBinders") (EVar "q")))))
 (DFunDef false "dropFieldBinders" ((PCon "RecPatField" (PVar "k") (PVar "l") PWild (PCon "None"))) (EApp (EApp (EApp (EApp (EVar "RecPatField") (EVar "k")) (EVar "l")) (EVar "noBinderId")) (EApp (EVar "Some") (EVar "PWild"))))
-(DTypeSig false "annotCheck" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "Expr"))))
-(DFunDef false "annotCheck" ((PVar "v") (PVar "t")) (EBlock (DoLet false false (PVar "site") (EApp (EVar "firstTyLoc") (EVar "t"))) (DoExpr (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EAnnot") (EApp (EApp (EVar "locatedAt") (EApp (EApp (EMethodRef "map") (EVar "startOf")) (EVar "site"))) (EApp (EVar "EVar") (EVar "v")))) (EVar "t"))))))
+(DTypeSig false "annotCheck" (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Ty") (TyCon "Expr")))))
+(DFunDef false "annotCheck" ((PVar "v") (PVar "at") (PVar "t")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EIf (EBinOp "==" (EVar "at") (EVar "noDeclLoc")) (EVar "None") (EApp (EVar "Some") (EVar "at"))))) (DoExpr (EApp (EApp (EVar "locatedAt") (EVar "site")) (EApp (EApp (EVar "EAnnot") (EApp (EApp (EVar "locatedAt") (EApp (EApp (EMethodRef "map") (EVar "startOf")) (EVar "site"))) (EApp (EVar "EVar") (EVar "v")))) (EVar "t"))))))
 (DTypeSig false "annotChecks" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "annotChecks" ((PList) (PVar "body")) (EVar "body"))
 (DFunDef false "annotChecks" ((PCons (PVar "check") (PVar "rest")) (PVar "body")) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "noDeclLoc")) (EVar "False")) (EVar "PWild")) (EVar "check")) (EApp (EApp (EVar "annotChecks") (EVar "rest")) (EVar "body"))))

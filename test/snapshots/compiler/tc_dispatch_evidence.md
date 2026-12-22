@@ -1,5 +1,5 @@
 # META
-source_lines=727
+source_lines=729
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_dispatch_evidence: the recorder a traced drive is given (`TraceSink.tsDispatch`): it
@@ -41,7 +41,9 @@ import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
 import types.tc_elab.{builtinClassOfMethod}
 import types.tc_env.{builtinIfaceRef, ieRowsAll, originMethodName}
-import types.tc_mono.{monoUnboundIds, monoVecSameGiven, oblArgKey, tyvarId}
+import types.tc_mono.{
+  monoUnboundIds, monoVecSameGiven, selectionArgKey, tyvarId
+}
 import types.tc_occurrence.{siteCellOf}
 import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
 import types.tc_shadow.{methodCellOf}
@@ -205,7 +207,7 @@ selectionsByGoal notes =
 -- A key that equal goals share; `selectionFor` compares the goals themselves.
 goalKey : PosedGoal -> String
 goalKey (PosedGoal iface args) =
-  "\{ifaceWordOf iface.irOrigin iface.irName}|\{join "" (map oblArgKey args)}"
+  "\{ifaceWordOf iface.irOrigin iface.irName}|\{join "" (map selectionArgKey args)}"
 
 selectionFor : Recorder -> PosedGoal -> Option SelectionNote
 selectionFor rc (goal@(PosedGoal _ args)) = do
@@ -749,7 +751,7 @@ implHeadAt rc scope iface =
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "builtinClassOfMethod" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ieRowsAll" false) (mem "originMethodName" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "selectionArgKey" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "siteCellOf" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodIfaceHere" false) (mem "methodVisibleHere" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
@@ -780,7 +782,7 @@ implHeadAt rc scope iface =
 (DTypeSig false "selectionsByGoal" (TyFun (TyApp (TyCon "List") (TyCon "SelectionNote")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SelectionNote")))))
 (DFunDef false "selectionsByGoal" ((PVar "notes")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "note")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "goalKey") (EApp (EApp (EVar "PosedGoal") (EFieldAccess (EVar "note") "snIface")) (EFieldAccess (EVar "note") "snArgs")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "note") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc")))))) (EVar "omEmpty")) (EApp (EVar "reverse") (EVar "notes"))))
 (DTypeSig false "goalKey" (TyFun (TyCon "PosedGoal") (TyCon "String")))
-(DFunDef false "goalKey" ((PCon "PosedGoal" (PVar "iface") (PVar "args"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "oblArgKey")) (EVar "args"))))) (ELit (LString ""))))
+(DFunDef false "goalKey" ((PCon "PosedGoal" (PVar "iface") (PVar "args"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "selectionArgKey")) (EVar "args"))))) (ELit (LString ""))))
 (DTypeSig false "selectionFor" (TyFun (TyCon "Recorder") (TyFun (TyCon "PosedGoal") (TyApp (TyCon "Option") (TyCon "SelectionNote")))))
 (DFunDef false "selectionFor" ((PVar "rc") (PAs "goal" (PCon "PosedGoal" PWild (PVar "args")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EVar "goalKey") (EVar "goal"))) (EFieldAccess (EVar "rc") "rcSelections"))) (ELam ((PVar "notes")) (EApp (EApp (EVar "find") (ELam ((PVar "note")) (EApp (EApp (EVar "monoVecSameGiven") (EFieldAccess (EVar "note") "snArgs")) (EVar "args")))) (EVar "notes")))))
 (DTypeSig false "sitesOf" (TyFun (TyCon "Recorder") (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyCon "DispatchSite")))))
@@ -910,7 +912,7 @@ implHeadAt rc scope iface =
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
 (DUse false (UseGroup ("types" "tc_elab") ((mem "builtinClassOfMethod" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "builtinIfaceRef" false) (mem "ieRowsAll" false) (mem "originMethodName" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "oblArgKey" false) (mem "tyvarId" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "selectionArgKey" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_occurrence") ((mem "siteCellOf" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "methodAdmittedHere" false) (mem "methodIfaceHere" false) (mem "methodVisibleHere" false))))
 (DUse false (UseGroup ("types" "tc_shadow") ((mem "methodCellOf" false))))
@@ -941,7 +943,7 @@ implHeadAt rc scope iface =
 (DTypeSig false "selectionsByGoal" (TyFun (TyApp (TyCon "List") (TyCon "SelectionNote")) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "SelectionNote")))))
 (DFunDef false "selectionsByGoal" ((PVar "notes")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "note")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "goalKey") (EApp (EApp (EVar "PosedGoal") (EFieldAccess (EVar "note") "snIface")) (EFieldAccess (EVar "note") "snArgs")))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EBinOp "::" (EVar "note") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "acc"))))) (EVar "acc")))))) (EVar "omEmpty")) (EApp (EVar "reverse") (EVar "notes"))))
 (DTypeSig false "goalKey" (TyFun (TyCon "PosedGoal") (TyCon "String")))
-(DFunDef false "goalKey" ((PCon "PosedGoal" (PVar "iface") (PVar "args"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "oblArgKey")) (EVar "args"))))) (ELit (LString ""))))
+(DFunDef false "goalKey" ((PCon "PosedGoal" (PVar "iface") (PVar "args"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "ifaceWordOf") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "selectionArgKey")) (EVar "args"))))) (ELit (LString ""))))
 (DTypeSig false "selectionFor" (TyFun (TyCon "Recorder") (TyFun (TyCon "PosedGoal") (TyApp (TyCon "Option") (TyCon "SelectionNote")))))
 (DFunDef false "selectionFor" ((PVar "rc") (PAs "goal" (PCon "PosedGoal" PWild (PVar "args")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EApp (EVar "goalKey") (EVar "goal"))) (EFieldAccess (EVar "rc") "rcSelections"))) (ELam ((PVar "notes")) (EApp (EApp (EDictApp "find") (ELam ((PVar "note")) (EApp (EApp (EVar "monoVecSameGiven") (EFieldAccess (EVar "note") "snArgs")) (EVar "args")))) (EVar "notes")))))
 (DTypeSig false "sitesOf" (TyFun (TyCon "Recorder") (TyFun (TyCon "Obligation") (TyApp (TyCon "List") (TyCon "DispatchSite")))))

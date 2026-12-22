@@ -1,5 +1,5 @@
 # META
-source_lines=495
+source_lines=496
 stages=DESUGAR,MARK
 # SOURCE
 {- | Scoped binary file access with explicit read and write failures.
@@ -58,6 +58,7 @@ errorKind 4 = InvalidInput
 errorKind 5 = IsADirectory
 errorKind 6 = Closed
 errorKind 8 = NotADirectory
+errorKind 9 = NotCapable
 errorKind _ = Other
 
 -- > map errorKind [5, 8]
@@ -512,6 +513,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DFunDef false "errorKind" ((PLit (LInt 5))) (EVar "IsADirectory"))
 (DFunDef false "errorKind" ((PLit (LInt 6))) (EVar "Closed"))
 (DFunDef false "errorKind" ((PLit (LInt 8))) (EVar "NotADirectory"))
+(DFunDef false "errorKind" ((PLit (LInt 9))) (EVar "NotCapable"))
 (DFunDef false "errorKind" (PWild) (EVar "Other"))
 (DTypeSig false "fileError" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "IoError"))))
 (DFunDef false "fileError" ((PVar "path") (PTuple (PVar "kind") (PVar "message"))) (EApp (EApp (EApp (EVar "newAt") (EVar "path")) (EApp (EVar "errorKind") (EVar "kind"))) (EVar "message")))
@@ -595,6 +597,7 @@ nextBlock reader held = if B.length held > 0 then Ok held else read reader 65536
 (DFunDef false "errorKind" ((PLit (LInt 5))) (EVar "IsADirectory"))
 (DFunDef false "errorKind" ((PLit (LInt 6))) (EVar "Closed"))
 (DFunDef false "errorKind" ((PLit (LInt 8))) (EVar "NotADirectory"))
+(DFunDef false "errorKind" ((PLit (LInt 9))) (EVar "NotCapable"))
 (DFunDef false "errorKind" (PWild) (EVar "Other"))
 (DTypeSig false "fileError" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "IoError"))))
 (DFunDef false "fileError" ((PVar "path") (PTuple (PVar "kind") (PVar "message"))) (EApp (EApp (EApp (EVar "newAt") (EVar "path")) (EApp (EVar "errorKind") (EVar "kind"))) (EVar "message")))

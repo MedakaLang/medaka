@@ -106,7 +106,9 @@ siteFloatCell : GraphCtx -> EvId -> Ref (Option Float)
 siteHeadCell : GraphCtx -> EvId -> Ref String
 siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
+spineArguments : Expr -> List Expr -> List Expr
 taintAndDrop : ModuleCtx -> Int -> List (Mono, Loc) -> List (Mono, Loc)
 unboundVarFresh : ModuleCtx -> String -> Mono
 unopMethod : String -> Option String
+valueReferences : Expr -> List Expr
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)
