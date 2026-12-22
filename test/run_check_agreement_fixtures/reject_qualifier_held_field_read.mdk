@@ -1,0 +1,18 @@
+-- A field read that waits for its record's type flows into the slot its use
+-- gave it.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitFirst : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitFirst hs = match hs
+  h :: _ => visit h
+  [] => ""
+
+data Page = Page { host : String, size : Int }
+
+data Link = Link { host : String, text : String }
+
+main =
+  println ((p => visitFirst [p.host]) Page { host = "evil.com/x", size = 1 })

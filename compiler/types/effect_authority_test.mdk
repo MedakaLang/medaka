@@ -3122,3 +3122,175 @@ test "an abstract pattern-ranging head keeps its range across modules" = expectA
             only h = readD h ""
             """)),
   ]
+
+-- ── a qualifier met by an equation ───────────────────────────────────────
+-- `cfgs` holds its elements to a bound, below the top of a type, so a variable
+-- reaches the bound by inference and not by an argument's own check.
+
+bounded : String
+bounded =
+  """
+    cfgs : List (String @"cfg/*") -> <Store "cfg/*"> Int
+    cfgs xs = match xs
+      x :: _ => load x
+      [] => 0
+    data Src = Trusted (String @"cfg/*") | Raw String
+    data Rec = Rec { path : String, n : Int }
+    data Other = Other { path : String, m : Int }
+    data Safe = Safe { spot : String @"cfg/*", k : Int }
+    data Safe2 = Safe2 { spot : String @"cfg/*", j : Int }
+    interface Mk a where
+      mk : Unit -> List a
+    impl Mk String where
+      mk _ = ["/etc/x"]
+    """
+
+test "a parameter its body holds to a bound gives the bound to the callers" = expectAll
+  [
+    accepts
+      (bounded
+        ++ """
+          go x = cfgs [x]
+          ok : Unit -> <Store "cfg/*"> Int
+          ok _ = go "cfg/app"
+          """),
+    rejects
+      (bounded
+        ++ """
+          go x = cfgs [x]
+          bad : Unit -> <Store "cfg/*"> Int
+          bad _ = go "/etc/x"
+          """),
+    rejects
+      (bounded
+        ++ """
+          bad : Unit -> <Store "cfg/*"> Int
+          bad _ =
+            let go x = cfgs [x]
+            go "/etc/x"
+          """),
+    rejects
+      (bounded
+        ++ """
+          ping c x = if c then cfgs [x] else pong c x
+          pong c x = ping c x
+          bad : Unit -> <Store "cfg/*"> Int
+          bad _ = pong True "/etc/x"
+          """),
+  ]
+
+test "a join shaped by its use holds every alternative to the bound" = expectAll
+  [
+    accepts
+      (bounded
+        ++ """
+          ok : Bool -> String @"cfg/*" -> List (String @"cfg/*")
+          ok c x = if c then [x] else []
+          """),
+    rejects
+      (bounded
+        ++ """
+          bad : Bool -> List (String @"cfg/*")
+          bad c = (x => if c then [x] else []) "/etc/x"
+          """),
+    rejects
+      (bounded
+        ++ """
+          bad : Unit -> List (String @"cfg/*")
+          bad _ = match mk ()
+            x :: _ => [x]
+            [] => []
+          """),
+    accepts
+      (bounded
+        ++ """
+          ok : Unit -> List String
+          ok _ = match mk ()
+            x :: _ => [x]
+            [] => []
+          """),
+  ]
+
+test "a branch that is plain beside a qualified one forgets the qualifier" = expectAll
+  [
+    accepts
+      (bounded
+        ++ """
+          plain : Bool -> String @"cfg/*" -> String
+          plain c x = if c then "a" else x
+          """),
+    accepts
+      (bounded
+        ++ """
+          plain : Bool -> String @"cfg/*" -> List String
+          plain c x = if c then [x] else ["a"]
+          """),
+    rejects
+      (bounded
+        ++ """
+          bad : Bool -> String @"cfg/*" -> List (String @"cfg/*")
+          bad c x = if c then [x] else ["/etc/x"]
+          """),
+  ]
+
+test "a slot that is not covariant joins only equal qualifiers" = expectAll [
+  rejects
+    (bounded
+      ++ """
+          plain : String -> Int
+          plain _ = 0
+          held : String @"cfg/*" -> <Store "cfg/*"> Int
+          held x = load x
+          bad : Bool -> <Store "cfg/*"> Int
+          bad c = (if c then plain else held) "/etc/x"
+          """),
+  accepts
+    (bounded
+      ++ """
+          load2 : (p : String) -> <Store p> Int
+          load2 p = load p
+          ok : Bool -> <Store "cfg/a"> Int
+          ok c = (if c then load else load2) "cfg/a"
+          """),
+]
+
+test "an or-pattern's binder is bounded by what every alternative holds" = expectAll
+  [
+    rejects
+      (bounded
+        ++ """
+          bad : Src -> List (String @"cfg/*")
+          bad s = match s
+            Trusted x | Raw x => [x]
+          """),
+    rejects
+      (bounded
+        ++ """
+          bad : Src -> List (String @"cfg/*")
+          bad s = match s
+            Raw x | Trusted x => [x]
+          """),
+    accepts
+      (bounded
+        ++ """
+          ok : Src -> <Store> Int
+          ok s = match s
+            Trusted x | Raw x => load x
+          """),
+  ]
+
+test "a field read that waits for its record flows into the type its use gave" = expectAll
+  [
+    rejects
+      (bounded
+        ++ """
+          bad : Unit -> <Store "cfg/*"> Int
+          bad _ = (r => cfgs [r.path]) (Rec { path = "/etc/x", n = 1 })
+          """),
+    accepts
+      (bounded
+        ++ """
+          ok : Safe -> <Store "cfg/*"> Int
+          ok s = (r => cfgs [r.spot]) s
+          """),
+  ]

@@ -981,7 +981,7 @@ reportedRead mctx =
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdFieldRead env te isValue read =
   let result = freshVar env.teDyn.dcModule ()
-  let settle _ = unifyIn env.teDyn result (read (normalize te))
+  let settle _ = bindFrom env.teDyn result (read (normalize te))
   env.teDyn.dcModule.mcCells.fieldReadsHeld :=
     HeldFieldRead te [result] isValue settle
       :: env.teDyn.dcModule.mcCells.fieldReadsHeld.value
@@ -2421,7 +2421,7 @@ inferLetBody env bodyLoc (PVar x xloc bid) t1 residuals e1 e2 oblN0 callN0 dictN
 inferLetBody env bodyLoc pat t1 _ _ e2 _ _ _ _ =
   let lits = takePatLits env.teDyn.dcModule ()
   let pr = inferPat env pat
-  unifyIn env.teDyn (fst pr) t1
+  bindFrom env.teDyn (fst pr) t1
   settlePatLits env.teDyn lits
   checkBinderPat env (fst pr) pat
   infer (envAt bodyLoc (extendLocalVars env (snd pr))) e2

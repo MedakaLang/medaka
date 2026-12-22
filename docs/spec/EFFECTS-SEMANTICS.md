@@ -1005,10 +1005,18 @@ expression-directed evidence. Arrow types compose this relation with variance.
 A value qualifier reaches a type metavariable only through a directed flow: an
 argument into a flexible slot (which receives an allowance above the value's
 authority, so several values can converge), a declared parameter, a match
-scrutinee, or an application's result. Undirected unification equates value
-types and erases a top-level qualifier, since it cannot tell which side is the
-value: `p ++ "/x"` equates two Strings, and the result of an operator is a new
-value whose authority is `α`'s business. Ordinary polymorphic identity preserves
+scrutinee, or an application's result; or through an equation with a type that
+carries one. Undirected unification keeps a qualifier at the top of a type as it
+does below it: a metavariable takes the qualified type whole, two qualifiers must
+cover each other, and a qualified type equals an unqualified one only where the
+qualifier admits the domain's top. It cannot tell which side is the value, so it
+may not forget: the unqualified side would then be read at the qualified one.
+Every judgment that knows its direction uses it. The type a caller supplies at a
+clause's parameter flows into that parameter, so `go h = useAll [h]`, with
+`useAll : List (String @"a.com/*") -> …`, takes a `String @"a.com/*"`; a field
+read flows into the type its use gave it; the alternatives of a join, of an
+or-pattern's binder and of an operator's operands flow into one slot. In
+`p ++ "/x"` the result is a new value whose authority is `α`'s business. Ordinary polymorphic identity preserves
 a qualifier through its argument and result flows. Forgetting a qualifier to an
 ordinary value type safely loses precision; inventing one from an unqualified
 value requires the expression-directed proof above. Branches join authorities.
@@ -1336,7 +1344,8 @@ it, not by equating the alternatives: a later use may shape one of them
 (`runPure g`), and the others are then shaped afresh from it, each keeping its
 own latent row, and joined. A use that shapes the join's result first (an
 application, an argument slot, an annotation) decides the join there, by
-equality, as before joins were delayed: a closed slot fixes a callback's row,
+equality of the rows, as before joins were delayed, and with each alternative's
+qualifier within the result's (§4.1): a closed slot fixes a callback's row,
 which a caller-supplied row could meet only by equality. A join nothing
 shaped is decided by equality, as for values that never become functions or
 covariant data. A binding that generalizes

@@ -1,0 +1,17 @@
+-- Two functions chosen between have one parameter type, so a function that takes
+-- a bounded string is not chosen beside one that takes any.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+trusted : String @"a.com/*" -> <Web "a.com/*"> String
+trusted h = visit h
+
+echo : String -> String
+echo h = h
+
+go : Bool -> <Web "a.com/*"> String
+go c = (if c then echo else trusted) "evil.com/x"
+
+main = println (go False)

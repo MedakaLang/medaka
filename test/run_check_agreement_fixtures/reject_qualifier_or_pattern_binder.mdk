@@ -1,0 +1,18 @@
+-- An or-pattern's binder may hold the plain alternative's value.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitFirst : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitFirst hs = match hs
+  h :: _ => visit h
+  [] => ""
+
+data Host = Trusted (String @"a.com/*") | Raw String
+
+go : Host -> <Web "a.com/*"> String
+go host = match host
+  Trusted h | Raw h => visitFirst [h]
+
+main = println (go (Raw "evil.com/x"))

@@ -1,0 +1,32 @@
+-- A qualifier survives a join of alternatives that all have it, and is forgotten
+-- beside one that has none.
+-- Expected value from the source: the three lines below, in order.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitFirst : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitFirst hs = match hs
+  h :: _ => visit h
+  [] => ""
+
+data Host = Trusted (String @"a.com/*") | Raw String
+
+only : Bool -> String @"a.com/*" -> List (String @"a.com/*")
+only c h = if c then [h] else []
+
+mixed : Bool -> String @"a.com/*" -> List String
+mixed c h = if c then [h] else ["b.com/y"]
+
+name : Host -> <Web> String
+name host = match host
+  Trusted h | Raw h => visit h
+
+ok : String @"a.com/*"
+ok = "a.com/x"
+
+main =
+  println (visitFirst (only True ok))
+  println (mixed False ok)
+  println (name (Raw "c.com/z"))

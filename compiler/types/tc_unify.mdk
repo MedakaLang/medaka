@@ -1016,13 +1016,15 @@ occursAdjustUnbound mctx id level cell id2 lvl2
   | lvl2 > level = cell := Unbound id2 level
   | otherwise = ()
 
--- Two VALUE types equated.  A top-level qualifier erases: undirected
--- unification cannot tell which side is the value, so it may neither let a
--- variable's value claim the other side's authority nor demand a proof of the
--- plain side.  A qualifier reaches a variable only through a directed flow —
--- an argument (`argumentInto`), a declared parameter, a match scrutinee or a
--- call's result (`bindFrom`), a cell read (`refStored`).  Below the top the
--- types are structure, not values, and `unifyN` keeps qualifiers equal.
+-- Two types equated.  A qualifier is part of a type wherever it stands, so an
+-- equation never drops one: a variable takes a qualified type verbatim, two
+-- qualifiers must cover each other, and a qualified type equals a plain one only
+-- where the qualifier admits the domain's top (a `Ref` holding `String @p` is
+-- not the same cell as one holding any `String`).  An equation knows no value,
+-- so it cannot forget a qualifier: whoever reads the plain side next would be
+-- read at the qualified one.  Forgetting belongs to a directed flow, an argument
+-- (`argumentInto`), a value bound to a type already met (`bindFrom`) or a join
+-- of produced values.
 --
 -- `unify` is the call from outside every construct that sets a dynamic context;
 -- the unification core takes the caller's `DynCtx` (`unifyIn`).
@@ -1032,23 +1034,7 @@ unify mctx a b = unifyIn (dynFor mctx) a b
 
 export
 unifyIn : DynCtx -> Mono -> Mono -> Unit
-unifyIn dyn a b = unifyValue dyn (normalize a) (normalize b)
-
-unifyValue : DynCtx -> Mono -> Mono -> Unit
-unifyValue dyn (TVar c) (TQual a _) = unifyN dyn (TVar c) (normalize a)
-unifyValue dyn (TQual a _) (TVar c) = unifyN dyn (normalize a) (TVar c)
-unifyValue dyn (TQual a _) (TQual b _) = unifyN dyn (normalize a) (normalize b)
-unifyValue dyn (TQual a _) b = unifyN dyn (normalize a) b
-unifyValue dyn a (TQual b _) = unifyN dyn a (normalize b)
-unifyValue dyn a b = unifyN dyn a b
-
--- Structural equality: inside a constructor argument, an arrow or an index, a
--- qualifier is part of the type.  A variable takes a qualified type verbatim,
--- two qualifiers must cover each other, and a qualified type against a plain
--- one is equal only where the qualifier admits the domain's top — a `Ref`
--- holding `String @p` cannot be the same cell as one holding any `String`.
-unifyStruct : DynCtx -> Mono -> Mono -> Unit
-unifyStruct dyn a b = unifyN dyn (normalize a) (normalize b)
+unifyIn dyn a b = unifyN dyn (normalize a) (normalize b)
 
 unifyN : DynCtx -> Mono -> Mono -> Unit
 unifyN dyn (TVar c1) (TVar c2) = unifyVars dyn c1 c2
@@ -1094,12 +1080,12 @@ unifyN dyn t1 t2
 -- the argument must be EQUAL rather than merely compatible — see
 -- `paramVarianceGuard`, which unifies the argument.
 unifyN dyn (TApp a1 b1) (TApp a2 b2) =
-  unifyStruct dyn a1 a2
+  unifyIn dyn a1 a2
   paramVarianceGuard dyn a1 b1 b2
 unifyN dyn (TFun a1 r1 b1) (TFun a2 r2 b2) =
-  unifyStruct dyn a1 a2
+  unifyIn dyn a1 a2
   unifyRow dyn r1 r2
-  unifyStruct dyn b1 b2
+  unifyIn dyn b1 b2
 -- #1094: an `Effect`-kinded type-ARGUMENT row is INVARIANT and gets its own unifier.
 -- `unifyRow` is the ARROW-row unifier; its closed~closed leniency is justified for a
 -- latent row and is a silent laundering hole for an index.  See `unifyIndexRow`.
@@ -1110,25 +1096,37 @@ unifyN dyn (TAuth qa) (TAuth qb) = unifyIndex dyn.dcModule qa qb
 unifyN dyn (TQual a qa) (TQual b qb) =
   wantAuthority dyn.dcModule qa qb
   wantAuthority dyn.dcModule qb qa
-  unifyStruct dyn a b
+  unifyIn dyn a b
 unifyN dyn (TQual a qa) b =
   wantAuthority dyn.dcModule (authTop (authDomainTop qa)) qa
-  unifyStruct dyn a b
+  unifyIn dyn a b
 unifyN dyn a (TQual b qb) =
   wantAuthority dyn.dcModule (authTop (authDomainTop qb)) qb
-  unifyStruct dyn a b
+  unifyIn dyn a b
 unifyN dyn a b = typeMismatch dyn a b
 
--- A fresh variable standing for a value takes its source's type verbatim,
--- qualifier included: a declared parameter, a match scrutinee, a call's
--- result.  Anything already shaped unifies as usual.
+-- A value of type [source] bound at type [target]: a declared parameter, a
+-- match scrutinee, a call's result.  A variable takes the source verbatim,
+-- qualifier included.  A target already shaped is met by its own qualifier
+-- (`flowSides`), and the two types under the qualifiers are equated.
 export
 bindFrom : DynCtx -> Mono -> Mono -> Unit
-bindFrom dyn target source = match normalize target
-  TVar cell => match !cell
-    Unbound _ _ => bindVar dyn cell source
-    Link _ => unifyIn dyn target source
-  _ => unifyIn dyn target source
+bindFrom dyn target source =
+  let (t, s) = flowSides dyn target source
+  unifyIn dyn t s
+
+-- What is left to equate once [source]'s top-level qualifier has met
+-- [target]'s: a qualified source is within a qualified target, and an
+-- unqualified target forgets it.  An unqualified source keeps both sides whole,
+-- so the equation refuses it at a target that does not admit the domain's top.
+flowSides : DynCtx -> Mono -> Mono -> (Mono, Mono)
+flowSides dyn target source = match (normalize target, normalize source)
+  (TQual t q, TQual s p) =>
+    wantAuthority dyn.dcModule p q
+    (t, s)
+  (TVar _ | TQual _ _, _) => (target, source)
+  (_, TQual s _) => (target, s)
+  _ => (target, source)
 
 -- `lower ⊑ upper`, as an obligation of the open inference scope, or decided
 -- on the spot outside one (an annotation checked at top level).
@@ -1468,8 +1466,8 @@ solvedUpper _mctx _ = False
 paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
 paramVarianceGuard dyn hd b1 b2
   | monoSlotNonCovariant dyn.dcModule hd =
-    unifyStruct { dyn | dcNonCovariant = True } b1 b2
-  | otherwise = unifyStruct dyn b1 b2
+    unifyIn { dyn | dcNonCovariant = True } b1 b2
+  | otherwise = unifyIn dyn b1 b2
 
 -- The ONE read of the polarity table, and the place the WRITE-CHANNEL SEED
 -- lives.  `Ref` and `Array` are the two mutable primitives (`stdlib/runtime.mdk`
@@ -1508,9 +1506,10 @@ bindVar dyn cell t =
 
 -- A recorded join whose result a unification is shaping is decided by that
 -- use, as it was before joins were delayed: once the result has its shape,
--- every alternative takes it by equality (EFFECTS-SEMANTICS §6.8).  Deciding
--- it later would let the use first relate a row the alternatives then share
--- to a closed row, which a caller-supplied row can meet only by equality.
+-- every alternative flows into it, its rows by equality (EFFECTS-SEMANTICS
+-- §6.8) and its qualifier within the result's.  Deciding it later would let the
+-- use first relate a row the alternatives then share to a closed row, which a
+-- caller-supplied row can meet only by equality.
 -- Linking the result to another variable shapes nothing.  The common case has
 -- nothing recorded and costs one emptiness test.  The join is settled in the
 -- context of the unification that shaped it, under the construct it was
@@ -1541,8 +1540,7 @@ settleShapedJoins dyn shaped =
   fold
     (_ pj =>
       fold
-        (_ (loc, value) =>
-          joinValueEqual dyn pj.pjContext loc pj.pjResult value)
+        (_ (loc, value) => joinValueInto dyn pj.pjContext loc pj.pjResult value)
         ()
         pj.pjValues)
     ()
@@ -2797,17 +2795,11 @@ unifyIntoN dyn vf _ e a = unifyOrdered dyn vf e a
 -- `f`, two variables) holds the argument by equality (EFFECTS-SEMANTICS §7).
 unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
 unifyIntoUnseen dyn vf pos e1 e2 a1 a2 =
-  unifyStructOrdered dyn vf e1 a1
+  unifyOrdered dyn vf e1 a1
   match slotVariance dyn.dcModule e1
     SlotCovariant => unifyIntoStep dyn vf pos e2 a2
     SlotFixed | SlotUnseen =>
-      unifyStructOrdered { dyn | dcNonCovariant = True } vf e2 a2
-
--- `unifyOrdered` below an application node, where a qualifier is part of the
--- type (`unifyStruct`).
-unifyStructOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
-unifyStructOrdered dyn True e a = unifyStruct dyn a e
-unifyStructOrdered dyn False e a = unifyStruct dyn e a
+      unifyOrdered { dyn | dcNonCovariant = True } vf e2 a2
 
 -- A flexible receiving slot acquires the value's shape, not its first closed
 -- row. Positive arrows get inference allowances with directed lower bounds;
@@ -3182,9 +3174,18 @@ optionOrFresh _mctx (Some value) = value
 
 joinValueEqual : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
 joinValueEqual outer context loc left right =
+  unifyIn (joinDyn outer context loc left right) left right
+
+-- One alternative of a join whose result a use has already shaped.
+joinValueInto : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
+joinValueInto outer context loc result value =
+  bindFrom (joinDyn outer context loc result value) result value
+
+joinDyn : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> DynCtx
+joinDyn outer context loc left right =
   let dyn = dynAtIfSome loc outer
   noteNumlitCtx dyn.dcModule left right context
-  unifyIn { dyn | dcJoin = Some context } left right
+  { dyn | dcJoin = Some context }
 
 export
 producedSlotCovariants : ModuleCtx -> Mono -> List Bool
@@ -3242,6 +3243,9 @@ recordFileValueFlow : ModuleCtx -> Option Loc -> Mono -> Mono -> Unit
 recordFileValueFlow mctx loc upper lower =
   wPush mctx.mcCells.fileValueFlows (loc, upper, lower)
 
+-- Each domain a binding is called at flows into the parameter a clause takes
+-- there, so a parameter the clause's body holds to a qualifier gives it to the
+-- binding's callers.
 export
 unifySourceDomains : DynCtx -> Int -> Mono -> Mono -> Unit
 unifySourceDomains dyn arity owned actual =
@@ -3249,7 +3253,8 @@ unifySourceDomains dyn arity owned actual =
     ()
   else match (normalize owned, normalize actual)
     (TFun domain _ result, TFun param _ body) =>
-      unifyIn dyn domain param
+      let (taken, given) = flowSides dyn param domain
+      unifyIn dyn given taken
       unifySourceDomains dyn (arity - 1) result body
     _ => unifyIn dyn owned actual
 
