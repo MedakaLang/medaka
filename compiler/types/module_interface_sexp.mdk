@@ -206,7 +206,11 @@ standaloneNode _ None = SAtom "none"
 
 export
 grantNode : MethodGrant -> SExp
-grantNode g = tagged "grant" [intNode g.mgArity, listSExp SAtom g.mgNames]
+grantNode g = tagged "grant" [
+  intNode g.mgArity,
+  intNode g.mgAfter,
+  listSExp SAtom g.mgNames,
+]
 
 binderNode : BinderRow -> SExp
 binderNode row = SList [
@@ -383,11 +387,12 @@ decExport path node = misfit path [("export", 4)] node
 
 export
 decGrant : Reader MethodGrant
-decGrant path (SList [SAtom "grant", a, ns]) = do
+decGrant path (SList [SAtom "grant", a, p, ns]) = do
   arity <- atomInt (at path "grant" 1) a
-  names <- listOfSExp expectAtom (at path "grant" 2) ns
-  Ok MethodGrant { mgArity = arity, mgNames = names }
-decGrant path node = misfit path [("grant", 2)] node
+  after <- atomInt (at path "grant" 2) p
+  names <- listOfSExp expectAtom (at path "grant" 3) ns
+  Ok MethodGrant { mgArity = arity, mgAfter = after, mgNames = names }
+decGrant path node = misfit path [("grant", 3)] node
 
 decBinderId : Reader BinderId
 decBinderId path (SAtom n) = map (BinderId "") (atomInt path (SAtom n))

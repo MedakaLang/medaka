@@ -248,9 +248,7 @@ methodGrantOf gctx ifaceWord method =
 
 -- The interface methods a module declares whose type quantifies authorities; any
 -- other method it declares has no row, whatever an earlier check of the module id
--- left.  The grants follow the arrows the written type spells, since that declared
--- arity is what the backends read; a result an alias names a function stays the
--- result.
+-- left.
 export
 recordMethodGrants : GraphCtx -> List MethodSchemeRow -> Unit
 recordMethodGrants gctx rows =
@@ -268,6 +266,22 @@ recordMethodGrants gctx rows =
       st.gsMethods.value
       rows
 
+-- How many value arguments a method's grants follow: those up to the first arrow that
+-- performs something, or all of them where none does.  An application that far performs
+-- the arrow's row, so a body can neither run before it holds its grants nor wait for
+-- arguments that follow.
+grantPosition : Ty -> Int
+grantPosition ty = optionOrElse (_ => tyArrowCount ty) (go 1 ty)
+  where
+    go n (TyConstrained _ t) = go n t
+    go n (TyEffect _ _ t) = go n t
+    go n (TyFun _ b)
+      | performs b = Some n
+      | otherwise = go (n + 1) b
+    go _ _ = None
+    performs (TyEffect atoms tails _) = isNonEmptyL atoms || isNonEmptyL tails
+    performs _ = False
+
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
 methodGrantOfRow row = match row.msrScheme
   Forall _ _ _ _ force body => match grantOrder row.msrScheme
@@ -276,6 +290,7 @@ methodGrantOfRow row = match row.msrScheme
       let cells = authCellsIn body (authRowCells force Map.empty)
       Some MethodGrant {
         mgArity = tyArrowCount row.msrType,
+        mgAfter = grantPosition row.msrType,
         mgNames =
           map
             (i => match IdMap.get i cells

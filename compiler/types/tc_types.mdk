@@ -2609,9 +2609,11 @@ public export data GrantOcc = GrantOcc {
 }
 
 -- An interface method whose type quantifies authorities: the value arity its
--- written type spells, and the binder names of its authorities in grant order.
+-- written type spells, how many of those arguments its grants follow
+-- (`grantPosition`), and the binder names of its authorities in grant order.
 public export data MethodGrant = MethodGrant {
   mgArity : Int,
+  mgAfter : Int,
   mgNames : List String,
 }
 
@@ -3084,6 +3086,7 @@ public export data EntailKind =
 
 -- How a method occurrence takes grants: after the method's value arguments, or not
 -- at all.
+-- A method use's grants, and how many value arguments they follow.
 public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 
 -- ── Error-path B4: missing-impl dispatch-obligation check ──────────────────

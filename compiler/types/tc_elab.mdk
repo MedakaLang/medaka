@@ -723,8 +723,8 @@ grantDecl gctx pe mid decl0 = go decl0
     go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
--- A method that takes grants declares them after its value arguments, so the
--- arity every backend reads off the declaration counts them.
+-- A method that takes grants declares them among its value arguments
+-- (`grantPosition`), so the arity every backend reads off the declaration counts them.
 grantIfaceMethod : GraphCtx ->
   PassEvidence ->
   String ->
@@ -745,7 +745,7 @@ grantIfaceMethod gctx pe word (IfaceMethod n ty def mloc) =
     Some mg =>
       IfaceMethod
         n
-        (insertGrantArrows mg.mgArity (listLen mg.mgNames) ty)
+        (insertGrantArrows mg.mgAfter (listLen mg.mgNames) ty)
         (map
           (d => match d
             MethodDefault cs =>
@@ -768,9 +768,9 @@ grantImplMethod gctx pe word (ImplMethod n ps e) =
       let (ps2, e2) = grantMethodParams gctx mg n ps (grantBody gctx pe e)
       ImplMethod n ps2 e2
 
--- A method clause's grant parameters, after its value parameters; a clause
--- written with fewer parameters than the method's arity takes the missing ones
--- first and applies its body to them.
+-- A method clause's grant parameters, at the method's grant position; a clause
+-- written with fewer parameters than that takes the missing ones first and applies
+-- its body to them.  Such a body performs nothing, so it is under no file bound.
 grantMethodParams : GraphCtx ->
   MethodGrant ->
   String ->
@@ -780,11 +780,11 @@ grantMethodParams : GraphCtx ->
 grantMethodParams gctx mg n ps body =
   let grants = grantParamPats mg.mgNames n
   let given = listLen ps
-  if given >= mg.mgArity then
-    (take mg.mgArity ps ++ grants ++ drop mg.mgArity ps, body)
+  if given >= mg.mgAfter then
+    (take mg.mgAfter ps ++ grants ++ drop mg.mgAfter ps, body)
   else
     let missing =
-      map (_ => freshGrantName gctx.graphRun.grants ()) (range given mg.mgArity)
+      map (_ => freshGrantName gctx.graphRun.grants ()) (range given mg.mgAfter)
     (
       ps ++ map (x => PVar x (Loc "" 0 0 0 0) noBinderId) missing ++ grants,
       applyExprs body (map EVar missing),
@@ -1123,8 +1123,8 @@ grantUse gctx n r ev =
           []
       None => applyExprs head (grantTerms gctx occ)
 
--- A method occurrence's grants.  One that dispatches passes the method's, after
--- the value arity its written type spells; a use that inference did not record
+-- A method occurrence's grants.  One that dispatches passes the method's, at the
+-- method's grant position; a use that inference did not record
 -- (its denotation was settled by a path that instantiates no method scheme) passes
 -- the empty authority, so the method's arity still agrees with every body and the
 -- use is refused rather than admitted.  The occurrence's
@@ -1141,16 +1141,14 @@ methodGrantUse gctx pe n ev =
   let declared = match recorded
     Some occ => occ.goCallee
     None => n
-  let use = match methodGrantOf gctx iface declared
+  match methodGrantOf gctx iface declared
     None => NoGrants
-    Some mg => match recorded
-      Some occ => MethodGrants mg.mgArity (methodTerms gctx n mg occ)
-      None => MethodGrants mg.mgArity (map (_ => bottomGrant) mg.mgNames)
-  match use
-    MethodGrants arity grants =>
-      setOccurrenceArity gctx pe ev (arity + listLen grants)
-    NoGrants => ()
-  use
+    Some mg =>
+      let grants = match recorded
+        Some occ => methodTerms gctx n mg occ
+        None => map (_ => bottomGrant) mg.mgNames
+      setOccurrenceArity gctx pe ev (mg.mgArity + listLen grants)
+      MethodGrants mg.mgAfter grants
 
 -- An occurrence in a module the drive served has no cell in this lineage: its
 -- entry in the index takes the count (`setServedArity`).
