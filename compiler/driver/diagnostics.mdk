@@ -87,8 +87,9 @@ import frontend.resolve.{
   exportedValueNames,
   exportedTypeNames,
 }
-import frontend.ast.{SiblingPair(..)}
+import frontend.ast.{SiblingPair(..), bareDecl}
 import frontend.visibility.{
+  useModId,
   ModuleExports,
   coreExports,
   useModuleIds,
@@ -2580,26 +2581,38 @@ moduleStepKey : (String, String, List Decl) -> Option String
 moduleStepKey (mid, path, _) =
   map (src => moduleSourceKey mid path src) (loadedSourceOf path)
 
--- `desugar prog`, memoized by the module's PATH and loaded source: the desugared
+-- `desugar prog`, memoized by the module's PATH, loaded source and imports: the desugared
 -- tree is what the typechecker stamps and checks (and what the resolve half reads),
 -- and re-deriving it per call was the other per-import cost besides the check
 -- itself.  The key carries the path because `prog` is not a function of the source
 -- alone: the loader rewrites each `import` target for the package that OWNS the
 -- path (`rewriteDecls`), so two byte-identical sources in two packages are two
 -- different trees, and a source-only key hands the second module the first one's
--- imports.  Falls back to a plain desugar when the loader has no source record for
+-- imports.  It carries the rewritten targets because the entry's directory is searched
+-- first: one file read under two entries can import two different modules.  Falls back to a plain desugar when the loader has no source record for
 -- the path.
 desugarModule : String -> List Decl -> List Decl
 desugarModule path prog = match loadedSourceOf path
   None => desugar prog
   Some src =>
-    let key = joinNl [path, src]
+    let key = desugarKey path src prog
     match omLookup key !moduleDesugarCacheRef
       Some decls => decls
       None =>
         let decls = desugar prog
         moduleDesugarCacheRef := omInsert key decls !moduleDesugarCacheRef
         decls
+
+desugarKey : String -> String -> List Decl -> String
+desugarKey path src prog = joinNl (path :: importTargets prog ++ [src])
+
+importTargets : List Decl -> List String
+importTargets prog =
+  filterMap
+    (d => match bareDecl d
+      DUse _ target _ => Some (useModId target)
+      _ => None)
+    prog
 
 desugaredPairUnless : List String ->
   (String, String, List Decl) ->
@@ -2630,10 +2643,10 @@ keptDesugared : OrdMap (List Decl) ->
   List (String, String, List Decl) ->
   List (String, List Decl)
 keptDesugared _ [] = []
-keptDesugared old ((_, path, _) :: rest) = match loadedSourceOf path
+keptDesugared old ((_, path, prog) :: rest) = match loadedSourceOf path
   None => keptDesugared old rest
   Some src =>
-    let key = joinNl [path, src]
+    let key = desugarKey path src prog
     match omLookup key old
       Some decls => (key, decls) :: keptDesugared old rest
       None => keptDesugared old rest
