@@ -3,13 +3,13 @@ aliasArgScope : ModuleCtx -> SigVars -> List (String, Mono) -> TabKey -> List St
 aliasMisapplied : KindJudge -> TyConOrigin -> String -> List Kind -> List Ty -> Bool
 aliasRowParamCell : GraphCtx -> EffRow -> Ref Effvar
 aliasScopeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option (SigVars, List (String, Mono), Ty)
+aliasedAtomsOf : ModuleCtx -> TabKey -> List EffAtomTy
 anyRowDeclaredType : List Kind -> List Kind -> Bool
 anyRowSlotArg : SigVars -> List (String, Mono) -> List Ty -> Bool
 appFallback : ModuleCtx -> SigVars -> List (String, Mono) -> TyConOrigin -> String -> List Ty -> Mono
 appKindError : KindJudge -> Bool -> Option Kind -> String -> Bool -> Option Loc -> List Kind -> List Ty -> Option KindError
 argKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 argsCarry : GraphCtx -> List TabKey -> String -> TabKey -> Int -> List Ty -> Bool
-astEffrowE : GraphCtx -> SigVars -> Ty -> EffRow
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomOfWrittenIn : GraphCtx -> SigVars -> EffAtomTy -> Atom
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
@@ -43,6 +43,8 @@ checkEffectParams : ModuleCtx -> List Decl -> Unit
 checkEffectParamsDecl : ModuleCtx -> Decl -> Unit
 checkEffectParamsTy : ModuleCtx -> Ty -> Unit
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
+checkExternAliases : ModuleCtx -> List Decl -> Unit
+checkExternAliasesDecl : ModuleCtx -> Decl -> Unit
 checkExternAtom : ModuleCtx -> EffAtomTy -> Unit
 checkHeadKinds : ModuleCtx -> String -> List String -> List (Option KindAnn) -> List Ty -> Unit
 checkHeadKindsGo : ModuleCtx -> String -> List String -> List Ty -> List String -> List (Option KindAnn) -> Unit
@@ -147,23 +149,27 @@ signatureSpineWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
 spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
 spliceRowTails : List (String, Ty) -> List String -> (List EffAtomTy, List String)
 substAliasArgs : List (String, Ty) -> Ty -> Ty
+substAuthVars : GraphCtx -> List (String, Mono) -> List (String, Ref Authvar)
 substRowTailsAt : List (String, Ty) -> Ty -> (Ty, Bool)
-substRowVars : GraphCtx -> List (String, Mono) -> SigVars
+substRowVars : GraphCtx -> List (String, Mono) -> List (String, Ref Effvar)
 substTyVars : List (String, Ty) -> Ty -> Ty
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)
 tyCarries : GraphCtx -> List TabKey -> String -> Ty -> Bool
 tyVarTypeOcc : ModuleCtx -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> String -> List Kind -> List Ty -> Bool
+typeHeadsOf : Ty -> List TabKey
 varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
 varKindError : KindJudge -> Option Kind -> String -> Kind -> List Ty -> Option KindError
 writesIo : EffAtomTy -> Bool
+writesParam : EffAtomTy -> Bool
 writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
 writtenAtomsOf : Ty -> List EffAtomTy
 writtenAxisTerm : SigVars -> List (String, EffParamTy) -> (String, Param) -> (String, Authority)
 writtenBindingForce : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option EffRow
 writtenElement : Param -> EffAtomTy -> List Param
 writtenQualifiers : Ty -> List (List String, Option Loc)
+writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenTermProblems : String -> Param -> List EffParamTy -> List String
 writtenTypeSpan : Option Loc -> Ty -> Option Loc
 zipCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (Variant, List (String, KindAnn))

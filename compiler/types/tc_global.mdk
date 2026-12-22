@@ -189,11 +189,13 @@ import types.tc_decls.{
 }
 import types.tc_solve_givens.{
   givenAnswers,
+  methodLevelPredicateSlots,
   predicateSlotKnownSupers,
   publishMethodPredGivens,
   registerFunPredGiven,
   registerImplMethodDicts,
   registerMethodDictSlots,
+  stateContext,
 }
 import types.tc_solve_entail.{
   goalCandidates,
@@ -241,7 +243,9 @@ import types.tc_effects.{
   launderEscapeFromLog,
   performSiteIn,
 }
-import types.tc_grants.{markSourceless, methodGrantOf, recordClauseFileBound}
+import types.tc_grants.{
+  markSourceless, methodGrantOf, recordClauseFileBound, recordFileBound
+}
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
 import types.tc_infer.{appArgLoc, inferBindingChecked, valueSpanLoc}
@@ -2014,6 +2018,10 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let callN0 = wMark env.teDyn.dcModule.mcCells.obls
   let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
   let inst = instantiateMethodBody env.teDyn.dcModule kind params mty gscope
+  stateContext
+    env.teDyn.dcModule
+    bodyScope
+    (methodBodyContext env.teDyn.dcModule kind params mty inst)
   let headBefore = match kind
     ImplBody site => implHeadVarRoots (implHeadVars site)
     DefaultBody => []
@@ -2024,7 +2032,16 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     (methodBodyHeadMonos kind)
     inst
     bodyScope
-  recordClauseFileBound env.teDyn.dcModule body (listLen pats) inst.mbiExpected
+  match pats
+    -- A mention of the method runs the body, so what bounds it is the row the
+    -- method's type performs there.
+    [] => recordFileBound env.teDyn.dcModule body inst.mbiContractForce
+    _ =>
+      recordClauseFileBound
+        env.teDyn.dcModule
+        body
+        (listLen pats)
+        inst.mbiExpected
   let loc = orElseLoc (implBodyLoc body) (firstTyLoc mty)
   let subject = methodBodySubject kind iface.irName mname
   -- #821: the method's effect variables are RIGID for the body — two of them
@@ -2295,6 +2312,25 @@ openMethodBodyScope mctx iface mname DefaultBody =
       (DefaultBodyOwner owner)
   openScope mctx bodyScope
   bodyScope
+
+-- The predicates a method body is given by what is written: the method's own `=>`
+-- context, and for an impl body its impl's `requires`.
+methodBodyContext : ModuleCtx ->
+  MethodBodyKind ->
+  List String ->
+  Ty ->
+  MethodBodyInstance ->
+  List PredicateSlot
+methodBodyContext mctx kind params mty inst =
+  let own =
+    methodLevelPredicateSlots mctx params mty inst.mbiSigVars inst.mbiNamedVars
+  match kind
+    ImplBody site =>
+      own
+        ++ map
+          (requirePredicateSlot mctx site.ibHeadSig site.ibImplTvMap)
+          site.ibRequires
+    DefaultBody => own
 
 -- Instantiate the declared method type for one body.
 instantiateMethodBody : ModuleCtx ->

@@ -1,5 +1,5 @@
 # META
-source_lines=210
+source_lines=213
 stages=DESUGAR,MARK
 # SOURCE
 -- The policy file `medaka run --policy <file>` reads: what the run may perform,
@@ -44,11 +44,12 @@ import support.util.{lookupAssoc}
 import map as M
 
 -- What a policy grants one label: its whole domain, some of its elements, or
--- some of the elements of each axis it names (an axis it leaves out is whole).
+-- some of the elements of each axis it names (`None` for an axis it grants
+-- whole, as one it leaves out is).
 public export data Grant =
   | Whole
   | Elements (List String)
-  | Axes (List (String, List String))
+  | Axes (List (String, Option (List String)))
   deriving (Eq, Debug)
 
 public export data RunPolicy = RunPolicy {
@@ -145,14 +146,11 @@ withAxis : String ->
   Option (List String) ->
   M.Map String Grant ->
   Result String (M.Map String Grant)
-withAxis label axis elements grants =
-  let named = match elements
-    Some xs => [(axis, xs)]
-    None => []
-  match M.get label grants
-    None => Ok (M.insert label (Axes named) grants)
-    Some (Axes axes) => Ok (M.insert label (Axes (axes ++ named)) grants)
-    Some _ => Err (twiceGranted label)
+withAxis label axis elements grants = match M.get label grants
+  None => Ok (M.insert label (Axes [(axis, elements)]) grants)
+  Some (Axes axes) =>
+    Ok (M.insert label (Axes (axes ++ [(axis, elements)])) grants)
+  Some _ => Err (twiceGranted label)
 
 -- The policy as the comparison reads one (`types.capability_policy`): each
 -- grant written against the declared domain of its label.  [atoms] are the
@@ -198,20 +196,25 @@ written _ Whole = [EPTop]
 written (PSet _) (Elements elements) = [EPSet elements]
 written _ (Elements elements) = map EPLit elements
 written (PProduct schema) (Axes axes) = map EPProduct (alternatives schema axes)
-written _ (Axes axes) = [EPProduct (map ((axis, xs) => (axis, EPSet xs)) axes)]
+written _ (Axes axes) =
+  [EPProduct (map ((axis, xs) => (axis, option EPTop EPSet xs)) axes)]
 
 -- One product entry per choice of an element on each axis that is not a Set;
--- a Set axis takes its elements together.
+-- a Set axis takes its elements together, and an axis granted whole is left
+-- out.  An axis the label does not have stays in, for the comparison to refuse.
 alternatives : List (String, Param) ->
-  List (String, List String) ->
+  List (String, Option (List String)) ->
   List (List (String, EffParamTy))
 alternatives _ [] = [[]]
 alternatives schema ((axis, elements) :: rest) =
   let later = alternatives schema rest
-  let choices = match lookupAssoc axis schema
-    Some (PSet _) => [EPSet elements]
-    _ => map EPLit elements
-  flatMap (choice => map ((axis, choice) :: _) later) choices
+  let withEach choices =
+    flatMap (choice => map ((axis, choice) :: _) later) choices
+  match (elements, lookupAssoc axis schema)
+    (None, Some _) => later
+    (None, None) => withEach [EPTop]
+    (Some xs, Some (PSet _)) => withEach [EPSet xs]
+    (Some xs, _) => withEach (map EPLit xs)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
@@ -226,7 +229,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseAlias ("map") "M"))
-(DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))) ())
+(DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DImpl true "Eq" ((TyCon "Grant")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Whole") (PCon "Whole")) () (EVar "True")) (arm (PTuple (PCon "Elements" (PVar "$der$a0")) (PCon "Elements" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Axes" (PVar "$der$a0")) (PCon "Axes" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Grant")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Whole") () (ELit (LString "Whole"))) (arm (PCon "Elements" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Elements ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Axes" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Axes ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "RunPolicy" () ((variant "RunPolicy" (ConNamed (field "file" (TyCon "String")) (field "grants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Grant")))) (field "declared" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -254,7 +257,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DFunDef false "axisElements" (PWild PWild (PCon "TArray" (PVar "elements"))) (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "elements"))))
 (DFunDef false "axisElements" ((PVar "label") (PVar "axis") PWild) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the axis `")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is not `true`, a string or an array of strings")))))
 (DTypeSig false "withAxis" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant"))))))))
-(DFunDef false "withAxis" ((PVar "label") (PVar "axis") (PVar "elements") (PVar "grants")) (EBlock (DoLet false false (PVar "named") (EMatch (EVar "elements") (arm (PCon "Some" (PVar "xs")) () (EListLit (ETuple (EVar "axis") (EVar "xs")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "label")) (EVar "grants")) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EVar "named"))) (EVar "grants")))) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EBinOp "++" (EVar "axes") (EVar "named")))) (EVar "grants")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))))))))
+(DFunDef false "withAxis" ((PVar "label") (PVar "axis") (PVar "elements") (PVar "grants")) (EMatch (EApp (EApp (EVar "M.get") (EVar "label")) (EVar "grants")) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EListLit (ETuple (EVar "axis") (EVar "elements"))))) (EVar "grants")))) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EBinOp "++" (EVar "axes") (EListLit (ETuple (EVar "axis") (EVar "elements")))))) (EVar "grants")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))))))
 (DTypeSig true "policyEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "policyEntries" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EBlock (DoLet false true (PVar "top") (ELam ((PVar "label")) (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "a")) (EBinOp "==" (EFieldAccess (EAnnot (EVar "a") (TyCon "FrozenAtom")) "label") (EVar "label")))) (EVar "atoms")) (arm (PCon "Some" (PVar "atom")) () (EFieldAccess (EVar "atom") "domainTop")) (arm (PCon "None") () (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin"))))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "label") (PVar "grant"))) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EVar "label") (EVar "p")))) (EApp (EApp (EVar "written") (EApp (EVar "top") (EVar "label"))) (EVar "grant"))))) (EFieldAccess (EVar "policy") "grants")))))
 (DTypeSig true "policyFileBounds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -264,10 +267,10 @@ alternatives schema ((axis, elements) :: rest) =
 (DFunDef false "written" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
 (DFunDef false "written" (PWild (PCon "Elements" (PVar "elements"))) (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "elements")))
 (DFunDef false "written" ((PCon "PProduct" (PVar "schema")) (PCon "Axes" (PVar "axes"))) (EApp (EApp (EVar "map") (EVar "EPProduct")) (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "axes"))))
-(DFunDef false "written" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EVar "EPSet") (EVar "xs"))))) (EVar "axes")))))
-(DTypeSig false "alternatives" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
+(DFunDef false "written" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EApp (EApp (EVar "option") (EVar "EPTop")) (EVar "EPSet")) (EVar "xs"))))) (EVar "axes")))))
+(DTypeSig false "alternatives" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "alternatives" (PWild (PList)) (EListLit (EListLit)))
-(DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false false (PVar "choices") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema")) (arm (PCon "Some" (PCon "PSet" PWild)) () (EListLit (EApp (EVar "EPSet") (EVar "elements")))) (arm PWild () (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "elements"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))))
+(DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false true (PVar "withEach") (ELam ((PVar "choices")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))) (DoExpr (EMatch (ETuple (EVar "elements") (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EVar "later")) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "withEach") (EListLit (EVar "EPTop")))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PCon "PSet" PWild))) () (EApp (EVar "withEach") (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (arm (PTuple (PCon "Some" (PVar "xs")) PWild) () (EApp (EVar "withEach") (EApp (EApp (EVar "map") (EVar "EPLit")) (EVar "xs"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("toml") ((mem "Toml" true) (mem "TomlValue" true) (mem "keySegments" false) (mem "parseKeepingRepeats" false))))
@@ -282,7 +285,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
 (DUse false (UseAlias ("map") "M"))
-(DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))) ())
+(DData Public "Grant" () ((variant "Whole" (ConPos)) (variant "Elements" (ConPos (TyApp (TyCon "List") (TyCon "String")))) (variant "Axes" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DImpl true "Eq" ((TyCon "Grant")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Whole") (PCon "Whole")) () (EVar "True")) (arm (PTuple (PCon "Elements" (PVar "$der$a0")) (PCon "Elements" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Axes" (PVar "$der$a0")) (PCon "Axes" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Grant")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Whole") () (ELit (LString "Whole"))) (arm (PCon "Elements" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Elements ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Axes" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Axes ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
 (DData Public "RunPolicy" () ((variant "RunPolicy" (ConNamed (field "file" (TyCon "String")) (field "grants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Grant")))) (field "declared" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -310,7 +313,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DFunDef false "axisElements" (PWild PWild (PCon "TArray" (PVar "elements"))) (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "elements"))))
 (DFunDef false "axisElements" ((PVar "label") (PVar "axis") PWild) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the axis `")) (EApp (EVar "$core.display") (EVar "axis"))) (ELit (LString "` of `"))) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "` is not `true`, a string or an array of strings")))))
 (DTypeSig false "withAxis" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Grant"))))))))
-(DFunDef false "withAxis" ((PVar "label") (PVar "axis") (PVar "elements") (PVar "grants")) (EBlock (DoLet false false (PVar "named") (EMatch (EVar "elements") (arm (PCon "Some" (PVar "xs")) () (EListLit (ETuple (EVar "axis") (EVar "xs")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EApp (EApp (EVar "M.get") (EVar "label")) (EVar "grants")) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EVar "named"))) (EVar "grants")))) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EBinOp "++" (EVar "axes") (EVar "named")))) (EVar "grants")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))))))))
+(DFunDef false "withAxis" ((PVar "label") (PVar "axis") (PVar "elements") (PVar "grants")) (EMatch (EApp (EApp (EVar "M.get") (EVar "label")) (EVar "grants")) (arm (PCon "None") () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EListLit (ETuple (EVar "axis") (EVar "elements"))))) (EVar "grants")))) (arm (PCon "Some" (PCon "Axes" (PVar "axes"))) () (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "M.insert") (EVar "label")) (EApp (EVar "Axes") (EBinOp "++" (EVar "axes") (EListLit (ETuple (EVar "axis") (EVar "elements")))))) (EVar "grants")))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EApp (EVar "twiceGranted") (EVar "label"))))))
 (DTypeSig true "policyEntries" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyCon "FrozenAtom")) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "policyEntries" ((PVar "domains") (PVar "atoms") (PVar "policy")) (EBlock (DoLet false true (PVar "top") (ELam ((PVar "label")) (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "a")) (EBinOp "==" (EFieldAccess (EAnnot (EVar "a") (TyCon "FrozenAtom")) "label") (EVar "label")))) (EVar "atoms")) (arm (PCon "Some" (PVar "atom")) () (EFieldAccess (EVar "atom") "domainTop")) (arm (PCon "None") () (EApp (EApp (EVar "dtopIn") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EVar "label")) (EVar "OriginBuiltin"))))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "label") (PVar "grant"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EVar "label") (EVar "p")))) (EApp (EApp (EVar "written") (EApp (EVar "top") (EVar "label"))) (EVar "grant"))))) (EFieldAccess (EVar "policy") "grants")))))
 (DTypeSig true "policyFileBounds" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "RunPolicy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
@@ -320,7 +323,7 @@ alternatives schema ((axis, elements) :: rest) =
 (DFunDef false "written" ((PCon "PSet" PWild) (PCon "Elements" (PVar "elements"))) (EListLit (EApp (EVar "EPSet") (EVar "elements"))))
 (DFunDef false "written" (PWild (PCon "Elements" (PVar "elements"))) (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "elements")))
 (DFunDef false "written" ((PCon "PProduct" (PVar "schema")) (PCon "Axes" (PVar "axes"))) (EApp (EApp (EMethodRef "map") (EVar "EPProduct")) (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "axes"))))
-(DFunDef false "written" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EVar "EPSet") (EVar "xs"))))) (EVar "axes")))))
-(DTypeSig false "alternatives" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
+(DFunDef false "written" (PWild (PCon "Axes" (PVar "axes"))) (EListLit (EApp (EVar "EPProduct") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "axis") (PVar "xs"))) (ETuple (EVar "axis") (EApp (EApp (EApp (EVar "option") (EVar "EPTop")) (EVar "EPSet")) (EVar "xs"))))) (EVar "axes")))))
+(DTypeSig false "alternatives" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))))))
 (DFunDef false "alternatives" (PWild (PList)) (EListLit (EListLit)))
-(DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false false (PVar "choices") (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema")) (arm (PCon "Some" (PCon "PSet" PWild)) () (EListLit (EApp (EVar "EPSet") (EVar "elements")))) (arm PWild () (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "elements"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))))
+(DFunDef false "alternatives" ((PVar "schema") (PCons (PTuple (PVar "axis") (PVar "elements")) (PVar "rest"))) (EBlock (DoLet false false (PVar "later") (EApp (EApp (EVar "alternatives") (EVar "schema")) (EVar "rest"))) (DoLet false true (PVar "withEach") (ELam ((PVar "choices")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "choice")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (ETuple (EVar "axis") (EVar "choice")) (EVar "$sec$s")))) (EVar "later")))) (EVar "choices")))) (DoExpr (EMatch (ETuple (EVar "elements") (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "schema"))) (arm (PTuple (PCon "None") (PCon "Some" PWild)) () (EVar "later")) (arm (PTuple (PCon "None") (PCon "None")) () (EApp (EVar "withEach") (EListLit (EVar "EPTop")))) (arm (PTuple (PCon "Some" (PVar "xs")) (PCon "Some" (PCon "PSet" PWild))) () (EApp (EVar "withEach") (EListLit (EApp (EVar "EPSet") (EVar "xs"))))) (arm (PTuple (PCon "Some" (PVar "xs")) PWild) () (EApp (EVar "withEach") (EApp (EApp (EMethodRef "map") (EVar "EPLit")) (EVar "xs"))))))))

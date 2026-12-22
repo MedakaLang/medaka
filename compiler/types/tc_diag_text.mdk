@@ -1519,10 +1519,15 @@ renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"
 renderDeclaredRow declared tails =
   "<\{renderAtoms declared} | \{joinWith " | " tails}>"
 
+-- [evaluated] is the reference the body evaluates where its form is a value's.
 export
-sigOverExpansiveMsg : String -> Ty -> String
-sigOverExpansiveMsg name ty =
-  "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized; give `\{name}` a parameter or declare a monomorphic type"
+sigOverExpansiveMsg : String -> Ty -> Option String -> String
+sigOverExpansiveMsg name ty evaluated =
+  let why = match evaluated
+    Some ref =>
+      ": `\{ref}` is evaluated once, at the instance its type selects, and every use of `\{name}` shares the result"
+    None => ""
+  "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized\{why}; give `\{name}` a parameter or declare a monomorphic type"
 
 export
 sigTooGeneralMsg : String -> Ty -> String

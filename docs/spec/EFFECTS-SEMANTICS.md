@@ -208,8 +208,8 @@ What may be written in source is capped: at most 16 elements of one label, as
 written, and at most 16 members in one Set. A written bound past either cap
 is refused (`T-EFFECT-PARAM`). That covers:
 
-- a row in a signature (a top-level or interface method signature), a data
-  field or a type alias;
+- a row in a signature (a top-level or interface method signature), an
+  expression's annotation, a data field or a type alias;
 - a qualifier or index join;
 - a Set literal;
 - Set members written across atoms that merge into one set.
@@ -263,6 +263,15 @@ refuses a path unless some granted element admits the path's canonical form:
   links included, so such a path is judged by its followed form by every
   extern: `setFileMode "cfg/link/"` is refused when `cfg/link` leads outside
   the bound.
+- A path has no canonical form, and is refused, when the file it reaches is
+  not the file its canonical name reaches. On Linux a link such as
+  `/proc/<pid>/root` leads into the file tree another process sees, and its
+  text names a place in the program's own.
+- A pipe, a socket or an anonymous inode the process holds open has no place in
+  the filesystem, and Linux names it by a link such as `/proc/self/fd/0`, whose
+  text is no path (`pipe:[4026]`). A path that ends at one has the canonical form
+  of that link itself. Such a link reaches a file while its text, read as a path,
+  reaches none; a link a program makes with text of that shape is an ordinary one.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An
@@ -366,11 +375,10 @@ program that may write a name one of its own bounds is spelled through (a
 pattern's directory, which the pattern admits as an entry, or an exact
 element) could otherwise put a link there and move the bound with it. The body
 of `main` is bounded by its row, declared or inferred (§7), and is entered
-before the program's first file operation, so every file a run reaches lies
+before the body performs anything, so every file a run reaches lies
 within what its manifest named when the program started. An implementation may
-take the forms at the first file operation made under the bound, before that
-operation acts: only a file operation changes what a name resolves to, so no
-program can tell that from taking them at entry. An element that has no
+enter a bound with forms it took for an earlier bound of the same elements when
+the program has performed no host operation since. An element that has no
 canonical form when it is taken admits nothing. Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
@@ -419,6 +427,13 @@ cons, flow into the element type they are joined at. In a composition `g >> h`
 (and `h << g`) the result of `g` flows into the parameter of `h` as an argument
 does, so a function that `g` returns is bound by that parameter's arrow.
 
+A function given away, as an argument or a member of a container, is bound by
+its slot's row even where that row is its own. What receives it can call it at
+an open row: a `(Unit -> <FileRead "cfg/*"> a, b)` is passed on whole where a
+`(Unit -> <e> a, b)` is taken, and the call inside, at `<e>`, has no bound of
+its own. A function that a parameter names needs none when it is handed on: the
+caller that passed it bound it at that type.
+
 **A call runs inside the file bound of the row it is called at**: the row of the
 arrow the callee is applied at, read when the scope around the call closes. This
 holds whatever the function was stored in or passed through on the way, so
@@ -427,9 +442,18 @@ what `"cfg/*"` admits, although `half` stored it before that row was known. A
 tail still open at the call belongs to the caller of the function around it, and
 that caller's own call is bounded in turn. A call made while a top-level value
 is forced has no such caller, so the row's atoms are all it performs and they
-are its bound. A call that a function without a signature makes to
-a member of its own binding group is not bounded again: it runs inside the call
-that entered the group, and what the member's body calls is bounded there.
+are its bound; a `test` or `prop` body has none either and is bounded the same
+way. In a composition `g >> h` each function is called at its own arrow's row,
+and a call to a member of the caller's own binding group is a call like any
+other. A tail call made where an equal bound is already in force stays a tail
+call.
+
+A method written with no parameters performs its row where it is mentioned, so
+the body an instance or a default gives it runs inside that row's file bound.
+
+A bound can refuse a call and changes nothing else. In `f a b`, where `f a`
+returns a bounded function, `a` and `b` are both evaluated before `f` is
+applied, as they are without the bound.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -708,7 +732,10 @@ index may also write literals, `String @("a.com/*" | p)`,
 `Socket ("a.com/x" | "b.com/y")`, the spelling a set renders as (§2.2).
 A literal in a qualifier is an element of its names' domain. When the
 qualifier names none, the literal's shape gives the domain: a string is a
-Prefix pattern and a set is a Set element. Axes need a binder to name their
+Prefix pattern and a set is a Set element. Such a string pattern may be read at
+a label whose authorities are paths as well as at one whose are text, so a value
+lies within it only when it does in both orders: `"/usr/bin/../sbin/x"` is not
+within `"/usr/bin/*"`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
 Each authority has exactly one domain. A binder's domain has three sources: a
@@ -1146,7 +1173,9 @@ applying it to an `<IO>` function instantiates `e := <IO>` (the call performs
 into a mutable/aliased position is unsound (the classic ML let-generalization
 hazard, transposed to effects). The spec requires generalizing effect variables
 only at **syntactic values** so a generalized `μ` cannot be captured at two incompatible
-instantiations. This is the effect analogue of the type-system value restriction
+instantiations. The set is `DICT-SEMANTICS.md` §4.1 G2's, its condition on references
+that take evidence included: `cell : Ref (Unit -> <e> Unit); cell = fresh` does not
+quantify `e` where the instance's `fresh` allocates. This is the effect analogue of the type-system value restriction
 and is what keeps `gen` + open-row unification sound together. Variance-sensitive
 subsumption is not equivalent to the value restriction and does not replace it.
 Binding generalization includes the free variables of its forcing row and value
@@ -1499,7 +1528,16 @@ A given is evidence built at one type. It answers a goal only when the goal is
 that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
 answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
 at `List (String @q)` is the use at `List String` an instance at that head
-gives. A goal a given answers is not also reduced through an instance.
+gives. A goal a given answers is not also reduced through an instance. The rule
+is the same for a given written in a signature, one an impl `requires`, one
+reached through a superinterface, and for a goal whose other arguments are still
+variables: `Conv a String =>` does not answer `Conv a (String @"a.com/*")`.
+
+Two predicates that differ only in a row, a qualifier or an authority index are
+two predicates. An inferred context keeps both, each judged where it is used, and
+a written context may hold both, each goal answered by the given at its own type.
+A type in a `requires` clause is read as it is written, so
+`requires C a (String @"a.com/*")` is a goal at that type.
 
 Historical design alternatives and dated implementation observations are in
 [the design history](archive/EFFECTS-DESIGN-HISTORY.md); they are not additional

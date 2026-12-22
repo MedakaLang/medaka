@@ -744,6 +744,9 @@ test "a bound assembled from pieces stays exact, never folded" = expectAll [
     "performs <FileRead \"cfg/secret\">",
   ],
   expectCheckAccept (fixture "bound_pieces_accept.mdk"),
+  expectCheckReject (fixture "bound_annotation_reject.mdk") [
+    "a bound admits at most 16 elements of one label, and this one writes 17",
+  ],
 ]
 
 test "a bound's elements have one canonical form, in either write order" = expectAll

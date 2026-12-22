@@ -1,5 +1,5 @@
 # META
-source_lines=2396
+source_lines=2436
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -100,7 +100,7 @@ import types.registry.{HeadKey(..), headKeyIdent, headKeyOfCon, headKeyTag}
 import types.route_key.{funHeadTag}
 import types.invocation_basis.{authorityParamSubst}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
-import list.{sort, take}
+import list.{sort, take, zip}
 
 export
 effectCells : Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
@@ -1472,21 +1472,46 @@ monoHasQualifier m = match normalize m
   TFun a _ b => monoHasQualifier a || monoHasQualifier b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
 
--- What a goal vector's qualifiers owe the vector its evidence was built at
+-- Whether a type states an authority anywhere, as a qualifier or as an index.
+export
+monoHasAuthority : Mono -> Bool
+monoHasAuthority m = match normalize m
+  TQual _ _ | TAuth _ => True
+  TApp a b => monoHasAuthority a || monoHasAuthority b
+  TFun a _ b => monoHasAuthority a || monoHasAuthority b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ => False
+
+-- What a goal vector's authorities owe the vector its evidence was built at
 -- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
 -- full type, so wherever either side is qualified the other is the same
--- authority, an unqualified type being the type at its domain's top.  A
--- position where the two differ in shape owes nothing: shape is selection's
--- question.
+-- authority, an unqualified type being the type at its domain's top, and an
+-- authority index of one is the other's.  A position where the two differ in
+-- shape owes nothing: shape is selection's question.
 export
 qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
-qualifierDebtsOf evidence goals = qualifierDebtsThrough (Ref []) evidence goals
+qualifierDebtsOf evidence goals =
+  qualifierDebtsThrough (Ref []) evidence goals
+    ++ flatMap (p => indexDebts (fst p) (snd p)) (zip evidence goals)
 
--- The same with both vectors read through [subst], the substitution that
+indexDebts : Mono -> Mono -> List QualifierDebt
+indexDebts evidence goal = match (peelQual evidence, peelQual goal)
+  (TAuth e, TAuth g) => [QualifierSame e g]
+  (TApp e1 e2, TApp g1 g2) => indexDebts e1 g1 ++ indexDebts e2 g2
+  (TFun e1 _ e2, TFun g1 _ g2) => indexDebts e1 g1 ++ indexDebts e2 g2
+  _ => []
+
+-- Whether evidence built at one vector is evidence at the goal's, as the
+-- authorities now stand.
+export
+evidenceHolds : List Mono -> List Mono -> Bool
+evidenceHolds evidence goals =
+  allList qualifierDebtHolds (qualifierDebtsOf evidence goals)
+
+-- The qualifiers' half of the same with both vectors read through [subst], the substitution that
 -- unifies an instance's freshened heads with the goal (`headsUnifier`): a head
 -- variable then reads as the goal's own type at its position, qualifier
 -- included, and owes nothing there, while a type the head writes faces the
--- goal's qualifier.
+-- goal's qualifier.  A head's index is always a variable, which takes the goal's.
 export
 qualifierDebtsThrough : Ref (List (Int, Mono)) ->
   List Mono ->
@@ -2311,7 +2336,7 @@ declaredOblArgOk isBound m = match normalize m
 -- S-nonlead-arg-identity (#1904): ONE predicate-argument position, rendered as a
 -- PREFIX-FREE PREORDER of the normalized mono, so the key REALISES the sprint's settled
 -- notion of "same predicate" — pointwise `monoSameGiven` over the vector — rather than a
--- weaker local one.  Every arm below mirrors an arm of `monoSameGiven`:
+-- weaker local one.  Every arm but the authorities' mirrors an arm of `monoSameGiven`:
 --   * `TVar` keys on the tyvar's IDENTITY, not on its mere presence.  This is the whole
 --     fix: the old encoding keyed EVERY tyvar position as the constant "*", so
 --     `(Ix a b c, Ix a c b)` rendered `Ix|*,*,*` twice and `dedupSlotVecs` collapsed two
@@ -2328,35 +2353,55 @@ declaredOblArgOk isBound m = match normalize m
 --     authorities and on its tail variables (`rowKey`), as `matchEqRow` compares them.
 --     Two predicates that differ only in a row are two predicates: the evidence for one
 --     is not evidence for the other (EFFECTS-SEMANTICS §6.9).
---   * `TAuth` keys as the constant "*", realising `monoSameGiven`'s erasure of an
---     authority index.
+--   * A qualifier keys with its authority, except at its domain's top, where it is the
+--     type it qualifies; an authority index keys on its authority.  `monoSameGiven`
+--     erases both, because one runtime dictionary serves every authority, but a goal is
+--     judged at the authority it has, so two that differ there are two predicates.
 -- One deliberate residual under-split: TYCON ORIGIN is dropped (name only, as
 -- `headTyconNameMono` always did).  It cannot be folded into a key string at all:
 -- `sameTyConHead`'s absent-origin arm is non-transitive, so no string equivalence can
 -- realise it.
 -- Injectivity: each arm emits a self-delimiting tag — "v"+digits+"." , "c"+`lenKey`, and
--- the fixed-arity "a"/"f"/"e", a row being length-prefixed — so a preorder walk parses
--- back uniquely and the joined vector
--- key is injective over the vector.
+-- the fixed-arity "a"/"f"/"e"/"q"/"i", a row and an authority being length-prefixed —
+-- so a preorder walk parses back uniquely and the joined vector key is injective over
+-- the vector.
 -- Raw tyvar ids in A KEY STRING: safe HERE, and not by an "ids are unique" claim.
 -- `cslotKey` already folds the raw lead `csId` into this same key, and the non-lead ids
 -- come from the SAME predicate occurrence in the SAME signature, normalized together.
--- Both `dedupSlotVecs` call sites compare keys only WITHIN one binding's slot list
--- (a call's declared slots, `setFunConstraintEntry`'s declared prefix) and
+-- The slot dedups compare keys only WITHIN one binding's slot list and
 -- `vecOblKey`'s `voIds` are equally raw — so this adds no exposure the lead id did not
 -- already carry.  The G4 hazard at `registerPredGiven` is about `activeDictVars`, which
 -- no key here consults.
 export
 oblArgKey : Mono -> String
-oblArgKey m = match normalize m
-  TVar cell => "v\{intToString (tyvarId cell)}."
-  TCon name _ => "c\{lenKey name}"
-  TRigid name => "c\{lenKey name}"
-  TApp a b => "a\{oblArgKey a}\{oblArgKey b}"
-  TFun a row b => "f\{oblArgKey a}\{rowKey row}\{oblArgKey b}"
-  TQual a _ => oblArgKey a
-  TEff row => "e\{rowKey row}"
-  TAuth _ => "*"
+oblArgKey m = argKeyWith authorityKey qualifierKey m
+
+-- The same key with every authority erased, as `monoSameGiven` compares: goals equal
+-- under it share a key.  It names a selection or a dictionary, which one instance
+-- answers at every authority, never what a goal is judged at.
+export
+selectionArgKey : Mono -> String
+selectionArgKey m = argKeyWith (_ => "") (_ => "") m
+
+argKeyWith : (Authority -> String) -> (Authority -> String) -> Mono -> String
+argKeyWith indexKey qualKey t0 = go t0
+  where
+    go t = match normalize t
+      TVar cell => "v\{intToString (tyvarId cell)}."
+      TCon name _ => "c\{lenKey name}"
+      TRigid name => "c\{lenKey name}"
+      TApp a b => "a\{go a}\{go b}"
+      TFun a row b => "f\{go a}\{rowKey row}\{go b}"
+      TQual a q => "\{qualKey q}\{go a}"
+      TEff row => "e\{rowKey row}"
+      TAuth q => "i\{indexKey q}"
+
+qualifierKey : Authority -> String
+qualifierKey q = if authIsTop q then "" else "q\{authorityKey q}"
+
+authorityKey : Authority -> String
+authorityKey q =
+  lenKey (renderAuthorityWith (cell => "#\{intToString (authvarId cell)}") q)
 
 rowKey : EffRow -> String
 rowKey row =
@@ -2366,12 +2411,7 @@ rowKey row =
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
 
 rowAtomKey : Atom -> String
-rowAtomKey atom =
-  let term =
-    renderAuthorityWith
-      (cell => "#\{intToString (authvarId cell)}")
-      (atomAuth atom)
-  "\{lenKey (atomKey atom)}\{lenKey term}"
+rowAtomKey atom = "\{lenKey (atomKey atom)}\{authorityKey (atomAuth atom)}"
 
 -- test-only observation: declarations whose only callers are tests and probes.
 
@@ -2414,7 +2454,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "route_key") ((mem "funHeadTag" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "authorityParamSubst" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
-(DUse false (UseGroup ("list") ((mem "sort" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false) (mem "take" false) (mem "zip" false))))
 (DTypeSig true "effectCells" (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
 (DFunDef false "effectCells" ((PVar "mono") (PVar "cells")) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EApp (EApp (EVar "effectCells") (EVar "b")) (EApp (EApp (EVar "effectCells") (EVar "a")) (EApp (EApp (EVar "effectRowCells") (EVar "row")) (EVar "cells"))))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "effectCells") (EVar "b")) (EApp (EApp (EVar "effectCells") (EVar "a")) (EVar "cells")))) (arm (PCon "TEff" (PVar "row")) () (EApp (EApp (EVar "effectRowCells") (EVar "row")) (EVar "cells"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "effectCells") (EVar "a")) (EVar "cells"))) (arm (PCon "TAuth" PWild) () (EVar "cells")) (arm PWild () (EVar "cells"))))
 (DTypeSig false "effectRowCells" (TyFun (TyCon "EffRow") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
@@ -2815,8 +2855,14 @@ implDeclWithReqs _ = []
 (DFunDef false "matchEqAuth" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "authSub") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "authSub") (EVar "b")) (EVar "a"))))
 (DTypeSig true "monoHasQualifier" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasQualifier" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TQual" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig true "monoHasAuthority" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "monoHasAuthority" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (POr (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild)) () (EVar "False"))))
 (DTypeSig true "qualifierDebtsOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
-(DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")))
+(DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EBinOp "++" (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EApp (EApp (EVar "indexDebts") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (EVar "evidence")) (EVar "goals")))))
+(DTypeSig false "indexDebts" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
+(DFunDef false "indexDebts" ((PVar "evidence") (PVar "goal")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "evidence")) (EApp (EVar "peelQual") (EVar "goal"))) (arm (PTuple (PCon "TAuth" (PVar "e")) (PCon "TAuth" (PVar "g"))) () (EListLit (EApp (EApp (EVar "QualifierSame") (EVar "e")) (EVar "g")))) (arm (PTuple (PCon "TApp" (PVar "e1") (PVar "e2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EBinOp "++" (EApp (EApp (EVar "indexDebts") (EVar "e1")) (EVar "g1")) (EApp (EApp (EVar "indexDebts") (EVar "e2")) (EVar "g2")))) (arm (PTuple (PCon "TFun" (PVar "e1") PWild (PVar "e2")) (PCon "TFun" (PVar "g1") PWild (PVar "g2"))) () (EBinOp "++" (EApp (EApp (EVar "indexDebts") (EVar "e1")) (EVar "g1")) (EApp (EApp (EVar "indexDebts") (EVar "e2")) (EVar "g2")))) (arm PWild () (EListLit))))
+(DTypeSig true "evidenceHolds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
+(DFunDef false "evidenceHolds" ((PVar "evidence") (PVar "goals")) (EApp (EApp (EVar "allList") (EVar "qualifierDebtHolds")) (EApp (EApp (EVar "qualifierDebtsOf") (EVar "evidence")) (EVar "goals"))))
 (DTypeSig true "qualifierDebtsThrough" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt"))))))
 (DFunDef false "qualifierDebtsThrough" ((PVar "subst") (PCons (PVar "e") (PVar "es")) (PCons (PVar "g") (PVar "gs"))) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EVar "subst")) (EVar "es")) (EVar "gs"))))
 (DFunDef false "qualifierDebtsThrough" (PWild PWild PWild) (EListLit))
@@ -3007,11 +3053,19 @@ implDeclWithReqs _ = []
 (DTypeSig true "declaredOblArgOk" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "declaredOblArgOk" ((PVar "isBound") (PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EVar "isBound") (EApp (EVar "tyvarId") (EVar "cell")))) (arm PWild () (EApp (EApp (EVar "allList") (EVar "isBound")) (EApp (EVar "monoTyvarIds") (EVar "m"))))))
 (DTypeSig true "oblArgKey" (TyFun (TyCon "Mono") (TyCon "String")))
-(DFunDef false "oblArgKey" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "++" (EBinOp "++" (ELit (LString "v")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "cell"))))) (ELit (LString ".")))) (arm (PCon "TCon" (PVar "name") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TRigid" (PVar "name")) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a")) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "oblArgKey") (EVar "a"))) (arm (PCon "TEff" (PVar "row")) () (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString "")))) (arm (PCon "TAuth" PWild) () (ELit (LString "*")))))
+(DFunDef false "oblArgKey" ((PVar "m")) (EApp (EApp (EApp (EVar "argKeyWith") (EVar "authorityKey")) (EVar "qualifierKey")) (EVar "m")))
+(DTypeSig true "selectionArgKey" (TyFun (TyCon "Mono") (TyCon "String")))
+(DFunDef false "selectionArgKey" ((PVar "m")) (EApp (EApp (EApp (EVar "argKeyWith") (ELam (PWild) (ELit (LString "")))) (ELam (PWild) (ELit (LString "")))) (EVar "m")))
+(DTypeSig false "argKeyWith" (TyFun (TyFun (TyCon "Authority") (TyCon "String")) (TyFun (TyFun (TyCon "Authority") (TyCon "String")) (TyFun (TyCon "Mono") (TyCon "String")))))
+(DFunDef false "argKeyWith" ((PVar "indexKey") (PVar "qualKey") (PVar "t0")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "++" (EBinOp "++" (ELit (LString "v")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "cell"))))) (ELit (LString ".")))) (arm (PCon "TCon" (PVar "name") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TRigid" (PVar "name")) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "qualKey") (EVar "q")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "a")))) (ELit (LString "")))) (arm (PCon "TEff" (PVar "row")) () (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString "")))) (arm (PCon "TAuth" (PVar "q")) () (EBinOp "++" (EBinOp "++" (ELit (LString "i")) (EApp (EVar "$core.display") (EApp (EVar "indexKey") (EVar "q")))) (ELit (LString "")))))))) (EApp (EVar "go") (EVar "t0"))))
+(DTypeSig false "qualifierKey" (TyFun (TyCon "Authority") (TyCon "String")))
+(DFunDef false "qualifierKey" ((PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "q")) (EApp (EVar "$core.display") (EApp (EVar "authorityKey") (EVar "q")))) (ELit (LString "")))))
+(DTypeSig false "authorityKey" (TyFun (TyCon "Authority") (TyCon "String")))
+(DFunDef false "authorityKey" ((PVar "q")) (EApp (EVar "lenKey") (EApp (EApp (EVar "renderAuthorityWith") (ELam ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "cell"))))) (ELit (LString ""))))) (EVar "q"))))
 (DTypeSig false "rowKey" (TyFun (TyCon "EffRow") (TyCon "String")))
 (DFunDef false "rowKey" ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false false (PVar "written") (EApp (EApp (EVar "map") (EVar "rowAtomKey")) (EApp (EVar "atomsNorm") (EVar "atoms")))) (DoLet false false (PVar "open") (EApp (EApp (EVar "map") (EVar "intToString")) (EApp (EVar "sort") (EApp (EApp (EVar "map") (EVar "effvarId")) (EVar "tails"))))) (DoExpr (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "written")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "open")))) (ELit (LString "")))))))
 (DTypeSig false "rowAtomKey" (TyFun (TyCon "Atom") (TyCon "String")))
-(DFunDef false "rowAtomKey" ((PVar "atom")) (EBlock (DoLet false false (PVar "term") (EApp (EApp (EVar "renderAuthorityWith") (ELam ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "cell"))))) (ELit (LString ""))))) (EApp (EVar "atomAuth") (EVar "atom")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "term")))) (ELit (LString ""))))))
+(DFunDef false "rowAtomKey" ((PVar "atom")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "authorityKey") (EApp (EVar "atomAuth") (EVar "atom"))))) (ELit (LString ""))))
 (DTypeSig true "exactReturnRequestOfGoal" (TyFun (TyCon "Obligation") (TyApp (TyCon "Option") (TyCon "MethodReturnRequest"))))
 (DFunDef false "exactReturnRequestOfGoal" ((PVar "goal")) (EMatch (EFieldAccess (EVar "goal") "oPayload") (arm (PCon "GPSite" PWild PWild (PCon "SKExactReturn" PWild (PVar "request"))) () (EApp (EVar "Some") (EVar "request"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "allMethodParamsMentioned" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyCon "Bool"))))
@@ -3039,7 +3093,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "route_key") ((mem "funHeadTag" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "authorityParamSubst" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
-(DUse false (UseGroup ("list") ((mem "sort" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false) (mem "take" false) (mem "zip" false))))
 (DTypeSig true "effectCells" (TyFun (TyCon "Mono") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
 (DFunDef false "effectCells" ((PVar "mono") (PVar "cells")) (EMatch (EApp (EVar "normalize") (EVar "mono")) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EApp (EApp (EVar "effectCells") (EVar "b")) (EApp (EApp (EVar "effectCells") (EVar "a")) (EApp (EApp (EVar "effectRowCells") (EVar "row")) (EVar "cells"))))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "effectCells") (EVar "b")) (EApp (EApp (EVar "effectCells") (EVar "a")) (EVar "cells")))) (arm (PCon "TEff" (PVar "row")) () (EApp (EApp (EVar "effectRowCells") (EVar "row")) (EVar "cells"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EApp (EVar "effectCells") (EVar "a")) (EVar "cells"))) (arm (PCon "TAuth" PWild) () (EVar "cells")) (arm PWild () (EVar "cells"))))
 (DTypeSig false "effectRowCells" (TyFun (TyCon "EffRow") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
@@ -3440,8 +3494,14 @@ implDeclWithReqs _ = []
 (DFunDef false "matchEqAuth" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "authSub") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "authSub") (EVar "b")) (EVar "a"))))
 (DTypeSig true "monoHasQualifier" (TyFun (TyCon "Mono") (TyCon "Bool")))
 (DFunDef false "monoHasQualifier" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TQual" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig true "monoHasAuthority" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "monoHasAuthority" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (POr (PCon "TQual" PWild PWild) (PCon "TAuth" PWild)) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasAuthority") (EVar "a")) (EApp (EVar "monoHasAuthority") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild)) () (EVar "False"))))
 (DTypeSig true "qualifierDebtsOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
-(DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")))
+(DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EBinOp "++" (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EApp (EApp (EVar "indexDebts") (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EApp (EApp (EVar "zip") (EVar "evidence")) (EVar "goals")))))
+(DTypeSig false "indexDebts" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
+(DFunDef false "indexDebts" ((PVar "evidence") (PVar "goal")) (EMatch (ETuple (EApp (EVar "peelQual") (EVar "evidence")) (EApp (EVar "peelQual") (EVar "goal"))) (arm (PTuple (PCon "TAuth" (PVar "e")) (PCon "TAuth" (PVar "g"))) () (EListLit (EApp (EApp (EVar "QualifierSame") (EVar "e")) (EVar "g")))) (arm (PTuple (PCon "TApp" (PVar "e1") (PVar "e2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EBinOp "++" (EApp (EApp (EVar "indexDebts") (EVar "e1")) (EVar "g1")) (EApp (EApp (EVar "indexDebts") (EVar "e2")) (EVar "g2")))) (arm (PTuple (PCon "TFun" (PVar "e1") PWild (PVar "e2")) (PCon "TFun" (PVar "g1") PWild (PVar "g2"))) () (EBinOp "++" (EApp (EApp (EVar "indexDebts") (EVar "e1")) (EVar "g1")) (EApp (EApp (EVar "indexDebts") (EVar "e2")) (EVar "g2")))) (arm PWild () (EListLit))))
+(DTypeSig true "evidenceHolds" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
+(DFunDef false "evidenceHolds" ((PVar "evidence") (PVar "goals")) (EApp (EApp (EVar "allList") (EVar "qualifierDebtHolds")) (EApp (EApp (EVar "qualifierDebtsOf") (EVar "evidence")) (EVar "goals"))))
 (DTypeSig true "qualifierDebtsThrough" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt"))))))
 (DFunDef false "qualifierDebtsThrough" ((PVar "subst") (PCons (PVar "e") (PVar "es")) (PCons (PVar "g") (PVar "gs"))) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EVar "subst")) (EVar "es")) (EVar "gs"))))
 (DFunDef false "qualifierDebtsThrough" (PWild PWild PWild) (EListLit))
@@ -3632,11 +3692,19 @@ implDeclWithReqs _ = []
 (DTypeSig true "declaredOblArgOk" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "declaredOblArgOk" ((PVar "isBound") (PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EApp (EVar "isBound") (EApp (EVar "tyvarId") (EVar "cell")))) (arm PWild () (EApp (EApp (EVar "allList") (EVar "isBound")) (EApp (EVar "monoTyvarIds") (EVar "m"))))))
 (DTypeSig true "oblArgKey" (TyFun (TyCon "Mono") (TyCon "String")))
-(DFunDef false "oblArgKey" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "++" (EBinOp "++" (ELit (LString "v")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "cell"))))) (ELit (LString ".")))) (arm (PCon "TCon" (PVar "name") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TRigid" (PVar "name")) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a")) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "oblArgKey") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "oblArgKey") (EVar "a"))) (arm (PCon "TEff" (PVar "row")) () (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString "")))) (arm (PCon "TAuth" PWild) () (ELit (LString "*")))))
+(DFunDef false "oblArgKey" ((PVar "m")) (EApp (EApp (EApp (EVar "argKeyWith") (EVar "authorityKey")) (EVar "qualifierKey")) (EVar "m")))
+(DTypeSig true "selectionArgKey" (TyFun (TyCon "Mono") (TyCon "String")))
+(DFunDef false "selectionArgKey" ((PVar "m")) (EApp (EApp (EApp (EVar "argKeyWith") (ELam (PWild) (ELit (LString "")))) (ELam (PWild) (ELit (LString "")))) (EVar "m")))
+(DTypeSig false "argKeyWith" (TyFun (TyFun (TyCon "Authority") (TyCon "String")) (TyFun (TyFun (TyCon "Authority") (TyCon "String")) (TyFun (TyCon "Mono") (TyCon "String")))))
+(DFunDef false "argKeyWith" ((PVar "indexKey") (PVar "qualKey") (PVar "t0")) (ELetGroup ((lgb "go" (clause ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" (PVar "cell")) () (EBinOp "++" (EBinOp "++" (ELit (LString "v")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "tyvarId") (EVar "cell"))))) (ELit (LString ".")))) (arm (PCon "TCon" (PVar "name") PWild) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TRigid" (PVar "name")) () (EBinOp "++" (EBinOp "++" (ELit (LString "c")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString "")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "a")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TFun" (PVar "a") (PVar "row") (PVar "b")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "f")) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "a")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "b")))) (ELit (LString "")))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "qualKey") (EVar "q")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "a")))) (ELit (LString "")))) (arm (PCon "TEff" (PVar "row")) () (EBinOp "++" (EBinOp "++" (ELit (LString "e")) (EApp (EVar "$core.display") (EApp (EVar "rowKey") (EVar "row")))) (ELit (LString "")))) (arm (PCon "TAuth" (PVar "q")) () (EBinOp "++" (EBinOp "++" (ELit (LString "i")) (EApp (EVar "$core.display") (EApp (EVar "indexKey") (EVar "q")))) (ELit (LString "")))))))) (EApp (EVar "go") (EVar "t0"))))
+(DTypeSig false "qualifierKey" (TyFun (TyCon "Authority") (TyCon "String")))
+(DFunDef false "qualifierKey" ((PVar "q")) (EIf (EApp (EVar "authIsTop") (EVar "q")) (ELit (LString "")) (EBinOp "++" (EBinOp "++" (ELit (LString "q")) (EApp (EVar "$core.display") (EApp (EVar "authorityKey") (EVar "q")))) (ELit (LString "")))))
+(DTypeSig false "authorityKey" (TyFun (TyCon "Authority") (TyCon "String")))
+(DFunDef false "authorityKey" ((PVar "q")) (EApp (EVar "lenKey") (EApp (EApp (EVar "renderAuthorityWith") (ELam ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "cell"))))) (ELit (LString ""))))) (EVar "q"))))
 (DTypeSig false "rowKey" (TyFun (TyCon "EffRow") (TyCon "String")))
 (DFunDef false "rowKey" ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "tails")) (EApp (EVar "rowFlat") (EVar "row"))) (DoLet false false (PVar "written") (EApp (EApp (EMethodRef "map") (EVar "rowAtomKey")) (EApp (EVar "atomsNorm") (EVar "atoms")))) (DoLet false false (PVar "open") (EApp (EApp (EMethodRef "map") (EVar "intToString")) (EApp (EVar "sort") (EApp (EApp (EMethodRef "map") (EVar "effvarId")) (EVar "tails"))))) (DoExpr (EApp (EVar "lenKey") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "written")))) (ELit (LString "|"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EVar "open")))) (ELit (LString "")))))))
 (DTypeSig false "rowAtomKey" (TyFun (TyCon "Atom") (TyCon "String")))
-(DFunDef false "rowAtomKey" ((PVar "atom")) (EBlock (DoLet false false (PVar "term") (EApp (EApp (EVar "renderAuthorityWith") (ELam ((PVar "cell")) (EBinOp "++" (EBinOp "++" (ELit (LString "#")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "authvarId") (EVar "cell"))))) (ELit (LString ""))))) (EApp (EVar "atomAuth") (EVar "atom")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "term")))) (ELit (LString ""))))))
+(DFunDef false "rowAtomKey" ((PVar "atom")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EApp (EVar "atomKey") (EVar "atom"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "authorityKey") (EApp (EVar "atomAuth") (EVar "atom"))))) (ELit (LString ""))))
 (DTypeSig true "exactReturnRequestOfGoal" (TyFun (TyCon "Obligation") (TyApp (TyCon "Option") (TyCon "MethodReturnRequest"))))
 (DFunDef false "exactReturnRequestOfGoal" ((PVar "goal")) (EMatch (EFieldAccess (EVar "goal") "oPayload") (arm (PCon "GPSite" PWild PWild (PCon "SKExactReturn" PWild (PVar "request"))) () (EApp (EVar "Some") (EVar "request"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "allMethodParamsMentioned" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyCon "Bool"))))

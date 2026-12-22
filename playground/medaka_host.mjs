@@ -693,8 +693,8 @@ export class MemoryVfs {
 
 // ── confinement (EFFECTS-SEMANTICS §7) ──────────────────────────────────────
 // The port of runtime/medaka_rt.c's mdk_canon_path, mdk_element_admits,
-// mdk_confine and mdk_confine_bounds, over a vfs's `realpath` (realpath(3): throws
-// when a path does not resolve) and `lexists` (lstat(2) succeeds).  Every path here
+// mdk_confine and mdk_confine_bounds, over a vfs's `realpath` (mdk_realpath: throws
+// when a path does not resolve, or its canonical name reaches another file) and `lexists` (lstat(2) succeeds).  Every path here
 // is a byte string, so two names that are not UTF-8 stay as distinct as their bytes,
 // and lengths count bytes against Linux's PATH_MAX, as the C buffers do.
 const PATH_MAX = 4096;
@@ -726,7 +726,7 @@ function tryRealpath(vfs, p) {
 // The canonical form of `p`, or null when it has none: the realpath of the longest
 // prefix that resolves, followed by the remaining components, which may not include
 // `..` and whose first must be absent (an entry present that does not resolve is a
-// dangling or looping symlink).  In entry mode the last component is appended to
+// dangling or looping symlink, or a file no name here reaches).  In entry mode the last component is appended to
 // its directory's canonical form unresolved, when the text ends in a name: after a
 // trailing `/` or `.` the system resolves the name before it, links included.
 export function canonPath(vfs, p, entry) {
@@ -748,6 +748,7 @@ export function canonPath(vfs, p, entry) {
     if (probe === null) return null;
     out = tryRealpath(vfs, probe);
     if (out !== null) break;
+    if (vfs.lexists(probe)) return null;
   }
   if (k < 0) return null;
   if (k === n) return out;
@@ -897,7 +898,7 @@ export function createHost(profile, opts = {}) {
     // already taken), the element it is pushing, the grant that ended with a -2 push
     // (a two-path operation's first), the stat the last mdk_stat_file took, and the
     // declared bounds entered: { write, grant, active, fixed }, innermost last; `fixed`
-    // holds the elements' resolved forms once taken.
+    // holds the forms the elements resolved to at entry.
     grant: null, grantElem: [], grantFirst: null, stat: null, bounds: [],
   };
   host.reset = () => {
@@ -944,18 +945,11 @@ export function createHost(profile, opts = {}) {
     : confine(host.vfs, path, grant, entry);
   // A bound names the files its elements name when it is entered, and keeps naming
   // them: a program that may write a name one of its bounds is spelled through could
-  // otherwise put a link there and move the bound.  The forms are taken at the first
-  // file operation made under the bound, before it acts (mdk_file_bounds_fix).
-  const fixBounds = () => {
-    for (let i = host.bounds.length - 1; i >= 0 && host.bounds[i].fixed === null; i--) {
-      const b = host.bounds[i];
-      b.fixed = b.active && b.grant !== null ? resolveGrant(host.vfs, b.grant, true) : [];
-    }
-  };
+  // otherwise put a link there and move the bound, as could the host.
+  const enteredForms = (grant) => resolveGrant(host.vfs, grant, true);
   // The refusal text for `path` under `grant`, or null: the grant, then each active
   // bound of the operation's mode, innermost first (mdk_confine_bounds).
   const refusalUnder = (grant, path, entry, write) => {
-    fixBounds();
     let refused = confineUnder(grant, path, entry);
     for (let i = host.bounds.length - 1; refused === null && i >= 0; i--) {
       const b = host.bounds[i];
@@ -1072,7 +1066,10 @@ export function createHost(profile, opts = {}) {
       const grant = takeGrant();
       const active = grant === null || (grant.length > 0
         && !host.bounds.some((b) => b.active && b.write === write && sameGrant(b.grant, grant)));
-      if (active || keep) host.bounds.push({ write, grant, active, fixed: null });
+      if (active || keep) {
+        const fixed = active && grant !== null ? enteredForms(grant) : [];
+        host.bounds.push({ write, grant, active, fixed });
+      }
       return active ? 1 : 0;
     },
     mdk_file_bound_exit: () => { host.bounds.pop(); },

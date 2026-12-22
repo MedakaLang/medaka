@@ -1,0 +1,44 @@
+-- A local binding is judged as a declaration is: `mk`'s instance body holds a literal
+-- whose own instance allocates, so `box` is evaluated once and keeps one type.
+-- DICT-SEMANTICS section 4.1 G2.
+data Slot a = Slot (Ref (Option a))
+
+impl Eq (Slot a) where
+  eq _ _ = True
+
+impl Num (Slot a) where
+  add x _ = x
+  sub x _ = x
+  mul x _ = x
+  div x _ = x
+  negate x = x
+  abs x = x
+  signum x = x
+  fromInt _ = Slot (Ref None)
+  rem x _ = x
+
+interface Mk f where
+  mk : f a
+  tag : f a -> Int
+
+data Box a = Box (Slot a)
+
+impl Mk Box where
+  mk = Box 0
+  tag _ = 1
+
+put : Box a -> a -> Unit
+put (Box (Slot r)) v = r := Some v
+
+fire : Box (Unit -> Unit) -> Unit
+fire (Box (Slot r)) = match !r
+  Some f => f ()
+  None => ()
+
+ident : Box a -> Box a
+ident b = b
+
+main =
+  let box : Box a = mk
+  put box (_ => ePutStrLn "LEAK")
+  fire box

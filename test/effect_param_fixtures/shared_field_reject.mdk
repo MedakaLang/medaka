@@ -1,0 +1,7 @@
+-- A field two constructors share has one type, its qualifier included.
+look : String @({"LANG"}) -> <Env {"LANG"}, Stdout> Unit
+look n = println (getEnv n)
+
+data Src = Allowed { name : String @({"LANG"}) } | Requested { name : String }
+
+main = look (Requested { name = "HOME" }).name

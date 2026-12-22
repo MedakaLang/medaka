@@ -1,0 +1,12 @@
+-- A variable whose form is a value's, evaluated at an instance whose definition is not:
+-- the diagnostic says which reference and why.  DICT-SEMANTICS section 4.1 G2.
+interface Fresh a where
+  fresh : a
+
+impl Fresh (Ref (Unit -> <e> Unit)) where
+  fresh = Ref (_ => ())
+
+cell : Ref (Unit -> <e> Unit)
+cell = fresh
+
+main = println 1

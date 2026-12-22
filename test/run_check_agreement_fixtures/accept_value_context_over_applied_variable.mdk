@@ -1,0 +1,13 @@
+-- A written context over an applied variable is a dictionary the binding takes, so a
+-- binding of a method under one is a value.
+-- Expected value from the source: `ints`.
+interface Render a where
+  render : a -> String
+
+impl Render (List Int) where
+  render _ = "ints"
+
+shown : Render (List a) => List a -> String
+shown = render
+
+main = println (shown [1])

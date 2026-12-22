@@ -41,6 +41,7 @@ import types.tc_mono.{
   headTyconNameMono,
   monoArrowUnboundIds,
   monoClosed,
+  monoHasAuthority,
   monoHasQualifier,
   monoSameGiven,
   monoUnboundIds,
@@ -54,6 +55,7 @@ import types.tc_mono.{
   qualifierDebtHolds,
   qualifierDebtsOf,
   resultAfterArrows,
+  selectionArgKey,
   stripArrows,
   substMono,
   substOblArgs,
@@ -424,6 +426,37 @@ test "oblArgKey tells two arrows apart by their rows, as monoSameGiven does" =
     expectNotEqual (oblArgKey (slot 5)) (oblArgKey (slot 6)),
   ]
 
+test "oblArgKey tells two authorities of one type apart and reads a qualifier at the top as none" =
+  let string = tconBuiltin "String"
+  let bounded p = TQual string (prefixAuth p)
+  let index p = TAuth (prefixAuth p)
+  let openAt id = TAuth (AVar (Ref (AUnbound id 0 (PPrefix None) False None)))
+  expectAll [
+    expectEqual (oblArgKey (bounded "a.com/*")) (oblArgKey (bounded "a.com/*")),
+    expectNotEqual (oblArgKey (bounded "a.com/*")) (oblArgKey string),
+    expectNotEqual
+      (oblArgKey (bounded "a.com/*"))
+      (oblArgKey (bounded "b.com/*")),
+    expectEqual
+      (oblArgKey (TQual string (AConst (PPrefix None))))
+      (oblArgKey string),
+    expectNotEqual (oblArgKey (index "a.com/*")) (oblArgKey (index "b.com/*")),
+    expectNotEqual (oblArgKey (openAt 5)) (oblArgKey (openAt 6)),
+  ]
+
+test "selectionArgKey keys alike the types monoSameGiven equates" =
+  let string = tconBuiltin "String"
+  let bounded p = TQual string (prefixAuth p)
+  let index p = TAuth (prefixAuth p)
+  let agree a b = (monoSameGiven a b, selectionArgKey a == selectionArgKey b)
+  expectAll [
+    expectEqual
+      (True, True)
+      (agree (listOf (bounded "a.com/*")) (listOf string)),
+    expectEqual (True, True) (agree (index "a.com/*") (index "b.com/*")),
+    expectEqual (False, False) (agree (listOf string) string),
+  ]
+
 test "a list has a duplicate exactly when some id repeats" = expectAll [
   expectTrue (hasDupI [1, 2, 1]),
   expectFalse (hasDupI [1, 2, 3]),
@@ -717,6 +750,31 @@ test "monoHasQualifier finds a qualifier at any depth and none in a plain type" 
       (monoHasQualifier (TFun (tconBuiltin "Int") pureRow (listOf bounded))),
     expectFalse (monoHasQualifier (listOf (tconBuiltin "String"))),
     expectFalse (monoHasQualifier (TVar (Ref (Unbound 12 0)))),
+  ]
+
+test "an authority index of the evidence is owed as the goal's own" =
+  let handle p =
+    TApp (tconFrom (OriginModule "probe") "H") (TAuth (prefixAuth p))
+  expectAll
+    [
+      expectEqual 0 (unpaidDebts (handle "a.com/*") (handle "a.com/*")),
+      expectEqual 1 (unpaidDebts (handle "evil.com/*") (handle "a.com/*")),
+      -- one within the other is still another authority
+      expectEqual 1 (unpaidDebts (handle "a.com/*") (handle "a.com/x")),
+      expectEqual
+        1
+        (unpaidDebts (listOf (handle "a.com/x")) (listOf (handle "a.com/*"))),
+    ]
+
+test "monoHasAuthority finds an index as well as a qualifier" =
+  let index = TAuth (prefixAuth "a.com/*")
+  expectAll [
+    expectTrue
+      (monoHasAuthority
+        (listOf (TApp (tconFrom (OriginModule "probe") "H") index))),
+    expectTrue
+      (monoHasAuthority (TQual (tconBuiltin "String") (prefixAuth "a.com/*"))),
+    expectFalse (monoHasAuthority (listOf (tconBuiltin "String"))),
   ]
 
 -- A one-argument arrow vector's domain, as printed, and the row variable its

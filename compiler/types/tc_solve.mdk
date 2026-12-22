@@ -102,7 +102,6 @@ import types.tc_mono.{
   substMono,
   tconBuiltin,
   tyvarId,
-  tyVarNames,
   walkMonosSame,
   unrigidSig,
 }
@@ -133,7 +132,6 @@ import types.tc_unify.{
   openScope,
   enterLevel,
   exitLevel,
-  freshTvMap,
   freshVar,
   instantiateMethodTracked,
   monoUnboundVarLevels,
@@ -141,7 +139,7 @@ import types.tc_unify.{
   unify,
   unifyIn,
 }
-import types.tc_decls_types.{fromAstType, reqTyToMono}
+import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{
   activeDictPredOf,
   activeDictVarOfEncl,
@@ -154,6 +152,7 @@ import types.tc_solve_givens.{
   goalMatchesGiven,
   noteAssumption,
   predicateRequestMatchesSlot,
+  predicateSlotKnownArgs,
   projectedGivenOf,
 }
 import types.tc_solve_entail.{
@@ -238,7 +237,6 @@ import support.util.{
   allList,
   anyList,
   contains,
-  dedup,
   endsWith,
   eqStr,
   filterList,
@@ -568,8 +566,7 @@ walkGoalDischarged : ReqWalk -> IfaceRef -> List Mono -> Bool
 walkGoalDischarged walk iface args =
   let memo = reqWalkMemo walk
   anyListM
-    ((otherIface, otherArgs) =>
-      sameIfaceDecl otherIface iface && monoVecSameGiven otherArgs args)
+    ((otherIface, otherArgs) => walkGoalSame otherIface otherArgs iface args)
     (optionOr [] (omLookup (enteredGoalKey walk) memo.wmDischarged.value))
 
 export
@@ -698,7 +695,8 @@ localSourceName name
 
 -- One dictionary application of a local: each slot's predicate at the occurrence's
 -- instantiation [subst] (empty for a recursive use, whose predicate is the binder's
--- own), solved in the occurrence's scope.  [at] is the occurrence's span.
+-- own), solved in the occurrence's scope.  [at] is the occurrence's span and
+-- [occurrence] its type.
 export
 pushLocalDictApp : ModuleCtx ->
   String ->
@@ -707,8 +705,9 @@ pushLocalDictApp : ModuleCtx ->
   List (Int, Mono) ->
   ScopeId ->
   Option Loc ->
+  Mono ->
   Unit
-pushLocalDictApp mctx name ev la subst useScope at =
+pushLocalDictApp mctx name ev la subst useScope at occurrence =
   let monos = map (localSlotLead mctx subst) la.laSlots
   pushDictApp mctx.mcGraph PendingDictApp {
     pdaRoutesRef = Ref [],
@@ -721,6 +720,7 @@ pushLocalDictApp mctx name ev la subst useScope at =
     pdaAt = at,
     pdaScope = useScope,
     pdaCallee = localSourceName name,
+    pdaOccurrence = occurrence,
   }
   mctx.mcCells.dictAppFns :=
     consSiteFn mctx.mcCells.currentFn.value monos mctx.mcCells.dictAppFns.value
@@ -935,11 +935,6 @@ export
 numericReturnRoute : Route -> List Route -> Route
 numericReturnRoute (RKey key _ sups) routes = RKey key routes sups
 numericReturnRoute route _ = route
-
-export
-predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
-predicateSlotKnownArgs PSArgsUnknown = []
-predicateSlotKnownArgs (PSArgsKnown args) = args
 
 methodPredicateTemplateArgs : List (Option Mono) -> Option (List Mono)
 methodPredicateTemplateArgs [] = Some []
@@ -1807,10 +1802,7 @@ improvementPool mctx args =
 -- Coherence's overlap question (`cohOverlap`), asked of the row's head, freshened,
 -- and the goal: both sides' variables are wildcards, nothing is committed.
 rowHeadUnifies : ModuleCtx -> List Mono -> ImplRow -> Bool
-rowHeadUnifies mctx args row =
-  let tys = ieRowTys row
-  let tvs = freshTvMap mctx (dedup (flatMap tyVarNames tys))
-  cohOverlap (map (fromAstType mctx tvs) tys) args
+rowHeadUnifies mctx args row = cohOverlap (freshRowHeads mctx row) args
 
 -- The pairs a repeated head variable binds, each of which the matcher found
 -- unifiable in its scratch `cohOverlapGo`.

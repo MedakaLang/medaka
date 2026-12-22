@@ -33,6 +33,8 @@ import types.publish.{TcDiag, tcLoc}
 import frontend.ast.{Decl(..), Loc(..), Ty(..), TyConOrigin(..)}
 import support.util.{listLen}
 import types.repr.{Mono(..), ppMono, ppTy}
+import types.effect_authority.{Authority(..)}
+import types.effect_domain.{Param(..)}
 import types.effect_rows.{atomWith, builtinLabel, hostLabels, pureRow}
 import types.tc_env.{dtopFor}
 import types.tc_mono.{monoUnboundIds, tconBuiltin, tconFrom}
@@ -41,6 +43,7 @@ import types.tc_state.{blankModuleCtx, probeGraphCtx}
 import types.tc_test_support.{
   aliasTableOf,
   codesOf,
+  fresh,
   intTy,
   recordKindsOf,
   sigsOf,
@@ -56,6 +59,7 @@ import types.tc_decls_types.{
   kindScopeOf,
   checkEffectParams,
   fromAstType,
+  reqTyToMono,
   kindsEq,
   namedArgTypes,
   patternSlotNamesIn,
@@ -1267,3 +1271,40 @@ test "a kind error does not hide an independent type error" =
           g n = n
           main = f (Some 3)
           """))
+
+-- ── a type an instance writes, read at a match of its head ────────────────
+
+-- The type of [src]'s signature read at [sub], printed, and the errors that raised.
+instanceTypeAt : List (String, Mono) -> String -> (String, List String)
+instanceTypeAt sub src =
+  let m = fresh ()
+  match sigsOf (parse src)
+    ty :: _ =>
+      let mono = reqTyToMono m sub ty
+      (ppMono mono, codesOf m)
+    [] => ("no signature", [])
+
+test "a requires type keeps the qualifier it writes, by literal or by a name the match bound" =
+  let q = AConst (PPrefix (Some "a.com/*"))
+  expectEach [
+    (
+      "a literal",
+      expectEqual
+        ("String @\"a.com/*\"", [])
+        (instanceTypeAt [] "f : String @\"a.com/*\"\n"),
+    ),
+    (
+      "a name the match bound",
+      expectEqual
+        ("String @\"a.com/*\"", [])
+        (instanceTypeAt [("p", TAuth q)] "f : String @p\n"),
+    ),
+    (
+      "under a constructor and a variable",
+      expectEqual
+        ("List (Int, String @\"a.com/*\")", [])
+        (instanceTypeAt
+          [("a", tconBuiltin "Int")]
+          "f : List (a, String @\"a.com/*\")\n"),
+    ),
+  ]

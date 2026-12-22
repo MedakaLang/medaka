@@ -7,6 +7,7 @@ anyContainsI : List Int -> List Int -> Bool
 anyListM : (a -> Bool) -> List a -> Bool
 anyMember : List String -> List String -> Bool
 applyParams : Mono -> List Mono -> Mono
+argKeyWith : (Authority -> String) -> (Authority -> String) -> Mono -> String
 argMentions : List String -> Ty -> Bool
 arrowArity : Mono -> Int
 atomsSame : List Atom -> List Atom -> Bool
@@ -21,6 +22,7 @@ authRowRoots : EffRow -> Map Int Unit -> Map Int Unit
 authSame : Authority -> Authority -> Bool
 authTermCells : Authority -> Map Int (Ref Authvar) -> Map Int (Ref Authvar)
 authTermIds : Authority -> Map Int Unit -> Map Int Unit
+authorityKey : Authority -> String
 authvarIdOf : (String, Ref Authvar) -> Int
 boundTvarId : List Int -> Mono -> List Int
 boundTyvarIds : List Int -> List Mono -> Option (List Int)
@@ -59,6 +61,7 @@ effvarIdOf : (String, Ref Effvar) -> Int
 effvarIdsOnto : List (Ref Effvar) -> List Int -> List Int
 effvarLevel : Ref Effvar -> Int
 entryHeadMatches : Ty -> List Ty -> List Mono -> Bool
+evidenceHolds : List Mono -> List Mono -> Bool
 exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
 expectedParamTypes : Mono -> Int -> List Mono
 findTvName : Int -> List (String, Mono) -> Option String
@@ -81,6 +84,7 @@ headVarRootOf : Mono -> Option HeadVarRoot
 headsUnifier : GraphCtx -> Map String Unit -> List Mono -> List Mono -> Option (Ref (List (Int, Mono)))
 implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
 implDeclsWithReqs : List Decl -> List (IfaceRef, List Ty, List Require)
+indexDebts : Mono -> Mono -> List QualifierDebt
 instantiateFields : GraphCtx -> List Mono -> (List Mono, List Mono) -> List Mono
 instantiateNamedMonos : GraphCtx -> List (String, Mono) -> List (Int, Mono) -> List (String, Mono)
 invocationHeadKey : Mono -> String
@@ -111,6 +115,7 @@ monoArrowUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
 monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool
+monoHasAuthority : Mono -> Bool
 monoHasPackedArrow : Mono -> Bool
 monoHasQualifier : Mono -> Bool
 monoHeadIsDecl : Mono -> Bool
@@ -149,6 +154,7 @@ qualifierDebtHolds : QualifierDebt -> Bool
 qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
 qualifierDebtsOnto : Ref (List (Int, Mono)) -> Mono -> Mono -> List QualifierDebt -> List QualifierDebt
 qualifierDebtsThrough : Ref (List (Int, Mono)) -> List Mono -> List Mono -> List QualifierDebt
+qualifierKey : Authority -> String
 recordAuthCells : List Int -> Mono -> List (String, Mono) -> Map Int (Ref Authvar)
 recordOwnerModule : RecordInfo -> Option String
 recordResultMono : RecordInfo -> Mono
@@ -170,6 +176,7 @@ schemeAuthIds : Scheme -> List Int
 schemeBodyOf : Scheme -> Mono
 schemeIds : Scheme -> List Int
 schemeMono : Scheme -> Mono
+selectionArgKey : Mono -> String
 sigCellsOf : Map String Unit -> List (Ref Tyvar) -> List (Ref Tyvar)
 sigRigidBindings : Map String Unit -> List (Ref Tyvar) -> List (Int, Mono)
 sigStandIn : Ref Tyvar -> String

@@ -114,9 +114,18 @@ const vfs = {
   rmdir: (p) => fs.rmdirSync(p),
   // a file or a directory: open it read-only, flush, close
   fsync: (p) => { const fd = fs.openSync(p, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } },
-  // confinement's primitives: realpath(3) itself, and whether lstat(2) succeeds, over
-  // byte strings (one char per byte), so a name that is not UTF-8 keeps its bytes
-  realpath: (b) => fs.realpathSync.native(Buffer.from(b, 'latin1'), { encoding: 'buffer' }).toString('latin1'),
+  // confinement's primitives: realpath(3), and whether lstat(2) succeeds, over
+  // byte strings (one char per byte), so a name that is not UTF-8 keeps its bytes.
+  // On Linux the canonical name of a path through `/proc/<pid>/root` can name another
+  // file than the one the path reaches, so realpath compares the two.
+  realpath: (b) => {
+    const path = Buffer.from(b, 'latin1');
+    const name = fs.realpathSync.native(path, { encoding: 'buffer' });
+    const [reached, named] = [path, name].map((p) => fs.statSync(p, { bigint: true }));
+    if (reached.dev !== named.dev || reached.ino !== named.ino)
+      throw new Error('EXDEV: cross-device link not permitted, realpath');
+    return name.toString('latin1');
+  },
   lexists: (b) => { try { fs.lstatSync(Buffer.from(b, 'latin1')); return true; } catch (e) { return false; } },
 };
 // fd 0, blocking: a read that would block (EAGAIN on a non-blocking pipe) is retried,

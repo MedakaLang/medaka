@@ -905,6 +905,7 @@ freshModuleCells seed mid = ModuleCells {
   seedSchemesOut = Ref [],
   funPredicateSlotsRef = Ref [],
   funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
+  statedContextRef = Ref Map.empty,
   funConstraintDeclaredRef = Ref [],
   funConstraintDeclaredMemoRef = Ref omEmpty,
   currentImportDefinersRef = Ref omEmpty,

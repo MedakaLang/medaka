@@ -2635,6 +2635,7 @@ declNameLoc (DData { dataNameLoc = l }) = l
 declNameLoc (DNewtype { newtypeNameLoc = l }) = l
 declNameLoc (DTypeAlias { tyAliasNameLoc = l }) = l
 declNameLoc (DInterface { ifaceNameLoc = l }) = l
+declNameLoc (DEffect _ _ _ _ _ l) = l
 declNameLoc (DAttrib _ d) = declNameLoc d
 declNameLoc _ = None
 

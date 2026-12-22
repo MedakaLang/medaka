@@ -3907,10 +3907,26 @@ static int mdk_path_append(char *out, const char *name) {
   return 1;
 }
 
+/* realpath(3), failing with EXDEV when the name it gives is not a name of the
+ * file `p` reaches.  The kernel follows a link such as `/proc/<pid>/root` into
+ * another process's file tree, and the link's text, which is what realpath
+ * reads, names a place in this one. */
+static int mdk_realpath(const char *p, char *out) {
+  struct stat reached, named;
+  if (realpath(p, out) == 0) return 0;
+  if (stat(p, &reached) != 0 || stat(out, &named) != 0) return 0;
+  if (reached.st_dev == named.st_dev && reached.st_ino == named.st_ino) return 1;
+  errno = EXDEV;
+  return 0;
+}
+
 /* Linux names the file of an open descriptor that has no place in the
  * filesystem (a pipe, a socket, an anonymous inode) by a link whose target is
  * no path, such as `pipe:[4026]`; `/dev/stdin` reaches one through
- * `/proc/self/fd/0` when a pipe is on it.  Such a link names a file the process
+ * `/proc/self/fd/0` when a pipe is on it.  The text alone does not show one,
+ * since a program can make a link with any text: a descriptor's link reaches a
+ * file while its text, read as a path, reaches none, and a link in the
+ * filesystem reaches what its text reaches.  Such a link names a file the process
  * already holds, so the canonical form of a path that ends at one is the last
  * link on the way, in its canonical directory: `/proc/<pid>/fd/0`.  Into `out`,
  * or 0 when `p` does not end at one.  canonPath in compiler/eval/eval.mdk
@@ -3930,32 +3946,35 @@ static int mdk_canon_fd_link(const char *p, char *out) {
       else { *slash = '\0'; strcpy(dir, cur); }
     }
     if (name[0] == '\0' || strcmp(name, ".") == 0 || strcmp(name, "..") == 0) return 0;
-    if (realpath(dir, link) == 0 || !mdk_path_append(link, name)) return 0;
+    if (!mdk_realpath(dir, link) || !mdk_path_append(link, name)) return 0;
     ssize_t n = readlink(link, target, sizeof target - 1);
     if (n < 0) return 0;
     target[n] = '\0';
     if (target[0] == '/') {
       strcpy(cur, target);
-    } else if (strstr(target, ":[") != 0 || strncmp(target, "anon_inode:", 11) == 0) {
-      strcpy(out, link);
-      return 1;
     } else {
-      char *end = strrchr(link, '/');
-      end[end == link ? 1 : 0] = '\0';
-      if (!mdk_path_append(link, target)) return 0;
+      struct stat held, named;
       strcpy(cur, link);
+      char *end = strrchr(cur, '/');
+      end[end == cur ? 1 : 0] = '\0';
+      if (!mdk_path_append(cur, target)) return 0;
+      if ((strstr(target, ":[") != 0 || strncmp(target, "anon_inode:", 11) == 0)
+          && stat(link, &held) == 0 && stat(cur, &named) != 0) {
+        strcpy(out, link);
+        return 1;
+      }
     }
   }
   return 0;
 }
 
 /* The canonical form of `p` into `out` (PATH_MAX bytes); 0 when it has none.
- * When every component resolves it is realpath(3).  Otherwise it is the
- * realpath of the longest prefix that resolves, followed by the remaining
+ * When every component resolves it is mdk_realpath.  Otherwise it is the
+ * mdk_realpath of the longest prefix that resolves, followed by the remaining
  * components, which may not include `..` and whose first must be absent: an
  * entry that is present yet does not resolve is a dangling or looping symlink,
- * whose target could lie anywhere, unless its links end at an open descriptor's
- * file (`mdk_canon_fd_link`), which has the form that gives.  In entry mode the last component is
+ * whose target could lie anywhere, or a file no name here reaches.  A path whose
+ * links end at an open descriptor's file has the form `mdk_canon_fd_link` gives.  In entry mode the last component is
  * appended to its directory's canonical form unresolved, since unlink, rmdir,
  * rename and mkdir act on the entry, not on what it points to.  That holds
  * only for a path whose text ends in a name: after a trailing `/` or `.` the
@@ -3981,14 +4000,12 @@ static int mdk_canon_path(const char *p, int entry, char *out) {
   int k = n;
   for (; k >= 0; k--) {
     if (!mdk_path_join(absolute, comps, k, probe)) return 0;
-    if (realpath(probe, out) != 0) break;
+    if (mdk_realpath(probe, out)) break;
+    struct stat reached;
+    if (stat(probe, &reached) == 0) return k == n && mdk_canon_fd_link(p, out);
   }
   if (k < 0) return 0;
   if (k == n) return 1;
-  if (mdk_canon_fd_link(p, probe)) {
-    strcpy(out, probe);
-    return 1;
-  }
   for (int i = k; i < n; i++)
     if (strcmp(comps[i], "..") == 0) return 0;
   strcpy(probe, out);
@@ -4104,7 +4121,11 @@ int mdk_performed_on(void) {
  * and its field begins `+` in place of `=`. */
 #define MDK_PERFORMED_TEXT_MAX 4096
 
+/* Every host operation a program performs, counted before it acts. */
+static long long mdk_host_operations;
+
 void mdk_performed_extern(const char *name, int count, ...) {
+  __atomic_add_fetch(&mdk_host_operations, 1, __ATOMIC_RELAXED);
   if (!mdk_performed_on()) return;
   static const char hex[] = "0123456789abcdef";
   size_t name_length = strlen(name);
@@ -4198,20 +4219,6 @@ static int mdk_same_file_grant(long long a, long long b) {
   return 1;
 }
 
-struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
-  return mdk_file_bounds;
-}
-
-int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
-  if (grant == mdk_nil()) return 0;
-  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
-    if (b->write == write && mdk_same_file_grant(b->grant, grant))
-      return 0;
-  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds, 0};
-  mdk_file_bounds = storage;
-  return 1;
-}
-
 static char *mdk_form_text(int present, const char *text) {
   if (!present) return 0;
   size_t n = strlen(text) + 1;
@@ -4220,29 +4227,79 @@ static char *mdk_form_text(int present, const char *text) {
   return copy;
 }
 
+static struct mdk_fixed_element *mdk_fix_elements(long long grant) {
+  long long count = 0, i = 0;
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
+  struct mdk_fixed_element *fixed = GC_malloc((size_t)(count + 1) * sizeof(*fixed));
+  for (long long g = grant; g != mdk_nil(); g = ((const long long *)g)[2], i++) {
+    long long s = ((const long long *)g)[1];
+    struct mdk_element_form form;
+    mdk_element_resolve((const char *)s + 24, ((const long long *)s)[1], 1, &form);
+    fixed[i].kind = form.kind;
+    fixed[i].followed = mdk_form_text(form.has_followed, form.followed);
+    fixed[i].named = mdk_form_text(form.has_named, form.named);
+  }
+  fixed[count].kind = -1;
+  return fixed;
+}
+
+/* The forms last taken for a few grants, and the count of host operations when
+ * each was taken. */
+#define MDK_TAKEN_FORMS 8
+static struct {
+  long long grant, operations;
+  struct mdk_fixed_element *forms;
+} mdk_taken_forms[MDK_TAKEN_FORMS];
+static int mdk_taken_next;
+static pthread_mutex_t mdk_taken_lock = PTHREAD_MUTEX_INITIALIZER;
+
 /* A bound names the files its elements name when it is entered, and keeps
  * naming them: a program that may write a name one of its bounds is spelled
- * through could otherwise put a link there and move the bound.  The forms are
- * taken at the first file operation made under the bound, before that
- * operation acts.  No program can tell that from taking them at entry, since
- * only a file operation changes what a name resolves to. */
-static void mdk_file_bounds_fix(void) {
-  for (struct mdk_file_bound *b = mdk_file_bounds; b && !b->fixed; b = b->parent) {
-    long long count = 0;
-    for (long long g = b->grant; g != mdk_nil(); g = ((const long long *)g)[2]) count++;
-    struct mdk_fixed_element *fixed = GC_malloc((size_t)(count + 1) * sizeof(*fixed));
-    long long i = 0;
-    for (long long g = b->grant; g != mdk_nil(); g = ((const long long *)g)[2], i++) {
-      long long s = ((const long long *)g)[1];
-      struct mdk_element_form form;
-      mdk_element_resolve((const char *)s + 24, ((const long long *)s)[1], 1, &form);
-      fixed[i].kind = form.kind;
-      fixed[i].followed = mdk_form_text(form.has_followed, form.followed);
-      fixed[i].named = mdk_form_text(form.has_named, form.named);
-    }
-    fixed[count].kind = -1;
-    b->fixed = fixed;
-  }
+ * through could otherwise put a link there and move the bound, and so could a
+ * child process or the host.  A loop that enters a bound and performs nothing
+ * keeps the forms its first entry took, which are older and so no wider than
+ * the program was started with. */
+static struct mdk_fixed_element *mdk_bound_forms(long long grant) {
+  long long now = __atomic_load_n(&mdk_host_operations, __ATOMIC_RELAXED);
+  struct mdk_fixed_element *forms = 0;
+  pthread_mutex_lock(&mdk_taken_lock);
+  for (int i = 0; i < MDK_TAKEN_FORMS && !forms; i++)
+    if (mdk_taken_forms[i].forms && mdk_taken_forms[i].operations == now &&
+        mdk_same_file_grant(mdk_taken_forms[i].grant, grant))
+      forms = mdk_taken_forms[i].forms;
+  pthread_mutex_unlock(&mdk_taken_lock);
+  if (forms) return forms;
+  forms = mdk_fix_elements(grant);
+  pthread_mutex_lock(&mdk_taken_lock);
+  mdk_taken_forms[mdk_taken_next].grant = grant;
+  mdk_taken_forms[mdk_taken_next].operations = now;
+  mdk_taken_forms[mdk_taken_next].forms = forms;
+  mdk_taken_next = (mdk_taken_next + 1) % MDK_TAKEN_FORMS;
+  pthread_mutex_unlock(&mdk_taken_lock);
+  return forms;
+}
+
+struct mdk_file_bound *mdk_file_bound_checkpoint(void) {
+  return mdk_file_bounds;
+}
+
+/* Whether entering the bound adds no restriction: it grants everything, or an
+ * equal one is in force.  Emitted code asks before a call in tail position, which
+ * stays a tail call when it does. */
+long long mdk_file_bound_active(long long write, long long grant) {
+  if (grant == mdk_nil()) return 1;
+  for (struct mdk_file_bound *b = mdk_file_bounds; b; b = b->parent)
+    if (b->write == (int)write && mdk_same_file_grant(b->grant, grant))
+      return 1;
+  return 0;
+}
+
+int mdk_file_bound_push(struct mdk_file_bound *storage, int write, long long grant) {
+  if (mdk_file_bound_active(write, grant)) return 0;
+  *storage = (struct mdk_file_bound){write, grant, mdk_file_bounds,
+                                     mdk_bound_forms(grant)};
+  mdk_file_bounds = storage;
+  return 1;
 }
 
 /* Whether a bound, as fixed, admits the canonical path `canon`. */
@@ -4279,8 +4336,6 @@ void mdk_recover_leave(struct mdk_recover_scope *scope) {
 }
 
 long long mdk_with_file_bound(long long write, long long grant, long long thunk) {
-  /* Re-entering an existing bound adds no restriction. This return stays a
-   * tail call, so a recursive bounded function does not accumulate frames. */
   struct mdk_file_bound frame;
   if (!mdk_file_bound_push(&frame, (int)write, grant))
     return __mdk_apply(thunk, 1, &mdk_file_bound_unit);
@@ -4290,7 +4345,6 @@ long long mdk_with_file_bound(long long write, long long grant, long long thunk)
 }
 
 static long long mdk_confine_bounds(long long path, long long grant, int entry, int write) {
-  mdk_file_bounds_fix();
   long long refused = mdk_confine(path, grant, entry);
   if (!refused) {
     char canon[PATH_MAX];
@@ -5094,7 +5148,7 @@ long long mdk_canonicalize_path(long long path, long long grant) {
   MDK_CONFINE(path, grant, 0, 0);
   const char *p = (const char *)path + 24;
   char buf[PATH_MAX];
-  if (realpath(p, buf) != 0) return mdk_ok(mdk_str_cstr(buf));
+  if (mdk_realpath(p, buf)) return mdk_ok(mdk_str_cstr(buf));
   return mdk_err_errno_path(errno, path);
 }
 
@@ -7138,6 +7192,9 @@ static int mdk_file_error_kind(int code) {
   }
 }
 
+/* A refusal by the granted authority, which no errno names. */
+#define MDK_NOT_CAPABLE 9
+
 static long long mdk_file_error_message(int kind, long long message) {
   long long *tuple = (long long *)mdk_alloc(24);
   tuple[0] = MDK_TUPLE_TAG;
@@ -7184,7 +7241,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
                                       int append) {
   if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
-  if (refused) return mdk_file_error_message(2, refused);
+  if (refused) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
   const char *p = (const char *)path + 24;
   long long path_len = ((const long long *)path)[1];
   mdk_file_stream *stream = (mdk_file_stream *)malloc(sizeof(*stream));
@@ -7265,7 +7322,7 @@ static long long mdk_file_open_stream(long long path, long long grant, int writi
     free(stream->path);
     free(stream->canonical);
     free(stream);
-    return mdk_file_error_message(2, message);
+    return mdk_file_error_message(MDK_NOT_CAPABLE, message);
   }
   pthread_mutex_lock(&mdk_file_streams_lock);
   if (mdk_next_file_stream >= LLONG_MAX / 2) {
@@ -7333,7 +7390,6 @@ static int mdk_stream_grant_admits(const char *canonical, long long grant) {
 static int mdk_stream_bounds_admit(const char *canonical, long long grant,
                                    int writing) {
   if (!mdk_stream_grant_admits(canonical, grant)) return 0;
-  mdk_file_bounds_fix();
   for (struct mdk_file_bound *bound = mdk_file_bounds; bound; bound = bound->parent)
     if (bound->write == writing && !mdk_file_bound_admits(bound, canonical, 0))
       return 0;
@@ -7346,12 +7402,12 @@ static long long mdk_file_stream_check(mdk_file_stream *stream, long long path,
                                        long long grant, int writing) {
   if (mdk_name_has_nul(path)) return mdk_file_error(EINVAL);
   long long refused = mdk_confine_bounds(path, grant, 0, writing);
-  if (refused) return mdk_file_error_message(2, refused);
+  if (refused) return mdk_file_error_message(MDK_NOT_CAPABLE, refused);
   if (!mdk_stream_bounds_admit(stream->canonical, grant, writing)) {
     long long message = mdk_string_append(
         mdk_str_cstr(stream->canonical),
         mdk_str_cstr(" is outside the granted authority"));
-    return mdk_file_error_message(2, message);
+    return mdk_file_error_message(MDK_NOT_CAPABLE, message);
   }
   long long len = ((const long long *)path)[1];
   if (stream->closed || stream->writing != writing || len < 0 ||

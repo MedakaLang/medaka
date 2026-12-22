@@ -133,6 +133,7 @@ optionOrFresh : ModuleCtx -> Option Mono -> Mono
 ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> String
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
+pathReading : (Authority, Authority) -> List (Authority, Authority)
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 polarityAt : List Polarity -> Int -> Polarity
@@ -146,6 +147,7 @@ qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
 qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
 qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
+quantifiesNothing : ModuleCtx -> Mono -> Bool
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit

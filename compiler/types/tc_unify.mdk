@@ -106,12 +106,14 @@ import types.tc_diag_text.{
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authConsts,
   authDomainTop,
   authHasVars,
   authIsPattern,
   authIsTop,
   authJoinAll,
   authNorm,
+  authRetag,
   authSplit,
   authSub,
   authTop,
@@ -1156,10 +1158,27 @@ wantAuthorityFrom : ModuleCtx ->
   Authority ->
   Unit
 wantAuthorityFrom mctx origin exact lower upper =
+  let want =
+    pair => wantAuthorityOne mctx origin exact False (fst pair) (snd pair)
   fold
-    (_ pair => wantAuthorityOne mctx origin exact False (fst pair) (snd pair))
+    (_ pair =>
+      want pair
+      if not exact then each want (pathReading pair))
     ()
     (authSplit lower upper)
+
+-- A qualifier written with no label can be read at a label that takes a path,
+-- where `..` climbs, as well as at one that takes text, so a value lies within
+-- its elements only when it does in both orders.  The path order's half, unless
+-- the text order's already says as much.
+pathReading : (Authority, Authority) -> List (Authority, Authority)
+pathReading (lower, upper) =
+  let asPath = authRetag (PPath None) upper
+  let textAdmits = authSub lower upper || isNone (authConsts (authNorm lower))
+  match authConsts (authNorm upper)
+    Some ((PPrefix (Some _)) :: _) =>
+      if textAdmits && not (authSub lower asPath) then [(lower, asPath)] else []
+    _ => []
 
 -- An index row's atom that its other side must cover, having no tail to take
 -- it: an index obligation in one direction only, so a failure reads as the
@@ -1807,6 +1826,15 @@ generalizeBindingDeclared dyn declared residual force t =
   defaultSourcelessAuthorities dyn.dcModule declared force t
   quantifyFree dyn.dcModule residual force t
 
+-- Whether generalizing [t] at the current level would quantify nothing: no type,
+-- row or authority variable of it is the binding's own.
+export
+quantifiesNothing : ModuleCtx -> Mono -> Bool
+quantifiesNothing mctx t =
+  isEmptyL (freeGenVars mctx.mcCells.currentLevel.value t)
+    && isEmptyL (freeEffvars mctx t)
+    && isEmptyL (freeAuthvars mctx t)
+
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 quantifyFree mctx residual force t =
   Forall
@@ -1868,6 +1896,7 @@ variableEscaped outer m = match normalize m
     _ => False
   _ => False
 
+export
 freeGenVars : Int -> Mono -> List Int
 freeGenVars lvl t = match normalize t
   TVar cell => if tyvarLevel cell > lvl then [tyvarId cell] else []

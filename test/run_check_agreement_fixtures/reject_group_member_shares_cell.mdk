@@ -1,0 +1,14 @@
+-- `holder` is not a value, so its cell has one type; `look`, a function of the same
+-- group written before it, may not quantify that type.  HM-CORE-SEMANTICS section 1.
+fire : Ref (Option (Unit -> Unit)) -> Unit
+fire r = match !r
+  Some f => f ()
+  None => ()
+
+look n = if n then look False else fst holder
+
+holder = (Ref None, _ => look False)
+
+main =
+  look False := Some (_ => ePutStrLn "LEAK")
+  fire (look False)

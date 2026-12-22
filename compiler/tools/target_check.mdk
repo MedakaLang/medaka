@@ -42,7 +42,9 @@ import types.target_profile.{
   profileGrants,
   profileBindingHost,
   isGatedLabel,
+  ioJoinGrants,
   runProfile,
+  selectedProfile,
 }
 import ir.dce.{ReachRoots(..), reachedExternChains, reachedExternRoutes}
 import types.effect_policy.{
@@ -62,7 +64,7 @@ import driver.diagnostics.{
   srcLinesArr,
 }
 import support.util.{
-  isEmptyL,
+  isNonEmptyL,
   lookupAssoc,
   joinWith,
   dedup,
@@ -257,7 +259,8 @@ policyRefusal terms analysis = do
     Published manifest =>
       let domains = analysis.tiOutputs.doEffectDomains
       let entries =
-        policyEntries domains manifest.atoms policy ++ harnessGrants terms.asker
+        policyEntries domains manifest.atoms policy
+          ++ harnessGrants terms.asker policy manifest.atoms
       match manifestAllowed domains manifest entries
         PolicyAdmitted => None
         PolicyRefused labels lines =>
@@ -292,18 +295,34 @@ testPolicyLines analysis =
     analysis.tiOutputs.doManifestRequests
     analysis.tiOutputs.doManifests)
     Published manifest =>
-      let harness = map fst (harnessGrants TestVerb)
-      let wanted = filter (a => not (contains a.label harness)) manifest.atoms
+      let wanted = filter (a => not (isHarnessAtom a)) manifest.atoms
       dedup (map snd (capabilityGrants manifest.atoms wanted))
     _ => []
 
 -- What a run is granted besides its policy.  A probe of `medaka test` writes
 -- the report to standard output, marks on standard error where each test
 -- starts, and draws the cases of a property, which are the verb's doing and
--- not a test's.
-harnessGrants : RunAsker -> List (String, EffParamTy)
-harnessGrants TestVerb = [("Stdout", EPTop), ("Stderr", EPTop), ("Rand", EPTop)]
-harnessGrants RunVerb = []
+-- not a test's.  A label the policy grants itself is held to that grant, and a
+-- label of the program's own is no effect of the verb's.
+harnessGrants : RunAsker ->
+  RunPolicy ->
+  List FrozenAtom ->
+  List (String, EffParamTy)
+harnessGrants RunVerb _ _ = []
+harnessGrants TestVerb policy atoms =
+  let granted = map fst policy.grants
+  map
+    (a => (a.label, EPTop))
+    (filter (a => isHarnessAtom a && not (contains a.label granted)) atoms)
+
+isHarnessAtom : FrozenAtom -> Bool
+isHarnessAtom a =
+  isBuiltinAtom a && contains a.label ["Stdout", "Stderr", "Rand"]
+
+isBuiltinAtom : FrozenAtom -> Bool
+isBuiltinAtom a = match a.origin
+  OriginModule _ => False
+  _ => True
 
 policyDiag : RunAsker ->
   RunPolicy ->
@@ -327,11 +346,7 @@ policyDiag TestVerb policy entries analysis atoms labels lines =
     _ => " via `\{joinWith " → " chain}`"
   let detail = stringConcat (map (l => "; " ++ trim l) lines)
   withHelp
-    (grantHelp
-      entries
-      (signaturesNaming (l => l) analysis refused)
-      (signaturesNaming (_ => "IO") analysis refused)
-      (capabilityGrants atoms refused))
+    (grantHelp entries analysis atoms refused)
     (mkDiag
       SevError
       runPolicyCode
@@ -354,11 +369,7 @@ policyDiag RunVerb policy entries analysis atoms labels lines =
       "; `main` is a value other than `Unit`, so it is printed with `println`"
     None => ""
   withHelp
-    (grantHelp
-      entries
-      (signaturesNaming (l => l) analysis refused)
-      (signaturesNaming (_ => "IO") analysis refused)
-      (capabilityGrants atoms refused))
+    (grantHelp entries analysis atoms refused)
     (mkDiag
       SevError
       runPolicyCode
@@ -375,20 +386,36 @@ withHelp help (Diag sev code msg loc _ fix) = Diag sev code msg loc help fix
 -- argument is missing because a signature on the route names the label alone,
 -- the note says so, since narrowing the signature is the other remedy.
 --
--- A label the route performs only as part of a written `IO` gets no line: the
+-- A label the program performs only as part of a written `IO` gets no line: the
 -- row says every label the target grants, and not what the program does.
 grantHelp : List (String, EffParamTy) ->
-  List (String, List String) ->
-  List (String, List String) ->
-  List (String, String) ->
+  TargetInputs ->
+  List FrozenAtom ->
+  List FrozenAtom ->
   Option String
-grantHelp entries wide shorthand grants =
-  let throughIo (label, _) = optionOr [] (lookup label shorthand)
-  let named = filter (g => isEmptyL (throughIo g)) grants
-  match (grantLines entries wide named
-    ++ shorthandNote (unique (flatMap throughIo grants)))
+grantHelp entries analysis atoms refused =
+  let grants = capabilityGrants atoms refused
+  let shorthand = ioLabels atoms
+  let throughIo = filter (g => contains (fst g) shorthand) grants
+  let named = filter (g => not (contains (fst g) shorthand)) grants
+  let writers = signaturesNaming (_ => "IO") analysis refused
+  match (grantLines entries (signaturesNaming (l => l) analysis refused) named
+    ++ shorthandNote
+      (isNonEmptyL throughIo)
+      (unique (flatMap (g => optionOr [] (lookup (fst g) writers)) throughIo)))
     [] => None
     parts => Some (joinWith "; " parts)
+
+-- The labels a written `IO` stands for, when the program performs all of them,
+-- each whole, as it does wherever one is written on the way.
+ioLabels : List FrozenAtom -> List String
+ioLabels atoms =
+  let labels = map fst (ioJoinGrants !selectedProfile)
+  let performed = filter (a => isBuiltinAtom a && isWholeAtom a) atoms
+  if all (l => any (a => a.label == l) performed) labels then labels else []
+
+isWholeAtom : FrozenAtom -> Bool
+isWholeAtom a = frozenAtomText a == a.label
 
 grantLines : List (String, EffParamTy) ->
   List (String, List String) ->
@@ -403,11 +430,17 @@ grantLines entries wide grants =
   let notes = stringConcat (map (grantNote entries wide) grants)
   ["grant \{which} under `[agent.capabilities]` with \{lines}\{notes}"]
 
-shorthandNote : List String -> List String
-shorthandNote [] = []
-shorthandNote names = [
-  "`IO` in \{signaturesOf names} stands for every label the target grants, so write the labels performed in its place: with `<IO>` taken off, `medaka check` names them",
-]
+-- [names]: the signatures of the route that write `IO`.  Another module's, an
+-- alias's or a field's is not among them.
+shorthandNote : Bool -> List String -> List String
+shorthandNote False _ = []
+shorthandNote True names =
+  let writer = match names
+    [] => "a type on the way"
+    _ => signaturesOf names
+  [
+    "`IO` in \{writer} stands for every label the target grants, so write the labels performed in its place: with `<IO>` taken off, `medaka check` names them",
+  ]
 
 grantNote : List (String, EffParamTy) ->
   List (String, List String) ->

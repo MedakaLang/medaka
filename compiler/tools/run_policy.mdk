@@ -40,11 +40,12 @@ import support.util.{lookupAssoc}
 import map as M
 
 -- What a policy grants one label: its whole domain, some of its elements, or
--- some of the elements of each axis it names (an axis it leaves out is whole).
+-- some of the elements of each axis it names (`None` for an axis it grants
+-- whole, as one it leaves out is).
 public export data Grant =
   | Whole
   | Elements (List String)
-  | Axes (List (String, List String))
+  | Axes (List (String, Option (List String)))
   deriving (Eq, Debug)
 
 public export data RunPolicy = RunPolicy {
@@ -141,14 +142,11 @@ withAxis : String ->
   Option (List String) ->
   M.Map String Grant ->
   Result String (M.Map String Grant)
-withAxis label axis elements grants =
-  let named = match elements
-    Some xs => [(axis, xs)]
-    None => []
-  match M.get label grants
-    None => Ok (M.insert label (Axes named) grants)
-    Some (Axes axes) => Ok (M.insert label (Axes (axes ++ named)) grants)
-    Some _ => Err (twiceGranted label)
+withAxis label axis elements grants = match M.get label grants
+  None => Ok (M.insert label (Axes [(axis, elements)]) grants)
+  Some (Axes axes) =>
+    Ok (M.insert label (Axes (axes ++ [(axis, elements)])) grants)
+  Some _ => Err (twiceGranted label)
 
 -- The policy as the comparison reads one (`types.capability_policy`): each
 -- grant written against the declared domain of its label.  [atoms] are the
@@ -194,17 +192,22 @@ written _ Whole = [EPTop]
 written (PSet _) (Elements elements) = [EPSet elements]
 written _ (Elements elements) = map EPLit elements
 written (PProduct schema) (Axes axes) = map EPProduct (alternatives schema axes)
-written _ (Axes axes) = [EPProduct (map ((axis, xs) => (axis, EPSet xs)) axes)]
+written _ (Axes axes) =
+  [EPProduct (map ((axis, xs) => (axis, option EPTop EPSet xs)) axes)]
 
 -- One product entry per choice of an element on each axis that is not a Set;
--- a Set axis takes its elements together.
+-- a Set axis takes its elements together, and an axis granted whole is left
+-- out.  An axis the label does not have stays in, for the comparison to refuse.
 alternatives : List (String, Param) ->
-  List (String, List String) ->
+  List (String, Option (List String)) ->
   List (List (String, EffParamTy))
 alternatives _ [] = [[]]
 alternatives schema ((axis, elements) :: rest) =
   let later = alternatives schema rest
-  let choices = match lookupAssoc axis schema
-    Some (PSet _) => [EPSet elements]
-    _ => map EPLit elements
-  flatMap (choice => map ((axis, choice) :: _) later) choices
+  let withEach choices =
+    flatMap (choice => map ((axis, choice) :: _) later) choices
+  match (elements, lookupAssoc axis schema)
+    (None, Some _) => later
+    (None, None) => withEach [EPTop]
+    (Some xs, Some (PSet _)) => withEach [EPSet xs]
+    (Some xs, _) => withEach (map EPLit xs)

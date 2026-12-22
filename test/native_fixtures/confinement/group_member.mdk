@@ -1,0 +1,65 @@
+-- A call to a member of the caller's own binding group runs inside the bound of
+-- the member's row, however the call is written and whatever the caller may
+-- read itself.  run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+reader : Unit -> <FileRead "cfg/link/*"> Read
+reader () = readFile "cfg/link/a.txt"
+
+inside : Unit -> <FileRead "cfg/*"> Read
+inside () = readFile "cfg/a.txt"
+
+outer : Unit -> <FileRead "outdir/*"> Read
+outer () = readFile "outdir/sub/a.txt"
+
+narrow _ =
+  let _ = x => wide x
+  let _ = inside ()
+  readFile "cfg/link/a.txt"
+
+wide n =
+  let _ = outer ()
+  println "member: \{said (narrow False)}"
+
+signedWide : Bool -> <Stdout, FileRead "cfg/*", FileRead "outdir/*"> Unit
+signedWide _ =
+  let _ = outer ()
+  println "signed member: \{said (unsignedNarrow False)}"
+
+unsignedNarrow _ =
+  let _ = x => signedWide x
+  let _ = inside ()
+  readFile "cfg/link/a.txt"
+
+data Pair (e : Effect) = Pair (Unit -> <e> Read) (Unit -> <e> Read)
+
+first : Pair e -> Unit -> <e> Read
+first (Pair f _) = f
+
+half () = Pair reader
+
+packed : Pair <FileRead "cfg/*">
+packed = half () inside
+
+over n =
+  if n > 0 then
+    let _ = outer ()
+    println "returned: \{said (((over 0)) ())}"
+    first packed
+  else
+    first packed
+
+thenOuter : Read -> <FileRead "outdir/*"> Read
+thenOuter r =
+  let _ = outer ()
+  r
+
+main =
+  wide False
+  signedWide False
+  let _ = over 1
+  println "composed: \{said ((first packed >> thenOuter) ())}"

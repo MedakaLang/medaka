@@ -16,6 +16,7 @@ checkSigVarGoals : ModuleCtx -> DeclaringBinder -> Map String Unit -> List (Stri
 checkSurvivorDispatchMonos : ModuleCtx -> String -> String -> List String -> Ty -> List (String, Mono) -> String -> List Mono -> Option Loc -> Unit
 checkSurvivorObligations : ModuleCtx -> String -> String -> List String -> Ty -> List (String, Mono) -> List UObligation -> Option Loc -> Unit
 checkUndeterminedObligations : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+checkUngivenCall : ModuleCtx -> Bool -> ImplUniverse -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 checkUngivenReq : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 connectClosure : Map Int Unit -> List (List Int) -> Map Int Unit
 connectedIds : GraphCtx -> Map Int Unit -> List UObligation -> Map Int Unit
@@ -25,10 +26,7 @@ cslotKey : CSlot -> String
 cslotVecKey : (CSlot, List Mono) -> String
 declaredIfacesOn : String -> Ty -> List String
 declaredPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot
-dedupPredicateSlotEntry : (String, List PredicateSlot) -> (String, List PredicateSlot)
 dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
-dedupPredicateSlotsTable : ModuleCtx -> Unit -> Unit
-dedupRows : Int -> Map String Unit -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
 defaultAmbiguousNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Mono -> Unit
 defaultBodyLocalNumWith : DynCtx -> Option Int -> ArmedGuard -> Map String Unit -> List UObligation -> Unit
@@ -96,6 +94,7 @@ oblPredOf : GraphCtx -> UObligation -> List (IfaceRef, List Mono, Option Loc)
 predicateSlotFromExpanded : Map String PredicateSlot -> (CSlot, List Mono) -> PredicateSlot
 predicateSlotTableWithoutArgs : List (a, List PredicateSlot) -> List (a, List PredicateSlot)
 predicateSlotView : PredicateSlot -> (CSlot, List Mono)
+predsLeftOver : ModuleCtx -> List Int -> Int -> Int -> List (IfaceRef, Int, List Mono)
 prependPredicateSlots : List PredicateSlot -> List PredicateSlot -> List PredicateSlot
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
 prerequisiteOnWalk : ModuleCtx -> ReqWalk -> UObligation -> List (UObligation, ReqWalk)
@@ -114,7 +113,7 @@ registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int
 registersElementDict : ModuleCtx -> String -> List String -> Bool
 rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
-reportGivenAnswerQualifiers : SiteCtx -> Option Loc -> ScopeId -> ClassPredicate -> Unit
+reportGivenAnswer : SiteCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
@@ -153,3 +152,4 @@ unroutedResidual : SiteCtx -> IfaceRef -> List Mono -> List (IfaceRef, List Mono
 verdictCandidates : ModuleCtx -> GoalWindow -> List Mono -> List (ImplRow, List (Int, Mono)) -> List (ImplRow, List (Int, Mono))
 withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation
 withheldVectorVerdict : ModuleCtx -> Map String Unit -> GoalWindow -> UObligation -> Unit
+writtenPredicateSlots : List (IfaceRef, List Mono) -> List (List Mono) -> List PredicateSlot

@@ -167,3 +167,38 @@ test "An interface parameter applied to a row slot under a named binder needs it
 
 test "An impl head repeating a row argument is more specific than a repeated variable" =
   expectCheckAccept (fixture "impl_head_row_arg_specific_accept.mdk")
+
+test "A name rebound after an alias was made does not lend it a qualifier" = expectCheckReject
+  (fixture "alias_scope_reject.mdk")
+  ["reaches the whole domain where its declared bound admits only {\"LANG\"}"]
+
+test "A guard's binder shadows a qualified parameter" = expectCheckReject
+  (fixture "guard_binder_reject.mdk")
+  ["reaches the whole domain where its declared bound admits only {\"LANG\"}"]
+
+test "A field shared by two constructors has one qualifier" = expectCheckReject
+  (fixture "shared_field_reject.mdk")
+  ["field `name` has different types in the constructors of `Src`"]
+
+test "A literal under a label-less qualifier lies within it as a path too" = expectCheckReject
+  (fixture "path_order_reject.mdk")
+  [
+    "`tool` reaches \"/usr/bin/../sbin/nologin\" where its declared bound admits only \"/usr/bin/*\"",
+  ]
+
+test "A literal that stays inside its prefix in both orders is accepted" =
+  expectCheckAccept (fixture "path_order_accept.mdk")
+
+test "A malformed bound in an annotation is reported" = expectCheckReject
+  (fixture "annotation_bound_reject.mdk")
+  ["label `FileRead` takes a prefix pattern, not a set"]
+
+test "An extern may not write IO through an alias" = expectCheckReject (fixture
+  "extern_alias_io_reject.mdk") [
+  "an `extern` may not write `IO` in its type",
+]
+
+test "IO cannot be declared as an effect" = expectCheckReject (fixture
+  "declare_io_reject.mdk") [
+  "duplicate definition of `IO`; rename this built-in effect label",
+]

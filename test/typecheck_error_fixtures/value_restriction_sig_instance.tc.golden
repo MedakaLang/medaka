@@ -1,0 +1,1 @@
+TYPE ERROR: the signature of `cell` is polymorphic (`Ref (Unit -> <e> Unit)`) but its body is not a value, so it cannot be generalized: `fresh` is evaluated once, at the instance its type selects, and every use of `cell` shares the result; give `cell` a parameter or declare a monomorphic type

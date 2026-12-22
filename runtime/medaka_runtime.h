@@ -177,7 +177,7 @@ long long mdk_runtime_string(const char *value);
    readAll) has run; defined in medaka_rt.c. */
 extern int mdk_stdin_legacy_read;
 
-/* One element of a bound as the file system read it when the bound was fixed;
+/* One element of a bound as the file system read it when the bound was entered;
    the last of an array has kind -1. */
 struct mdk_fixed_element {
   int kind;

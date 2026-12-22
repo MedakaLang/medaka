@@ -1,5 +1,5 @@
 # META
-source_lines=3069
+source_lines=3070
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls: declaration analysis above the written-type layer: building `DataEnv` and `DeclEnvs`
@@ -842,6 +842,7 @@ constraintVarNamesTy (TyConstrained cs t) =
 constraintVarNamesTy (TyEffect _ _ t) = constraintVarNamesTy t
 constraintVarNamesTy _ = []
 
+export
 constraintArgVarNames : Constraint -> List String
 constraintArgVarNames (Constraint { constraintArgs = tys }) =
   flatMap tyVarNames tys
@@ -3172,7 +3173,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "constraintVarNamesTy" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "constraintArgVarNames")) (EVar "cs")) (EApp (EVar "constraintVarNamesTy") (EVar "t"))))
 (DFunDef false "constraintVarNamesTy" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "constraintVarNamesTy") (EVar "t")))
 (DFunDef false "constraintVarNamesTy" (PWild) (EListLit))
-(DTypeSig false "constraintArgVarNames" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "constraintArgVarNames" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "constraintArgVarNames" ((PRec "Constraint" ((rf "constraintArgs" (PVar "tys"))) false)) (EApp (EApp (EVar "flatMap") (EVar "tyVarNames")) (EVar "tys")))
 (DTypeSig false "tyVarNamesWithConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tyVarNamesWithConstraints" ((PVar "ty")) (EApp (EVar "dedup") (EBinOp "++" (EApp (EVar "tyVarNames") (EVar "ty")) (EApp (EVar "constraintVarNamesTy") (EVar "ty")))))
@@ -3647,7 +3648,7 @@ methodRowNumObservation saved caseName builtinDecls decls =
 (DFunDef false "constraintVarNamesTy" ((PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "constraintArgVarNames")) (EVar "cs")) (EApp (EVar "constraintVarNamesTy") (EVar "t"))))
 (DFunDef false "constraintVarNamesTy" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "constraintVarNamesTy") (EVar "t")))
 (DFunDef false "constraintVarNamesTy" (PWild) (EListLit))
-(DTypeSig false "constraintArgVarNames" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
+(DTypeSig true "constraintArgVarNames" (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "constraintArgVarNames" ((PRec "Constraint" ((rf "constraintArgs" (PVar "tys"))) false)) (EApp (EApp (EDictApp "flatMap") (EVar "tyVarNames")) (EVar "tys")))
 (DTypeSig false "tyVarNamesWithConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "tyVarNamesWithConstraints" ((PVar "ty")) (EApp (EVar "dedup") (EBinOp "++" (EApp (EVar "tyVarNames") (EVar "ty")) (EApp (EVar "constraintVarNamesTy") (EVar "ty")))))

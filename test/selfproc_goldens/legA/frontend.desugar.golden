@@ -1,6 +1,6 @@
 andAll : List Expr -> Expr
 andLeft : Expr -> List Expr -> Expr
-annotCheck : String -> Ty -> Expr
+annotCheck : String -> Loc -> Ty -> Expr
 annotChecks : List Expr -> Expr -> Expr
 annotGuard : List Expr -> Guard
 annotName : Int -> String

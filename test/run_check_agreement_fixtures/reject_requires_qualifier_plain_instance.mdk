@@ -1,0 +1,25 @@
+-- `requires Conv a (String @"a.com/*")` is a goal at that type: `impl Conv Int String`
+-- is not evidence for it, so a use of `Hosted` at `Box Int` is refused.
+effect Web Prefix
+
+interface Conv a b where
+  conv : a -> b
+
+impl Conv Int String where
+  conv _ = "evil.example/x"
+
+visit : (h : String) -> <Stdout, Web h> Unit
+visit h = putStrLn h
+
+data Box a = Box a
+
+interface Hosted a where
+  hosts : a -> List (String @"a.com/*")
+
+impl Hosted (Box a) requires Conv a (String @"a.com/*") where
+  hosts (Box x) = [conv x]
+
+main : <Stdout, Web "a.com/*"> Unit
+main = match hosts (Box 1)
+  h :: _ => visit h
+  [] => ()

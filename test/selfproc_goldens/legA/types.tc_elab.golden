@@ -5,6 +5,8 @@ armDictSites : PassEvidence -> Arm -> List String
 binopMethodApp : ModuleCtx -> PassEvidence -> String -> Expr -> Expr -> Route -> Expr
 binopRouteSplit : Route -> (Route, List Route)
 bottomGrant : Expr
+boundCalleeOutrunsArgument : GraphCtx -> Expr -> Bool
+boundSpine : GraphCtx -> PassEvidence -> Expr -> (List (String, Expr), Expr)
 builtinClassOfMethod : String -> Option BuiltinClass
 builtinMethodIfaceWord : GraphCtx -> String -> String
 builtinMethodRef : GraphCtx -> String -> NameRef
@@ -47,6 +49,7 @@ grantParamName : String -> Int -> String
 grantParamPats : List a -> String -> List Pat
 grantPass : GraphCtx -> PassEvidence -> String -> List Decl -> List Decl
 grantSpine : Expr -> List Expr -> (Expr, List Expr)
+grantSpineInOrder : GraphCtx -> PassEvidence -> Expr -> Expr
 grantStmt : GraphCtx -> PassEvidence -> DoStmt -> DoStmt
 grantTerm : GraphCtx -> List GrantBinder -> Authority -> Expr
 grantTerms : GraphCtx -> GrantOcc -> List Expr
@@ -63,8 +66,12 @@ implDictNames : String -> Int -> Int -> List String
 implDictPassMethods : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> List ImplMethod -> List ImplMethod
 implMethodDictArity : ModuleCtx -> IfaceRef -> String -> Int
 insertGrantArrows : Int -> Int -> Ty -> Ty
+isEvaluated : Expr -> Bool
+isReference : Expr -> Bool
 isSourceless : GraphCtx -> Int -> Bool
+isSpine : Expr -> Bool
 letBindDictSites : PassEvidence -> LetBind -> List String
+letFirst : String -> Expr -> Expr -> Expr
 literalRouteHead : String -> String
 localAbsFor : GraphCtx -> String -> Option LocalAbs
 localDictPat : String -> Pat
@@ -74,12 +81,15 @@ methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
 methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr
 mintMethodCellWith : ModuleCtx -> PassEvidence -> String -> Int -> Route -> List Route -> EvId
 modInScope : String -> Map String Unit -> Bool
+nameArgument : GrantState -> Expr -> (List (String, Expr), Expr)
+nameArguments : GrantState -> Expr -> (List (String, Expr), Expr)
 negatedI32Lit : Expr -> Option Int
 negatedInI32 : Int -> Option Int
 ownedBy : String -> ModuleCtx -> ModuleCtx
 passIndex : PassEvidence -> EvIndex
 passMethodFacts : EvVal -> PassMethod
 passMethodOf : PassEvidence -> EvId -> PassMethod
+placeValueBounds : GraphCtx -> Expr -> Expr -> Expr
 prependDictClause : String -> Int -> FunClause -> FunClause
 prependImplDictIfUser : ModuleCtx -> IfaceRef -> Int -> List String -> ImplMethod -> ImplMethod
 prependLocalDictClause : List String -> FunClause -> FunClause

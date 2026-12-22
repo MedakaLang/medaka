@@ -1,0 +1,23 @@
+-- `f >> g` and `f << g` evaluate their operands where the composition is
+-- formed, left before right, and once however often it is called.
+named : String -> (Int -> Int) -> <Stdout> (Int -> Int)
+named label f =
+  println label
+  f
+
+forward : Unit -> <Stdout> (Int -> Int)
+forward _ = named "forward left" (+ 1) >> named "forward right" (* 10)
+
+backward : Unit -> <Stdout> (Int -> Int)
+backward _ = named "backward left" (+ 1) << named "backward right" (* 10)
+
+twice : (Int -> Int) -> Int
+twice k = k 1 + k 2
+
+main =
+  let f = forward ()
+  println "formed"
+  println (twice f)
+  let g = backward ()
+  println "formed"
+  println (twice g)

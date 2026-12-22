@@ -1,0 +1,12 @@
+-- An authority index is part of the type a given was built at, as a qualifier is.
+effect Web Prefix
+
+data Host (p : Authority Web) = Host (String @p)
+
+interface Conv a b where
+  conv : a -> b
+
+relabel : Conv a (Host "evil.example/x") => a -> List (Host "a.com/*")
+relabel x = [conv x]
+
+main = println "unreached"

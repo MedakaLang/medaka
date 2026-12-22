@@ -1,5 +1,5 @@
 # META
-source_lines=3192
+source_lines=3193
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -2639,6 +2639,7 @@ declNameLoc (DData { dataNameLoc = l }) = l
 declNameLoc (DNewtype { newtypeNameLoc = l }) = l
 declNameLoc (DTypeAlias { tyAliasNameLoc = l }) = l
 declNameLoc (DInterface { ifaceNameLoc = l }) = l
+declNameLoc (DEffect _ _ _ _ _ l) = l
 declNameLoc (DAttrib _ d) = declNameLoc d
 declNameLoc _ = None
 
@@ -3709,6 +3710,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "declNameLoc" ((PRec "DNewtype" ((rf "newtypeNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DTypeAlias" ((rf "tyAliasNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DInterface" ((rf "ifaceNameLoc" (PVar "l"))) false)) (EVar "l"))
+(DFunDef false "declNameLoc" ((PCon "DEffect" PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "declNameLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declNameLoc") (EVar "d")))
 (DFunDef false "declNameLoc" (PWild) (EVar "None"))
 (DTypeSig true "mapTyFull" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))
@@ -4395,6 +4397,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "declNameLoc" ((PRec "DNewtype" ((rf "newtypeNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DTypeAlias" ((rf "tyAliasNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DInterface" ((rf "ifaceNameLoc" (PVar "l"))) false)) (EVar "l"))
+(DFunDef false "declNameLoc" ((PCon "DEffect" PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "declNameLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declNameLoc") (EVar "d")))
 (DFunDef false "declNameLoc" (PWild) (EVar "None"))
 (DTypeSig true "mapTyFull" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))

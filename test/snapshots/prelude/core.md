@@ -1778,7 +1778,7 @@ export impl Foldable List where
   toList = identity
   isEmpty [] = True
   isEmpty _ = False
-  length = fold (acc _ => acc + 1) 0
+  length xs = fold (acc _ => acc + 1) 0 xs
   foldMap f xs = listFoldMapGo empty (listRevMap f xs [])
 
 -- `Option` and `Result e` each fold as a 0-or-1-element container.

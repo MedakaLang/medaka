@@ -51,7 +51,6 @@ types.tc_env
 types.tc_mono
 types.tc_scope
 types.tc_solve
-types.tc_solve_check
 types.tc_solve_entail
 types.tc_solve_givens
 types.tc_state

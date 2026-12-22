@@ -1,0 +1,30 @@
+-- `slot = 5` is `fromInt 5` at an instance whose `fromInt` allocates, evaluated once:
+-- quantifying `e` would share the cell at two rows.  DICT-SEMANTICS section 4.1 G2.
+data Slot (e : Effect) = Slot (Ref (Unit -> <e> Unit))
+
+impl Eq (Slot e) where
+  eq _ _ = True
+
+impl Num (Slot e) where
+  add a _ = a
+  sub a _ = a
+  mul a _ = a
+  div a _ = a
+  negate a = a
+  abs a = a
+  signum a = a
+  fromInt _ = Slot (Ref (_ => ()))
+  rem a _ = a
+
+slot : Slot e
+slot = 5
+
+poke : Slot <Stderr> -> Unit
+poke (Slot r) = r := (_ => ePutStrLn "LEAK")
+
+fire : Slot <> -> Unit
+fire (Slot r) = (!r) ()
+
+main =
+  poke slot
+  fire slot

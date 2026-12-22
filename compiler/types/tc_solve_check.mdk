@@ -56,19 +56,13 @@ import types.tc_types.{
   FunSlotTable,
   funSlotRowsNamed,
   funSlotTableAfterModule,
-  ModulePassRows(..),
-  predicateSlotIndexDeduped,
-  predicateSlotIndexFront,
   predicateSlotIndexInsert,
-  predicateSlotIndexKept,
-  predicateSlotIndexMap,
   predicateSlotIndexOf,
   predicateSlotIndexOwn,
   predicateSlotIndexOwnRows,
   predicateSlotRowWithoutArgs,
   PredicateSlotSeed(..),
   predicateSlotSeed,
-  predicateSlotsWithoutArgs,
   ConstraintReg,
   DeclaringBinder,
   DynCtx,
@@ -112,6 +106,7 @@ import types.tc_mono.{
   monoVarCells,
   monoVectorClosed,
   schemeIds,
+  schemeMono,
   sigCellsOf,
   sigRigidBindings,
   spineHeadMono,
@@ -172,6 +167,7 @@ import types.tc_solve_givens.{
   givenAnswers,
   givenVectorAt,
   goalGivenAt,
+  predicateSlotKnownArgs,
   predicateSlotKnownSupers,
   pushGiven,
   registerActiveDictVars,
@@ -227,7 +223,6 @@ import types.tc_solve.{
   noteWalkGoalDischarged,
   occurrenceDispatchMonos,
   outerRigidIds,
-  predicateSlotKnownArgs,
   pushLocalDictApp,
   reqToObligation,
   residualSelectionStable,
@@ -272,7 +267,6 @@ import support.ordmap.{
   omHasKey,
   omInsert,
   omLookup,
-  omMapValues,
   omSize,
   OrdMap,
 }
@@ -387,7 +381,8 @@ registerLocalAbs mctx name lscope sch oblN0 callN0 =
       }
       st.lasBinders := omInsert name (Some la) st.lasBinders.value
       each
-        ((ev, scope, at) => pushLocalDictApp mctx name ev la [] scope at)
+        ((ev, scope, at) =>
+          pushLocalDictApp mctx name ev la [] scope at (schemeMono sch))
         recOccs
 
 localAbsSlots : ModuleCtx ->
@@ -397,14 +392,25 @@ localAbsSlots : ModuleCtx ->
   Int ->
   List PredicateSlot
 localAbsSlots mctx name boundIds oblN0 callN0 =
+  let vecs = predsLeftOver mctx boundIds oblN0 callN0
+  inferredPredicateSlots mctx name (dedupI (map inferredPredLead vecs)) vecs
+
+-- The predicates over [boundIds] that the goals recorded since the two marks leave
+-- unsolved: the context an unsigned binder quantifying those variables abstracts, one
+-- dictionary parameter each.
+export
+predsLeftOver : ModuleCtx ->
+  List Int ->
+  Int ->
+  Int ->
+  List (IfaceRef, Int, List Mono)
+predsLeftOver mctx boundIds oblN0 callN0 =
   let addedObls = wWindow mctx.mcCells.implObls oblN0
   let callObls = callOblsWindow mctx callN0
   let preds =
     flatMap (oblPredOf mctx.mcGraph) addedObls ++ flatMap callPredOf callObls
-  let vecs =
-    directInferredPreds boundIds preds
-      ++ residualInferredPreds mctx boundIds preds
-  inferredPredicateSlots mctx name (dedupI (map inferredPredLead vecs)) vecs
+  directInferredPreds boundIds preds
+    ++ residualInferredPreds mctx boundIds preds
 
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
 localAbsParams gctx lscope i0 xs0 = go i0 xs0
@@ -412,43 +418,6 @@ localAbsParams gctx lscope i0 xs0 = go i0 xs0
     go _ [] = []
     go i (_ :: rest) =
       renderEvidenceBinder gctx (Scopes.binderAt lscope i) :: go (i + 1) rest
-
--- One dict slot per distinct declared predicate (`dedupSlotVecs`'s key), in
--- declaration order.  A superinterface of a declared predicate takes no slot of its
--- own: the dictionary a slot receives carries its supers, and a superclass method is
--- answered by projecting that dictionary (the `ProjectedGiven` givens
--- `registerFunPredGiven` registers beside each slot).  Runs at ONE finalization point
--- (after inference, before realizeRecDictApps/dictPass), so the define side
--- (`dictArityOf`) and every call side (`dedupSlotVecs` over the callee's declared
--- slots) see the same slot sequence.  The dedup is per row, and runs only on the rows
--- it may change: the module's own, and those of the names the cross-module table it
--- was seeded from has unsettled.  The index is not rebuilt from the list.
-export
-dedupPredicateSlotsTable : ModuleCtx -> Unit -> Unit
-dedupPredicateSlotsTable mctx _ =
-  let idx = mctx.mcCells.funPredicateSlotsIdxRef.value
-  mctx.mcCells.funPredicateSlotsRef :=
-    dedupRows
-      (predicateSlotIndexFront idx)
-      (predicateSlotIndexKept idx)
-      mctx.mcCells.funPredicateSlotsRef.value
-  mctx.mcCells.funPredicateSlotsIdxRef :=
-    predicateSlotIndexMap dedupPredicateSlots idx
-
--- [rows] with the slot dedup run on its first [front] rows and on the later rows named
--- in [kept], the rest shared as they are.
-dedupRows : Int ->
-  OrdMap Unit ->
-  List (String, List PredicateSlot) ->
-  List (String, List PredicateSlot)
-dedupRows _ _ [] = []
-dedupRows front kept (e :: rest)
-  | front > 0 = dedupPredicateSlotEntry e :: dedupRows (front - 1) kept rest
-  | omSize kept == 0 = e :: rest
-  | otherwise =
-    map
-      (r => if omHasKey (fst r) kept then dedupPredicateSlotEntry r else r)
-      (e :: rest)
 
 -- The whole-table writer for a `funPredicateSlotsRef` that is not seeded from the
 -- cross-module table: it keeps the first-wins index `funPredicateSlotsIdxRef` in step
@@ -473,26 +442,22 @@ setModulePredicateSlots mctx own masked base =
   mctx.mcCells.funPredicateSlotsRef := seed.pssRows
   mctx.mcCells.funPredicateSlotsIdxRef := seed.pssIndex
 
--- [base] after the module [mctx] holds was checked over it and its table deduped
--- (`dedupPredicateSlotsTable`): the module's rows, then the rows of [base] named in
--- [declared] as they were, stripped of their vectors.  Only the module's own rows
--- carry vectors: every row the list took from [base] is stripped already.
+-- [base] after the module [mctx] holds was checked over it: the module's rows, then the
+-- rows of [base] named in [declared] as they were, stripped of their vectors.  Only the
+-- module's own rows carry vectors: every row the list took from [base] is stripped
+-- already.
 export
 funSlotTableAfterPass : ModuleCtx -> OrdMap Unit -> FunSlotTable -> FunSlotTable
 funSlotTableAfterPass mctx declared base =
   let idx = mctx.mcCells.funPredicateSlotsIdxRef.value
-  let own = predicateSlotIndexOwnRows idx
-  let rows = stripFront own mctx.mcCells.funPredicateSlotsRef.value
+  let rows =
+    stripFront
+      (predicateSlotIndexOwnRows idx)
+      mctx.mcCells.funPredicateSlotsRef.value
   let restored = funSlotRowsNamed declared base
   funSlotTableAfterModule
-    ModulePassRows {
-      mprRows = if isEmptyL restored then rows else rows ++ restored,
-      mprFresh = own,
-      mprWritten =
-        omMapValues predicateSlotsWithoutArgs (predicateSlotIndexDeduped idx),
-      mprOwnNames = predicateSlotIndexOwn idx,
-      mprKept = declared,
-    }
+    (if isEmptyL restored then rows else rows ++ restored)
+    (predicateSlotIndexOwn idx)
     base
 
 -- [rows] with the vectors of its first [n] rows dropped, the rest shared as they are.
@@ -504,13 +469,18 @@ stripFront n (e :: rest)
   | n > 0 = predicateSlotRowWithoutArgs e :: stripFront (n - 1) rest
   | otherwise = e :: rest
 
-dedupPredicateSlotEntry : (String, List PredicateSlot) ->
-  (String, List PredicateSlot)
-dedupPredicateSlotEntry entry = match snd entry
-  [] => entry
-  [_] => entry
-  slots => (fst entry, dedupPredicateSlots slots)
-
+-- One dict slot per distinct predicate (`cslotVecKey`), in order.  A superinterface of a
+-- declared predicate takes no slot of its own: the dictionary a slot receives carries
+-- its supers, and a superclass method is answered by projecting that dictionary (the
+-- `ProjectedGiven` givens `registerFunPredGiven` registers beside each slot).
+--
+-- It runs where a binding's slot list is made (`declaredPredicateSlots`,
+-- `inferredPredicateSlots`) and nowhere after.  The definition's dictionary parameters
+-- (`dictArityOf`), its givens' binder positions and every call read the list as it was
+-- made.  Two predicates kept apart there can become one type later, when inference
+-- solves a row or an authority they mention; the binding then keeps two slots for it,
+-- and a second dedup on one side only would leave the sides counting differently.
+export
 dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupPredicateSlots slots =
   dedupBy (s => cslotVecKey (predicateSlotView s)) slots
@@ -528,16 +498,9 @@ predicateSlotFromExpanded idx pair = match omLookup (cslotVecKey pair) idx
       psBoundIds = dedupI (slot.csId :: flatMap monoTyvarIds args),
     }
 
--- S-slot-key-vector (#1866): keyed on the WHOLE PREDICATE — slot AND argument vector — so
--- the vector DOES participate in the arity decision.  `(Ix a Char, Ix a Bool) => …` is two
--- predicates sharing one interface spelling and one lead tyvar id; keying on `cslotKey`
--- alone merged them into ONE dict slot and both `ix x 'z'` and `ix x True` routed through
--- it (444 where the spec says 333, silently, all three engines agreeing).  `(Shw a, Shw a)`
--- is the case this must still collapse — genuinely the SAME predicate written twice — and
--- it does, because its two vectors key identically.
--- The two id-free expansion entry points stay in step BECAUSE the widening is a SUFFIX:
--- the interface-keyed one carries no vectors at all, so every one of
--- its keys gains the same constant empty suffix and its slot SEQUENCE is byte-unchanged.
+-- One pair per predicate (`cslotVecKey`): the slot and its whole argument vector, so
+-- `(Ix a Char, Ix a Bool) => …` is two predicates over one lead variable, while
+-- `(Shw a, Shw a)` is one written twice.
 export
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
 dedupSlotVecs xs = dedupBy cslotVecKey xs
@@ -550,8 +513,8 @@ dedupSlotVecs xs = dedupBy cslotVecKey xs
 -- #3679).  The same interface written twice, `(Sh a, Sh a)`, still keys identically and
 -- shares one slot.  An interface whose origin is unrecoverable (`OriginUnresolved`) keys
 -- on its bare name.
--- It is never a dedup key on its own: the only `dedupBy` over slots is
--- `dedupSlotVecs`, over `cslotVecKey`.  A slot dedup without the vectors would merge
+-- It is never a dedup key on its own: every dedup over slots is keyed on
+-- `cslotVecKey`.  A slot dedup without the vectors would merge
 -- two slots that differ only in their vectors.
 cslotKey : CSlot -> String
 cslotKey s =
@@ -1335,12 +1298,13 @@ consumeExactReturnOutcome mctx univ request resolution =
   if not (methodReturnResolutionValid mctx request resolution) then
     panic "ordinary return solver outcome failed validation"
   else match resolution.mrrOutcome
-    Solved (GivenEvidence _) =>
-      reportGivenAnswerQualifiers
+    Solved (GivenEvidence _ | SuperclassEvidence _ _) =>
+      reportGivenAnswer
         (siteFor mctx)
+        resolution.mrrWanted.predicate.predicateInterface
+        (map normalize resolution.mrrWanted.predicate.predicateArguments)
         request.mrrLoc
         request.mrrScope
-        resolution.mrrWanted.predicate
     Solved (InstanceEvidence _ _ prerequisites _) =>
       reportSelectedHeadRows
         (siteFor mctx)
@@ -1356,7 +1320,6 @@ consumeExactReturnOutcome mctx univ request resolution =
         request.mrrLoc
         request.mrrScope
         (map prerequisiteObligation prerequisites)
-    Solved (SuperclassEvidence _ _) => ()
     Deferred _ _ => ()
     Insoluble wanted MissingInstance =>
       pushNoImplError
@@ -1396,22 +1359,19 @@ reportSelectedHeadRows sx loc wanted (Some row) =
         args
     HeadShapeDiffers => ()
 
--- A return-position goal a given answers holds its qualifiers to the given's
--- vector, as a goal the checker's own given test answers does.
-reportGivenAnswerQualifiers : SiteCtx ->
+-- A given in scope that answers the goal holds it to the given's own vector
+-- (`reportGivenQualifiers`).  Which goals it answers is not a question of how much of
+-- the goal is constructed: a goal over the binder's own type variables is answered by a
+-- given and by nothing else, so every goal is asked, open or not.
+reportGivenAnswer : SiteCtx ->
+  IfaceRef ->
+  List Mono ->
   Option Loc ->
   ScopeId ->
-  ClassPredicate ->
   Unit
-reportGivenAnswerQualifiers sx loc scope wanted =
-  let args = map normalize wanted.predicateArguments
-  match givenVectorAt sx.sxModule.mcGraph wanted.predicateInterface args scope
-    Some given =>
-      reportGivenQualifiers
-        { sx | sxSite = loc }
-        wanted.predicateInterface
-        given
-        args
+reportGivenAnswer sx iface args loc scope =
+  match givenVectorAt sx.sxModule.mcGraph iface args scope
+    Some given => reportGivenQualifiers { sx | sxSite = loc } iface given args
     None => ()
 
 -- The goals a scope recorded, read from the two obligation channels since the
@@ -1516,15 +1476,31 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- note above requires: the two halves ask different questions, and only the
     -- presence half is what #1539 owns.
     ()
-  else if not (allConcreteHeads args) then
+  else match givenVectorAt mctx.mcGraph iface args scope
+    -- A given precedes instance selection (DICT-SEMANTICS §3), whatever the goal's shape
+    -- and the instances in scope.  A goal that one answers must match the given's own
+    -- vector, and only a given is evidence at a row that the binder's caller chooses.
+    Some given =>
+      reportGivenQualifiers { siteFor mctx | sxSite = loc } iface given args
+    None => checkUngivenCall mctx deferNonGround univ iface args loc scope
+
+-- [checkOneCallObligation] for a goal no given answers.
+checkUngivenCall : ModuleCtx ->
+  Bool ->
+  ImplUniverse ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+checkUngivenCall mctx deferNonGround univ iface args loc scope =
+  if not (allConcreteHeads args) then
     -- The ONE per-channel branch (the call and impl channels differ only here).  IMPL channel
     -- (deferNonGround) defers a non-ground obligation unconditionally; the signed-body
     -- coverage census below verifies that its complete predicate is declared.  CALL
     -- channel gives the goal the undetermined-goal verdict.
 
-    if deferNonGround then
-      ()
-    else
+    if not deferNonGround then
       checkUndeterminedObligations mctx iface args loc scope
   else match oblCallVerdict mctx univ iface args
     -- #1867 (S1): A truncated goal is under-determined, not decidable here.
@@ -1575,24 +1551,11 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- requires Display a, Display b`) so an unsatisfied element constraint surfaces
     -- (`main = (Red, 5)` → `No impl of Display for Color`) instead of the head-only
     -- match silently accepting (→ null element dict → SIGSEGV at runtime).
-    -- A goal a given in scope answers is not reduced through an instance: a
-    -- given strictly precedes instance selection (DICT-SEMANTICS §3), and it
-    -- is the only evidence for a goal at a row the binder's caller chooses.
-    Some True => match givenVectorAt mctx.mcGraph iface args scope
-      Some given =>
-        reportGivenQualifiers { siteFor mctx | sxSite = loc } iface given args
-      None =>
-        checkNestedReqs
-          (siteFor mctx)
-          univ
-          (reqWalkStart ())
-          iface
-          args
-          loc
-          scope
+    Some True =>
+      checkNestedReqs (siteFor mctx) univ (reqWalkStart ()) iface args loc scope
     Some False => checkOneCallObligationNoImpl mctx iface args loc scope
 
--- the no-impl tail of `checkOneCallObligation` — reached when the goal is neither a
+-- the no-impl tail of `checkUngivenCall` — reached when the goal is neither a
 -- truncation nor matched by any impl.  Extracted verbatim so `oblCallVerdict`'s three
 -- verdicts can be a `match` without duplicating it; the two arms below are unchanged.
 checkOneCallObligationNoImpl : ModuleCtx ->
@@ -2257,9 +2220,10 @@ checkReqOne : SiteCtx ->
   ScopeId ->
   Unit
 checkReqOne sx univ walk iface args loc scope
-  -- An open prerequisite is judged at its boundary (`nestedRequireGoals`), where the
-  -- impl-head and signature variables it may mention are known to be rigid.
-  | not (allConcreteHeads args) = ()
+  -- An open prerequisite no given answers is judged at its boundary
+  -- (`nestedRequireGoals`), where the impl-head and signature variables it may mention
+  -- are known to be rigid.
+  | not (allConcreteHeads args) = reportGivenAnswer sx iface args loc scope
   | otherwise = match givenVectorAt sx.sxModule.mcGraph iface args scope
     Some given => reportGivenQualifiers { sx | sxSite = loc } iface given args
     None => checkUngivenReq sx univ walk iface args loc scope
@@ -2713,23 +2677,9 @@ setFunConstraintEntry mctx m slots =
   -- The DECLARED-prefix sidecar (#1113), written in the SAME op as the ids it
   -- describes so the two can never be written apart.
   --
-  -- The DEDUPED length, not `listLen slots` — MEASURED, not defensive.  The expansion
-  -- starts from the deduped declared slots, so a signature whose context names one
-  -- interface twice on one tyvar (`twice : (Shw a, Shw a) => a -> Int`) contributes ONE
-  -- slot where `slots` holds two.  Recording the unshrunk length would put `index < k` one
-  -- slot past the real declared prefix and mark the first APPENDED super slot as declared —
-  -- the unsafe direction, silently.
-  -- It must be the SAME dedup the expansion runs, and that
-  -- is `dedupSlotVecs` over the slots paired with their vectors.  A vector-free dedup
-  -- (the vector-free slot dedup; see `cslotKey`) would under-count `(Ix a Char, Ix a Bool) => …` (one
-  -- where the expansion yields two) and re-introduce the same off-by-one in the other
-  -- direction.  The slots' vectors are the very prefix the definition-side expansion reads back out of
-  -- `funPredicateSlotsRef`, so the two dedups see identical input; an unknown vector
-  -- yields `[]` for its slot, the scalar count.
-  addFunConstraintDeclared
-    mctx.mcCells
-    m
-    (CDPLen (listLen (dedupSlotVecs (map predicateSlotView slots))))
+  -- [slots] is already one slot per predicate (`dedupPredicateSlots`), so its length is
+  -- the declared prefix.
+  addFunConstraintDeclared mctx.mcCells m (CDPLen (listLen slots))
 
 -- register a member's constraints: its slots into `funPredicateSlotsRef` + activeDictVars
 -- (the kept/abstract slots).
@@ -2790,30 +2740,38 @@ registerMember mctx m scope ifaceMonos argVecs =
 -- is what answers those sites (`enclSlotIndex`'s predicate/first-id rungs are keyed on
 -- the slot's lead id and legitimately miss).  This mirrors `registerReqSlots`'
 -- `registerEachActive`, which has keyed many ids onto one `requires` slot all along.
+--
+-- A predicate the context writes twice is one slot (`dedupPredicateSlots`).
 export
 declaredPredicateSlots : List (IfaceRef, List Mono) ->
   List (List Mono) ->
   List PredicateSlot
-declaredPredicateSlots [] _ = []
-declaredPredicateSlots ((iface, monos) :: rest) [] = match abstractSlotIds monos
-  [] => declaredPredicateSlots rest []
+declaredPredicateSlots preds argVecs =
+  dedupPredicateSlots (writtenPredicateSlots preds argVecs)
+
+writtenPredicateSlots : List (IfaceRef, List Mono) ->
+  List (List Mono) ->
+  List PredicateSlot
+writtenPredicateSlots [] _ = []
+writtenPredicateSlots ((iface, monos) :: rest) [] = match abstractSlotIds monos
+  [] => writtenPredicateSlots rest []
   id :: more =>
     PredicateSlot {
         psIface = iface,
         psArgs = PSArgsUnknown,
         psBoundIds = id :: more,
       }
-      :: declaredPredicateSlots rest []
-declaredPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
+      :: writtenPredicateSlots rest []
+writtenPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
   match abstractSlotIds monos
-    [] => declaredPredicateSlots rest argRest
+    [] => writtenPredicateSlots rest argRest
     id :: more =>
       PredicateSlot {
           psIface = iface,
           psArgs = PSArgsKnown args,
           psBoundIds = id :: more,
         }
-        :: declaredPredicateSlots rest argRest
+        :: writtenPredicateSlots rest argRest
 
 registerPredicateSlotIds : GraphCtx ->
   ScopeId ->

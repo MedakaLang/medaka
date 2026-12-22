@@ -283,6 +283,7 @@ runtimeDecls = [
   fn "i64" "mdk_args" ["i64"],
   fn "i64" "mdk_get_env" ["i64"],
   -- A file extern whose path is an authority takes the grant for each path last.
+  fn "i64" "mdk_file_bound_active" ["i64", "i64"],
   fn "i64" "mdk_with_file_bound" ["i64", "i64", "i64"],
   fn "i64" "mdk_file_open_read" ["i64", "i64"],
   fn "i64" "mdk_file_open_write" ["i64", "i64"],

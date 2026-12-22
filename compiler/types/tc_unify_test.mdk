@@ -611,6 +611,7 @@ anyShared xs ys = any (x => elem x ys) xs
 -- ── a qualifier at the top of a type ─────────────────────────────────────
 
 -- `String` bounded by the Prefix element [p].
+export
 boundedString : String -> Mono
 boundedString p = TQual (tconBuiltin "String") (AConst (PPrefix (Some p)))
 
