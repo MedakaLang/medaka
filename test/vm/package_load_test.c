@@ -188,7 +188,7 @@ static int program_site_files(void) {
   object under = build_files("pkg-1", NULL, 0, 0, below, 1);
   object repeats = build_files("pkg-1", NULL, 0, 0, twice, 2);
   object nil = build_files("pkg-1", NULL, 0, 0, zero, 1);
-  if (!load_fails(&under, &package, (const char *[]){"at or below", NULL}) ||
+  if (!load_fails(&under, &package, (const char *[]){"binary's own", NULL}) ||
       !load_fails(&repeats, &package, (const char *[]){"repeated", NULL}) ||
       !load_fails(&nil, &package, (const char *[]){"out of range", NULL})) return 1;
 

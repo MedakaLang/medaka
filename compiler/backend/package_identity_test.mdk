@@ -7,9 +7,10 @@ import backend.package_identity.{
   PackageIdentity(..), IdentityPlan(..), emptyPackage, planPackageIdentity,
   planLibraryIdentity, packageFileBase, planProgramIdentity,
   validateIdentityPlan, renderIdentityDefect, IdentityDefect(..),
-  IdentityKind(..), packSite, packageRangeToken, packageRangeRows
+  IdentityKind(..), packSite, packageRangeToken, packageRangeRows, homeSlot,
+  assignIds
 }
-import backend.runtime_layout.{abiVersion, reservedTypeBase}
+import backend.runtime_layout.{abiVersion}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), noDeclFacts, siteSentinelName
 }
@@ -19,10 +20,12 @@ import frontend.desugar.{desugar}
 import types.tc_mark_test.{stampedUnits}
 import types.private_mangle.{mangleUnits}
 import types.dispatch_keys.{buildCtorToType}
-import support.ordmap.{omEmpty, omInsert, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import list.{sort, reverse}
+import map.{entries}
 import test.{
   expectAll, expectEqual, expectNotEqual, expectOkThen, expectTrue,
-  expectTextContainsAll
+  expectTextContainsAll, fail
 }
 
 program : List (String, String) -> List (String, Int, Int) -> CProgram
@@ -89,21 +92,32 @@ test "package identities survive unrelated additions and declaration reorder" =
         (planProgramIdentity pkg user1))
     (planPackageIdentity "pkg" packageProgram)
 
-test "a library package numbers its files above the file base, a program package from 1" =
+-- the home slots of a type, of a program's file and of a library's file
+typeHome : String -> Int
+typeHome = homeSlot (1, 65535)
+
+fileHome : String -> Int
+fileHome = homeSlot (1, packageFileBase - 1)
+
+libraryHome : String -> Int
+libraryHome = homeSlot (packageFileBase + 1, 65535)
+
+test "a library package takes file ids above the file base, a program package below it" =
   expectOkThen
     (library =>
       expectOkThen
         (program => expectAll [
           expectEqual
-            (Some (packageFileBase + 1))
+            (Some (libraryHome "pkg.mdk"))
             (omLookup "pkg.mdk" (library : PackageIdentity).files),
           expectEqual
-            (packageFileBase + 1)
+            (libraryHome "pkg.mdk")
             (library : PackageIdentity).fileHigh,
+          expectTrue (libraryHome "pkg.mdk" > packageFileBase),
           expectEqual
-            (Some 1)
+            (Some (fileHome "pkg.mdk"))
             (omLookup "pkg.mdk" (program : PackageIdentity).files),
-          expectEqual 1 (program : PackageIdentity).fileHigh,
+          expectTrue (fileHome "pkg.mdk" < packageFileBase),
         ])
         (planPackageIdentity "pkg" packageProgram))
     (planLibraryIdentity "pkg" packageProgram)
@@ -118,14 +132,19 @@ test "stamped module types have distinct owners" =
   let (_, renamed) = mangleUnits [] stamped
   expectOkThen
     (plan => expectAll [
-      expectEqual (Some 1) (omLookup "a.T" (plan : IdentityPlan).types),
-      expectEqual (Some 2) (omLookup "b.T" (plan : IdentityPlan).types),
+      expectEqual
+        (Some (typeHome "a.T"))
+        (omLookup "a.T" (plan : IdentityPlan).types),
+      expectEqual
+        (Some (typeHome "b.T"))
+        (omLookup "b.T" (plan : IdentityPlan).types),
+      expectNotEqual (typeHome "a.T") (typeHome "b.T"),
     ])
     (planProgramIdentity
       emptyPackage
       (program (buildCtorToType (flatMap snd renamed)) []))
 
-test "sparse imported IDs preserve holes and detect corruptions" =
+test "sparse imported IDs are kept and corruptions are detected" =
   let pkg = PackageIdentity {
     fingerprint = "sparse",
     abi = abiVersion,
@@ -137,9 +156,24 @@ test "sparse imported IDs preserve holes and detect corruptions" =
   let cp = program [("A", "pkg.T"), ("B", "new.T")] [("new.mdk", 3, 5)]
   expectOkThen
     (plan => expectAll [
-      expectEqual (Some 8) (omLookup "new.T" (plan : IdentityPlan).types),
-      expectEqual (Some 5) (omLookup "new.mdk" (plan : IdentityPlan).files),
-      expectEqual ["", "pkg.mdk", "", "", "new.mdk"] plan.orderedFiles,
+      expectEqual (Some 4) (omLookup "pkg.T" (plan : IdentityPlan).types),
+      expectEqual
+        (Some (typeHome "new.T"))
+        (omLookup "new.T" (plan : IdentityPlan).types),
+      expectEqual
+        (Some (fileHome "new.mdk"))
+        (omLookup "new.mdk" (plan : IdentityPlan).files),
+      expectEqual
+        [(2, "pkg.mdk"), (fileHome "new.mdk", "new.mdk")]
+        plan.orderedFiles,
+      expectTextContainsAll
+        ["uses a reserved number"]
+        (stringConcat
+          (map
+            renderIdentityDefect
+            (validateIdentityPlan cp { plan |
+              files = omInsert "new.mdk" (packageFileBase + 1) plan.files,
+            }))),
       expectTextContainsAll
         ["missing type", "imported type changed"]
         (stringConcat
@@ -161,6 +195,11 @@ test "sparse imported IDs preserve holes and detect corruptions" =
     ])
     (planProgramIdentity pkg cp)
 
+-- an identity holding every id of [1, n], under names no program uses
+full : Int -> OrdMap Int
+full n =
+  fold (table i => omInsert "held\{intToString i}" i table) omEmpty [1..=n]
+
 test "exhaustion and invalid imported identities refuse" =
   let cp = program [("A", "new.T")] [("x", 2, 1)]
   expectAll [
@@ -168,18 +207,85 @@ test "exhaustion and invalid imported identities refuse" =
       ["type IDs exhausted"]
       (identityErrors
         (planProgramIdentity
-          { emptyPackage | typeHigh = reservedTypeBase - 1 }
+          { emptyPackage | types = full 65535, typeHigh = 65535 }
           cp)),
     expectTextContainsAll
       ["file IDs exhausted"]
       (identityErrors
-        (planProgramIdentity { emptyPackage | fileHigh = 65535 } cp)),
+        (planProgramIdentity
+          { emptyPackage |
+            files = full (packageFileBase - 1),
+            fileHigh = packageFileBase - 1,
+          }
+          cp)),
     expectTextContainsAll
       ["invalid type assignment bad"]
       (identityErrors
         (planProgramIdentity
           { emptyPackage | types = omInsert "bad" 0 omEmpty }
           cp)),
+  ]
+
+names : Int -> List String
+names n = map (i => "n\{intToString i}") [1..=n]
+
+assigned : (Int, Int) -> OrdMap Int -> List String -> List (String, Int)
+assigned range held given = match assignIds range held given
+  Some table => entries table
+  None => []
+
+-- two of [given] with the same home slot in [range]
+sameHome : (Int, Int) -> List String -> Option (String, String)
+sameHome _ [] = None
+sameHome range (name :: rest) =
+  match find (other => homeSlot range other == homeSlot range name) rest
+    Some other => Some (name, other)
+    None => sameHome range rest
+
+test "an assignment does not depend on the order of the names" =
+  let given = names 40
+  expectAll [
+    expectEqual 40 (length (assigned (1, 64) omEmpty given)),
+    expectEqual
+      (assigned (1, 64) omEmpty given)
+      (assigned (1, 64) omEmpty (reverse given)),
+  ]
+
+test "names with one home slot take distinct ids" =
+  match sameHome (1, 4) (names 5)
+    None => fail "five names share no home among four slots"
+    Some (a, b) =>
+      let table = assigned (1, 4) omEmpty [a, b]
+      expectAll [
+        expectEqual 2 (length table),
+        expectNotEqual (map snd table) [homeSlot (1, 4) a, homeSlot (1, 4) a],
+        expectEqual 1 (count (== homeSlot (1, 4) a) (map snd table)),
+      ]
+
+test "an assignment takes no held id and keeps every held one" =
+  let home = homeSlot (1, 4) "a"
+  let held = omInsert "x" home omEmpty
+  let next = if home == 4 then 1 else home + 1
+  expectEqual
+    (Some [("a", next), ("x", home)])
+    (map entries (assignIds (1, 4) held ["a", "x"]))
+
+test "a full range is exhausted" = expectAll [
+  expectEqual 4 (length (assigned (1, 4) omEmpty (names 4))),
+  expectEqual None (map entries (assignIds (1, 4) omEmpty (names 5))),
+  expectEqual
+    None
+    (map entries (assignIds (1, 4) (omInsert "x" 1 omEmpty) (names 4))),
+]
+
+test "adding a name with a free home leaves every other id unchanged" =
+  let given = names 40
+  let before = assigned (1, 65535) omEmpty given
+  let added = "another.Name"
+  let after = assigned (1, 65535) omEmpty (added :: given)
+  expectAll [
+    expectTrue (not (elem (homeSlot (1, 65535) added) (map snd before))),
+    expectEqual before (filter (row => fst row /= added) after),
   ]
 
 test "unpackable and placeholder sites remain zero" =
@@ -248,7 +354,7 @@ test "inventory visits nested sites and explicit literals" =
           "alt", "application", "binding", "branch", "default", "fallback",
           "guard", "impl", "literal", "outer", "scrutinee"
         ]
-        plan.orderedFiles,
+        (sort (map snd plan.orderedFiles)),
       expectEqual [] (validateIdentityPlan cp plan),
       expectTextContainsAll
         ["missing file"]
@@ -284,27 +390,18 @@ test "corrupt local numbering is detected" =
               renderIdentityDefect
               (validateIdentityPlan cp { typed |
                 files = omInsert "a" 2 (omInsert "b" 1 omEmpty),
-                orderedFiles = ["b", "a"],
+                orderedFiles = [(1, "b"), (2, "a")],
               }))),
       ])
     (planProgramIdentity emptyPackage cp)
 
-test "exact allocation ceilings and conflicting imports" =
+test "conflicting imports are refused" =
   let cp = program [("A", "new.T")] [("last.mdk", 2, 3)]
-  let near = { emptyPackage | typeHigh = 65534, fileHigh = 65534 }
   let duplicate = { emptyPackage |
     types = omInsert "a.T" 3 (omInsert "b.T" 3 omEmpty),
     typeHigh = 3,
   }
   expectAll [
-    expectOkThen
-      (plan => expectAll [
-        expectEqual (Some 65535) (omLookup "new.T" (plan : IdentityPlan).types),
-        expectEqual
-          (Some 65535)
-          (omLookup "last.mdk" (plan : IdentityPlan).files),
-      ])
-      (planProgramIdentity near cp),
     expectTextContainsAll
       ["duplicate type number"]
       (identityErrors (planProgramIdentity duplicate cp)),
@@ -379,7 +476,7 @@ test "a unary-only source file receives a native site identity" =
       noDeclFacts
   expectOkThen
     (plan => expectAll [
-      expectEqual ["unary.mdk"] plan.orderedFiles,
+      expectEqual ["unary.mdk"] (map snd plan.orderedFiles),
       expectNotEqual (packSite plan site) 0,
       expectEqual [] (validateIdentityPlan cp plan),
     ])

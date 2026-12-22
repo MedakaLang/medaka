@@ -12,7 +12,7 @@ import string.{contains, countOccurrences, unlines}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import backend.emit_target.{Backend(..)}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
-import backend.package_identity.{planPackageIdentity}
+import backend.package_identity.{planPackageIdentity, homeSlot}
 import backend.llvm_emit.{emitProgram, makeEmitInput}
 import backend.llvm_symbols.{defectMessage}
 import frontend.ast.{
@@ -498,4 +498,7 @@ test "LLVM uses imported constructor identity with an earlier local type" =
         plan
         cp)
         Err _ => fail "could not emit program"
-        Ok ir => expectTextContainsAll ["8589934593"] ir
+        -- the immediate word of the imported type's nullary constructor
+        Ok ir =>
+          let id = homeSlot (1, 65535) "pkg.Type"
+          expectTextContainsAll [intToString (id * 8589934592 + 1)] ir

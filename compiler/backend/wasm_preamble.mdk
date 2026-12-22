@@ -409,7 +409,7 @@ trapIntRuntimeLines callW _tailW = [
 export
 siteRuntimeLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
-  List (List Int) ->
+  List (Int, List Int) ->
   Bool ->
   List String
 siteRuntimeLines callW tailW files nonexh =
@@ -421,7 +421,7 @@ siteRuntimeLines callW tailW files nonexh =
       "      (then",
       "        (local.set $f (i32.wrap_i64 (i64.shr_u (local.get $s) (i64.const \{intToString siteFileShift}))))",
     ]
-    ++ flatMap (siteFileArmW callW tailW) (zipFilesW files 1)
+    ++ flatMap (siteFileArmW callW tailW) files
     ++ [
       "        (\{callW "mdk_write_err_byte" 1} (i32.const 58))",
       "        (\{callW "mdk_write_err_int" 1} (i64.and (i64.shr_u (local.get $s) (i64.const \{intToString siteLineShift})) (i64.const \{intToString (shiftLeft 1 siteLineBits - 1)})))",
@@ -443,10 +443,6 @@ siteRuntimeLines callW tailW files nonexh =
         ++ ["    unreachable)"]
     else
       [])
-
-zipFilesW : List (List Int) -> Int -> List (Int, List Int)
-zipFilesW [] _ = []
-zipFilesW (f :: fs) n = (n, f) :: zipFilesW fs (n + 1)
 
 siteFileArmW : (String -> Int -> String) ->
   (String -> Int -> String) ->
@@ -4069,7 +4065,7 @@ export
 plannedHelperLines : (String -> Int -> String) ->
   (String -> Int -> String) ->
   WasmDemandPlan ->
-  List (List Int) ->
+  List (Int, List Int) ->
   List String
 plannedHelperLines callW tailW plan files =
   flatMap (plannedHelperBlock callW tailW plan files) (plannedHelpers plan)
@@ -4117,7 +4113,7 @@ export
 plannedHelperBlock : (String -> Int -> String) ->
   (String -> Int -> String) ->
   WasmDemandPlan ->
-  List (List Int) ->
+  List (Int, List Int) ->
   String ->
   List String
 plannedHelperBlock callW tailW _plan _files "closApplyLines" =

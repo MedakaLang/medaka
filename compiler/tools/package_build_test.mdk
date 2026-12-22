@@ -282,7 +282,7 @@ test "a package names its files by their path below the root under the package p
             ["call void @mdk_register_package_sites(ptr @mdk_vm_export_table,"]
             artifact.nativeText,
           expectEqual
-            (packageFileBase + 2)
+            (fold max 0 (values files))
             artifact.packageInterface.identity.fileHigh,
         ])
       (buildPackageAt
