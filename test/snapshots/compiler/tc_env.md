@@ -1,5 +1,5 @@
 # META
-source_lines=4349
+source_lines=4346
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -3003,8 +3003,7 @@ ieRowHeadMatches [] _ = False
 -- there.  The other (`entailInst`'s `EKNestedTop` arm) forwards the interface its
 -- caller supplies: identity-bearing on the `requires` leg
 -- (`argImplReqRoutes` reads `requireOrigin`, #3534), and possibly the bare route word
--- `pushDictApp` projects into on the top-level constrained-call leg
--- (`ifaceForInferredId`'s third fallback).
+-- `pushDictApp` projects into on the top-level constrained-call leg.
 --
 -- what that makes reachable, stated because B-4b-i's neutrality argument DEPENDED on it
 -- being unreachable: a row whose interface carries `OriginBuiltin` would now conflict
@@ -3226,8 +3225,6 @@ ieRowHeadTriple (Some _) = None
 -- identity-carrying `IfaceRef` `methodEntryHere` already held, instead of stripping it
 -- via `ifaceRefBare iface.irName`, so every call site of `ifaceRefBare` is its
 -- definition or a reader that holds only a spelling.
--- `ifaceForInferredId`'s pending-dictionary fallback mints none: it returns the
--- callee slot's `pdaIfaces` entry, declaration included.
 --
 -- **and the leg still may not be deleted — measured, not inferred from the
 -- CENSUS ABOVE.**  Zero remaining `ifaceRefBare` *goal-producer* call sites does not by

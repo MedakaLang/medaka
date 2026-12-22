@@ -1,5 +1,5 @@
 # META
-source_lines=3307
+source_lines=3313
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -206,7 +206,7 @@ import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
 import types.target_profile.{hostLabels}
 import types.disposition.{MethodDisposition(..)}
-import list.{drop, replicate}
+import list.{drop, replicate, take}
 import support.ordmap.{omHasKey, omInsert, omLookup}
 import types.invocation_basis.{paramPolaritiesByName}
 import types.effect_infer.{recordEffect, typeAuthority}
@@ -2189,11 +2189,21 @@ defaultDeferredPatLitsIn dyn lvl t =
 -- [declared] are the types that hold the variables.
 export
 settlePatLitsDeclared : DynCtx -> List Mono -> Unit
-settlePatLitsDeclared dyn declared =
+settlePatLitsDeclared dyn declared = settlePatLitsSince dyn 0 declared
+
+-- [settlePatLitsDeclared] for an annotated expression: only the patterns deferred since
+-- [before] of them were are its own.  One deferred earlier matched a variable of the
+-- code around the annotation, which is not the annotation's to leave to a caller.
+export
+settlePatLitsSince : DynCtx -> Int -> List Mono -> Unit
+settlePatLitsSince dyn before declared =
   match dyn.dcModule.mcCells.patLitDeferred.value
     [] => ()
     deferred =>
-      defaultPatLitVarsIn dyn (flatMap monoUnboundIds declared) deferred
+      defaultPatLitVarsIn
+        dyn
+        (flatMap monoUnboundIds declared)
+        (take (listLen deferred - before) deferred)
 
 defaultPatLitVarsIn : DynCtx -> List Int -> List (Mono, Int, Option Loc) -> Unit
 defaultPatLitVarsIn dyn quantified xs0 = go xs0
@@ -2462,9 +2472,7 @@ instantiateValueTracked mctx name scheme =
   inst
 
 -- pair each declared slot with the argument vector its signature recorded.  The vector
--- list is a PREFIX (the kept constraint args; and `registerInferredFor` records `[]` for a
--- slot whose predicate it could not recover — S-inferred-vector-supply, #1869), so a slot
--- past its end, or with an empty vector at its position, gets `[]`, which every consumer
+-- list is a PREFIX (the kept constraint args), so a slot past its end, or with an empty vector at its position, gets `[]`, which every consumer
 -- reads as "no vector recoverable".
 export
 zipSlotVecs : List CSlot -> List (List Mono) -> List (CSlot, List Mono)
@@ -2638,9 +2646,8 @@ qualSchemeOblsFor mctx name =
 -- `substVecOblArgs` instantiate through `substMonos o.voIds`, i.e. ONE argument per
 -- slot.  For a binary predicate that is not a weaker obligation, it is a DIFFERENT one:
 -- `Ix a Bool` re-checked as `Ix Int`.  An empty vector still means exactly what it meant
--- (`voArgs = []` ⇒ the historical ids-only path), so a slot past the args prefix — an
--- inferred callee whose vector `registerInferredFor` could not recover, a module with no
--- args row — is byte-identically unchanged.
+-- (`voArgs = []` ⇒ the historical ids-only path), so a slot past the args prefix — a
+-- module with no args row — is byte-identically unchanged.
 vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
 vecOblsOfSlotVecs [] = []
 vecOblsOfSlotVecs ((s, v) :: rest)
@@ -2737,8 +2744,7 @@ lookupSchemeObls x id table0 = go table0
       | n2 == x && i2 == id = Some v
       | otherwise = go rest
 
--- name-only scan (first match) — the bare-name fallback and the display readers
--- (lookupSchemeIface) keep exactly this pre-#837 behaviour.
+-- name-only scan (first match) — the bare-name fallback.
 lookupSchemeOblsByName : String ->
   List ((String, Int), List VecObl) ->
   Option (List VecObl)
@@ -3334,7 +3340,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "replicate" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "replicate" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
@@ -3702,7 +3708,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "defaultDeferredPatLitsIn" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "defaultDeferredPatLitsIn" ((PVar "dyn") (PVar "lvl") (PVar "t")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "patLitDeferred") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "deferred") () (EApp (EApp (EApp (EVar "defaultPatLitVarsIn") (EVar "dyn")) (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "t"))) (EVar "deferred")))))
 (DTypeSig true "settlePatLitsDeclared" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit"))))
-(DFunDef false "settlePatLitsDeclared" ((PVar "dyn") (PVar "declared")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "patLitDeferred") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "deferred") () (EApp (EApp (EApp (EVar "defaultPatLitVarsIn") (EVar "dyn")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "declared"))) (EVar "deferred")))))
+(DFunDef false "settlePatLitsDeclared" ((PVar "dyn") (PVar "declared")) (EApp (EApp (EApp (EVar "settlePatLitsSince") (EVar "dyn")) (ELit (LInt 0))) (EVar "declared")))
+(DTypeSig true "settlePatLitsSince" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
+(DFunDef false "settlePatLitsSince" ((PVar "dyn") (PVar "before") (PVar "declared")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "patLitDeferred") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "deferred") () (EApp (EApp (EApp (EVar "defaultPatLitVarsIn") (EVar "dyn")) (EApp (EApp (EVar "flatMap") (EVar "monoUnboundIds")) (EVar "declared"))) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "listLen") (EVar "deferred")) (EVar "before"))) (EVar "deferred"))))))
 (DTypeSig false "defaultPatLitVarsIn" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit")))))
 (DFunDef false "defaultPatLitVarsIn" ((PVar "dyn") (PVar "quantified") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "a") PWild PWild) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "quantified")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EApp (EVar "tconBuiltin") (ELit (LString "Int")))) (EVar "a")) (ELit LUnit))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "settleFieldReads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "Unit"))))
@@ -3936,7 +3944,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseGroup ("types" "solver_contract") ((mem "Instantiation" true) (mem "Wanted" true))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "hostLabels" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "MethodDisposition" true))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "replicate" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "replicate" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "paramPolaritiesByName" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "recordEffect" false) (mem "typeAuthority" false))))
@@ -4304,7 +4312,9 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "defaultDeferredPatLitsIn" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "defaultDeferredPatLitsIn" ((PVar "dyn") (PVar "lvl") (PVar "t")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "patLitDeferred") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "deferred") () (EApp (EApp (EApp (EVar "defaultPatLitVarsIn") (EVar "dyn")) (EApp (EApp (EVar "freeGenVars") (EVar "lvl")) (EVar "t"))) (EVar "deferred")))))
 (DTypeSig true "settlePatLitsDeclared" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit"))))
-(DFunDef false "settlePatLitsDeclared" ((PVar "dyn") (PVar "declared")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "patLitDeferred") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "deferred") () (EApp (EApp (EApp (EVar "defaultPatLitVarsIn") (EVar "dyn")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "declared"))) (EVar "deferred")))))
+(DFunDef false "settlePatLitsDeclared" ((PVar "dyn") (PVar "declared")) (EApp (EApp (EApp (EVar "settlePatLitsSince") (EVar "dyn")) (ELit (LInt 0))) (EVar "declared")))
+(DTypeSig true "settlePatLitsSince" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
+(DFunDef false "settlePatLitsSince" ((PVar "dyn") (PVar "before") (PVar "declared")) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcCells") "patLitDeferred") "value") (arm (PList) () (ELit LUnit)) (arm (PVar "deferred") () (EApp (EApp (EApp (EVar "defaultPatLitVarsIn") (EVar "dyn")) (EApp (EApp (EDictApp "flatMap") (EVar "monoUnboundIds")) (EVar "declared"))) (EApp (EApp (EVar "take") (EBinOp "-" (EApp (EVar "listLen") (EVar "deferred")) (EVar "before"))) (EVar "deferred"))))))
 (DTypeSig false "defaultPatLitVarsIn" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyCon "Unit")))))
 (DFunDef false "defaultPatLitVarsIn" ((PVar "dyn") (PVar "quantified") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "a") PWild PWild) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TVar" (PVar "cell")) () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "quantified")) (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EApp (EVar "tconBuiltin") (ELit (LString "Int")))) (EVar "a")) (ELit LUnit))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "settleFieldReads" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyCon "Unit"))))

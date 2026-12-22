@@ -9,7 +9,6 @@ argDispatchOfDeclById : Decl -> List ((IfaceRef, String), Int)
 argDispatchOfMethod : List String -> IfaceMethod -> List (String, Int)
 argDispatchOfMethodById : IfaceRef -> List String -> IfaceMethod -> List ((IfaceRef, String), Int)
 arithDispatchMethod : String -> Option String
-bareVectorLeads : List Mono -> List (List Mono) -> List Mono
 bindingDeclaredAt : TcEnv -> String -> MethodTrackedInstantiation -> Option CDeclared
 binopDispatchMethod : String -> Option String
 binopMethod : String -> Option String
@@ -77,7 +76,6 @@ pushRecDictAppGoal : GraphCtx -> RecDictApp -> Unit
 pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> EvId -> PendingEntry -> Unit
 qualConstraintFor : ModuleCtx -> String -> Option (List CSlot)
 qualConstraintIds : ModuleCtx -> String -> Option (List Int)
-recordArgSiteFn : ModuleCtx -> String -> Int -> Mono -> Unit
 recordArgStamp : ModuleCtx -> EvId -> String -> Ref Route -> Ref (List Route) -> Ref Inner -> Int -> Mono -> List (String, Mono) -> Unit
 recordBinopGoals : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit

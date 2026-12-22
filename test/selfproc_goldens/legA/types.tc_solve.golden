@@ -8,7 +8,6 @@ builtinClassPresent : GraphCtx -> BuiltinClass -> Bool
 collectByParam : List String -> List (String, Mono) -> List Mono
 collectByParamGo : List String -> List (String, Mono) -> Option (List Mono)
 commitImprovement : DynCtx -> Map String Unit -> List (Mono, Mono) -> Unit
-consSiteFn : String -> a -> Map String (List a) -> Map String (List a)
 currentModuleMarks : GraphCtx -> Unit -> GraphMarks
 dedupWalkGoals : List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 dedupWalkGoalsGo : List (IfaceRef, List Mono) -> Map String (List (IfaceRef, List Mono)) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
@@ -128,7 +127,6 @@ siblingStaysSatisfiable : ModuleCtx -> Ref (List (Int, Mono)) -> List Int -> UOb
 siblingsStaySatisfiable : ModuleCtx -> GoalWindow -> List (Int, Mono) -> Bool
 siteEntry : Obligation -> List PendingEntry
 siteKindMonos : SiteKind -> List Mono
-sitesFor : String -> Map String (List a) -> List a
 slotRoute : SiteCtx -> String -> ScopeId -> PredicateSlot -> Route
 slotRoutes : SiteCtx -> String -> ScopeId -> List PredicateSlot -> List Route
 solveExactReturn : SiteCtx -> MethodReturnRequest -> MethodReturnResolution

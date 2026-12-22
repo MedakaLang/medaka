@@ -44,7 +44,7 @@ grantIfaceMethod : GraphCtx -> PassEvidence -> String -> IfaceMethod -> IfaceMet
 grantImplMethod : GraphCtx -> PassEvidence -> String -> ImplMethod -> ImplMethod
 grantLetBind : GraphCtx -> PassEvidence -> List Pat -> LetBind -> LetBind
 grantLocalRhs : GraphCtx -> String -> Expr -> Expr
-grantMethodParams : GraphCtx -> MethodGrant -> String -> List Pat -> Expr -> (List Pat, Expr)
+grantMethodParams : MethodGrant -> String -> List Pat -> List Pat
 grantParamFor : GraphCtx -> List GrantBinder -> Int -> Option String
 grantParamName : String -> Int -> String
 grantParamPats : List a -> String -> List Pat
@@ -66,7 +66,7 @@ ifaceDictPassMethod : List String -> IfaceMethod -> IfaceMethod
 implDictNames : String -> Int -> Int -> List String
 implDictPassMethods : ModuleCtx -> PassEvidence -> IfaceRef -> Int -> List ImplMethod -> List ImplMethod
 implMethodDictArity : ModuleCtx -> IfaceRef -> String -> Int
-insertGrantArrows : Int -> Int -> Ty -> Ty
+insertGrantArrows : Int -> Ty -> Ty
 isEvaluated : Expr -> Bool
 isOperation : Expr -> Bool
 isReference : Expr -> Bool
@@ -79,7 +79,7 @@ localAbsFor : GraphCtx -> String -> Option LocalAbs
 localDictPat : String -> Pat
 localGrantIds : GraphCtx -> String -> List Int
 methodDictArityAtOrigin : ModuleCtx -> TyConOrigin -> String -> Int
-methodGrantUse : GraphCtx -> PassEvidence -> String -> EvId -> MethodGrantUse
+methodGrantTerms : GraphCtx -> PassEvidence -> String -> EvId -> List Expr
 methodTerms : GraphCtx -> String -> MethodGrant -> GrantOcc -> List Expr
 mintMethodCellWith : ModuleCtx -> PassEvidence -> String -> Int -> Route -> List Route -> EvId
 modInScope : String -> Map String Unit -> Bool
