@@ -173,6 +173,14 @@ suites = [
   ("array", (66, VmAndNative)),
   ("array_test", (10, VmAndNative)),
   ("async", (16, Vm)),
+  ("async/cancel_token", (6, VmAndNative)),
+  ("async/cancel_token_test", (8, VmAndNative)),
+  ("async/channel", (3, VmAndNative)),
+  ("async/channel_test", (32, VmAndNative)),
+  ("async/deadline", (5, VmAndNative)),
+  ("async/deadline_test", (11, VmAndNative)),
+  ("async/task", (1, VmAndNative)),
+  ("async/task_test", (5, VmAndNative)),
   ("async_stack_test", (4, NativeSpeed)),
   ("async_test", (41, NativeCapability)),
   ("char", (31, VmAndNative)),
@@ -257,9 +265,12 @@ suites = [
   ("json/decoder_test", (12, VmAndNative)),
   ("json/encoder", (10, VmAndNative)),
   ("json/encoder_test", (13, VmAndNative)),
+  ("keyed_heap", (26, VmAndNative)),
+  ("keyed_heap_test", (22, VmAndNative)),
   ("list", (191, VmAndNative)),
   ("list_stack_test", (2, NativeSpeed)),
   ("list_test", (12, VmAndNative)),
+  ("log_test", (28, VmAndNative)),
   ("map_test", (33, VmAndNative)),
   ("math", (47, VmAndNative)),
   ("math_test", (19, VmAndNative)),
@@ -343,6 +354,7 @@ zeroAssertionModules = [
   ("env_host", NativeCapability),
   ("fs_host", NativeCapability),
   ("grapheme_data", Vm),
+  ("log", Vm),
   ("net_async", Vm),
   ("process_async", NativeCapability),
   ("stdio_async", NativeCapability),
@@ -584,6 +596,30 @@ test "stdlib/array_test.mdk executed >= 10 assertions" =
 
 test "stdlib/async.mdk executed >= 16 assertions" = floorExpectation "async"
 
+test "stdlib/async/cancel_token.mdk executed >= 6 assertions" =
+  floorExpectation "async/cancel_token"
+
+test "stdlib/async/cancel_token_test.mdk executed >= 8 assertions" =
+  floorExpectation "async/cancel_token_test"
+
+test "stdlib/async/channel.mdk executed >= 3 assertions" =
+  floorExpectation "async/channel"
+
+test "stdlib/async/channel_test.mdk executed >= 32 assertions" =
+  floorExpectation "async/channel_test"
+
+test "stdlib/async/deadline.mdk executed >= 5 assertions" =
+  floorExpectation "async/deadline"
+
+test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
+  floorExpectation "async/deadline_test"
+
+test "stdlib/async/task.mdk executed >= 1 assertions" =
+  floorExpectation "async/task"
+
+test "stdlib/async/task_test.mdk executed >= 5 assertions" =
+  floorExpectation "async/task_test"
+
 test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
   floorExpectation "async_stack_test"
 
@@ -767,6 +803,12 @@ test "stdlib/json/encoder.mdk executed >= 10 assertions" =
 test "stdlib/json/encoder_test.mdk executed >= 13 assertions" =
   floorExpectation "json/encoder_test"
 
+test "stdlib/keyed_heap.mdk executed >= 26 assertions" =
+  floorExpectation "keyed_heap"
+
+test "stdlib/keyed_heap_test.mdk executed >= 22 assertions" =
+  floorExpectation "keyed_heap_test"
+
 test "stdlib/list.mdk executed >= 191 assertions" = floorExpectation "list"
 
 test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
@@ -774,6 +816,9 @@ test "stdlib/list_stack_test.mdk executed >= 2 assertions" =
 
 test "stdlib/list_test.mdk executed >= 12 assertions" =
   floorExpectation "list_test"
+
+test "stdlib/log_test.mdk executed >= 28 assertions" =
+  floorExpectation "log_test"
 
 test "stdlib/map_test.mdk executed >= 33 assertions" =
   floorExpectation "map_test"
@@ -958,6 +1003,8 @@ test "stdlib/fs_host.mdk runs 0 assertions" = zeroExpectation "fs_host"
 
 test "stdlib/grapheme_data.mdk runs 0 assertions" =
   zeroExpectation "grapheme_data"
+
+test "stdlib/log.mdk runs 0 assertions" = zeroExpectation "log"
 
 test "stdlib/net_async.mdk runs 0 assertions" = zeroExpectation "net_async"
 

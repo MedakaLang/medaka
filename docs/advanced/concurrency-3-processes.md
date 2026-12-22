@@ -90,14 +90,16 @@ Here a program starts `tr`, sends it a line, and reads the translation back:
 
 ```medaka
 import async.{Async, liftIO}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import bytes as B
 import process.{
   ExitStatus(..), GroupChoice(..), OutputStream(..), PipeChoice(..),
   SpawnOptions(..), closeStdin, dispose, start
 }
 import process_async.{
-  ReadResult(..), WaitResult(..), WriteResult(..), after, newCancelToken,
-  readUntil, waitUntil, writeUntil
+  ReadResult(..), WaitResult(..), WriteResult(..), readUntil, waitUntil,
+  writeUntil
 }
 import time.duration.{seconds}
 
@@ -121,8 +123,8 @@ describe (Signalled sig _) = "killed by signal \{sig}"
 
 converse : Process p -> Async <Clock, Exec p, Stdout | e> Unit
 converse child = defer
-  deadline <- after (seconds 5)
-  let token = newCancelToken ()
+  deadline <- Deadline.after (seconds 5)
+  token <- CancelToken.new ()
   wrote <- writeUntil child (B.encodeUtf8 "hello, child") deadline token
   match wrote
     Ok (Written n) => say "wrote \{n} bytes"
@@ -181,14 +183,16 @@ state the reason, as the prelude asks of anyone discarding a `Result`.
 Every waiting operation takes two extra arguments, and they are how a program
 stays in control of a child that misbehaves.
 
-A `Deadline` is a point in time, made with `after`. The example makes one, five
-seconds out, and passes it to all three operations. It is not five seconds for
-each. A deadline does not start over, so the whole conversation has five seconds,
-however the time is divided between writing, reading and waiting.
+A `Deadline` is a point in time, made with `Deadline.after`. The example makes
+one, five seconds out, and passes it to all three operations. It is not five
+seconds for each. A deadline does not start over, so the whole conversation has
+five seconds, however the time is divided between writing, reading and waiting.
+`Deadline` comes from the `async.deadline` module.
 
-A `CancelToken` is a flag that stops operations from outside. Any task holding
-the token can call `cancel` on it, and every operation that was given the token
-stops. One token shared by all of a child's operations is how a "stop" request
+A `CancelToken` is a flag that stops operations from outside. It comes from the
+`async.cancel_token` module and is made with `CancelToken.new`. Any task holding
+the token can call `CancelToken.cancel` on it, and every operation that was given
+the token stops. One token shared by all of a child's operations is how a "stop" request
 from elsewhere in the program reaches a task that is parked on a read.
 
 An operation that is stopped says so in its result. A read returns
@@ -212,7 +216,8 @@ import process.{
   ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose,
   start
 }
-import process_async.{StopResult(..), after, terminateUntil}
+import async.deadline.{Deadline}
+import process_async.{StopResult(..), terminateUntil}
 import time.duration.{millis, seconds}
 
 say : String -> Async <Stdout | e> Unit
@@ -235,7 +240,7 @@ main = defer
   match started
     Err _ => say "could not start sleep"
     Ok child => defer
-      deadline <- after (seconds 5)
+      deadline <- Deadline.after (seconds 5)
       stopped <- terminateUntil child (millis 500) deadline
       match stopped
         Ok (Stopped (Signalled sig _)) => say "stopped by signal \{sig}"
@@ -296,13 +301,13 @@ ended:
 
 ```medaka
 import async.{Async, concurrentAtMost, liftIO}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
 import list.{zip}
 import process.{
   ExitStatus(..), GroupChoice(..), PipeChoice(..), SpawnOptions(..), dispose
 }
-import process_async.{
-  StartResult(..), WaitResult(..), after, newCancelToken, startUntil, waitUntil
-}
+import process_async.{StartResult(..), WaitResult(..), startUntil, waitUntil}
 import time.duration.{seconds}
 
 shell : String -> SpawnOptions
@@ -323,8 +328,8 @@ describe _ = "not finished"
 
 statusOf : String -> Async <Clock, Exec "/bin/sh" | e> String
 statusOf script = defer
-  deadline <- after (seconds 10)
-  let token = newCancelToken ()
+  deadline <- Deadline.after (seconds 10)
+  token <- CancelToken.new ()
   started <- startUntil "/bin/sh" (shell script) deadline token
   match started
     Ok (Started child) => defer

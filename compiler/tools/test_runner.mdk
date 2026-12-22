@@ -1,15 +1,15 @@
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
 --
 -- A `test "name" = body` declaration is symmetric with `prop`: the host
--- (test_cmd.mdk) discovers every `DTest` decl, evaluates its body to an
+-- (test_worker.mdk) discovers every `DTest` decl, evaluates its body to an
 -- `Expectation` VALUE (never catching panics — a genuinely-crashing body is
 -- unrecoverable and aborts the run, per the `no-catchable-panics` invariant),
 -- and reports pass/fail using the SAME reporting shape as doctests (ok/FAIL +
 -- loc + per-file summary + exit code, P0-6).
 --
 -- This module owns discovery (`collectTests`/`hasTests`) and the single-body
--- evaluator (`runOneTest`); test_cmd owns the incremental print loop + summary
--- (it can't live here — test_cmd imports this module, not the reverse).  Like
+-- evaluator (`runOneTest`); test_worker owns the loop that runs them
+-- (it can't live here — test_worker imports this module, not the reverse).  Like
 -- prop_runner, results are printed AS each test is evaluated, so a body that
 -- aborts the run does not mask the tests that already passed.
 

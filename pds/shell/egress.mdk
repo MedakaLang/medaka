@@ -43,7 +43,7 @@
    nothing is closed on the first, and one that dribbles a byte per budget is
    closed only by the second. -}
 
-import async.{deadlineAfter, expired}
+import async.deadline.{Deadline}
 import byte_builder.{Builder, buildBytes, partsUnsafe, emitBytes, new}
 import bytes as B
 import bytes.{Bytes}
@@ -73,7 +73,7 @@ import lib.sign.{Sign}
 import shell.service_signer.{ServiceSigner, signServiceAuth}
 import net.{Connection}
 import net_async as A
-import shell.rows.{Wire, WireDeadline}
+import shell.rows.{Wire}
 import time.duration.{Duration, seconds}
 
 {- | The loopback address every outbound call this shell makes is reached at.
@@ -246,20 +246,20 @@ decodeUpstream buffer = match parseResponse buffer
    call with nothing more read. Whether a total is affordable is not this
    module's question: it depends on what every other call in the process
    holds, which only the caller can see. -}
-collectUpstream : WireDeadline h e ->
+collectUpstream : Deadline ->
   (Int -> Wire h e Bool) ->
   Connection h ->
   Builder ->
   Wire h e (Result String UpstreamAnswer)
 collectUpstream deadline mayHold conn acc = defer
-  late <- expired deadline
+  late <- Deadline.expired deadline
   if late then
     deferPure (Err "egress: the upstream call exceeded its budget")
   else defer
     received <- A.recvWithin upstreamSilenceTimeout conn upstreamChunkBytes
     collectStep deadline mayHold conn acc received
 
-collectStep : WireDeadline h e ->
+collectStep : Deadline ->
   (Int -> Wire h e Bool) ->
   Connection h ->
   Builder ->
@@ -278,7 +278,7 @@ collectStep deadline mayHold conn acc (Ok bytes) =
     else
       keepChunk deadline mayHold conn acc bytes
 
-keepChunk : WireDeadline h e ->
+keepChunk : Deadline ->
   (Int -> Wire h e Bool) ->
   Connection h ->
   Builder ->
@@ -300,7 +300,7 @@ exchange : (Int -> Wire h e Bool) ->
   Bytes ->
   Wire h e (Result String UpstreamAnswer)
 exchange mayHold conn bytes = defer
-  deadline <- deadlineAfter upstreamCallTimeout
+  deadline <- Deadline.after upstreamCallTimeout
   sent <- A.sendAllWithin upstreamWriteTimeout conn bytes
   match sent
     Err message =>

@@ -29,6 +29,7 @@ export
 parsedMetadata : ParsedSource -> ParseMetadata
 parsedMetadata (ParsedSource _ _ metadata) = metadata
 
+-- Each trailing comma, as the end position of the bracket that follows it.
 export
 metadataTrailingCommas : ParseMetadata -> List (Int, Int)
 metadataTrailingCommas (ParseMetadata commas _) = commas

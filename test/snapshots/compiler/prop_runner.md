@@ -71,7 +71,7 @@ import tools.prop_plan.{
 }
 
 -- `medaka test --filter <substring>`: does `needle` occur anywhere in
--- `haystack`? Same tiny definition as `test_cmd.mdk`'s copy — not shared via
+-- `haystack`? Same tiny definition as `test_selection.mdk`'s copy — not shared via
 -- support/util.mdk to keep this slice's snapshot bless scoped to the files it
 -- names.
 substringMatch : String -> String -> Bool
@@ -219,7 +219,7 @@ public export data PropOutcome v =
 
 -- #2293/#2295 (a): every prop's output now carries `file:line` — the same
 -- caller-supplied line-lookup a `test "…"` decl uses (name-matched against a
--- POSITION-preserving reparse; test_cmd.mdk's `propLineTests`), since a
+-- POSITION-preserving reparse; test_props.mdk's `propLineTests`), since a
 -- `DProp`'s elaborated body loses its ELoc the same way a DTest's does.  `0`
 -- (name not found in the lookup) omits the location rather than printing a
 -- misleading `:0`.
@@ -1033,7 +1033,7 @@ propNameMatches _ _ = False
 -- <n>`, #2295); `filterOpt` restricts to props whose name contains a
 -- substring (`--filter`).
 -- `target`/`propLines` (#2293/#2295 (a)): the file path and a name-keyed
--- line lookup (test_cmd.mdk's `propLineTests`) so every prop's output carries
+-- line lookup (test_props.mdk's `propLineTests`) so every prop's output carries
 -- `file:line` — see `runProp`.
 export
 runAllProps : ProgramFacts ->

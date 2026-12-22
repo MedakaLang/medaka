@@ -3,9 +3,9 @@
 
 import test.{expectSatisfies, Expectation, expectEach, expectEqual}
 import tools.doctest.{Engine(..), ExResult(..)}
-import tools.test_cmd.{
-  GradedReport(..), TestReportError, cliGradedTestReportJson
-}
+import tools.test_gate.{TestReportError}
+import tools.test_json.{cliGradedTestReportJson}
+import tools.test_report.{GradedReport(..)}
 import json.{Json, asInt, get}
 import tools.prop_runner.{PropFailureKind(..), PropResult(..), PropStatus(..)}
 import tools.test_pins.{

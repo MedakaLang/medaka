@@ -1,13 +1,14 @@
 import async.{run}
+import async.cancel_token
+import async.deadline
 import bytes.{encodeUtf8, decodeUtf8Lossy}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), dispose, closeStdin
 }
 import process_async.{
-  newCancelToken, after, startUntil, waitUntil, readUntil, writeUntil,
-  terminateUntil, StartResult(..), StopResult(..), ReadResult(..),
-  WriteResult(..), WaitResult(..)
+  startUntil, waitUntil, readUntil, writeUntil, terminateUntil, StartResult(..),
+  StopResult(..), ReadResult(..), WriteResult(..), WaitResult(..)
 }
 import time.duration.{millis}
 import string.{contains, trim, split, words}
@@ -28,13 +29,13 @@ spawnSh script argv group =
     stderr = Null,
     group = group,
   }
-  let deadline = run (after (millis 5000))
-  match run (startUntil "/bin/sh" opts deadline (newCancelToken ()))
+  let deadline = run (Deadline.after (millis 5000))
+  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
     Ok (Started p) => Some p
     _ => None
 
 stop p graceMs =
-  let deadline = run (after (millis 5000))
+  let deadline = run (Deadline.after (millis 5000))
   run (terminateUntil p (millis graceMs) deadline)
 
 readPid path tries = match readFile path
@@ -104,8 +105,8 @@ caseGrace dir =
       None => report 2 False
 
 echoes p =
-  let deadline = run (after (millis 5000))
-  let token = newCancelToken ()
+  let deadline = run (Deadline.after (millis 5000))
+  let token = CancelToken.never
   match run (writeUntil p (encodeUtf8 "ping\n") deadline token)
     Ok (Written _) => match run (readUntil p ChildStdout 64 deadline token)
       Ok (Read b) => contains "ping" (decodeUtf8Lossy b)
@@ -113,9 +114,9 @@ echoes p =
     _ => False
 
 finish p =
-  let deadline = run (after (millis 5000))
+  let deadline = run (Deadline.after (millis 5000))
   let closed = closeStdin p
-  let waited = run (waitUntil p deadline (newCancelToken ()))
+  let waited = run (waitUntil p deadline CancelToken.never)
   match (closed, waited, dispose p)
     (Ok _, Ok (ChildExited _), Ok _) => True
     _ => False

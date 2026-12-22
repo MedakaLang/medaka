@@ -1,0 +1,85 @@
+{- | Time limits for tasks: a `Deadline` is a moment after which an
+   operation gives up.
+
+   Make one with `after`, or with `at` from a reading of the monotonic
+   clock, and pass it to the operations that can park a task: each takes
+   the deadline and stops waiting once it has passed. One deadline can be
+   passed to several operations in turn. It does not start over, so
+   together they stop at the same moment. `never` is the deadline that
+   does not pass.
+
+   Deadlines compare by their moment, with `never` after every other, so
+   `min` of two deadlines is the one that passes first: a limit for one
+   step inside a limit for the whole job is `min` of the two.
+
+   To park on a deadline directly, put `wait` in the list given to
+   `async.awaitAny`. -}
+
+import async.{Async, Wait, liftIO, waitAnyFlag, waitAt}
+import time.duration.{Duration}
+import time.duration as Span
+import time.instant.{Instant}
+
+{- | A moment after which an operation gives up, or `never`.
+
+   `Ord` puts an earlier moment first and `never` last. -}
+-- Not an `Option Instant`: the derived order puts `Never` after every `At`,
+-- which is what lets `min` pick the earlier of two deadlines.
+-- lint-disable-next-line rule-clone-type
+export data Deadline = At Instant | Never deriving (Eq, Ord, Debug)
+
+{- | The deadline `duration` from the moment this step runs.
+
+   > Async.run (deferThen (after (Span.millis 0)) expired)
+   True -}
+export
+after : Duration -> Async <Clock | e> Deadline
+after duration = liftIO (_ => At (Instant.shift duration (Instant.now ())))
+
+{- | The deadline at a reading of the monotonic clock. -}
+export
+at : Instant -> Deadline
+at instant = At instant
+
+{- | The deadline that does not pass.
+
+   > never < never
+   False
+   > Async.run (expired never)
+   False -}
+export
+never : Deadline
+never = Never
+
+{- | A wait that is satisfied once the deadline has passed, for
+   `async.awaitAny`. The wait of `never` is not satisfied. -}
+export
+wait : Deadline -> Wait <Clock | e>
+wait (At instant) = waitAt instant
+wait Never = waitAnyFlag []
+
+{- | Whether the deadline has passed, read as a step of a task. -}
+export
+expired : Deadline -> Async <Clock | e> Bool
+expired deadline = liftIO (_ => expiredNow deadline)
+
+{- | Whether the deadline has passed, read at once rather than as a step of
+   a task.
+
+   > expiredNow never
+   False -}
+export
+expiredNow : Deadline -> <Clock> Bool
+expiredNow (At instant) = instant <= Instant.now ()
+expiredNow Never = False
+
+{- | The time left until the deadline: `None` for `never`, and a zero
+   duration once the deadline has passed.
+
+   > remaining never
+   None -}
+export
+remaining : Deadline -> <Clock> Option Duration
+remaining (At instant) =
+  Some (max (Span.millis 0) (Instant.durationBetween (Instant.now ()) instant))
+remaining Never = None

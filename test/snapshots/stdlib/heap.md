@@ -1,5 +1,5 @@
 # META
-source_lines=330
+source_lines=331
 stages=DESUGAR,MARK
 # SOURCE
 {- | A persistent priority queue, smallest element first.
@@ -17,7 +17,8 @@ stages=DESUGAR,MARK
    a comparison chosen at run time, build the heap with `fromListBy` or
    `emptyBy`; `push` and `pop` keep the order the heap was built with.
    `empty` and `append` come from `Monoid` and `Semigroup`: the empty heap
-   and `merge`. -}
+   and `merge`. A heap cannot find an element to change or remove it: when
+   an entry's priority changes while it waits, use the `keyed_heap` module. -}
 
 -- Representation: the comparison, the size, and a leftist tree made of
 -- `Node rank element left right`. The rank of a tree is the length of its

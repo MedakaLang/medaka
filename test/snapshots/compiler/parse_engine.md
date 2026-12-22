@@ -1,5 +1,5 @@
 # META
-source_lines=395
+source_lines=398
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.lex_token.{Token(..), describeToken, peekTok as tokenPeekTok}
@@ -344,11 +344,14 @@ withDepth limit problem p = ParserE (ctx pos =>
     ctx.pcDepth := depth
     r)
 
+-- Record the trailing comma at token [p] as the end position of the token after
+-- it, the bracket that closes the list.  A literal's own span ends there too,
+-- so the printer finds the comma without knowing where the last element ends.
 export
 recordTrailingComma : Int -> ParserE e Unit
 recordTrailingComma p = ParserE (ctx pos =>
-  let (Loc _ sl sc _ _) = locOfSpan ctx p (p + 1)
-  ctx.pcCommas := (sl, sc) :: !ctx.pcCommas
+  let (Loc _ _ _ el ec) = locOfSpan ctx (p + 1) (p + 2)
+  ctx.pcCommas := (el, ec) :: !ctx.pcCommas
   POk () pos)
 
 export
@@ -507,7 +510,7 @@ expectedTokenMsg t = describeToken t
 (DTypeSig true "withDepth" (TyFun (TyCon "Int") (TyFun (TyCon "PFail") (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a"))))))
 (DFunDef false "withDepth" ((PVar "limit") (PVar "problem") (PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoExpr (EIf (EBinOp ">=" (EVar "depth") (EVar "limit")) (EApp (EApp (EVar "PFatal") (EVar "problem")) (EVar "pos")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EBinOp "+" (EVar "depth") (ELit (LInt 1))))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "p")) (EVar "pos"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EVar "depth"))) (DoExpr (EVar "r")))))))))
 (DTypeSig true "recordTrailingComma" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "recordTrailingComma" ((PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EBinOp "::" (ETuple (EVar "sl") (EVar "sc")) (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))))) (DoExpr (EApp (EApp (EVar "POk") (ELit LUnit)) (EVar "pos")))))))
+(DFunDef false "recordTrailingComma" ((PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EVar "p") (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EBinOp "::" (ETuple (EVar "el") (EVar "ec")) (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))))) (DoExpr (EApp (EApp (EVar "POk") (ELit LUnit)) (EVar "pos")))))))
 (DTypeSig true "recordUnitStart" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "recordUnitStart" ((PVar "k") (PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcUnits")) (EBinOp "::" (ETuple (EVar "k") (EVar "sl") (EVar "sc")) (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))))) (DoExpr (EApp (EApp (EVar "POk") (ELit LUnit)) (EVar "pos")))))))
 (DTypeSig true "forgetLatestUnitStart" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Unit")))
@@ -644,7 +647,7 @@ expectedTokenMsg t = describeToken t
 (DTypeSig true "withDepth" (TyFun (TyCon "Int") (TyFun (TyCon "PFail") (TyFun (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyVar "a"))))))
 (DFunDef false "withDepth" ((PVar "limit") (PVar "problem") (PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PVar "depth") (EUnOp "!" (EFieldAccess (EVar "ctx") "pcDepth"))) (DoExpr (EIf (EBinOp ">=" (EVar "depth") (EVar "limit")) (EApp (EApp (EVar "PFatal") (EVar "problem")) (EVar "pos")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EBinOp "+" (EVar "depth") (ELit (LInt 1))))) (DoLet false false (PVar "r") (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EVar "p")) (EVar "pos"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcDepth")) (EVar "depth"))) (DoExpr (EVar "r")))))))))
 (DTypeSig true "recordTrailingComma" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "recordTrailingComma" ((PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EBinOp "::" (ETuple (EVar "sl") (EVar "sc")) (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))))) (DoExpr (EApp (EApp (EVar "POk") (ELit LUnit)) (EVar "pos")))))))
+(DFunDef false "recordTrailingComma" ((PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PCon "Loc" PWild PWild PWild (PVar "el") (PVar "ec")) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EBinOp "+" (EVar "p") (ELit (LInt 1)))) (EBinOp "+" (EVar "p") (ELit (LInt 2))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcCommas")) (EBinOp "::" (ETuple (EVar "el") (EVar "ec")) (EUnOp "!" (EFieldAccess (EVar "ctx") "pcCommas"))))) (DoExpr (EApp (EApp (EVar "POk") (ELit LUnit)) (EVar "pos")))))))
 (DTypeSig true "recordUnitStart" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "recordUnitStart" ((PVar "k") (PVar "p")) (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild PWild) (EApp (EApp (EApp (EVar "locOfSpan") (EVar "ctx")) (EVar "p")) (EBinOp "+" (EVar "p") (ELit (LInt 1))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "ctx") "pcUnits")) (EBinOp "::" (ETuple (EVar "k") (EVar "sl") (EVar "sc")) (EUnOp "!" (EFieldAccess (EVar "ctx") "pcUnits"))))) (DoExpr (EApp (EApp (EVar "POk") (ELit LUnit)) (EVar "pos")))))))
 (DTypeSig true "forgetLatestUnitStart" (TyApp (TyApp (TyCon "ParserE") (TyVar "e")) (TyCon "Unit")))

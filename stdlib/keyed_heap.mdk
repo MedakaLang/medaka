@@ -1,0 +1,297 @@
+{- | A persistent priority queue in which every entry has a key.
+
+   A `KeyedHeap k p v` holds entries made of a key, a priority and a value,
+   at most one entry per key. Like a map, it finds, replaces and removes an
+   entry by its key. Like a priority queue, it hands out the entry with the
+   smallest priority first. Entries with equal priorities come out smallest
+   key first, so the order is fixed by the entries alone.
+
+   Use it instead of the heap module when an entry's priority changes while
+   it waits: lowering a node's distance in a shortest-path search, moving or
+   cancelling a timer by its id, re-ranking queued work. A plain heap cannot
+   find an entry to change it. `insertIfLower` is the step that lowers a
+   priority, and `alter` covers every other change to one key.
+
+   A keyed heap is a value: every operation returns a new queue and leaves
+   its argument unchanged. `fold`, `toList` and `map` visit the values in
+   ascending priority, and `entries` lists whole entries in the same order. -}
+
+-- Representation: one map from each key to its priority, and one map from
+-- each (priority, key) pair to the value. The second map's order is the
+-- queue's order, ties included; the first finds a key's entry in the second.
+-- Both always hold the same keys. Every walk over the whole queue is one of
+-- `map`'s, whose call depth is logarithmic in the size.
+
+import map.{Map}
+
+{- | The queue type. Build one with `empty`, `singleton`, `fromList` or
+   `insert`. -}
+export data KeyedHeap k p v = KeyedHeap (Map k p) (Map (p, k) v)
+
+-- # Construction
+
+{- | The queue with no entries.
+
+   > size empty
+   0 -}
+export
+empty : KeyedHeap k p v
+empty = KeyedHeap Map.empty Map.empty
+
+{- | A queue holding one entry.
+
+   > entries (singleton "a" 3 True)
+   [("a", 3, True)] -}
+export
+singleton : k -> p -> v -> KeyedHeap k p v
+singleton k p v = KeyedHeap (Map.singleton k p) (Map.singleton (p, k) v)
+
+{- | A queue holding the entries of a list of key, priority and value
+   triples.
+
+   When a key appears more than once, the later triple wins.
+
+   > entries (fromList [("a", 2, 'x'), ("b", 1, 'y'), ("a", 5, 'z')])
+   [("b", 1, 'y'), ("a", 5, 'z')] -}
+export
+fromList : (Ord k, Ord p) => List (k, p, v) -> KeyedHeap k p v
+fromList xs = fold insertEntry empty xs
+
+insertEntry : (Ord k, Ord p) => KeyedHeap k p v -> (k, p, v) -> KeyedHeap k p v
+insertEntry q (k, p, v) = insert k p v q
+
+-- # Query
+
+{- | The number of entries, which is the number of keys.
+
+   > size (fromList [("a", 1, ()), ("b", 2, ()), ("a", 3, ())])
+   2 -}
+export
+size : KeyedHeap k p v -> Int
+size (KeyedHeap byKey _) = Map.size byKey
+
+{- | The priority and value at `k`, or `None` when the key is absent.
+
+   > get "a" (fromList [("a", 2, 'x'), ("b", 1, 'y')])
+   Some (2, 'x')
+   > get "c" (fromList [("a", 2, 'x')])
+   None -}
+export
+get : (Ord k, Ord p) => k -> KeyedHeap k p v -> Option (p, v)
+get k (KeyedHeap byKey byPrio) =
+  flatMap (p => map (v => (p, v)) (Map.get (p, k) byPrio)) (Map.get k byKey)
+
+{- | Whether `k` has an entry.
+
+   > has "a" (singleton "a" 1 ())
+   True
+   > has "b" (singleton "a" 1 ())
+   False -}
+export
+has : Ord k => k -> KeyedHeap k p v -> Bool
+has k (KeyedHeap byKey _) = Map.has k byKey
+
+{- | The entry with the smallest priority, or `None` when the queue is empty.
+
+   Among equal priorities it is the entry with the smallest key.
+
+   > getMin (fromList [("b", 1, 'y'), ("a", 2, 'x'), ("c", 1, 'z')])
+   Some ("b", 1, 'y') -}
+export
+getMin : KeyedHeap k p v -> Option (k, p, v)
+getMin (KeyedHeap _ byPrio) = map entryOf (Map.getMin byPrio)
+
+-- A (priority, key) pair and its value as an entry.
+entryOf : ((p, k), v) -> (k, p, v)
+entryOf ((p, k), v) = (k, p, v)
+
+-- A (priority, key) pair and its value, consed onto a list as an entry.
+consEntry : (p, k) -> v -> List (k, p, v) -> List (k, p, v)
+consEntry (p, k) v rest = (k, p, v) :: rest
+
+{- | All entries in ascending priority, equal priorities by ascending key.
+
+   > entries (fromList [("b", 2, ()), ("a", 2, ()), ("c", 1, ())])
+   [("c", 1, ()), ("a", 2, ()), ("b", 2, ())] -}
+export
+entries : KeyedHeap k p v -> List (k, p, v)
+entries (KeyedHeap _ byPrio) = Map.foldRightWithKey consEntry [] byPrio
+
+-- # Changing one key
+
+{- | The queue with the entry for `k` set to priority `p` and value `v`,
+   replacing any entry the key had.
+
+   > entries (insert "a" 9 'n' (fromList [("a", 1, 'x'), ("b", 2, 'y')]))
+   [("b", 2, 'y'), ("a", 9, 'n')] -}
+export
+insert : (Ord k, Ord p) => k -> p -> v -> KeyedHeap k p v -> KeyedHeap k p v
+insert k p v q = match delete k q
+  KeyedHeap byKey byPrio =>
+    KeyedHeap (Map.insert k p byKey) (Map.insert (p, k) v byPrio)
+
+{- | The queue with an entry for `k` at priority `p` and value `v`, when the
+   key is absent or its priority is greater than `p`.
+
+   An entry whose priority is `p` or lower is kept as it is, value included.
+
+   > get "a" (insertIfLower "a" 1 'n' (singleton "a" 4 'x'))
+   Some (1, 'n')
+   > get "a" (insertIfLower "a" 7 'n' (singleton "a" 4 'x'))
+   Some (4, 'x') -}
+export
+insertIfLower : (Ord k, Ord p) =>
+  k ->
+  p ->
+  v ->
+  KeyedHeap k p v ->
+  KeyedHeap k p v
+insertIfLower k p v (q@(KeyedHeap byKey _)) =
+  if optionOr True (map (p < _) (Map.get k byKey)) then insert k p v q else q
+
+{- | The queue without the entry for `k`, or unchanged when the key is absent.
+
+   > entries (delete "a" (fromList [("a", 1, ()), ("b", 2, ())]))
+   [("b", 2, ())] -}
+export
+delete : (Ord k, Ord p) => k -> KeyedHeap k p v -> KeyedHeap k p v
+delete k (q@(KeyedHeap byKey byPrio)) =
+  optionOr
+    q
+    (map
+      (p => KeyedHeap (Map.delete k byKey) (Map.delete (p, k) byPrio))
+      (Map.get k byKey))
+
+{- | The queue with the entry for `k` replaced by what `f` makes of it.
+
+   `f` receives the key's priority and value, or `None` when the key is
+   absent. When it returns `Some`, that priority and value are stored at the
+   key; when it returns `None`, the key's entry is removed.
+
+   > entries (alter (_ => Some (0, 'n')) "c" (singleton "a" 1 'x'))
+   [("c", 0, 'n'), ("a", 1, 'x')]
+   > entries (alter (_ => None) "a" (singleton "a" 1 'x'))
+   [] -}
+export
+alter : (Ord k, Ord p) =>
+  (Option (p, v) -> <e> Option (p, v)) ->
+  k ->
+  KeyedHeap k p v ->
+  <e> KeyedHeap k p v
+alter f k q = match f (get k q)
+  Some (p, v) => insert k p v q
+  None => delete k q
+
+-- # Taking the smallest
+
+{- | The entry with the smallest priority and the queue without it, or `None`
+   when the queue is empty.
+
+   Among equal priorities the entry with the smallest key comes first.
+
+   > map (t => match t
+   >   (k, p, v, _) => (k, p, v)) (minView (fromList [("a", 2, ()), ("b", 1, ())]))
+   Some ("b", 1, ()) -}
+export
+minView : Ord k => KeyedHeap k p v -> Option (k, p, v, KeyedHeap k p v)
+minView (KeyedHeap byKey byPrio) = map (viewWith byKey) (Map.minView byPrio)
+
+-- The smallest entry, and the rest of the queue once its key is gone too.
+viewWith : Ord k =>
+  Map k p ->
+  ((p, k), v, Map (p, k) v) ->
+  (k, p, v, KeyedHeap k p v)
+viewWith byKey ((p, k), v, rest) =
+  (k, p, v, KeyedHeap (Map.delete k byKey) rest)
+
+{- | The queue without its entry of smallest priority, or unchanged when it is
+   empty.
+
+   > entries (deleteMin (fromList [("a", 2, ()), ("b", 1, ())]))
+   [("a", 2, ())] -}
+export
+deleteMin : Ord k => KeyedHeap k p v -> KeyedHeap k p v
+deleteMin q = optionOr q (map restOf (minView q))
+
+restOf : (k, p, v, KeyedHeap k p v) -> KeyedHeap k p v
+restOf (_, _, _, rest) = rest
+
+{- | Every entry whose priority is at most `p`, in ascending priority, and the
+   queue of the entries that remain.
+
+   > fst (atMostView 2 (fromList [("a", 3, ()), ("b", 1, ()), ("c", 2, ())]))
+   [("b", 1, ()), ("c", 2, ())]
+   > entries (snd (atMostView 2 (fromList [("a", 3, ()), ("b", 1, ())])))
+   [("a", 3, ())] -}
+export
+atMostView : (Ord k, Ord p) =>
+  p ->
+  KeyedHeap k p v ->
+  (List (k, p, v), KeyedHeap k p v)
+atMostView p (q@(KeyedHeap byKey _)) =
+  optionOr ([], q) (map (top => splitAtMost p (fst top) q) (Map.getMax byKey))
+
+-- Splits at `(p, top)`, where `top` is the greatest key: every entry at or
+-- below priority `p` sorts at or before that pair, every other entry after.
+splitAtMost : (Ord k, Ord p) =>
+  p ->
+  k ->
+  KeyedHeap k p v ->
+  (List (k, p, v), KeyedHeap k p v)
+splitAtMost p top (KeyedHeap byKey byPrio) =
+  let (below, at, above) = Map.split (p, top) byPrio
+  let due = optionOr below (map (v => Map.insert (p, top) v below) at)
+  let dueKeys = Map.foldRightWithKey (pk _ ks => snd pk :: ks) [] due
+  (
+    entries (KeyedHeap byKey due),
+    KeyedHeap (Map.withoutKeys dueKeys byKey) above,
+  )
+
+-- # Instances
+
+{- | `fold` and `toList` visit the values in ascending priority, and
+   `foldRight` combines from the greatest priority down. `length` is `size`.
+
+   > toList (fromList [("a", 2, 'x'), ("b", 1, 'y')])
+   ['y', 'x']
+   > fold (acc n => acc * 10 + n) 0 (fromList [("a", 2, 1), ("b", 1, 2)])
+   21 -}
+export impl Foldable (KeyedHeap k p) where
+  fold f z (KeyedHeap _ byPrio) = fold f z byPrio
+  foldRight f z (KeyedHeap _ byPrio) = foldRight f z byPrio
+  foldUntil f z (KeyedHeap _ byPrio) = foldUntil f z byPrio
+  toList (KeyedHeap _ byPrio) = Map.values byPrio
+  isEmpty q = size q == 0
+  length q = size q
+
+{- | `map` changes every value and keeps each key and priority. It visits the
+   values in ascending priority.
+
+   > entries (map (n => n * 10) (fromList [("a", 2, 1), ("b", 1, 2)]))
+   [("b", 1, 20), ("a", 2, 10)] -}
+export impl Mappable (KeyedHeap k p) where
+  map f (KeyedHeap byKey byPrio) = KeyedHeap byKey (map f byPrio)
+
+{- | Two queues are equal when they hold equal entries, whatever order they
+   were built in.
+
+   > eq (fromList [("a", 1, ()), ("b", 2, ())]) (fromList [("b", 2, ()), ("a", 1, ())])
+   True -}
+export impl Eq (KeyedHeap k p v) requires Eq k, Eq p, Eq v where
+  eq (KeyedHeap _ a) (KeyedHeap _ b) = a == b
+
+{- | `debug` renders a queue as `fromList [(k, p, v), ...]` in ascending
+   priority.
+
+   > debug (fromList [("a", 2, 'x'), ("b", 1, 'y')])
+   "fromList [(\"b\", 1, 'y'), (\"a\", 2, 'x')]" -}
+export impl Debug (KeyedHeap k p v) requires Debug k, Debug p, Debug v where
+  debug q = "fromList \{debug (entries q)}"
+
+{- | `display` renders a queue as `fromList [(k, p, v), ...]` in ascending
+   priority, each part in its own `display` form.
+
+   > display (fromList [("a", 2, 'x'), ("b", 1, 'y')])
+   "fromList [(b, 1, y), (a, 2, x)]" -}
+export impl Display (KeyedHeap k p v) requires Display k, Display p, Display v where
+  display q = "fromList \{display (entries q)}"

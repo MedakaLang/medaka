@@ -24,7 +24,7 @@ tools.prop_runner	5
 tools.refindex	2
 tools.repl	3
 tools.target_parse	2
-tools.test_cmd	1
+tools.test_trees	1
 types.module_interface	1
 types.prelude_elab	1
 types.prelude_interface	1

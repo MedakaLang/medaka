@@ -5,17 +5,15 @@ import async.{
   await,
   concurrent,
   concurrentAtMost,
-  deadlineAfter,
-  expiredNow,
   liftIO,
   newSemaphore,
   run,
   sleep,
   spawnTask,
-  waitFlag,
   withPermit,
   yield,
 }
+import async.deadline.{Deadline}
 import list.{findIndex, reverse, sort, take}
 import map as M
 import time.duration.{millis}
@@ -23,13 +21,13 @@ import test.{
   expectAll, expectAtMost, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
 
-test "expiredNow checks the carried timer without yielding" =
-  let wait = run (deadlineAfter (millis 5))
+test "expiredNow reads the clock without yielding" =
+  let deadline = run (Deadline.after (millis 5))
   let _ = run (sleep (millis 20))
-  expectTrue (expiredNow wait)
+  expectTrue (Deadline.expiredNow deadline)
 
-test "expiredNow does not expire a flag wait" =
-  expectFalse (expiredNow (waitFlag (Ref True)))
+test "expiredNow does not expire the deadline that never passes" =
+  expectFalse (Deadline.expiredNow Deadline.never)
 
 -- What a pooled task did and when: the order of these events across all the
 -- tasks of a run is what the limit tests read.

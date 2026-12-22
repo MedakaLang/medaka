@@ -16,10 +16,22 @@ IDENT "waitRead"
 COMMA
 IDENT "waitWrite"
 COMMA
-IDENT "deadlineAfter"
-COMMA
-IDENT "expired"
-COMMA
+RBRACE
+NEWLINE
+IMPORT
+IDENT "async"
+DOT
+IDENT "cancel_token"
+DOT_LBRACE
+UPPER "CancelToken"
+RBRACE
+NEWLINE
+IMPORT
+IDENT "async"
+DOT
+IDENT "deadline"
+DOT_LBRACE
+UPPER "Deadline"
 RBRACE
 NEWLINE
 IMPORT
@@ -82,6 +94,178 @@ EQUAL
 IDENT "new"
 UPPER "TimedOut"
 STRING "timed out"
+NEWLINE
+IDENT "cancelledError"
+COLON
+UPPER "IoError"
+NEWLINE
+IDENT "cancelledError"
+EQUAL
+IDENT "new"
+UPPER "Interrupted"
+STRING "cancelled"
+NEWLINE
+DATA
+UPPER "Limit"
+EQUAL
+UPPER "Limit"
+UPPER "Deadline"
+UPPER "CancelToken"
+NEWLINE
+IDENT "within"
+COLON
+UPPER "Duration"
+ARROW
+UPPER "Async"
+LT
+UPPER "Clock"
+PIPE
+IDENT "e"
+GT
+UPPER "Limit"
+NEWLINE
+IDENT "within"
+IDENT "d"
+EQUAL
+INDENT
+IDENT "deferMap"
+LPAREN
+IDENT "deadline"
+FAT_ARROW
+UPPER "Limit"
+IDENT "deadline"
+UPPER "CancelToken"
+DOT
+IDENT "never"
+RPAREN
+LPAREN
+UPPER "Deadline"
+DOT
+IDENT "after"
+IDENT "d"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "stopped"
+COLON
+UPPER "Limit"
+ARROW
+UPPER "Async"
+LT
+UPPER "Clock"
+PIPE
+IDENT "e"
+GT
+LPAREN
+UPPER "Option"
+UPPER "IoError"
+RPAREN
+NEWLINE
+IDENT "stopped"
+IDENT "limit"
+EQUAL
+IDENT "liftIO"
+LPAREN
+UNDERSCORE
+FAT_ARROW
+IDENT "stoppedNow"
+IDENT "limit"
+RPAREN
+NEWLINE
+IDENT "stoppedNow"
+COLON
+UPPER "Limit"
+ARROW
+LT
+UPPER "Clock"
+GT
+UPPER "Option"
+UPPER "IoError"
+NEWLINE
+IDENT "stoppedNow"
+LPAREN
+UPPER "Limit"
+IDENT "deadline"
+IDENT "token"
+RPAREN
+EQUAL
+INDENT
+IF
+UPPER "CancelToken"
+DOT
+IDENT "isCancelledNow"
+IDENT "token"
+THEN
+INDENT
+UPPER "Some"
+IDENT "cancelledError"
+NEWLINE
+DEDENT
+ELSE
+IF
+UPPER "Deadline"
+DOT
+IDENT "expiredNow"
+IDENT "deadline"
+THEN
+INDENT
+UPPER "Some"
+IDENT "timedOutError"
+NEWLINE
+DEDENT
+ELSE
+INDENT
+UPPER "None"
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "parkLimited"
+COLON
+UPPER "Limit"
+ARROW
+UPPER "Wait"
+LT
+UPPER "Clock"
+PIPE
+IDENT "e"
+GT
+ARROW
+UPPER "Async"
+LT
+UPPER "Clock"
+PIPE
+IDENT "e"
+GT
+UPPER "Unit"
+NEWLINE
+IDENT "parkLimited"
+LPAREN
+UPPER "Limit"
+IDENT "deadline"
+IDENT "token"
+RPAREN
+IDENT "ready"
+EQUAL
+INDENT
+IDENT "awaitAny"
+LBRACKET
+IDENT "ready"
+COMMA
+UPPER "Deadline"
+DOT
+IDENT "wait"
+IDENT "deadline"
+COMMA
+UPPER "CancelToken"
+DOT
+IDENT "wait"
+IDENT "token"
+RBRACKET
+NEWLINE
+DEDENT
 NEWLINE
 IDENT "about"
 COLON
@@ -467,6 +651,121 @@ IDENT "host"
 IDENT "port"
 EQUAL
 INDENT
+IDENT "deferThen"
+LPAREN
+IDENT "within"
+IDENT "d"
+RPAREN
+LPAREN
+IDENT "limit"
+FAT_ARROW
+IDENT "connectFrom"
+IDENT "limit"
+IDENT "host"
+IDENT "port"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+EXPORT
+NEWLINE
+IDENT "connectUntil"
+COLON
+UPPER "Deadline"
+ARROW
+INDENT
+UPPER "CancelToken"
+ARROW
+NEWLINE
+LPAREN
+IDENT "host"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Async"
+LT
+UPPER "Clock"
+COMMA
+UPPER "Net"
+IDENT "host"
+PIPE
+IDENT "e"
+GT
+LPAREN
+UPPER "Result"
+UPPER "IoError"
+LPAREN
+UPPER "Connection"
+IDENT "host"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "connectUntil"
+IDENT "deadline"
+IDENT "token"
+IDENT "host"
+IDENT "port"
+EQUAL
+INDENT
+IDENT "connectFrom"
+LPAREN
+UPPER "Limit"
+IDENT "deadline"
+IDENT "token"
+RPAREN
+IDENT "host"
+IDENT "port"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "connectFrom"
+COLON
+UPPER "Limit"
+ARROW
+INDENT
+LPAREN
+IDENT "host"
+COLON
+UPPER "String"
+RPAREN
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Async"
+LT
+UPPER "Clock"
+COMMA
+UPPER "Net"
+IDENT "host"
+PIPE
+IDENT "e"
+GT
+LPAREN
+UPPER "Result"
+UPPER "IoError"
+LPAREN
+UPPER "Connection"
+IDENT "host"
+RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "connectFrom"
+IDENT "limit"
+IDENT "host"
+IDENT "port"
+EQUAL
+INDENT
 IDENT "deferMap"
 LPAREN
 IDENT "about"
@@ -479,72 +778,6 @@ RPAREN
 LPAREN
 IDENT "deferThen"
 LPAREN
-IDENT "deadlineAfter"
-IDENT "d"
-RPAREN
-LPAREN
-IDENT "dl"
-FAT_ARROW
-IDENT "connectFrom"
-IDENT "host"
-IDENT "port"
-IDENT "dl"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "connectFrom"
-COLON
-LPAREN
-IDENT "host"
-COLON
-UPPER "String"
-RPAREN
-ARROW
-INDENT
-UPPER "Int"
-ARROW
-NEWLINE
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
-IDENT "host"
-PIPE
-IDENT "e"
-GT
-ARROW
-NEWLINE
-UPPER "Async"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
-IDENT "host"
-PIPE
-IDENT "e"
-GT
-LPAREN
-UPPER "Result"
-UPPER "IoError"
-LPAREN
-UPPER "Connection"
-IDENT "host"
-RPAREN
-RPAREN
-NEWLINE
-DEDENT
-NEWLINE
-IDENT "connectFrom"
-IDENT "host"
-IDENT "port"
-IDENT "dl"
-EQUAL
-INDENT
-IDENT "deferThen"
-LPAREN
 IDENT "startConnect"
 IDENT "host"
 IDENT "port"
@@ -552,32 +785,28 @@ RPAREN
 LPAREN
 IDENT "started"
 FAT_ARROW
-IDENT "connectUntilStarted"
+INDENT
+IDENT "connectLimitedStarted"
+IDENT "limit"
 IDENT "started"
-IDENT "dl"
+NEWLINE
+DEDENT
+RPAREN
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "connectUntilStarted"
+IDENT "connectLimitedStarted"
 COLON
+UPPER "Limit"
+ARROW
+INDENT
 UPPER "Result"
 UPPER "String"
 LPAREN
 UPPER "Connection"
 IDENT "h"
 RPAREN
-ARROW
-INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
-IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "Async"
@@ -600,12 +829,12 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "connectUntilStarted"
+IDENT "connectLimitedStarted"
+UNDERSCORE
 LPAREN
 UPPER "Err"
 IDENT "e"
 RPAREN
-UNDERSCORE
 EQUAL
 IDENT "deferPure"
 LPAREN
@@ -616,32 +845,24 @@ IDENT "e"
 RPAREN
 RPAREN
 NEWLINE
-IDENT "connectUntilStarted"
+IDENT "connectLimitedStarted"
+IDENT "limit"
 LPAREN
 UPPER "Ok"
 IDENT "conn"
 RPAREN
-IDENT "dl"
 EQUAL
-IDENT "connectUntil"
+IDENT "connectLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 NEWLINE
-IDENT "connectUntil"
+IDENT "connectLimited"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Limit"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "Async"
@@ -664,9 +885,9 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "connectUntil"
+IDENT "connectLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 EQUAL
 IDENT "deferThen"
 LPAREN
@@ -674,37 +895,32 @@ IDENT "liftIO"
 LPAREN
 IDENT "u"
 FAT_ARROW
+INDENT
 IDENT "netConnectCheck"
 IDENT "conn"
+NEWLINE
+DEDENT
 RPAREN
 RPAREN
 LPAREN
 IDENT "step"
 FAT_ARROW
 INDENT
-IDENT "connectUntilStep"
+IDENT "connectLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "step"
 NEWLINE
 DEDENT
 RPAREN
 NEWLINE
-IDENT "connectUntilStep"
+IDENT "connectLimitedStep"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Limit"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "Result"
@@ -735,9 +951,9 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "connectUntilStep"
+IDENT "connectLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 LPAREN
 UPPER "Ok"
 UPPER "None"
@@ -745,56 +961,53 @@ RPAREN
 EQUAL
 IDENT "deferThen"
 LPAREN
-IDENT "expired"
-IDENT "dl"
+IDENT "stopped"
+IDENT "limit"
 RPAREN
 LPAREN
-IDENT "late"
+IDENT "reason"
 FAT_ARROW
+MATCH
+IDENT "reason"
 INDENT
-IF
-IDENT "late"
-THEN
-INDENT
+UPPER "Some"
+IDENT "err"
+FAT_ARROW
 IDENT "abandonConnect"
 IDENT "conn"
-IDENT "timedOutError"
+IDENT "err"
 NEWLINE
-DEDENT
-ELSE
-INDENT
+UPPER "None"
+FAT_ARROW
 IDENT "deferThen"
 LPAREN
-IDENT "awaitAny"
-LBRACKET
+IDENT "parkLimited"
+IDENT "limit"
+LPAREN
 IDENT "waitWrite"
 LPAREN
 IDENT "socketFd"
 IDENT "conn"
 RPAREN
-COMMA
-IDENT "dl"
-RBRACKET
+RPAREN
 RPAREN
 LPAREN
 UNDERSCORE
 FAT_ARROW
 INDENT
-IDENT "connectUntil"
+IDENT "connectLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 NEWLINE
 DEDENT
 RPAREN
 NEWLINE
 DEDENT
-NEWLINE
-DEDENT
 RPAREN
 NEWLINE
-IDENT "connectUntilStep"
-IDENT "conn"
+IDENT "connectLimitedStep"
 UNDERSCORE
+IDENT "conn"
 LPAREN
 UPPER "Ok"
 LPAREN
@@ -809,9 +1022,9 @@ UPPER "Ok"
 IDENT "conn"
 RPAREN
 NEWLINE
-IDENT "connectUntilStep"
-IDENT "conn"
+IDENT "connectLimitedStep"
 UNDERSCORE
+IDENT "conn"
 LPAREN
 UPPER "Err"
 IDENT "e"
@@ -1370,33 +1583,30 @@ IDENT "n"
 EQUAL
 IDENT "deferThen"
 LPAREN
-IDENT "deadlineAfter"
+IDENT "within"
 IDENT "d"
 RPAREN
 LPAREN
-IDENT "dl"
+IDENT "limit"
 FAT_ARROW
-IDENT "recvUntil"
+IDENT "recvLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "n"
 RPAREN
 NEWLINE
+EXPORT
+NEWLINE
 IDENT "recvUntil"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Deadline"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "CancelToken"
+ARROW
+NEWLINE
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "Int"
@@ -1420,8 +1630,52 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "recvUntil"
+IDENT "deadline"
+IDENT "token"
 IDENT "conn"
-IDENT "dl"
+IDENT "n"
+EQUAL
+IDENT "recvLimited"
+LPAREN
+UPPER "Limit"
+IDENT "deadline"
+IDENT "token"
+RPAREN
+IDENT "conn"
+IDENT "n"
+NEWLINE
+IDENT "recvLimited"
+COLON
+UPPER "Limit"
+ARROW
+INDENT
+UPPER "Connection"
+IDENT "h"
+ARROW
+NEWLINE
+UPPER "Int"
+ARROW
+NEWLINE
+UPPER "Async"
+LT
+UPPER "Clock"
+COMMA
+UPPER "Net"
+IDENT "h"
+PIPE
+IDENT "e"
+GT
+LPAREN
+UPPER "Result"
+UPPER "IoError"
+UPPER "Bytes"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "recvLimited"
+IDENT "limit"
+IDENT "conn"
 IDENT "n"
 EQUAL
 INDENT
@@ -1434,30 +1688,22 @@ RPAREN
 LPAREN
 IDENT "step"
 FAT_ARROW
-IDENT "recvUntilStep"
+IDENT "recvLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "n"
 IDENT "step"
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "recvUntilStep"
+IDENT "recvLimitedStep"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Limit"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "Int"
@@ -1488,9 +1734,9 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "recvUntilStep"
+IDENT "recvLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "n"
 LPAREN
 UPPER "Ok"
@@ -1500,22 +1746,22 @@ EQUAL
 INDENT
 IDENT "deferThen"
 LPAREN
-IDENT "expired"
-IDENT "dl"
+IDENT "stopped"
+IDENT "limit"
 RPAREN
 LPAREN
-IDENT "late"
+IDENT "reason"
 FAT_ARROW
 IDENT "recvWake"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "n"
-IDENT "late"
+IDENT "reason"
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "recvUntilStep"
+IDENT "recvLimitedStep"
 UNDERSCORE
 UNDERSCORE
 UNDERSCORE
@@ -1533,7 +1779,7 @@ UPPER "Ok"
 IDENT "bs"
 RPAREN
 NEWLINE
-IDENT "recvUntilStep"
+IDENT "recvLimitedStep"
 UNDERSCORE
 UNDERSCORE
 UNDERSCORE
@@ -1553,25 +1799,18 @@ RPAREN
 NEWLINE
 IDENT "recvWake"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Limit"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "Int"
 ARROW
 NEWLINE
-UPPER "Bool"
+UPPER "Option"
+UPPER "IoError"
 ARROW
 NEWLINE
 UPPER "Async"
@@ -1595,41 +1834,42 @@ IDENT "recvWake"
 UNDERSCORE
 UNDERSCORE
 UNDERSCORE
-UPPER "True"
+LPAREN
+UPPER "Some"
+IDENT "err"
+RPAREN
 EQUAL
 IDENT "deferPure"
 LPAREN
 UPPER "Err"
-IDENT "timedOutError"
+IDENT "err"
 RPAREN
 NEWLINE
 IDENT "recvWake"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "n"
-UPPER "False"
+UPPER "None"
 EQUAL
 IDENT "deferThen"
 LPAREN
-IDENT "awaitAny"
-LBRACKET
+IDENT "parkLimited"
+IDENT "limit"
+LPAREN
 IDENT "waitRead"
 LPAREN
 IDENT "socketFd"
 IDENT "conn"
 RPAREN
-COMMA
-IDENT "dl"
-COMMA
-RBRACKET
+RPAREN
 RPAREN
 LPAREN
 UNDERSCORE
 FAT_ARROW
 INDENT
-IDENT "recvUntil"
+IDENT "recvLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "n"
 NEWLINE
 DEDENT
@@ -2203,47 +2443,40 @@ IDENT "conn"
 IDENT "bytes"
 EQUAL
 INDENT
-LET
-IDENT "bb"
-EQUAL
-UPPER "B"
-DOT
-IDENT "lendByteBlockUnsafe"
-IDENT "bytes"
-NEWLINE
-LET
-IDENT "end"
-EQUAL
-UPPER "B"
-DOT
-IDENT "length"
-IDENT "bytes"
-NEWLINE
 IDENT "deferThen"
 LPAREN
-IDENT "deadlineAfter"
+IDENT "within"
 IDENT "d"
 RPAREN
 LPAREN
-IDENT "dl"
+IDENT "limit"
 FAT_ARROW
-IDENT "sendUntil"
+IDENT "sendAllLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
-IDENT "bb"
-INT 0
-IDENT "end"
+IDENT "bytes"
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sendUntil"
+EXPORT
+NEWLINE
+IDENT "sendAllUntil"
 COLON
+UPPER "Deadline"
+ARROW
+INDENT
+UPPER "CancelToken"
+ARROW
+NEWLINE
 UPPER "Connection"
 IDENT "h"
 ARROW
-INDENT
-UPPER "Wait"
+NEWLINE
+UPPER "Bytes"
+ARROW
+NEWLINE
+UPPER "Async"
 LT
 UPPER "Clock"
 COMMA
@@ -2252,6 +2485,93 @@ IDENT "h"
 PIPE
 IDENT "e"
 GT
+LPAREN
+UPPER "Result"
+UPPER "IoError"
+UPPER "Unit"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "sendAllUntil"
+IDENT "deadline"
+IDENT "token"
+IDENT "conn"
+IDENT "bytes"
+EQUAL
+INDENT
+IDENT "sendAllLimited"
+LPAREN
+UPPER "Limit"
+IDENT "deadline"
+IDENT "token"
+RPAREN
+IDENT "conn"
+IDENT "bytes"
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "sendAllLimited"
+COLON
+UPPER "Limit"
+ARROW
+INDENT
+UPPER "Connection"
+IDENT "h"
+ARROW
+NEWLINE
+UPPER "Bytes"
+ARROW
+NEWLINE
+UPPER "Async"
+LT
+UPPER "Clock"
+COMMA
+UPPER "Net"
+IDENT "h"
+PIPE
+IDENT "e"
+GT
+LPAREN
+UPPER "Result"
+UPPER "IoError"
+UPPER "Unit"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "sendAllLimited"
+IDENT "limit"
+IDENT "conn"
+IDENT "bytes"
+EQUAL
+INDENT
+IDENT "sendLimited"
+IDENT "limit"
+IDENT "conn"
+LPAREN
+UPPER "B"
+DOT
+IDENT "lendByteBlockUnsafe"
+IDENT "bytes"
+RPAREN
+INT 0
+LPAREN
+UPPER "B"
+DOT
+IDENT "length"
+IDENT "bytes"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "sendLimited"
+COLON
+UPPER "Limit"
+ARROW
+INDENT
+UPPER "Connection"
+IDENT "h"
 ARROW
 NEWLINE
 UPPER "ByteBlock"
@@ -2280,9 +2600,9 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sendUntil"
+IDENT "sendLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
@@ -2306,57 +2626,47 @@ ELSE
 INDENT
 IDENT "deferThen"
 LPAREN
-IDENT "expired"
-IDENT "dl"
+IDENT "stopped"
+IDENT "limit"
 RPAREN
 LPAREN
-IDENT "late"
+IDENT "reason"
 FAT_ARROW
+MATCH
+IDENT "reason"
 INDENT
-IF
-IDENT "late"
-THEN
-INDENT
+UPPER "Some"
+IDENT "err"
+FAT_ARROW
 IDENT "deferPure"
 LPAREN
 UPPER "Err"
-IDENT "timedOutError"
+IDENT "err"
 RPAREN
 NEWLINE
-DEDENT
-ELSE
-INDENT
-IDENT "sendUntilTry"
+UPPER "None"
+FAT_ARROW
+IDENT "sendLimitedTry"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
 NEWLINE
 DEDENT
-NEWLINE
-DEDENT
 RPAREN
 NEWLINE
 DEDENT
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sendUntilTry"
+IDENT "sendLimitedTry"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Limit"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "ByteBlock"
@@ -2385,9 +2695,9 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sendUntilTry"
+IDENT "sendLimitedTry"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
@@ -2412,9 +2722,9 @@ LPAREN
 IDENT "step"
 FAT_ARROW
 INDENT
-IDENT "sendUntilStep"
+IDENT "sendLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
@@ -2423,21 +2733,13 @@ NEWLINE
 DEDENT
 RPAREN
 NEWLINE
-IDENT "sendUntilStep"
+IDENT "sendLimitedStep"
 COLON
-UPPER "Connection"
-IDENT "h"
+UPPER "Limit"
 ARROW
 INDENT
-UPPER "Wait"
-LT
-UPPER "Clock"
-COMMA
-UPPER "Net"
+UPPER "Connection"
 IDENT "h"
-PIPE
-IDENT "e"
-GT
 ARROW
 NEWLINE
 UPPER "ByteBlock"
@@ -2474,9 +2776,9 @@ RPAREN
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sendUntilStep"
+IDENT "sendLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
@@ -2487,25 +2789,23 @@ RPAREN
 EQUAL
 IDENT "deferThen"
 LPAREN
-IDENT "awaitAny"
-LBRACKET
+IDENT "parkLimited"
+IDENT "limit"
+LPAREN
 IDENT "waitWrite"
 LPAREN
 IDENT "socketFd"
 IDENT "conn"
 RPAREN
-COMMA
-IDENT "dl"
-COMMA
-RBRACKET
+RPAREN
 RPAREN
 LPAREN
 UNDERSCORE
 FAT_ARROW
 INDENT
-IDENT "sendUntil"
+IDENT "sendLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
@@ -2513,9 +2813,9 @@ NEWLINE
 DEDENT
 RPAREN
 NEWLINE
-IDENT "sendUntilStep"
+IDENT "sendLimitedStep"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 IDENT "off"
 IDENT "end"
@@ -2528,9 +2828,9 @@ RPAREN
 RPAREN
 EQUAL
 INDENT
-IDENT "sendUntil"
+IDENT "sendLimited"
+IDENT "limit"
 IDENT "conn"
-IDENT "dl"
 IDENT "bb"
 LPAREN
 IDENT "off"
@@ -2541,7 +2841,7 @@ IDENT "end"
 NEWLINE
 DEDENT
 NEWLINE
-IDENT "sendUntilStep"
+IDENT "sendLimitedStep"
 UNDERSCORE
 UNDERSCORE
 UNDERSCORE
