@@ -1,1 +1,1 @@
-TYPE ERROR: type mismatch: Tok vs a -> b
+TYPE ERROR: constructor `TUpper` takes 0 arguments but this pattern gives it 1

@@ -24,6 +24,7 @@ import types.tc_types.{
 import types.tc_mono.{
   authCellsIn,
   foldrFun,
+  funArity,
   litType,
   monoScheme,
   recordAuthCells,
@@ -37,6 +38,7 @@ import types.tc_diag_text.{
   existentialEscapeMsg,
   existentialScopeMsg,
   orTooManyMsg,
+  patternArityMsg,
   unknownCtorMsg,
   unknownFieldMsg,
   unknownRecordMsg,
@@ -467,15 +469,27 @@ inferPatCon env name pats = match lookupCtor env name
     pushTypeError env.teDyn.dcModule TUnknownCtor (unknownCtorMsg name)
     let pr = inferPatsNode env pats
     (freshVar env.teDyn.dcModule (), snd pr)
-  Some scheme => inferPatConWith env scheme pats
+  Some scheme => inferPatConWith env name scheme pats
 
-inferPatConWith : TcEnv -> Scheme -> List Pat -> (Mono, List (String, Scheme))
-inferPatConWith env scheme pats =
-  let ctorType = instantiateCtorPattern env.teDyn.dcModule scheme
+-- The count is checked before the types: a pattern short of arguments would
+-- otherwise have the type of the partly applied constructor and match a function.
+inferPatConWith : TcEnv ->
+  String ->
+  Scheme ->
+  List Pat ->
+  (Mono, List (String, Scheme))
+inferPatConWith env name scheme pats =
+  let mctx = env.teDyn.dcModule
+  let ctorType = instantiateCtorPattern mctx scheme
   let pr = inferPatsNode env pats
-  let resultVar = freshVar env.teDyn.dcModule ()
-  unifyIn env.teDyn ctorType (foldrFun (fst pr) resultVar)
-  (resultVar, snd pr)
+  let (takes, got) = (funArity ctorType, length pats)
+  if takes /= got then
+    pushTypeError mctx TPatternArity (patternArityMsg name takes got)
+    (freshVar mctx (), snd pr)
+  else
+    let resultVar = freshVar mctx ()
+    unifyIn env.teDyn ctorType (foldrFun (fst pr) resultVar)
+    (resultVar, snd pr)
 
 export
 inferPatsNode : TcEnv -> List Pat -> (List Mono, List (String, Scheme))

@@ -43,6 +43,7 @@ import types.tc_diag_text.{
   fieldPositionDiffersMsg,
   fieldTypeDiffersMsg,
   missingFieldMsg,
+  repeatedFieldMsg,
   partialExistentialUpdateMsg,
   undeclaredFieldMsg,
   fieldOfFunctionMsg,
@@ -51,7 +52,7 @@ import types.tc_diag_text.{
   updateMultiCtorMsg,
 }
 import types.tc_env.{lookupRecordByName, recordCandInfo}
-import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt}
+import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt}
 import types.tc_unify.{
   freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
   poisonMismatchVars, unifyIn
@@ -60,7 +61,7 @@ import types.effect_authority.{
   Authority(..), Authvar(..), authTop, authvarDomain, authvarId
 }
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
-import frontend.ast.{FieldAssign(..), Ident(..), TabKey(..)}
+import frontend.ast.{Expr(..), FieldAssign(..), Ident(..), TabKey(..)}
 import types.registry.{
   HeadKey(..),
   headKeyTag,
@@ -77,7 +78,7 @@ import types.registry.{
   spRows,
 }
 import types.repr.{Mono(..), normalize, ppMono}
-import support.ordmap.{omHasKey, omLookup, omSize, OrdMap}
+import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map}
 import support.util.{
@@ -120,6 +121,22 @@ checkMissingFields mctx rname xs0 supplied = go xs0
       | otherwise =
         pushTypeError mctx TMissingField (missingFieldMsg fname rname)
         go rest
+
+-- A field given two values has no one value to store; each assignment after the
+-- first is an error at its value.
+export
+checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
+checkRepeatedFields mctx rname fields0 = go omEmpty fields0
+  where
+    go _ [] = ()
+    go seen ((FieldAssign fname value) :: rest)
+      | omHasKey fname seen =
+        let loc = match value
+          ELoc l _ => Some l
+          _ => None
+        pushTypeErrorAt mctx TRepeatedField loc (repeatedFieldMsg fname rname)
+        go seen rest
+      | otherwise = go (omInsert fname () seen) rest
 
 -- ── #2839: the stamp names the record by IDENTITY, not by a spelling ─────────
 -- The head this node carries downstream is the selected record's

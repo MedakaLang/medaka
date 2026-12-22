@@ -1628,6 +1628,16 @@ test "a field left out of a construction is rejected by code, naming the field" 
     recShows "" "main = P { b = True }" "P" ["T-MISSING-FIELD"],
   ]
 
+test "a field given two values is rejected by code, naming the field" = expectAll
+  [
+    recSays "" "main = P { a = 1, b = True, a = 2 }" "P" [
+      "field `a` of `P` is given a value twice; keep one of them",
+    ],
+    recShows "" "main = let b = True in P { a = 1, b, b }" "P" [
+      "T-REPEATED-FIELD",
+    ],
+  ]
+
 test "a field the record does not declare is rejected by code" =
   recSays "" "main = P { a = 1, b = True, c = 2 }" "P" ["no field `c` in `P`"]
 

@@ -272,8 +272,10 @@ The tables below stay as narrative.
 | `T-OR-PATTERN-BINDER-TYPES` | live | the alternatives of an or-pattern bind a name at different types |
 | `T-OR-PATTERN-TOO-MANY` | live | the or-patterns of one pattern context expand to more than 256 alternatives |
 | `T-ORPHAN-IMPL` | live | an impl declared in a module that declares neither its interface nor any type constructor of its head |
+| `T-PATTERN-ARITY` | live | a constructor pattern with more or fewer arguments than the constructor takes |
 | `T-PHANTOM-METHOD` | live | an interface method whose type never mentions the interface variable |
 | `T-RECURSIVE-ALIAS` | live | recursive alias |
+| `T-REPEATED-FIELD` | live | a record construction that gives one field two values |
 | `T-REQUIRES-CYCLE` | live | `requires` chain repeats a goal |
 | `T-REQUIRES-DEPTH` | live | `requires` chain does not shrink |
 | `T-REQUIRES-UNROUTED` | live | `requires` evidence cannot be routed |

@@ -257,6 +257,7 @@ import types.tc_pat.{
 import types.tc_infer_records.{
   assignedFieldNames,
   checkMissingFields,
+  checkRepeatedFields,
   fieldAssignNamePair,
   fieldReadWaits,
   fieldSelectionWellTyped,
@@ -870,6 +871,7 @@ inferRecordCreateWith : TcEnv ->
   Mono
 inferRecordCreateWith env rname ri fields =
   let sr = instantiateRecordShared env.teDyn.dcModule ri
+  checkRepeatedFields env.teDyn.dcModule rname fields
   checkMissingFields
     env.teDyn.dcModule
     rname
