@@ -81,10 +81,6 @@ effectLaunderMsg : String -> String -> List Atom -> String
 effectParamAsTypeMsg : String -> String -> String
 effectUndeterminedMsg : String -> String -> List String -> String
 elselessIfHelp : String
-escapedHeadVarsMsg : String -> List String -> String
-escapedMethodVarsMsg : String -> Ty -> List String -> String
-escapedRemedy : List String -> String
-escapedSigVarsMsg : String -> List String -> String
 exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
 existentialScopeMsg : Option String -> String
@@ -136,6 +132,7 @@ lambdaWhereValueMsg : Option (List String) -> Int -> String -> String
 letRecNonFunctionMsg : String -> String
 locGoalKey : Option Loc -> String
 locKey : Option Loc -> String
+localCyclicValueMsg : String -> List String -> String
 methodBodyLaunderMsg : MethodBodyKind -> String -> String -> List Atom -> String
 methodBodySubject : MethodBodyKind -> String -> String -> String
 missingArgNames : List String

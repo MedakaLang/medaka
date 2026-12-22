@@ -2247,12 +2247,32 @@ export
 qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
 qualConstraintDecl mctx name = do
   (src, origin) <- qualConstraintKey mctx name
-  map
-    (slots => qualDeclOf mctx.mcGraph src origin slots)
-    (lookupQualPayload
-      src
-      origin
-      mctx.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+  slots <- qualPredicateSlots mctx.mcGraph src origin
+  Some (qualDeclOf mctx.mcGraph src origin slots)
+
+-- The predicate slots recorded for the function [origin] of module [src], a key
+-- `qualConstraintKey` formed.  `None` means that function is unconstrained, and its
+-- callers then pass no dictionary.  A prelude function whose signature has a context
+-- must therefore have a row: its absence is a missing record, never an answer.
+export
+qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
+qualPredicateSlots gctx src origin =
+  match (lookupQualPayload
+    src
+    origin
+    gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+    Some slots => Some slots
+    None =>
+      if src == "" && isPreludeDictName gctx origin then
+        panic
+          "internal error: the prelude function '\{origin}' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary"
+      else
+        None
+
+isPreludeDictName : GraphCtx -> String -> Bool
+isPreludeDictName gctx n = match gctx.markSetsRef.value
+  Some ms => omHasKey n ms.msPreludeDictNames
+  None => False
 
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
 qualDeclOf gctx src origin stored =
@@ -2276,7 +2296,7 @@ qualDeclOf gctx src origin stored =
   }
 
 -- the (import-source module, ORIGINAL exported name) key a cross-module callee's qual
--- entries live under; `None` ⇒ local fn / wildcard import / re-export / check path.
+-- entries live under; `None` ⇒ a name `importDefinersOf` gives no row.
 --
 -- #739 fix follow-up: an aliased import's surface name is resolved to its ORIGINAL
 -- exported name before keying the qual tables (they are attributed under the defining
@@ -2490,10 +2510,9 @@ instantiateLegacyVarTracked mctx x id s =
 --       baz) can never be misattributed.  It also gates on the cheap currentImportDefinersRef
 --       membership, so only a genuine import pays a scan — not every unconstrained/local var.
 --   (2) coreSchemeObligationsRef — core's OWN captured schemeObligationsRef (snapshotted right
---       after the core pass, before the first module's `freshModuleCtx`).  A name the
---       implicit prelude binds has no `DUse`, so it never enters currentImportDefinersRef
---       and qualConstraintFor cannot see it; this is the source-EXACT store for exactly that
---       set (`println`/`print`), an O(log n) OrdMap lookup with ZERO wrong-module surface.
+--       after the core pass, before the first module's `freshModuleCtx`).  It answers a
+--       prelude name (1) has no row for: `importDefinersOf` gives a row to each constrained
+--       prelude function the module's scope binds, and to none where a graph has no mark sets.
 --   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
 --       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
 --       between them cover only DECLARED contexts (funConstraintsRef, whose inferred

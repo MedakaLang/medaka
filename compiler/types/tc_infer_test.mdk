@@ -306,6 +306,18 @@ main =
   "List Int"
   ["T-NONREC-VALUE-LET"]
 
+test "an inline rec let takes the block form's rule: a lambda, not a value that holds one" = expectAll
+  [
+    checks "main = let rec xs = 1 :: xs in xs" "List Int" [
+      "T-NONREC-VALUE-LET",
+    ],
+    checks
+      "main = let rec v = if True then (x => v x) else (x => x) in v 'c'"
+      "Char"
+      ["T-NONREC-VALUE-LET"],
+    checks "main = let rec f = n => if n then f n else 'c' in f True" "Char" [],
+  ]
+
 test "a rec let of a lambda is accepted" =
   checks
     """

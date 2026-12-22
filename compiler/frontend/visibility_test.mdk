@@ -57,7 +57,7 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 declsOf : String -> List Decl
 declsOf src = desugar (parse src)
 
--- The one declaration of a single-declaration source, read raw.
+-- The one declaration of a single-declaration source, desugared.
 declOf : String -> Option Decl
 declOf src = match declsOf src
   [d] => Some d
@@ -99,10 +99,8 @@ test "a public or abstract type names itself in the type namespace, a private on
     ("private", doesNotAnswer (declExportsIn nsTypes) "data T = A | B"),
   ]
 
-test "a declaration wrapped in an attribute is read raw, so it declares nothing" =
-  doesNotAnswer
-    (declExportsIn nsTypes)
-    "@deprecated \"old\"\nexport data T = A | B"
+test "a type under an attribute names itself as the bare one does" =
+  answers (declExportsIn nsTypes) "@deprecated \"old\"\nexport data T = A | B"
 
 -- ── declExportsCtors ──────────────────────────────────────────────────────
 

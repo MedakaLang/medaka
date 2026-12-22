@@ -1,5 +1,5 @@
 # META
-source_lines=669
+source_lines=666
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_registry.mdk — the gate registry that `medaka gate` (`gate_cmd.mdk`)
@@ -116,12 +116,9 @@ import regex.{compileOrPanic, isFullMatch, escape}
 -- ── `tiers` (S-tier-is-data, #2181) ─────────────────────────────────────────
 --
 -- `tiers` is the SET OF RUNS this gate has: not one string, because "when does
--- this gate run" has never had one answer.  Two gates in the committed tree run
--- at two tiers at once (`diff_compiler_eval_scaling` on the merge path AND in
--- nightly's `eval-scaling` job; `diff_compiler_perf_scaling` on the merge path
--- AND in nightly's `perf-scaling-deep` job with `PERF_DEEP=1`), and the old
--- single `tier : String` could record neither — it recorded "merge" for both
--- and the nightly half of each was invisible to every consumer.
+-- this gate run" has no single answer: `diff_compiler_eval_scaling` runs on the
+-- merge path and in the nightly eval-scaling job, and diff_interface_onoff runs a
+-- sample on the merge path and everything in the nightly compiler-breadth job.
 --
 -- Each element is a RUN TOKEN, `<tier>` or `<tier>/<mode>`:
 --

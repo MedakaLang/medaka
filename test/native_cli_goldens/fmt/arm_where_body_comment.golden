@@ -8,5 +8,6 @@ g x = match x
 h : Int -> Int
 h x = match x
   3 => 1
-  n => let rec a i = i in a n + 1  -- single binding
+  n => a n + 1 where  -- single binding
+    a i = i
   _ => 2

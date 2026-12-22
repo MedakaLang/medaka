@@ -182,7 +182,7 @@ main = map.size
     (
       "an attributed import",
       binds
-        []
+        [("map", "Map", 2, 0)]
         """
 @deprecated
 import map.{singleton}

@@ -15,8 +15,8 @@
    Map/HashMap to name the absent key. Every row here locks that the two
    engines print the same line, down to that number or key.
 
-   `nonexhaustive_guard_chain` is the one row whose code is not
-   `E-INDEX-OOB`, and it belongs here precisely because `E-INDEX-OOB` is what
+   The `nonexhaustive_*` rows are the ones whose code is not `E-INDEX-OOB`.
+   `nonexhaustive_guard_chain` belongs here precisely because `E-INDEX-OOB` is what
    native wrongly printed for it: a guard chain with no `otherwise` ends in a
    bare fall-through sentinel, which `emitFallthrough` lowered to the same
    argument-less `@mdk_oob`, so a program that indexes nothing aborted as an
@@ -64,7 +64,7 @@ oobAt i = AbortsLocated "E-INDEX-OOB" "index \{i} out of bounds"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 20
+declaredFixtureCount = 21
 
 rows : List (String, RuntimeOutcome)
 rows = [
@@ -100,6 +100,10 @@ rows = [
   ),
   (
     "nonexhaustive_guard_chain",
+    AbortsLocated "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
+  ),
+  (
+    "nonexhaustive_range_clause",
     AbortsLocated "E-NONEXHAUSTIVE-MATCH" "non-exhaustive match",
   ),
   -- An empty record pattern misses the other constructor: the refutable-binding

@@ -32,6 +32,7 @@ import frontend.parse_diagnostic.{
   ParseDiagnosticKind(..),
   renderParseProblem,
 }
+import support.ordmap.{omEmpty, omHasKey, omInsert}
 import support.source_index.{SourceIndex, indexSource}
 import support.stage_count.{stageBump}
 import frontend.ast.{
@@ -1086,8 +1087,8 @@ variantUpdateTail x = defer
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
-  deferPure
-    (EVariantUpdate x OriginUnresolved e (map (desugarDottedField e) fields))
+  assigns <- updateAssigns e fields
+  deferPure (EVariantUpdate x OriginUnresolved e assigns)
 
 -- a kv_or_e item: a record field `f = v`, a map entry `k => v`, or a bare
 -- element/pun.  The classification of the whole brace picks the node kind.
@@ -1243,7 +1244,8 @@ parseRecordUpdate = defer
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
   expectTok TRBrace
-  deferPure (ERecordUpdate e (map (desugarDottedField e) fields) unminted)
+  assigns <- updateAssigns e fields
+  deferPure (ERecordUpdate e assigns unminted)
 
 -- The `|` of a record update.  `{ name = value }` is another language's record
 -- literal, and "expected `|`" does not say that a record names its constructor.
@@ -1253,44 +1255,92 @@ recordUpdateBar TEqual =
     "a record is built with its constructor, as in `Name { field = value }`; `{ r | field = value }` updates the record `r`"
 recordUpdateBar _ = expectTok TPipe
 
+-- One assignment of a record update, `written = value`.  `field` and `inner`
+-- are the part of the written path still to expand, `field.inner`.
+data PathAssign = PathAssign {
+  start : Int,
+  written : String,
+  field : String,
+  inner : List String,
+  value : Expr,
+}
+
 -- a record-update field `path = expr` (dotted path) or a pun `name`
 -- (a dotted-path update field).
-recordFieldExpr : Parser (List String, Expr)
+recordFieldExpr : Parser PathAssign
 recordFieldExpr = defer
-  s <- getPos
-  path <- sepBy1 identNameP (expectTok TDot)
-  q <- getPos
-  loc <- spanLoc s q
+  start <- getPos
+  field <- identNameP
+  inner <- many innerFieldName
+  stop <- getPos
+  loc <- spanLoc start stop
   t <- peekP
-  recordFieldExprRest path loc t
+  value <- recordFieldValue loc field inner t
+  deferPure PathAssign {
+    start = start,
+    written = joinWith "." (field :: inner),
+    field = field,
+    inner = inner,
+    value = value,
+  }
+
+innerFieldName : Parser String
+innerFieldName = defer
+  expectTok TDot
+  identNameP
 
 -- [loc] spans the path: a pun's value is the name written there.
-recordFieldExprRest : List String -> Loc -> Token -> Parser (List String, Expr)
-recordFieldExprRest path _ TEqual = defer
+recordFieldValue : Loc -> String -> List String -> Token -> Parser Expr
+recordFieldValue _ _ _ TEqual = defer
   advance
-  e <- committedExpr "expected a record field value after `=`" parseBracketElem
-  deferPure (path, e)
-recordFieldExprRest [x] loc _ = deferPure ([x], ELoc loc (EVar x))
-recordFieldExprRest _ _ _ =
+  committedExpr "expected a record field value after `=`" parseBracketElem
+recordFieldValue loc field [] _ = deferPure (ELoc loc (EVar field))
+recordFieldValue _ _ _ _ =
   failP "expected `=` after the field name in a record update"
 
--- desugar a dotted-path update field against the update base:
--- `{ base | a.b.c = v }` → ("a", { base.a | b = { base.a.b | c = v } })
-desugarDottedField : Expr -> (List String, Expr) -> FieldAssign
-desugarDottedField base (path, value) = match path
-  [field] => FieldAssign field value
-  field :: rest =>
-    FieldAssign field (dottedGo (EFieldAccess base field unminted) rest value)
-  [] => FieldAssign "_" value
+-- An update's assignments, dotted paths expanded against the update base:
+-- `{ base | a.b = v, a.c = w }` → `a = { base.a | b = v, c = w }`.
+updateAssigns : Expr -> List PathAssign -> Parser (List FieldAssign)
+updateAssigns base items = match expandPaths base items
+  Ok assigns => deferPure assigns
+  Err repeated => fatalAtP (repeatedFieldMsg repeated.written) repeated.start
 
-dottedGo : Expr -> List String -> Expr -> Expr
-dottedGo cur [f] value = ERecordUpdate cur [FieldAssign f value] unminted
-dottedGo cur (f :: fs) value =
-  ERecordUpdate
-    cur
-    [FieldAssign f (dottedGo (EFieldAccess cur f unminted) fs value)]
-    unminted
-dottedGo _cur [] value = value
+repeatedFieldMsg : String -> String
+repeatedFieldMsg written =
+  "`\{written}` assigns to a field this update already assigns; give each field one value, and write the paths through one field next to each other, as in `{ r | a.b = 1, a.c = 2 }`"
+
+-- The paths through one field share one nested update; a nested update each
+-- would build every one from the base's old value of the field.  They must be
+-- adjacent, because values are evaluated in written order and a nested update
+-- evaluates its values together.  `Err` is the first assignment to a field
+-- that is already assigned.
+expandPaths : Expr -> List PathAssign -> Result PathAssign (List FieldAssign)
+expandPaths base items0 = go omEmpty items0
+  where
+    go _ [] = Ok []
+    go seen (item :: rest) =
+      let field = item.field
+      let seen2 = omInsert field () seen
+      if omHasKey field seen then
+        Err item
+      else if isEmpty item.inner then
+        map (FieldAssign field item.value :: _) (go seen2 rest)
+      else do
+        let access = EFieldAccess base field unminted
+        let (through, others) = pathsThrough field (item :: rest)
+        nested <- expandPaths access through
+        assigns <- go seen2 others
+        Ok (FieldAssign field (ERecordUpdate access nested unminted) :: assigns)
+
+-- The leading assignments whose path goes through `field`, each with that
+-- step taken, and the assignments after them.
+pathsThrough : String -> List PathAssign -> (List PathAssign, List PathAssign)
+pathsThrough _ [] = ([], [])
+pathsThrough field (items@(item :: rest)) = match item.inner
+  next :: inner if item.field == field =>
+    let (through, others) = pathsThrough field rest
+    ({ item | field = next, inner = inner } :: through, others)
+  _ => ([], items)
 
 -- interpolated string: INTERP_OPEN <expr> (INTERP_MID <expr>)* INTERP_END,
 -- assembled into alternating InterpStr / InterpExpr parts
@@ -1709,7 +1759,7 @@ branchBlock = ParserE (ctx pos =>
 
 -- expression-level `let`: `let [mut] pat = e in e2`, function-let
 -- `let f a… = e in e2`, annotated `let [mut] x : ty = e in e2`, and
--- mutually-recursive `let rec f = … with g = … in e2` (→ ELetGroup).
+-- `let rec f a… = e in e2`.
 parseLet : Parser Expr
 parseLet = defer
   ctx <- contextP
@@ -1795,26 +1845,22 @@ letPatExpr = defer
   e2 <- parseExpr
   deferPure (ELet noDeclLoc False pat e1 e2)
 
--- `let rec f a… = e in e2` → ELetGroup with a single binding (Phase 57 inline
--- form). Mutual-recursion grouping via `with` has been removed — each
--- recursive binding is its own `let rec`.
+-- `let rec f a… = e in e2`, the node `letRecStmt` builds for the block form, so
+-- one rule asks both for a function on the right.  Each recursive binding is its
+-- own `let rec`.
 letRecExpr : Parser Expr
 letRecExpr = defer
-  expectTok TRec
-  clause <- letRecInlineClause
-  expectLetIn
-  e2 <- parseExpr
-  deferPure (ELetGroup (coalesceClauses [clause]) e2)
-
-letRecInlineClause : Parser (String, List Pat, Expr, Loc)
-letRecInlineClause = defer
   ctx <- contextP
+  expectTok TRec
   s <- getPos
   name <- identNameP
   pats <- many parseParamPat
   expectTok TEqual
-  body <- parseExpr
-  deferPure (name, pats, body, locOfSpan ctx s (s + 1))
+  e1 <- parseExpr
+  expectLetIn
+  e2 <- parseExpr
+  let binder = PVar name (locOfSpan ctx s (s + 1)) noBinderId
+  deferPure (ELet noDeclLoc True binder (curryLam pats e1) e2)
 
 parseMatch : Parser Expr
 parseMatch = defer

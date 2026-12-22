@@ -1,5 +1,5 @@
 # META
-source_lines=3192
+source_lines=3248
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
@@ -135,13 +135,16 @@ import types.effect_rows.{
   atomAuth,
   atomKey,
   atomsDiff,
+  atomsNorm,
   atomsUnion,
+  builtinLabel,
   collectRows,
   effLabelName,
   effrowNorm,
   effvarId,
   findAtom,
   isJoinCell,
+  labelKey,
   linkRow,
   pureRow,
   renderAtoms,
@@ -210,10 +213,44 @@ import types.effect_solver as EffectSolver
 import types.scopes as Scopes
 import map as IdMap
 
--- escape-direction difference: inferred [a] not permitted by bound [b].
+ioLabel : EffLabel
+ioLabel = builtinLabel "IO"
+
+-- `IO` is the join of the labels the drive's profile grants (the profile's IO join), so it
+-- widens on either side of an escape check.  On the bound side a NARROW inferred
+-- row is subsumed by an `<IO>` bound (narrow ⊑ IO); `IO` stays in the expansion
+-- (atomsNorm keeps it) so an inferred IO matches a bound IO.
+expandIoInBound : GraphCtx -> List Atom -> List Atom
+expandIoInBound gctx b = match findAtom (labelKey ioLabel) b
+  None => b
+  Some _ => atomsNorm (b ++ gctx.config.value.tcIoJoin)
+
+-- A performed `IO` left over against a bound without `IO` stands for the labels
+-- it joins: a bound naming all of them admits it, a bound naming some refuses it
+-- naming the labels it lacks, and a bound naming none leaves it as `IO`.  Only a
+-- label of the join can cover a performed `IO`, so when the profile grants no
+-- host label the join is empty, the bound names none of it, and `IO` stands.
+narrowPerformedIo : GraphCtx -> List Atom -> List Atom -> List Atom
+narrowPerformedIo gctx diff bound = match findAtom (labelKey ioLabel) diff
+  None => diff
+  Some _ =>
+    let rest = filterList (x => atomKey x /= labelKey ioLabel) diff
+    let join = gctx.config.value.tcIoJoin
+    let missing = atomsDiff join bound
+    if listLen missing == listLen join then
+      diff
+    else if isEmptyL missing then
+      rest
+    else
+      atomsNorm (rest ++ missing)
+
+-- escape-direction difference: inferred [a] not permitted by bound [b], with
+-- `IO` widened to its security-label alias on both sides.
 export
 atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
-atomsEscape _ a b = atomsDiff a b
+atomsEscape gctx a b =
+  let bound = expandIoInBound gctx b
+  narrowPerformedIo gctx (atomsDiff a bound) bound
 
 newTyvarId : GraphCtx -> Unit -> Int
 newTyvarId gctx _ =
@@ -765,8 +802,9 @@ labelsMissing l1 l2 = filterList (x => isNone (findAtom (atomKey x) l2)) l1
 
 -- Two index rows with nothing left to solve — both closed, or both already ending in the
 -- SAME effvar cell — are the same type iff neither side carries an atom the other lacks.
--- Invariance admits no subsumption here, so `<IO>` and `<Stdout>` are different
--- index rows.
+-- `atomsDiff` (not `atomsEscape`) on purpose: `expandIoInBound` widens a bound's
+-- `IO` into the security-label alias, which is a SUBSUMPTION step — exactly the ≤ that
+-- invariance forbids here, so `<IO>` and `<Stdout>` are different index rows.
 indexRowEqCheck : ModuleCtx ->
   List Atom ->
   List Atom ->
@@ -793,10 +831,10 @@ effectLeakCheck mctx escaping bound =
 -- argument.  A seam that DOES know which side is the declaration (a signed body,
 -- a call argument, a supplied field, an annotated expression, an impl method)
 -- goes through `unifyInto`, which checks a closed~closed pair directionally and
--- never brings one here.  Each side's atoms must be covered by the other's
--- (`atomsEscape` both ways), so `<IO>` and `<IO, Stderr>`, one row in two
--- spellings, are equal, while `<IO>` and `<Stderr>` are not.  Inside a
--- non-covariant type argument the mismatch takes
+-- never brings one here.  Equality is modulo the `IO` alias — each side's atoms
+-- must be covered by the other's (`atomsEscape` both ways), so `<IO>` and
+-- `<IO, Stderr>`, one denotation in two spellings, are equal, while `<IO>` and
+-- `<Stderr>` are not.  Inside a non-covariant type argument the mismatch takes
 -- the variance wording, which names that slot and its eta-expansion recovery.
 closedRowEqCheck : DynCtx -> List Atom -> List Atom -> Unit
 closedRowEqCheck dyn l1 l2 = match (
@@ -818,15 +856,14 @@ effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
   "performs <\{renderAtoms extras}> where only <\{renderAtoms bound}> is allowed\{ioJoinClause gctx (bound ++ extras)}"
 
--- What `IO` means on the selected profile, for a message whose rows hold all of
--- it: a reader who wrote `IO` cannot otherwise tell why a host label is missing.
+-- What `IO` means on the selected profile, for a message naming `IO` there:
+-- the reader cannot otherwise tell why `IO` does not cover a host label.
 -- Empty when `IO` joins every host label at its top.
 ioJoinClause : GraphCtx -> List Atom -> String
 ioJoinClause gctx atoms =
   let join = gctx.config.value.tcIoJoin
   let full = map (atomOfLabel gctx.effectDomains.value) hostLabels
-  if isNonEmptyL join
-    && isEmptyL (atomsDiff join atoms)
+  if isSome (findAtom (labelKey ioLabel) atoms)
     && isNonEmptyL (atomsDiff full join) then
     "; `IO` on `\{gctx.config.value.tcIoJoinProfile}` is <\{renderAtoms join}>"
   else
@@ -2213,12 +2250,32 @@ export
 qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
 qualConstraintDecl mctx name = do
   (src, origin) <- qualConstraintKey mctx name
-  map
-    (slots => qualDeclOf mctx.mcGraph src origin slots)
-    (lookupQualPayload
-      src
-      origin
-      mctx.mcGraph.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+  slots <- qualPredicateSlots mctx.mcGraph src origin
+  Some (qualDeclOf mctx.mcGraph src origin slots)
+
+-- The predicate slots recorded for the function [origin] of module [src], a key
+-- `qualConstraintKey` formed.  `None` means that function is unconstrained, and its
+-- callers then pass no dictionary.  A prelude function whose signature has a context
+-- must therefore have a row: its absence is a missing record, never an answer.
+export
+qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
+qualPredicateSlots gctx src origin =
+  match (lookupQualPayload
+    src
+    origin
+    gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value)
+    Some slots => Some slots
+    None =>
+      if src == "" && isPreludeDictName gctx origin then
+        panic
+          "internal error: the prelude function '\{origin}' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary"
+      else
+        None
+
+isPreludeDictName : GraphCtx -> String -> Bool
+isPreludeDictName gctx n = match gctx.markSetsRef.value
+  Some ms => omHasKey n ms.msPreludeDictNames
+  None => False
 
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
 qualDeclOf gctx src origin stored =
@@ -2242,7 +2299,7 @@ qualDeclOf gctx src origin stored =
   }
 
 -- the (import-source module, ORIGINAL exported name) key a cross-module callee's qual
--- entries live under; `None` ⇒ local fn / wildcard import / re-export / check path.
+-- entries live under; `None` ⇒ a name `importDefinersOf` gives no row.
 --
 -- #739 fix follow-up: an aliased import's surface name is resolved to its ORIGINAL
 -- exported name before keying the qual tables (they are attributed under the defining
@@ -2456,10 +2513,9 @@ instantiateLegacyVarTracked mctx x id s =
 --       baz) can never be misattributed.  It also gates on the cheap currentImportDefinersRef
 --       membership, so only a genuine import pays a scan — not every unconstrained/local var.
 --   (2) coreSchemeObligationsRef — core's OWN captured schemeObligationsRef (snapshotted right
---       after the core pass, before the first module's `freshModuleCtx`).  A name the
---       implicit prelude binds has no `DUse`, so it never enters currentImportDefinersRef
---       and qualConstraintFor cannot see it; this is the source-EXACT store for exactly that
---       set (`println`/`print`), an O(log n) OrdMap lookup with ZERO wrong-module surface.
+--       after the core pass, before the first module's `freshModuleCtx`).  It answers a
+--       prelude name (1) has no row for: `importDefinersOf` gives a row to each constrained
+--       prelude function the module's scope binds, and to none where a graph has no mark sets.
 --   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
 --       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
 --       between them cover only DECLARED contexts (funConstraintsRef, whose inferred
@@ -3204,7 +3260,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityTermTextIn" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "sameSpellingHint" false) (mem "shapeMismatchHint" false) (mem "starSpelling" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSplit" false) (mem "authSub" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsNorm" false) (mem "atomsUnion" false) (mem "builtinLabel" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "labelKey" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppAuthority" false) (mem "ppMono" false) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
@@ -3226,8 +3282,14 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseAlias ("map") "IdMap"))
+(DTypeSig false "ioLabel" (TyCon "EffLabel"))
+(DFunDef false "ioLabel" () (EApp (EVar "builtinLabel") (ELit (LString "IO"))))
+(DTypeSig false "expandIoInBound" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
+(DFunDef false "expandIoInBound" ((PVar "gctx") (PVar "b")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "b")) (arm (PCon "None") () (EVar "b")) (arm (PCon "Some" PWild) () (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "b") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin"))))))
+(DTypeSig false "narrowPerformedIo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
+(DFunDef false "narrowPerformedIo" ((PVar "gctx") (PVar "diff") (PVar "bound")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "diff")) (arm (PCon "None") () (EVar "diff")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "labelKey") (EVar "ioLabel"))))) (EVar "diff"))) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "missing") (EApp (EApp (EVar "atomsDiff") (EVar "join")) (EVar "bound"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "missing")) (EApp (EVar "listLen") (EVar "join"))) (EVar "diff") (EIf (EApp (EVar "isEmptyL") (EVar "missing")) (EVar "rest") (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "rest") (EVar "missing"))))))))))
 (DTypeSig true "atomsEscape" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "atomsEscape" (PWild (PVar "a") (PVar "b")) (EApp (EApp (EVar "atomsDiff") (EVar "a")) (EVar "b")))
+(DFunDef false "atomsEscape" ((PVar "gctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EVar "expandIoInBound") (EVar "gctx")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "narrowPerformedIo") (EVar "gctx")) (EApp (EApp (EVar "atomsDiff") (EVar "a")) (EVar "bound"))) (EVar "bound")))))
 (DTypeSig false "newTyvarId" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Int"))))
 (DFunDef false "newTyvarId" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "tyvarCounter") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "tyvarCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EVar "n"))))
 (DTypeSig true "freshVar" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Mono"))))
@@ -3325,7 +3387,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "effectLeakMsg" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "effectLeakMsg" ((PVar "gctx") (PVar "bound") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "performs <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> where only <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "bound")))) (ELit (LString "> is allowed"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ioJoinClause") (EVar "gctx")) (EBinOp "++" (EVar "bound") (EVar "extras"))))) (ELit (LString ""))))
 (DTypeSig false "ioJoinClause" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
-(DFunDef false "ioJoinClause" ((PVar "gctx") (PVar "atoms")) (EBlock (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "full") (EApp (EApp (EVar "map") (EApp (EVar "atomOfLabel") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value"))) (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "join")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "atomsDiff") (EVar "join")) (EVar "atoms")))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "atomsDiff") (EVar "full")) (EVar "join")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `IO` on `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile"))) (ELit (LString "` is <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "join")))) (ELit (LString ">"))) (ELit (LString ""))))))
+(DFunDef false "ioJoinClause" ((PVar "gctx") (PVar "atoms")) (EBlock (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "full") (EApp (EApp (EVar "map") (EApp (EVar "atomOfLabel") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value"))) (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "atoms"))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "atomsDiff") (EVar "full")) (EVar "join")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `IO` on `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile"))) (ELit (LString "` is <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "join")))) (ELit (LString ">"))) (ELit (LString ""))))))
 (DTypeSig true "lowerRowLevels" (TyFun (TyCon "Int") (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "lowerRowLevels" ((PVar "level") (PVar "r")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "members")) (EApp (EVar "rowFlat") (EVar "r"))) (DoExpr (EApp (EApp (EVar "lowerMembers") (EVar "level")) (EVar "members"))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "a")) (EApp (EApp (EVar "lowerAuthLevels") (EVar "level")) (EApp (EVar "atomAuth") (EVar "a"))))) (ELit LUnit)) (EVar "atoms")))))
 (DTypeSig false "lowerMembers" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyCon "Unit"))))
@@ -3602,7 +3664,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "unifyAll" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
 (DFunDef false "unifyAll" ((PVar "dyn") (PVar "t") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EVar "x"))) (DoExpr (EApp (EVar "go") (EVar "xs"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "qualConstraintDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CDeclared")))))
-(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EVar "map") (ELam ((PVar "slots")) (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots")))) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value"))))))))
+(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "qualPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin"))) (ELam ((PVar "slots")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots"))))))))))
+(DTypeSig true "qualPredicateSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
+(DFunDef false "qualPredicateSlots" ((PVar "gctx") (PVar "src") (PVar "origin")) (EMatch (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EApp (EApp (EVar "isPreludeDictName") (EVar "gctx")) (EVar "origin"))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the prelude function '")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString "' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary")))) (EVar "None")))))
+(DTypeSig false "isPreludeDictName" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isPreludeDictName" ((PVar "gctx") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ms") "msPreludeDictNames"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "qualDeclOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "CDeclared"))))))
 (DFunDef false "qualDeclOf" ((PVar "gctx") (PVar "src") (PVar "origin") (PVar "stored")) (EBlock (DoLet false false (PVar "slots") (EApp (EVar "predicateSlotCSlots") (EVar "stored"))) (DoExpr (ERecordCreate "CDeclared" ((fa "cdSlots" (EVar "slots")) (fa "cdPrefix" (EApp (EApp (EVar "clampPrefix") (EVar "slots")) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunConstraintDeclaredQualRef") "value")))) (fa "cdArgs" (EApp (EVar "predicateSlotArgs") (EVar "stored"))))))))
 (DTypeSig true "qualConstraintKey" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -3791,7 +3857,7 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseGroup ("types" "tc_diag") ((mem "firstTupleCallHint" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false) (mem "recordTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "authorityCoverMsg" false) (mem "authorityIndexMsg" false) (mem "authorityTermTextIn" false) (mem "closedRowMismatchMsg" false) (mem "constrainedApplicationText" false) (mem "contraRowMsg" false) (mem "deferRequiresMonadMsg" false) (mem "doRequiresMonadMsg" false) (mem "elselessIfHelp" false) (mem "indexRowMismatchMsg" false) (mem "joinMismatchMsg" false) (mem "paramVarianceMismatchMsg" false) (mem "patternIndexMsg" false) (mem "renderFlatRow" false) (mem "residualFailureMsg" false) (mem "sameSpellingHint" false) (mem "shapeMismatchHint" false) (mem "starSpelling" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authDomainTop" false) (mem "authHasVars" false) (mem "authIsPattern" false) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSplit" false) (mem "authSub" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false) (mem "authvarIsPattern" false) (mem "authvarLevel" false) (mem "authvarName" false) (mem "authVars" false) (mem "linkAuthvar" false) (mem "markAuthvarPattern" false))))
-(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsUnion" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
+(DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsDiff" false) (mem "atomsNorm" false) (mem "atomsUnion" false) (mem "builtinLabel" false) (mem "collectRows" false) (mem "effLabelName" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "isJoinCell" false) (mem "labelKey" false) (mem "linkRow" false) (mem "pureRow" false) (mem "renderAtoms" false) (mem "rowFlat" false) (mem "rowHasSummary" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "VecObl" true) (mem "normalize" false) (mem "ppAuthority" false) (mem "ppMono" false) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UsePath" true) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true))))
@@ -3813,8 +3879,14 @@ zipBindFrom _dyn _ _ = ()
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseAlias ("map") "IdMap"))
+(DTypeSig false "ioLabel" (TyCon "EffLabel"))
+(DFunDef false "ioLabel" () (EApp (EVar "builtinLabel") (ELit (LString "IO"))))
+(DTypeSig false "expandIoInBound" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
+(DFunDef false "expandIoInBound" ((PVar "gctx") (PVar "b")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "b")) (arm (PCon "None") () (EVar "b")) (arm (PCon "Some" PWild) () (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "b") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin"))))))
+(DTypeSig false "narrowPerformedIo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
+(DFunDef false "narrowPerformedIo" ((PVar "gctx") (PVar "diff") (PVar "bound")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "diff")) (arm (PCon "None") () (EVar "diff")) (arm (PCon "Some" PWild) () (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EBinOp "/=" (EApp (EVar "atomKey") (EVar "x")) (EApp (EVar "labelKey") (EVar "ioLabel"))))) (EVar "diff"))) (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "missing") (EApp (EApp (EVar "atomsDiff") (EVar "join")) (EVar "bound"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "missing")) (EApp (EVar "listLen") (EVar "join"))) (EVar "diff") (EIf (EApp (EVar "isEmptyL") (EVar "missing")) (EVar "rest") (EApp (EVar "atomsNorm") (EBinOp "++" (EVar "rest") (EVar "missing"))))))))))
 (DTypeSig true "atomsEscape" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "atomsEscape" (PWild (PVar "a") (PVar "b")) (EApp (EApp (EVar "atomsDiff") (EVar "a")) (EVar "b")))
+(DFunDef false "atomsEscape" ((PVar "gctx") (PVar "a") (PVar "b")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EVar "expandIoInBound") (EVar "gctx")) (EVar "b"))) (DoExpr (EApp (EApp (EApp (EVar "narrowPerformedIo") (EVar "gctx")) (EApp (EApp (EVar "atomsDiff") (EVar "a")) (EVar "bound"))) (EVar "bound")))))
 (DTypeSig false "newTyvarId" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Int"))))
 (DFunDef false "newTyvarId" ((PVar "gctx") PWild) (EBlock (DoLet false false (PVar "n") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "tyvarCounter") "value")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "gctx") "graphRun") "tyvarCounter")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EVar "n"))))
 (DTypeSig true "freshVar" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Mono"))))
@@ -3912,7 +3984,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "effectLeakMsg" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String")))))
 (DFunDef false "effectLeakMsg" ((PVar "gctx") (PVar "bound") (PVar "extras")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "performs <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "extras")))) (ELit (LString "> where only <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "bound")))) (ELit (LString "> is allowed"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "ioJoinClause") (EVar "gctx")) (EBinOp "++" (EVar "bound") (EVar "extras"))))) (ELit (LString ""))))
 (DTypeSig false "ioJoinClause" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
-(DFunDef false "ioJoinClause" ((PVar "gctx") (PVar "atoms")) (EBlock (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "full") (EApp (EApp (EMethodRef "map") (EApp (EVar "atomOfLabel") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value"))) (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EVar "join")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "atomsDiff") (EVar "join")) (EVar "atoms")))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "atomsDiff") (EVar "full")) (EVar "join")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `IO` on `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile"))) (ELit (LString "` is <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "join")))) (ELit (LString ">"))) (ELit (LString ""))))))
+(DFunDef false "ioJoinClause" ((PVar "gctx") (PVar "atoms")) (EBlock (DoLet false false (PVar "join") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin")) (DoLet false false (PVar "full") (EApp (EApp (EMethodRef "map") (EApp (EVar "atomOfLabel") (EFieldAccess (EFieldAccess (EVar "gctx") "effectDomains") "value"))) (EVar "hostLabels"))) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isSome") (EApp (EApp (EVar "findAtom") (EApp (EVar "labelKey") (EVar "ioLabel"))) (EVar "atoms"))) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "atomsDiff") (EVar "full")) (EVar "join")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; `IO` on `")) (EApp (EVar "$core.display") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoinProfile"))) (ELit (LString "` is <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "join")))) (ELit (LString ">"))) (ELit (LString ""))))))
 (DTypeSig true "lowerRowLevels" (TyFun (TyCon "Int") (TyFun (TyCon "EffRow") (TyCon "Unit"))))
 (DFunDef false "lowerRowLevels" ((PVar "level") (PVar "r")) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "members")) (EApp (EVar "rowFlat") (EVar "r"))) (DoExpr (EApp (EApp (EVar "lowerMembers") (EVar "level")) (EVar "members"))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "a")) (EApp (EApp (EVar "lowerAuthLevels") (EVar "level")) (EApp (EVar "atomAuth") (EVar "a"))))) (ELit LUnit)) (EVar "atoms")))))
 (DTypeSig false "lowerMembers" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyCon "Unit"))))
@@ -4189,7 +4261,11 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "unifyAll" (TyFun (TyCon "DynCtx") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Unit")))))
 (DFunDef false "unifyAll" ((PVar "dyn") (PVar "t") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "x") (PVar "xs"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "unifyIn") (EVar "dyn")) (EVar "t")) (EVar "x"))) (DoExpr (EApp (EVar "go") (EVar "xs"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "qualConstraintDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CDeclared")))))
-(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "slots")) (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots")))) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value"))))))))
+(DFunDef false "qualConstraintDecl" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "qualConstraintKey") (EVar "mctx")) (EVar "name"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "src") (PVar "origin")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "qualPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin"))) (ELam ((PVar "slots")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "qualDeclOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "src")) (EVar "origin")) (EVar "slots"))))))))))
+(DTypeSig true "qualPredicateSlots" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))))
+(DFunDef false "qualPredicateSlots" ((PVar "gctx") (PVar "src") (PVar "origin")) (EMatch (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunPredicateSlotsQualRef") "value")) (arm (PCon "Some" (PVar "slots")) () (EApp (EVar "Some") (EVar "slots"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "==" (EVar "src") (ELit (LString ""))) (EApp (EApp (EVar "isPreludeDictName") (EVar "gctx")) (EVar "origin"))) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the prelude function '")) (EApp (EVar "$core.display") (EVar "origin"))) (ELit (LString "' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary")))) (EVar "None")))))
+(DTypeSig false "isPreludeDictName" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isPreludeDictName" ((PVar "gctx") (PVar "n")) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "markSetsRef") "value") (arm (PCon "Some" (PVar "ms")) () (EApp (EApp (EVar "omHasKey") (EVar "n")) (EFieldAccess (EVar "ms") "msPreludeDictNames"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "qualDeclOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyCon "CDeclared"))))))
 (DFunDef false "qualDeclOf" ((PVar "gctx") (PVar "src") (PVar "origin") (PVar "stored")) (EBlock (DoLet false false (PVar "slots") (EApp (EVar "predicateSlotCSlots") (EVar "stored"))) (DoExpr (ERecordCreate "CDeclared" ((fa "cdSlots" (EVar "slots")) (fa "cdPrefix" (EApp (EApp (EVar "clampPrefix") (EVar "slots")) (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "origin")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "crossModuleFunConstraintDeclaredQualRef") "value")))) (fa "cdArgs" (EApp (EVar "predicateSlotArgs") (EVar "stored"))))))))
 (DTypeSig true "qualConstraintKey" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))

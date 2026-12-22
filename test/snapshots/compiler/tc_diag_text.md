@@ -1,5 +1,5 @@
 # META
-source_lines=1874
+source_lines=1861
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1160,6 +1160,12 @@ letRecNonFunctionMsg name =
     ++ name
     ++ "` is bound by `let rec` but its right-hand side is not a function"
 
+-- [path] runs from the local value through the bindings of its group back to it.
+export
+localCyclicValueMsg : String -> List String -> String
+localCyclicValueMsg name path =
+  "`\{name}` evaluates itself while it is bound, through `\{joinWith " -> " path}`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `\{name}` does not call"
+
 export
 ambiguousShadowHelp : String
 ambiguousShadowHelp =
@@ -1526,25 +1532,6 @@ export
 siblingSharedSigVarMsg : String -> String -> String -> String
 siblingSharedSigVarMsg vname name sibling =
   "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the zero-argument sibling `\{sibling}` shares it and is evaluated once; give `\{sibling}` a parameter or declare its monomorphic type"
-
-export
-escapedSigVarsMsg : String -> List String -> String
-escapedSigVarsMsg name escaped =
-  "the signature of `\{name}` leaves \{quotedNames escaped} to its caller, but \{escapedRemedy escaped}"
-
-export
-escapedMethodVarsMsg : String -> Ty -> List String -> String
-escapedMethodVarsMsg subject mty escaped =
-  "the declared type `\{ppTy mty}` leaves \{quotedNames escaped} to its caller, but the \{subject} does not: \{escapedRemedy escaped}"
-
-export
-escapedHeadVarsMsg : String -> List String -> String
-escapedHeadVarsMsg iface escaped =
-  "this `\{iface}` impl is declared for every \{quotedNames escaped}, but \{escapedRemedy escaped}"
-
-escapedRemedy : List String -> String
-escapedRemedy escaped =
-  "its body passes \{quotedNames escaped} to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here"
 
 export
 boxedLitPatMsg : String -> String -> String
@@ -2217,6 +2204,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "partialExistentialUpdateMsg" ((PVar "rname") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "updating `")) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` replaces a field under an existential authority binder, but the binder's fields "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "names")))) (ELit (LString " must change together; replace them all, or rebuild the record"))))
 (DTypeSig true "letRecNonFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "letRecNonFunctionMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "name")) (ELit (LString "` is bound by `let rec` but its right-hand side is not a function"))))
+(DTypeSig true "localCyclicValueMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "localCyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is bound, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` does not call"))))
 (DTypeSig true "ambiguousShadowHelp" (TyCon "String"))
 (DFunDef false "ambiguousShadowHelp" () (ELit (LString "bring only one of those interfaces into scope by importing the other module without naming its interface, or rename one of the methods")))
 (DTypeSig true "shadowIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
@@ -2328,14 +2317,6 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "groundedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "actual")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the body requires `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "actual")))) (ELit (LString "`; write that type in the signature or make the body work for every `"))) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "`"))))
 (DTypeSig true "siblingSharedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "siblingSharedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "sibling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the zero-argument sibling `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` shares it and is evaluated once; give `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` a parameter or declare its monomorphic type"))))
-(DTypeSig true "escapedSigVarsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "escapedSigVarsMsg" ((PVar "name") (PVar "escaped")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` leaves "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString " to its caller, but "))) (EApp (EVar "$core.display") (EApp (EVar "escapedRemedy") (EVar "escaped")))) (ELit (LString ""))))
-(DTypeSig true "escapedMethodVarsMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "escapedMethodVarsMsg" ((PVar "subject") (PVar "mty") (PVar "escaped")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the declared type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "mty")))) (ELit (LString "` leaves "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString " to its caller, but the "))) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " does not: "))) (EApp (EVar "$core.display") (EApp (EVar "escapedRemedy") (EVar "escaped")))) (ELit (LString ""))))
-(DTypeSig true "escapedHeadVarsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "escapedHeadVarsMsg" ((PVar "iface") (PVar "escaped")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` impl is declared for every "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString ", but "))) (EApp (EVar "$core.display") (EApp (EVar "escapedRemedy") (EVar "escaped")))) (ELit (LString ""))))
-(DTypeSig false "escapedRemedy" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "escapedRemedy" ((PVar "escaped")) (EBinOp "++" (EBinOp "++" (ELit (LString "its body passes ")) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString " to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here"))))
 (DTypeSig true "boxedLitPatMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "boxedLitPatMsg" ((PVar "tag") (PVar "lit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the literal pattern `")) (EApp (EVar "$core.display") (EVar "lit"))) (ELit (LString "` cannot match "))) (EApp (EVar "$core.display") (EIf (EApp (EVar "isI64Head") (EVar "tag")) (ELit (LString "an")) (ELit (LString "a"))))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "`; compare in a guard instead"))))
 (DTypeSig true "boxedLitPatHelp" (TyFun (TyCon "String") (TyCon "String")))
@@ -2786,6 +2767,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "partialExistentialUpdateMsg" ((PVar "rname") (PVar "names")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "updating `")) (EApp (EVar "$core.display") (EVar "rname"))) (ELit (LString "` replaces a field under an existential authority binder, but the binder's fields "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "names")))) (ELit (LString " must change together; replace them all, or rebuild the record"))))
 (DTypeSig true "letRecNonFunctionMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "letRecNonFunctionMsg" ((PVar "name")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EVar "name")) (ELit (LString "` is bound by `let rec` but its right-hand side is not a function"))))
+(DTypeSig true "localCyclicValueMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
+(DFunDef false "localCyclicValueMsg" ((PVar "name") (PVar "path")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` evaluates itself while it is bound, through `"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EVar "path")))) (ELit (LString "`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString " () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` does not call"))))
 (DTypeSig true "ambiguousShadowHelp" (TyCon "String"))
 (DFunDef false "ambiguousShadowHelp" () (ELit (LString "bring only one of those interfaces into scope by importing the other module without naming its interface, or rename one of the methods")))
 (DTypeSig true "shadowIfaceLabel" (TyFun (TyCon "IfaceRef") (TyCon "String")))
@@ -2897,14 +2880,6 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "groundedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "actual")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the body requires `"))) (EApp (EVar "$core.display") (EApp (EVar "ppMono") (EVar "actual")))) (ELit (LString "`; write that type in the signature or make the body work for every `"))) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "`"))))
 (DTypeSig true "siblingSharedSigVarMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "siblingSharedSigVarMsg" ((PVar "vname") (PVar "name") (PVar "sibling")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type variable `")) (EApp (EVar "$core.display") (EVar "vname"))) (ELit (LString "` in the signature of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` must remain universal, but the zero-argument sibling `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` shares it and is evaluated once; give `"))) (EApp (EVar "$core.display") (EVar "sibling"))) (ELit (LString "` a parameter or declare its monomorphic type"))))
-(DTypeSig true "escapedSigVarsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "escapedSigVarsMsg" ((PVar "name") (PVar "escaped")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the signature of `")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` leaves "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString " to its caller, but "))) (EApp (EVar "$core.display") (EApp (EVar "escapedRemedy") (EVar "escaped")))) (ELit (LString ""))))
-(DTypeSig true "escapedMethodVarsMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
-(DFunDef false "escapedMethodVarsMsg" ((PVar "subject") (PVar "mty") (PVar "escaped")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the declared type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "mty")))) (ELit (LString "` leaves "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString " to its caller, but the "))) (EApp (EVar "$core.display") (EVar "subject"))) (ELit (LString " does not: "))) (EApp (EVar "$core.display") (EApp (EVar "escapedRemedy") (EVar "escaped")))) (ELit (LString ""))))
-(DTypeSig true "escapedHeadVarsMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "escapedHeadVarsMsg" ((PVar "iface") (PVar "escaped")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "this `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "` impl is declared for every "))) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString ", but "))) (EApp (EVar "$core.display") (EApp (EVar "escapedRemedy") (EVar "escaped")))) (ELit (LString ""))))
-(DTypeSig false "escapedRemedy" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "escapedRemedy" ((PVar "escaped")) (EBinOp "++" (EBinOp "++" (ELit (LString "its body passes ")) (EApp (EVar "$core.display") (EApp (EVar "quotedNames") (EVar "escaped")))) (ELit (LString " to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here"))))
 (DTypeSig true "boxedLitPatMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "boxedLitPatMsg" ((PVar "tag") (PVar "lit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the literal pattern `")) (EApp (EVar "$core.display") (EVar "lit"))) (ELit (LString "` cannot match "))) (EApp (EVar "$core.display") (EIf (EApp (EVar "isI64Head") (EVar "tag")) (ELit (LString "an")) (ELit (LString "a"))))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "`; compare in a guard instead"))))
 (DTypeSig true "boxedLitPatHelp" (TyFun (TyCon "String") (TyCon "String")))

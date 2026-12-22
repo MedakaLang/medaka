@@ -25,7 +25,7 @@ builtinClassesOf : List Decl -> BuiltinClasses
 constraintArgVarNames : Constraint -> List String
 constraintIface : Constraint -> String
 constraintIsMethodLevel : List String -> Constraint -> Bool
-constraintMethodPredicateSlot : ModuleCtx -> List String -> List (String, Mono) -> SigVars -> List Int -> Constraint -> List MethodPredicateSlot
+constraintMethodPredicateSlot : ModuleCtx -> List String -> List (String, Mono) -> List Int -> Constraint -> List MethodPredicateSlot
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
 constraintVarNames : Constraint -> List String
 constraintVarNamesTy : Ty -> List String
@@ -59,7 +59,6 @@ declEnvSeedDataUniverse : ModuleCtx -> String -> DeclEnvs -> Unit
 declEnvVariantFieldOwners : List Variant -> Map String (List String) -> Map String (List String)
 declEnvVariantOwnerModules : String -> List Variant -> Map String (List String) -> Map String (List String)
 declKindEntry : GraphCtx -> Decl -> Option (TyConOrigin, String, List Kind)
-declaredVarMonos : List (String, Mono) -> SigVars -> List (String, Mono)
 dedupBinders : List (String, Param) -> List (String, Param) -> List (String, Param)
 definerPairsOf : String -> Map String (List (String, String)) -> List (String, String)
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
@@ -78,7 +77,7 @@ implHeadScope : ModuleCtx -> List Ty -> (List (String, Mono), SigVars, List Mono
 importerDefiners : GraphCtx -> String -> String -> List (String, (String, String))
 inferParamRowAtoms : GraphCtx -> List String -> List Variant -> List (List Atom)
 installMethodPredicateSlots : ModuleCtx -> String -> List MethodPredicateSlot -> Unit
-instantiateSigTracked : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars, Option EffRow)
+instantiateSigTracked : ModuleCtx -> Ty -> (Mono, List (String, Mono), Option EffRow)
 intersectDeclAtoms : GraphCtx -> List (List Atom) -> List Atom
 isAliasDecl : Decl -> Bool
 isDirectInterfaceDecl : Decl -> Bool
@@ -91,7 +90,7 @@ loadDataUniverse : ModuleCtx -> Int -> Unit
 locateTyAt : Option Loc -> Ty -> Ty
 methodDictArityOf : ModuleCtx -> String -> Int
 methodInterfacePredicateTemplate : List String -> List (String, Mono) -> List (Option Mono)
-methodPredicateSlotsOfType : ModuleCtx -> List String -> Ty -> List (String, Mono) -> SigVars -> List Int -> List MethodPredicateSlot
+methodPredicateSlotsOfType : ModuleCtx -> List String -> Ty -> List (String, Mono) -> List Int -> List MethodPredicateSlot
 methodRowNumObservation : ModuleCtx -> String -> List Decl -> List Decl -> NumAnchorTestObservation
 methodSchemeRows : ModuleCtx -> List (String, List Kind) -> IfaceRef -> List String -> List IfaceMethod -> List MethodSchemeRow
 methodSchemesPure : ModuleCtx -> List (String, List Kind) -> List IfaceMethod -> List (String, Scheme)
@@ -147,13 +146,11 @@ settledDefinerRows : String -> Map String (List (String, String)) -> List (Strin
 settledPairs : String -> List (String, String) -> List (String, String)
 siblingDepEnv : ModuleCtx -> String -> (List (String, List (String, ExportBinding)), List (String, List (String, ExportBinding))) -> List (String, List (String, ExportBinding))
 sigToScheme : ModuleCtx -> Ty -> Scheme
-sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
-sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> (Scheme, List (String, Mono), SigVars)
+sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono))
+sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> (Scheme, List (String, Mono))
 sigTyVarNames : Ty -> List String -> List String -> List String
+sigVarsFor : ModuleCtx -> Ty -> List String -> SigVars
 sigVarsForWith : ModuleCtx -> Ty -> List String -> List (String, Param) -> SigVars
-sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars
-signatureNames : ModuleCtx -> List (String, List Kind) -> Ty -> (List String, List String, List (String, Param))
-signatureTypes : Ty -> List Ty
 stampGraphDecls : DriveInputs -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 tabKeyModule : TabKey -> Option String
 tagModuleExports : Map String Unit -> Map String Scheme -> List (String, Scheme) -> List (String, ExportBinding)

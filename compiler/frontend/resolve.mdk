@@ -174,6 +174,7 @@ import frontend.visibility.{
 }
 import frontend.desugar.{collectRecordNames, punImportedRecords}
 import frontend.import_qualifier.{moduleQualifier}
+import frontend.let_order.{orderLetGroup}
 import frontend.name_scope.{
   ImportedSurface(..),
   NameBinding(..),
@@ -3031,11 +3032,7 @@ primitiveConstructors : List String
 primitiveConstructors = ["True", "False"]
 
 -- ── Name extractors (over runtime / prelude / user decls) ─────────────────
--- The top-level extern names of [decls], not looking through an attribute.
--- `externSpelling` does, so over a user decl `@inline extern f` followed by a
--- body for `f`, `externWithBodyErrors` (fed this) stays silent where the plain
--- `extern f` is refused.  The runtime catalog holds no attributed extern, so
--- the runtime-side readers of this agree with `externSpelling`.
+-- The top-level extern names of [decls], a desugared program.
 externNames : List Decl -> List String
 externNames [] = []
 externNames ((DExtern (ExternDecl { edName = n, ... })) :: rest) =
@@ -3589,6 +3586,7 @@ externWithBodyErrors externs prog = filterMap bodyError prog
     names = omFromNames externs omEmpty
     bodyError (DFunDef _ n _ _ _ _) =
       if omHasKey n names then Some (ExternWithBody n None) else None
+    bodyError (DAttrib _ d) = bodyError d
     bodyError _ = None
 
 -- A program's own type may shadow a prelude type (#3465): the resolver and
@@ -3680,13 +3678,6 @@ namedLocs names decls =
 -- a filter: imports never enter (`buildErrors` has no import table at all), and the
 -- module's own set is exactly `prog`. So this says nothing about two interfaces in
 -- DIFFERENT modules — the residual #1182/#1620 class — which stays live.
---
--- ⚠️ NOT `interfaceList`. That function has no `DAttrib` arm (it falls to its
--- wildcard), so an `@attr`-decorated `interface` is invisible to it. A `DAttrib` arm
--- was NOT added to `interfaceList` to fix that: the duplicate-interface-NAME check two
--- lines above reads the very same function, so widening it would ALSO widen that check
--- — a second acceptance narrowing, unscoped and unasked for. This walk is
--- attribute-aware on its own instead.
 ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisions prog =
   ifaceMethodCollisionsGo omEmpty (ownInterfaceMethodSpans prog)
@@ -3744,8 +3735,7 @@ methodValueCollisions scope prog = match scopeCollisions scope
 firstDeclaringIface : String -> List (String, List String) -> Option String
 firstDeclaringIface m ifaces = map fst (find (i => contains m (snd i)) ifaces)
 
--- `interfaceList`, made attribute-aware — see ifaceMethodCollisions for why this
--- is a separate walk and not an arm added to `interfaceList`.
+-- Each interface of [prog] with the methods it declares, in source order.
 ownInterfaceMethods : List Decl -> List (String, List String)
 ownInterfaceMethods prog =
   map ((n, ms) => (n, map fst ms)) (ownInterfaceMethodSpans prog)
@@ -3756,8 +3746,6 @@ ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
 ownInterfaceMethodSpans [] = []
 ownInterfaceMethodSpans ((DInterface { name = n, methods, ifaceNameLoc, ... }) :: rest) =
   (n, map (methodSpan ifaceNameLoc) methods) :: ownInterfaceMethodSpans rest
-ownInterfaceMethodSpans ((DAttrib _ d) :: rest) =
-  ownInterfaceMethodSpans (d :: rest)
 ownInterfaceMethodSpans (_ :: rest) = ownInterfaceMethodSpans rest
 
 methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
@@ -6053,10 +6041,14 @@ stampLet env m True (PVar f fl bid) e1 e2 =
 stampLet env m isRec pat e1 e2 =
   ELet m isRec (stampPat env pat) (stampExpr env e1) (stampBody env [pat] e2)
 
+-- The members leave here in the order they run (`frontend/let_order.mdk`): every engine
+-- installs them in list order, and the order reads the stamps the members now carry.
 stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLetGroup env binds body =
   let groupScope = insertBinders (letBinders binds) env
-  ELetGroup (map (stampLetBind groupScope) binds) (stampExpr groupScope body)
+  ELetGroup
+    (orderLetGroup (map (stampLetBind groupScope) binds))
+    (stampExpr groupScope body)
 
 stampLetBind : StampEnv -> LetBind -> LetBind
 stampLetBind groupScope (LetBind name clauses site bid) =

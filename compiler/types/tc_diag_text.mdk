@@ -1156,6 +1156,12 @@ letRecNonFunctionMsg name =
     ++ name
     ++ "` is bound by `let rec` but its right-hand side is not a function"
 
+-- [path] runs from the local value through the bindings of its group back to it.
+export
+localCyclicValueMsg : String -> List String -> String
+localCyclicValueMsg name path =
+  "`\{name}` evaluates itself while it is bound, through `\{joinWith " -> " path}`; a local value is computed once, after the bindings it depends on, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that computing `\{name}` does not call"
+
 export
 ambiguousShadowHelp : String
 ambiguousShadowHelp =

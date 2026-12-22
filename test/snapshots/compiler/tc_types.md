@@ -1,5 +1,5 @@
 # META
-source_lines=3973
+source_lines=3963
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -1474,14 +1474,9 @@ predicateSlotIndexDeduped x = omFromPairs (entries x.psxOwn) x.psxPulled
 -- One method-level predicate and the stable positions of every quantified variable
 -- it mentions.  The positions, unlike allocation-local tyvar ids, survive the
 -- separate scheme builds used by module discovery and final elaboration.
--- [mpsRowIds] and [mpsAuthIds] are every row and authority variable the scheme
--- the predicate was built with quantifies, in scheme order, so an occurrence's
--- rows and authorities pair with them by position.
 public export data MethodPredicateSlot = MethodPredicateSlot {
   mpsPredicate : PredicateSlot,
   mpsPositions : List Int,
-  mpsRowIds : List Int,
-  mpsAuthIds : List Int,
 }
 
 -- The interface predicate attached to an ordinary return method before call-site
@@ -2032,19 +2027,24 @@ public export data GivenProvenance =
   | ProjectedGiven EvidenceBinderId (List Int)
   deriving (Eq)
 
--- May every rung read this given, or only the impl-`requires` rung?
+-- May this given answer a goal on predicate identity alone, or only when the asker also
+-- witnesses that the goal's dispatch variable is one the slot binds?
 --
--- A request that states its argument vector identifies its given either way: the vector
--- comparison (`monoVecSameGiven`) tells `requires Debug e` from `requires Debug a` by
--- the variables' ids.  A request with no vector matches any slot of its interface, so it
--- must also name a variable the slot binds (`firstPredForEnclAt`).
+-- The distinction is the ARGUMENT VECTOR's precision.  `monoVecSameGiven` is an identity
+-- test on a vector with a structured position, but on an ALL-BARE vector it degenerates
+-- to raw tyvar-id equality at every position — so two `requires` slots of the same
+-- interface over different parameters (`requires Debug e, Debug a`) are indistinguishable
+-- to a predicate-only reader, and one answers for the other.  `containsI target
+-- psBoundIds` is the missing discriminator, which is why the id-witnessed rung may read
+-- these and the predicate-only rungs may not.
 public export data GivenMatch =
   -- The vector carries a structured position (`registerPredGiven`'s all-bare guard) or
   -- the given is a declared signature slot / one of its transitive supers
   -- (`registerFunPredGiven`).  Matchable by predicate alone.
   | GMPredicate
-  -- An impl `requires` slot as declared, its vector bare or structured.  Read only by
-  -- the impl-`requires` rung (`implReqDictVarOf`).
+  -- Every position is a bare tyvar: an impl `requires` slot, which `registerPredGiven`
+  -- deliberately refuses to register at all.  Readable only through a scan that supplies
+  -- a tyvar-id witness.
   | GMIdWitnessed
 
 -- #2705 (M2 phase 2): the solver's working cells for ONE `EMethodAt` node, keyed by
@@ -2224,10 +2224,11 @@ public export data PendingBinder =
 -- What a rung declares it can soundly read out of the one environment.  This is the
 -- eligibility half of `GivenMatch`, and the only place the two interact.
 public export data GivenScope =
-  -- The rung reads signature slots, structured `requires` slots and transitive supers.
-  -- A bare `requires` slot is the impl-`requires` rung's to answer.
+  -- The rung matches on predicate identity alone, so an all-bare `requires` vector would
+  -- answer for a sibling slot of the same interface.  Skip those.
   | GSPredicateOnly
-  -- The rung is the impl-`requires` rung: it answers from the `requires` slots.
+  -- The rung is the impl-`requires` rung: it is keyed on the `requires` slots and
+  -- supplies `containsI target psBoundIds` as the discriminator the bare vector lacks.
   --
   -- It reads GMIdWitnessed givens ONLY.  Widening it to the signature-channel givens
   -- as well — which looks free, because `enclDictVarOf` runs ahead of it in
@@ -2933,7 +2934,7 @@ public export data ExistentialScope = ExistentialScope (List (Ref Authvar)) Int
 -- One record instantiation's substitution: its type params and its
 -- authorities, applied together to any field on demand.
 public export data RecordSubst =
-  RecordSubst (List (Int, Mono)) (List (Int, Ref Effvar)) (List (Int, Authority))
+  RecordSubst (List (Int, Mono)) (List (Int, Authority))
 
 -- One explicit description of a numeric-defaulting boundary.  Member and local-group
 -- boundaries carry the just-exited HM level used by BOTH defaulting and ambiguity
@@ -3382,8 +3383,6 @@ public export data ImplBodySite = ImplBodySite {
 --   * [mbiNamedVars]: each signature variable name's mono (an impl body maps its
 --     interface params to the head monos), which the method-level dictionary givens
 --     are published over and the head-prerequisite verdict is read against.
---   * [mbiSigVars]: the signature's row variables and authority binders, which its
---     `=>` context is read under as its body was.
 --   * [mbiCheckedForce]: read where the body's own forcing row is checked.  An impl
 --     body elaborates its written leading row again at that point, so a row naming
 --     several tail variables gets a join cell of its own there.
@@ -3394,9 +3393,8 @@ public export data MethodBodyInstance = MethodBodyInstance {
   mbiExpected : Mono,
   mbiContractForce : EffRow,
   mbiCheckedForce : Unit -> EffRow,
-  mbiSigVars : SigVars,
+  mbiEffVars : List (String, Ref Effvar),
   mbiSurvivors : List (String, Mono),
-  mbiDeclared : List (String, Mono),
   mbiNamedVars : List (String, Mono),
   mbiDictSlots : List Int,
   mbiTypeSubst : List (Int, Mono),
@@ -3422,16 +3420,12 @@ public export data MethodBodyCheck = MethodBodyCheck {
 -- lint-disable-next-line rule-clone-type
 public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 
--- [smDeclaredVars]: every variable the member's declared type leaves to a caller,
--- under its written name: a type variable, a row (`TEff`) or an authority
--- (`TAuth`).
 public export data ScopedMember = ScopedMember {
   smName : String,
   smMono : Mono,
   smOwned : BindingSummary,
   smDeclaredRoots : Ref (Map Int Unit),
   smDeclaredAuths : Ref (Map Int Unit),
-  smDeclaredVars : Ref (List (String, Mono)),
   smSigned : Ref Bool,
   smRecursive : Ref (Option EnvBinding),
   smForce : Option EffRow,
@@ -3439,13 +3433,9 @@ public export data ScopedMember = ScopedMember {
   smScope : ScopeId,
 }
 
--- A signed member's `=>` context at the instance its body is checked against.
--- [crSigVars] is that instance's table: the context is read under the variables
--- the signature's body was.
 public export data ConstraintReg = ConstraintReg {
   crName : String,
   crScope : ScopeId,
-  crSigVars : SigVars,
   crIfaceMonos : List (IfaceRef, List Mono),
   crArgVecs : List (List Mono),
 }
@@ -4110,7 +4100,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DFunDef false "predicateSlotIndexOwn" ((PVar "x")) (EFieldAccess (EVar "x") "psxOwn"))
 (DTypeSig true "predicateSlotIndexDeduped" (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
 (DFunDef false "predicateSlotIndexDeduped" ((PVar "x")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EFieldAccess (EVar "x") "psxOwn"))) (EFieldAccess (EVar "x") "psxPulled")))
-(DData Public "MethodPredicateSlot" () ((variant "MethodPredicateSlot" (ConNamed (field "mpsPredicate" (TyCon "PredicateSlot")) (field "mpsPositions" (TyApp (TyCon "List") (TyCon "Int"))) (field "mpsRowIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mpsAuthIds" (TyApp (TyCon "List") (TyCon "Int")))))) ())
+(DData Public "MethodPredicateSlot" () ((variant "MethodPredicateSlot" (ConNamed (field "mpsPredicate" (TyCon "PredicateSlot")) (field "mpsPositions" (TyApp (TyCon "List") (TyCon "Int")))))) ())
 (DData Public "MethodPredicateTemplate" () ((variant "MethodPredicateTemplate" (ConNamed (field "mptInterface" (TyCon "IfaceRef")) (field "mptArguments" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono"))))))) ())
 (DData Public "MethodSchemeRow" () ((variant "MethodSchemeRow" (ConNamed (field "msrIface" (TyCon "IfaceRef")) (field "msrName" (TyCon "String")) (field "msrTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "msrType" (TyCon "Ty")) (field "msrScheme" (TyCon "Scheme")) (field "msrPredicateTemplate" (TyCon "MethodPredicateTemplate")) (field "msrMethodSlots" (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) ())
 (DData Public "MethodInstantiationSubst" () ((variant "MethodInstantiationSubst" (ConNamed (field "misTypeSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (field "misEffectSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "misAuthSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) ())
@@ -4213,7 +4203,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "AdmittedAnswer" () ((variant "Selects" (ConPos (TyCon "IfaceRef") (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "SelectsNothing" (ConPos)) (variant "Undecided" (ConPos)) (variant "Unroutable" (ConPos (TyCon "IfaceRef")))) ())
 (DData Public "SelectedValueOccurrence" () ((variant "SelectedValueOccurrence" (ConNamed (field "svoScheme" (TyCon "Scheme")) (field "svoInstance" (TyCon "MethodTrackedInstantiation")) (field "svoDicts" (TyCon "ShadowDicts"))))) ())
 (DData Public "ExistentialScope" () ((variant "ExistentialScope" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Int")))) ())
-(DData Public "RecordSubst" () ((variant "RecordSubst" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))) ())
+(DData Public "RecordSubst" () ((variant "RecordSubst" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))) ())
 (DData Public "NumBoundaryDisposition" () ((variant "NumBoundaryOwnedMember" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedGroup" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedScc" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedMethodBody" (ConPos (TyCon "Int")))) ())
 (DData Public "NumBoundary" () ((variant "NumBoundary" (ConNamed (field "nbDisposition" (TyCon "NumBoundaryDisposition")) (field "nbMembers" (TyApp (TyCon "List") (TyCon "Mono"))) (field "nbSurvivingIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "nbDefaultObls" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "nbAmbiguityObls" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "nbGuard" (TyCon "NumGuard"))))) ())
 (DData Public "NumGuard" () ((variant "NumGuard" (ConNamed (field "ngGoals" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "ngRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ngOuterBelow" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
@@ -4242,12 +4232,12 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
 (DData Public "OpenEffectScope" () ((variant "OpenEffectScope" (ConNamed (field "oesFlows" (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono"))) (TyCon "Int"))) (field "oesImplObls" (TyCon "Int")) (field "oesObls" (TyCon "Int"))))) ())
 (DData Public "ImplBodySite" () ((variant "ImplBodySite" (ConNamed (field "ibImplTvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "ibHeadSig" (TyCon "SigVars")) (field "ibHeadMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "ibRequires" (TyApp (TyCon "List") (TyCon "Require"))) (field "ibScope" (TyCon "ScopeId"))))) ())
-(DData Public "MethodBodyInstance" () ((variant "MethodBodyInstance" (ConNamed (field "mbiExpected" (TyCon "Mono")) (field "mbiContractForce" (TyCon "EffRow")) (field "mbiCheckedForce" (TyFun (TyCon "Unit") (TyCon "EffRow"))) (field "mbiSigVars" (TyCon "SigVars")) (field "mbiSurvivors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiNamedVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDictSlots" (TyApp (TyCon "List") (TyCon "Int"))) (field "mbiTypeSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))) ())
+(DData Public "MethodBodyInstance" () ((variant "MethodBodyInstance" (ConNamed (field "mbiExpected" (TyCon "Mono")) (field "mbiContractForce" (TyCon "EffRow")) (field "mbiCheckedForce" (TyFun (TyCon "Unit") (TyCon "EffRow"))) (field "mbiEffVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "mbiSurvivors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiNamedVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDictSlots" (TyApp (TyCon "List") (TyCon "Int"))) (field "mbiTypeSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))) ())
 (DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaunderFlagged" (TyCon "Bool")) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
-(DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crSigVars" (TyCon "SigVars")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
+(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
+(DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ScopedScheme" () ((variant "ScopedScheme" (ConNamed (field "ssName" (TyCon "String")) (field "ssScheme" (TyCon "Scheme")) (field "ssScope" (TyCon "ScopeId"))))) ())
 (DData Public "BindingRole" () ((variant "RoleQuantifies" (ConPos)) (variant "RoleMonomorphic" (ConPos)) (variant "RoleDeclared" (ConPos))) ())
 (DData Public "ModuleBindings" () ((variant "ModuleBindings" (ConNamed (field "mbSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "mbStandaloneSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme")))))) ())
@@ -4419,7 +4409,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DFunDef false "predicateSlotIndexOwn" ((PVar "x")) (EFieldAccess (EVar "x") "psxOwn"))
 (DTypeSig true "predicateSlotIndexDeduped" (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "PredicateSlot")))))
 (DFunDef false "predicateSlotIndexDeduped" ((PVar "x")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "entries") (EFieldAccess (EVar "x") "psxOwn"))) (EFieldAccess (EVar "x") "psxPulled")))
-(DData Public "MethodPredicateSlot" () ((variant "MethodPredicateSlot" (ConNamed (field "mpsPredicate" (TyCon "PredicateSlot")) (field "mpsPositions" (TyApp (TyCon "List") (TyCon "Int"))) (field "mpsRowIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "mpsAuthIds" (TyApp (TyCon "List") (TyCon "Int")))))) ())
+(DData Public "MethodPredicateSlot" () ((variant "MethodPredicateSlot" (ConNamed (field "mpsPredicate" (TyCon "PredicateSlot")) (field "mpsPositions" (TyApp (TyCon "List") (TyCon "Int")))))) ())
 (DData Public "MethodPredicateTemplate" () ((variant "MethodPredicateTemplate" (ConNamed (field "mptInterface" (TyCon "IfaceRef")) (field "mptArguments" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Mono"))))))) ())
 (DData Public "MethodSchemeRow" () ((variant "MethodSchemeRow" (ConNamed (field "msrIface" (TyCon "IfaceRef")) (field "msrName" (TyCon "String")) (field "msrTyparams" (TyApp (TyCon "List") (TyCon "String"))) (field "msrType" (TyCon "Ty")) (field "msrScheme" (TyCon "Scheme")) (field "msrPredicateTemplate" (TyCon "MethodPredicateTemplate")) (field "msrMethodSlots" (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) ())
 (DData Public "MethodInstantiationSubst" () ((variant "MethodInstantiationSubst" (ConNamed (field "misTypeSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (field "misEffectSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "misAuthSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority"))))))) ())
@@ -4522,7 +4512,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "AdmittedAnswer" () ((variant "Selects" (ConPos (TyCon "IfaceRef") (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "SelectsNothing" (ConPos)) (variant "Undecided" (ConPos)) (variant "Unroutable" (ConPos (TyCon "IfaceRef")))) ())
 (DData Public "SelectedValueOccurrence" () ((variant "SelectedValueOccurrence" (ConNamed (field "svoScheme" (TyCon "Scheme")) (field "svoInstance" (TyCon "MethodTrackedInstantiation")) (field "svoDicts" (TyCon "ShadowDicts"))))) ())
 (DData Public "ExistentialScope" () ((variant "ExistentialScope" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Authvar"))) (TyCon "Int")))) ())
-(DData Public "RecordSubst" () ((variant "RecordSubst" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Effvar")))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))) ())
+(DData Public "RecordSubst" () ((variant "RecordSubst" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Authority")))))) ())
 (DData Public "NumBoundaryDisposition" () ((variant "NumBoundaryOwnedMember" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedGroup" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedScc" (ConPos (TyCon "Int"))) (variant "NumBoundaryOwnedMethodBody" (ConPos (TyCon "Int")))) ())
 (DData Public "NumBoundary" () ((variant "NumBoundary" (ConNamed (field "nbDisposition" (TyCon "NumBoundaryDisposition")) (field "nbMembers" (TyApp (TyCon "List") (TyCon "Mono"))) (field "nbSurvivingIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "nbDefaultObls" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "nbAmbiguityObls" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "nbGuard" (TyCon "NumGuard"))))) ())
 (DData Public "NumGuard" () ((variant "NumGuard" (ConNamed (field "ngGoals" (TyApp (TyCon "List") (TyCon "UObligation"))) (field "ngRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "ngOuterBelow" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
@@ -4551,12 +4541,12 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
 (DData Public "OpenEffectScope" () ((variant "OpenEffectScope" (ConNamed (field "oesFlows" (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono"))) (TyCon "Int"))) (field "oesImplObls" (TyCon "Int")) (field "oesObls" (TyCon "Int"))))) ())
 (DData Public "ImplBodySite" () ((variant "ImplBodySite" (ConNamed (field "ibImplTvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "ibHeadSig" (TyCon "SigVars")) (field "ibHeadMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "ibRequires" (TyApp (TyCon "List") (TyCon "Require"))) (field "ibScope" (TyCon "ScopeId"))))) ())
-(DData Public "MethodBodyInstance" () ((variant "MethodBodyInstance" (ConNamed (field "mbiExpected" (TyCon "Mono")) (field "mbiContractForce" (TyCon "EffRow")) (field "mbiCheckedForce" (TyFun (TyCon "Unit") (TyCon "EffRow"))) (field "mbiSigVars" (TyCon "SigVars")) (field "mbiSurvivors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDeclared" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiNamedVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDictSlots" (TyApp (TyCon "List") (TyCon "Int"))) (field "mbiTypeSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))) ())
+(DData Public "MethodBodyInstance" () ((variant "MethodBodyInstance" (ConNamed (field "mbiExpected" (TyCon "Mono")) (field "mbiContractForce" (TyCon "EffRow")) (field "mbiCheckedForce" (TyFun (TyCon "Unit") (TyCon "EffRow"))) (field "mbiEffVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Effvar"))))) (field "mbiSurvivors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiNamedVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "mbiDictSlots" (TyApp (TyCon "List") (TyCon "Int"))) (field "mbiTypeSubst" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))) ())
 (DData Public "MethodBodyCheck" () ((variant "MethodBodyCheck" (ConNamed (field "mbcLaunderFlagged" (TyCon "Bool")) (field "mbcEagerIndexed" (TyApp (TyCon "List") (TyCon "String"))) (field "mbcPerformedAt" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "HeadVarRoot" () ((variant "TypeVarRoot" (ConPos (TyCon "Int"))) (variant "RowVarRoot" (ConPos (TyCon "Int")))) ())
 (DImpl true "Eq" ((TyCon "HeadVarRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TypeVarRoot" (PVar "$der$a0")) (PCon "TypeVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "RowVarRoot" (PVar "$der$a0")) (PCon "RowVarRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
-(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredVars" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
-(DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crSigVars" (TyCon "SigVars")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
+(DData Public "ScopedMember" () ((variant "ScopedMember" (ConNamed (field "smName" (TyCon "String")) (field "smMono" (TyCon "Mono")) (field "smOwned" (TyCon "BindingSummary")) (field "smDeclaredRoots" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smDeclaredAuths" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")))) (field "smSigned" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "smRecursive" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EnvBinding")))) (field "smForce" (TyApp (TyCon "Option") (TyCon "EffRow"))) (field "smForceBound" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "EffRow")))) (field "smScope" (TyCon "ScopeId"))))) ())
+(DData Public "ConstraintReg" () ((variant "ConstraintReg" (ConNamed (field "crName" (TyCon "String")) (field "crScope" (TyCon "ScopeId")) (field "crIfaceMonos" (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono"))))) (field "crArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))))))) ())
 (DData Public "ScopedScheme" () ((variant "ScopedScheme" (ConNamed (field "ssName" (TyCon "String")) (field "ssScheme" (TyCon "Scheme")) (field "ssScope" (TyCon "ScopeId"))))) ())
 (DData Public "BindingRole" () ((variant "RoleQuantifies" (ConPos)) (variant "RoleMonomorphic" (ConPos)) (variant "RoleDeclared" (ConPos))) ())
 (DData Public "ModuleBindings" () ((variant "ModuleBindings" (ConNamed (field "mbSchemes" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "mbStandaloneSchemes" (TyApp (TyCon "OrdMap") (TyCon "Scheme")))))) ())

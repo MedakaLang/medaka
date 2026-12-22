@@ -1,0 +1,17 @@
+-- An interface method spelled like a prelude function, in a module that also
+-- imports a function of that name under an alias.
+import prelude_names_beside_module_exports.lib as L
+
+interface Top a where
+  maximum : a -> Int
+
+impl Top Int where
+  maximum x = x * 10
+
+export
+ownMethod : Int -> Int
+ownMethod x = maximum x
+
+export
+aliased : Int -> Int
+aliased x = L.maximum [x] (x + 1)

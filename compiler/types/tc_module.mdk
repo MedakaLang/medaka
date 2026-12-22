@@ -16,7 +16,7 @@
 
 import types.tc_mark.{
   beginModuleMarking, finishModuleMarking, markGroupClauses,
-  markRecursiveOccurrences, scopeClassIn
+  markRecursiveOccurrences, preludeDictNamesIn, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolved_check.{
@@ -2797,7 +2797,7 @@ declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
 -- "genuinely unconstrained", silently dropping the callee's dict.  Both halves of the
 -- key come out of one derivation; they cannot disagree.
 --
--- Only the imports the source wrote give rows (`writtenImportsOf`).  The method import
+-- Of the imports, only those the source wrote give rows (`writtenImportsOf`).  The method import
 -- that `deAliasMethodImports` puts beside each `import m as A` names every method `m`
 -- declares, and an alias binds no bare name (docs/spec/SHADOW-SEMANTICS.md L2).  A row
 -- for it would name `m` as the definer of this module's own function of that name, and
@@ -2816,6 +2816,18 @@ importDefinersOf gctx mid prog0 =
     ++ filterList
       (e => not (omHasKey (fst e) taken))
       (useAdmittedRows defs True prog)
+    ++ preludeDefinerRows gctx mid
+
+-- The implicit prelude's tier: a row for each constrained prelude function the scope of
+-- [mid] binds, so no written import or own declaration of the name competes with it.
+-- Without the row, a call reads the source-blind bare table, where any module of the
+-- graph that exports a constrained function of that name answers first, imported or not.
+-- An unconstrained prelude function needs no row: no call to it takes a dictionary.
+preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
+preludeDefinerRows gctx mid = match gctx.markSetsRef.value
+  Some ms if not (isPreludeMid mid) =>
+    map (n => (n, ("core", n))) (preludeDictNamesIn ms mid)
+  _ => []
 
 -- one precedence TIER of the walk above — [wild] selects the wildcard-form rows or the
 -- named-form rows.  This is a precedence split, not a re-enumeration of the forms:
@@ -2832,8 +2844,8 @@ useAdmittedRows defs wild xs0 = go xs0
     go ((DUse _ path _) :: rest) = useDefinerRows defs wild path ++ go rest
     go (_ :: rest) = go rest
 
--- A written import of `core` is an explicit provenance like any other; only the implicit
--- prelude, which no `DUse` names, contributes no row.
+-- A written import of `core` is an explicit provenance like any other; the implicit
+-- prelude, which no `DUse` names, is `preludeDefinerRows`.
 --
 -- Rows are keyed by the LOCAL name, because that is the name the call site writes: under
 -- a member alias (`import m.{a as b}`) the call site says `b`.  A whole-module alias
@@ -3085,8 +3097,8 @@ mainSpellingsOf mctx envs marked =
 -- Masking `count` while checking `vector` (which declares an unconstrained `count`) deleted the
 -- PRELUDE's constrained `count` row from the accumulator, so every later module lost it and
 -- an ordinary `count (x => x > 1) [1, 2, 3]` in the entry panicked at `run`.  Prelude names
--- are the ones that expose it, because a name the implicit prelude binds is never an
--- "explicit import", so it can only ever be answered by this bare table.
+-- are exposed where nothing else answers for them: a name with no `importDefinersOf` row is
+-- answered by this bare table alone.
 --
 -- Restores by NAME from the accumulator's own previous value (still unwritten at the
 -- snapshot, which is this ref's only writer), appended AFTER the module's rows so

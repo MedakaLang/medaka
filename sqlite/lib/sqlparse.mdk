@@ -944,6 +944,7 @@ hasAgg (EIn x vs) = hasAgg x || any hasAgg vs
 -- A subquery is a SEPARATE query; its own aggregates are legal INSIDE it and are
 -- not the outer predicate's concern, so only the outer LHS is inspected.
 hasAgg (EInSubquery x _) = hasAgg x
+hasAgg (EInCells x _ _) = hasAgg x
 hasAgg (ECase whens els) = any hasAggPair whens || hasAggOpt els
 hasAgg (ECoalesce es) = any hasAgg es
 hasAgg (EFn _ args) = any hasAgg args
@@ -1019,6 +1020,10 @@ renderSqlExpr (EIn x vs) =
 -- back-edge into lib.sqlstmt — see the subquery-hole note at the top of the file).
 renderSqlExpr (EInSubquery x q) =
   "(\{renderSqlExpr x} IN (\{subqueryRenderHole.value q}))"
+-- Executor-only: a materialized subquery has no source text, so only its size
+-- shows.
+renderSqlExpr (EInCells x _ cells) =
+  "(\{renderSqlExpr x} IN (<\{length cells} rows>))"
 renderSqlExpr (ECase whens els) =
   "(CASE \{renderCaseWhensText whens}\{renderCaseElseText els}END)"
 renderSqlExpr (ECoalesce es) = "coalesce(\{join ", " (map renderSqlExpr es)})"
@@ -1124,6 +1129,8 @@ dumpExpr (EAgg fn (Some e)) = "EAgg \{debug fn} (Some (\{dumpExpr e}))"
 dumpExpr (ELike x pat) = "ELike (\{dumpExpr x}) (\{dumpExpr pat})"
 dumpExpr (EIn x vs) = "EIn (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
 dumpExpr (EInSubquery x q) = "EInSubquery (\{dumpExpr x}) (\{debug q})"
+dumpExpr (EInCells x aff cells) =
+  "EInCells (\{dumpExpr x}) (\{debug aff}) \{debug cells}"
 dumpExpr (ECase whens els) =
   "ECase [\{dumpCaseWhens whens}] \{dumpCaseElse els}"
 dumpExpr (ECoalesce es) = "ECoalesce [\{join ", " (map dumpExpr es)}]"

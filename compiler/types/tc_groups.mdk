@@ -1,6 +1,6 @@
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
 -- free-variable walk that forms groups, the value restriction and the recursive-value restriction
--- (`checkRecursiveValue`, `checkRecBindNonFunction`, the `eagerRefs` walk), group generalization,
+-- (`checkRecursiveValue`, `checkRecBindNonFunction`, `checkLetGroupCycles`), group generalization,
 -- goals required below (`requireGoalsBelow`) and the prerequisite walk over them
 -- (`nestedRequireGoals`), signature constraints.  The mark pass over groups and the write-back of
 -- its clauses are `tc_occurrence`.
@@ -35,7 +35,6 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   abstractSlotIds,
-  anyMember,
   boundTyvarIds,
   cohApply,
   containsI,
@@ -63,6 +62,7 @@ import types.tc_diag_text.{
   annotTooGeneralMsg,
   groundedSigVarMsg,
   letRecNonFunctionMsg,
+  localCyclicValueMsg,
   missingConstraintMsg,
   missingConstraintVecMsg,
   escapedSigVarsMsg,
@@ -127,6 +127,7 @@ import types.tc_solve_check.{
 }
 import types.tc_effects.{scopeRolesOf}
 import types.tc_grants.{clausesAt, clausesOf}
+import types.tc_init.{InitViolation(..), localCycles}
 import types.tc_occurrence.{ctorHeadShaped}
 import frontend.ast.{
   Arm(..),
@@ -165,8 +166,8 @@ import types.effect_bindings.{BindingSummary(..)}
 import types.effect_rows.{EffRow(..), pureRow}
 import map.{Map}
 import support.ordmap.{
-  omEmpty, omFromNames, omHasKey, omInsert, omLookup, omMapValues, omSize,
-  OrdMap
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup, omMapValues,
+  omSize, OrdMap
 }
 import types.effect_solver.{ScopeRoles(..)}
 import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
@@ -498,172 +499,40 @@ checkRecBindNonFunction mctx name e
   | otherwise =
     pushTypeErrorAt mctx TNonrecValueLet (exprLoc e) (letRecNonFunctionMsg name)
 
--- inferLetGroup's ELetGroup is DIFFERENT: it is the SAME node `where` clauses
--- desugar to (parser.mdk whereEol/whereTail/guard-arm-where — verified: no
--- `rec` keyword involved, no AST field distinguishing the two), and a `where`
--- group routinely bundles plain, NON-recursive value helpers alongside real
--- functions (e.g. stdlib/list.mdk's `split`: `where sepLen = length sep; go
--- ys = …` — sepLen never mentions itself or any sibling). Applying
--- checkRecBindNonFunction's blunt "not a lambda ⇒ reject" rule here false-
--- positived on exactly that (confirmed against the tree before landing this).
---
--- So this check is narrower and more precise instead of broader: a zero-param,
--- non-lambda clause is illegal only if its RHS EAGERLY (i.e. not deferred
--- behind a nested lambda) mentions itself or a NOT-YET-INSTALLED sibling — the
--- actual hazard (evalLetGroup pre-binds every member's cell to Ref VUnit and
--- installs each member's value in SOURCE ORDER, so an eager reference to a
--- cell installed BEFORE this one is already set — safe — while a reference to
--- itself or a cell installed AFTER this one reads stale VUnit — unsafe).
---
--- Concretely: for the clause at index i, only a self-or-FORWARD reference
--- (index >= i) is illegal; a BACKWARD reference (index < i) is the ordinary,
--- safe `where`-clause shape (`f x = b where a = x + 1; b = a + 100` — `b`
--- referencing the earlier `a` is fine, `a` referencing the later `b` would not
--- be). checkLetGroupBindsGo threads exactly that suffix: at each step the
--- current binding's own name is prepended to the REST of the list (every
--- sibling that installs after it), so "names" passed down is always "self +
--- forward", never "self + every sibling" — an earlier false-positive this
--- fixed (confirmed against the tree: it rejected working `where`-bound values
--- that only referenced an EARLIER sibling).
+-- A `where` group's values obey the rule top-level values do (language-design I3, read by
+-- `localCycles`): a value may not evaluate itself, directly or through a sibling function
+-- it calls, while it is computed, and may mention itself where that is read only when
+-- called.  Unlike a `let rec`, a group holds values that are not lambdas.
 export
-checkLetGroupBindsLocated : ModuleCtx -> List LetBind -> Unit
-checkLetGroupBindsLocated mctx = checkLetGroupBindsGo mctx
+checkLetGroupCycles : ModuleCtx -> List LetBind -> Unit
+checkLetGroupCycles mctx binds
+  | not (anyList letBindIsValue binds) = ()
+  | otherwise = match localCycles binds
+    [] => ()
+    violations =>
+      let locs = omFromPairs (map letBindLoc binds) omEmpty
+      each (reportLocalCycle mctx locs) violations
 
-checkLetGroupBindsGo : ModuleCtx -> List LetBind -> Unit
-checkLetGroupBindsGo _mctx [] = ()
-checkLetGroupBindsGo mctx ((LetBind name clauses _ _) :: rest) =
-  let selfAndForward = name :: map letBindName rest
-  checkClausesNonFunctionLocated mctx selfAndForward name clauses
-  checkLetGroupBindsGo mctx rest
+letBindIsValue : LetBind -> Bool
+letBindIsValue (LetBind _ clauses _ _) = allList clauseIsNonFunction clauses
 
-checkClausesNonFunctionLocated : ModuleCtx ->
-  List String ->
-  String ->
-  List FunClause ->
-  Unit
-checkClausesNonFunctionLocated mctx names name clauses
-  | allList clauseIsNonFunction clauses
-    && anyClauseEagerlyRefsGroup names clauses =
-    pushTypeErrorAt
-      mctx
-      TNonrecValueLet
-      (clausesLoc clauses)
-      (letRecNonFunctionMsg name)
-  | otherwise = ()
+letBindLoc : LetBind -> (String, Option Loc)
+letBindLoc (LetBind name clauses _ _) = (name, clausesSpanLoc clauses)
 
-anyClauseEagerlyRefsGroup : List String -> List FunClause -> Bool
-anyClauseEagerlyRefsGroup names clauses =
-  anyList (clauseEagerlyRefsGroup names) clauses
-
-clauseEagerlyRefsGroup : List String -> FunClause -> Bool
-clauseEagerlyRefsGroup names (FunClause _ rhs) = anyMember names (eagerRefs rhs)
-
-clausesLoc : List FunClause -> Option Loc
-clausesLoc [] = None
-clausesLoc ((FunClause _ rhs) :: _) = exprLoc rhs
+-- A local value has no purity violation: its effects are its enclosing body's.
+reportLocalCycle : ModuleCtx -> OrdMap (Option Loc) -> InitViolation -> Unit
+reportLocalCycle mctx locs (CyclicValue name path _) =
+  pushTypeErrorAt
+    mctx
+    TNonrecValueLet
+    (optionOr None (omLookup name locs))
+    (localCyclicValueMsg name path)
+reportLocalCycle _ _ (ImpureValue _ _ _) = ()
 
 -- The span of the first clause's right-hand side, unwrapped nodes included.
 clausesSpanLoc : List FunClause -> Option Loc
 clausesSpanLoc [] = None
 clausesSpanLoc ((FunClause _ rhs) :: _) = exprSpanLoc rhs
-
--- Names `e` reads WITHOUT first going under a lambda (a lambda DEFERS
--- evaluation, so a reference inside one cannot observe a still-uninstalled
--- letrec-group cell). Deliberately UNDER-approximates: an Expr shape not
--- explicitly handled falls to the catch-all `[]` (no eager reference
--- detected) rather than guessing — that can only make this check MORE
--- permissive than exhaustive coverage would, never less, so an unhandled
--- shape is a missed catch (no worse than status quo before #799's fix), not a
--- new false positive. Mirrors marker.mdk's collectVars (the DCE reference
--- walk) with ONE change: collectVars descends into ELam bodies (DCE needs
--- every eventually-reachable name); this stops at ELam (its body is deferred,
--- not eager).
-eagerRefs : Expr -> List String
-eagerRefs (EVar x) = [x]
-eagerRefs (ERef x _) = [x]
--- #2705: a marked occurrence is still a reference to the name (every driver marks
--- before inference now); dropping it here would make this check more permissive
--- than the un-marked tree it mirrors.
-eagerRefs (EMethodAt x _ _) = [x]
-eagerRefs (EDictAt x _ _) = [x]
-eagerRefs (EApp a b) = eagerRefs a ++ eagerRefs b
-eagerRefs (ELam _ _) = []
-eagerRefs (ELet _ _ _ e1 e2) = eagerRefs e1 ++ eagerRefs e2
-eagerRefs (ELetGroup bs e2) = flatMap eagerRefsLetBind bs ++ eagerRefs e2
-eagerRefs (EMatch e0 arms) = eagerRefs e0 ++ flatMap eagerRefsArm arms
-eagerRefs (EIf c t el) = eagerRefs c ++ eagerRefs t ++ eagerRefs el
-eagerRefs (EBinOp _ a b _) = eagerRefs a ++ eagerRefs b
-eagerRefs (EUnOp _ a _) = eagerRefs a
-eagerRefs (EInfix op a b) = op :: eagerRefs a ++ eagerRefs b
-eagerRefs (EFieldAccess e0 _ _) = eagerRefs e0
-eagerRefs (ERecordCreate _ _ fs) = flatMap eagerRefsFieldAssign fs
-eagerRefs (ERecordUpdate e0 fs _) =
-  eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
-eagerRefs (EVariantUpdate _ _ e0 fs) =
-  eagerRefs e0 ++ flatMap eagerRefsFieldAssign fs
-eagerRefs (EArrayLit es) = flatMap eagerRefs es
-eagerRefs (EListLit es) = flatMap eagerRefs es
-eagerRefs (ETuple es) = flatMap eagerRefs es
-eagerRefs (EIndex e0 i) = eagerRefs e0 ++ eagerRefs i
-eagerRefs (ERangeList lo hi _) = eagerRefs lo ++ eagerRefs hi
-eagerRefs (ERangeArray lo hi _) = eagerRefs lo ++ eagerRefs hi
-eagerRefs (ESlice e0 lo hi _) = eagerRefs e0 ++ eagerRefs lo ++ eagerRefs hi
-eagerRefs (EBlock stmts) = flatMap eagerRefsDoStmt stmts
-eagerRefs (EDo _ stmts) = flatMap eagerRefsDoStmt stmts
-eagerRefs (EAnnot e0 _) = eagerRefs e0
-eagerRefs (EHeadAnnot e0 _) = eagerRefs e0
-eagerRefs (EStringInterp parts) = flatMap eagerRefsInterp parts
-eagerRefs (EGuards arms) = flatMap eagerRefsGuardArm arms
-eagerRefs (ESection (SecRight _ e0)) = eagerRefs e0
-eagerRefs (ESection (SecLeft e0 _)) = eagerRefs e0
-eagerRefs (EAsPat _ e0) = eagerRefs e0
-eagerRefs (EOrPat es) = flatMap eagerRefs es
-eagerRefs (EMapLit _ kvs) = flatMap eagerRefsPair kvs
-eagerRefs (ESetLit _ es) = flatMap eagerRefs es
-eagerRefs (ELoc _ e) = eagerRefs e
-eagerRefs (EDoOrigin _ e) = eagerRefs e
-eagerRefs (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | ESection _) =
-  []
-
-eagerRefsLetBind : LetBind -> List String
-eagerRefsLetBind (LetBind _ clauses _ _) =
-  flatMap eagerRefsClauseAllPats clauses
-
--- Unlike the group-membership test above (which only examines zero-param
--- clauses), a NESTED ELetGroup's own function-form members are legitimately
--- deferred (their body only runs once applied) — so only fold in a nested
--- zero-param clause's refs eagerly; a nested function clause's body is safe
--- to skip, matching the ELam short-circuit above.
-eagerRefsClauseAllPats : FunClause -> List String
-eagerRefsClauseAllPats (FunClause [] rhs) = eagerRefs rhs
-eagerRefsClauseAllPats (FunClause _ _) = []
-
-eagerRefsArm : Arm -> List String
-eagerRefsArm (Arm _ gs body) = flatMap eagerRefsGuard gs ++ eagerRefs body
-
-eagerRefsGuard : Guard -> List String
-eagerRefsGuard (GBool e) = eagerRefs e
-eagerRefsGuard (GBind _ e) = eagerRefs e
-
-eagerRefsGuardArm : GuardArm -> List String
-eagerRefsGuardArm (GuardArm gs body) =
-  flatMap eagerRefsGuard gs ++ eagerRefs body
-
-eagerRefsFieldAssign : FieldAssign -> List String
-eagerRefsFieldAssign (FieldAssign _ e) = eagerRefs e
-
-eagerRefsDoStmt : DoStmt -> List String
-eagerRefsDoStmt (DoExpr e) = eagerRefs e
-eagerRefsDoStmt (DoBind _ e) = eagerRefs e
-eagerRefsDoStmt (DoLet _ _ _ e _) = eagerRefs e
-eagerRefsDoStmt _ = []
-
-eagerRefsInterp : InterpPart -> List String
-eagerRefsInterp (InterpExpr e) = eagerRefs e
-eagerRefsInterp _ = []
-
-eagerRefsPair : (Expr, Expr) -> List String
-eagerRefsPair (k, v) = eagerRefs k ++ eagerRefs v
 
 export
 groupNames : List (String, (List Pat, Expr)) -> OrdMap Unit -> List String
