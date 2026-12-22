@@ -142,6 +142,7 @@ import types.tc_solve_givens.{
   goalGivenAt,
   noteAssumption,
   predicateSlotKnownArgs,
+  predicateSupers,
   projectedGivenOf,
   slotStates,
 }
@@ -1705,31 +1706,15 @@ goalAnsweredBy gctx answered iface args =
           (superGoalClosure gctx (fst g) (snd g)))
     answered
 
--- The goals of [iface]'s supers at [args], transitively, each interface once, so a
--- cyclic super graph (rejected by W1) still ends.
+-- The goals of [iface]'s supers at [args], transitively, each predicate once
+-- (`predicateSupers`).
 export
 superGoalClosure : GraphCtx ->
   IfaceRef ->
   List Mono ->
   List (IfaceRef, List Mono)
 superGoalClosure gctx iface args =
-  superGoalClosureGo gctx [(iface, args)] [iface] []
-
-superGoalClosureGo : GraphCtx ->
-  List (IfaceRef, List Mono) ->
-  List IfaceRef ->
-  List (IfaceRef, List Mono) ->
-  List (IfaceRef, List Mono)
-superGoalClosureGo _gctx [] _ acc = reverse acc
-superGoalClosureGo gctx ((iface, args) :: rest) seen acc =
-  let step =
-    st sg => match sg
-      (sup, Some supArgs) if not (anyList (sameIfaceDecl sup) (fst st)) =>
-        (sup :: fst st, (sup, supArgs) :: snd st)
-      _ => st
-  let (seen2, found) = fold step (seen, []) (directSuperGoals gctx iface args)
-  let fresh = reverse found
-  superGoalClosureGo gctx (rest ++ fresh) seen2 (found ++ acc)
+  map (n => (n.superIface, n.superPayload)) (predicateSupers gctx iface args)
 
 export
 reqToObligation : ModuleCtx ->

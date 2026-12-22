@@ -399,7 +399,12 @@ Notes.
   instance's own context
   (`test/run_check_agreement_fixtures/accept_given_reduced_through_instance.mdk`).
 - **`super`** is pure projection into the nested record — never a re-resolution.
-  It is the formal meaning of `requires` on an interface.
+  It is the formal meaning of `requires` on an interface. `super(C)` is a set of
+  predicates, not of interfaces: `interface C a b requires R a, R b` has two
+  superinterfaces, each owed where a `C` dictionary is built and each projected
+  from one that is given
+  (`test/run_check_agreement_fixtures/reject_super_second_argument.mdk`,
+  `test/run_check_agreement_fixtures/accept_super_second_argument.mdk`).
 - **`inst`** is the only rule that *builds* a fresh dictionary. It selects the
   goal's **unique most-specific matching instance** `I` and resolves to *`I`'s*
   evidence: it recursively discharges **`I`'s own
