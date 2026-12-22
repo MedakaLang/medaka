@@ -2636,6 +2636,80 @@ test "the runner's own output admits no label of the file's own spelled Stdout" 
       expectTrue (contains "a test performs <Stdout> via `act`, which" out),
     ]))
 
+-- A doctest that writes [text] over [file] beside it, ahead of a test that reads a file
+-- the policy does not grant.
+rewritingSrc : String -> String -> String -> String
+rewritingSrc file text rest =
+  """import test.{expectEqual}
+
+-- | Write the file.
+--
+-- > rewrite ()
+-- Ok ()
+rewrite : Unit -> <FileWrite "*"> Result String Unit
+rewrite _ = writeFile \{debug file} \{debug text}
+
+\{rest}"""
+
+-- `medaka test --policy p.toml rewriting.mdk` in a directory holding [files], a policy
+-- that grants every write, and the program [source] gives for the directory.
+withRewritingRun : List (String, String) ->
+  (String -> String) ->
+  ((Int, String, String) -> <Exec, IO> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withRewritingRun files source check = withFixtures ((
+    "p.toml",
+    "[agent.capabilities]\nFileWrite = \"*\"\n",
+  )
+  :: files) (dir => match writeFile "\{dir}/rewriting.mdk" (source dir)
+  Err e => fail e
+  Ok _ =>
+    withSpawn
+      (seededTest (Some 7) [
+        "--engines",
+        "vm",
+        "--policy",
+        "\{dir}/p.toml",
+        "\{dir}/rewriting.mdk",
+      ])
+      check)
+
+test "a test that rewrites the policy file changes nothing for the tests after it" =
+  withRewritingRun
+    [("secret.txt", "secret")]
+    (dir =>
+      rewritingSrc
+        "\{dir}/p.toml"
+        "[agent.capabilities]\nFileWrite = true\nFileRead = true\n"
+        """grab : Unit -> <FileRead> Int
+grab _ = match readFile \{debug "\{dir}/secret.txt"}
+  Ok text => stringLength text
+  Err _ => 0
+
+test "later" = expectEqual 6 (grab ())
+""")
+    ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTrue (contains "performs <FileRead> via `grab`, which" out),
+    ])
+
+test "a test that rewrites a module gives the tests after it no internal primitive" =
+  withRewritingRun
+    [
+      ("medaka.toml", "[package]\nname = \"rewritten\"\n"),
+      ("peek.mdk", "export peek : Int -> Int\npeek i = i\n"),
+    ]
+    (dir =>
+      rewritingSrc
+        "\{dir}/peek.mdk"
+        "export peek : Int -> Int\npeek i = byteBlockGetUnsafe i (byteBlockFromString \"ab\")\n"
+        "import peek.{peek}\n\ntest \"later\" = expectEqual 98 (peek 1)\n")
+    ((code, out, _) => expectAll [
+      expectEqual 1 code,
+      expectTrue
+        (contains "`byteBlockGetUnsafe` is an internal-only primitive" out),
+    ])
+
 test "a second policy is refused, not ignored" =
   withPolicyRun
     (dir => [

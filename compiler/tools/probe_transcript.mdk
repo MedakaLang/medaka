@@ -89,27 +89,33 @@ export
 testSeedRef : Ref (Option Int)
 testSeedRef = Ref None
 
--- The policy file `medaka test --policy` was given: one per run, as the seed
--- is.  The build of a VM probe is held to it, and a per-file child is given
--- the flag again.
+-- A policy file as the run read it: the name it was given by, and its text.
+public export data PolicySource = PolicySource {
+  psFile : String,
+  psText : String,
+}
+
+-- The policy `medaka test --policy` was given: one per run, as the seed is.  The build
+-- of a VM probe is held to it, and a per-file child is given it again.  A child is
+-- handed the text and reads no file: a test that has run by then may have written one.
 export
-testPolicyRef : Ref (Option String)
+testPolicyRef : Ref (Option PolicySource)
 testPolicyRef = Ref None
 
 -- The flag as a spawned `medaka test` reads it.
 export
 policyFlagArgs : Unit -> List String
 policyFlagArgs _ = match !testPolicyRef
-  Some path => ["--policy", path]
+  Some policy => ["--policy", policy.psFile, "--policy-text", policy.psText]
   None => []
 
 -- The words that open a VM probe build, as the worker (`runVmProbeCmd`) reads
--- them: `build`, or `build-held <policy>` for a run held to a policy.  The
+-- them: `build`, or `build-held <file> <text>` for a run held to a policy.  The
 -- worker's arguments are positional, so the policy is a word and not a flag.
 export
 probeBuildWords : Unit -> List String
 probeBuildWords _ = match !testPolicyRef
-  Some path => ["build-held", path]
+  Some policy => ["build-held", policy.psFile, policy.psText]
   None => ["build"]
 
 export

@@ -8,7 +8,7 @@
 
 import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
-import tools.probe_transcript.{testPolicyRef}
+import tools.probe_transcript.{PolicySource(..), testPolicyRef}
 import tools.run_policy.{readPolicy}
 import support.util.{filterList, joinWith, anyList}
 import support.path.{hostTextAt}
@@ -137,6 +137,11 @@ testArgSpec =
       value ["--cases"] "N" "property cases per test",
       value ["--policy"] "FILE" "policy the vm engine's run is held to",
       internal
+        (value
+          ["--policy-text"]
+          "TEXT"
+          "INTERNAL: the text the run that spawned this one read from the policy file"),
+      internal
         (switch
           ["--eval-worker"]
           "INTERNAL: run the isolated interpreter worker"),
@@ -193,7 +198,8 @@ parseTestEngines a = match (flagValue "--engines" a, flag "--native" a)
 -- program that nothing holds, and the tree evaluator starts no subprocess.  So
 -- the flag is refused unless `vm` is the only engine, where letting it apply
 -- to some engines would report tests as held that were not.  The file is read
--- here, so a policy that cannot be read fails a run that builds no probe too.
+-- here, so a policy that cannot be read fails a run that builds no probe too, and it is
+-- read once: the processes the run spawns are given its text (`policyFlagArgs`).
 export
 adoptTestPolicy : Args -> List Engine -> <IO> Result String Unit
 adoptTestPolicy a engines = match flagValues "--policy" a
@@ -203,13 +209,15 @@ adoptTestPolicy a engines = match flagValues "--policy" a
     if not (onlyVm engines) then
       Err
         "--policy holds a run on the vm engine only, and this run's engines are \{joinWith ", " (map engineName engines)}; pass `--engines vm` with it"
-    else match readFile path
+    else match (optionOrElse
+      (_ => readFile path)
+      (map Ok (flagValue "--policy-text" a)))
       Err reason =>
         Err "cannot read the policy \{path}: \{hostTextAt path reason}"
       Ok text => match readPolicy path text
         Err reason => Err "the policy \{reason}"
         Ok _ =>
-          testPolicyRef := Some path
+          testPolicyRef := Some PolicySource { psFile = path, psText = text }
           Ok ()
 
 onlyVm : List Engine -> Bool
