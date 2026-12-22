@@ -1,0 +1,139 @@
+import frontend.ast.{Addr(..), Lit(..), Pat(..), noBinderId, noDeclLoc}
+import ir.core_ir.{CBind(..), CClause(..), CExpr(..), mkApp}
+import ir.core_ir_eval.{cevalMainOf}
+import ir.core_ir_lower.{lowerTypedProgramWith}
+import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
+import ir.core_opt_unfold_test.{elaboratedWith}
+import ir.let_group.{nestLetGroup}
+import support.util.{setRefName}
+import test.{Expectation, expectAll, expectEqual}
+import types.extern_source.{runtimeExternSymbol}
+-- Sibling test module for `compiler/ir/let_group.mdk` ([P-TEST-SIBLING]).
+--
+-- `expectNested` compares the group a list of hand-built bindings becomes with the Core
+-- written out for it; `answerOf` lowers a whole program and runs it on the Core IR
+-- interpreter.
+
+local : String -> CExpr
+local x = CVar x AGlobal
+
+pattern : String -> Pat
+pattern x = PVar x noDeclLoc noBinderId
+
+value : String -> CExpr -> CBind
+value name rhs = CBind name [CClause [] rhs] noDeclLoc noBinderId
+
+fn : String -> CExpr -> CBind
+fn name rhs = CBind name [CClause [PWild] rhs] noDeclLoc noBinderId
+
+delayed : CExpr -> CExpr
+delayed = CLam [PWild]
+
+-- [rest] where `v$cell` is a new cell.
+withCell : CExpr -> CExpr
+withCell = CLet False (pattern "v$cell") (callExtern "Ref" [CLit LUnit])
+
+-- [rest] after `v` is written into its cell.
+stored : CExpr -> CExpr
+stored = CLet False PWild (callExtern setRefName [local "v$cell", local "v"])
+
+readCell : CExpr
+readCell = CFieldAccess (local "v$cell") "value" "" (-1)
+
+callExtern : String -> List CExpr -> CExpr
+callExtern name = mkApp (local (runtimeExternSymbol name))
+
+body : CExpr
+body = local "v"
+
+expectNested : CExpr -> List CBind -> Expectation
+expectNested expected binds =
+  expectEqual
+    (cexprSexp defaultSexpMode expected)
+    (cexprSexp defaultSexpMode (nestLetGroup binds body))
+
+test "functions and values are separate groups, in the order given" =
+  let base = value "base" (local "x")
+  let more = value "more" (local "base")
+  let f = fn "f" (local "g")
+  let g = fn "g" (local "more")
+  let last = value "last" (mkApp (local "f") [local "x"])
+  expectNested (CLetGroup
+    [base, more]
+    (CLetGroup [f, g] (CLetGroup [last] body))) [
+    base, more, f, g, last
+  ]
+
+test "a group of functions, or of values in order, is left as it is" =
+  let functions = [fn "f" (local "g"), fn "g" (local "f")]
+  let values = [value "a" (local "x"), value "b" (local "a")]
+  expectAll [
+    expectNested (CLetGroup functions body) functions,
+    expectNested (CLetGroup values body) values,
+  ]
+
+test "a lambda that reads itself does so through a cell" = expectNested
+  (withCell (CLetGroup [value "v" (delayed readCell)] (stored body)))
+  [value "v" (delayed (local "v"))]
+
+test "a value that reads itself does so through a cell; a later one reads it" =
+  let later = value "w" (local "v")
+  expectNested (withCell
+    (CLetGroup
+      [value "v" (CTuple [delayed readCell])]
+      (stored (CLetGroup [later] body)))) [
+    value "v" (CTuple [delayed (local "v")]),
+    later,
+  ]
+
+test "a function installed before the value it reads goes through the cell" = expectNested
+  (withCell
+    (CLetGroup
+      [fn "f" readCell]
+      (CLetGroup [value "v" (CTuple [local "f"])] (stored body))))
+  [fn "f" (local "v"), value "v" (CTuple [local "f"])]
+
+test "a binder that spells the value's name hides it" = expectAll [
+  expectNested (CLetGroup
+    [value "v" (CLet False (pattern "v") (local "x") (local "v"))]
+    body) [
+    value "v" (CLet False (pattern "v") (local "x") (local "v")),
+  ],
+  expectNested (withCell
+    (CLetGroup
+      [value "v" (CTuple [CLam [pattern "v"] (local "v"), delayed readCell])]
+      (stored body))) [
+    value "v" (CTuple [CLam [pattern "v"] (local "v"), delayed (local "v")]),
+  ],
+]
+
+test "functions that name each other across a value are installed first" =
+  let h = value "v" (delayed (local "f"))
+  expectNested (withCell
+    (CLetGroup [fn "f" readCell] (CLetGroup [h] (stored body)))) [
+    h,
+    fn "f" (local "v"),
+  ]
+
+answerOf : String -> String
+answerOf source =
+  let (decls, facts) =
+    elaboratedWith
+      "data Box = Box (Int -> Int)\nopen : Box -> Int -> Int\nopen (Box h) n = h n\n"
+      "letgroup"
+      source
+  cevalMainOf facts decls (lowerTypedProgramWith facts decls)
+
+-- helper 3 calls down through the box that holds it to helper 0, which is 7.
+test "the Core IR interpreter runs a value whose cycle passes a function" =
+  expectEqual
+    "7"
+    (answerOf
+      """
+f : Int -> Int
+f x = helper 3
+  where
+    helper n = if n <= 0 then x else open b (n - 1)
+    b = Box helper
+main = f 7
+""")

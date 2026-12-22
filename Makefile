@@ -213,7 +213,7 @@ inlang-types:
 ## The Core IR walk rewrites, folds and collects binders over every `CExpr`
 ## constructor; no entry imports this sibling.
 inlang-ir-core-tests:
-	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk
+	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:

@@ -1,0 +1,12 @@
+-- §6.3 D3, the `where` twin of `determine-bytes-index-literal-let.mdk`.  No type of
+-- the component mentions `?v` of `Index Bytes Int ?v`, so the `where` hands it to
+-- `isCr`'s boundary, whose determination fixes `?v = U8` before the literal defaults.
+-- Hand-derived: byte 0 of [13, 10] is 13, so `hit` is True on all three verbs.
+import bytes.{Bytes, fromArrayAssumeByteDomain}
+
+isCr : Bytes -> Int -> Bool
+isCr input pos = hit
+  where
+    hit = input[pos] == 13
+
+main = println (isCr (fromArrayAssumeByteDomain [|13, 10|]) 0)

@@ -107,6 +107,7 @@ mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeSubstPreferConcrete : List (String, Mono) -> List (String, Mono) -> List (String, Mono)
 minLevelOf : List (Ref Effvar) -> Int
 monoArgUnboundIds : Mono -> List Int
+monoArrowUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
 monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool

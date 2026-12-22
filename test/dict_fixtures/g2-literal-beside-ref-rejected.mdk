@@ -1,0 +1,8 @@
+-- §4.1 G2: a literal beside a mutable cell does not make the construction a value.
+-- `p` holds one cell, so it is monomorphic: writing it at Int and at String is a
+-- located reject, never a list holding both.
+main =
+  let p = (1, Ref [])
+  snd p := [1]
+  snd p := ["a"]
+  println (fst p)

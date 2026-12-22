@@ -200,8 +200,8 @@
 #   * `sources`  — each `case` arm's path pattern(s), attached to every gate
 #     the arm's `add '<pattern>'` calls resolve to (run_gates.sh's two-glob
 #     rule); plus the self-run arm (a changed gate script runs itself), the
-#     manifest-derived `<project>/*` arm, the second-pass snapshot/selfproc
-#     loop, and `need_fixpoint` (compiler/backend/* -> selfcompile_fixpoint).
+#     manifest-derived `<project>/*` arm, and the second-pass snapshot/selfproc
+#     loop.
 #   * `corpus`   — preflight's own fixture-consumer derivation (`_consumes`:
 #     a live, non-comment, word-bounded reference to the directory in the gate
 #     script or in one script it invokes) run over the same candidate universe.
@@ -3783,7 +3783,7 @@ kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/selfcompile_build_fixpoint.sh"
 oracles = []
-sources = []
+sources = ["compiler/backend/*", "compiler/medaka.toml", "compiler/seed/emitter.ll.gz", "test/refresh_seed.sh"]
 corpus = []
 toolchain = ["clang"]
 prepare = []
@@ -3794,13 +3794,13 @@ name = "selfcompile_fixpoint"
 area = "backend"
 shard = "other-job"
 project = "compiler"
-tiers = ["merge"]
+tiers = ["nightly"]
 cost = "heavy"
 kind = "exec"
 migration = "shell:trust-anchor"
 run = "test/selfcompile_fixpoint.sh"
 oracles = []
-sources = ["compiler/backend/*"]
+sources = []
 corpus = []
 toolchain = ["clang"]
 prepare = []

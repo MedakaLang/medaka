@@ -9064,9 +9064,9 @@ argLoadPosition i = [
 -- didn't.  Fix: evaluate a value binding's rhs at the use site into its local, and hand
 -- the value to the lifted members as an ordinary CAPTURE (it joins groupCaps, so each
 -- member loads it from $env exactly like any enclosing free var).  Values are computed
--- before the closures because the closures capture them — so a value binding whose rhs
--- calls a sibling FUNCTION is the one shape this cannot tie, and it is rejected
--- precisely rather than miscompiled (llvm_emit rejects the mirror case in emitKnotRun).
+-- before the closures because the closures capture them, so a value that names a sibling
+-- function cannot be tied here and is refused; `ir/let_group.mdk` puts such a value in a
+-- group inside the function's, so the lowering produces none.
 -- #314: a block-statement function-`let` (`let go i = … go …`) — a single
 -- self-recursive LOCAL function that the CBlock emitters (emitBlockTail /
 -- emitBlockRef) would otherwise lower as a plain `CLam` capture, leaving the

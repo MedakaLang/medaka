@@ -70,9 +70,6 @@ mark wrong. They are pinned because with `ENGINES_EVAL=off` (the merge tier) the
 VM's output would otherwise have nothing to be compared with. Both values were
 worked out by hand from the fixture's `main`: 22507370 and 321321.
 
-`engine/where_any_order` is pinned under the same exception: only wasm is ledgered, and it
-refuses to build the fixture.
-
 ## The four seed pins
 
 All four are `test/llvm_fixtures/` fixtures, hand-verified against their own

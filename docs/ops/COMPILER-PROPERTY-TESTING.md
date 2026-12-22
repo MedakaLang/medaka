@@ -160,23 +160,18 @@ asserts.
 
 | Clause | Disposition | Oracle |
 | --- | --- | --- |
-| HM-CORE §1 gen-value, top level | pin #3949 (eval and native) on prop `a top-level binding generalizes iff its expression is a syntactic value` (flat and module routes); passing prop `a literal-free top-level binding generalizes iff its expression is a syntactic value` | G2 value grammar transcribed as `isSyntacticValue`; the shape's type from the harness typing model |
-| HM-CORE §1 clause 1, binding groups | pin #3949 (eval and native) on prop `membership in a binding group grants no generalization exemption`; passing prop `a literal-free binding group member gets no generalization exemption` | Same grammar, applied to a member of a two-member group |
-| HM-CORE §1 clause 2, signatures | pin #3949 (eval and native) on prop `a type signature grants no generalization exemption`; passing prop `a type signature grants a literal-free binding no generalization exemption` | Same grammar under the shape's principal signature |
+| HM-CORE §1 gen-value, top level | prop `a top-level binding generalizes iff its expression is a syntactic value` (flat and module routes) | G2 value grammar transcribed as `isSyntacticValue`; the shape's type from the harness typing model |
+| HM-CORE §1 clause 1, binding groups | prop `membership in a binding group grants no generalization exemption` | Same grammar, applied to a member of a two-member group |
+| HM-CORE §1 clause 2, signatures | prop `a type signature grants no generalization exemption` | Same grammar under the shape's principal signature |
 | HM-CORE §1 clause 3, partial application | prop `a partial application is expansive and its eta-expansion is a value` | Clause 3 text; a clause with a parameter is a lambda |
-| HM-CORE §1 clause 4, `T-SIG-OVER-EXPANSIVE` | pin #3949 (eval and native) on prop `a polymorphic signature over an expansive body is T-SIG-OVER-EXPANSIVE`; passing prop `a polymorphic signature over an expansive literal-free body is T-SIG-OVER-EXPANSIVE`; test `a variable under a constrained signature is a value` | Clause 4 text: a definition-site error, never a narrowing to the first use |
+| HM-CORE §1 clause 4, `T-SIG-OVER-EXPANSIVE` | prop `a polymorphic signature over an expansive body is T-SIG-OVER-EXPANSIVE`; test `a variable under a constrained signature is a value` | Clause 4 text: a definition-site error, never a narrowing to the first use |
 | HM-CORE §1, decision by syntax | prop `renaming binders preserves the value restriction's verdict` | Alpha-equivalent programs have the same verdict and codes |
-| DICT §4.1 G2, local binder | pin #3949 (eval and native) on prop `a local let generalizes iff its expression is a syntactic value`; passing prop `a literal-free local let generalizes iff its expression is a syntactic value` | G2 value grammar, at a block `let` |
+| DICT §4.1 G2, local binder | prop `a local let generalizes iff its expression is a syntactic value` | G2 value grammar, at a block `let` |
 | HM-CORE §1 clause 3 versus G2, partial constructor application (`Pair s`) | interpretation, awaiting Val's ruling: the laws count it a value, reading G2's "an application of a data constructor … all parts values"; clause 3's "partial application is expansive … even when its head is a function of greater arity" reads the other way, and the spec does not say which governs a constructor | n/a |
 | HM-CORE §1, a bare unapplied `Ref` | open spec question, not generated: whether the bare mutable-cell constructor is a value is undecided, so the shapes only apply `Ref` | n/a |
 
 The HM-CORE §1 and G2 rows live in
 [hm_value_restriction_property_test.mdk](../../compiler/types/hm_value_restriction_property_test.mdk).
-A pin matches a law by name only, so a pinned law cannot report a second
-regression in its clause. Each law pinned to #3949 therefore has a live twin
-over the same shapes with every integer literal replaced by a string literal
-(`literalFree`), which #3949 cannot reach and which keeps values and
-non-values alike.
 
 | Clause | Disposition | Oracle |
 | --- | --- | --- |
@@ -204,7 +199,7 @@ verdicts and every transformation over the enumerated domains.
 | Clause | Disposition | Oracle |
 | --- | --- | --- |
 | HM-CORE §2/§4 principality (#2555) | prop `re-annotating a binding with its inferred scheme is accepted and re-infers it` | Damas-Milner principal type: the inferred scheme equals the harness typing model's type up to renaming (`alphaEquiv`), and annotating with it re-infers it |
-| HM-CORE §2/§4 with an integer literal (#2555) | prop `a binding containing an integer literal is principal and generalizes`; pin #3949 (eval and native) | Same rules; a literal is a syntactic value (HM-CORE §1) |
+| HM-CORE §2/§4 with an integer literal (#2555) | prop `a binding containing an integer literal is principal and generalizes` | Same rules; a literal is a syntactic value (HM-CORE §1) |
 | HM-CORE §3 symmetry (#2555) | prop `swapping the operands of an equation-forcing construct keeps its verdict` | Robinson unification model over generated types: each operand order's verdict is whether a unifier exists |
 | HM-CORE §3 occurs check (#2555) | prop `an equation between a type and a proper part of itself is rejected` | `α = C[α]` with non-empty `C`, or self-application, has no unifier in the model; a `let` alias of a lambda-bound variable quantifies nothing |
 | HM-CORE §4 instantiation (#2555) | prop `a generalized binding is usable at two distinct instances and at no non-instance` | Instances are substitutions of the scheme's variables; a repeated variable sent to two types is no instance |

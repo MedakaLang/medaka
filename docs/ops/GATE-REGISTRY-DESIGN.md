@@ -33,9 +33,9 @@ the three known-gap issues — `medaka gate explain <path>` and
 set for every path **except 20 instances in 5 classes, all of them the registry
 selecting MORE, none of them the registry selecting less.** The five:
 
-1. `compiler/backend/*` → `selfcompile_fixpoint`. preflight runs it out-of-band via
-   its `need_fixpoint` flag, so it never appears on a `GATE` line; the registry records
-   it as the path trigger it is.
+1. `compiler/backend/*` → the self-compile fixpoint, which preflight ran outside its
+   gate list. Closed 2026-12-22: preflight derives `selfcompile_build_fixpoint` as a
+   `GATE` line and the registry carries the same paths.
 2. `sqlite/**` → `wasm/diff_sqlite` and 3. `gzip/**` → `wasm/diff_gzip`: the #2179
    reverse edge, which preflight does not have at all. This is the edge the registry
    exists to make legible.
