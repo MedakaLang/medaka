@@ -38,6 +38,7 @@ finalizeNumBoundary : DynCtx -> NumBoundary -> List Mono
 fixesDeclaredVariable : ModuleCtx -> Map String Unit -> IfaceRef -> List Mono -> Bool
 funSlotTableAfterPass : ModuleCtx -> Map String Unit -> FunSlotTable -> FunSlotTable
 gateRefutes : ModuleCtx -> IfaceRef -> List Mono -> Bool
+gateRefutesSigned : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalResiduals : SiteCtx -> ReqWalk -> Map String Unit -> (IfaceRef -> List Mono -> Bool) -> (IfaceRef -> List Mono -> Bool) -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 goalSatisfiable : ModuleCtx -> Map String Unit -> UObligation -> List Mono -> Bool
 goalSatisfiableAfterDefault : ModuleCtx -> ArmedGuard -> Int -> UObligation -> Bool

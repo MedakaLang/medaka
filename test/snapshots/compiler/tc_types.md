@@ -1,5 +1,5 @@
 # META
-source_lines=3920
+source_lines=3922
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3239,6 +3239,8 @@ public export data WrittenContext = WrittenContext {
   wcRigid : OrdMap Unit,
   -- the givens the body's scope does not hold yet
   wcGivens : List PredicateSlot,
+  -- the goals another check of the body reports
+  wcReported : IfaceRef -> List Mono -> Bool,
 }
 
 -- A super goal a goal's construction builds, entered on the walk that reached the goal.
@@ -4168,7 +4170,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))) ())
 (DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos))) ())
-(DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) ())
+(DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "wcReported" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))) ())
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
@@ -4466,7 +4468,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))) ())
 (DData Public "DeclaringBinder" () ((variant "DeclaredBySignature" (ConPos)) (variant "DeclaredByMethod" (ConPos (TyCon "String") (TyCon "Ty"))) (variant "DeclaredByAnnotation" (ConPos))) ())
-(DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) ())
+(DData Public "WrittenContext" () ((variant "WrittenContext" (ConNamed (field "wcBinder" (TyCon "DeclaringBinder")) (field "wcVarMaps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))) (field "wcVars" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcRigid" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "wcGivens" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "wcReported" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))))) ())
 (DData Public "SuperGoalEntry" () ((variant "SuperGoalEntry" (ConNamed (field "sgWalk" (TyCon "ReqWalk")) (field "sgIface" (TyCon "IfaceRef")) (field "sgArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DData Public "ScopedImplMethod" () ((variant "ScopedImplMethod" (ConNamed (field "simMethod" (TyCon "ImplMethod")) (field "simScope" (TyCon "ScopeId"))))) ())
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())

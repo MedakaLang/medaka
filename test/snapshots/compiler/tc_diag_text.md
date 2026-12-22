@@ -1,5 +1,5 @@
 # META
-source_lines=1914
+source_lines=1919
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -1607,6 +1607,11 @@ boxedLitPatHelp : String -> String
 boxedLitPatHelp lit = "compare in a guard instead: `x if x == \{lit}`"
 
 export
+annotationRowMsg : Ty -> String
+annotationRowMsg ty =
+  "the row of `\{ppTy ty}` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"
+
+export
 annotTooGeneralMsg : Ty -> String
 annotTooGeneralMsg ty =
   "type annotation `"
@@ -2388,6 +2393,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "boxedLitPatMsg" ((PVar "tag") (PVar "lit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the literal pattern `")) (EApp (EVar "$core.display") (EVar "lit"))) (ELit (LString "` cannot match "))) (EApp (EVar "$core.display") (EIf (EApp (EVar "isI64Head") (EVar "tag")) (ELit (LString "an")) (ELit (LString "a"))))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "`; compare in a guard instead"))))
 (DTypeSig true "boxedLitPatHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "boxedLitPatHelp" ((PVar "lit")) (EBinOp "++" (EBinOp "++" (ELit (LString "compare in a guard instead: `x if x == ")) (EApp (EVar "$core.display") (EVar "lit"))) (ELit (LString "`"))))
+(DTypeSig true "annotationRowMsg" (TyFun (TyCon "Ty") (TyCon "String")))
+(DFunDef false "annotationRowMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row of `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"))))
 (DTypeSig true "annotTooGeneralMsg" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "annotTooGeneralMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "type annotation `")) (EApp (EVar "ppTy") (EVar "ty"))) (ELit (LString "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"))))
 (DTypeSig true "requiresUnroutedMsg" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))
@@ -2961,6 +2968,8 @@ helpedKey msg help = "\{msg}\t+help\t\{help}"
 (DFunDef false "boxedLitPatMsg" ((PVar "tag") (PVar "lit")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the literal pattern `")) (EApp (EVar "$core.display") (EVar "lit"))) (ELit (LString "` cannot match "))) (EApp (EVar "$core.display") (EIf (EApp (EVar "isI64Head") (EVar "tag")) (ELit (LString "an")) (ELit (LString "a"))))) (ELit (LString " `"))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString "`; compare in a guard instead"))))
 (DTypeSig true "boxedLitPatHelp" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "boxedLitPatHelp" ((PVar "lit")) (EBinOp "++" (EBinOp "++" (ELit (LString "compare in a guard instead: `x if x == ")) (EApp (EVar "$core.display") (EVar "lit"))) (ELit (LString "`"))))
+(DTypeSig true "annotationRowMsg" (TyFun (TyCon "Ty") (TyCon "String")))
+(DFunDef false "annotationRowMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "the row of `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString "` bounds nothing here: a row bounds the calls of a function, and the annotated expression is not one; write the row on the signature of the function around it, or annotate a function and call it"))))
 (DTypeSig true "annotTooGeneralMsg" (TyFun (TyCon "Ty") (TyCon "String")))
 (DFunDef false "annotTooGeneralMsg" ((PVar "ty")) (EBinOp "++" (EBinOp "++" (ELit (LString "type annotation `")) (EApp (EVar "ppTy") (EVar "ty"))) (ELit (LString "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"))))
 (DTypeSig true "requiresUnroutedMsg" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String"))))

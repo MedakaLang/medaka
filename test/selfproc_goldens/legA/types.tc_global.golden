@@ -63,6 +63,7 @@ firstImplMethodLoc : List ImplMethod -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
 globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
 graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
+headCheckReports : ModuleCtx -> MethodBodyKind -> IfaceRef -> List Mono -> Bool
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String
@@ -102,6 +103,7 @@ methodBodyHeadMonos : MethodBodyKind -> List Mono
 methodConstraintSlotIds : List String -> Ty -> List (String, Mono) -> List Int
 methodLevelConstraintMonos : List String -> Ty -> List (String, Mono) -> List Mono
 narrowedImplHead : String -> ImplBodySite -> String
+noInstanceUnifies : ModuleCtx -> IfaceRef -> List Mono -> Bool
 noteImplMethods : ModuleCtx -> List (String, Mono) -> List Ty -> ImplSource -> List ScopedImplMethod -> Unit
 numCallObls : GraphCtx -> List UObligation -> List UObligation
 numChannelRootSet : List UObligation -> List Mono -> Map String Unit
