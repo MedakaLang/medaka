@@ -64,6 +64,26 @@ STACK_SIZE="${STACK_SIZE:-0x20000000}"
 # this figure indefinitely.
 # (Not applied to the parallel oracle build, where 10× the RSS causes memory
 # pressure that erases the win — see test/build_oracles.sh.) User env value wins.
+# The stdlib package emit is bound by collection at that size and takes its own,
+# PKG_HEAP. CPU seconds and peak RSS of that emit: 1 GiB 48 / 1.6 GB, 2 GiB 32 /
+# 2.4 GB, 3 GiB 24 / 3.4 GB, 4 GiB 20 / 4.5 GB; a GC_FREE_SPACE_DIVISOR of 2 gains
+# nothing over the runtime's 1. 3 GiB, because the package emit runs beside the CLI
+# emit (about 9 GB together) and this box runs two builds: a machine of 14 GiB or
+# more with 10 GiB available (macOS has no such figure, so there the total alone
+# decides). The CLI graph keeps 1 GiB: 4 GiB would save it 3% of its instructions
+# and about 10% of its CPU for another 1.1 GB. A GC_INITIAL_HEAP_SIZE in the
+# environment wins for both.
+pkg_heap_default() {
+  if [ -r /proc/meminfo ]; then
+    awk '/^MemTotal:/ { total = $2 } /^MemAvailable:/ { free = $2 }
+      END { print (total >= 14680064 && free >= 10485760) ? "3221225472" : "1073741824" }' /proc/meminfo
+  elif _mem="$(sysctl -n hw.memsize 2>/dev/null)" && [ "${_mem:-0}" -ge 15032385536 ]; then
+    echo 3221225472
+  else
+    echo 1073741824
+  fi
+}
+PKG_HEAP="${GC_INITIAL_HEAP_SIZE:-$(pkg_heap_default)}"
 export GC_INITIAL_HEAP_SIZE="${GC_INITIAL_HEAP_SIZE:-1073741824}"
 OUT="${1:-$ROOT/medaka}"
 EMITTER="$ROOT/medaka_emitter"
@@ -420,6 +440,7 @@ toolchain_fingerprint() {
 }
 FP_TOOLCHAIN="$(toolchain_fingerprint)" || exit 1
 echo "build toolchain: $("$CC" --version | head -n 1) ($FP_TOOLCHAIN)"
+echo "stdlib package emit initial GC heap: $PKG_HEAP bytes"
 
 toolchain_matches() {
   [ -f "$1" ] && [ "$(cat "$1")" = "$FP_TOOLCHAIN" ]
@@ -1248,11 +1269,15 @@ esac
 # pkg_build <dir> <-O level>: leaves <dir>/package.o, or the reason in <dir>/error.
 # PKG_WITH, when set, is a `medaka` to emit it with in place of $EMITTER.
 PKG_WITH=""
+# No collection headroom for this emit (runtime/medaka_gc_headroom.c says why), and
+# its own initial heap (PKG_HEAP).
 pkg_emit() {
   if [ -n "$PKG_WITH" ]; then
-    MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
+    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+      MEDAKA_EMITTER_MODE=1 MEDAKA_EMIT_HALF=package "$PKG_WITH" "$RUNTIME" "$CORE" "$STDLIB"
   else
-    MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
+    GC_INITIAL_HEAP_SIZE="$PKG_HEAP" MEDAKA_GC_HEADROOM="${MEDAKA_GC_HEADROOM:-1}" \
+      MEDAKA_EMIT_HALF=package "$EMITTER" "$RUNTIME" "$CORE" "$STDLIB"
   fi
 }
 
@@ -1508,7 +1533,7 @@ else
   # object beside the LTO unit like stage B's provenance object. It is a runtime
   # source, so FP_FULL covers it: changing it relinks a warm tree's emitter.
   HEAP_O="$WORK/emitter_heap.o"
-  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS "$ROOT/runtime/medaka_emitter_heap.c" -o "$HEAP_O" 2>"$WORK/heap.err"; then
+  if ! "$CC" -c -O2 $GC_SECTION_CFLAGS $GC_CFLAGS "$ROOT/runtime/medaka_emitter_heap.c" -o "$HEAP_O" 2>"$WORK/heap.err"; then
     echo "FAIL (clang emitter_heap.c): $(cat "$WORK/heap.err")"; exit 1
   fi
   # THE EMITTER'S STAMP: what `medaka mcp` asks a running emitter for, through

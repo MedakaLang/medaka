@@ -11,6 +11,10 @@
  * cost more. archive/perf/2026-12-15-emitter-heap-and-core-fold.2Ggvbd/REPORT.md
  * holds the measurement.
  *
+ * The same link takes the collection headroom ./medaka has.
+ *
  * The value is source, so the emitter's source fingerprint covers it and a
  * change relinks a warm tree's emitter. */
+#include "medaka_gc_headroom.c"
+
 const long long mdk_gc_initial_heap_bytes = 134217728;

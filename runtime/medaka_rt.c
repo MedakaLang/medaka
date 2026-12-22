@@ -226,8 +226,8 @@ long long mdk_static_cell_bytes(const void *address) {
 __attribute__((weak)) const long long mdk_gc_initial_heap_bytes = 0;
 
 /* Collector settings for one binary, run at the end of mdk_gc_init, after GC_INIT
- * and before the first allocation. runtime/medaka_cli_gc.c overrides it for
- * ./medaka; every other link keeps this no-op. The override, not this file, calls
+ * and before the first allocation. runtime/medaka_gc_headroom.c overrides it for
+ * ./medaka and ./medaka_emitter; every other link keeps this no-op. The override, not this file, calls
  * any libgc function the vendored patches add, so this file links against any
  * libgc whatever headers it was compiled with. */
 __attribute__((weak)) void mdk_gc_configure(void) {}
