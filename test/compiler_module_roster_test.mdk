@@ -61,14 +61,14 @@ test "compiler/driver/link_libraries_test.mdk executed >= 7 assertions" =
 test "test/probe_runner.mdk executed >= 4 assertions" =
   floorExpectation "test/probe_runner.mdk" 4
 
+test "gzip/lib/adler32.mdk executed >= 6 assertions" =
+  floorExpectation "gzip/lib/adler32.mdk" 6
+
 test "gzip/lib/bitio.mdk executed >= 9 assertions" =
   floorExpectation "gzip/lib/bitio.mdk" 9
 
 test "gzip/lib/container.mdk executed >= 14 assertions" =
   floorExpectation "gzip/lib/container.mdk" 14
-
-test "gzip/lib/crc32.mdk executed >= 16 assertions" =
-  floorExpectation "gzip/lib/crc32.mdk" 16
 
 test "gzip/lib/deflate.mdk executed >= 29 assertions" =
   floorExpectation "gzip/lib/deflate.mdk" 29

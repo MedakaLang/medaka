@@ -1,0 +1,271 @@
+-- Tests for `stdlib/net/ip_prefix.mdk`.
+--
+-- The fixed rows are worked out by hand. The properties check `contains`
+-- against a reading that compares the first bits of `toBytes` one bit at a
+-- time, so they do not share the module's byte masks.
+
+import bytes as B
+import list.{take}
+import net.ip_addr.{IpAddr, isPrivate, toBytes}
+import net.ip_prefix.{IpPrefix, addr, bits, containing, contains}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectNone}
+import u8 as U8
+import u16 as U16
+
+ip : String -> IpAddr
+ip s = optionOrPanic "a test row's address parses: \{s}" (IpAddr.parse s)
+
+net : String -> IpPrefix
+net s = optionOrPanic "a test row's prefix parses: \{s}" (IpPrefix.parse s)
+
+-- # Parsing
+
+test "valid prefixes render canonically" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        expectEqual (Some (snd row)) (map display (IpPrefix.parse (fst row))),
+      ))
+      [
+        ("10.0.0.0/8", "10.0.0.0/8"),
+        ("0.0.0.0/0", "0.0.0.0/0"),
+        ("1.2.3.4/32", "1.2.3.4/32"),
+        ("1.2.3.4/30", "1.2.3.4/30"),
+        ("::/0", "::/0"),
+        ("::1/128", "::1/128"),
+        ("2001:DB8::/32", "2001:db8::/32"),
+        ("fe80::/10", "fe80::/10"),
+        ("::ffff:10.0.0.0/104", "::ffff:10.0.0.0/104"),
+      ])
+
+test "parse refuses host bits, bad lengths and stray text" =
+  expectEach
+    (map
+      (s => (s, expectNone (IpPrefix.parse s)))
+      [
+        "10.1.0.0/8",
+        "1.2.3.5/31",
+        "2001:db8::/16",
+        "::1/127",
+        "10.0.0.0/33",
+        "::/129",
+        "10.0.0.0/-1",
+        "10.0.0.0/+8",
+        "10.0.0.0/08",
+        "10.0.0.0/ 8",
+        "10.0.0.0/8 ",
+        "10.0.0.0/",
+        "10.0.0.0",
+        "/8",
+        "10.0.0.0/8/8",
+        "010.0.0.0/8",
+        "[::]/0",
+        "",
+      ])
+
+test "the accessors and Debug" =
+  let p = net "192.168.0.0/16"
+  expectAll [
+    expectEqual (ip "192.168.0.0") (addr p),
+    expectEqual 16 (bits p),
+    expectEqual "IpPrefix 192.168.0.0/16" (debug p),
+    expectEqual
+      "Some (IpPrefix 2001:db8::/32)"
+      (debug (IpPrefix.parse "2001:db8::/32")),
+  ]
+
+-- # Building from an address
+
+test "containing clears the host bits" = expectAll [
+  expectEqual
+    (Some "192.168.7.0/24")
+    (map display (containing 24 (ip "192.168.7.42"))),
+  expectEqual
+    (Some "0.0.0.0/0")
+    (map display (containing 0 (ip "192.168.7.42"))),
+  expectEqual
+    (Some "192.168.7.42/32")
+    (map display (containing 32 (ip "192.168.7.42"))),
+  expectEqual
+    (Some "10.0.0.0/7")
+    (map display (containing 7 (ip "11.255.255.255"))),
+  expectEqual
+    (Some "2001:db8:1::/48")
+    (map display (containing 48 (ip "2001:db8:1:2:3:4:5:6"))),
+  expectEqual (Some "fe80::/9") (map display (containing 9 (ip "feff::1"))),
+  expectEqual (Some "::/0") (map display (containing 0 (ip "ffff::"))),
+  expectNone (containing (-1) (ip "1.2.3.4")),
+  expectNone (containing 33 (ip "1.2.3.4")),
+  expectNone (containing 129 (ip "::1")),
+  expectEqual
+    (Some (net "::ffff:1.2.3.4/128"))
+    (containing 128 (ip "::ffff:1.2.3.4")),
+]
+
+-- # Membership
+
+-- Rows of an address and whether it is in the network.
+membership : String -> List (String, Bool) -> Expectation
+membership p rows =
+  expectEach
+    (map
+      (row => (
+        "\{fst row} in \{p}",
+        expectEqual (snd row) (contains (ip (fst row)) (net p)),
+      ))
+      rows)
+
+test "an IPv4 network, plain and mapped addresses" = membership "10.0.0.0/8" [
+  ("9.255.255.255", False),
+  ("10.0.0.0", True),
+  ("10.255.255.255", True),
+  ("11.0.0.0", False),
+  ("::ffff:9.255.255.255", False),
+  ("::ffff:10.0.0.0", True),
+  ("::ffff:10.255.255.255", True),
+  ("::ffff:11.0.0.0", False),
+  ("::a00:1", False),
+  ("a00::", False),
+]
+
+test "a single-address network and the whole family" = expectAll [
+  membership "1.2.3.4/32" [
+    ("1.2.3.3", False),
+    ("1.2.3.4", True),
+    ("1.2.3.5", False),
+  ],
+  membership "0.0.0.0/0" [
+    ("0.0.0.0", True),
+    ("255.255.255.255", True),
+    ("::", False),
+  ],
+  membership "::/0" [("::", True), ("ffff::", True), ("0.0.0.0", False)],
+]
+
+test "an IPv6 network" = membership "2001:db8::/32" [
+  ("2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", False),
+  ("2001:db8::", True),
+  ("2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", True),
+  ("2001:db9::", False),
+  ("32.1.13.184", False),
+]
+
+test "a mapped network holds mapped addresses only" = membership
+  "::ffff:0:0/96"
+  [
+    ("::ffff:10.0.0.1", True),
+    ("::ffff:255.255.255.255", True),
+    ("10.0.0.1", False),
+    ("::fffe:0:0", False),
+  ]
+
+-- # Properties
+
+-- An address from generated numbers: IPv4 when `k` is even.
+genAddr : Int -> Int -> IpAddr
+genAddr k a =
+  if isEven k then
+    IpAddr.v4
+      (U8.truncate (a / 16777216))
+      (U8.truncate (a / 65536))
+      (U8.truncate (a / 256))
+      (U8.truncate a)
+  else
+    IpAddr.v6
+      (U16.truncate a)
+      (U16.truncate k)
+      0
+      0
+      0
+      0
+      (U16.truncate (a * k))
+      (U16.truncate (a / 65536))
+
+-- A length in range for the address, from a generated number.
+lengthFor : IpAddr -> Int -> Int
+lengthFor a n = (n % 129 + 129) % 129 % (8 * B.length (toBytes a) + 1)
+
+-- The address's bits, most significant first.
+bitList : IpAddr -> List Bool
+bitList a = flatMap byteBits (toList (B.toArray (toBytes a)))
+
+byteBits : Int -> List Bool
+byteBits b = map (i => b / pow2 i % 2 == 1) [7, 6, 5, 4, 3, 2, 1, 0]
+
+pow2 : Int -> Int
+pow2 i = fold (acc _ => acc * 2) 1 [1..=i]
+
+-- Whether two addresses of one family agree in their first `n` bits.
+agreeIn : Int -> IpAddr -> IpAddr -> Bool
+agreeIn n a b =
+  B.length (toBytes a) == B.length (toBytes b)
+    && take n (bitList a) == take n (bitList b)
+
+prop "contains agrees with comparing the first bits" (j : Int) (x : Int) (k : Int) (y : Int) (n : Int) =
+  let a = genAddr j x
+  let b = if y % 3 == 0 then genAddr j (x + y / 3 % 4096) else genAddr k y
+  match containing (lengthFor b n) b
+    Some p => contains a p == agreeIn (bits p) a b
+    None => False
+
+prop "containing gives a network that holds the address" (k : Int) (x : Int) (n : Int) =
+  let a = genAddr k x
+  match containing (lengthFor a n) a
+    Some p =>
+      contains a p && bits p == lengthFor a n && agreeIn (bits p) (addr p) a
+    None => False
+
+prop "parse reads the rendering back" (k : Int) (x : Int) (n : Int) =
+  let a = genAddr k x
+  match containing (lengthFor a n) a
+    Some p => IpPrefix.parse (display p) == Some p
+    None => False
+
+-- An address near the edges of the private networks: the first octet or
+-- group comes from a short list around each boundary, and an IPv4 address
+-- is mapped when `k` is divisible by 3.
+edgeAddr : Int -> Int -> IpAddr
+edgeAddr k x =
+  let lead = pick [9, 10, 11, 171, 172, 173, 191, 192, 193] k
+  let second = pick [15, 16, 31, 32, 167, 168, 169] (x / 7)
+  let four =
+    IpAddr.v4
+      (U8.truncate lead)
+      (U8.truncate second)
+      (U8.truncate x)
+      (U8.truncate (x / 256))
+  let six =
+    IpAddr.v6
+      (U16.truncate (pick [0xfbff, 0xfc00, 0xfcff, 0xfdff, 0xfe00] x))
+      0
+      0
+      0
+      0
+      0
+      0
+      (U16.truncate k)
+  if isEven k then
+    six
+  else if k % 3 == 0 then
+    IpAddr.v6
+      0
+      0
+      0
+      0
+      0
+      0xffff
+      (U16.truncate (lead * 256 + second))
+      (U16.truncate x)
+  else
+    four
+
+pick : List Int -> Int -> Int
+pick xs i = optionOr 0 (List.get ((i % length xs + length xs) % length xs) xs)
+
+prop "isPrivate is membership in the private networks" (k : Int) (x : Int) =
+  let a = edgeAddr k x
+  isPrivate a
+    == any
+      (p => contains a (net p))
+      ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]

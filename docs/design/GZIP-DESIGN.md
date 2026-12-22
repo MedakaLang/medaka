@@ -386,6 +386,9 @@ crc32 : Array Int -> Int
 crc32Update : Int -> Int -> Int   -- running crc, byte -> new crc
 ```
 
+(Built that way, and since 2026-12-21 in the standard library as
+`checksum.crc32`, over `Bytes` and `U32`; `gzip` imports it.)
+
 Build the 256-entry table once into an `Array Int` at module level. This is
 also the first real test in this tree of a **top-level table** initialised
 at startup, read in a hot path.

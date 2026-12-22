@@ -1,0 +1,167 @@
+# benchmark
+
+Measures how long a function takes to run and how much it allocates.
+
+`run` takes a name and a function of `Unit`, runs the function many times
+and returns a `Measurement`: the median time per run over several samples,
+the time per run of each sample, the number of timed runs, and the bytes
+allocated per run. The library picks the number of runs itself, so that
+the measurement lasts about the time budget in `options`, one second by
+default. `runWith` takes other `Options`. Nothing is printed: show one
+measurement as a line of text with its `Display` instance, several as a
+`table`, or turn one into JSON with `json`.
+
+Build the function's input before the call and let the function capture
+it, so that only the work inside the function is timed:
+
+```medaka
+import benchmark
+
+main =
+  let xs = [1..=10000]
+  [
+    Benchmark.run "sum" (_ => sum xs),
+    Benchmark.run "map" (_ => map (+ 1) xs),
+  ]
+    |> Benchmark.table
+    |> println
+```
+
+The function's result is discarded. A native build may skip work whose
+result is unused, so return something that depends on all of it. A time
+per run includes the cost of calling the function once, around ten
+nanoseconds on a native build and more on the interpreters. Bytes are as
+counted by the engine running the program: the tree evaluator counts its
+own allocation too.
+
+The allocation counter is not available on WebAssembly, so a program that
+calls `run`, `runWith` or `allocated` is refused for that target.
+
+## Measuring
+
+### `Options`
+
+```
+data Options
+  = Options { budget : Duration, samples : Int }
+```
+
+How long to measure, and into how many samples to divide that time.
+
+A `samples` below `1` counts as `1`.
+
+Instances: `Eq`, `Debug`
+
+### `options`
+
+```
+options : Options
+```
+
+One second in ten samples.
+
+Change a field with a record update, as in
+`{ Benchmark.options | budget = Duration.millis 200 }`.
+
+### `Measurement`
+
+```
+data Measurement
+  = Measurement { name : String, runs : Int, nanosPerRun : Float, sampleNanos : List Float, bytesPerRun : Float }
+```
+
+The result of a benchmark.
+
+`name` is the name the caller gave. `runs` counts the timed runs, which
+leave out the runs that chose the run count. `nanosPerRun` is the median
+of `sampleNanos`, which holds each sample's time per run in nanoseconds,
+in the order taken. `bytesPerRun` is the bytes allocated per timed run.
+
+Instances: `Eq`, `Debug`, [`Display`](#display-measurement)
+
+### `run`
+
+```
+run : String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+run label f
+```
+
+Times `f` under the default `options`.
+
+See `runWith` for how the runs are chosen.
+
+### `runWith`
+
+```
+runWith : Options -> String -> (Unit -> <e> a) -> <Clock, IO | e> Measurement
+runWith opts label f
+```
+
+Times `f` under the options `opts`.
+
+The run count grows from one until one batch of runs lasts the budget
+divided by the number of samples. The function then runs that many times
+per sample, for the given number of samples. Sampling stops early, after
+at least one sample, once it has taken twice the budget. When a single
+run already takes the whole budget, that run is the only sample.
+
+### `allocated`
+
+```
+allocated : Int -> (Unit -> <e> a) -> <IO | e> Float
+allocated n f
+```
+
+The bytes `f` allocates per run, averaged over `n` runs.
+
+The function runs once more before the `n` counted runs, to warm up. An
+`n` below `1` counts as `1`. Nothing is timed. Measure over hundreds of
+kilobytes at least: the counter moves a block at a time, so a small
+allocation can read as `0.0`.
+
+## Rendering
+
+### `table`
+
+```
+table : List Measurement -> String
+table ms
+```
+
+The measurements as an aligned table, one row each under a header row.
+
+The columns are the name, the number of runs, the median time per run,
+the fastest and slowest samples, and the bytes per run. Times have three
+significant digits, in ns, µs, ms or s. Lines are separated by a
+newline, with none after the last.
+
+```medaka
+> lines (table [Measurement { name = "fib 20", runs = 480, nanosPerRun = 565000.0, sampleNanos = [543000.0, 590000.0], bytesPerRun = 0.0 }, Measurement { name = "sum", runs = 9390, nanosPerRun = 29800.0, sampleNanos = [24900.0, 31000.0], bytesPerRun = 64.0 }])
+["name    runs  time/run  fastest to slowest  B/run", "fib 20   480    565 µs  543 µs to 590 µs        0", "sum     9390   29.8 µs  24.9 µs to 31 µs       64"]
+```
+
+### `json`
+
+```
+json : Measurement -> Json
+json m
+```
+
+The measurement as a JSON object whose members are the record's fields,
+with `sampleNanos` as an array.
+
+## Instances
+
+### `Display Measurement`
+
+```
+impl Display Measurement
+```
+
+One line with the columns of a `table` row.
+
+```medaka
+> display (Measurement { name = "fib 20", runs = 480, nanosPerRun = 565000.0, sampleNanos = [543000.0, 590000.0], bytesPerRun = 0.0 })
+"fib 20   480 runs   565 µs/run (543 µs to 590 µs)   0 B/run"
+```
+

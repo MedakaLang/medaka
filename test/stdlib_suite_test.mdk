@@ -183,12 +183,29 @@ suites = [
   ("async/task_test", (5, VmAndNative)),
   ("async_stack_test", (4, NativeSpeed)),
   ("async_test", (41, NativeCapability)),
+  ("benchmark", (2, VmAndNative)),
+  ("benchmark_test", (15, VmAndNative)),
   ("char", (31, VmAndNative)),
   ("char_test", (2, VmAndNative)),
+  ("checksum/crc32", (2, VmAndNative)),
+  ("checksum/crc32_stack_test", (1, NativeSpeed)),
+  ("checksum/crc32_test", (12, VmAndNative)),
+  ("checksum/crc32c", (2, VmAndNative)),
+  ("checksum/crc32c_test", (12, VmAndNative)),
+  ("checksum/crc_table", (2, VmAndNative)),
   ("float", (38, VmAndNative)),
   ("float_test", (19, VmAndNative)),
   ("int", (54, VmAndNative)),
   ("int_test", (32, VmAndNative)),
+  ("net/ip_addr", (10, VmAndNative)),
+  ("net/ip_addr_test", (19, VmAndNative)),
+  ("net/ip_prefix", (4, VmAndNative)),
+  ("net/ip_prefix_test", (12, VmAndNative)),
+  ("net/socket_addr", (2, VmAndNative)),
+  ("net/socket_addr_test", (6, VmAndNative)),
+  ("parser", (35, VmAndNative)),
+  ("parser_stack_test", (4, NativeSpeed)),
+  ("parser_test", (49, VmAndNative)),
   ("process_async_test", (12, NativeCapability)),
   ("process", (1, NativeCapability)),
   ("process_test", (3, NativeCapability)),
@@ -626,10 +643,34 @@ test "stdlib/async_stack_test.mdk executed >= 4 assertions" =
 test "stdlib/async_test.mdk executed >= 41 assertions" =
   floorExpectation "async_test"
 
+test "stdlib/benchmark.mdk executed >= 2 assertions" =
+  floorExpectation "benchmark"
+
+test "stdlib/benchmark_test.mdk executed >= 15 assertions" =
+  floorExpectation "benchmark_test"
+
 test "stdlib/char.mdk executed >= 31 assertions" = floorExpectation "char"
 
 test "stdlib/char_test.mdk executed >= 2 assertions" =
   floorExpectation "char_test"
+
+test "stdlib/checksum/crc32.mdk executed >= 2 assertions" =
+  floorExpectation "checksum/crc32"
+
+test "stdlib/checksum/crc32_stack_test.mdk executed >= 1 assertions" =
+  floorExpectation "checksum/crc32_stack_test"
+
+test "stdlib/checksum/crc32_test.mdk executed >= 12 assertions" =
+  floorExpectation "checksum/crc32_test"
+
+test "stdlib/checksum/crc32c.mdk executed >= 2 assertions" =
+  floorExpectation "checksum/crc32c"
+
+test "stdlib/checksum/crc32c_test.mdk executed >= 12 assertions" =
+  floorExpectation "checksum/crc32c_test"
+
+test "stdlib/checksum/crc_table.mdk executed >= 2 assertions" =
+  floorExpectation "checksum/crc_table"
 
 test "stdlib/float.mdk executed >= 38 assertions" = floorExpectation "float"
 
@@ -640,6 +681,32 @@ test "stdlib/int.mdk executed >= 54 assertions" = floorExpectation "int"
 
 test "stdlib/int_test.mdk executed >= 32 assertions" =
   floorExpectation "int_test"
+
+test "stdlib/net/ip_addr.mdk executed >= 10 assertions" =
+  floorExpectation "net/ip_addr"
+
+test "stdlib/net/ip_addr_test.mdk executed >= 19 assertions" =
+  floorExpectation "net/ip_addr_test"
+
+test "stdlib/net/ip_prefix.mdk executed >= 4 assertions" =
+  floorExpectation "net/ip_prefix"
+
+test "stdlib/net/ip_prefix_test.mdk executed >= 12 assertions" =
+  floorExpectation "net/ip_prefix_test"
+
+test "stdlib/net/socket_addr.mdk executed >= 2 assertions" =
+  floorExpectation "net/socket_addr"
+
+test "stdlib/net/socket_addr_test.mdk executed >= 6 assertions" =
+  floorExpectation "net/socket_addr_test"
+
+test "stdlib/parser.mdk executed >= 35 assertions" = floorExpectation "parser"
+
+test "stdlib/parser_stack_test.mdk executed >= 4 assertions" =
+  floorExpectation "parser_stack_test"
+
+test "stdlib/parser_test.mdk executed >= 49 assertions" =
+  floorExpectation "parser_test"
 
 test "stdlib/process_async_test.mdk executed >= 12 assertions" =
   floorExpectation "process_async_test"
