@@ -9,6 +9,7 @@ funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
 funSlotRowsNamed : Map String Unit -> FunSlotTable -> List (String, List PredicateSlot)
 funSlotTableAfterModule : List (String, List PredicateSlot) -> Map String (List PredicateSlot) -> FunSlotTable -> FunSlotTable
 funSlotTableEmpty : FunSlotTable
+funSlotTableFilterRows : (List (String, List PredicateSlot) -> List (String, List PredicateSlot)) -> FunSlotTable -> FunSlotTable
 funSlotTableOf : List (String, List PredicateSlot) -> FunSlotTable
 funSlotTablePrepend : List (String, List PredicateSlot) -> FunSlotTable -> FunSlotTable
 grantTopKey : String -> String -> String
