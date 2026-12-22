@@ -117,7 +117,6 @@ inferVarId : TcEnv -> String -> Int -> Mono
 inferVarPlainId : TcEnv -> String -> Int -> Mono
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
 inferVariantUpdate : TcEnv -> String -> TyConOrigin -> Expr -> List FieldAssign -> Mono
-instantiateOccurrence : TcEnv -> String -> Int -> Scheme -> Mono
 isBinderArms : List Arm -> Bool
 isConPat : Pat -> Bool
 isDoBindMethod : String -> Bool
@@ -133,6 +132,7 @@ nonExhaustiveMsg : ModuleCtx -> Oracle -> Mono -> List (List Pat) -> Bool -> (St
 nonGuardedRows : ModuleCtx -> List Arm -> List (List Pat)
 noteHeadCtor : Pat -> Map String Unit -> Map String Unit
 numArithOp : DynCtx -> Mono -> Mono -> Mono
+occurrenceName : Expr -> Option String
 openLocalScope : ModuleCtx -> String -> ScopeId
 openLocalScopeIf : ModuleCtx -> String -> Option ScopeId
 operandSpan : Expr -> Option Loc
@@ -153,6 +153,7 @@ readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
+recordOccurrenceFileBound : TcEnv -> Expr -> String -> Mono -> Unit
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
