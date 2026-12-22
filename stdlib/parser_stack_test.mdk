@@ -1,0 +1,41 @@
+-- Long-input tests for `stdlib/parser.mdk`.
+--
+-- `many`, `sepBy` and `chain` read 100,000 items here, which the interpreter
+-- cannot run: it has no tail-call optimisation and caps call depth at 25000.
+-- This file is therefore rostered native-only in `test/stdlib_suite_test.mdk`.
+
+import parser.{Parser, chain, char, digit, many, run, sepBy}
+import string as String
+import test.{expectEqual}
+
+-- An operator parser returning `f`.
+operator : Char -> (Int -> Int -> Int) -> Parser (Int -> Int -> Int)
+operator c f = deferMap (_ => f) (char c)
+
+test "many reads 100,000 items" =
+  expectEqual
+    (Ok 100000)
+    (run (deferMap length (many (char 'a'))) (String.repeat 100000 "a"))
+
+test "sepBy reads 100,000 items" =
+  expectEqual
+    (Ok 100000)
+    (run
+      (deferMap length (sepBy digit (char ',')))
+      ("7" ++ String.repeat 99999 ",7"))
+
+test "chain reads 100,000 operands" =
+  expectEqual
+    (Ok 100000)
+    (run
+      (chain (deferMap (_ => 1) digit) (operator '+' (+)))
+      ("1" ++ String.repeat 99999 "+1"))
+
+test "an error after 100,000 lines has the right line" =
+  expectEqual
+    (Err "line 100001, column 1: unexpected 'x', expected 'a' or end of input")
+    (mapErr
+      display
+      (run
+        (many (deferThen (char 'a') (_ => char '\n')))
+        (String.repeat 100000 "a\n" ++ "x")))
