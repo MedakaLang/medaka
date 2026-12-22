@@ -1,0 +1,134 @@
+-- compiler/tools/test_record_test.mdk: sibling test for test_record.mdk.
+--
+-- Each case runs the `medaka` that was built on a file, with a record asked for,
+-- and reads what the run wrote.
+import bytes.{encodeUtf8}
+import crypto.sha256 as Sha256
+import fs.{canonicalizePath, writeFile}
+import hex as Hex
+import json.{Json(..), asArray, asInt, get, parse}
+import test.{Expectation, expectAll, expectEqual, fail}
+import test_process.{boundedVerbSeconds, medakaBin, withScratchDir}
+
+helperText : String
+helperText = "export\nfour : Int\nfour = 4\n"
+
+-- One doctest, one property and two tests, over an import.
+subjectText : String
+subjectText =
+  "import helper.{four}\nimport test.{expectEqual}\n\n-- > twice 2\n-- 4\ntwice : Int -> Int\ntwice n = n * 2\n\nprop \"twice is even\" (n : Int) = twice n % 2 == 0\n\ntest \"four\" = expectEqual 4 four\n\ntest \"five\" = expectEqual 5 (four + 1)\n"
+
+-- What a record says, as far as these cases go: whether the run came to its end,
+-- the doctests, properties and tests it selected, and its rows of sources.
+data Told = Told {
+  finished : Bool,
+  selected : Option (Int, Int, Int),
+  read : List Json,
+}
+
+readRecord : String -> Option Told
+readRecord text = do
+  record <- toOption (parse text)
+  finished <- get "finished" record
+  selected <- get "selected" record
+  rows <- andThen (get "read" record) asArray
+  Some Told {
+    finished = finished == JBool True,
+    selected = countsOf selected,
+    read = toList rows,
+  }
+
+countsOf : Json -> Option (Int, Int, Int)
+countsOf selected = do
+  doctests <- andThen (get "doctests" selected) asInt
+  properties <- andThen (get "properties" selected) asInt
+  tests <- andThen (get "tests" selected) asInt
+  Some (doctests, properties, tests)
+
+-- The digest a record has for [path].
+digestFor : String -> Told -> Option Json
+digestFor path told =
+  andThen
+    (find (row => get "path" row == Some (JString path)) told.read)
+    (get "sha256")
+
+-- Runs [text] as `subject.mdk` under eval with [flags], beside `helper.mdk` and a
+-- module nothing imports, and hands its record and the directory to [check].
+recording : String ->
+  List String ->
+  (String -> Told -> Expectation) ->
+  <IO> Expectation
+recording text flags check = withScratchDir
+  (given => match recordOf given text flags
+    Err why => fail why
+    Ok (dir, told) => check dir told)
+
+recordOf : String -> String -> List String -> <IO> Result String (String, Told)
+recordOf given text flags = do
+  dir <- mapErr display (canonicalizePath given)
+  () <- mapErr display (writeFile "\{dir}/helper.mdk" helperText)
+  () <- mapErr display (writeFile "\{dir}/unrelated.mdk" helperText)
+  () <- mapErr display (writeFile "\{dir}/subject.mdk" text)
+  ran <- boundedVerbSeconds
+    120
+    "env"
+    ([
+        "MEDAKA_TEST_RECORD=\{dir}/record",
+        medakaBin (),
+        "test",
+        "--json",
+        "--engines=eval",
+      ]
+      ++ flags
+      ++ ["\{dir}/subject.mdk"])
+  written <- readFile "\{dir}/record"
+  told <- okOr
+    "the record is not one: \{written} (\{debug ran})"
+    (readRecord written)
+  Ok (dir, told)
+
+digestOf : String -> String
+digestOf text = Hex.encode (Sha256.digest (encodeUtf8 text))
+
+test "a run without a filter selects every test of its file" = recording
+  subjectText
+  []
+  (_ told => expectEqual (True, Some (1, 1, 2)) (told.finished, told.selected))
+
+test "a filter is counted as the run applies it" =
+  recording
+    subjectText
+    ["--filter=twice"]
+    (_ told =>
+      expectEqual (True, Some (1, 1, 0)) (told.finished, told.selected))
+
+test "a filter that matches nothing selects nothing, and so does an empty file" = expectAll
+  [
+    recording
+      subjectText
+      ["--filter=absent"]
+      (_ told => expectEqual (Some (0, 0, 0)) told.selected),
+    recording "one : Int\none = 1\n" [] (_ told =>
+      expectEqual (Some (0, 0, 0)) told.selected),
+  ]
+
+test "a file that does not parse has no selection" =
+  recording "one = = 1\n" [] (_ told => expectEqual None told.selected)
+
+test "the sources are the test file and what it imports, as they were read" = recording
+  subjectText
+  []
+  (dir told => expectAll [
+    expectEqual
+      (Some (JString (digestOf subjectText)))
+      (digestFor "\{dir}/subject.mdk" told),
+    expectEqual
+      (Some (JString (digestOf helperText)))
+      (digestFor "\{dir}/helper.mdk" told),
+    expectEqual None (digestFor "\{dir}/unrelated.mdk" told),
+  ])
+
+test "a run that a panic ends has said what it selected, and not that it finished" = recording
+  "-- > boom 1\n-- 1\nboom : Int -> Int\nboom n = panic \"scripted\"\n"
+  []
+  (_ told => expectEqual (False, Some (1, 0, 0)) (told.finished, told.selected))
