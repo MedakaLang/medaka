@@ -47,6 +47,7 @@ freshScopeStore _ = ScopeStore {
   ssNext = Ref 0,
 }
 
+export
 scopeOrdinal : ScopeId -> Int
 scopeOrdinal (ScopeId i) = i
 

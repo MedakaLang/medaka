@@ -34,7 +34,7 @@ mintGrantOnly : ModuleCtx -> String -> NameRef -> Expr
 mintHeadSite : ModuleCtx -> Unit -> EvId
 mintLitSite : ModuleCtx -> Unit -> EvId
 mintMethodCell : ModuleCtx -> EvId
-mintOpSite : ModuleCtx -> Unit -> EvId
+mintOpSite : ModuleCtx -> Loc -> Unit -> EvId
 mintSite : ModuleCtx -> SiteCell -> EvId
 mintedOr : (Unit -> EvId) -> EvId -> EvId
 moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx

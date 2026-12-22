@@ -115,6 +115,9 @@ sexpEvId : EvId -> SExp
 sexpEvId (EvId "" n) = sexpInt n
 sexpEvId (EvId m n) = SList [SAtom m, sexpInt n]
 
+sexpOpPlace : OpPlace -> SExp
+sexpOpPlace (OpPlace at ev) = SList [sexpLoc at, sexpEvId ev]
+
 export
 sexpBinderId : BinderId -> SExp
 sexpBinderId (BinderId "" n) = sexpInt n
@@ -241,6 +244,14 @@ readEvId cur =
     EvId m n
   else
     EvId "" (readInt cur)
+
+readOpPlace : SexpCursor -> OpPlace
+readOpPlace cur =
+  cursorOpen cur
+  let at = readLoc cur
+  let ev = readEvId cur
+  cursorClose cur
+  OpPlace at ev
 
 export
 readBinderId : SexpCursor -> BinderId
@@ -836,11 +847,12 @@ sexpFieldAssign : FieldAssign -> SExp
 sexpFieldAssign (FieldAssign a0 a1) = SList [sexpString a0, sexpExpr a1]
 
 sexpSection : Section -> SExp
-sexpSection (SecBare a0) = SList [tagAtom (tagSecBare ()), sexpString a0]
-sexpSection (SecRight a0 a1) =
-  SList [tagAtom (tagSecRight ()), sexpString a0, sexpExpr a1]
-sexpSection (SecLeft a0 a1) =
-  SList [tagAtom (tagSecLeft ()), sexpExpr a0, sexpString a1]
+sexpSection (SecBare a0 a1) =
+  SList [tagAtom (tagSecBare ()), sexpString a0, sexpLoc a1]
+sexpSection (SecRight a0 a1 a2) =
+  SList [tagAtom (tagSecRight ()), sexpString a0, sexpExpr a1, sexpLoc a2]
+sexpSection (SecLeft a0 a1 a2) =
+  SList [tagAtom (tagSecLeft ()), sexpExpr a0, sexpString a1, sexpLoc a2]
 
 sexpFunClause : FunClause -> SExp
 sexpFunClause (FunClause a0 a1) = SList [sexpList sexpPat a0, sexpExpr a1]
@@ -872,10 +884,10 @@ sexpExpr (EBinOp a0 a1 a2 a3) = SList [
   sexpString a0,
   sexpExpr a1,
   sexpExpr a2,
-  sexpEvId a3,
+  sexpOpPlace a3,
 ]
 sexpExpr (EUnOp a0 a1 a2) =
-  SList [tagAtom (tagEUnOp ()), sexpString a0, sexpExpr a1, sexpEvId a2]
+  SList [tagAtom (tagEUnOp ()), sexpString a0, sexpExpr a1, sexpOpPlace a2]
 sexpExpr (EInfix a0 a1 a2) =
   SList [tagAtom (tagEInfix ()), sexpString a0, sexpExpr a1, sexpExpr a2]
 sexpExpr (EFieldAccess a0 a1 a2) =
@@ -1206,7 +1218,7 @@ dfltInterpPart : InterpPart
 dfltInterpPart = InterpStr ""
 
 dfltSection : Section
-dfltSection = SecBare ""
+dfltSection = SecBare "" noDeclLoc
 
 dfltExpr : Expr
 dfltExpr = ELit dfltLit
@@ -1659,15 +1671,18 @@ readSectionTagged : Int -> SexpCursor -> Section
 readSectionTagged t cur
   | t == tagSecBare () =
     let a0 = readString cur
-    SecBare a0
+    let a1 = readLoc cur
+    SecBare a0 a1
   | t == tagSecRight () =
     let a0 = readString cur
     let a1 = readExpr cur
-    SecRight a0 a1
+    let a2 = readLoc cur
+    SecRight a0 a1 a2
   | t == tagSecLeft () =
     let a0 = readExpr cur
     let a1 = readString cur
-    SecLeft a0 a1
+    let a2 = readLoc cur
+    SecLeft a0 a1 a2
   | otherwise = cursorFail cur dfltSection
 
 readFunClause : SexpCursor -> FunClause
@@ -1734,12 +1749,12 @@ readExprTagged t cur
     let a0 = readString cur
     let a1 = readExpr cur
     let a2 = readExpr cur
-    let a3 = readEvId cur
+    let a3 = readOpPlace cur
     EBinOp a0 a1 a2 a3
   | t == tagEUnOp () =
     let a0 = readString cur
     let a1 = readExpr cur
-    let a2 = readEvId cur
+    let a2 = readOpPlace cur
     EUnOp a0 a1 a2
   | t == tagEInfix () =
     let a0 = readString cur

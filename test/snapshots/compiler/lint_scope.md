@@ -284,9 +284,9 @@ leafNames (ESection s) = sectionNames s
 leafNames _ = []
 
 sectionNames : Section -> List String
-sectionNames (SecBare op) = [op]
-sectionNames (SecRight op _) = [op]
-sectionNames (SecLeft _ op) = [op]
+sectionNames (SecBare op _) = [op]
+sectionNames (SecRight op _ _) = [op]
+sectionNames (SecLeft _ op _) = [op]
 
 patNames : Pat -> List String
 patNames (PCon n _ ps) = n :: flatMap patNames ps
@@ -745,9 +745,9 @@ walkAssign w scope loc x e =
 (DFunDef false "leafNames" ((PCon "ESection" (PVar "s"))) (EApp (EVar "sectionNames") (EVar "s")))
 (DFunDef false "leafNames" (PWild) (EListLit))
 (DTypeSig false "sectionNames" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sectionNames" ((PCon "SecBare" (PVar "op"))) (EListLit (EVar "op")))
-(DFunDef false "sectionNames" ((PCon "SecRight" (PVar "op") PWild)) (EListLit (EVar "op")))
-(DFunDef false "sectionNames" ((PCon "SecLeft" PWild (PVar "op"))) (EListLit (EVar "op")))
+(DFunDef false "sectionNames" ((PCon "SecBare" (PVar "op") PWild)) (EListLit (EVar "op")))
+(DFunDef false "sectionNames" ((PCon "SecRight" (PVar "op") PWild PWild)) (EListLit (EVar "op")))
+(DFunDef false "sectionNames" ((PCon "SecLeft" PWild (PVar "op") PWild)) (EListLit (EVar "op")))
 (DTypeSig false "patNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patNames" ((PCon "PCon" (PVar "n") PWild (PVar "ps"))) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "flatMap") (EVar "patNames")) (EVar "ps"))))
 (DFunDef false "patNames" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "a")) (EApp (EVar "patNames") (EVar "b"))))
@@ -1001,9 +1001,9 @@ walkAssign w scope loc x e =
 (DFunDef false "leafNames" ((PCon "ESection" (PVar "s"))) (EApp (EVar "sectionNames") (EVar "s")))
 (DFunDef false "leafNames" (PWild) (EListLit))
 (DTypeSig false "sectionNames" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "sectionNames" ((PCon "SecBare" (PVar "op"))) (EListLit (EVar "op")))
-(DFunDef false "sectionNames" ((PCon "SecRight" (PVar "op") PWild)) (EListLit (EVar "op")))
-(DFunDef false "sectionNames" ((PCon "SecLeft" PWild (PVar "op"))) (EListLit (EVar "op")))
+(DFunDef false "sectionNames" ((PCon "SecBare" (PVar "op") PWild)) (EListLit (EVar "op")))
+(DFunDef false "sectionNames" ((PCon "SecRight" (PVar "op") PWild PWild)) (EListLit (EVar "op")))
+(DFunDef false "sectionNames" ((PCon "SecLeft" PWild (PVar "op") PWild)) (EListLit (EVar "op")))
 (DTypeSig false "patNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "patNames" ((PCon "PCon" (PVar "n") PWild (PVar "ps"))) (EBinOp "::" (EVar "n") (EApp (EApp (EDictApp "flatMap") (EVar "patNames")) (EVar "ps"))))
 (DFunDef false "patNames" ((PCon "PCons" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "patNames") (EVar "a")) (EApp (EVar "patNames") (EVar "b"))))

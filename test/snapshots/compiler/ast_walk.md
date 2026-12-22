@@ -194,9 +194,9 @@ letBindExprs : LetBind -> List Expr
 letBindExprs (LetBind _ clauses _ _) = map ((FunClause _ body) => body) clauses
 
 sectionExprs : Section -> List Expr
-sectionExprs (SecBare _) = []
-sectionExprs (SecRight _ e) = [e]
-sectionExprs (SecLeft e _) = [e]
+sectionExprs (SecBare _ _) = []
+sectionExprs (SecRight _ e _) = [e]
+sectionExprs (SecLeft e _ _) = [e]
 
 interpPartExprs : InterpPart -> List Expr
 interpPartExprs (InterpStr _) = []
@@ -271,9 +271,9 @@ mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
 
 mapSection : (Expr -> Expr) -> Section -> Section
-mapSection _ (SecBare op) = SecBare op
-mapSection g (SecRight op e) = SecRight op (g e)
-mapSection g (SecLeft e op) = SecLeft (g e) op
+mapSection _ (SecBare op at) = SecBare op at
+mapSection g (SecRight op e at) = SecRight op (g e) at
+mapSection g (SecLeft e op at) = SecLeft (g e) op at
 
 mapDoStmt : (Expr -> Expr) -> DoStmt -> DoStmt
 mapDoStmt g (DoExpr e) = DoExpr (g e)
@@ -465,9 +465,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "letBindExprs" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "letBindExprs" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "map") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EVar "body"))) (EVar "clauses")))
 (DTypeSig false "sectionExprs" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "sectionExprs" ((PCon "SecBare" PWild)) (EListLit))
-(DFunDef false "sectionExprs" ((PCon "SecRight" PWild (PVar "e"))) (EListLit (EVar "e")))
-(DFunDef false "sectionExprs" ((PCon "SecLeft" (PVar "e") PWild)) (EListLit (EVar "e")))
+(DFunDef false "sectionExprs" ((PCon "SecBare" PWild PWild)) (EListLit))
+(DFunDef false "sectionExprs" ((PCon "SecRight" PWild (PVar "e") PWild)) (EListLit (EVar "e")))
+(DFunDef false "sectionExprs" ((PCon "SecLeft" (PVar "e") PWild PWild)) (EListLit (EVar "e")))
 (DTypeSig false "interpPartExprs" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "interpPartExprs" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpPartExprs" ((PCon "InterpExpr" (PVar "e"))) (EListLit (EVar "e")))
@@ -522,9 +522,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "mapLetBind" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "mapLetBind" ((PVar "g") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "mapFunClause") (EVar "g"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
 (DTypeSig false "mapSection" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "mapSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
-(DFunDef false "mapSection" ((PVar "g") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EVar "g") (EVar "e"))))
-(DFunDef false "mapSection" ((PVar "g") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EVar "g") (EVar "e"))) (EVar "op")))
+(DFunDef false "mapSection" (PWild (PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "SecBare") (EVar "op")) (EVar "at")))
+(DFunDef false "mapSection" ((PVar "g") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EVar "g") (EVar "e"))) (EVar "at")))
+(DFunDef false "mapSection" ((PVar "g") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EVar "g") (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig false "mapDoStmt" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoExpr" (PVar "e"))) (EApp (EVar "DoExpr") (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EVar "g") (EVar "e"))))
@@ -679,9 +679,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "letBindExprs" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "letBindExprs" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PCon "FunClause" PWild (PVar "body"))) (EVar "body"))) (EVar "clauses")))
 (DTypeSig false "sectionExprs" (TyFun (TyCon "Section") (TyApp (TyCon "List") (TyCon "Expr"))))
-(DFunDef false "sectionExprs" ((PCon "SecBare" PWild)) (EListLit))
-(DFunDef false "sectionExprs" ((PCon "SecRight" PWild (PVar "e"))) (EListLit (EVar "e")))
-(DFunDef false "sectionExprs" ((PCon "SecLeft" (PVar "e") PWild)) (EListLit (EVar "e")))
+(DFunDef false "sectionExprs" ((PCon "SecBare" PWild PWild)) (EListLit))
+(DFunDef false "sectionExprs" ((PCon "SecRight" PWild (PVar "e") PWild)) (EListLit (EVar "e")))
+(DFunDef false "sectionExprs" ((PCon "SecLeft" (PVar "e") PWild PWild)) (EListLit (EVar "e")))
 (DTypeSig false "interpPartExprs" (TyFun (TyCon "InterpPart") (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "interpPartExprs" ((PCon "InterpStr" PWild)) (EListLit))
 (DFunDef false "interpPartExprs" ((PCon "InterpExpr" (PVar "e"))) (EListLit (EVar "e")))
@@ -736,9 +736,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "mapLetBind" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "LetBind") (TyCon "LetBind"))))
 (DFunDef false "mapLetBind" ((PVar "g") (PCon "LetBind" (PVar "n") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "LetBind") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapFunClause") (EVar "g"))) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
 (DTypeSig false "mapSection" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Section") (TyCon "Section"))))
-(DFunDef false "mapSection" (PWild (PCon "SecBare" (PVar "op"))) (EApp (EVar "SecBare") (EVar "op")))
-(DFunDef false "mapSection" ((PVar "g") (PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EVar "g") (EVar "e"))))
-(DFunDef false "mapSection" ((PVar "g") (PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "SecLeft") (EApp (EVar "g") (EVar "e"))) (EVar "op")))
+(DFunDef false "mapSection" (PWild (PCon "SecBare" (PVar "op") (PVar "at"))) (EApp (EApp (EVar "SecBare") (EVar "op")) (EVar "at")))
+(DFunDef false "mapSection" ((PVar "g") (PCon "SecRight" (PVar "op") (PVar "e") (PVar "at"))) (EApp (EApp (EApp (EVar "SecRight") (EVar "op")) (EApp (EVar "g") (EVar "e"))) (EVar "at")))
+(DFunDef false "mapSection" ((PVar "g") (PCon "SecLeft" (PVar "e") (PVar "op") (PVar "at"))) (EApp (EApp (EApp (EVar "SecLeft") (EApp (EVar "g") (EVar "e"))) (EVar "op")) (EVar "at")))
 (DTypeSig false "mapDoStmt" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "DoStmt") (TyCon "DoStmt"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoExpr" (PVar "e"))) (EApp (EVar "DoExpr") (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapDoStmt" ((PVar "g") (PCon "DoBind" (PVar "p") (PVar "e"))) (EApp (EApp (EVar "DoBind") (EVar "p")) (EApp (EVar "g") (EVar "e"))))

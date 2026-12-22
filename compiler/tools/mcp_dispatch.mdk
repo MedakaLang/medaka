@@ -26,8 +26,9 @@ import tools.mcp_schema.{objectSchema, property}
 import tools.mcp_summary.{positionsNote}
 import types.dispatch_evidence.{
   DispatchSite(..), Evidence(..), GivenFacts(..), Goal(..), ImplFacts(..),
-  InstanceFacts(..), InterfaceId(..), MethodBody(..), ModuleDispatches(..),
-  NoEvidenceReason(..), Owner(..), Premise(..), SiteUse(..), goalText
+  ImplHead(..), InstanceFacts(..), InterfaceId(..), MethodBody(..),
+  ModuleDispatches(..), NoEvidenceReason(..), Owner(..), Premise(..),
+  SitePlace(..), SiteUse(..), goalText
 }
 import types.tc_dispatch_evidence.{dispatchTrace}
 
@@ -83,20 +84,20 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
         let answers = map (answerAt checked index tokens file line) columns
         Ok (match (answers, at)
           ([answer], _) => answer
-          (_, AtColumn _) => missing file line at []
-          (_, AtToken token) => several token columns answers)
+          (_, ByColumn _) => missing file line at []
+          (_, BySymbol token) => several token columns answers)
   _ =>
     Err
       "medaka_explain_dispatch: missing or invalid argument: requires 'file' (string), 'line' (integer), and one of 'col' (integer) or 'symbol' (string)"
 
 -- Two ways to say where on a line, neither a failure of the other.
 -- lint-disable-next-line rule-clone-type
-data At = AtColumn Int | AtToken String
+data At = ByColumn Int | BySymbol String
 
 atOf : Json -> Result String At
 atOf args = match (intField "col" args, fieldStr "symbol" args)
-  (Some col, None | Some "") => Ok (AtColumn col)
-  (None, Some token) if token /= "" => Ok (AtToken token)
+  (Some col, None | Some "") => Ok (ByColumn col)
+  (None, Some token) if token /= "" => Ok (BySymbol token)
   _ =>
     Err
       "medaka_explain_dispatch: provide exactly one of 'col' (integer) or 'symbol' (string)"
@@ -130,9 +131,9 @@ tokensOnLine index tokens line =
 
 -- The columns a call asks about: none where the line has no such column or token.
 columnsAt : SourceIndex -> List Tok -> Int -> At -> List Int
-columnsAt index _ line (AtColumn col) =
+columnsAt index _ line (ByColumn col) =
   option [] (_ => [col]) (utf16PositionToOffset index line col)
-columnsAt index tokens line (AtToken token) =
+columnsAt index tokens line (BySymbol token) =
   map fst (filter ((_, text) => text == token) (tokensOnLine index tokens line))
 
 -- The token at a column, or the one that ends there; a column in no token is itself.
@@ -200,8 +201,8 @@ sitesOf record id = match filter (m => m.mdModule == id) record
 missing : String -> Int -> At -> List (Int, String) -> (String, Json)
 missing file line at tokens =
   let what = match at
-    AtColumn col => "position \{line}:\{col}"
-    AtToken token => "token `\{token}` on line \{line}"
+    ByColumn col => "position \{line}:\{col}"
+    BySymbol token => "token `\{token}` on line \{line}"
   let reason = "'\{file}' has no \{what}"
   let onLine =
     joinedOr "none" ", " (map ((col, text) => "`\{text}` (col \{col})") tokens)
@@ -250,7 +251,7 @@ answerAt : Checked ->
   <IO> (String, Json)
 answerAt checked index tokens file line col =
   match placeAt index tokens line col
-    None => missing file line (AtColumn col) []
+    None => missing file line (ByColumn col) []
     Some place => match explainAt checked.ckObserved place
       Dispatches here named =>
         let sources = sourcesFor checked (here ++ named)
@@ -279,12 +280,18 @@ answerAt checked index tokens file line col =
           "no interface method, operator or literal is dispatched at \{line}:\{col}, in a program without errors"
           ["On this line: \{joinedOr "none" ", " (map fst others)}."]
           [("dispatchesOnLine", jArray (map snd others))]
-      MayBeUnplaced count =>
+      NotKnown beside count =>
+        let sources = sourcesFor checked beside
+        let shown = match beside
+          [] => []
+          _ =>
+            "Those beside this position:"
+              :: flatMap (findingLines index sources) beside
         refusal
           "not_known"
-          "no dispatch was recorded at \{line}:\{col}, but the compiler recorded \{count} operator or literal use(s) of this module without a position, and one may be here"
-          []
-          []
+          "no dispatch was recorded at \{line}:\{col} itself, but the compiler does not record the token of a method called for a notation (`x <- e`, `a[i]`, an interpolated string), and \{counted count "use" "uses"} of this module may belong to this one"
+          shown
+          (listField "possible" (map (findingJson index sources) beside))
       ErrorsHide =>
         let (lines, fields) = errorPart checked place
         refusal
@@ -311,13 +318,12 @@ refusal answer reason lines fields = (
 
 headline : Int -> Int -> String
 headline here named =
-  let order = if here > 1 then ", the innermost first" else ""
   let rest =
     if named > 0 then
-      ", then \{named} of the same name whose position the compiler did not record"
+      ", but \{named} of the same name whose position the compiler did not record"
     else
       ""
-  "\{counted here "dispatch" "dispatches"} here\{order}\{rest}."
+  "\{counted here "dispatch" "dispatches"} here\{rest}."
 
 counted : Int -> String -> String -> String
 counted 1 one _ = "1 \{one}"
@@ -366,23 +372,37 @@ errorCovers place (Diag _ _ _ loc _ _) = match loc
 errorLine : Diag -> String
 errorLine (Diag _ _ message _ _ _) = "error here: \{message}"
 
+spanOf : SitePlace -> Option Loc
+spanOf (AtToken at) = Some at
+spanOf (InNotation at) = at
+spanOf Unplaced = None
+
 -- The dispatches that start on a line, by column and use.
 dispatchesOnLine : Checked -> SourceIndex -> Int -> List (String, Json)
 dispatchesOnLine checked index line =
   let starts =
     filterMap
       (s => do
-        (Loc _ l c _ _) <- s.dsSpan
+        (Loc _ l c _ _) <- spanOf s.dsPlace
         offset <- sourcePositionToOffset index l c
         (at, col) <- offsetToUtf16Position index offset
-        if at == line then Some (col, useText s.dsUse) else None)
+        if at == line then
+          Some (col, atWord s.dsPlace, useText s.dsUse)
+        else
+          None)
       (optionOr [] checked.ckObserved.obSites)
   map
-    ((col, use) => (
-      "\{use} (col \{col})",
-      jObject [("use", JString use), ("col", JInt col)],
+    ((col, at, use) => (
+      "\{use} (\{at} \{col})",
+      jObject [("use", JString use), (at, JInt col)],
     ))
     (sort (unique starts))
+
+-- What the column of a dispatch on a line is: its token's, or that of an expression beside
+-- a notation.
+atWord : SitePlace -> String
+atWord (InNotation _) = "beside"
+atWord (AtToken _ | Unplaced) = "col"
 
 -- ── sources ──────────────────────────────────────────────────────────────────
 
@@ -449,8 +469,8 @@ ownerText : Sources -> Owner -> String
 ownerText _ InModule = "module level"
 ownerText _ (InBinding name) = "`\{name}`"
 ownerText _ (InLocal name) = "the local `\{name}`"
-ownerText _ (InImplMethod iface name) =
-  "an impl's `\{iface.interfaceName}.\{name}`"
+ownerText _ (InImplMethod head name) =
+  "`\{name}` of `\{implKind head.headSource} \{head.headText}`"
 ownerText _ (InDefaultBody iface name) =
   "the default body of `\{iface.interfaceName}.\{name}`"
 ownerText _ (InProp name) = "prop \"\{name}\""
@@ -472,11 +492,12 @@ implPlace sources facts =
       (uri, range))
     (lookup facts.implModule sources.scFiles)
 
+implKind : ImplSource -> String
+implKind (WrittenImpl _) = "impl"
+implKind (DerivedImpl _) = "derived impl"
+
 implText : Sources -> ImplFacts -> String
 implText sources facts =
-  let how = match facts.implSource
-    WrittenImpl _ => "impl"
-    DerivedImpl _ => "derived impl"
   let context = match facts.implRequires
     [] => ""
     some => " requires \{join ", " some}"
@@ -484,7 +505,7 @@ implText sources facts =
     Some (uri, Some range) => " at \{uri}:\{startText range}"
     Some (uri, None) => " in \{uri}"
     None => ""
-  "`\{how} \{facts.implHead}\{context}` of module `\{sources.scNames facts.implModule}`\{place}"
+  "`\{implKind facts.implSource} \{facts.implHead}\{context}` of module `\{sources.scNames facts.implModule}`\{place}"
 
 startText : Json -> String
 startText range = optionOr "?" (do
@@ -512,11 +533,10 @@ evidenceText sources (FromInstance ins) =
       "\{chosen}, the most specific of \{length several} whose heads match; the others: \{join "; " (map (implText sources) others)}"
 evidenceText sources (FromGiven given path) =
   let owner = ownerText sources given.givenOwner
-  let stated =
-    if given.givenDeclared then
-      "a constraint declared for \{owner}"
-    else
-      "a constraint inferred for \{owner}"
+  let how = if given.givenDeclared then "declared" else "inferred"
+  let stated = match given.givenPosition
+    Some i => "constraint \{i + 1} \{how} for \{owner}"
+    None => "the interface \{owner} is written for"
   let through = match path
     [] => ""
     _ =>
@@ -568,10 +588,12 @@ premiseLines _ (FromGiven _ _ | BuiltIn _ | NoEvidence _) = []
 
 findingLines : SourceIndex -> Sources -> Finding -> List String
 findingLines index sources (Finding site verdict) =
-  let place = match andThen site.dsSpan (locToLspRange index)
-    Some range => rangeText range
-    None => "(no position)"
-  let goal = option "" (g => ", goal `\{goalText g}`") site.dsGoal
+  let range = andThen (spanOf site.dsPlace) (locToLspRange index)
+  let place = match (range, site.dsPlace)
+    (Some at, InNotation _) => "(by \{rangeText at})"
+    (Some at, _) => rangeText at
+    (None, _) => "(no position)"
+  let goal = option "" (g => ", goal `\{goalText g}`") (shownGoal site verdict)
   let body = match (verdict, site.dsBody)
     (Decided _, Some DefaultBody) => [
       "  the impl does not define the method: the interface's default body runs",
@@ -579,6 +601,12 @@ findingLines index sources (Finding site verdict) =
     _ => []
   "\{place} \{useText site.dsUse} in \{ownerText sources site.dsOwner}\{goal}"
     :: map (line => "  \{line}") (verdictText sources verdict) ++ body
+
+-- The goal of a dispatch whose answer is withheld is withheld too: the error may have shaped
+-- its types.
+shownGoal : DispatchSite -> Verdict -> Option Goal
+shownGoal _ Withheld = None
+shownGoal site (Decided _ | NotDecided _) = site.dsGoal
 
 -- ── JSON ─────────────────────────────────────────────────────────────────────
 
@@ -588,15 +616,20 @@ findingJson index sources (Finding site verdict) =
     (useFields site.dsUse
       ++ option
         []
-        (range => [("range", range)])
-        (andThen site.dsSpan (locToLspRange index))
+        (range => [(rangeField site.dsPlace, range)])
+        (andThen (spanOf site.dsPlace) (locToLspRange index))
       ++ [("within", JString (ownerText sources site.dsOwner))]
-      ++ option [] (goalFields sources) site.dsGoal
+      ++ option [] (goalFields sources) (shownGoal site verdict)
       ++ verdictFields sources verdict
       ++ (match (verdict, site.dsBody)
         (Decided _, Some DefaultBody) => [("body", JString "interface_default")]
         (Decided _, Some SuppliedBody) => [("body", JString "impl")]
         _ => []))
+
+-- A notation's method has the range of something beside the notation.
+rangeField : SitePlace -> String
+rangeField (InNotation _) = "beside"
+rangeField (AtToken _ | Unplaced) = "range"
 
 useFields : SiteUse -> List (String, Json)
 useFields use =
@@ -657,6 +690,7 @@ evidenceFields sources (FromGiven given path) = [
           ("of", JString (ownerText sources given.givenOwner)),
           ("declared", JBool given.givenDeclared),
         ]
+        ++ option [] (i => [("constraint", JInt i)]) given.givenPosition
         ++ listField "through" (map (i => JString i.interfaceName) path)),
   ),
 ]

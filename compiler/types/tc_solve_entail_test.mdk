@@ -190,7 +190,7 @@ test "a head matches position by position and its bindings follow position order
 
 test "a head and a goal of different lengths do not match" =
   expectEqual
-    (WrittenImpl None)
+    None
     (map
       (bs => map fst bs)
       (positionBindings (headsOf "x : a") [intM, intM] []))

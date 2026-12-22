@@ -158,6 +158,7 @@ tyConUnresolved : String -> Option Loc -> Ty
 tyParamSource : String -> Option KindAnn -> String
 tyParamSources : List String -> List (Option KindAnn) -> List String
 unminted : EvId
+unwrittenOp : OpPlace
 useMemberAlias : UseMember -> Option String
 useMemberLoc : UseMember -> Loc
 useMemberLocal : UseMember -> String

@@ -2,7 +2,7 @@
 
 import frontend.ast.{
   Loc(..),
-  unminted,
+  unwrittenOp,
   Pat(..),
   DoStmt(..),
   Expr(..),
@@ -111,7 +111,7 @@ preferAssignOf _ _ _ = None
 setRefWriteOf : StdlibIndex -> FileFacts -> Expr -> Expr -> Option Expr
 setRefWriteOf idx facts (EApp hd r) v =
   if isEVarNamed "setRef" hd && usesPreludeName idx facts hd then
-    Some (EBinOp ":=" r v unminted)
+    Some (EBinOp ":=" r v unwrittenOp)
   else
     None
 setRefWriteOf _ _ _ _ = None

@@ -1,5 +1,5 @@
 # META
-source_lines=191
+source_lines=192
 stages=DESUGAR,MARK
 # SOURCE
 -- Nominal lexical scope storage for one typechecking graph.  Raw ScopeIds are
@@ -51,6 +51,7 @@ freshScopeStore _ = ScopeStore {
   ssNext = Ref 0,
 }
 
+export
 scopeOrdinal : ScopeId -> Int
 scopeOrdinal (ScopeId i) = i
 
@@ -204,7 +205,7 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DData Abstract "ScopeStore" () ((variant "ScopeStore" (ConNamed (field "ssFrames" (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "ScopeFrame"))))) (field "ssNext" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "freshScopeStore" (TyFun (TyCon "Unit") (TyCon "ScopeStore")))
 (DFunDef false "freshScopeStore" (PWild) (ERecordCreate "ScopeStore" ((fa "ssFrames" (EApp (EVar "Ref") (EApp (EApp (EVar "arrayMake") (ELit (LInt 0))) (EVar "None")))) (fa "ssNext" (EApp (EVar "Ref") (ELit (LInt 0)))))))
-(DTypeSig false "scopeOrdinal" (TyFun (TyCon "ScopeId") (TyCon "Int")))
+(DTypeSig true "scopeOrdinal" (TyFun (TyCon "ScopeId") (TyCon "Int")))
 (DFunDef false "scopeOrdinal" ((PCon "ScopeId" (PVar "i"))) (EVar "i"))
 (DTypeSig true "scopeFrame" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyCon "ScopeFrame"))))
 (DFunDef false "scopeFrame" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "scopeOrdinal") (EVar "sid"))) (DoLet false false (PVar "frames") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value")) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "frames")))) (EApp (EVar "panic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "frames")))))))
@@ -257,7 +258,7 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DData Abstract "ScopeStore" () ((variant "ScopeStore" (ConNamed (field "ssFrames" (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyApp (TyCon "Option") (TyCon "ScopeFrame"))))) (field "ssNext" (TyApp (TyCon "Ref") (TyCon "Int")))))) ())
 (DTypeSig true "freshScopeStore" (TyFun (TyCon "Unit") (TyCon "ScopeStore")))
 (DFunDef false "freshScopeStore" (PWild) (ERecordCreate "ScopeStore" ((fa "ssFrames" (EApp (EVar "Ref") (EApp (EApp (EVar "arrayMake") (ELit (LInt 0))) (EVar "None")))) (fa "ssNext" (EApp (EVar "Ref") (ELit (LInt 0)))))))
-(DTypeSig false "scopeOrdinal" (TyFun (TyCon "ScopeId") (TyCon "Int")))
+(DTypeSig true "scopeOrdinal" (TyFun (TyCon "ScopeId") (TyCon "Int")))
 (DFunDef false "scopeOrdinal" ((PCon "ScopeId" (PVar "i"))) (EVar "i"))
 (DTypeSig true "scopeFrame" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyCon "ScopeFrame"))))
 (DFunDef false "scopeFrame" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "scopeOrdinal") (EVar "sid"))) (DoLet false false (PVar "frames") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value")) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "frames")))) (EApp (EVar "panic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "frames")))))))

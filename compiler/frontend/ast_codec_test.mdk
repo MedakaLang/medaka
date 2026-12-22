@@ -628,6 +628,9 @@ dumpLoc (Loc f a b c d) =
 dumpEvId : EvId -> SExp
 dumpEvId (EvId m n) = SList [SAtom m, dumpInt n]
 
+dumpOpPlace : OpPlace -> SExp
+dumpOpPlace (OpPlace at ev) = SList [dumpLoc at, dumpEvId ev]
+
 dumpNameRef : NameRef -> SExp
 dumpNameRef (Local b) = SList [SAtom "ctor:NameRef.Local", dumpBinderId b]
 dumpNameRef (Global (Ident ns o n)) = SList [
@@ -868,11 +871,12 @@ dumpFieldAssign (FieldAssign a0 a1) =
   SList [SAtom "ctor:FieldAssign.FieldAssign", dumpString a0, dumpExpr a1]
 
 dumpSection : Section -> SExp
-dumpSection (SecBare a0) = SList [SAtom "ctor:Section.SecBare", dumpString a0]
-dumpSection (SecRight a0 a1) =
-  SList [SAtom "ctor:Section.SecRight", dumpString a0, dumpExpr a1]
-dumpSection (SecLeft a0 a1) =
-  SList [SAtom "ctor:Section.SecLeft", dumpExpr a0, dumpString a1]
+dumpSection (SecBare a0 a1) =
+  SList [SAtom "ctor:Section.SecBare", dumpString a0, dumpLoc a1]
+dumpSection (SecRight a0 a1 a2) =
+  SList [SAtom "ctor:Section.SecRight", dumpString a0, dumpExpr a1, dumpLoc a2]
+dumpSection (SecLeft a0 a1 a2) =
+  SList [SAtom "ctor:Section.SecLeft", dumpExpr a0, dumpString a1, dumpLoc a2]
 
 dumpFunClause : FunClause -> SExp
 dumpFunClause (FunClause a0 a1) =
@@ -910,10 +914,10 @@ dumpExpr (EBinOp a0 a1 a2 a3) = SList [
   dumpString a0,
   dumpExpr a1,
   dumpExpr a2,
-  dumpEvId a3,
+  dumpOpPlace a3,
 ]
 dumpExpr (EUnOp a0 a1 a2) =
-  SList [SAtom "ctor:Expr.EUnOp", dumpString a0, dumpExpr a1, dumpEvId a2]
+  SList [SAtom "ctor:Expr.EUnOp", dumpString a0, dumpExpr a1, dumpOpPlace a2]
 dumpExpr (EInfix a0 a1 a2) =
   SList [SAtom "ctor:Expr.EInfix", dumpString a0, dumpExpr a1, dumpExpr a2]
 dumpExpr (EFieldAccess a0 a1 a2) = SList [

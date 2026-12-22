@@ -61,6 +61,7 @@ mintMethodCellRaw : ModuleCtx -> String -> Option Int -> Route -> List Route -> 
 mkMethodOccObl : IfaceRef -> List String -> Ty -> Mono -> List (String, Mono) -> Provenance -> Option Loc -> ScopeId -> UObligation
 moduleRejected : ModuleCtx -> Bool
 notAnOpSite : EvId -> a
+noteDeclaration : ModuleCtx -> ScopeId -> List (String, Mono) -> Option (List Ty, ImplSource) -> Unit
 nthMethodMono : Int -> List Mono -> Mono
 omittedParamVars : ModuleCtx -> List String -> Ty -> List (String, Mono)
 pinUnboundIds : ModuleCtx -> List Int -> List (Int, Mono) -> List (Int, Mono)

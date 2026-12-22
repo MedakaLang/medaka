@@ -236,7 +236,7 @@ import types.tc_effects.{
   performSiteIn,
 }
 import types.tc_grants.{markSourceless, methodGrantOf, recordClauseFileBound}
-import types.tc_occurrence.{mkMethodOccObl}
+import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
 import types.tc_infer.{appArgLoc, inferBindingChecked, valueSpanLoc}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
@@ -1778,11 +1778,12 @@ inferOneImpl env rpNames ce cur x0 = go x0
     -- declaring an interface spelled `Speak` cannot attribute one module's impl body
     -- to the other's declared method type.  DICT-SEMANTICS §8 I4: an interface is a
     -- (module, name) pair.  Same construction as `implDeclFact`, from the same two fields.
-    go (DImpl { iface, tys, reqs, methods, implOrigin, ... }) =
+    go (DImpl { iface, tys, reqs, methods, implOrigin, implSource, ... }) =
       let iref = IfaceRef { irName = iface, irOrigin = implOrigin }
       match reqs
-        [] => inferPlainImpl env ce cur iref tys methods
-        _ => inferRequiresImpl env rpNames ce cur iref tys reqs methods
+        [] => inferPlainImpl env ce cur iref tys methods implSource
+        _ =>
+          inferRequiresImpl env rpNames ce cur iref tys reqs methods implSource
     go _ = ()
 
 -- D3a: a NON-`requires` impl body, inferred on every path (single elaboration mode)
@@ -1796,23 +1797,31 @@ inferPlainImpl : TcEnv ->
   IfaceRef ->
   List Ty ->
   List ImplMethod ->
+  ImplSource ->
   Unit
-inferPlainImpl env ce cur iface tys methods =
+inferPlainImpl env ce cur iface tys methods source =
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
-  inferImplMethods
-    env
-    ce
-    cur
-    iface
-    implTvMap
-    headSig
-    headMonos
-    []
-    (scopeImplMethods
+  let scopedMethods =
+    scopeImplMethods
       env.teDyn.dcModule
       iface
       (captureScope env.teDyn.dcModule ())
-      methods)
+      methods
+  noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
+  inferImplMethods env ce cur iface implTvMap headSig headMonos [] scopedMethods
+
+-- Says of each method's scope what the impl's head calls it (`noteDeclaration`).
+noteImplMethods : ModuleCtx ->
+  List (String, Mono) ->
+  List Ty ->
+  ImplSource ->
+  List ScopedImplMethod ->
+  Unit
+noteImplMethods mctx implTvMap tys source methods =
+  each
+    (scoped =>
+      noteDeclaration mctx scoped.simScope implTvMap (Some (tys, source)))
+    methods
 
 -- one impl `impl Iface (List a) requires Iface a where …`: build ONE tyvar map
 -- shared between the head (`List a`) and the requires (`Iface a`) so the body's
@@ -1827,8 +1836,9 @@ inferRequiresImpl : TcEnv ->
   List Ty ->
   List Require ->
   List ImplMethod ->
+  ImplSource ->
   Unit
-inferRequiresImpl env rpNames ce cur iface tys reqs methods =
+inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
   let (implTvMap, headSig, headMonos) = implHeadMonos env.teDyn.dcModule tys
   let scopedMethods =
     scopeImplMethods
@@ -1836,6 +1846,7 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods =
       iface
       (captureScope env.teDyn.dcModule ())
       methods
+  noteImplMethods env.teDyn.dcModule implTvMap tys source scopedMethods
   inferImplMethods
     env
     ce
@@ -2230,7 +2241,8 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     bodyScope
   match kind
     ImplBody _ => env.teDyn.dcModule.mcCells.currentImplBody := False
-    DefaultBody => ()
+    DefaultBody =>
+      noteDeclaration env.teDyn.dcModule bodyScope inst.mbiNamedVars None
   let restoredFn = match kind
     ImplBody _ => ""
     DefaultBody => savedCurrentFn

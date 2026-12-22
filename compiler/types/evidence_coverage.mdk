@@ -13,6 +13,7 @@
 -- needs no entry.  `dictPass` rewrites every literal away, so a dict-passed tree
 -- holds no `ENumLit` or `EWideLit`.
 import frontend.ast.{
+  OpPlace(..),
   Decl(..),
   Expr(..),
   Arm(..),
@@ -178,9 +179,9 @@ foldExprSites visit (EMatch e0 arms) acc =
   foldArmsSites visit arms (foldExprSites visit e0 acc)
 foldExprSites visit (EIf c t el) acc =
   foldExprSites visit el (foldExprSites visit t (foldExprSites visit c acc))
-foldExprSites visit (EBinOp _ a b ev) acc =
+foldExprSites visit (EBinOp _ a b (OpPlace _ ev)) acc =
   visit ev ShapeOne "" (foldExprSites visit b (foldExprSites visit a acc))
-foldExprSites visit (EUnOp _ a ev) acc =
+foldExprSites visit (EUnOp _ a (OpPlace _ ev)) acc =
   visit ev ShapeOne "" (foldExprSites visit a acc)
 foldExprSites visit (EInfix _ a b) acc =
   foldExprSites visit b (foldExprSites visit a acc)
@@ -197,9 +198,10 @@ foldExprSites visit (ESlice e0 lo hi _) acc =
   foldExprSites visit hi (foldExprSites visit lo (foldExprSites visit e0 acc))
 foldExprSites visit (ELetGroup bs e2) acc =
   foldExprSites visit e2 (foldLetBindsSites visit bs acc)
-foldExprSites _ (ESection (SecBare _)) acc = acc
-foldExprSites visit (ESection (SecRight _ e0)) acc = foldExprSites visit e0 acc
-foldExprSites visit (ESection (SecLeft e0 _)) acc = foldExprSites visit e0 acc
+foldExprSites _ (ESection (SecBare _ _)) acc = acc
+foldExprSites visit (ESection (SecRight _ e0 _)) acc =
+  foldExprSites visit e0 acc
+foldExprSites visit (ESection (SecLeft e0 _ _)) acc = foldExprSites visit e0 acc
 foldExprSites visit (EIndex e0 i) acc =
   foldExprSites visit i (foldExprSites visit e0 acc)
 foldExprSites visit (EAnnot e0 _) acc = foldExprSites visit e0 acc

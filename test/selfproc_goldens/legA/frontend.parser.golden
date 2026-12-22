@@ -250,7 +250,7 @@ leadingIndentLineStart : Array Char -> Int -> Int
 leadingIndentMsg : Token -> String -> Int -> String
 leftSectionGo : Expr -> Expr -> Expr
 leftSectionOrExpr : Expr -> Expr
-leftSectionRhs : Expr -> String -> Expr -> Expr -> Expr
+leftSectionRhs : Expr -> String -> Expr -> Loc -> Expr -> Expr
 letExprKind : Token -> ParserE <> Expr
 letFunTailFor : String -> Loc -> List Pat -> Expr -> Token -> ParserE <> DoStmt
 letIdent : String -> ParserE <> DoStmt
@@ -314,6 +314,8 @@ noMemberAlias : String -> ParserE <> Unit
 noMemberAliasFor : String -> Token -> ParserE <> Unit
 noTrailingAlias : String -> ParserE <> Unit
 noTrailingAliasFor : String -> Token -> ParserE <> Unit
+operatorPlace : ParserE <> OpPlace
+operatorToken : OpPlace -> Loc
 optPipe : ParserE <> Unit
 optPipeFor : Token -> ParserE <> Unit
 optTrailingComma : ParserE <> Unit
@@ -463,6 +465,7 @@ payloadFor : Token -> ParserE <> ConPayload
 pipeLevel : Int
 pipeTail : ParserE <> (List String)
 pipeTailFor : Token -> ParserE <> (List String)
+placeOfToken : ParseContext -> Int -> OpPlace
 plainName : Expr -> Option String
 postfixChain : Expr -> ParserE <> Expr
 postfixTail : Expr -> ParserE <> Expr
@@ -510,7 +513,7 @@ rowVariablesEnd : Token -> ParserE <> Unit
 sameLineWhereIfaceMsg : ParseDiagnosticKind
 sameLineWhereImplMsg : ParseDiagnosticKind
 sectionOpStr : Token -> Option String
-sectionTail : String -> Token -> ParserE <> Expr
+sectionTail : String -> Loc -> Token -> ParserE <> Expr
 setLitToPat : String -> Option (List String) -> Option Pat
 sigTy : ParserE <> Ty
 sigTyLayout : Token -> ParserE <> Bool

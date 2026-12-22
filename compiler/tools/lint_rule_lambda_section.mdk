@@ -1,7 +1,7 @@
 -- lint rule rule-lambda-section: a lambda whose body is one binary op on its parameter(s). Prefer an operator section.
 
 import frontend.ast.{
-  Loc(..), Pat(..), Section(..), Expr(..), Decl(..), orElseLoc
+  OpPlace(..), Loc(..), Pat(..), Section(..), Expr(..), Decl(..), orElseLoc
 }
 import frontend.ast_walk.{ExprKind(..)}
 import frontend.parser.{Positions(..)}
@@ -124,17 +124,18 @@ lamSection [PVar x _ _, PVar y _ _] body
 lamSection _ _ = None
 
 lamSection1 : String -> Expr -> Option Section
-lamSection1 x (EBinOp op a b _)
+lamSection1 x (EBinOp op a b (OpPlace at _))
   | isEVarNamed x a && rightSectionOp op && not (mentionsVar x b) =
-    Some (SecRight op b)
+    Some (SecRight op b at)
   | isEVarNamed x b && leftSectionOp op && not (mentionsVar x a) =
-    Some (SecLeft a op)
+    Some (SecLeft a op at)
   | otherwise = None
 lamSection1 _ _ = None
 
 lamSection2 : String -> String -> Expr -> Option Section
-lamSection2 x y (EBinOp op a b _)
-  | isEVarNamed x a && isEVarNamed y b && bareSectionOp op = Some (SecBare op)
+lamSection2 x y (EBinOp op a b (OpPlace at _))
+  | isEVarNamed x a && isEVarNamed y b && bareSectionOp op =
+    Some (SecBare op at)
   | otherwise = None
 lamSection2 _ _ _ = None
 

@@ -237,9 +237,9 @@ exprSexp (EMethodRef name) = node "EMethodRef" [escStr name]
 exprSexp (EDictApp name) = node "EDictApp" [escStr name]
 
 sectionSexp : Section -> String
-sectionSexp (SecBare op) = node "SecBare" [escStr op]
-sectionSexp (SecRight op e) = node "SecRight" [escStr op, exprSexp e]
-sectionSexp (SecLeft e op) = node "SecLeft" [exprSexp e, escStr op]
+sectionSexp (SecBare op _) = node "SecBare" [escStr op]
+sectionSexp (SecRight op e _) = node "SecRight" [escStr op, exprSexp e]
+sectionSexp (SecLeft e op _) = node "SecLeft" [exprSexp e, escStr op]
 
 interpPartSexp : InterpPart -> String
 interpPartSexp (InterpStr s) = node "InterpStr" [escStr s]
@@ -552,9 +552,9 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "exprSexp" ((PCon "EMethodRef" (PVar "name"))) (EApp (EApp (EVar "node") (ELit (LString "EMethodRef"))) (EListLit (EApp (EVar "escStr") (EVar "name")))))
 (DFunDef false "exprSexp" ((PCon "EDictApp" (PVar "name"))) (EApp (EApp (EVar "node") (ELit (LString "EDictApp"))) (EListLit (EApp (EVar "escStr") (EVar "name")))))
 (DTypeSig false "sectionSexp" (TyFun (TyCon "Section") (TyCon "String")))
-(DFunDef false "sectionSexp" ((PCon "SecBare" (PVar "op"))) (EApp (EApp (EVar "node") (ELit (LString "SecBare"))) (EListLit (EApp (EVar "escStr") (EVar "op")))))
-(DFunDef false "sectionSexp" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "SecRight"))) (EListLit (EApp (EVar "escStr") (EVar "op")) (EApp (EVar "exprSexp") (EVar "e")))))
-(DFunDef false "sectionSexp" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "node") (ELit (LString "SecLeft"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "escStr") (EVar "op")))))
+(DFunDef false "sectionSexp" ((PCon "SecBare" (PVar "op") PWild)) (EApp (EApp (EVar "node") (ELit (LString "SecBare"))) (EListLit (EApp (EVar "escStr") (EVar "op")))))
+(DFunDef false "sectionSexp" ((PCon "SecRight" (PVar "op") (PVar "e") PWild)) (EApp (EApp (EVar "node") (ELit (LString "SecRight"))) (EListLit (EApp (EVar "escStr") (EVar "op")) (EApp (EVar "exprSexp") (EVar "e")))))
+(DFunDef false "sectionSexp" ((PCon "SecLeft" (PVar "e") (PVar "op") PWild)) (EApp (EApp (EVar "node") (ELit (LString "SecLeft"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "escStr") (EVar "op")))))
 (DTypeSig false "interpPartSexp" (TyFun (TyCon "InterpPart") (TyCon "String")))
 (DFunDef false "interpPartSexp" ((PCon "InterpStr" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "InterpStr"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
 (DFunDef false "interpPartSexp" ((PCon "InterpExpr" (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "InterpExpr"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")))))
@@ -761,9 +761,9 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "exprSexp" ((PCon "EMethodRef" (PVar "name"))) (EApp (EApp (EVar "node") (ELit (LString "EMethodRef"))) (EListLit (EApp (EVar "escStr") (EVar "name")))))
 (DFunDef false "exprSexp" ((PCon "EDictApp" (PVar "name"))) (EApp (EApp (EVar "node") (ELit (LString "EDictApp"))) (EListLit (EApp (EVar "escStr") (EVar "name")))))
 (DTypeSig false "sectionSexp" (TyFun (TyCon "Section") (TyCon "String")))
-(DFunDef false "sectionSexp" ((PCon "SecBare" (PVar "op"))) (EApp (EApp (EVar "node") (ELit (LString "SecBare"))) (EListLit (EApp (EVar "escStr") (EVar "op")))))
-(DFunDef false "sectionSexp" ((PCon "SecRight" (PVar "op") (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "SecRight"))) (EListLit (EApp (EVar "escStr") (EVar "op")) (EApp (EVar "exprSexp") (EVar "e")))))
-(DFunDef false "sectionSexp" ((PCon "SecLeft" (PVar "e") (PVar "op"))) (EApp (EApp (EVar "node") (ELit (LString "SecLeft"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "escStr") (EVar "op")))))
+(DFunDef false "sectionSexp" ((PCon "SecBare" (PVar "op") PWild)) (EApp (EApp (EVar "node") (ELit (LString "SecBare"))) (EListLit (EApp (EVar "escStr") (EVar "op")))))
+(DFunDef false "sectionSexp" ((PCon "SecRight" (PVar "op") (PVar "e") PWild)) (EApp (EApp (EVar "node") (ELit (LString "SecRight"))) (EListLit (EApp (EVar "escStr") (EVar "op")) (EApp (EVar "exprSexp") (EVar "e")))))
+(DFunDef false "sectionSexp" ((PCon "SecLeft" (PVar "e") (PVar "op") PWild)) (EApp (EApp (EVar "node") (ELit (LString "SecLeft"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")) (EApp (EVar "escStr") (EVar "op")))))
 (DTypeSig false "interpPartSexp" (TyFun (TyCon "InterpPart") (TyCon "String")))
 (DFunDef false "interpPartSexp" ((PCon "InterpStr" (PVar "s"))) (EApp (EApp (EVar "node") (ELit (LString "InterpStr"))) (EListLit (EApp (EVar "escStr") (EVar "s")))))
 (DFunDef false "interpPartSexp" ((PCon "InterpExpr" (PVar "e"))) (EApp (EApp (EVar "node") (ELit (LString "InterpExpr"))) (EListLit (EApp (EVar "exprSexp") (EVar "e")))))

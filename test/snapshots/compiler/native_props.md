@@ -11,7 +11,7 @@ import support.path.{hostText, joinPath, baseOf, canonicalOrSelf}
 import frontend.ast.{
   Decl(..), Expr(..), PropParam(..), Ty(..), TyConOrigin(..), Variant(..),
   Field(..), ConPayload(..), Pat(..), mapTyFull, preludeQualified,
-  programIsCore, qualifiedLocal, unminted
+  programIsCore, qualifiedLocal, unwrittenOp
 }
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetRaw}
@@ -2586,7 +2586,7 @@ fnLines nonce i ps body = [
 -- regenerates it.
 probeCoreRef : String -> Expr -> Expr
 probeCoreRef _ (EApp (EApp (EVar n) a) b)
-  | n == setRefName = EBinOp ":=" a b unminted
+  | n == setRefName = EBinOp ":=" a b unwrittenOp
 probeCoreRef nonce (e@(EVar n)) = match stripPrefix (preludeQualified "") n
   Some bare => EVar (qualifiedLocal (coreAlias nonce) bare)
   None => e
@@ -2597,7 +2597,7 @@ paramName (PropParam n _ _ _) = n
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false) (mem "unminted" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetRaw" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "exprLine" false))))
@@ -3197,7 +3197,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "fnLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "fnLines" ((PVar "nonce") (PVar "i") (PVar "ps") (PVar "body")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "fnName") (EVar "nonce")) (EVar "i")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "paramName")) (EVar "ps"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "defRhsToLexableString") (EApp (EApp (EVar "mapExpr") (EApp (EVar "probeCoreRef") (EVar "nonce"))) (EVar "body"))))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig false "probeCoreRef" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "probeCoreRef" (PWild (PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "n")) (PVar "a")) (PVar "b"))) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "a")) (EVar "b")) (EVar "unminted")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "probeCoreRef" (PWild (PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "n")) (PVar "a")) (PVar "b"))) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "a")) (EVar "b")) (EVar "unwrittenOp")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "probeCoreRef" ((PVar "nonce") (PAs "e" (PCon "EVar" (PVar "n")))) (EMatch (EApp (EApp (EVar "stripPrefix") (EApp (EVar "preludeQualified") (ELit (LString "")))) (EVar "n")) (arm (PCon "Some" (PVar "bare")) () (EApp (EVar "EVar") (EApp (EApp (EVar "qualifiedLocal") (EApp (EVar "coreAlias") (EVar "nonce"))) (EVar "bare")))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "probeCoreRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "paramName" (TyFun (TyCon "PropParam") (TyCon "String")))
@@ -3205,7 +3205,7 @@ paramName (PropParam n _ _ _) = n
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostText" false) (mem "joinPath" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false) (mem "unminted" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "PropParam" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "Field" true) (mem "ConPayload" true) (mem "Pat" true) (mem "mapTyFull" false) (mem "preludeQualified" false) (mem "programIsCore" false) (mem "qualifiedLocal" false) (mem "unwrittenOp" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetRaw" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "exprLine" false))))
@@ -3805,7 +3805,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "fnLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "fnLines" ((PVar "nonce") (PVar "i") (PVar "ps") (PVar "body")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "fnName") (EVar "nonce")) (EVar "i")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "paramName")) (EVar "ps"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "defRhsToLexableString") (EApp (EApp (EVar "mapExpr") (EApp (EVar "probeCoreRef") (EVar "nonce"))) (EVar "body"))))) (ELit (LString ""))) (ELit (LString ""))))
 (DTypeSig false "probeCoreRef" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "probeCoreRef" (PWild (PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "n")) (PVar "a")) (PVar "b"))) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "a")) (EVar "b")) (EVar "unminted")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "probeCoreRef" (PWild (PCon "EApp" (PCon "EApp" (PCon "EVar" (PVar "n")) (PVar "a")) (PVar "b"))) (EIf (EBinOp "==" (EVar "n") (EVar "setRefName")) (EApp (EApp (EApp (EApp (EVar "EBinOp") (ELit (LString ":="))) (EVar "a")) (EVar "b")) (EVar "unwrittenOp")) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "probeCoreRef" ((PVar "nonce") (PAs "e" (PCon "EVar" (PVar "n")))) (EMatch (EApp (EApp (EVar "stripPrefix") (EApp (EVar "preludeQualified") (ELit (LString "")))) (EVar "n")) (arm (PCon "Some" (PVar "bare")) () (EApp (EVar "EVar") (EApp (EApp (EVar "qualifiedLocal") (EApp (EVar "coreAlias") (EVar "nonce"))) (EVar "bare")))) (arm (PCon "None") () (EVar "e"))))
 (DFunDef false "probeCoreRef" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "paramName" (TyFun (TyCon "PropParam") (TyCon "String")))

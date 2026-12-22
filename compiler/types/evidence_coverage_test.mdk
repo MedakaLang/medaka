@@ -2,6 +2,8 @@
 -- and for `graphReport` withholding the checked program on each fault.
 import test.{expectEqual, expectEach}
 import frontend.ast.{
+  OpPlace(..),
+  unwrittenOp,
   Decl(..),
   Expr(..),
   EvId(..),
@@ -11,7 +13,6 @@ import frontend.ast.{
   EvEntry(..),
   EvTable,
   Route(..),
-  unminted,
   noDeclLoc,
   noBinderId,
 }
@@ -41,8 +42,8 @@ body =
         "-"
         (EFieldAccess (EVar "r") "x" (ev 3))
         (ERecordUpdate (EWideLit 1 0 (ev 4) "") [] (ev 5))
-        unminted)
-      (ev 6))
+        unwrittenOp)
+      (OpPlace noDeclLoc (ev 6)))
 
 trees : Option (List Decl, List (String, List Decl))
 trees = Some ([], [("m", [DFunDef False "f" [] body noDeclLoc noBinderId])])
