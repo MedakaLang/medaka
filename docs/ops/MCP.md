@@ -197,8 +197,9 @@ The `protocolVersion` a client asks for in `initialize` decides it (#848):
 | `medaka_implementations` | `{"name", "kind", "total", "implementations": [{"header", "interface", "uri", "range", "method"?, "usesDefault"?, "derived"?, "library"?}], "incomplete"?}`; the misses and ambiguities of `medaka_definition` |
 | `medaka_explain_dispatch` | `{"answer", …}` as above; an ambiguous `symbol` is `{"ambiguous", "symbol", "matches": [{"col", "result"}]}` |
 | `medaka_fmt` with `check` | `{"clean"}` |
+| `medaka_test_job` (agent service) | `{"job", "state", "verdict"?, "why"?, "partial", "engine", "seed", "filter"?, "seconds", "filesSelected", "filesFinished", "running"?, "tests", "files", "failures", "compiler", "changedSince"?, "remarks"?}`; a refusal is `{"state": "refused", "reason"}` |
 
-The agent service's `medaka_search` and `medaka_docs` follow the same rule (section 4).
+The agent service's `medaka_search`, `medaka_docs` and `medaka_test_job` follow the same rule (section 4).
 `medaka_type_at`, `medaka_fmt` without `check`, and argument and unreadable-file errors
 are plain text in every revision. `tools/list` declares no `outputSchema`, because
 `medaka_fmt` answers in both forms. A client may show its model only one of the two
@@ -277,8 +278,8 @@ rebuild, reconnect; until then results carry `staleBinary`, described below.
 ### With the agent service
 
 Three tools need no compiler: `medaka_status`, and the two that answer from
-documentation, `medaka_search` and `medaka_docs`, described below. Those two and the
-tools of section 2 take two more arguments:
+documentation, `medaka_search` and `medaka_docs`, described below. Those two,
+`medaka_test_job` and the tools of section 2 take two more arguments:
 
 - `workspace`: the absolute path of the checkout the call is about. Without it, the
   file named decides, and without a file it is the project the client was started in.
@@ -320,6 +321,56 @@ checkout or after the documents change; other calls wait meanwhile. Later search
 few milliseconds. At most three sets of documents are kept, so the supervisor grows from
 3 MB to 34 MB with one, 63 MB with two.
 
+#### Running tests in the background
+
+`medaka_test` holds its checkout's compiler until the tests are done, and leaves
+`test` blocks out. `medaka_test_job` runs `medaka test` on files as a process of its
+own: doctests, `prop`s and `test` blocks. Checks and navigation of the same checkout go
+on being answered.
+
+| Arguments | What it does |
+|------|---------------|
+| `action: "start"`, `paths`, `filter?`, `engine?` (`native` default, or `eval`), `seed?`, `wait?` | Start a job on up to 50 files, run one after another. `filter` is `medaka test --filter`: a part of a test's name or of a doctest's input |
+| `action: "status"`, `job`, `wait?` | How far it is, or what came of it |
+| `action: "cancel"`, `job` | Stop it, and answer when nothing it started is left |
+
+`wait` is how many seconds, up to 100, the call may hold its answer until the job ends.
+One `start` with `wait: 100` is enough for most test files. `medaka_status` lists the jobs.
+
+The answer has `job`, `state` (`waiting`, `running`, `finished`), and once finished a
+`verdict`:
+
+| `verdict` | Meaning |
+| --- | --- |
+| `passed` | at least one test ran, and `medaka test` reported no failure in any file |
+| `failed` | an assertion or a property failed |
+| `error` | anything else: a type error, a panic, a crash, the time limit, or that no test ran at all; `why`, or the `why` of a file, says which |
+| `cancelled` | the job was cancelled |
+
+- `tests` counts `selected`, `executed`, `passed`, `failed`, `knownRed`, `skipped` (did
+  not run, as after a type error) and `unreported` (the verdict was lost with the run).
+  `selected` is `executed`, `skipped` and `unreported` together. Files that were not
+  started are not counted.
+- `partial` is true while the job runs, and in a finished job when a file did not finish
+  or a test has no verdict. The text says `PARTIAL`.
+- `files` has each file's outcome, and `failures` each failure with its 0-based `line`.
+- `seed` repeats the random draws of a job. A property that failed has its own `seed`.
+- `compiler` is `answeredBy` below, for the weakest of the files' runs.
+- `changedSince` names the sources that are no longer what the job read, the modules a
+  test file imports included. It is looked up at every answer, for finished jobs too.
+  Files that a test opens itself are not known.
+- `remarks` names every limit that cut something.
+
+A job is one of the compilers that `MEDAKA_MCP_WORKERS` bounds, and one place is always
+left to other calls, so with a limit of 1 jobs are refused. At most 8 jobs wait or run.
+A job keeps its first 50 failures, 2000 characters of any text, and reads at most 8 MiB
+of report per file. A finished job is kept for an hour, the last 20 of them. No job
+outlives its connection.
+
+A job is no truer than `medaka test`: under `eval` a file without doctests is run without
+checking its types (#1445), which a remark says, and doctests that need a module's own
+identity through an import can be wrong (#1223).
+
 #### Which compiler it was
 
 A subagent in its own worktree inherits the parent's connection, and that is enough:
@@ -350,15 +401,18 @@ call compiled nothing, as for a file with a type error.
 | `MEDAKA_MCP_PREFIX` | see section 3 | where the installation is, for the wrapper and the installer |
 | `MEDAKA_MCP_CALL_SECONDS` | 300 | the longest one call may take |
 | `MEDAKA_MCP_IDLE_SECONDS` | 900 | how long an unused compiler is kept, up to twice this |
-| `MEDAKA_MCP_WORKERS` | 4 | how many compilers run at once |
+| `MEDAKA_MCP_WORKERS` | 4 | how many compilers run at once, test jobs included |
+| `MEDAKA_MCP_JOBS` | 2 | how many test jobs run at once |
+| `MEDAKA_MCP_JOB_SECONDS` | 1800 | the longest one test job may run |
 
 They are read when the connection starts.
 
-Ending the supervisor with SIGTERM, SIGINT or SIGHUP stops its compilers first, as
-closing the connection does. Further signals are ignored for three seconds. Two limits: a process that a compiler starts in a new
+Ending the supervisor with SIGTERM, SIGINT or SIGHUP stops its compilers and test
+jobs first, as closing the connection does. Further signals are ignored for three seconds. Two limits: a process that a compiler starts in a new
 process group is not stopped with it, and SIGKILL gives the supervisor no chance to
 stop anything. After a SIGKILL an idle compiler leaves by itself, but one in the
-middle of a call runs until that call ends, and what it started may stay.
+middle of a call runs until that call ends, and what it started may stay. A test job
+runs on until its file is done, and its temporary directory stays.
 
 ### Without it
 
