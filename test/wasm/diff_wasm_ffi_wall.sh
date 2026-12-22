@@ -87,25 +87,35 @@ main = match resolve "localhost"
   Err e => println e' \
   "\`main\` performs <Net \"localhost\">, and the target \`wasmgc/node\` does not grant Net"
 
+GAP_PROGRAM='import file.{openReader}
+
+main = match openReader "data.txt"
+  Ok _ => println "opened"
+  Err _ => println "refused"'
+
 check_refused "wasm_gap_extern_refused" \
-'main = println (allocBytes ())' \
-  "$(printf "$RUNTIME_EXPECT" allocBytes 'main → allocBytes' WASM-GAP)"
+  "$GAP_PROGRAM" \
+  "$(printf "$RUNTIME_EXPECT" fileOpenReadRaw 'main → openReader → fileOpenReadRaw' WASM-GAP)"
 
 # The same refusal names the owed lowering: `wasmgc/node` grants every label
 # the program performs, so only the missing lowering refuses it.
 check_refused "wasm_gap_extern_owed" \
-'main = println (allocBytes ())' \
+  "$GAP_PROGRAM" \
   "its lowering for this backend is not written yet"
 
-# A gap extern reached through an imported module is refused the same way: no stdlib
-# module reaches one now, so the module is a local one.
+# A gap extern reached through a module of the program is refused the same way,
+# with that module's function on the route.
 check_refused "module_extern_reached_refused" \
 'import gaplib.{reach}
 
 main = println (reach ())' \
-  "$(printf "$RUNTIME_EXPECT" allocBytes 'main → reach → allocBytes' WASM-GAP)" \
-'export reach : Unit -> <IO> Float
-reach () = allocBytes ()'
+  "$(printf "$RUNTIME_EXPECT" fileOpenReadRaw 'main → reach → openReader → fileOpenReadRaw' WASM-GAP)" \
+'import file.{openReader}
+
+export reach : Unit -> <FileRead "data.txt"> Bool
+reach () = match openReader "data.txt"
+  Ok _ => True
+  Err _ => False'
 rm -f "$WORK/gaplib.mdk"
 
 # ── File grants (EFFECTS-SEMANTICS §7) ──────────────────────────────────────
@@ -260,117 +270,119 @@ readData _ = readFile "data.txt"
 main = println (readData ())' \
   ""
 
-# A callback can share a spelling with a live pure global: the declared bound
-# confines the file operation of the callback the program passes.
+# A function passed into a declared bound runs inside it.  Each callback names
+# a path that is under `cfg/` as written and outside it on disk (`cfg/link`),
+# so the declared bound is what refuses it, however the callback reaches its
+# call.  The first cases also share a spelling with a live pure global.
 check_grant "file_bound_callback_shadow_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg cb = cb ()
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_helper_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 invoke cb = cb ()
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = invoke given
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_let_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 invoke given =
   let cb = given
   cb ()
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = invoke given
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_lambda_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 invoke given = (cb => cb ()) given
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = invoke given
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_match_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 invoke given = match Some given
   Some cb => cb ()
   None => Ok "none"
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = invoke given
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_returned_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 identity cb = cb
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = (identity given) ()
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_returned_helper_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 identity cb = cb
 invoke given = (identity given) ()
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = invoke given
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_callback_do_refused" \
-'cb : Unit -> <IO> Result String String
+'cb : Unit -> <FileRead "cfg/*"> Result String String
 cb _ = Ok "pure"
 
 invoke given = do
   cb <- Ok given
   let call = cb
   call ()
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = invoke given
 
 main =
   let _ = cb ()
-  println (readCfg (_ => readFile "data.txt"))' \
+  println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 # A nested binder does not shadow an extern outside that binder's scope.
@@ -393,28 +405,28 @@ returnCb : Tag a => a -> b -> b
 returnCb x cb =
   let _ = tag x
   cb
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = (returnCb "tag" given) ()
 
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_signed_returned_refused" \
-'returnCb : (Unit -> <IO> Result String String) -> Unit -> <IO> Result String String
+'returnCb : (Unit -> <FileRead "cfg/*"> Result String String) -> Unit -> <FileRead "cfg/*"> Result String String
 returnCb cb = cb
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = (returnCb given) ()
 
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_relay_returned_refused" \
 'returnCb cb = cb
 relay cb = returnCb cb
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = (relay given) ()
 
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_pointfree_method_built" \
@@ -437,13 +449,13 @@ main = println (readCfg ())' \
   ""
 
 check_grant "file_bound_alias_callback_refused" \
-'type Runner = (Unit -> <IO> Result String String) -> <IO> Result String String
+'type Runner = (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 runCallback : Runner
 runCallback cb = cb ()
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = runCallback given
 
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_read_bound_write_callback_built" \
@@ -475,40 +487,40 @@ main = println (readCfg ())' \
   ""
 
 check_grant "file_bound_local_capture_refused" \
-'readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+'readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given =
   let call _ = given ()
   let given = _ => Ok "pure"
   call ()
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_local_returned_callback_refused" \
-'readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+'readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given =
   let identity cb = cb
   identity given ()
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_method_returned_callback_refused" \
 'interface Return s where
-  returnCb : s -> (Unit -> <IO> Result String String) -> Unit -> <IO> Result String String
+  returnCb : s -> (Unit -> <FileRead "cfg/*"> Result String String) -> Unit -> <FileRead "cfg/*"> Result String String
 data Box = Box
 impl Return Box where
   returnCb _ cb = cb
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = returnCb Box given ()
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 check_grant "file_bound_standalone_shadow_returned_callback_refused" \
 'data Box = Box
-sub : Box -> (Unit -> <IO> Result String String) -> Unit -> <IO> Result String String
+sub : Box -> (Unit -> <FileRead "cfg/*"> Result String String) -> Unit -> <FileRead "cfg/*"> Result String String
 sub _ cb = cb
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
+readCfg : (Unit -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
 readCfg given = sub Box given ()
-main = println (readCfg (_ => readFile "data.txt"))' \
+main = println (readCfg (_ => readFile "cfg/link/a.txt"))' \
   run-refused
 
 # The runtime-extern wall refuses only a reference the program reaches: an

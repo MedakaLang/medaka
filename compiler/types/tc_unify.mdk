@@ -131,16 +131,13 @@ import types.effect_rows.{
   atomAuth,
   atomKey,
   atomsDiff,
-  atomsNorm,
   atomsUnion,
-  builtinLabel,
   collectRows,
   effLabelName,
   effrowNorm,
   effvarId,
   findAtom,
   isJoinCell,
-  labelKey,
   linkRow,
   pureRow,
   renderAtoms,
@@ -209,45 +206,10 @@ import types.effect_solver as EffectSolver
 import types.scopes as Scopes
 import map as IdMap
 
-ioLabel : EffLabel
-ioLabel = builtinLabel "IO"
-
--- `IO` is the join of the labels the drive's profile grants (the profile's IO join), so it
--- widens on either side of an escape check.  On the bound side a NARROW inferred
--- row is subsumed by an `<IO>` bound (narrow ⊑ IO); `IO` stays in the expansion
--- (atomsNorm keeps it) so an inferred IO matches a bound IO.
-export
-expandIoInBound : GraphCtx -> List Atom -> List Atom
-expandIoInBound gctx b = match findAtom (labelKey ioLabel) b
-  None => b
-  Some _ => atomsNorm (b ++ gctx.config.value.tcIoJoin)
-
--- A performed `IO` left over against a bound without `IO` stands for the labels
--- it joins: a bound naming all of them admits it, a bound naming some refuses it
--- naming the labels it lacks, and a bound naming none leaves it as `IO`.  Only a
--- label of the join can cover a performed `IO`, so when the profile grants no
--- host label the join is empty, the bound names none of it, and `IO` stands.
-narrowPerformedIo : GraphCtx -> List Atom -> List Atom -> List Atom
-narrowPerformedIo gctx diff bound = match findAtom (labelKey ioLabel) diff
-  None => diff
-  Some _ =>
-    let rest = filterList (x => atomKey x /= labelKey ioLabel) diff
-    let join = gctx.config.value.tcIoJoin
-    let missing = atomsDiff join bound
-    if listLen missing == listLen join then
-      diff
-    else if isEmptyL missing then
-      rest
-    else
-      atomsNorm (rest ++ missing)
-
--- escape-direction difference: inferred [a] not permitted by bound [b], with
--- `IO` widened to its security-label alias on both sides.
+-- escape-direction difference: inferred [a] not permitted by bound [b].
 export
 atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
-atomsEscape gctx a b =
-  let bound = expandIoInBound gctx b
-  narrowPerformedIo gctx (atomsDiff a bound) bound
+atomsEscape _ a b = atomsDiff a b
 
 newTyvarId : GraphCtx -> Unit -> Int
 newTyvarId gctx _ =
@@ -799,9 +761,8 @@ labelsMissing l1 l2 = filterList (x => isNone (findAtom (atomKey x) l2)) l1
 
 -- Two index rows with nothing left to solve — both closed, or both already ending in the
 -- SAME effvar cell — are the same type iff neither side carries an atom the other lacks.
--- `atomsDiff` (not `atomsEscape`) on purpose: `expandIoInBound` widens a bound's
--- `IO` into the security-label alias, which is a SUBSUMPTION step — exactly the ≤ that
--- invariance forbids here, so `<IO>` and `<Stdout>` are different index rows.
+-- Invariance admits no subsumption here, so `<IO>` and `<Stdout>` are different
+-- index rows.
 indexRowEqCheck : ModuleCtx ->
   List Atom ->
   List Atom ->
@@ -828,10 +789,10 @@ effectLeakCheck mctx escaping bound =
 -- argument.  A seam that DOES know which side is the declaration (a signed body,
 -- a call argument, a supplied field, an annotated expression, an impl method)
 -- goes through `unifyInto`, which checks a closed~closed pair directionally and
--- never brings one here.  Equality is modulo the `IO` alias — each side's atoms
--- must be covered by the other's (`atomsEscape` both ways), so `<IO>` and
--- `<IO, Stderr>`, one denotation in two spellings, are equal, while `<IO>` and
--- `<Stderr>` are not.  Inside a non-covariant type argument the mismatch takes
+-- never brings one here.  Each side's atoms must be covered by the other's
+-- (`atomsEscape` both ways), so `<IO>` and `<IO, Stderr>`, one row in two
+-- spellings, are equal, while `<IO>` and `<Stderr>` are not.  Inside a
+-- non-covariant type argument the mismatch takes
 -- the variance wording, which names that slot and its eta-expansion recovery.
 closedRowEqCheck : DynCtx -> List Atom -> List Atom -> Unit
 closedRowEqCheck dyn l1 l2 = match (
@@ -853,14 +814,15 @@ effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
   "performs <\{renderAtoms extras}> where only <\{renderAtoms bound}> is allowed\{ioJoinClause gctx (bound ++ extras)}"
 
--- What `IO` means on the selected profile, for a message naming `IO` there:
--- the reader cannot otherwise tell why `IO` does not cover a host label.
+-- What `IO` means on the selected profile, for a message whose rows hold all of
+-- it: a reader who wrote `IO` cannot otherwise tell why a host label is missing.
 -- Empty when `IO` joins every host label at its top.
 ioJoinClause : GraphCtx -> List Atom -> String
 ioJoinClause gctx atoms =
   let join = gctx.config.value.tcIoJoin
   let full = map (atomOfLabel gctx.effectDomains.value) hostLabels
-  if isSome (findAtom (labelKey ioLabel) atoms)
+  if isNonEmptyL join
+    && isEmptyL (atomsDiff join atoms)
     && isNonEmptyL (atomsDiff full join) then
     "; `IO` on `\{gctx.config.value.tcIoJoinProfile}` is <\{renderAtoms join}>"
   else

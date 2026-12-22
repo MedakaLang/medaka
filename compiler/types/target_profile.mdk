@@ -7,6 +7,7 @@
 -- aliases of a row, never rows of their own.
 
 import frontend.ast.{EffParamTy(..)}
+import types.effect_rows as Rows
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{isNonEmptyL}
 import string.{join}
@@ -75,26 +76,10 @@ backendName BackendEval = "eval"
 wholeDomain : List String -> List (String, EffParamTy)
 wholeDomain labels = map (l => (l, EPTop)) labels
 
--- The twelve host labels: the labels `IO` is the join of, and with `FFI` the
--- only labels a profile gates.  `FFI` is not one of them: an `<IO>` bound must not
--- subsume an `<FFI>`-performing body, because FFI crosses a trust boundary the alias
--- is not meant to paper over (#2071).
+-- The twelve host labels: with `FFI`, the only labels a profile gates.
 export
 hostLabels : List String
-hostLabels = [
-  "Stdout",
-  "Stderr",
-  "Stdin",
-  "Clock",
-  "Env",
-  "Exec",
-  "Rand",
-  "FileRead",
-  "FileWrite",
-  "FileLink",
-  "Net",
-  "Signal",
-]
+hostLabels = Rows.hostLabels
 
 -- What `IO` joins under a profile: its grants of host labels, each with the
 -- parameter it grants.  With no profile it is every host label over its whole

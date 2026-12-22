@@ -145,19 +145,19 @@ __fallthrough__	UNTRACKED	-	The end of a desugared guard chain: raises the no-cl
 # Run driver, VM and measurement hooks
 stashRunStdout	LISTED	-	(internal) Records a string for the run driver, which writes the recorded strings to stdout if the process aborts. It names no Stdout label; only the tree evaluator's driver calls it.
 enableRunStdoutFlush	LISTED	-	(internal) Arms the write stashRunStdout prepares. It names no Stdout label; only the tree evaluator's driver calls it.
-vmLoadObject	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
-vmPackageInterface	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
-vmRunInt	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
-vmRunScalar	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
-vmOpenSession	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
-vmLoadInput	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
-vmRunValue	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
-vmReadBinding	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
-vmValueScalar	WIDE	<IO>	(internal) Reads the VM's own tables and touches nothing outside the process.
-vmExecuteReported	EXACT	<IO>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmLoadObject	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmPackageInterface	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmRunInt	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmRunScalar	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmOpenSession	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmLoadInput	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmRunValue	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
+vmReadBinding	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmValueScalar	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Reads the VM's own tables and touches nothing outside the process.
+vmExecuteReported	EXACT	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	(internal) Loads or runs bytecode, which may call any extern the VM binds: the row joins every host label, and the VM has no foreign-call path.
 setAbortReport	LISTED	-	(internal) Replaces the text an abort writes to stderr. It names no Stderr label; the VM and the tree evaluator bind it to do nothing, so a guest cannot rewrite the host's report.
-assertSnapshot	WIDE	<IO>	No engine implements it: the catalog row is NotProvided on all three, and no stdlib function calls it.
-allocBytes	WIDE	<IO>	Reads the collector's count of bytes allocated, and touches nothing outside the process.
+assertSnapshot	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	No engine implements it: the catalog row is NotProvided on all three, and no stdlib function calls it.
+allocBytes	WIDE	<Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>	Reads the collector's count of bytes allocated, and touches nothing outside the process.
 
 # Network
 netResolve	EXACT	<Net host>	Asks the system resolver for the host's addresses, which reads the resolver's configuration and queries the servers it names. No grant reaches the runtime, so the bound is the checker's alone (#3592); a host holding a NUL is refused.

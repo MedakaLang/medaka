@@ -173,6 +173,7 @@ public export data DiagCode =
   | TFfiCatalogNarrow
   | TFfiCSymbol
   | TFfiDuplicateHost
+  | TFfiIoRow
   | TFfiJsName
   | TFfiNoHost
   | TFfiNoncrossable
@@ -389,6 +390,7 @@ codeText TFfiBuiltinShadow = "T-FFI-BUILTIN-SHADOW"
 codeText TFfiCatalogNarrow = "T-FFI-CATALOG-NARROW"
 codeText TFfiCSymbol = "T-FFI-C-SYMBOL"
 codeText TFfiDuplicateHost = "T-FFI-DUPLICATE-HOST"
+codeText TFfiIoRow = "T-FFI-IO-ROW"
 codeText TFfiJsName = "T-FFI-JS-NAME"
 codeText TFfiNoHost = "T-FFI-NO-HOST"
 codeText TFfiNoncrossable = "T-FFI-NONCROSSABLE"
@@ -518,8 +520,8 @@ allDiagCodes = [
   TEffectIndexMismatch, TEffectKindMismatch, TEffectLaunder, TEffectLeak,
   TEffectParam, TEffectParamVariance, TEffectUndetermined,
   TExportUnsolvedAuthority, TFfiBuiltinBind, TFfiBuiltinShadow,
-  TFfiCatalogNarrow, TFfiCSymbol, TFfiDuplicateHost, TFfiJsName, TFfiNoHost,
-  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
+  TFfiCatalogNarrow, TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName,
+  TFfiNoHost, TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
   TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
   TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
   TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,

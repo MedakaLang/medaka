@@ -15,8 +15,9 @@ There are three statements, and they are not equally strong.
 2. **File paths.** A `FileRead` or `FileWrite` parameter bounds which files the
    program touches. The compiler checks it on the strings the program writes,
    and the runtime checks each call again against the real path, with `..` and
-   symbolic links resolved. A row that also has `IO` has no such limit, because
-   `IO` includes both labels for every file. The exceptions are listed under
+   symbolic links resolved. A row that also writes `IO` has no such limit, because
+   `IO` is shorthand for every host label, both file labels included, over every
+   file. The exceptions are listed under
    [Known holes](#known-holes).
 3. **`Net` and `Exec` parameters.** The compiler checks them, on strings. Nothing
    checks them again when the program runs. `<Net "api.example.com/*">` tells you
@@ -152,7 +153,7 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
 
 ## What is allowed on purpose
 
-- **`FFI`.** A foreign call needs the `FFI` label, which is not part of `IO`, so
+- **`FFI`.** A foreign call needs the `FFI` label, which `IO` does not stand for, so
   a policy has to grant it by name. Past that point nothing is known: C code can
   do anything the process can. See
   [Calling C](foreign-functions.md#the-label-and-what-it-does-not-promise).

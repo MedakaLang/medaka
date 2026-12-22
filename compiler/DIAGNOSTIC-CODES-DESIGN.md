@@ -238,6 +238,7 @@ The tables below stay as narrative.
 | `T-FFI-C-SYMBOL` | live | extern C symbol not an identifier |
 | `T-FFI-CATALOG-NARROW` | live | extern narrows a builtin's effect row |
 | `T-FFI-DUPLICATE-HOST` | live | extern binds a host twice |
+| `T-FFI-IO-ROW` | live | extern writes the shorthand `IO` in its type |
 | `T-FFI-JS-NAME` | live | extern JavaScript name not an identifier |
 | `T-FFI-NO-HOST` | live | extern row names no host |
 | `T-FFI-NONCROSSABLE` | live | extern type not crossable |

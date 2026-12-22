@@ -644,19 +644,13 @@ ffiInstAtom sub a = match a.eatParam
 --     `test/effect_builtin_param_fixtures/ffi_cross_builtin_name_accept.mdk`,
 --     `test/parse_fixtures/imports.mdk`, `test/typecheck_error_fixtures/
 --     value_restriction_ref*.mdk` and `test/diff_compiler_llvm_ffi.sh`, plus the
---     `extern putStrLn : String -> <IO> Unit` example in `docs/spec/SYNTAX.md`;
+--     `extern putStrLn` example in `docs/spec/SYNTAX.md`;
 --   * a WIDER row is not a lie.  It over-declares what the caller must permit,
 --     which is the safe direction — the same direction a declared bound already
 --     stands in to an inferred body row everywhere else in this file.
 --
--- `atomsEscape`, not bare `atomsDiff`: the catalog row is the "inferred" side
--- (what is really performed) and the DECLARED row is the BOUND, so the bound's
--- `IO` must be widened to its security-label alias first (`expandIoInBound`).
--- Without that widening `extern putStrLn : String -> <IO> Unit` — the spelling
--- `docs/spec/SYNTAX.md` teaches, and `test/parse_fixtures/imports.mdk` uses —
--- would be rejected against the catalog's `<Stdout>`, which is strictly narrower.
--- `atomsEscape` IS `atomsDiff` with that one widening; it is not a second subset
--- predicate.
+-- The catalog row is the "inferred" side (what is really performed) and the
+-- declared row is the bound.
 --
 -- Both rows are lifted to atoms HERE, at the check seam, never at the seed seam
 -- — see `noteBuiltinExternNames` for why (the effect-domain registry).

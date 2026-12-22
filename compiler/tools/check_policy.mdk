@@ -3,7 +3,7 @@ import types.capability_manifest.{
   InvocationProtocol(..), FrozenAtom(..), FrozenAuthority(..), FrozenVariable,
   lookupManifest
 }
-import types.capability_policy.{manifestAllowed}
+import types.capability_policy.{ioNotGranted, manifestAllowed}
 import map as FV
 import map.{Map}
 import types.effect_domain.{renderAxisVal}
@@ -141,7 +141,7 @@ parsePolicy s = allOk (map parsePolicyTok (splitComma s))
 parsePolicyTok : String -> Result String (String, EffParamTy)
 parsePolicyTok tok =
   match splitOnFirstEq (stringToChars tok) (arrayLength (stringToChars tok)) 0
-    None => Ok (tok, EPTop)
+    None => if tok == "IO" then Err ioNotGranted else Ok (tok, EPTop)
     Some i =>
       let cs = stringToChars tok
       let n = arrayLength cs

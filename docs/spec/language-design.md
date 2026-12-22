@@ -1246,10 +1246,10 @@ A thin runtime abstraction layer defined in Medaka, implemented externally by th
 
 ```
 -- runtime.mdk
-extern println  : String -> <IO> Unit
-extern readLine : Unit -> <IO> String
-extern readFile : String -> <IO> Result String IoError
-extern writeFile : String -> String -> <IO> Result Unit IoError
+extern println  : String -> <Stdout> Unit
+extern readLine : Unit -> <Stdin> String
+extern readFile : (path : String) -> <FileRead path> Result String IoError
+extern writeFile : (path : String) -> String -> <FileWrite path> Result Unit IoError
 extern exit     : Int -> Unit
 ```
 

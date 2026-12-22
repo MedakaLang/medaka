@@ -582,7 +582,8 @@ countFloatSteps x step n acc =
 test "self tail call with Float parameters and an Int result" =
   expectEqual depth (countFloatSteps 0.0 1.0 depth 0)
 
-extern allocBytes : Unit -> <IO> Float
+extern allocBytes : Unit ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 
 floatLoopAllocation : Int -> <IO> Float
 floatLoopAllocation n =
