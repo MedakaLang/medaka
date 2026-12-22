@@ -286,6 +286,16 @@ The only matches are the file's name, in the harness itself.
 **Cost.** The CLI reported 37.02 dollars for everything: 34.03 for the counted runs, 2.08 for the judge, 0.91
 for pilots. 13 stopped runs report no cost. Counted at their cap of 1.25 each, the total is at most 53.27 of the 60 allowed.
 
+## Changed since the runs
+
+The tool descriptions were shortened after the runs, because of the cost found here: most of them
+repeated what their arguments say, and two arguments are described again in every tool. They now add
+6,600 tokens to a request instead of 8,928, measured the same way, on one request without a task.
+The runs were not repeated, so every other number in this report is about the longer texts, and
+whether the shorter ones change how often a tool is used is not known. Still open: the
+`rename-record-field` refusal, the time of a wide `medaka_rename`, and the 12 seconds of a
+`medaka_symbols` call on the compiler's sources.
+
 ## What these numbers can and cannot show
 
 - Six of six right fits any true rate from 61 percent up (one-sided 95 percent bound), so a single task
