@@ -22,8 +22,8 @@ import types.module_interface.{
   seedModuleInterfaces, forgetModuleInterfaces, moduleKeyText
 }
 import types.module_interface_sexp.{
-  moduleFormatVersion, keyDifference, ModuleFileCodec(..), factsFileCodec,
-  factsFileCodecReading, factsSectionReader, fullSectionReader,
+  moduleFormatVersion, keyDifference, ModuleFileCodec(..), ModuleSection(..),
+  factsFileCodec, factsFileCodecReading, factsSectionReader, fullSectionReader,
   decodeModuleSectionCarriedWith, decodeModuleFileGatedWith,
   readModuleFileKeyWith
 }
@@ -762,6 +762,20 @@ syntaxVerdict key path = match readFile (path ++ "d")
         FileStale "parsed declarations (.mdkd) \{faultComponent fault}"
       Ok _ => FileLoaded
 
+-- The highest existential or pattern-authority id the sections hold, which a reader
+-- raises its counters to.  Those ids come from the effect-variable counter; a
+-- quantified id is replaced by a fresh variable when a scheme is instantiated, and a
+-- module holding a weak top-level variable is never recorded, so neither is counted.
+export
+highWaterOfSections : List ModuleSection -> Int
+highWaterOfSections sections =
+  fold
+    max
+    0
+    (flatMap
+      (s => s.msInterface.miExistentials ++ s.msInterface.miPatternAuth)
+      sections)
+
 -- ---- serving a program's stdlib modules ----
 -- A `check`, and a `run --engine vm` that links the package, seed the process
 -- module cache from the fresh file of each stdlib module the program loads, and
@@ -881,9 +895,11 @@ export data FactReceipt =
 
 data FactMemo = FactMemo (OrdMap FactReceipt) (Ref (OrdMap FactReceipt))
 
+-- [TreeFiles floor declarations base]: a module's tree files are read beside the
+-- path [base] gives it, its source path for the files `interface write` leaves.
 data SeedFiles =
   | FactFiles (Option FactMemo)
-  | TreeFiles Int (OrdMap (List Decl))
+  | TreeFiles Int (OrdMap (List Decl)) (LoadedModule -> String)
 
 export
 seedSessionFacts : Ref (OrdMap FactReceipt) ->
@@ -932,7 +948,7 @@ seedStdlibTreeFiles stop inputs owned loaded desugared =
     Some floor =>
       let done =
         seedFilesFrom
-          (TreeFiles floor (omFromPairs desugared omEmpty))
+          (TreeFiles floor (omFromPairs desugared omEmpty) (m => m.lmPath))
           inputs
           owned
           loaded
@@ -945,26 +961,60 @@ seedFilesFrom : SeedFiles ->
   List LoadedDecls ->
   <IO> SeedState
 seedFilesFrom source inputs owned loaded =
-  let seed = SeedState {
-    sdSeeded = omEmpty,
-    sdCarried = omEmpty,
-    sdHigh = 0,
-    sdVerdicts = [],
-  }
   if interfacesDisabled () then
-    seed
-  else match stdlibModulesOf inputs.pnStdlibDir owned loaded
-    [] => seed
-    mods =>
-      let join = driveJoin ()
-      let ids = omFromNames (map (m => m.lmId) mods) omEmpty
-      let done =
-        fold
-          (seedOne source join ids)
-          seed
-          (zip mods (moduleFileKeys inputs mods))
-      raiseHighWaterTo done.sdHigh
-      done
+    emptySeed
+  else
+    let mods = stdlibModulesOf inputs.pnStdlibDir owned loaded
+    seedModules source (zip mods (moduleFileKeys inputs mods))
+
+emptySeed : SeedState
+emptySeed = SeedState {
+  sdSeeded = omEmpty,
+  sdCarried = omEmpty,
+  sdHigh = 0,
+  sdVerdicts = [],
+}
+
+-- [keyed], modules in load order with their keys, seeded from [source].
+seedModules : SeedFiles -> List (LoadedModule, FileKey) -> <IO> SeedState
+seedModules _ [] = emptySeed
+seedModules source keyed =
+  let join = driveJoin ()
+  let ids = omFromNames (map (p => (fst p).lmId) keyed) omEmpty
+  let done = fold (seedOne source join ids) emptySeed keyed
+  raiseHighWaterTo done.sdHigh
+  done
+
+-- `seedStdlibTreeFiles` for a store (`driver/module_store.mdk`): every module of
+-- [loaded] before its entry is a candidate, its files hang off the path [base]
+-- gives it, and no stale line is reported, a miss being the store's ordinary
+-- case.  Returns the seeded identities and each candidate with its key.  Without
+-- a held prelude nothing is seeded.
+export
+seedStoredTreeFiles : (LoadedModule -> String) ->
+  PreludeInputs ->
+  List LoadedDecls ->
+  List (String, List Decl) ->
+  <IO> (OrdMap String, List (LoadedModule, FileKey))
+seedStoredTreeFiles base inputs loaded desugared =
+  let mods = filterMap loadedModuleOf (initList loaded)
+  let keyed = zip mods (moduleFileKeys inputs mods)
+  match heldPreludeEvCounter ()
+    None => (omEmpty, keyed)
+    Some floor =>
+      let source = TreeFiles floor (omFromPairs desugared omEmpty) base
+      ((seedModules source keyed).sdSeeded, keyed)
+
+loadedModuleOf : LoadedDecls -> <IO> Option LoadedModule
+loadedModuleOf (mid, path, decls) =
+  map
+    (src => LoadedModule {
+      lmId = mid,
+      lmPath = path,
+      lmSource = src,
+      lmImports = dedup (useModuleIds decls),
+    })
+    (loadedSourceOf path)
 
 -- Source digests from the actual load, including the two prelude texts.
 -- A missing source in the loader cache makes the caller use the full fingerprint.
@@ -1004,14 +1054,7 @@ stdlibModulesOf stdlibDir owned loaded =
   filterMap
     ((mid, path, decls) =>
       if isStdlibModule stdlibDir ownedSet (mid, path, decls) then
-        map
-          (src => LoadedModule {
-            lmId = mid,
-            lmPath = path,
-            lmSource = src,
-            lmImports = dedup (useModuleIds decls),
-          })
-          (loadedSourceOf path)
+        loadedModuleOf (mid, path, decls)
       else
         None)
     (initList loaded)
@@ -1036,20 +1079,23 @@ seedOne : SeedFiles ->
   (LoadedModule, FileKey) ->
   <IO> SeedState
 seedOne source join ids st (m, key) =
+  let beside = match source
+    FactFiles _ => m.lmPath
+    TreeFiles _ _ base => base m
   let path = match source
-    FactFiles _ => moduleInterfacePath m.lmPath
-    TreeFiles _ _ => m.lmPath ++ "e"
+    FactFiles _ => moduleInterfacePath beside
+    TreeFiles _ _ _ => beside ++ "e"
   if not
     (all (i => omHasKey i st.sdSeeded || not (omHasKey i ids)) m.lmImports) then
     let header = match source
       FactFiles _ => factsFileCodec
-      TreeFiles _ _ => treeFileCodec ""
+      TreeFiles _ _ _ => treeFileCodec ""
     withVerdict st m (headerVerdict header key path)
   else match readFile path
     Err _ => withVerdict st m FileMissing
     Ok text =>
       let receiver = receiverKey join st m
-      let decoded = readSeedSection source m.lmPath key join receiver text
+      let decoded = readSeedSection source beside key join receiver text
       match decoded
         Err fault => withVerdict st m (FileStale (faultComponent fault))
         Ok (_, None) => withVerdict st m FileMissing
@@ -1098,7 +1144,7 @@ readSeedSection source path key join receiver text =
             omInsert key.fkModule (FactReceipt text key high mi carried) !kept
           decoded
         _ => decoded
-    TreeFiles _ _ => do
+    TreeFiles _ _ _ => do
       facts <- mapErr
         (_ => StaleKey "interface (.mdki) missing")
         (readFile (moduleInterfacePath path))
@@ -1109,7 +1155,7 @@ seedValue : SeedFiles ->
   ModuleInterface ->
   Option ModuleInterface
 seedValue (FactFiles _) _ mi = Some mi
-seedValue (TreeFiles floor declarations) m mi = do
+seedValue (TreeFiles floor declarations _) m mi = do
   trees <- mi.miTrees
   decls <- omLookup m.lmId declarations
   source <- binderSpan trees.mtMarked

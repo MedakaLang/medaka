@@ -1,0 +1,89 @@
+-- compiler/driver/prelude_write.mdk: what a writer of saved files shares:
+-- the one elaboration of the prelude, and the atomic replacement of a set of
+-- files.  `tools/interface_cmd.mdk` writes beside sources,
+-- `driver/module_store.mdk` into a store.
+
+import support.path.{baseName, joinPath, hostTextAt}
+import io.{runCommandOk}
+import map.{entries}
+import string as S
+import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve.{resolveGraph, openWalk}
+import types.prelude_elab.{PreludeElab, preludeElabOf, binderSpan}
+import types.publish.{CheckedProgram(..), TcReport(..)}
+import types.tc_types.{DriveOutputs(..)}
+import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
+
+-- The elaborated trees of [coreSrc] under [runtimeSrc], with no user module:
+-- the value `types.prelude_elab` holds.  This must be the process's first
+-- drive, because the evidence and local-name counters it records start from the
+-- process's own, which is zero only before any drive.
+export
+elaborateCore : String -> String -> Result String PreludeElab
+elaborateCore runtimeSrc coreSrc =
+  let (_, report, outputs) =
+    elaborateModulesWithReport
+      defaultDriveInputs
+      False
+      None
+      (resolveGraph
+        (openWalk (desugaredPrelude runtimeSrc) (desugaredPrelude coreSrc))
+        [])
+  match report.trChecked
+    None => Err "the elaboration left no checked program"
+    Some c => match c.cpTrees
+      None => Err "the elaboration left no trees"
+      Some (trees, _) =>
+        if outputs.doHadTypeErrors then
+          Err "the elaboration had type errors"
+        else match binderSpan trees
+          None => Err "the trees' binder ordinals are not one contiguous run"
+          Some _ =>
+            Ok
+              (preludeElabOf trees c.cpEvidence (map snd (entries c.cpBinders)))
+
+-- Each text goes into a staging directory beside the first target and is then
+-- renamed over its target, so a reader never sees a half-written file and a
+-- write that fails before the renames leaves every target as it was.  `mktemp
+-- -d` makes the directory atomically, so concurrent writers, even of the same
+-- module, never share a staging file; the directory is removed on every path.
+-- The targets lie on one file system.
+export
+writeAllAtomically : List (String, String) -> <IO> Result String Unit
+writeAllAtomically [] = Ok ()
+writeAllAtomically (files@((first, _) :: _)) =
+  match runCommandOk "mktemp" ["-d", "\{first}.new.XXXXXX"]
+    Err e => Err "cannot make a staging directory beside `\{first}`: \{e}"
+    Ok (out, _) =>
+      let dir = S.trim out
+      let staged =
+        map
+          (f => Staged {
+            stStaging = joinPath dir (baseName (fst f)),
+            stTarget = fst f,
+            stText = snd f,
+          })
+          files
+      let result = do
+        _ <- traverse stageFile staged
+        traverse moveFile staged
+      let _ = map (st => removeFile st.stStaging) staged
+      bestEffort
+        "removing the staging dir after the moves; every staging file was removed above, so it is non-empty only when one of those removals failed"
+        (removeDir dir)
+      map (_ => ()) result
+
+-- One text on its way to its target through a staging file.
+data Staged = Staged { stStaging : String, stTarget : String, stText : String }
+
+stageFile : Staged -> <IO> Result String Unit
+stageFile st = match writeFile st.stStaging st.stText
+  Err e => Err "cannot write `\{st.stStaging}`: \{hostTextAt st.stStaging e}"
+  Ok _ => Ok ()
+
+moveFile : Staged -> <IO> Result String Unit
+moveFile st = match rename st.stStaging st.stTarget
+  Ok _ => Ok ()
+  Err e =>
+    Err
+      "cannot move `\{st.stStaging}` to `\{st.stTarget}`: \{hostTextAt st.stStaging e}"
