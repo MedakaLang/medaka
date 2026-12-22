@@ -39,6 +39,7 @@ import frontend.parse_engine as E
 import frontend.parse_result as R
 import support.util.{joinWith}
 import frontend.parse_diagnostic.{renderParseDiagnostic}
+import list.{replicate}
 import string as S
 import tools.fmt.{formatParsed, formatSource, formattedParseFault}
 import tools.codemod.{codemodSource}
@@ -2129,6 +2130,7 @@ braceShape text = match parseResult "x = \{text}\n"
     ERecordCreate _ _ fs => "record of \{length fs}"
     EMapLit _ kvs => "map of \{length kvs}"
     ESetLit _ es => "set of \{length es}"
+    EVariantUpdate _ _ _ _ => "update"
     _ => "another expression"
   Ok _ => "not one definition"
   Err e => "error: \{parseErrorMessage e}"
@@ -2152,4 +2154,26 @@ test "a brace literal of one kind keeps every item" =
       "Map { 1 => 2, k => v }",
       "Set { a, 1, b }",
       "Set { 1, (y => y) }",
+    ])
+
+test "a map's first key is any expression below a lambda" =
+  expectEqual
+    (replicate 7 "map of 1")
+    (map braceShape [
+      "Map { 1 + 2 => 3 }",
+      "Map { (1 + 2) => 3 }",
+      "Map { -1 => 3 }",
+      "Map { [1 + 2] => 3 }",
+      "Map { r.x => 3 }",
+      "Map { (if a then 1 else 2) => 3 }",
+      "Map { (y => y) => 3 }",
+    ])
+
+test "a variant update's head may be an annotated or piped expression" =
+  expectEqual
+    ["update", "update", "update"]
+    (map braceShape [
+      "P { p | a = 1 }",
+      "P { p : T | a = 1 }",
+      "P { p |> f | a = 1 }",
     ])

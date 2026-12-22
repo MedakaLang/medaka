@@ -1,5 +1,5 @@
 # META
-source_lines=2025
+source_lines=2024
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -1309,18 +1309,17 @@ checkSigsOverExpansive : TcEnv ->
   OrdMap (List (List Pat, Expr)) ->
   List (String, Ty, List (String, Mono)) ->
   Unit
--- Bound: the where-go form does not check here: the module's `import map as`
--- alias makes the local Foldable receiver resolve to Map (#4894); keep the threaded form.
--- lint-disable-next-line rule-threaded-invariant
-checkSigsOverExpansive _env _ [] = ()
-checkSigsOverExpansive env grouped ((m, ty, tvs) :: rest) =
-  if not (isEmpty tvs)
-    && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
-    pushTypeError
-      env.teDyn.dcModule
-      TSigOverExpansive
-      (sigOverExpansiveMsg m ty)
-  checkSigsOverExpansive env grouped rest
+checkSigsOverExpansive env grouped sigs = go sigs
+  where
+    go [] = ()
+    go ((m, ty, tvs) :: rest) =
+      if not (isEmpty tvs)
+        && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
+        pushTypeError
+          env.teDyn.dcModule
+          TSigOverExpansive
+          (sigOverExpansiveMsg m ty)
+      go rest
 
 -- ── signature-too-general check ──────────────────────────────────────────────
 -- After body inference, the declared signature's type variables must map to
@@ -2355,8 +2354,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "memberClauseIsValue" ((PVar "env") (PTuple (PList) (PVar "rhs"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")))
 (DFunDef false "memberClauseIsValue" ((PVar "_env") (PTuple PWild PWild)) (EVar "True"))
 (DTypeSig true "checkSigsOverExpansive" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit")))))
-(DFunDef false "checkSigsOverExpansive" ((PVar "_env") PWild (PList)) (ELit LUnit))
-(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "checkSigsOverExpansive") (EVar "env")) (EVar "grouped")) (EVar "rest")))))
+(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PVar "sigs")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "sigs"))))
 (DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit"))))
 (DFunDef false "checkSigsTooGeneral" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkSigTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs"))) (DoExpr (EApp (EApp (EVar "checkSigsTooGeneral") (EVar "mctx")) (EVar "rest")))))
@@ -2794,8 +2792,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "memberClauseIsValue" ((PVar "env") (PTuple (PList) (PVar "rhs"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")))
 (DFunDef false "memberClauseIsValue" ((PVar "_env") (PTuple PWild PWild)) (EVar "True"))
 (DTypeSig true "checkSigsOverExpansive" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit")))))
-(DFunDef false "checkSigsOverExpansive" ((PVar "_env") PWild (PList)) (ELit LUnit))
-(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "checkSigsOverExpansive") (EVar "env")) (EVar "grouped")) (EVar "rest")))))
+(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PVar "sigs")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "sigs"))))
 (DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit"))))
 (DFunDef false "checkSigsTooGeneral" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkSigTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs"))) (DoExpr (EApp (EApp (EVar "checkSigsTooGeneral") (EVar "mctx")) (EVar "rest")))))

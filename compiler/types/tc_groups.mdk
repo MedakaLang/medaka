@@ -1305,18 +1305,17 @@ checkSigsOverExpansive : TcEnv ->
   OrdMap (List (List Pat, Expr)) ->
   List (String, Ty, List (String, Mono)) ->
   Unit
--- Bound: the where-go form does not check here: the module's `import map as`
--- alias makes the local Foldable receiver resolve to Map (#4894); keep the threaded form.
--- lint-disable-next-line rule-threaded-invariant
-checkSigsOverExpansive _env _ [] = ()
-checkSigsOverExpansive env grouped ((m, ty, tvs) :: rest) =
-  if not (isEmpty tvs)
-    && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
-    pushTypeError
-      env.teDyn.dcModule
-      TSigOverExpansive
-      (sigOverExpansiveMsg m ty)
-  checkSigsOverExpansive env grouped rest
+checkSigsOverExpansive env grouped sigs = go sigs
+  where
+    go [] = ()
+    go ((m, ty, tvs) :: rest) =
+      if not (isEmpty tvs)
+        && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
+        pushTypeError
+          env.teDyn.dcModule
+          TSigOverExpansive
+          (sigOverExpansiveMsg m ty)
+      go rest
 
 -- ── signature-too-general check ──────────────────────────────────────────────
 -- After body inference, the declared signature's type variables must map to
