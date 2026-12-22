@@ -24,6 +24,7 @@ import types.tc_types.{
   GrantCallee(..),
   GrantOcc(..),
   MethodGrant(..),
+  SlotUse(..),
   GraphCtx,
   MethodSchemeRow,
   ModuleCtx,
@@ -494,8 +495,8 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
     mctx.mcCells.fileBoundCandidates := []
     each
       (candidate => match candidate
-        FunctionInSlot e ty actual scope =>
-          recordSlotBoundAt mctx scope e ty actual
+        FunctionInSlot use e ty actual scope =>
+          recordSlotBoundAt mctx scope use e ty actual
         CalledAtRow callee row scope forcing =>
           recordCallBoundAt mctx scope callee (callBoundRow forcing row)
         ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
@@ -594,22 +595,33 @@ hasFileBoundValue t = match normalize t
 -- (`settleFileBoundCandidates`); outside any scope nothing is left to solve
 -- and the slot is read now.
 export
-recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
-recordValueFileBound mctx e ty actual =
+recordValueFileBound : ModuleCtx -> SlotUse -> Expr -> Mono -> Mono -> Unit
+recordValueFileBound mctx use e ty actual =
   match mctx.mcCells.openEffectScopes.value
-    [] => recordSlotBoundAt mctx (captureScope mctx ()) e ty actual
+    [] => recordSlotBoundAt mctx (captureScope mctx ()) use e ty actual
     _ =>
       if mayBeFunction ty && mayBeFunction actual then
         mctx.mcCells.fileBoundCandidates :=
-          FunctionInSlot e ty actual (captureScope mctx ())
+          FunctionInSlot use e ty actual (captureScope mctx ())
             :: mctx.mcCells.fileBoundCandidates.value
 
 -- Every call is bounded by the row it is made at, so a function needs a bound
--- of its own only where it leaves the row it had: there it takes both, the one
--- its type had and the slot's.
-recordSlotBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Mono -> Unit
-recordSlotBoundAt mctx scope e ty actual =
-  if not (slotKeepsCalls ty actual) then
+-- of its own only where it can be called at another row than it had: there it
+-- takes both, the one its type had and the slot's.  A function given away can be,
+-- whatever the slot's row: a `(Unit -> <FileRead "cfg/*"> a, b)` is passed on whole
+-- where a `(Unit -> <e> a, b)` is taken, with nowhere to bind its member then.
+recordSlotBoundAt : ModuleCtx ->
+  ScopeId ->
+  SlotUse ->
+  Expr ->
+  Mono ->
+  Mono ->
+  Unit
+recordSlotBoundAt mctx scope use e ty actual =
+  let keeps = match use
+    HandedOn => slotKeepsCalls ty actual
+    GivenAway => False
+  if not keeps then
     if hasFileBoundValue actual then recordValueBoundAt mctx scope e actual
     if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
 
@@ -678,6 +690,7 @@ recordCallBoundAt mctx scope callee row =
 -- its shape from the value met at it, as `push`'s `a` does in
 -- `push (f x) rest`, so it is an arrow only when that value's type is one or
 -- is itself still a variable.
+export
 mayBeFunction : Mono -> Bool
 mayBeFunction t = match normalize t
   TFun _ _ _ => True

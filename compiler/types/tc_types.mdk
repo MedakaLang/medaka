@@ -3247,9 +3247,16 @@ public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 -- (`dcForcing`); [ForcedBody] is the body of a top-level value and
 -- the row forcing it performs.
 public export data FileBoundCandidate =
-  | FunctionInSlot Expr Mono Mono ScopeId
+  | FunctionInSlot SlotUse Expr Mono Mono ScopeId
   | CalledAtRow Expr EffRow ScopeId Bool
   | ForcedBody Expr EffRow ScopeId
+
+-- What happens next to a function that meets a slot.  [HandedOn]: it is used at the
+-- slot's own type, by a call or another slot (a body's result, an annotation), or it is
+-- a parameter or a container's member passed on, bound at that type when it was first
+-- given.  [GivenAway]: it becomes an argument or a container's member, and what
+-- receives it can call it at `<e>`.
+public export data SlotUse = HandedOn | GivenAway
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables

@@ -38,6 +38,7 @@ import types.tc_types.{
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
   ModuleCtx(..),
+  SlotUse(..),
 }
 import types.tc_effects.{beginEffectSummaryScope}
 import types.tc_unify.{freshVar, unify}
@@ -273,7 +274,12 @@ test "a bound whose body has no span is refused when its module's bounds are pla
     (ELoc (Loc "" 1 0 1 0) (EVar "y"))
     (EffRow [narrowRead] None)
   let arrow = arrowOver (EffRow [narrowRead] None)
-  recordValueFileBound m (EVar "f") arrow (arrowOver (EffRow [topRead] None))
+  recordValueFileBound
+    m
+    GivenAway
+    (EVar "f")
+    arrow
+    (arrowOver (EffRow [topRead] None))
   let recorded = (boundKeys m, valueBoundKeys m, codesOf m)
   refuseUnplacedFileBounds m "probe"
   let refused = codesOf m
@@ -311,16 +317,27 @@ test "a file-bound value's type is recorded under its key" =
   let m = scoped ()
   let e = ELoc here (EVar "f")
   let arrow = arrowOver (EffRow [narrowRead] None)
-  recordValueFileBound m e arrow (arrowOver (EffRow [topRead] None))
-  recordValueFileBound m (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g")) intM intM
+  recordValueFileBound m GivenAway e arrow (arrowOver (EffRow [topRead] None))
+  recordValueFileBound
+    m
+    GivenAway
+    (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g"))
+    intM
+    intM
   expectEqual [fileValueKey "probe" e] (valueBoundKeys m)
 
 -- Its calls are bounded by the row they are made at, which no slot changed.
-test "a function that flows into a slot of its own closed row is not bound again" =
-  let m = scoped ()
+test "a function handed on at its own closed row is not bound again, and one given away is" =
+  let e = ELoc here (EVar "f")
   let arrow = arrowOver (EffRow [narrowRead] None)
-  recordValueFileBound m (ELoc here (EVar "f")) arrow arrow
-  expectEqual [] (valueBoundKeys m)
+  let keysOf use =
+    let m = scoped ()
+    recordValueFileBound m use e arrow arrow
+    valueBoundKeys m
+  expectAll [
+    expectEqual [] (keysOf HandedOn),
+    expectEqual [fileValueKey "probe" e] (keysOf GivenAway),
+  ]
 
 -- The bound is recorded once for a body desugaring copied.
 test "a constant bound recorded twice at one body is kept once" =
@@ -344,7 +361,7 @@ test "a value met at a slot that is still a variable is bound by the arrow the s
   let e = ELoc here (EVar "f")
   let slot = freshVar m ()
   beginEffectSummaryScope m ()
-  recordValueFileBound m e slot (freshVar m ())
+  recordValueFileBound m GivenAway e slot (freshVar m ())
   let unshaped = valueBoundKeys m
   unify m slot (arrowOver (EffRow [narrowRead] None))
   finishFileValueScope m ()
@@ -356,7 +373,7 @@ test "a value met at a slot that is still a variable is bound by the arrow the s
 test "a value whose own type is not a function is not held for a variable slot" =
   let m = scoped ()
   beginEffectSummaryScope m ()
-  recordValueFileBound m (ELoc here (EVar "n")) (freshVar m ()) intM
+  recordValueFileBound m GivenAway (ELoc here (EVar "n")) (freshVar m ()) intM
   match m.mcCells.fileBoundCandidates.value
     [] => pass
     _ => fail "a candidate was held"

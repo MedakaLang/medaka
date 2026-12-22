@@ -208,8 +208,8 @@ What may be written in source is capped: at most 16 elements of one label, as
 written, and at most 16 members in one Set. A written bound past either cap
 is refused (`T-EFFECT-PARAM`). That covers:
 
-- a row in a signature (a top-level or interface method signature), a data
-  field or a type alias;
+- a row in a signature (a top-level or interface method signature), an
+  expression's annotation, a data field or a type alias;
 - a qualifier or index join;
 - a Set literal;
 - Set members written across atoms that merge into one set.
@@ -427,6 +427,13 @@ cons, flow into the element type they are joined at. In a composition `g >> h`
 (and `h << g`) the result of `g` flows into the parameter of `h` as an argument
 does, so a function that `g` returns is bound by that parameter's arrow.
 
+A function given away, as an argument or a member of a container, is bound by
+its slot's row even where that row is its own. What receives it can call it at
+an open row: a `(Unit -> <FileRead "cfg/*"> a, b)` is passed on whole where a
+`(Unit -> <e> a, b)` is taken, and the call inside, at `<e>`, has no bound of
+its own. A function that a parameter names needs none when it is handed on: the
+caller that passed it bound it at that type.
+
 **A call runs inside the file bound of the row it is called at**: the row of the
 arrow the callee is applied at, read when the scope around the call closes. This
 holds whatever the function was stored in or passed through on the way, so
@@ -440,6 +447,13 @@ way. In a composition `g >> h` each function is called at its own arrow's row,
 and a call to a member of the caller's own binding group is a call like any
 other. A tail call made where an equal bound is already in force stays a tail
 call.
+
+A method written with no parameters performs its row where it is mentioned, so
+the body an instance or a default gives it runs inside that row's file bound.
+
+A bound can refuse a call and changes nothing else. In `f a b`, where `f a`
+returns a bounded function, `a` and `b` are both evaluated before `f` is
+applied, as they are without the bound.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest

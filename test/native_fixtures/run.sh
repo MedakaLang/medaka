@@ -717,6 +717,30 @@ confine_case group_member . "member: $slot_refusal
 signed member: $slot_refusal
 returned: $slot_refusal
 composed: $slot_refusal" interp
+confine_case nullary_method . "outer: Ok
+own write: Ok ()
+impl: $slot_refusal
+write: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+default: $slot_refusal
+signed: $slot_refusal
+unsigned: $slot_refusal
+inside: 0" interp
+confine_case given_away . "outer: Ok
+tuple: $slot_refusal
+matched: $slot_refusal
+list: $slot_refusal
+ref: $slot_refusal
+ref write: $slot_refusal
+record: $slot_refusal
+through: $slot_refusal
+loop: $slot_refusal
+state loop: $slot_refusal"
+confine_case bound_order . "bounded: 1
+bounded: 101
+plain: 101
+both: 402
+piped: 101
+head: 101" interp
 confine_case local_function_first . "other granted
 other granted" interp
 confine_case stream_refusal . '("ENOTCAPABLE", "ENOTCAPABLE")'
@@ -743,6 +767,7 @@ if unshare -m true 2>/dev/null; then
 a new name there: refused
 a link with a descriptor's text: refused"
   for engine in vm eval build; do
+    rm -rf "$tree/cfg/a:[" "$tree/cfg/l"
     case "$engine" in
       build) out="$(cd "$tree" && ./bin 2>&1)" ;;
       *) out="$(cd "$tree" && "$M" run --engine="$engine" "$CONFINE/foreign_root.mdk" 2>/dev/null)" ;;
