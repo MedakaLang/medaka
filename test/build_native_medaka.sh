@@ -510,13 +510,21 @@ FP_RUNTIME="$(src_fingerprint_runtime)"
 EMITTER_FP="$FP_FULL"
 CLI_FP="$FP_COMPILER"
 
-# Whether a compiler or stdlib source was written, added or removed after the
-# fingerprints were taken. The emitter read some of them later than that, so the
-# binary may hold source no fingerprint describes, even when the edit is since undone:
-# hence the change time, which putting the old file back does not restore.
+# Whether a source either binary is built from was written, added or removed after the
+# fingerprints were taken. The build read some of them later than that, so a binary
+# may hold source no fingerprint describes, even when the edit is since undone: hence
+# the change time, which putting the old file back does not restore.
 sources_moved() {
   [ -n "$(cd "$ROOT" && find -H compiler stdlib -name '*.mdk' -not -name '*_test.mdk' -cnewer "$BUILD_BEGAN" -print)" ] \
-    || [ "$(src_fingerprint_compiler)" != "$FP_COMPILER" ]
+    || [ "$(src_fingerprint_compiler)" != "$FP_COMPILER" ] \
+    || runtime_moved
+}
+
+# The same for runtime/ alone, which each link compiles after the stamp it links in
+# was written. runtime/bdwgc's build directories are this script's output.
+runtime_moved() {
+  [ -n "$(cd "$ROOT" && find -H runtime \( -path runtime/bdwgc/prefix -o -path 'runtime/bdwgc/.prefix.*' \) -prune -o -type f \( -name '*.c' -o -name '*.h' -o -path 'runtime/bdwgc/*' \) -cnewer "$BUILD_BEGAN" -print)" ] \
+    || [ "$(src_fingerprint_runtime)" != "$FP_RUNTIME" ]
 }
 
 # VERSION PROVENANCE (issue #74 W8): commit + build date baked alongside
@@ -1289,6 +1297,10 @@ else
     EMITTER_KEY=""
   fi
   echo "stage A: link done ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}, $(( $(date +%s) - LINK_A_T0 ))s)."
+  if [ -n "$EMITTER_FP" ] && runtime_moved; then
+    rm -f "$EMIT_NEW"
+    echo "FAIL: a file under runtime/ changed while the emitter was linked, so its stamp would be false; run the build again."; exit 1
+  fi
   promote_binary "$EMIT_NEW" "$EMITTER" "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "stage A: rebuilt $EMITTER from current source ($PCG_MODE_USED, $(( $(date +%s) - STAGE_A_T0 ))s for emit + link)."
   [ -n "$EMITTER_KEY" ] && cache_put "$EMITTER_KEY" "$EMITTER"
@@ -1467,6 +1479,10 @@ else
     CLI_KEY=""
   fi
   echo "stage B: link done ($PCG_MODE_USED${PCG_PARTS_USED:+, $PCG_PARTS_USED partitions}, $(( $(date +%s) - LINK_B_T0 ))s)."
+  if [ "$CLI_FP" = "$FP_COMPILER" ] && runtime_moved; then
+    rm -f "$OUT_NEW"
+    echo "FAIL: a file under runtime/ changed while ./medaka was linked, so its stamps would be false; run the build again."; exit 1
+  fi
   if [ "$CLI_STAMP_APPLIES" = "1" ]; then
     promote_binary "$OUT_NEW" "$OUT" "$CLI_TOOLCHAIN_STAMP" || exit 1
   else
