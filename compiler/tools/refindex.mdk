@@ -2282,11 +2282,11 @@ recordImportMember (w@(W ctx _ uri _ _ _)) srcMod m =
 recordImported : W -> String -> String -> Loc -> Unit
 recordImported w srcMod name site =
   let ctx = ctxOf w
-  match memberKey w srcMod name
-    None => recordRef ctx (extKey nsVal name) (uriOf w) site
-    Some key =>
-      pushOcc ctx (uriOf w) site key
-      pushRow ctx ctx.imports key (uriOf w, site)
+  let key = match memberKey w srcMod name
+    None => extKey nsVal name
+    Some known => known
+  pushOcc ctx (uriOf w) site key
+  pushRow ctx ctx.imports key (uriOf w, site)
 
 memberKey : W -> String -> String -> Option String
 memberKey (W ctx me _ _ _ _) srcMod name =

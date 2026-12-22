@@ -624,14 +624,14 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `sameIfaceOrUnresolved`'s two arms are the same elimination on the tyvar-keyed
 # rung (#3527): with an unresolved side the interfaces can only be compared by
 # spelling; with both resolved the comparison is `sameIfaceDecl`.
-# `tc_dispatch_evidence.mdk`'s `None` arm eliminates the origin of a goal's
-# interface to the module that declares it; it constructs no node.
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
 # `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
 # files that build the constructor-origin nodes as inputs import that name, so their
 # pattern and record fixtures add one line here rather than one per fixture.
+# `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
+# module name an explanation shows; without a module the name is left out.
 tc_originun_allowed="(OriginUnresolved, _) => a.irName == b.irName
 (OriginUnresolved, _) => givenAnswerResidual g
 (_, OriginUnresolved) => a.irName == b.irName
