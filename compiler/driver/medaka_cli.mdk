@@ -179,7 +179,9 @@ import tools.test_options.{
   TestOptions(..)
 }
 import tools.test_seed.{initTestSeed, printTestSeedLine}
-import tools.test_selection.{filterMatchedNothing, filterMatchedNothingText}
+import tools.test_selection.{
+  filterMatchedNothing, filterMatchedNothingText, selectedCounts
+}
 import tools.test_walk.{checkTestMdkRoster, testFilesGo, WalkOutcome(..)}
 import tools.test_worker.{runEvalWorker}
 import tools.probe_transcript.{testSeedRef}
@@ -190,6 +192,7 @@ import tools.repl.{initSession, judgeReplProject, replLoop}
 import tools.repl_vm.{openHost, newSession, sessionLoop}
 import tools.lsp.{runServer}
 import tools.mcp.{runMcpServer}
+import tools.test_record.{closeTestRecord, openTestRecord, recordSelected}
 import tools.doc.{
   runDoc,
   docHelpText,
@@ -2462,12 +2465,15 @@ runTestJsonCmd options path =
     None => []
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
+  let record = openTestRecord stdlibDir path buildSources
   let r = do
     inputs <- readPreludeSources stdlibDir
     let _ = seedCheckPrelude inputs
     source <- readSource path
     _ <- parseTargetOrRefuse path source
     let target = parsedTarget stdlibDir path source
+    let _ =
+      recordSelected record source (_ => selectedCounts options.filter target)
     if filterMatchedNothing options.filter target then
       Err (filterMatchedNothingText path)
     else
@@ -2475,6 +2481,7 @@ runTestJsonCmd options path =
       let report = cliGradedTestReportJson path options.engines outcome
       putStrLn (render (cliSeedOnFailure outcome report))
       Ok (cliGradedTestReportOk outcome)
+  closeTestRecord record
   match r
     Err e => testDie e
     Ok ok => if ok then flushStaleNoticeProse () else testExit 1

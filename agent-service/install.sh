@@ -119,6 +119,7 @@ what=$(MEDAKA_NO_RUN_CACHE=1 "$compiler" run "$work/agent-service/describe.mdk" 
 # anything is switched to it. Its input stays open until both have answered:
 # closing it cancels a call.
 mkfifo "$work/in"
+: > "$work/out" # The shell in the background may make it only after it is read below.
 CLAUDE_PROJECT_DIR=/ "$new/supervisor" < "$work/in" > "$work/out" 2> "$work/log" &
 pid=$!
 exec 3> "$work/in"

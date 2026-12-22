@@ -90,6 +90,7 @@ if mcp:
         "- Format a file -> medaka_fmt.\n"
         "- Lint a file -> medaka_lint.\n"
         "- Run a file's doctests -> medaka_test.\n"
+        "- Run tests, with `test` blocks, without blocking -> medaka_test_job.\n"
         "Caveat: an inherited server answers with the ORCHESTRATOR's binary "
         "-- a daughter editing compiler/*.mdk or stdlib/core.mdk must still "
         "verify with its OWN freshly-built ./medaka (docs/ops/MCP.md §4); "

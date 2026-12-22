@@ -1,0 +1,53 @@
+import json.{Json(..), jObject}
+import test.{expectAll, expectEqual, expectTrue}
+import test_jobs.{Request(..), Wanted(..), readRequest}
+
+-- What a call with these arguments asks for, in short.
+asks : List (String, Json) -> Result String String
+asks arguments = map told (readRequest (jObject arguments))
+
+told : Request -> String
+told (Start w held) =
+  "start \{debug w.filter} \{w.engine} \{debug w.seed} for \{intToString held}"
+told (Look id held) = "look at \{id} for \{intToString held}"
+told (Cancel id) = "cancel \{id}"
+
+test "a call starts, looks at or cancels a job" = expectAll [
+  expectEqual
+    (Ok "start None native None for 0")
+    (asks [("action", JString "start")]),
+  expectEqual
+    (Ok "start Some \"x\" eval Some 7 for 5")
+    (asks [
+      ("action", JString "start"),
+      ("filter", JString "x"),
+      ("engine", JString "eval"),
+      ("seed", JInt 7),
+      ("wait", JInt 5),
+    ]),
+  expectEqual
+    (Ok "look at 1-a for 0")
+    (asks [("action", JString "status"), ("job", JString "1-a")]),
+  expectEqual
+    (Ok "cancel 1-a")
+    (asks [("action", JString "cancel"), ("job", JString "1-a")]),
+]
+
+test "a call that is not one of them is refused" = expectAll
+  [
+    expectEqual
+      (Err "`action` must be \"start\", \"status\" or \"cancel\"")
+      (asks []),
+    expectEqual
+      (Err "`job` is missing: the name that starting the job answered with")
+      (asks [("action", JString "status")]),
+    expectTrue
+      (isErr (asks [("action", JString "start"), ("job", JString "x")])),
+    expectTrue
+      (isErr (asks [("action", JString "start"), ("seed", JInt (-1))])),
+    expectTrue
+      (isErr (asks [("action", JString "start"), ("engine", JString "wasm")])),
+    -- A misspelt argument would run something else than was meant.
+    expectTrue
+      (isErr (asks [("action", JString "start"), ("file", JString "x")])),
+  ]

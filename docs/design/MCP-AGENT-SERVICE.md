@@ -1,8 +1,9 @@
 # MCP agent service: architecture and execution plan
 
 **Status:** PARTIAL — 2026-12-21. The supervisor and its installer are in
-`agent-service/` and run on Linux ([MCP.md](../ops/MCP.md)); of M4 the edit preview,
-the formatting patch and the rename are in `medaka mcp`. GitHub is the backlog of record; issue and milestone links below are the execution map.
+`agent-service/` and run on Linux ([MCP.md](../ops/MCP.md)). M2 and M3 are built. Of M4 the edit
+preview, the formatting patch, the rename and the test jobs are built; its evaluation is open.
+GitHub is the backlog of record; issue and milestone links below are the execution map.
 
 ## 1. Outcome and evidence
 
@@ -49,6 +50,15 @@ Documentation search is the supervisor's own (`docs_catalog.mdk`, `docs_search.m
 library pages its own `medaka doc` generated when it was packed; a checkout answers
 from its committed `docs/`. The library's entries come from
 `docs/stdlib/inventory.json`, and nothing is indexed ahead of the first question.
+
+A test job (`test_jobs.mdk`) is `medaka test` in a process of its own, under the
+same limit on compilers as the workers and stopped by the same function. It is an
+ordinary tool, `medaka_test_job`, and does not use MCP's tasks. As of 2026-12-21 there
+are two incompatible task protocols: the experimental one of revision 2025-11-25 and the
+[extension](https://modelcontextprotocol.io/extensions/client-matrix) of 2026-07-28.
+[Claude Code](https://code.claude.com/docs/en/mcp) speaks only the second, and only to a
+server on that revision, which this one is not. opencode has code for the first alone,
+and use by Codex is not documented.
 
 The supervisor owns transport, process management, workspace selection, output
 budgets and jobs. Medaka owns lexing, parsing, resolution, inference, diagnostics,
