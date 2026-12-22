@@ -291,7 +291,7 @@ tools of section 2 take two more arguments:
 
 | Tool | Args | What it does |
 |------|------|---------------|
-| `medaka_search` | `query`, `in?`, `module?`, `limit?` (1 to 50, 8 by default), `after?` | Find entries: library names, syntax, removed forms, diagnostic codes, Python and shell idioms, guide sections. `in` is a list of `stdlib`, `syntax`, `codes`, `guide` |
+| `medaka_search` | `query`, `in?`, `module?`, `limit?` (1 to 50, 8 by default), `after?` | Find entries: library names, syntax, removed forms, diagnostic codes, Python and shell idioms, guide sections. `in` is a list of `stdlib`, `syntax`, `codes`, `guide`; `module` is a library module as imported (`hash_map`) or its qualifier (`HashMap`), and an unknown one is refused |
 | `medaka_docs` | `id?`, `after?` | One entry whole, with its examples, in parts of 12,000 characters. Without `id`, what there is |
 
 **Ask with a name or two to four words.** `filter`, `HashMap.get`, `T-NO-IMPL`, another
@@ -304,7 +304,7 @@ The object is `{"state", "hits", "total", "next", "remarks"?, "docs"}`. A hit ha
 `kind`, `name`, `import` (the line to write, or that none is needed), `signature`,
 `summary`, `matched` (why it was found) and `cite` (file, anchor and line). `medaka_docs`
 gives `id`, `kind`, `text`, `cite` and `next`. Pass `next` as `after` for the rest; it is
-refused once the documentation has changed.
+refused once the documentation has changed, or for another query or entry.
 
 - `state` is `ready`, `refused` (a bad argument) or `unavailable` (documents missing or
   damaged, with the file and the reason). No hits is `ready` with an empty list, so it is

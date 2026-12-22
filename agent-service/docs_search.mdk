@@ -392,6 +392,9 @@ qualified e name =
     (q => "\{q}.\{name}")
     (somes [e.module_, map qualifierOf e.module_, e.parent])
 
+{- | What an import of a module binds: `HashMap` for `hash_map`, and `Sha256`
+   for `crypto.sha256`. -}
+export
 qualifierOf : String -> String
 qualifierOf module_ =
   let segment = optionOr module_ (last (Str.split "." module_))
