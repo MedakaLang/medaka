@@ -30,6 +30,7 @@ import types.tc_types.{
   TcEnv,
 }
 import types.tc_mono.{
+  tconBuiltin,
   arrowArity,
   authCellsIn,
   authOrderIn,
@@ -85,7 +86,7 @@ import frontend.ast.{
   TyConOrigin(..),
   Lit(..),
 }
-import map.{Map}
+import map.{Map, split}
 import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
@@ -495,6 +496,8 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
       (candidate => match candidate
         FunctionInSlot e ty scope =>
           if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
+        CalledAtRow callee row scope forcing =>
+          recordCallBoundAt mctx scope callee (callBoundRow forcing row)
         ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
       (reverseL candidates)
 
@@ -603,6 +606,49 @@ recordValueFileBound mctx e ty actual =
           FunctionInSlot e ty (captureScope mctx ())
             :: mctx.mcCells.fileBoundCandidates.value
 
+-- A call runs inside the file bound of the row it performs, the row of the
+-- arrow [callee] is applied at (EFFECTS-SEMANTICS §2.3), whatever that function
+-- was stored in or passed through on the way: a function's own bound can be
+-- wider than the row its caller sees.  The row is read when the outermost scope
+-- closes, like a slot's.  [forcing]: the call is made while a top-level value is
+-- forced, with no function around it.
+export
+recordCallFileBound : ModuleCtx -> Bool -> Expr -> EffRow -> Unit
+recordCallFileBound mctx forcing callee row =
+  match mctx.mcCells.openEffectScopes.value
+    [] =>
+      recordCallBoundAt
+        mctx
+        (captureScope mctx ())
+        callee
+        (callBoundRow forcing row)
+    _ =>
+      mctx.mcCells.fileBoundCandidates :=
+        CalledAtRow callee row (captureScope mctx ()) forcing
+          :: mctx.mcCells.fileBoundCandidates.value
+
+-- A call at the row [row] may have a bound: the row names a narrow file atom, or
+-- its tail is still open.
+export
+rowMayBoundCall : EffRow -> Bool
+rowMayBoundCall row =
+  let (atoms, tails) = rowFlat row
+  isNonEmptyL tails || anyList narrowFileAtom atoms
+
+-- A tail left open belongs to whoever instantiates the function around the
+-- call, and that caller's own call is bounded.  A call made while a value is
+-- forced has no such caller: the row's atoms are all it performs.
+callBoundRow : Bool -> EffRow -> EffRow
+callBoundRow forcing row
+  | forcing = EffRow (fst (rowFlat row)) None
+  | otherwise = row
+
+recordCallBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordCallBoundAt mctx scope callee row =
+  let unit = tconBuiltin "Unit"
+  let ty = TFun unit row unit
+  if hasFileBoundValue ty then recordValueBoundAt mctx scope callee ty
+
 -- A type that is still a variable has no shape yet.  A slot that is one takes
 -- its shape from the value met at it, as `push`'s `a` does in
 -- `push (f x) rest`, so it is an arrow only when that value's type is one or
@@ -634,6 +680,18 @@ recordValueBoundAt mctx scope e ty =
 -- never passed, and has nothing to refuse.
 fileUnplacedKey : String -> String
 fileUnplacedKey mid = "\{intToString (stringLength mid)}:\{mid}:unplaced"
+
+-- The rows of [bounds] keyed by a site of module [mid]: those whose key starts
+-- with the module's part of `fileBoundSite`.  Most modules have none, and one
+-- without any is passed without spelling a key per expression.
+export
+moduleValueBounds : String -> OrdMap a -> OrdMap a
+moduleValueBounds mid bounds =
+  let part = "\{intToString (stringLength mid)}:\{mid}"
+  -- `;` is the character after `:`
+  let (_, _, from) = split "\{part}:" bounds
+  let (own, _, _) = split "\{part};" from
+  own
 
 -- Module [mid] is about to have its bounds placed.  Each bound recorded with
 -- no span would leave its expression running unbound, so each is an error,

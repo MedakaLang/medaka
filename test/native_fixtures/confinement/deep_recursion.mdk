@@ -1,0 +1,31 @@
+-- A call a function without a signature makes to its own binding group is not
+-- bounded again, so it stays a tail call and a long loop runs in constant stack.
+-- The call that enters the group is bounded.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+loop path n = if n == 0 then readUnder path else loop path (n - 1)
+
+readUnder : String -> <FileRead "cfg/*"> Read
+readUnder path = readFile ("cfg/" ++ path)
+
+ping n = if n == 0 then readUnder "a.txt" else pong (n - 1)
+pong n = if n == 0 then readUnder "link/a.txt" else ping (n - 1)
+
+local : Int -> <FileRead "cfg/*"> Read
+local n0 = even n0
+  where
+    even n = if n == 0 then readUnder "a.txt" else odd (n - 1)
+    odd n = if n == 0 then readUnder "link/a.txt" else even (n - 1)
+
+main =
+  println "loop inside: \{said (loop "a.txt" 1000000)}"
+  println "loop outside: \{said (loop "link/a.txt" 1000000)}"
+  println "pair inside: \{said (ping 1000000)}"
+  println "pair outside: \{said (ping 1000001)}"
+  println "local inside: \{said (local 1000000)}"
+  println "local outside: \{said (local 1000001)}"

@@ -475,6 +475,25 @@ test "a reset session compiles an unchanged module it imports again" = withScrat
           (Ok (0, "\{banner}> > 2 : Int\n> Session reset\n> > 3 : Int\n> ", ""))
           (replIn dir reimportSession))
 
+-- The input's own row bounds the call the prompt makes to it.
+fileBoundSession : String
+fileBoundSession = """readFile "a.txt"
+rd () = readFile "a.txt"
+rd ()
+"""
+
+test "an input that reads a file runs inside its own bound" = withScratchDir
+  (dir => match writeFile "\{dir}/a.txt" "hi"
+    Err e => fail "could not write the file: \{e}"
+    Ok _ =>
+      expectEqual
+        (Ok (
+          0,
+          "\{banner}> Ok \"hi\" : Result String String\n> val rd : Unit -> <FileRead \"a.txt\"> Result String String\n> Ok \"hi\" : Result String String\n> ",
+          "",
+        ))
+        (replIn dir fileBoundSession))
+
 -- `spin` never returns. It writes `started` once it is running, which is when
 -- the test may send the signal: a SIGINT that arrived before the input ran
 -- would end the prompt, as it does for any process.

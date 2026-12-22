@@ -1,7 +1,7 @@
 -- Tests of `types.tc_grants`'s own API: grant order and the grants a use records
 -- (`grantOrder`, `recordGrantOcc`, `markSourceless`), the file-bound
 -- values (`hasFileBoundValue`, `fileBodyLoc`, `fileBoundSite`, `fileValueKey`,
--- `recordFileBound`, `recordClauseFileBound`, `recordValueFileBound`), the method grants an
+-- `recordFileBound`, `recordClauseFileBound`, `recordValueFileBound`, `recordCallFileBound`), the method grants an
 -- interface records (`recordMethodGrants`), and the small projections the grant rows read
 -- (`evOrdinal`, `appSpineArgCount`, `clausesAt`, `clausesOf`).  Each test builds the
 -- module record, group record and tables it reads; none reaches the inference recursion.  The
@@ -54,6 +54,7 @@ import types.tc_grants.{
   grantOrder,
   hasFileBoundValue,
   markSourceless,
+  recordCallFileBound,
   recordClauseFileBound,
   recordFileBound,
   recordForcedBound,
@@ -363,6 +364,39 @@ test "a value whose own type is not a function is not held for a variable slot" 
   match m.mcCells.fileBoundCandidates.value
     [] => pass
     _ => fail "a candidate was held"
+
+-- A call waits for its scope to settle, because a later unification can still close
+-- its row.
+test "a call is bound under its callee's key by the row it is made at" =
+  let m = scoped ()
+  let callee = ELoc here (EVar "f")
+  beginEffectSummaryScope m ()
+  recordCallFileBound m False callee (EffRow [narrowRead] None)
+  recordCallFileBound
+    m
+    False
+    (ELoc (Loc "m.mdk" 9 1 9 2) (EVar "g"))
+    (EffRow [topRead] None)
+  let unsettled = valueBoundKeys m
+  finishFileValueScope m ()
+  expectAll [
+    expectEqual [] unsettled,
+    expectEqual [fileValueKey "probe" callee] (valueBoundKeys m),
+  ]
+
+test "a call at an open row is bound only while a top-level value is forced" =
+  let open = EffRow [narrowRead] (Some (Ref (EUnbound 833 0)))
+  let callee = ELoc here (EVar "f")
+  let keysWhen forcing =
+    let m = scoped ()
+    beginEffectSummaryScope m ()
+    recordCallFileBound m forcing callee open
+    finishFileValueScope m ()
+    valueBoundKeys m
+  expectAll [
+    expectEqual [] (keysWhen False),
+    expectEqual [fileValueKey "probe" callee] (keysWhen True),
+  ]
 
 -- ── method grants ─────────────────────────────────────────────────────────
 

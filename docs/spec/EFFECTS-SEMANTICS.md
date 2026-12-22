@@ -407,22 +407,29 @@ one it has when the function is first met. A constructor field typed `Unit ->
 function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead
 "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run, whoever runs it. A
 row still open when its scope closes is one a declaration quantifies, and the
-bound belongs to whoever instantiates it. That leaves one function unbound by
-its slot: one the declaration itself stores at the open row. In `half () = Pair
-reader`, with `reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is
-`<FileRead "cfg/link/*" | e>`, and `reader` is stored before any caller chooses
-`e`. A caller that instantiates the row to `<FileRead "cfg/*">` writes
-`"cfg/link/*"` inside the wider element, and has no expression at which to bind
-what `half` already stored. `reader` then runs under its own row and the bounds
-around its run, so it reaches where `cfg/link` leads when those bounds admit it,
-although the index says `"cfg/*"`. It never reaches past `main`'s manifest. The
-slot's shape is read as late as its row: a slot that is a type variable when the
-function is met, as the first parameter of `push : a -> List a -> List a` is in
-`push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
+bound belongs to whoever instantiates it. In `half () = Pair reader`, with
+`reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is `<FileRead
+"cfg/link/*" | e>`, and `reader` is stored before any caller chooses `e`.
+
+The slot's shape is read as late as its row: a slot that is a type variable when
+the function is met, as the first parameter of `push : a -> List a -> List a` is
+in `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
 bound by that arrow. The members of a list or array literal, and the head of a
 cons, flow into the element type they are joined at. In a composition `g >> h`
 (and `h << g`) the result of `g` flows into the parameter of `h` as an argument
 does, so a function that `g` returns is bound by that parameter's arrow.
+
+**A call runs inside the file bound of the row it is called at**: the row of the
+arrow the callee is applied at, read when the scope around the call closes. This
+holds whatever the function was stored in or passed through on the way, so
+`reader`, taken back out of a `Pair <FileRead "cfg/*">` and called, reaches only
+what `"cfg/*"` admits, although `half` stored it before that row was known. A
+tail still open at the call belongs to the caller of the function around it, and
+that caller's own call is bounded in turn. A call made while a top-level value
+is forced has no such caller, so the row's atoms are all it performs and they
+are its bound. A call that a function without a signature makes to
+a member of its own binding group is not bounded again: it runs inside the call
+that entered the group, and what the member's body calls is bounded there.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
