@@ -1528,7 +1528,18 @@ collectPartials [v] [] _ = Some v
 collectPartials many [] _ = Some (VMulti (reverseL many))
 collectPartials acc (v :: rest) arg = match applyOpt v arg
   None => collectPartials acc rest arg
-  Some r => if isPartial r then collectPartials (r :: acc) rest arg else Some r
+  Some r =>
+    if isPartial r && not (isLastParamClause v) then
+      collectPartials (r :: acc) rest arg
+    else
+      Some r
+
+-- A clause taking one more argument has run its body once it accepts it, so a
+-- function it returns is the call's answer and no later clause may run.
+isLastParamClause : Value e -> Bool
+isLastParamClause (VClosure _ [_] _ _) = True
+isLastParamClause (VClosureF _ [_] _) = True
+isLastParamClause _ = False
 
 isPartial : Value e -> Bool
 isPartial (VClosure _ _ _ _) = True
