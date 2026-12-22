@@ -131,7 +131,7 @@ it. Verify the shard actually ran what you think — `[L-PREFLIGHT-IS-FILTER]` c
 
 | Gate | What it proves |
 |------|----------------|
-| `selfcompile_fixpoint.sh` | Emitter self-compile fixpoint — **THE decisive gate for any compiler-source change** |
+| `selfcompile_build_fixpoint.sh` | Emitter self-compile fixpoint — **THE decisive gate for any compiler-source change** |
 | `typecheck_compiler_source.sh` | Strict-typechecks the WHOLE compiler source. **The bootstrap emit path does NOT gate on type errors** — an ill-typed compiler builds green without this |
 | `diff_compiler_run_check_agreement_test.mdk` | `run` stdout == built-binary stdout, and a rejection must be a **diagnostic, not a panic** |
 | `lib_engines_differential.sh` | The 3-engine differential: eval == native == wasm on the SAME programs |

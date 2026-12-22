@@ -11,12 +11,10 @@ externCallee : String -> GrantCallee
 fileBodyLoc : Expr -> Option Loc
 fileBoundKey : Loc -> String
 fileBoundSite : String -> Loc -> String
-fileUnplacedKey : String -> String
 fileValueKey : String -> Expr -> Option String
 fileValueShape : Expr -> String
 finishFileValueScope : ModuleCtx -> Unit -> Unit
-firstSpanAt : Expr -> Option (Loc, Int)
-firstSpanBelow : Expr -> Option (Loc, Int)
+firstSpan : Expr -> Option Loc
 grantCalleeOf : ModuleCtx -> String -> GrantCallee
 grantChainAt : GraphCtx -> ScopeId -> List GrantBinder
 grantNameIn : TcEnv -> String -> Bool
@@ -29,6 +27,7 @@ markSourceless : GraphCtx -> List Int -> Unit
 mayBeFunction : Mono -> Bool
 methodGrantOf : GraphCtx -> String -> String -> Option MethodGrant
 methodGrantOfRow : MethodSchemeRow -> Option MethodGrant
+operatorDepth : Expr -> Int
 recordClauseFileBound : ModuleCtx -> Expr -> Int -> Mono -> Unit
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
@@ -43,11 +42,9 @@ recordRecursiveGrants : GraphCtx -> String -> String -> List (String, List Int) 
 recordTopGrants : GraphCtx -> String -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
-refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
 registerLocalGrants : GraphCtx -> String -> Scheme -> Unit
 setGrantOcc : GraphCtx -> EvId -> GrantOcc -> Unit
 settleFileBoundCandidates : ModuleCtx -> Unit -> Unit
-unplacedFileBound : ModuleCtx -> String -> Unit
 unsettledFileRow : EffRow -> EffRow -> Bool
 unsettledFileValueFlow : (Option Loc, Mono, Mono) -> Bool
 unsettledPackedFileBound : Bool -> Mono -> Mono -> Bool

@@ -1,5 +1,5 @@
 # META
-source_lines=1893
+source_lines=1879
 stages=DESUGAR,MARK
 # SOURCE
 -- The scheme-level interface codec: every type a published scheme is built
@@ -83,7 +83,7 @@ stages=DESUGAR,MARK
 --   (record (<id> ...) (<id> ...) <mono> ((<name> <mono>) ...) <map>)
 --   (slot <iface> <args> (<id> ...))          `PredicateSlot`
 --   psunknown | (psknown (<mono> ...))        its arguments
---   (mslot <slot> (<int> ...) (<int> ...) (<int> ...))   `MethodPredicateSlot`
+--   (mslot <slot> (<int> ...))                `MethodPredicateSlot`
 --   cdpunknown | (cdplen <int>)               `CDeclaredPrefix`
 --   (classes <origin> x4 <bool> x5)           `BuiltinClasses`, field order
 --   (pop <map> <map> (<name> ...))            rows, floor, collided spellings
@@ -448,12 +448,8 @@ slotArgsNode PSArgsUnknown = SAtom "psunknown"
 slotArgsNode (PSArgsKnown args) = tagged "psknown" [listSExp monoNode args]
 
 methodSlotNode : MethodPredicateSlot -> SExp
-methodSlotNode m = tagged "mslot" [
-  slotNode m.mpsPredicate,
-  idsNode m.mpsPositions,
-  idsNode m.mpsRowIds,
-  idsNode m.mpsAuthIds,
-]
+methodSlotNode m =
+  tagged "mslot" [slotNode m.mpsPredicate, idsNode m.mpsPositions]
 
 prefixNode : CDeclaredPrefix -> SExp
 prefixNode CDPUnknown = SAtom "cdpunknown"
@@ -1285,21 +1281,11 @@ decSlot z path (SList [SAtom "slot", i, a, ids]) = do
 decSlot _ path node = misfit path [("slot", 3)] node
 
 decMethodSlot : ZState -> String -> SExp -> Dec MethodPredicateSlot
-decMethodSlot z path (SList [SAtom "mslot", s, ps, rs, qs]) = do
+decMethodSlot z path (SList [SAtom "mslot", s, ps]) = do
   (z1, slot) <- decSlot z (at path "mslot" 1) s
   positions <- decList atomInt (at path "mslot" 2) ps
-  rowIds <- decList atomInt (at path "mslot" 3) rs
-  authIds <- decList atomInt (at path "mslot" 4) qs
-  Ok (
-    z1,
-    MethodPredicateSlot {
-      mpsPredicate = slot,
-      mpsPositions = positions,
-      mpsRowIds = rowIds,
-      mpsAuthIds = authIds,
-    },
-  )
-decMethodSlot _ path node = misfit path [("mslot", 4)] node
+  Ok (z1, MethodPredicateSlot { mpsPredicate = slot, mpsPositions = positions })
+decMethodSlot _ path node = misfit path [("mslot", 2)] node
 
 decPrefix : Reader CDeclaredPrefix
 decPrefix _ (SAtom "cdpunknown") = Ok CDPUnknown
@@ -1460,7 +1446,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 7
+interfaceFormatVersion = 6
 
 export
 cacheOfSections : List InterfaceSection ->
@@ -2067,7 +2053,7 @@ decodeParsed _ _ top =
 (DFunDef false "slotArgsNode" ((PCon "PSArgsUnknown")) (EApp (EVar "SAtom") (ELit (LString "psunknown"))))
 (DFunDef false "slotArgsNode" ((PCon "PSArgsKnown" (PVar "args"))) (EApp (EApp (EVar "tagged") (ELit (LString "psknown"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "monoNode")) (EVar "args")))))
 (DTypeSig false "methodSlotNode" (TyFun (TyCon "MethodPredicateSlot") (TyCon "SExp")))
-(DFunDef false "methodSlotNode" ((PVar "m")) (EApp (EApp (EVar "tagged") (ELit (LString "mslot"))) (EListLit (EApp (EVar "slotNode") (EFieldAccess (EVar "m") "mpsPredicate")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsPositions")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsRowIds")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsAuthIds")))))
+(DFunDef false "methodSlotNode" ((PVar "m")) (EApp (EApp (EVar "tagged") (ELit (LString "mslot"))) (EListLit (EApp (EVar "slotNode") (EFieldAccess (EVar "m") "mpsPredicate")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsPositions")))))
 (DTypeSig false "prefixNode" (TyFun (TyCon "CDeclaredPrefix") (TyCon "SExp")))
 (DFunDef false "prefixNode" ((PCon "CDPUnknown")) (EApp (EVar "SAtom") (ELit (LString "cdpunknown"))))
 (DFunDef false "prefixNode" ((PCon "CDPLen" (PVar "n"))) (EApp (EApp (EVar "tagged") (ELit (LString "cdplen"))) (EListLit (EApp (EVar "intNode") (EVar "n")))))
@@ -2381,8 +2367,8 @@ decodeParsed _ _ top =
 (DFunDef false "decSlot" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "slot"))) (PVar "i") (PVar "a") (PVar "ids")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decIface") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slot"))) (ELit (LInt 1)))) (EVar "i"))) (ELam ((PVar "iface")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decSlotArgs") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slot"))) (ELit (LInt 2)))) (EVar "a"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "args")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slot"))) (ELit (LInt 3)))) (EVar "ids"))) (ELam ((PVar "ids1")) (EApp (EVar "Ok") (ETuple (EVar "z1") (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EVar "args")) (fa "psBoundIds" (EVar "ids1")))))))))))))))
 (DFunDef false "decSlot" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "slot")) (ELit (LInt 3))))) (EVar "node")))
 (DTypeSig false "decMethodSlot" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyCon "MethodPredicateSlot"))))))
-(DFunDef false "decMethodSlot" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "mslot"))) (PVar "s") (PVar "ps") (PVar "rs") (PVar "qs")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decSlot") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "slot")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 2)))) (EVar "ps"))) (ELam ((PVar "positions")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 3)))) (EVar "rs"))) (ELam ((PVar "rowIds")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 4)))) (EVar "qs"))) (ELam ((PVar "authIds")) (EApp (EVar "Ok") (ETuple (EVar "z1") (ERecordCreate "MethodPredicateSlot" ((fa "mpsPredicate" (EVar "slot")) (fa "mpsPositions" (EVar "positions")) (fa "mpsRowIds" (EVar "rowIds")) (fa "mpsAuthIds" (EVar "authIds")))))))))))))))))
-(DFunDef false "decMethodSlot" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "mslot")) (ELit (LInt 4))))) (EVar "node")))
+(DFunDef false "decMethodSlot" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "mslot"))) (PVar "s") (PVar "ps")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decSlot") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "slot")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 2)))) (EVar "ps"))) (ELam ((PVar "positions")) (EApp (EVar "Ok") (ETuple (EVar "z1") (ERecordCreate "MethodPredicateSlot" ((fa "mpsPredicate" (EVar "slot")) (fa "mpsPositions" (EVar "positions")))))))))))))
+(DFunDef false "decMethodSlot" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "mslot")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "decPrefix" (TyApp (TyCon "Reader") (TyCon "CDeclaredPrefix")))
 (DFunDef false "decPrefix" (PWild (PCon "SAtom" (PLit (LString "cdpunknown")))) (EApp (EVar "Ok") (EVar "CDPUnknown")))
 (DFunDef false "decPrefix" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "cdplen"))) (PVar "n")))) (EApp (EApp (EVar "map") (EVar "CDPLen")) (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "cdplen"))) (ELit (LInt 1)))) (EVar "n"))))
@@ -2447,7 +2433,7 @@ decodeParsed _ _ top =
 (DData Public "InterfaceSection" () ((variant "InterfaceSection" (ConNamed (field "isJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "isInterface" (TyCon "PreludeInterface"))))) ())
 (DData Public "PreludeInterfaceFile" () ((variant "PreludeInterfaceFile" (ConNamed (field "ifKey" (TyCon "InterfaceKey")) (field "ifSections" (TyApp (TyCon "List") (TyCon "InterfaceSection")))))) ())
 (DTypeSig true "interfaceFormatVersion" (TyCon "Int"))
-(DFunDef false "interfaceFormatVersion" () (ELit (LInt 7)))
+(DFunDef false "interfaceFormatVersion" () (ELit (LInt 6)))
 (DTypeSig true "cacheOfSections" (TyFun (TyApp (TyCon "List") (TyCon "InterfaceSection")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "PreludeInterface")))))
 (DFunDef false "cacheOfSections" () (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "isJoins") (EFieldAccess (EVar "s") "isInterface")))))
 (DTypeSig true "mergeSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "PreludeInterface"))) (TyApp (TyCon "List") (TyCon "InterfaceSection"))))
@@ -2735,7 +2721,7 @@ decodeParsed _ _ top =
 (DFunDef false "slotArgsNode" ((PCon "PSArgsUnknown")) (EApp (EVar "SAtom") (ELit (LString "psunknown"))))
 (DFunDef false "slotArgsNode" ((PCon "PSArgsKnown" (PVar "args"))) (EApp (EApp (EVar "tagged") (ELit (LString "psknown"))) (EListLit (EApp (EApp (EVar "listSExp") (EVar "monoNode")) (EVar "args")))))
 (DTypeSig false "methodSlotNode" (TyFun (TyCon "MethodPredicateSlot") (TyCon "SExp")))
-(DFunDef false "methodSlotNode" ((PVar "m")) (EApp (EApp (EVar "tagged") (ELit (LString "mslot"))) (EListLit (EApp (EVar "slotNode") (EFieldAccess (EVar "m") "mpsPredicate")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsPositions")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsRowIds")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsAuthIds")))))
+(DFunDef false "methodSlotNode" ((PVar "m")) (EApp (EApp (EVar "tagged") (ELit (LString "mslot"))) (EListLit (EApp (EVar "slotNode") (EFieldAccess (EVar "m") "mpsPredicate")) (EApp (EVar "idsNode") (EFieldAccess (EVar "m") "mpsPositions")))))
 (DTypeSig false "prefixNode" (TyFun (TyCon "CDeclaredPrefix") (TyCon "SExp")))
 (DFunDef false "prefixNode" ((PCon "CDPUnknown")) (EApp (EVar "SAtom") (ELit (LString "cdpunknown"))))
 (DFunDef false "prefixNode" ((PCon "CDPLen" (PVar "n"))) (EApp (EApp (EVar "tagged") (ELit (LString "cdplen"))) (EListLit (EApp (EVar "intNode") (EVar "n")))))
@@ -3049,8 +3035,8 @@ decodeParsed _ _ top =
 (DFunDef false "decSlot" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "slot"))) (PVar "i") (PVar "a") (PVar "ids")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "decIface") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slot"))) (ELit (LInt 1)))) (EVar "i"))) (ELam ((PVar "iface")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decSlotArgs") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slot"))) (ELit (LInt 2)))) (EVar "a"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "args")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "slot"))) (ELit (LInt 3)))) (EVar "ids"))) (ELam ((PVar "ids1")) (EApp (EVar "Ok") (ETuple (EVar "z1") (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EVar "args")) (fa "psBoundIds" (EVar "ids1")))))))))))))))
 (DFunDef false "decSlot" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "slot")) (ELit (LInt 3))))) (EVar "node")))
 (DTypeSig false "decMethodSlot" (TyFun (TyCon "ZState") (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyApp (TyCon "Dec") (TyCon "MethodPredicateSlot"))))))
-(DFunDef false "decMethodSlot" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "mslot"))) (PVar "s") (PVar "ps") (PVar "rs") (PVar "qs")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decSlot") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "slot")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 2)))) (EVar "ps"))) (ELam ((PVar "positions")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 3)))) (EVar "rs"))) (ELam ((PVar "rowIds")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 4)))) (EVar "qs"))) (ELam ((PVar "authIds")) (EApp (EVar "Ok") (ETuple (EVar "z1") (ERecordCreate "MethodPredicateSlot" ((fa "mpsPredicate" (EVar "slot")) (fa "mpsPositions" (EVar "positions")) (fa "mpsRowIds" (EVar "rowIds")) (fa "mpsAuthIds" (EVar "authIds")))))))))))))))))
-(DFunDef false "decMethodSlot" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "mslot")) (ELit (LInt 4))))) (EVar "node")))
+(DFunDef false "decMethodSlot" ((PVar "z") (PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "mslot"))) (PVar "s") (PVar "ps")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decSlot") (EVar "z")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 1)))) (EVar "s"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "z1") (PVar "slot")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "decList") (EVar "atomInt")) (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "mslot"))) (ELit (LInt 2)))) (EVar "ps"))) (ELam ((PVar "positions")) (EApp (EVar "Ok") (ETuple (EVar "z1") (ERecordCreate "MethodPredicateSlot" ((fa "mpsPredicate" (EVar "slot")) (fa "mpsPositions" (EVar "positions")))))))))))))
+(DFunDef false "decMethodSlot" (PWild (PVar "path") (PVar "node")) (EApp (EApp (EApp (EVar "misfit") (EVar "path")) (EListLit (ETuple (ELit (LString "mslot")) (ELit (LInt 2))))) (EVar "node")))
 (DTypeSig false "decPrefix" (TyApp (TyCon "Reader") (TyCon "CDeclaredPrefix")))
 (DFunDef false "decPrefix" (PWild (PCon "SAtom" (PLit (LString "cdpunknown")))) (EApp (EVar "Ok") (EVar "CDPUnknown")))
 (DFunDef false "decPrefix" ((PVar "path") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "cdplen"))) (PVar "n")))) (EApp (EApp (EMethodRef "map") (EVar "CDPLen")) (EApp (EApp (EVar "atomInt") (EApp (EApp (EApp (EVar "at") (EVar "path")) (ELit (LString "cdplen"))) (ELit (LInt 1)))) (EVar "n"))))
@@ -3115,7 +3101,7 @@ decodeParsed _ _ top =
 (DData Public "InterfaceSection" () ((variant "InterfaceSection" (ConNamed (field "isJoins" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom")))) (field "isInterface" (TyCon "PreludeInterface"))))) ())
 (DData Public "PreludeInterfaceFile" () ((variant "PreludeInterfaceFile" (ConNamed (field "ifKey" (TyCon "InterfaceKey")) (field "ifSections" (TyApp (TyCon "List") (TyCon "InterfaceSection")))))) ())
 (DTypeSig true "interfaceFormatVersion" (TyCon "Int"))
-(DFunDef false "interfaceFormatVersion" () (ELit (LInt 7)))
+(DFunDef false "interfaceFormatVersion" () (ELit (LInt 6)))
 (DTypeSig true "cacheOfSections" (TyFun (TyApp (TyCon "List") (TyCon "InterfaceSection")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyCon "PreludeInterface")))))
 (DFunDef false "cacheOfSections" () (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EFieldAccess (EVar "s") "isJoins") (EFieldAccess (EVar "s") "isInterface")))))
 (DTypeSig true "mergeSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "PreludeInterface"))) (TyApp (TyCon "List") (TyCon "InterfaceSection"))))

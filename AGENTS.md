@@ -218,7 +218,7 @@ FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one <name>
 - 🚨 **[L-FOREGROUND-CEILING]** preflight on `compiler/backend/*`, perf_scaling or engines can
   pass the 600s ceiling (`exit 143` is the ceiling, not a hang). Knobs: `PERF_N`,
   `ENGINE_JOBS`, `ONLY=<glob>`. Background it and poll.
-  ⚠️ **[L-NO-FULL-NOT-FIXPOINT]** `PREFLIGHT_NO_FULL` doesn't skip the fixpoint. **As a
+  ⚠️ **[L-NO-FULL-NOT-FIXPOINT]** `PREFLIGHT_NO_FULL` doesn't skip a backend diff's fixpoint. **As a
   subagent, wait on a background job within your turn**, because its notification goes to
   your dispatcher.
 - ⚠️ **[L-BLAST-RADIUS]** On `stdlib/*`, `compiler/support/*`, `compiler/entries/*`, preflight

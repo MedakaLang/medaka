@@ -1,5 +1,5 @@
 # META
-source_lines=5711
+source_lines=5707
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_locate.{locateOffset, locateTokenDiagnostic}
@@ -1210,8 +1210,7 @@ braceOf name kind build fit items =
 
 itemField : KvItem -> Option FieldAssign
 itemField (KvField n e) = Some (FieldAssign n e)
--- A pun's value keeps the element's span: it is the expression the field holds.
-itemField (KvElem e) = map (n => FieldAssign n e) (punName e)
+itemField (KvElem e) = map (n => FieldAssign n (EVar n)) (punName e)
 itemField (KvKV _ _) = None
 
 itemEntry : KvItem -> Option (Expr, Expr)
@@ -1279,10 +1278,8 @@ recordFieldExpr = defer
   start <- getPos
   field <- identNameP
   inner <- many innerFieldName
-  stop <- getPos
-  loc <- spanLoc start stop
   t <- peekP
-  value <- recordFieldValue loc field inner t
+  value <- recordFieldValue field inner t
   deferPure PathAssign {
     start = start,
     written = joinWith "." (field :: inner),
@@ -1296,13 +1293,12 @@ innerFieldName = defer
   expectTok TDot
   identNameP
 
--- [loc] spans the path: a pun's value is the name written there.
-recordFieldValue : Loc -> String -> List String -> Token -> Parser Expr
-recordFieldValue _ _ _ TEqual = defer
+recordFieldValue : String -> List String -> Token -> Parser Expr
+recordFieldValue _ _ TEqual = defer
   advance
   committedExpr "expected a record field value after `=`" parseBracketElem
-recordFieldValue loc field [] _ = deferPure (ELoc loc (EVar field))
-recordFieldValue _ _ _ _ =
+recordFieldValue field [] _ = deferPure (EVar field)
+recordFieldValue _ _ _ =
   failP "expected `=` after the field name in a record update"
 
 -- An update's assignments, dotted paths expanded against the update base:
@@ -6112,7 +6108,7 @@ parseResultWith mode src tokList offList =
 (DFunDef false "braceOf" ((PVar "name") (PVar "kind") (PVar "build") (PVar "fit") (PVar "items")) (EMatch (EApp (EApp (EVar "traverse") (ELam ((PTuple (PVar "p") (PVar "item"))) (EApp (EApp (EVar "okOr") (ETuple (EVar "p") (EVar "item"))) (EApp (EVar "fit") (EVar "item"))))) (EVar "items")) (arm (PCon "Ok" (PVar "fitted")) () (EApp (EVar "deferPure") (EApp (EVar "build") (EVar "fitted")))) (arm (PCon "Err" (PTuple (PVar "p") (PVar "item"))) () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EApp (EVar "misplacedItemMsg") (EVar "name")) (EVar "kind")) (EVar "item"))) (EVar "p")))))
 (DTypeSig false "itemField" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyCon "FieldAssign"))))
 (DFunDef false "itemField" ((PCon "KvField" (PVar "n") (PVar "e"))) (EApp (EVar "Some") (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e"))))
-(DFunDef false "itemField" ((PCon "KvElem" (PVar "e"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e")))) (EApp (EVar "punName") (EVar "e"))))
+(DFunDef false "itemField" ((PCon "KvElem" (PVar "e"))) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "EVar") (EVar "n"))))) (EApp (EVar "punName") (EVar "e"))))
 (DFunDef false "itemField" ((PCon "KvKV" PWild PWild)) (EVar "None"))
 (DTypeSig false "itemEntry" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "itemEntry" ((PCon "KvKV" (PVar "k") (PVar "v"))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "v"))))
@@ -6131,13 +6127,13 @@ parseResultWith mode src tokList offList =
 (DFunDef false "recordUpdateBar" (PWild) (EApp (EVar "expectTok") (EVar "TPipe")))
 (DData Private "PathAssign" () ((variant "PathAssign" (ConNamed (field "start" (TyCon "Int")) (field "written" (TyCon "String")) (field "field" (TyCon "String")) (field "inner" (TyApp (TyCon "List") (TyCon "String"))) (field "value" (TyCon "Expr"))))) ())
 (DTypeSig false "recordFieldExpr" (TyApp (TyCon "Parser") (TyCon "PathAssign")))
-(DFunDef false "recordFieldExpr" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "field")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "innerFieldName"))) (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "start")) (EVar "stop"))) (ELam ((PVar "loc")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EApp (EVar "recordFieldValue") (EVar "loc")) (EVar "field")) (EVar "inner")) (EVar "t"))) (ELam ((PVar "value")) (EApp (EVar "deferPure") (ERecordCreate "PathAssign" ((fa "start" (EVar "start")) (fa "written" (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EBinOp "::" (EVar "field") (EVar "inner")))) (fa "field" (EVar "field")) (fa "inner" (EVar "inner")) (fa "value" (EVar "value"))))))))))))))))))))
+(DFunDef false "recordFieldExpr" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "field")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "innerFieldName"))) (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "recordFieldValue") (EVar "field")) (EVar "inner")) (EVar "t"))) (ELam ((PVar "value")) (EApp (EVar "deferPure") (ERecordCreate "PathAssign" ((fa "start" (EVar "start")) (fa "written" (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EBinOp "::" (EVar "field") (EVar "inner")))) (fa "field" (EVar "field")) (fa "inner" (EVar "inner")) (fa "value" (EVar "value"))))))))))))))))
 (DTypeSig false "innerFieldName" (TyApp (TyCon "Parser") (TyCon "String")))
 (DFunDef false "innerFieldName" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TDot"))) (ELam (PWild) (EVar "identNameP"))))
-(DTypeSig false "recordFieldValue" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr")))))))
-(DFunDef false "recordFieldValue" (PWild PWild PWild (PCon "TEqual")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "committedExpr") (ELit (LString "expected a record field value after `=`"))) (EVar "parseBracketElem")))))
-(DFunDef false "recordFieldValue" ((PVar "loc") (PVar "field") (PList) PWild) (EApp (EVar "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EVar "EVar") (EVar "field")))))
-(DFunDef false "recordFieldValue" (PWild PWild PWild PWild) (EApp (EVar "failP") (ELit (LString "expected `=` after the field name in a record update"))))
+(DTypeSig false "recordFieldValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr"))))))
+(DFunDef false "recordFieldValue" (PWild PWild (PCon "TEqual")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "committedExpr") (ELit (LString "expected a record field value after `=`"))) (EVar "parseBracketElem")))))
+(DFunDef false "recordFieldValue" ((PVar "field") (PList) PWild) (EApp (EVar "deferPure") (EApp (EVar "EVar") (EVar "field"))))
+(DFunDef false "recordFieldValue" (PWild PWild PWild) (EApp (EVar "failP") (ELit (LString "expected `=` after the field name in a record update"))))
 (DTypeSig false "updateAssigns" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "PathAssign")) (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "FieldAssign"))))))
 (DFunDef false "updateAssigns" ((PVar "base") (PVar "items")) (EMatch (EApp (EApp (EVar "expandPaths") (EVar "base")) (EVar "items")) (arm (PCon "Ok" (PVar "assigns")) () (EApp (EVar "deferPure") (EVar "assigns"))) (arm (PCon "Err" (PVar "repeated")) () (EApp (EApp (EVar "fatalAtP") (EApp (EVar "repeatedFieldMsg") (EFieldAccess (EVar "repeated") "written"))) (EFieldAccess (EVar "repeated") "start")))))
 (DTypeSig false "repeatedFieldMsg" (TyFun (TyCon "String") (TyCon "String")))
@@ -7724,7 +7720,7 @@ parseResultWith mode src tokList offList =
 (DFunDef false "braceOf" ((PVar "name") (PVar "kind") (PVar "build") (PVar "fit") (PVar "items")) (EMatch (EApp (EApp (EMethodRef "traverse") (ELam ((PTuple (PVar "p") (PVar "item"))) (EApp (EApp (EVar "okOr") (ETuple (EVar "p") (EVar "item"))) (EApp (EVar "fit") (EVar "item"))))) (EVar "items")) (arm (PCon "Ok" (PVar "fitted")) () (EApp (EMethodRef "deferPure") (EApp (EVar "build") (EVar "fitted")))) (arm (PCon "Err" (PTuple (PVar "p") (PVar "item"))) () (EApp (EApp (EVar "fatalAtP") (EApp (EApp (EApp (EVar "misplacedItemMsg") (EVar "name")) (EVar "kind")) (EVar "item"))) (EVar "p")))))
 (DTypeSig false "itemField" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyCon "FieldAssign"))))
 (DFunDef false "itemField" ((PCon "KvField" (PVar "n") (PVar "e"))) (EApp (EVar "Some") (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e"))))
-(DFunDef false "itemField" ((PCon "KvElem" (PVar "e"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EVar "e")))) (EApp (EVar "punName") (EVar "e"))))
+(DFunDef false "itemField" ((PCon "KvElem" (PVar "e"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "FieldAssign") (EVar "n")) (EApp (EVar "EVar") (EVar "n"))))) (EApp (EVar "punName") (EVar "e"))))
 (DFunDef false "itemField" ((PCon "KvKV" PWild PWild)) (EVar "None"))
 (DTypeSig false "itemEntry" (TyFun (TyCon "KvItem") (TyApp (TyCon "Option") (TyTuple (TyCon "Expr") (TyCon "Expr")))))
 (DFunDef false "itemEntry" ((PCon "KvKV" (PVar "k") (PVar "v"))) (EApp (EVar "Some") (ETuple (EVar "k") (EVar "v"))))
@@ -7743,13 +7739,13 @@ parseResultWith mode src tokList offList =
 (DFunDef false "recordUpdateBar" (PWild) (EApp (EVar "expectTok") (EVar "TPipe")))
 (DData Private "PathAssign" () ((variant "PathAssign" (ConNamed (field "start" (TyCon "Int")) (field "written" (TyCon "String")) (field "field" (TyCon "String")) (field "inner" (TyApp (TyCon "List") (TyCon "String"))) (field "value" (TyCon "Expr"))))) ())
 (DTypeSig false "recordFieldExpr" (TyApp (TyCon "Parser") (TyCon "PathAssign")))
-(DFunDef false "recordFieldExpr" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "field")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "innerFieldName"))) (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "spanLoc") (EVar "start")) (EVar "stop"))) (ELam ((PVar "loc")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EApp (EVar "recordFieldValue") (EVar "loc")) (EVar "field")) (EVar "inner")) (EVar "t"))) (ELam ((PVar "value")) (EApp (EMethodRef "deferPure") (ERecordCreate "PathAssign" ((fa "start" (EVar "start")) (fa "written" (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EBinOp "::" (EVar "field") (EVar "inner")))) (fa "field" (EVar "field")) (fa "inner" (EVar "inner")) (fa "value" (EVar "value"))))))))))))))))))))
+(DFunDef false "recordFieldExpr" () (EApp (EApp (EVar "$core.deferThen") (EVar "getPos")) (ELam ((PVar "start")) (EApp (EApp (EVar "$core.deferThen") (EVar "identNameP")) (ELam ((PVar "field")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "many") (EVar "innerFieldName"))) (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "recordFieldValue") (EVar "field")) (EVar "inner")) (EVar "t"))) (ELam ((PVar "value")) (EApp (EMethodRef "deferPure") (ERecordCreate "PathAssign" ((fa "start" (EVar "start")) (fa "written" (EApp (EApp (EVar "joinWith") (ELit (LString "."))) (EBinOp "::" (EVar "field") (EVar "inner")))) (fa "field" (EVar "field")) (fa "inner" (EVar "inner")) (fa "value" (EVar "value"))))))))))))))))
 (DTypeSig false "innerFieldName" (TyApp (TyCon "Parser") (TyCon "String")))
 (DFunDef false "innerFieldName" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "expectTok") (EVar "TDot"))) (ELam (PWild) (EVar "identNameP"))))
-(DTypeSig false "recordFieldValue" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr")))))))
-(DFunDef false "recordFieldValue" (PWild PWild PWild (PCon "TEqual")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "committedExpr") (ELit (LString "expected a record field value after `=`"))) (EVar "parseBracketElem")))))
-(DFunDef false "recordFieldValue" ((PVar "loc") (PVar "field") (PList) PWild) (EApp (EMethodRef "deferPure") (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EVar "EVar") (EVar "field")))))
-(DFunDef false "recordFieldValue" (PWild PWild PWild PWild) (EApp (EVar "failP") (ELit (LString "expected `=` after the field name in a record update"))))
+(DTypeSig false "recordFieldValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Expr"))))))
+(DFunDef false "recordFieldValue" (PWild PWild (PCon "TEqual")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "committedExpr") (ELit (LString "expected a record field value after `=`"))) (EVar "parseBracketElem")))))
+(DFunDef false "recordFieldValue" ((PVar "field") (PList) PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "EVar") (EVar "field"))))
+(DFunDef false "recordFieldValue" (PWild PWild PWild) (EApp (EVar "failP") (ELit (LString "expected `=` after the field name in a record update"))))
 (DTypeSig false "updateAssigns" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "PathAssign")) (TyApp (TyCon "Parser") (TyApp (TyCon "List") (TyCon "FieldAssign"))))))
 (DFunDef false "updateAssigns" ((PVar "base") (PVar "items")) (EMatch (EApp (EApp (EVar "expandPaths") (EVar "base")) (EVar "items")) (arm (PCon "Ok" (PVar "assigns")) () (EApp (EMethodRef "deferPure") (EVar "assigns"))) (arm (PCon "Err" (PVar "repeated")) () (EApp (EApp (EVar "fatalAtP") (EApp (EVar "repeatedFieldMsg") (EFieldAccess (EVar "repeated") "written"))) (EFieldAccess (EVar "repeated") "start")))))
 (DTypeSig false "repeatedFieldMsg" (TyFun (TyCon "String") (TyCon "String")))

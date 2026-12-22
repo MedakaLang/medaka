@@ -91,7 +91,7 @@ done
 Zero approvals — the *checks* are the gate, not a human, so an agent can self-merge on green.
 
 **`soundness` is required ON PURPOSE and must never be dropped.** It runs the compiler-source
-typecheck + the self-compile fixpoint. **Every gate passes on an ill-typed compiler** (the build does
+typecheck and the must-fail suite. **Every gate passes on an ill-typed compiler** (the build does
 not gate on type errors) — which is how a compiler with unbound constructors once shipped to `main`
 with every shard green.
 
@@ -218,7 +218,7 @@ set from those gates** — a `parser.mdk` change builds 9 oracles and runs 11 ga
 that derivation comes from the gate *scripts* themselves (each names its oracle as `test/bin/<name>`),
 so **there is no hand-maintained map to drift**; CI shards and `preflight.sh` share it.
 
-A full local run is justified only for: a `compiler/backend/*` change (preflight forces the fixpoint
+A full local run is justified only for: a `compiler/backend/*` change (preflight derives the fixpoint
 there anyway — it is decisive and CI is too late); a `compiler/support/*` or `stdlib/core.mdk` change
 (blast radius is everything); a merge of two branches touching one subsystem; a CI failure you cannot
 reproduce.

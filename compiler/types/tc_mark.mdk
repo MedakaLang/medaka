@@ -96,7 +96,6 @@ import support.ordmap.{
   omSize,
 }
 import support.util.{
-  allList,
   anyList,
   contains,
   dedup,
@@ -140,6 +139,7 @@ import types.tc_occurrence.{
   freshEvId,
   indexWithSlot,
   isGrantOnlyEv,
+  isSyntacticValue,
   methodConstraintNames,
   mintMethodCellRaw,
   pushRecDictAppGoal,
@@ -299,39 +299,10 @@ boundInsert (n :: rest) b = boundInsert rest (omInsert n "" b)
 -- to take dictionary parameters, since generalizing one over a class predicate without
 -- abstracting it would share one dictionary between uses at different types.  This
 -- runs before inference, without the constructor table, so it over-approximates
--- `isCtorAppSpine` by the head's spelling alone.  A candidate that does not generalize
--- with predicates abstracts nothing and its uses stay plain variables.
+-- `isDeclaredCtorHead` by the head's spelling alone.  A candidate that does not
+-- generalize with predicates abstracts nothing and its uses stay plain variables.
 localAbsCandidate : Expr -> Bool
-localAbsCandidate (ELoc _ e) = localAbsCandidate e
-localAbsCandidate (EDoOrigin _ e) = localAbsCandidate e
-localAbsCandidate (EAnnot e _) = localAbsCandidate e
-localAbsCandidate (EHeadAnnot e _) = localAbsCandidate e
-localAbsCandidate (ELit _) = True
-localAbsCandidate (EVar _) = True
-localAbsCandidate (ERef _ _) = True
-localAbsCandidate (EMethodAt _ _ _) = True
-localAbsCandidate (EDictAt _ _ _) = True
-localAbsCandidate (EMethodRef _) = True
-localAbsCandidate (ELam _ _) = True
-localAbsCandidate (ETuple es) = allList localAbsCandidate es
-localAbsCandidate (EListLit es) = allList localAbsCandidate es
-localAbsCandidate (app@(EApp _ _)) = localAbsCtorSpine app
-localAbsCandidate (ERecordCreate _ _ fs) =
-  allList
-    (fa => match fa
-      FieldAssign _ e => localAbsCandidate e)
-    fs
-localAbsCandidate (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  False
-
-localAbsCtorSpine : Expr -> Bool
-localAbsCtorSpine (ELoc _ e) = localAbsCtorSpine e
-localAbsCtorSpine (EDoOrigin _ e) = localAbsCtorSpine e
-localAbsCtorSpine (EApp f x) = localAbsCtorSpine f && localAbsCandidate x
-localAbsCtorSpine (EVar name) = ctorHeadShaped name
-localAbsCtorSpine (ERef name _) = ctorHeadShaped name
-localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  False
+localAbsCandidate e = isSyntacticValue ctorHeadShaped e
 
 localAbsCandidateBind : LetBind -> Bool
 localAbsCandidateBind (LetBind _ clauses _ _) =

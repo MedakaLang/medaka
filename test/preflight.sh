@@ -34,9 +34,10 @@
 #     PREFLIGHT_DRY exit. It must never be expressed in the change→gate map: CI reads
 #     that map to narrow its PR run, so a "local" skip written there is not local. See
 #     #402 and the LOCAL_SKIP comment.
-#   * selfcompile_fixpoint    — minutes. Only forced locally on a BACKEND change,
-#                               because for the emitter it is the decisive gate and
-#                               finding out in CI is too late.
+#   * selfcompile_build_fixpoint — minutes. Derived only for a BACKEND or seed
+#                               change, because for the emitter it is the decisive
+#                               gate. selfcompile_fixpoint, the same check over the
+#                               bootstrap driver, is nightly.
 #   * the full diff_compiler_* suite — CI shards it across hosted runners for free.
 #     (How many gates that is: `ls test/diff_compiler_*.sh | wc -l`. How many gate
 #     scripts exist in the tree at all, shard coverage included:
@@ -636,7 +637,6 @@ mark_full() {
   add 'diff_compiler_*'
 }
 
-need_fixpoint=0
 while IFS= read -r f; do
   case "$f" in
     # ── front-end: everything downstream of it is suspect ──
@@ -894,7 +894,7 @@ while IFS= read -r f; do
       # wasm/diff_wasm_ffi_wall grades core_validate.mdk's refusal of a NotProvided
       # row; gates.toml lists these files as their sources.
       add 'wasm/diff_wasm_typed'; add 'wasm/diff_wasm_ffi_wall'
-      need_fixpoint=1 ;;
+      add 'selfcompile_build_fixpoint' ;;
 
     # #1131: driver/loader.mdk is a cited DICT-SEMANTICS site.
     # #1319 unit 0: loader.mdk owns the dependency walk and topo sort — the module
@@ -1055,10 +1055,10 @@ while IFS= read -r f; do
     # whose cold path rebuilds what it writes. Left unmapped, each of these
     # widens the PR run to the full suite ([W-THIRD-CONSUMER]).
     compiler/medaka.toml)          add 'diff_compiler_internal_extern'
-                                   need_fixpoint=1 ;;
+                                   add 'selfcompile_build_fixpoint' ;;
     compiler/seed/emitter.ll.gz)   add 'wasm/diff_gzip'
-                                   need_fixpoint=1 ;;
-    test/refresh_seed.sh)          need_fixpoint=1 ;;
+                                   add 'selfcompile_build_fixpoint' ;;
+    test/refresh_seed.sh)          add 'selfcompile_build_fixpoint' ;;
 
     # ── a compiler-internal `*_test.mdk` sibling under frontend/ ──
     # frontend/ has per-file arms and no catch-all, so a sibling test matched
@@ -1732,7 +1732,7 @@ fi
 #
 # Cost: measured 0.5s for compiler/types/registry.mdk (144 doctests) on the dev box,
 # against a preflight that spends ~1m41s building ./medaka before it runs anything. It
-# adds ZERO gates — it is a separate step, like need_fixpoint — so the `would run N
+# adds ZERO gates — it is a separate step — so the `would run N
 # gate(s)` count is unchanged by design.
 # One row per target: path|environment assignments|test flags. A recipe may name
 # several paths or a directory, and the same path may have several profiles.
@@ -1977,10 +1977,8 @@ if [ -n "${PREFLIGHT_DRY:-}" ]; then
       "$(set +f; ls "$ROOT"/test/diff_compiler_*.sh 2>/dev/null | grep -c .)"
   fi
   if [ -n "$inlang_run" ]; then
-    # SURFACED IN DRY ON PURPOSE. AGENTS.md records that PREFLIGHT_DRY does NOT
-    # surface the forced fixpoint (that flag is read after this exit), and calls the
-    # resulting short gate list misleading. Do not repeat that here: a step the real
-    # run will perform must appear in the dry-run's account of the real run.
+    # SURFACED IN DRY ON PURPOSE: a step the real run will perform must appear in the
+    # dry-run's account of the real run.
     printf '── would also run the IN-LANGUAGE suite (`make test`; the `inlang` check) ─────\n'
     for _if in $inlang_run; do
       _configs=$(_inlang_configs "$_if")
@@ -2258,13 +2256,6 @@ EOF
   done
 fi
 
-# ── the fixpoint, for backend changes only ───────────────────────────────────
-if [ "$need_fixpoint" -eq 1 ]; then
-  echo
-  echo "── selfcompile fixpoint (you touched the backend — this is THE decisive gate) ──"
-  sh "$ROOT/test/selfcompile_fixpoint.sh" 2>&1 | grep -E 'C3a|C3b' || rc=1
-fi
-
 # ── SAY WHAT YOU DID NOT RUN. Never be quiet about this. ─────────────────────
 #
 # Two things this block must get right, both learned the hard way:
@@ -2332,7 +2323,6 @@ cat <<EOF
 
 ── NOT RUN LOCALLY ───────────────────────────────────────────────
 $engines_line
-$([ "$need_fixpoint" -eq 1 ] || echo "  selfcompile_fixpoint       (not a backend change) — the \`compiler-soundness\` job runs it (narrowed on \`compiler_touched\`/\`soundness_corpora\`).")
 $([ -n "$inlang_run" ] && echo "  make test                  PARTIAL — ran only the modules THIS diff touched ($(echo $inlang_run)).
                              The \`inlang\` check runs the whole recipe, doctests of every
                              module it names." \

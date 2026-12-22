@@ -1,5 +1,5 @@
 # META
-source_lines=4191
+source_lines=4192
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -27,6 +27,7 @@ import ir.core_opt_lift.{liftLocalFunctions}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
+import ir.let_group.{nestLetGroup}
 import ir.constructor_facts.{planConstructors}
 import ir.core_opt_unfold.{
   inlineTrivialCalls,
@@ -227,7 +228,7 @@ lower facts (ELet site False pat e1 e2)
 lower facts (ELet _ recFlag pat e1 e2) =
   CLet recFlag (eraseBytePat pat) (lower facts e1) (lower facts e2)
 lower facts (ELetGroup binds body) =
-  CLetGroup (map (lowerBind facts) binds) (lower facts body)
+  nestLetGroup (map (lowerBind facts) binds) (lower facts body)
 lower facts (EMatch scrut arms) =
   lowerMatch facts noDeclLoc (lower facts scrut) arms
 lower facts (EIf c t e) = CIf (lower facts c) (lower facts t) (lower facts e)
@@ -4205,6 +4206,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "simplifyProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_static") ((mem "markStaticData" false))))
 (DUse false (UseGroup ("ir" "core_opt_static_args") ((mem "specializeStaticArgs" false))))
+(DUse false (UseGroup ("ir" "let_group") ((mem "nestLetGroup" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
@@ -4240,7 +4242,7 @@ nodeTag _ = "?"
 (DFunDef false "lower" ((PVar "facts") (PCon "ELam" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "params") (PVar "lowered")) (EApp (EApp (EApp (EVar "orDefaultParams") (EVar "facts")) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EVar "CLam") (EVar "params")) (EVar "lowered")))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ELet" (PVar "site") (PCon "False") (PVar "pat") (PVar "e1") (PVar "e2"))) (EIf (EApp (EVar "patMayFail") (EVar "pat")) (EApp (EApp (EApp (EApp (EApp (EVar "letDecision") (EVar "facts")) (EVar "site")) (EVar "pat")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e1"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e2"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ELet" PWild (PVar "recFlag") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "recFlag")) (EApp (EVar "eraseBytePat") (EVar "pat"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e1"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e2"))))
-(DFunDef false "lower" ((PVar "facts") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (EApp (EVar "lowerBind") (EVar "facts"))) (EVar "binds"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "body"))))
+(DFunDef false "lower" ((PVar "facts") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "nestLetGroup") (EApp (EApp (EVar "map") (EApp (EVar "lowerBind") (EVar "facts"))) (EVar "binds"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "body"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EApp (EVar "lowerMatch") (EVar "facts")) (EVar "noDeclLoc")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "lower" ((PVar "facts") (PCon "EIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "c"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "t"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EBinOp" (PVar "op") (PVar "l") (PVar "r") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "lowerBinop") (EVar "facts")) (EVar "op")) (EVar "l")) (EVar "r")) (ELit (LString ""))))
@@ -5479,6 +5481,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "simplifyProgram" false))))
 (DUse false (UseGroup ("ir" "core_opt_static") ((mem "markStaticData" false))))
 (DUse false (UseGroup ("ir" "core_opt_static_args") ((mem "specializeStaticArgs" false))))
+(DUse false (UseGroup ("ir" "let_group") ((mem "nestLetGroup" false))))
 (DUse false (UseGroup ("ir" "constructor_facts") ((mem "planConstructors" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "inlineTrivialCalls" false) (mem "propagateLiteralGlobals" false) (mem "renameCapturingLocals" false))))
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeDictionaries" false) (mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
@@ -5514,7 +5517,7 @@ nodeTag _ = "?"
 (DFunDef false "lower" ((PVar "facts") (PCon "ELam" (PVar "pats") (PVar "body"))) (EBlock (DoLet false false (PTuple (PVar "params") (PVar "lowered")) (EApp (EApp (EApp (EVar "orDefaultParams") (EVar "facts")) (EVar "pats")) (EVar "body"))) (DoExpr (EApp (EApp (EVar "CLam") (EVar "params")) (EVar "lowered")))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ELet" (PVar "site") (PCon "False") (PVar "pat") (PVar "e1") (PVar "e2"))) (EIf (EApp (EVar "patMayFail") (EVar "pat")) (EApp (EApp (EApp (EApp (EApp (EVar "letDecision") (EVar "facts")) (EVar "site")) (EVar "pat")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e1"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e2"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "lower" ((PVar "facts") (PCon "ELet" PWild (PVar "recFlag") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "recFlag")) (EApp (EVar "eraseBytePat") (EVar "pat"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e1"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e2"))))
-(DFunDef false "lower" ((PVar "facts") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerBind") (EVar "facts"))) (EVar "binds"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "body"))))
+(DFunDef false "lower" ((PVar "facts") (PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EApp (EApp (EVar "nestLetGroup") (EApp (EApp (EMethodRef "map") (EApp (EVar "lowerBind") (EVar "facts"))) (EVar "binds"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "body"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EApp (EApp (EVar "lowerMatch") (EVar "facts")) (EVar "noDeclLoc")) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "scrut"))) (EVar "arms")))
 (DFunDef false "lower" ((PVar "facts") (PCon "EIf" (PVar "c") (PVar "t") (PVar "e"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "c"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "t"))) (EApp (EApp (EVar "lower") (EVar "facts")) (EVar "e"))))
 (DFunDef false "lower" ((PVar "facts") (PCon "EBinOp" (PVar "op") (PVar "l") (PVar "r") PWild)) (EApp (EApp (EApp (EApp (EApp (EVar "lowerBinop") (EVar "facts")) (EVar "op")) (EVar "l")) (EVar "r")) (ELit (LString ""))))

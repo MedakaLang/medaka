@@ -1206,6 +1206,18 @@ monoUnboundIds t = go t []
       TQual a _ => go a ids
       TCon _ _ | TRigid _ | TEff _ | TAuth _ => ids
 
+-- The unbound var ids [t] mentions inside an arrow: what a function held in [t]
+-- takes or answers, as opposed to a component the value itself carries.
+export
+monoArrowUnboundIds : Mono -> List Int
+monoArrowUnboundIds t = go t []
+  where
+    go t ids = match normalize t
+      TFun _ _ _ => monoUnboundIds t ++ ids
+      TApp a b => go a (go b ids)
+      TQual a _ => go a ids
+      TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _ => ids
+
 -- PLAN.md #11 (locked §0.2): monomorphism-for-Num defaulting.  Before a type [t]
 -- is generalized at a let-binding boundary, ground every *ambiguous* tyvar carrying
 -- a `Num` constraint to `Int`.  "Ambiguous" = the var is NOT reachable from an

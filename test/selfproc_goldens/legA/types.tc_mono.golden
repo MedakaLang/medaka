@@ -107,6 +107,7 @@ mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeSubstPreferConcrete : List (String, Mono) -> List (String, Mono) -> List (String, Mono)
 minLevelOf : List (Ref Effvar) -> Int
 monoArgUnboundIds : Mono -> List Int
+monoArrowUnboundIds : Mono -> List Int
 monoClosed : Mono -> Bool
 monoHasArrow : Mono -> Bool
 monoHasArrowInSlot : Mono -> Bool
@@ -156,9 +157,7 @@ rigidOrConName : Mono -> String
 rigidSigPairs : GraphCtx -> Map String Unit -> List (Mono, Mono) -> List (Mono, Mono)
 rootIdOf : Mono -> Int
 rootVarId : Mono -> Int
-rowAtomKey : Atom -> String
 rowAuthIds : EffRow -> Map Int Unit -> Map Int Unit
-rowKey : EffRow -> String
 rowMintedBefore : Int -> EffRow -> Bool
 rowOfMembers : GraphCtx -> List Atom -> List (Ref Effvar) -> EffRow
 rowSame : EffRow -> EffRow -> Bool

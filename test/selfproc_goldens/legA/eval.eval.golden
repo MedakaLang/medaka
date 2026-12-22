@@ -94,7 +94,6 @@ dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowedExp : List String -> List Decl -> List Decl
-einvalKind : Int
 entropyU64 : Unit -> <Rand | a> U64
 entryPresent : String -> String -> <FileRead | a> Bool
 envFrameCells : EvalEnv a -> List (List (String, Ref a))

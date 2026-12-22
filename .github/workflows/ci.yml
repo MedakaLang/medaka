@@ -426,7 +426,7 @@ jobs:
                 inlang_corpora=true ;;
             esac
 
-            # ── `compiler-soundness`'s own escape list. Derived by reading all five
+            # ── `compiler-soundness`'s own escape list. Derived by reading all four
             # gates that job runs for paths outside compiler//stdlib//runtime/:
             #   diff_compiler_must_fail.sh    -> test/must_fail_fixtures/*/ (the whole
             #                                    corpus: claim.txt + the .mdk it runs)
@@ -443,8 +443,6 @@ jobs:
             #                                    compiler_touched; arm 1 diffs
             #                                    build_native_medaka.sh against
             #                                    compiler/driver/medaka_cli.mdk)
-            #   selfcompile_fixpoint.sh       -> nothing outside the closure (seed,
-            #                                    runtime, stdlib, compiler)
             #   the oracle build              -> test/build_oracles.sh
             # Plus each gate SCRIPT itself: editing a gate must run that gate.
             case "$f" in
@@ -453,7 +451,7 @@ jobs:
               test/emitter_source_set.awk) soundness_corpora=true ;;
               test/typecheck_compiler_source.sh|test/registry_keying_ratchet.sh) soundness_corpora=true ;;
               test/arch_ratchet.sh|test/arch_goldens/*) soundness_corpora=true ;;
-              test/selfcompile_fixpoint.sh|test/build_oracles.sh) soundness_corpora=true ;;
+              test/build_oracles.sh) soundness_corpora=true ;;
             esac
           done < "$RUNNER_TEMP/changed.txt"
 
@@ -1889,7 +1887,6 @@ jobs:
       - name: MCP collector privileged behavior
         run: sudo env MEDAKA_MCP_REQUIRE_AUTHORITY=1 sh test/diff_compiler_mcp_collector.sh
 
-      # The fixpoint gate still cold-bootstraps from the seed on its own.
       - name: Setup medaka (toolchain + downloaded binary)
         if: ${{ needs.detect.result != 'success' || (needs.detect.outputs.docs_only != 'true' && (needs.detect.outputs.compiler_touched == 'true' || needs.detect.outputs.soundness_corpora == 'true')) }}
         uses: ./.github/actions/setup-medaka
@@ -1936,57 +1933,19 @@ jobs:
         if: ${{ needs.detect.result != 'success' || (needs.detect.outputs.docs_only != 'true' && (needs.detect.outputs.compiler_touched == 'true' || needs.detect.outputs.soundness_corpora == 'true')) }}
         run: sh test/diff_compiler_must_fail.sh
 
-      # `selfcompile_fixpoint.sh` asserts C3a AND C3b, the right bar for a
-      # checkpoint re-mint but the wrong bar for CI: C3b (the compiled compiler
-      # reproduces its own output) is soundness and must hard fail; C3a (the
-      # seed is byte-current) is a drift detector and must only warn — blocking
-      # on it would turn CI red on every emitter change. Assert on the verdict
-      # lines below, never the script's raw exit status (`| tee` would mask it
-      # anyway). Typecheck and fixpoint run overlapped (independent, read-only,
-      # separate scratch paths) but the must-fail suite above is EXCLUDED from
-      # that overlap — its fixtures carry fail-capable timing alarms that CPU
-      # contention has already flipped from a real failure into a false
-      # timeout. History: dossier `ci.md`.
-      - name: Compiler source is well-typed and emitter reproduces itself
+      # The self-compile fixpoint is not here: test/selfcompile_build_fixpoint.sh holds it
+      # at merge, on a `gates` row, over the driver `medaka build` runs. The same check over
+      # the bootstrap driver (test/selfcompile_fixpoint.sh) runs nightly.
+      - name: Compiler source is well-typed
         if: ${{ needs.detect.result != 'success' || (needs.detect.outputs.docs_only != 'true' && (needs.detect.outputs.compiler_touched == 'true' || needs.detect.outputs.soundness_corpora == 'true')) }}
         run: |
-          set +e
-          bash test/typecheck_compiler_source.sh > /tmp/tc.log 2>&1 &
-          typecheck_pid=$!
-          bash test/selfcompile_fixpoint.sh > /tmp/fp.log 2>&1 &
-          fixpoint_pid=$!
-
-          wait "$typecheck_pid"
-          typecheck_rc=$?
-          echo "::group::Compiler source typecheck"
+          rc=0
+          bash test/typecheck_compiler_source.sh > /tmp/tc.log 2>&1 || rc=$?
           cat /tmp/tc.log
-          echo "::endgroup::"
-
-          wait "$fixpoint_pid"
-          echo "::group::Self-compile fixpoint"
-          cat /tmp/fp.log
-          echo "::endgroup::"
-          set -e
-
-          failed=0
-          if [ "$typecheck_rc" -ne 0 ] || ! grep -q 'PASS: compiler source is type-clean' /tmp/tc.log; then
+          if [ "$rc" -ne 0 ] || ! grep -q 'PASS: compiler source is type-clean' /tmp/tc.log; then
             echo "::error::The compiler source is ILL-TYPED (or the gate skipped). The build does not gate on this — that is why the gate exists."
-            failed=1
+            exit 1
           fi
-          # A skip is not a pass. We just installed clang+libgc, so a toolchain skip here
-          # means something is wrong, not absent.
-          if grep -q 'skipping spike' /tmp/fp.log; then
-            echo "::error::The fixpoint gate SKIPPED on a runner with a full toolchain. A skip is not a pass."
-            failed=1
-          fi
-          if ! grep -q 'C3b PASS' /tmp/fp.log; then
-            echo "::error::NO FIXPOINT: the compiled compiler does not reproduce its own output (C3b). This is a miscompile in the emitter."
-            failed=1
-          fi
-          if grep -q 'C3a FAIL' /tmp/fp.log; then
-            echo "::warning::Seed has DRIFTED from current emission (it still works, and the compiler still reaches a fixpoint). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
-          fi
-          exit "$failed"
 
   seed-health:
     needs: detect
