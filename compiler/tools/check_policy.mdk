@@ -260,6 +260,9 @@ stubSource = stringConcat
     "executablePath u = \"\"\n",
     "currentDir u = Err \"\"\n",
     "environment u = []\n",
+    "processIdRaw u = 1\n",
+    "hostNameRaw u = \"localhost\"\n",
+    "cpuCountRaw u = 1\n",
     -- file read: each file extern takes its path's grant last
     "readFile p g = Err \"\"\n",
     "readFileBytes p g = Err \"\"\n",

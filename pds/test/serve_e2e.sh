@@ -3587,8 +3587,45 @@ wait "$SERVER_PID" || fail 'case 69: restarted server did not stop cleanly'
 SERVER_PID=""
 require_empty "$WORK/serve69restart.err" 'case 69 restart'
 
-# 70. A native binary that never calls pdsSignalStart keeps the ordinary
-# SIGTERM disposition (status 128+15), rather than silently intercepting it.
+# 69a. A SIGTERM more than three seconds after the first, while a request is
+# still arriving, is ignored like every other one during the drain: the
+# request is answered and the server exits 0. Three seconds is where
+# `Signal.withCancel` would let the second signal end the process. The body
+# goes on arriving between the two, inside the server's body-progress budget.
+start_server '' "$WORK/serve69a.out" "$WORK/serve69a.err"
+PORT69A=$(wait_for_port "$WORK/serve69a.out") \
+  || fail 'case 69a: server did not start'
+python3 - "$PORT69A" "$SERVER_PID" <<'PY' \
+  || fail 'case 69a: the request was not answered after a second SIGTERM'
+import os, socket, sys, time
+port, pid = int(sys.argv[1]), int(sys.argv[2])
+s = socket.create_connection(('127.0.0.1', port), timeout=10)
+s.sendall(b'POST /xrpc/com.atproto.repo.createRecord HTTP/1.1\r\n'
+          b'Host: 127.0.0.1\r\nContent-Type: application/json\r\n'
+          b'Content-Length: 2\r\nConnection: close\r\n\r\n')
+time.sleep(0.2)  # the server has time to park on this admitted body
+os.kill(pid, 15)
+time.sleep(1.6)
+s.sendall(b'{')
+time.sleep(1.6)
+os.kill(pid, 15)
+s.sendall(b'}')
+response = b''
+while True:
+    part = s.recv(4096)
+    if not part:
+        break
+    response += part
+assert response.startswith(b'HTTP/1.1 401'), response[:200]
+PY
+wait "$SERVER_PID" || fail 'case 69a: a second SIGTERM ended the drain'
+SERVER_PID=""
+grep -Fq 'serve: shutdown complete; connections drained' "$WORK/serve69a.out" \
+  || fail 'case 69a: no drained-exit log'
+require_empty "$WORK/serve69a.err" 'case 69a second SIGTERM'
+
+# 70. A native binary that opens no signal watch keeps the ordinary SIGTERM
+# disposition (status 128+15), rather than silently intercepting it.
 "$WORK/appview" stall 0 >"$WORK/serve70.out" 2>"$WORK/serve70.err" &
 CONTROL_PID=$!
 wait_for_stub_port "$WORK/serve70.out" "$CONTROL_PID" >/dev/null \

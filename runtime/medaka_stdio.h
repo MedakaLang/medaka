@@ -26,7 +26,8 @@
    repeat themselves and send SIGINT and then SIGTERM, so any further one is
    ignored for three seconds; one that comes later than that has its default
    effect at once. A signal that is
-   ignored, or has a handler, when `open` runs is left alone. The request
+   ignored, or has a handler, when `open` runs is left alone, and one the
+   program watches (`signalWatchRaw`) goes to the watch. The request
    outlasts the channel: one opened later reads end of input too, and takes no
    signals over.
 

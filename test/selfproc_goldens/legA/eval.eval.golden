@@ -337,6 +337,7 @@ pBitXor : Value a -> Value a -> <a> Value a
 pBuildCommit : Value a -> Value a
 pBuildDate : Value a -> Value a
 pBuildFingerprint : Value a -> Value a
+pBuildTarget : Value a -> Value a
 pByteBlockBlit : Value a -> Value a -> Value a -> Value a -> Value a -> <a> Value a
 pByteBlockCopyUnsafe : Value a -> Value a -> <a> Value a
 pByteBlockFromIntArray : Value a -> <a> Value a
@@ -362,6 +363,7 @@ pCharToUpper : Value a -> <a> Value a
 pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
+pCpuCount : Value a -> <Env | a> Value a
 pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
 pCreateSymlink : Value a -> Value a -> <FileLink, FileWrite | a> Value a
 pCurrentDir : Value a -> <Env | a> Value a
@@ -405,6 +407,7 @@ pHashFloat : Value a -> <a> Value a
 pHashInt : Value a -> <a> Value a
 pHashString : Value a -> <a> Value a
 pHashStringHex : Value a -> <a> Value a
+pHostName : Value a -> <Env | a> Value a
 pHypot : Value a -> Value a -> <a> Value a
 pI32Truncate : Value a -> <a> Value a
 pI64FromBits : Value a -> <a> Value a
@@ -415,6 +418,7 @@ pIntBitsToFloat : Value a -> <a> Value a
 pIntToFloat : Value a -> <a> Value a
 pIntToString : Value a -> <a> Value a
 pIsSymlink : Value a -> <FileRead | a> Value a
+pIsTerminalFd : Value a -> <a> Value a
 pListDir : Value a -> <FileRead | a> Value a
 pLog : Value a -> <a> Value a
 pLog10 : Value a -> <a> Value a
@@ -428,6 +432,7 @@ pPanic : Value a -> <a> b
 pPanicAt : Value a -> Value a -> <a> b
 pPathEntryExists : Value a -> <FileRead | a> Value a
 pPow : Value a -> Value a -> <a> Value a
+pProcessId : Value a -> <Env | a> Value a
 pPutStr : Value a -> <a> Value a
 pPutStrLn : Value a -> <a> Value a
 pRandomBool : (Unit -> <a> U64) -> Value a -> <a> Value a
@@ -491,6 +496,8 @@ pStringToUpper : Value a -> <a> Value a
 pStringToUtf8Bytes : Value a -> <a> Value a
 pTan : Value a -> <a> Value a
 pTanh : Value a -> <a> Value a
+pTerminalHeightFd : Value a -> <a> Value a
+pTerminalWidthFd : Value a -> <a> Value a
 pTrunc : Value a -> <a> Value a
 pTruncateBits : Int -> Value a -> <a> Value a
 pU64Bin : ((Int, Int) -> (Int, Int) -> (Int, Int)) -> Value a -> Value a -> <a> Value a

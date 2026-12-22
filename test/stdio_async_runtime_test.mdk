@@ -11,7 +11,7 @@ import list.{reverse}
 import bytes as B
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..),
-  ExitStatus(..), ProcessSignal(..), closeStdin, dispose, signal
+  ExitStatus(..), ProcessSignal(..), closeStdin, dispose, pid, signal
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -23,8 +23,8 @@ import string.{contains, lines, startsWith, stripPrefix}
 import int
 import string as S
 import test.{
-  Expectation, expectAll, expectEqual, expectFalse, expectGreaterThan,
-  expectLessThan, expectTextContainsAll, fail
+  Expectation, expectAll, expectEach, expectEqual, expectFalse,
+  expectGreaterThan, expectLessThan, expectTextContainsAll, fail
 }
 import test_process.{underRoot, withScratchDir, expectSpawnOk, expectSpawnFails}
 import time.duration.{millis}
@@ -142,8 +142,8 @@ sendAll p (b :: rest) =
 -- waits for it and disposes it. `body` runs the whole conversation.
 withChild : (binary : String) ->
   List String ->
-  (Process binary -> <Exec binary, Clock> a) ->
-  <Exec binary, Clock> Result String (a, ExitStatus)
+  (Process binary -> <Exec binary, Clock | e> a) ->
+  <Exec binary, Clock | e> Result String (a, ExitStatus)
 withChild binary argv body =
   let deadline = run (Deadline.after (millis 20000))
   match run (startUntil binary (options argv) deadline CancelToken.never)
@@ -338,6 +338,83 @@ test "a termination signal ends a parked read, and the program still finishes" =
         expectDone err,
       ],
   ])
+
+-- # Signals
+
+-- What a program that uses `signal`, the stdio channel or both does on a
+-- SIGTERM sent once it says it is ready: its standard error after that line,
+-- and how it ended.
+onTerminate : (binary : String) ->
+  List String ->
+  <Exec binary, Clock> Result String (String, ExitStatus)
+onTerminate binary argv = withChild
+  binary
+  argv
+  (p => match run (awaitLine p ChildStderr "ready")
+    (Some _, seen) if signal p Terminate == Ok () =>
+      S.trim
+        (optionOr
+          ""
+          (stripPrefix "ready\n" (decodeUtf8Lossy seen ++ stderrText p)))
+    (_, seen) => "NOT-READY \{decodeUtf8Lossy seen}")
+
+terminatedBySignal : Result String (String, ExitStatus)
+terminatedBySignal = Ok ("", Signalled 15 False)
+
+test "a signal has its default effect with no watch, and again after one" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "signals",
+    expectEqual terminatedBySignal (onTerminate "\{dir}/signals" ["plain"]),
+    expectEqual terminatedBySignal (onTerminate "\{dir}/signals" ["after"]),
+  ])
+
+test "a watch and a channel give a signal back in whichever order they close" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "signals",
+    expectEach
+      (map
+        (order => (
+          order,
+          expectEqual
+            terminatedBySignal
+            (onTerminate "\{dir}/signals" ["order", order]),
+        ))
+        ["wc-cw", "cw-wc", "wc-wc", "cw-cw"]),
+    expectEqual
+      (Ok ("end of input", Signalled 15 False))
+      (onTerminate "\{dir}/signals" ["channel-after-watch"]),
+  ])
+
+test "a program that reacts to a signal ends with its own exit status" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "signals",
+    expectEqual
+      (Ok ("got Some Terminate", Exited 0))
+      (onTerminate "\{dir}/signals" ["next"]),
+    expectEqual
+      (Ok ("cancelled", Exited 0))
+      (onTerminate "\{dir}/signals" ["cancel"]),
+  ])
+
+hangUpThenTerminate : Process p ->
+  <Exec, Clock> (Result String Int, Bool, String)
+hangUpThenTerminate p = match (run (awaitLine p ChildStderr "ready"), pid p)
+  ((Some _, _), Ok number) =>
+    let hungUp = runCommand "/bin/kill" ["-s", "HUP", intToString number]
+    let asked = signal p Terminate == Ok ()
+    (map ((code, _, _) => code) hungUp, asked, S.trim (stderrText p))
+  _ => (Err "not ready", False, "")
+
+-- Were the SIGHUP not ignored, it would be the first signal the program reports.
+test "a signal ignored when the program started is not reported" = withScratchDir
+  (dir =>
+    let argv = ["-c", "trap '' HUP; exec \"$0\" next", "\{dir}/signals"]
+    expectAll [
+      buildChild dir "signals",
+      expectEqual
+        (Ok ((Ok 0, True, "got Some Terminate"), Exited 0))
+        (withChild "/bin/sh" argv hangUpThenTerminate),
+    ])
 
 edgeNames : List String
 edgeNames = [

@@ -1025,6 +1025,43 @@ UPPER "String"
 RPAREN
 NEWLINE
 EXTERN
+IDENT "buildTarget"
+COLON
+UPPER "Unit"
+ARROW
+UPPER "String"
+NEWLINE
+EXTERN
+IDENT "processIdRaw"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Env"
+GT
+UPPER "Int"
+NEWLINE
+EXTERN
+IDENT "hostNameRaw"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Env"
+GT
+UPPER "String"
+NEWLINE
+EXTERN
+IDENT "cpuCountRaw"
+COLON
+UPPER "Unit"
+ARROW
+LT
+UPPER "Env"
+GT
+UPPER "Int"
+NEWLINE
+EXTERN
 IDENT "buildFingerprint"
 COLON
 UPPER "Unit"
@@ -1878,9 +1915,9 @@ ARROW
 UPPER "Int"
 NEWLINE
 EXTERN
-IDENT "pdsSignalStart"
+IDENT "signalWatchRaw"
 COLON
-UPPER "Unit"
+UPPER "Int"
 ARROW
 LT
 UPPER "Signal"
@@ -1890,14 +1927,26 @@ UPPER "String"
 UPPER "Int"
 NEWLINE
 EXTERN
-IDENT "pdsSignalRequested"
+IDENT "signalPendingRaw"
 COLON
-UPPER "Unit"
+UPPER "Int"
+ARROW
+UPPER "Bool"
 ARROW
 LT
 UPPER "Signal"
 GT
-UPPER "Bool"
+UPPER "Int"
+NEWLINE
+EXTERN
+IDENT "signalUnwatchRaw"
+COLON
+UPPER "Int"
+ARROW
+LT
+UPPER "Signal"
+GT
+UPPER "Unit"
 NEWLINE
 EXTERN
 IDENT "ioPoll"
@@ -3869,6 +3918,27 @@ UPPER "Int"
 COMMA
 UPPER "String"
 RPAREN
+UPPER "Int"
+NEWLINE
+EXTERN
+IDENT "isTerminalFd"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Bool"
+NEWLINE
+EXTERN
+IDENT "terminalWidthFd"
+COLON
+UPPER "Int"
+ARROW
+UPPER "Int"
+NEWLINE
+EXTERN
+IDENT "terminalHeightFd"
+COLON
+UPPER "Int"
+ARROW
 UPPER "Int"
 NEWLINE
 EXPORT

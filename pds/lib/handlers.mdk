@@ -2806,11 +2806,14 @@ concatEndpoints (endpoint :: more) rest = endpoint :: concatEndpoints more rest
 
 -- | A configured full-API server for one account, with the operator's
 -- `describeServer` links and its own version stamp for `_health`.
+--
+-- The row is open because a caller may run the handler beside tasks that
+-- perform more, and tasks of one `async.run` share one row.
 export
 pdsServer : Account ->
   ServerLinks ->
   String ->
-  Result String (Server <Mint {"access", "refresh"}, Sign "commit">)
+  Result String (Server <Mint {"access", "refresh"}, Sign "commit" | e>)
 pdsServer account links version = do
   registry <- pdsRegistry
   Ok (makeServer account registry (pdsHandler account links version))

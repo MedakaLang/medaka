@@ -1,0 +1,144 @@
+-- Tests for `stdlib/signal.mdk`. The program signals itself through `/bin/kill`,
+-- which returns once the system has recorded the signal, and then parks on it.
+-- What a signal does to a program that is not watching needs a program of its
+-- own: `test/stdio_async_runtime_test.mdk`.
+
+import async.{Async, awaitAny, liftIO, run, spawnTask, await}
+import async.cancel_token.{CancelToken}
+import env as Env
+import io_error.{IoError, Kind(..), new}
+import list.{sort}
+import signal.{Signal(..), Watch, next, withCancel, withWatch}
+import test.{expectAll, expectEqual, expectOkThen, fail}
+
+send : String -> <Env, Exec "/bin/kill"> Unit
+send name = match runCommand "/bin/kill" ["-s", name, intToString (Env.pid ())]
+  Ok (0, _, _) => ()
+  failed => panic "kill -s \{name}: \{debug failed}"
+
+sending : String -> Async <Env, Exec "/bin/kill" | e> Unit
+sending name = liftIO (_ => send name)
+
+posixNames : List (Signal, String)
+posixNames = [
+  (Hangup, "HUP"),
+  (Interrupt, "INT"),
+  (Terminate, "TERM"),
+  (User1, "USR1"),
+  (User2, "USR2"),
+  (WindowChange, "WINCH"),
+]
+
+test "each constructor is its own signal" =
+  expectAll
+    (map
+      ((signal, name) =>
+        expectEqual
+          (Ok (Some signal))
+          (run
+            (withWatch (map fst posixNames) (watch => defer
+              sending name
+              deferMap Ok (next watch)))))
+      posixNames)
+
+test "every open watch gets every signal it asked for" =
+  expectEqual
+    (Ok (Some User1, Some User1))
+    (run
+      (withWatch
+        [User1, User2]
+        (outer =>
+          withWatch
+            [User1]
+            (inner => defer
+              sending "USR1"
+              a <- next outer
+              b <- next inner
+              deferPure (Ok (a, b))))))
+
+test "signals that wait together are reported one at a time" =
+  expectEqual
+    (Ok [Some Terminate, Some User2])
+    (run
+      (withWatch
+        [User2, Terminate]
+        (watch => defer
+          sending "TERM"
+          sending "USR2"
+          a <- next watch
+          b <- next watch
+          deferPure (Ok (sort [a, b])))))
+
+test "two tasks asking each get one of two signals that wait together" =
+  expectEqual
+    (Ok [Some User1, Some User2])
+    (run
+      (withWatch
+        [User1, User2]
+        (watch => defer
+          first <- spawnTask (next watch)
+          second <- spawnTask (next watch)
+          sending "USR1"
+          sending "USR2"
+          a <- await first
+          b <- await second
+          deferPure (Ok (sort [a, b])))))
+
+test "next answers None once the watch is over" =
+  match run (withWatch [User1] (watch => deferPure (Ok watch)))
+    Err e => fail "the watch did not open: \{e}"
+    Ok watch => expectEqual None (run (next watch))
+
+countSignals : Watch -> Int -> Async <Clock, Signal | e> Int
+countSignals watch seen = defer
+  arrived <- next watch
+  match arrived
+    None => deferPure seen
+    Some _ => countSignals watch (seen + 1)
+
+test "a task looping on next ends with the watch" =
+  expectOkThen
+    (counting => expectEqual 0 (run (await counting)))
+    (run
+      (withWatch
+        [User1]
+        (watch => deferMap Ok (spawnTask (countSignals watch 0)))))
+
+test "withCancel cancels its token and the children of it" =
+  expectEqual
+    (Ok (True, True))
+    (run
+      (withCancel
+        [Interrupt, Terminate]
+        (token => defer
+          child <- CancelToken.child token
+          sending "TERM"
+          _ <- awaitAny [CancelToken.wait child]
+          parentToo <- CancelToken.isCancelled token
+          childToo <- CancelToken.isCancelled child
+          deferPure (Ok (parentToo, childToo)))))
+
+test "a body that ends by itself gives its result, and run returns" = expectAll
+  [
+    expectEqual (Ok 7) (run (withCancel [Terminate] (_ => deferPure (Ok 7)))),
+    expectEqual
+      (Err (new TimedOut "slow"))
+      (run
+        (withCancel
+          [Terminate]
+          (_ =>
+            deferPure
+              (Err (new TimedOut "slow")) : Async e (Result IoError Int)))),
+  ]
+
+nested : Int -> Async <Clock, Signal | e> (Result IoError Int)
+nested 0 = deferPure (Ok 0)
+nested n = withWatch [User1] (_ => nested (n - 1))
+
+test "a seventeenth watch is refused, and the others close" = expectAll [
+  expectEqual (Ok 0) (run (nested 16)),
+  match run (nested 17)
+    Err e => expectEqual ResourceBusy e.kind
+    Ok _ => fail "17 watches opened",
+  expectEqual (Ok 0) (run (nested 16)),
+]

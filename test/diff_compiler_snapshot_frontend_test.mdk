@@ -272,6 +272,13 @@ families = [
     floor = 2,
   },
   Family {
+    sub = "stdlib_term",
+    stages = "desugar,mark",
+    spec = "dir:stdlib/term",
+    corpus = Dir "stdlib/term",
+    floor = 1,
+  },
+  Family {
     sub = "prelude",
     stages = "types",
     spec = "file:stdlib/core.mdk",

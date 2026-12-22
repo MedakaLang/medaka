@@ -744,8 +744,8 @@ first real post, and on a stated interval after.
 
 ## Stopping the server
 
-`systemctl stop pds` sends SIGTERM. The native PDS alone installs an opt-in
-self-pipe signal wake after binding; it logs admission stop, finishes active
+`systemctl stop pds` sends SIGTERM. The PDS takes it over with the `signal`
+module once it has bound its listener; it logs admission stop, finishes active
 requests or their existing timeouts, sends close frames to subscribers and
 logs the drained exit. Budget up to **95 seconds after admission stops** for
 the PDS's own deadline, plus any synchronous filesystem step already running;

@@ -193,6 +193,8 @@ suites = [
   ("checksum/crc32c", (2, VmAndNative)),
   ("checksum/crc32c_test", (12, VmAndNative)),
   ("checksum/crc_table", (2, VmAndNative)),
+  ("env_system_test", (4, NativeCapability)),
+  ("env_test", (5, VmAndNative)),
   ("float", (38, VmAndNative)),
   ("float_test", (19, VmAndNative)),
   ("int", (54, VmAndNative)),
@@ -244,7 +246,7 @@ suites = [
   ("diff", (7, VmAndNative)),
   ("diff_stack_test", (4, NativeSpeed)),
   ("diff_test", (18, VmAndNative)),
-  ("env", (2, VmAndNative)),
+  ("env", (3, VmAndNative)),
   ("file", (1, NativeCapability)),
   ("file_mode", (3, VmAndNative)),
   ("file_test", (19, NativeCapability)),
@@ -313,6 +315,7 @@ suites = [
   ("seq_test", (13, VmAndNative)),
   ("set", (69, VmAndNative)),
   ("set_test", (13, VmAndNative)),
+  ("signal_test", (9, NativeCapability)),
   ("string_stack_test", (1, NativeSpeed)),
   ("string_test", (21, VmAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
@@ -320,6 +323,10 @@ suites = [
   -- named in the header reaches this module either.
   ("temp", (7, NativeCapability)),
   ("temp_test", (7, NativeCapability)),
+  ("term/style", (2, VmAndNative)),
+  ("term/style_test", (18, VmAndNative)),
+  ("term_system_test", (2, NativeCapability)),
+  ("term_test", (6, VmAndNative)),
   ("test", (77, NativeCapability)),
   ("test_test", (5, VmAndNative)),
   ("test_process", (31, NativeCapability)),
@@ -374,7 +381,9 @@ zeroAssertionModules = [
   ("log", Vm),
   ("net_async", Vm),
   ("process_async", NativeCapability),
+  ("signal", NativeCapability),
   ("stdio_async", NativeCapability),
+  ("term", Vm),
   ("time", Vm),
   ("time/instant", Vm),
 ]
@@ -672,6 +681,12 @@ test "stdlib/checksum/crc32c_test.mdk executed >= 12 assertions" =
 test "stdlib/checksum/crc_table.mdk executed >= 2 assertions" =
   floorExpectation "checksum/crc_table"
 
+test "stdlib/env_system_test.mdk executed >= 4 assertions" =
+  floorExpectation "env_system_test"
+
+test "stdlib/env_test.mdk executed >= 5 assertions" =
+  floorExpectation "env_test"
+
 test "stdlib/float.mdk executed >= 38 assertions" = floorExpectation "float"
 
 test "stdlib/float_test.mdk executed >= 19 assertions" =
@@ -779,7 +794,7 @@ test "stdlib/diff_stack_test.mdk executed >= 4 assertions" =
 test "stdlib/diff_test.mdk executed >= 18 assertions" =
   floorExpectation "diff_test"
 
-test "stdlib/env.mdk executed >= 2 assertions" = floorExpectation "env"
+test "stdlib/env.mdk executed >= 3 assertions" = floorExpectation "env"
 
 test "stdlib/file.mdk executed >= 1 assertions" = floorExpectation "file"
 
@@ -947,6 +962,9 @@ test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
 test "stdlib/set_test.mdk executed >= 13 assertions" =
   floorExpectation "set_test"
 
+test "stdlib/signal_test.mdk executed >= 9 assertions" =
+  floorExpectation "signal_test"
+
 test "stdlib/string_stack_test.mdk executed >= 1 assertions" =
   floorExpectation "string_stack_test"
 
@@ -957,6 +975,18 @@ test "stdlib/temp.mdk executed >= 7 assertions" = floorExpectation "temp"
 
 test "stdlib/temp_test.mdk executed >= 7 assertions" =
   floorExpectation "temp_test"
+
+test "stdlib/term/style.mdk executed >= 2 assertions" =
+  floorExpectation "term/style"
+
+test "stdlib/term/style_test.mdk executed >= 18 assertions" =
+  floorExpectation "term/style_test"
+
+test "stdlib/term_system_test.mdk executed >= 2 assertions" =
+  floorExpectation "term_system_test"
+
+test "stdlib/term_test.mdk executed >= 6 assertions" =
+  floorExpectation "term_test"
 
 test "stdlib/test.mdk executed >= 77 assertions" = floorExpectation "test"
 
@@ -1079,6 +1109,10 @@ test "stdlib/process_async.mdk runs 0 assertions" =
   zeroExpectation "process_async"
 
 test "stdlib/stdio_async.mdk runs 0 assertions" = zeroExpectation "stdio_async"
+
+test "stdlib/signal.mdk runs 0 assertions" = zeroExpectation "signal"
+
+test "stdlib/term.mdk runs 0 assertions" = zeroExpectation "term"
 
 test "stdlib/time.mdk runs 0 assertions" = zeroExpectation "time"
 

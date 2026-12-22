@@ -116,7 +116,11 @@ new requests on kept-alive sockets, and sends WebSocket subscribers a normal
 connections drained` and exits 0. Check both lines and the exit status in
 the journal; a missing completion line is not a clean stop. No signal handler
 runs repository code: a nonblocking POSIX self-pipe wakes the cooperative
-scheduler. Other Medaka binaries retain the ordinary SIGTERM default.
+scheduler, and a task there cancels the server's token. Every later SIGTERM is
+ignored for the whole drain, unless one step has blocked the scheduler for
+three seconds since a SIGTERM it has not seen: the next one then ends the
+process at once. A Medaka binary that does not use the `signal` module keeps
+the ordinary SIGTERM default.
 
 A peer that stops sending a request can use its existing 60-second request
 budget; a response write can take another 30 seconds. The drain has a

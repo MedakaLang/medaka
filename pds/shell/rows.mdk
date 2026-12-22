@@ -36,9 +36,8 @@ export type Wire (h : Authority Net) (e : Effect) a = Async <Clock, Net h | e> a
 
 -- | The subscription loop's row (`pds/shell/subscribe.mdk`) over a connection
 -- accepted at `h`: the wire, plus reading the event log it replays and tails
--- beneath the data directory `d`, and polling the shutdown signal that ends
--- the tail.
-export type Streaming (h : Authority Net) (d : Authority FileWrite*) (e : Effect) a = Wire h <FileRead d, Signal | e> a
+-- beneath the data directory `d`.
+export type Streaming (h : Authority Net) (d : Authority FileWrite*) (e : Effect) a = Wire h <FileRead d | e> a
 
 -- | The serving loop's row (`pds/shell/server.mdk`, `pds/serve.mdk`) over a
 -- listener at `h` and the data directory `d`: the subscription loop's, plus

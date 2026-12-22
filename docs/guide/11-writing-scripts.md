@@ -402,18 +402,21 @@ stopped at the time limit
 in the directory it is in with its own variables. `inheritOptions ()` is `runOptions`
 with the current directory and the whole environment of the script, and
 `fs.findProgram` looks a name up in `PATH` as a shell does and answers the program's
-absolute path:
+absolute path. `Env.override` sets a variable for the child, replacing the value it
+has when the script was started with one:
 
 ```medaka
 import fs.{findProgram}
+import env as Env
 import process.{RunResult(..), inheritOptions, run}
 import string.{lines, trim}
 
 main = match (findProgram "sh", currentDir ())
   (Some sh, Ok here) =>
-    let options = { inheritOptions () |
+    let base = inheritOptions ()
+    let options = { base |
       arguments = ["-c", "echo $GREETING; pwd -P"],
-      environment = ("GREETING", "hello") :: (inheritOptions ()).environment,
+      environment = Env.override [("GREETING", "hello")] base.environment,
     }
     match run sh options
       Ok result => match lines (trim result.out)

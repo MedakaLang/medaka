@@ -166,6 +166,21 @@ long long mdk_apply_at(long long closure, long long argc, const long long *argv,
 long long mdk_apply_tail(long long closure, long long argc, const long long *argv,
                          struct mdk_apply_transfer *transfer);
 
+/* The stdio channel's part of the owner of signals in medaka_rt.c. While the
+   channel is open it holds SIGHUP, SIGINT and SIGTERM, those of them that have
+   their default effect, for a program that is not watching them itself.
+   `asked` is the number of the first one it was given, or 0. That outlasts the
+   channel, and a channel opened later holds none. `end_as` gives a signal its
+   default effect, unless another handler has it, and raises it. */
+void mdk_signal_channel_open(void);
+void mdk_signal_channel_close(void);
+int mdk_signal_channel_asked(void);
+void mdk_signal_end_as(int sig);
+#ifdef MDK_PROCESS_TESTING
+/* How long an ending signal waits before the next has its default effect. */
+void mdk_signal_test_grace(long long ms);
+#endif
+
 void *mdk_alloc(long long n);
 long long mdk_none(void);
 long long mdk_some(long long value);

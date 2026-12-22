@@ -24,6 +24,7 @@
    codec. What lives here is when to send them. -}
 
 import async.{Async, liftIO}
+import async.cancel_token.{CancelToken}
 import bytes as B
 import bytes.{Bytes}
 import hex as Hex
@@ -125,20 +126,24 @@ messageTooBigCloseCode = 1009
    response (`writeTimeout`, `pds/shell/server.mdk`), threaded in rather than
    restated: a subscriber's total lifetime is deliberately unbounded, and this
    is the one bound that still applies to it. A reader that stops reading
-   stalls exactly one write and is then closed. -}
+   stalls exactly one write and is then closed.
+
+   `stop` is cancelled when the server is asked to end. The subscriber is then
+   sent a normal close at the loop's next tick. -}
 export
 runSubscription : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   String ->
   Option Int ->
   Bytes ->
   Streaming h d e (Result String Unit)
-runSubscription dir budget conn accept cursor pending = defer
+runSubscription dir stop budget conn accept cursor pending = defer
   opened <- A.sendAllWithin budget conn (handshakeResponseBytes accept)
   match opened
     Err why => deferPure (Err (toHostText why))
-    Ok () => openStream dir budget conn cursor pending
+    Ok () => openStream dir stop budget conn cursor pending
 
 -- The newest sequence number the log has ever promoted, which is what a
 -- cursor is graded against. A log that has promoted nothing answers 0, the
@@ -148,17 +153,18 @@ newestSeq None = 0
 newestSeq (Some seq) = seq
 
 openStream : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Option Int ->
   Bytes ->
   Streaming h d e (Result String Unit)
-openStream dir budget conn cursor pending = defer
+openStream dir stop budget conn cursor pending = defer
   last <- liftIO (u => eventLogLast dir)
   match last
     Err message => deferPure (Err message)
     Ok promoted =>
-      gradeCursor dir budget conn cursor pending (newestSeq promoted)
+      gradeCursor dir stop budget conn cursor pending (newestSeq promoted)
 
 {- | What the client's cursor asks for, against what the log can answer.
 
@@ -173,15 +179,16 @@ openStream dir budget conn cursor pending = defer
    A client that sent no cursor at all asks for the live tail and gets it: no
    replay, no gap, nothing to announce. -}
 gradeCursor : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Option Int ->
   Bytes ->
   Int ->
   Streaming h d e (Result String Unit)
-gradeCursor dir budget conn None pending newest =
-  tailFrom dir budget conn newest noReassembly pending
-gradeCursor dir budget conn (Some wanted) pending newest =
+gradeCursor dir stop budget conn None pending newest =
+  tailFrom dir stop budget conn newest noReassembly pending
+gradeCursor dir stop budget conn (Some wanted) pending newest =
   if wanted > newest then
     refuseFuture budget conn wanted newest
   else defer
@@ -190,9 +197,9 @@ gradeCursor dir budget conn (Some wanted) pending newest =
       Err message => deferPure (Err message)
       Ok replay =>
         if outdated wanted newest replay then
-          announceOutdated dir budget conn wanted pending replay
+          announceOutdated dir stop budget conn wanted pending replay
         else
-          replayThenTail dir budget conn wanted pending replay
+          replayThenTail dir stop budget conn wanted pending replay
 
 {- | Whether the entries between the cursor and what the log still holds have
    been swept.
@@ -219,13 +226,14 @@ refuseFuture budget conn wanted newest =
     Ok payload => sendPayloadThenClose budget conn payload
 
 announceOutdated : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Int ->
   Bytes ->
   List EventLogEntry ->
   Streaming h d e (Result String Unit)
-announceOutdated dir budget conn wanted pending replay =
+announceOutdated dir stop budget conn wanted pending replay =
   let framed =
     syncInfoFrame
       "OutdatedCursor"
@@ -236,20 +244,21 @@ announceOutdated dir budget conn wanted pending replay =
       sent <- sendPayload budget conn payload
       match sent
         Err why => deferPure (Err (toHostText why))
-        Ok () => replayThenTail dir budget conn wanted pending replay
+        Ok () => replayThenTail dir stop budget conn wanted pending replay
 
 replayThenTail : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Int ->
   Bytes ->
   List EventLogEntry ->
   Streaming h d e (Result String Unit)
-replayThenTail dir budget conn wanted pending replay = defer
+replayThenTail dir stop budget conn wanted pending replay = defer
   delivered <- sendEntries budget conn wanted replay
   match delivered
     Err message => deferPure (Err message)
-    Ok lastSeq => tailFrom dir budget conn lastSeq noReassembly pending
+    Ok lastSeq => tailFrom dir stop budget conn lastSeq noReassembly pending
 
 {- | Send each entry's stored frame and answer the sequence number the
    subscriber has now been delivered.
@@ -314,27 +323,29 @@ sendClose budget conn code = defer
    cursor, so a long-lived subscriber never re-reads what it has already been
    sent. -}
 tailFrom : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Int ->
   Reassembly ->
   Bytes ->
   Streaming h d e (Result String Unit)
-tailFrom dir budget conn lastSeq pending buffered = defer
-  stopping <- liftIO (u => pdsSignalRequested ())
+tailFrom dir stop budget conn lastSeq pending buffered = defer
+  stopping <- CancelToken.isCancelled stop
   if stopping then
     sendClose budget conn normalCloseCode
   else
-    tailStep dir budget conn lastSeq pending buffered
+    tailStep dir stop budget conn lastSeq pending buffered
 
 tailStep : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Int ->
   Reassembly ->
   Bytes ->
   Streaming h d e (Result String Unit)
-tailStep dir budget conn lastSeq pending buffered =
+tailStep dir stop budget conn lastSeq pending buffered =
   let step = clientStep pending buffered
   match step
     ClientFailed code => sendClose budget conn code
@@ -343,7 +354,7 @@ tailStep dir budget conn lastSeq pending buffered =
       sent <- A.sendAllWithin budget conn reply
       match sent
         Err why => deferPure (Err (toHostText why))
-        Ok () => tailFrom dir budget conn lastSeq next rest
+        Ok () => tailFrom dir stop budget conn lastSeq next rest
     ClientNeedMore next rest => defer
       received <- A.recvWithin
         subscriptionPollInterval
@@ -354,42 +365,44 @@ tailStep dir budget conn lastSeq pending buffered =
           if B.isEmpty bytes then
             deferPure (Ok ())
           else
-            tailFrom dir budget conn lastSeq next (rest ++ bytes)
+            tailFrom dir stop budget conn lastSeq next (rest ++ bytes)
         -- `TimedOut` is `recvWithin`'s answer when the budget passed with no
         -- bytes: a poll tick, not a failure. A loop that carried on after
         -- every `Err` would never notice a dead peer and would hold a
         -- subscription slot against a socket nothing reads.
         Err why =>
           if why.kind == TimedOut then
-            pollLog dir budget conn lastSeq next rest
+            pollLog dir stop budget conn lastSeq next rest
           else
             deferPure (Err (toHostText why))
 
 pollLog : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Int ->
   Reassembly ->
   Bytes ->
   Streaming h d e (Result String Unit)
-pollLog dir budget conn lastSeq pending buffered = defer
+pollLog dir stop budget conn lastSeq pending buffered = defer
   last <- liftIO (u => eventLogLast dir)
   match last
     Err message => deferPure (Err message)
     Ok promoted =>
       if newestSeq promoted <= lastSeq then
-        tailFrom dir budget conn lastSeq pending buffered
+        tailFrom dir stop budget conn lastSeq pending buffered
       else
-        deliverNew dir budget conn lastSeq pending buffered
+        deliverNew dir stop budget conn lastSeq pending buffered
 
 deliverNew : DataDir d ->
+  CancelToken ->
   Duration ->
   Connection h ->
   Int ->
   Reassembly ->
   Bytes ->
   Streaming h d e (Result String Unit)
-deliverNew dir budget conn lastSeq pending buffered = defer
+deliverNew dir stop budget conn lastSeq pending buffered = defer
   fresh <- liftIO (u => eventLogRead dir lastSeq)
   match fresh
     Err message => deferPure (Err message)
@@ -397,7 +410,7 @@ deliverNew dir budget conn lastSeq pending buffered = defer
       delivered <- sendEntries budget conn lastSeq entries
       match delivered
         Err message => deferPure (Err message)
-        Ok nextSeq => tailFrom dir budget conn nextSeq pending buffered
+        Ok nextSeq => tailFrom dir stop budget conn nextSeq pending buffered
 
 {- | What the bytes a subscriber has sent so far mean, one frame at a time.
 

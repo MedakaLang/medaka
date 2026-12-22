@@ -221,7 +221,7 @@ test "an IO value stored at twelve labels is refused when applied under eleven" 
   (fixture "io_join_launder_reject.mdk")
   ["performs <Net> where only"]
 
-test "a Signal bound admits the runtime's signal externs" =
+test "a Signal and Clock bound admits the signal module's functions" =
   expectCheckAccept (fixture "signal_bound_accept.mdk")
 
 test "IO subsumes a Signal-performing body" =
@@ -238,20 +238,32 @@ test "a bound naming every other host label refuses Signal, naming it" = expectC
 test "manifest renders a Signal grant" =
   expectManifest
     "signal_bound_accept.mdk"
-    "stopping"
-    "[package.capabilities]\nSignal = true"
+    "opened"
+    "[package.capabilities]\nClock = true\nSignal = true"
 
-test "check-policy accepts a Signal-performing entry under --allow Signal" =
+test "check-policy accepts a Signal-performing entry under --allow Signal,Clock" =
   expectVerbExitStartsWith
     "check-policy"
-    [fixture "signal_bound_accept.mdk", "--allow", "Signal", "--fn", "stopping"]
+    [
+      fixture "signal_bound_accept.mdk",
+      "--allow",
+      "Signal,Clock",
+      "--fn",
+      "opened",
+    ]
     0
     "accepted"
 
-test "check-policy refuses a Signal-performing entry under --allow Net" =
+test "check-policy refuses a Signal-performing entry under --allow Net,Clock" =
   expectVerbExitStartsWith
     "check-policy"
-    [fixture "signal_bound_accept.mdk", "--allow", "Net", "--fn", "stopping"]
+    [
+      fixture "signal_bound_accept.mdk",
+      "--allow",
+      "Net,Clock",
+      "--fn",
+      "opened",
+    ]
     1
     "rejected"
 
