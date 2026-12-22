@@ -985,7 +985,7 @@ tyvarLevel cell = match !cell
 
 -- occurs-check + lower the levels of vars in [t] to <= [level] (Phase: Rémy levels)
 occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
--- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level (#5417).
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
 -- lint-disable-next-line rule-threaded-invariant
 occursAdjust mctx id level t = match normalize t
   TVar cell => occursAdjustVar mctx id level cell
@@ -2134,7 +2134,7 @@ freshAuthvarRanged mctx top pat name =
 -- the head's declared kinds.
 export
 authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
--- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level (#5417).
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level.
 -- lint-disable-next-line rule-threaded-invariant
 authSlotNamesIn mctx readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
