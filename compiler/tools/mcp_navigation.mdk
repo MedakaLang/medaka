@@ -66,23 +66,14 @@ import tools.mcp_schema.{objectSchema, property}
 export
 placeProperties : List (String, Json)
 placeProperties = [
-  property "file" "string" "Path to the .mdk file to query.",
-  property
-    "line"
-    "integer"
-    "0-based line of the position (LSP-style, first line is 0).",
-  property
-    "col"
-    "integer"
-    "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one.",
-  property
-    "symbol"
-    "string"
-    "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one.",
+  property "file" "string" "The .mdk file.",
+  property "line" "integer" "0-based.",
+  property "col" "integer" "0-based, in UTF-16 units.",
+  property "symbol" "string" "The name on `line`, instead of `col`.",
   property
     "handle"
     "string"
-    "A symbol's `handle` from medaka_symbols, instead of file/line/col.",
+    "A `handle` from medaka_symbols, instead of a position.",
 ]
 
 limitProperty : String -> (String, Json)
@@ -102,7 +93,7 @@ referencesSchema =
         property
           "includeDeclaration"
           "boolean"
-          "Include the symbol's own declaration site in the result. Default true.",
+          "Include the declaration (default true).",
         limitProperty "1000",
       ])
     []
@@ -120,28 +111,22 @@ symbolsSchema =
       property
         "file"
         "string"
-        "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here.",
+        "The file to outline, or with `query` a place in the project to search (default: the server's project).",
       property
         "query"
         "string"
-        "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything.",
+        "Part of a name, in any case; `module.name` narrows to a module; empty lists all.",
       property
         "scope"
         "string"
-        "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\".",
+        "With `query`: \"project\" (default), \"library\" or \"all\".",
       property
         "kind"
         "string"
-        "With 'query': value, type, interface, constructor, field, method or effect.",
-      property
-        "body"
-        "boolean"
-        "With 'query': include each declaration's source text. Default false.",
+        "With `query`: value, type, interface, constructor, field, method or effect.",
+      property "body" "boolean" "With `query`: include the source text.",
       limitProperty "50, at most 500",
-      property
-        "cursor"
-        "string"
-        "The `nextCursor` of the previous page, with the same other arguments.",
+      property "cursor" "string" "The `nextCursor` of the page before.",
     ]
     []
 

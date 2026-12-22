@@ -1,5 +1,5 @@
 # META
-source_lines=804
+source_lines=789
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
@@ -70,23 +70,14 @@ import tools.mcp_schema.{objectSchema, property}
 export
 placeProperties : List (String, Json)
 placeProperties = [
-  property "file" "string" "Path to the .mdk file to query.",
-  property
-    "line"
-    "integer"
-    "0-based line of the position (LSP-style, first line is 0).",
-  property
-    "col"
-    "integer"
-    "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one.",
-  property
-    "symbol"
-    "string"
-    "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one.",
+  property "file" "string" "The .mdk file.",
+  property "line" "integer" "0-based.",
+  property "col" "integer" "0-based, in UTF-16 units.",
+  property "symbol" "string" "The name on `line`, instead of `col`.",
   property
     "handle"
     "string"
-    "A symbol's `handle` from medaka_symbols, instead of file/line/col.",
+    "A `handle` from medaka_symbols, instead of a position.",
 ]
 
 limitProperty : String -> (String, Json)
@@ -106,7 +97,7 @@ referencesSchema =
         property
           "includeDeclaration"
           "boolean"
-          "Include the symbol's own declaration site in the result. Default true.",
+          "Include the declaration (default true).",
         limitProperty "1000",
       ])
     []
@@ -124,28 +115,22 @@ symbolsSchema =
       property
         "file"
         "string"
-        "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here.",
+        "The file to outline, or with `query` a place in the project to search (default: the server's project).",
       property
         "query"
         "string"
-        "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything.",
+        "Part of a name, in any case; `module.name` narrows to a module; empty lists all.",
       property
         "scope"
         "string"
-        "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\".",
+        "With `query`: \"project\" (default), \"library\" or \"all\".",
       property
         "kind"
         "string"
-        "With 'query': value, type, interface, constructor, field, method or effect.",
-      property
-        "body"
-        "boolean"
-        "With 'query': include each declaration's source text. Default false.",
+        "With `query`: value, type, interface, constructor, field, method or effect.",
+      property "body" "boolean" "With `query`: include the source text.",
       limitProperty "50, at most 500",
-      property
-        "cursor"
-        "string"
-        "The `nextCursor` of the previous page, with the same other arguments.",
+      property "cursor" "string" "The `nextCursor` of the page before.",
     ]
     []
 
@@ -819,17 +804,17 @@ symbolFields snap uri s site =
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DTypeSig true "placeProperties" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))
-(DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Path to the .mdk file to query."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based line of the position (LSP-style, first line is 0)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A symbol's `handle` from medaka_symbols, instead of file/line/col.")))))
+(DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The .mdk file."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based, in UTF-16 units."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "The name on `line`, instead of `col`."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A `handle` from medaka_symbols, instead of a position.")))))
 (DTypeSig false "limitProperty" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))
 (DFunDef false "limitProperty" ((PVar "fallback")) (EApp (EApp (EApp (EVar "property") (ELit (LString "limit"))) (ELit (LString "integer"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Most rows to return (default ")) (EApp (EVar "$core.display") (EVar "fallback"))) (ELit (LString ").")))))
 (DTypeSig true "definitionSchema" (TyCon "Json"))
 (DFunDef false "definitionSchema" () (EApp (EApp (EVar "objectSchema") (EVar "placeProperties")) (EListLit)))
 (DTypeSig true "referencesSchema" (TyCon "Json"))
-(DFunDef false "referencesSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "includeDeclaration"))) (ELit (LString "boolean"))) (ELit (LString "Include the symbol's own declaration site in the result. Default true."))) (EApp (EVar "limitProperty") (ELit (LString "1000")))))) (EListLit)))
+(DFunDef false "referencesSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "includeDeclaration"))) (ELit (LString "boolean"))) (ELit (LString "Include the declaration (default true)."))) (EApp (EVar "limitProperty") (ELit (LString "1000")))))) (EListLit)))
 (DTypeSig true "implementationsSchema" (TyCon "Json"))
 (DFunDef false "implementationsSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EVar "limitProperty") (ELit (LString "200")))))) (EListLit)))
 (DTypeSig true "symbolsSchema" (TyCon "Json"))
-(DFunDef false "symbolsSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\"."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With 'query': value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With 'query': include each declaration's source text. Default false."))) (EApp (EVar "limitProperty") (ELit (LString "50, at most 500"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "The `nextCursor` of the previous page, with the same other arguments."))))) (EListLit)))
+(DFunDef false "symbolsSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The file to outline, or with `query` a place in the project to search (default: the server's project)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Part of a name, in any case; `module.name` narrows to a module; empty lists all."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With `query`: \"project\" (default), \"library\" or \"all\"."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With `query`: value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With `query`: include the source text."))) (EApp (EVar "limitProperty") (ELit (LString "50, at most 500"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "The `nextCursor` of the page before."))))) (EListLit)))
 (DTypeSig true "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (ELam ((PVar "v")) (EApp (EVar "asInt") (EVar "v")))))
 (DTypeSig false "boolField" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
@@ -966,17 +951,17 @@ symbolFields snap uri s site =
 (DUse false (UseGroup ("tools" "lsp_positions") ((mem "jRangeOfLoc" false))))
 (DUse false (UseGroup ("tools" "mcp_schema") ((mem "objectSchema" false) (mem "property" false))))
 (DTypeSig true "placeProperties" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json"))))
-(DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Path to the .mdk file to query."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based line of the position (LSP-style, first line is 0)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based UTF-16 column. Alternative to 'symbol' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "Name to locate on 'line' instead of counting columns; words in comments and strings do not count. Alternative to 'col' — provide exactly one."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A symbol's `handle` from medaka_symbols, instead of file/line/col.")))))
+(DFunDef false "placeProperties" () (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The .mdk file."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "line"))) (ELit (LString "integer"))) (ELit (LString "0-based."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "col"))) (ELit (LString "integer"))) (ELit (LString "0-based, in UTF-16 units."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "symbol"))) (ELit (LString "string"))) (ELit (LString "The name on `line`, instead of `col`."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "handle"))) (ELit (LString "string"))) (ELit (LString "A `handle` from medaka_symbols, instead of a position.")))))
 (DTypeSig false "limitProperty" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "Json"))))
 (DFunDef false "limitProperty" ((PVar "fallback")) (EApp (EApp (EApp (EVar "property") (ELit (LString "limit"))) (ELit (LString "integer"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Most rows to return (default ")) (EApp (EVar "$core.display") (EVar "fallback"))) (ELit (LString ").")))))
 (DTypeSig true "definitionSchema" (TyCon "Json"))
 (DFunDef false "definitionSchema" () (EApp (EApp (EVar "objectSchema") (EVar "placeProperties")) (EListLit)))
 (DTypeSig true "referencesSchema" (TyCon "Json"))
-(DFunDef false "referencesSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "includeDeclaration"))) (ELit (LString "boolean"))) (ELit (LString "Include the symbol's own declaration site in the result. Default true."))) (EApp (EVar "limitProperty") (ELit (LString "1000")))))) (EListLit)))
+(DFunDef false "referencesSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "includeDeclaration"))) (ELit (LString "boolean"))) (ELit (LString "Include the declaration (default true)."))) (EApp (EVar "limitProperty") (ELit (LString "1000")))))) (EListLit)))
 (DTypeSig true "implementationsSchema" (TyCon "Json"))
 (DFunDef false "implementationsSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EVar "limitProperty") (ELit (LString "200")))))) (EListLit)))
 (DTypeSig true "symbolsSchema" (TyCon "Json"))
-(DFunDef false "symbolsSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "Without 'query': the .mdk file to outline. With 'query': any file or directory of the project to search (default: the project the server runs in). A nested project is searched only when it is named here."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Search the project's declared names for this text, letter case aside; `module.name` narrows to a module, and an empty string lists everything."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With 'query': \"project\" (default), \"library\" (the standard library and dependencies) or \"all\"."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With 'query': value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With 'query': include each declaration's source text. Default false."))) (EApp (EVar "limitProperty") (ELit (LString "50, at most 500"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "The `nextCursor` of the previous page, with the same other arguments."))))) (EListLit)))
+(DFunDef false "symbolsSchema" () (EApp (EApp (EVar "objectSchema") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "file"))) (ELit (LString "string"))) (ELit (LString "The file to outline, or with `query` a place in the project to search (default: the server's project)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Part of a name, in any case; `module.name` narrows to a module; empty lists all."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With `query`: \"project\" (default), \"library\" or \"all\"."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With `query`: value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With `query`: include the source text."))) (EApp (EVar "limitProperty") (ELit (LString "50, at most 500"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "The `nextCursor` of the page before."))))) (EListLit)))
 (DTypeSig true "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (ELam ((PVar "v")) (EApp (EVar "asInt") (EVar "v")))))
 (DTypeSig false "boolField" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))

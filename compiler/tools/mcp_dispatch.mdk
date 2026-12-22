@@ -37,23 +37,20 @@ import types.tc_dispatch_evidence.{dispatchTrace}
 export
 explainDescription : String
 explainDescription =
-  "Which `impl` an interface method, operator or literal uses at a position, and why: the impl and what its `requires` used, a constraint the caller supplies, a built-in, or why none was chosen. The typechecker's own record, not a guess from the source. Give `file`, zero-based `line`, and `col` or `symbol`."
+  "Which `impl` a method, operator or literal uses at a position and why, or why none was chosen, from the typechecker's own record. Give `file`, `line`, and `col` or `symbol`."
 
 export
 explainSchema : Json
 explainSchema =
   objectSchema
     [
-      property "file" "string" "Path to the .mdk file to query.",
-      property "line" "integer" "0-based line.",
-      property
-        "col"
-        "integer"
-        "0-based UTF-16 column. Alternative to 'symbol': provide exactly one.",
+      property "file" "string" "The .mdk file.",
+      property "line" "integer" "0-based.",
+      property "col" "integer" "0-based, in UTF-16 units.",
       property
         "symbol"
         "string"
-        "Token to locate on 'line': a name, an operator such as `==`, or a literal. Alternative to 'col'.",
+        "The name, operator or literal on `line`, instead of `col`.",
     ]
     ["file", "line"]
 

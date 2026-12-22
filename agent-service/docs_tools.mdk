@@ -516,7 +516,7 @@ docsTools : List Json
 docsTools = [
   tool
     "medaka_search"
-    "Searches Medaka's documentation: the standard library (by name, by what it does, or by the name another language has for it), the syntax, diagnostic codes, and Python and shell idioms. Look here before writing a helper. Ask with a name (`filter`, `nub`, `T-NO-IMPL`) or two to four words a summary would use (`remove duplicates`), not with a sentence. Each hit gives the import to write and the file and line it is documented at."
+    "Search Medaka's documentation: standard library, syntax, diagnostic codes, Python and shell idioms. Look here before writing a helper. Ask with a name, also another language's (`nub`, `T-NO-IMPL`), or two to four words (`remove duplicates`), not a sentence."
     ["query"]
     [
       ("query", textProperty "A name, a diagnostic code, or two to four words"),

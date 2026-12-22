@@ -53,7 +53,7 @@ limitProperty =
 export
 previewDescription : String
 previewDescription =
-  "FIRST CHOICE before changing a declaration other files use: says which diagnostics a change of one file would bring, take away and leave, in that file and in the files that import it, WITHOUT writing. Give the change as `edits` of `file` by range, or as an `action` (replace, insertAfter, remove) on the declaration a `handle` or a position names. NEVER writes to disk: apply the returned edits yourself, if the file still has the returned `digest`. `incomplete` lists every dependent that was not checked."
+  "What a change of one file would do to the diagnostics of that file and of the files that import it: new, gone, unchanged. Give `edits` of `file`, or an `action` on the declaration at a position or `handle`. Writes nothing: apply the returned edits yourself if the file still has their `digest`. `incomplete` lists what was not checked."
 
 export
 previewSchema : Json
@@ -95,11 +95,11 @@ previewSchema =
         property
           "digest"
           "string"
-          "With 'edits': the SHA-256 of the file they were made for. Another text is refused.",
+          "With `edits`: the SHA-256 of the file they were made for.",
         property
           "action"
           "string"
-          "Instead of 'edits': \"replace\", \"insertAfter\" or \"remove\" the top-level declaration that 'handle' or file/line/col names (a signature with all its clauses).",
+          "Instead of `edits`: \"replace\", \"insertAfter\" or \"remove\" a whole top-level declaration.",
         property "text" "string" "With 'action': the new source.",
         limitProperty,
       ])
@@ -108,7 +108,7 @@ previewSchema =
 export
 renameDescription : String
 renameDescription =
-  "FIRST CHOICE for renaming anything, instead of grep and replace: gives the edits that rename a value, type, constructor, field, interface, method, effect or local in the whole project, by binder, with its signature, clauses, `impl`s, imports and record puns. The renamed sources are checked in memory: every use must still mean what it meant and no error may appear; otherwise it REFUSES and says where. NEVER writes to disk: apply every file's edits yourself, each if the file still has its `digest`. `mentions` are comments and strings with the old name, which stay as they are."
+  "The edits that rename a value, type, constructor, field, interface, method, effect or local in the whole project, by binder. The result is checked: it refuses, and says where, if a use would change its meaning or an error would appear. Writes nothing: apply each file's edits yourself if the file still has their `digest`. `mentions` in comments and strings stay as they are."
 
 export
 renameSchema : Json

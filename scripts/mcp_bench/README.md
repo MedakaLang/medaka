@@ -213,3 +213,67 @@ synthetic app-server stream exercising the complete watchdog and detached child
 cleanup. It does not execute a model. Actual tiny non-corpus model controls and
 their immutable evidence belong to the campaign directory. A privileged test
 skip does not establish isolation support.
+
+## The M4 evaluation
+
+`evaluate.py` answers a different question than the M0 tools above: whether an agent
+finishes tasks more often, or with less time and context, with an MCP server than
+without. It runs `claude -p` with one fixed model on the six tasks of `tasks.json` and
+the six of `evaluation_tasks.json`, in three arms that differ only in the MCP
+configuration: none, the old `medaka mcp`, and the installed agent service.
+Method and results are in the
+[report](../../docs/findings/mcp-m4-evaluation/REPORT.md).
+
+- Each trial is a transient systemd unit with an empty `/root`, `/home`, `/var`, `/tmp`
+  and `/run`, no network but a relay to the model's API, and a memory limit.
+  `evaluate.py isolation` prints what a trial can reach.
+- `evaluation_tasks.json` holds the small project, the prompts, the checks, the source
+  of every expected answer (`basis`) and a reference solution.
+  `evaluate.py check` requires that each reference passes and that an untouched
+  workspace fails; it runs no model.
+- `grep_should_do` marks the tasks on which text search was expected to do as well as
+  a semantic tool. It was set before the first run.
+- Under `--root` it expects `install/old`, a release tree of the compiler on PATH with
+  the documents of the agent service in `docs/`; `install/service`, the prefix the agent
+  service was installed in; and `compiler/`, the compiler's sources without `seed/`,
+  `*.md` and `*.golden`.
+- `run` skips trials that have a result, so an interrupted series goes on where it
+  stopped, and starts none that could take the spending past `--budget`.
+
+Fixed before the first counted run, after a pilot of two tasks in the shell and old arms:
+six repetitions of each task and arm; repetitions 1 to 3 of the shell and old arms first,
+and 4 to 6 of them interleaved with all six of the service arm, whose build comes later.
+Pilot runs are not counted. Of the M0 tasks, text search was expected to do as well on
+all but `worktree-validation`, which is about neither.
+
+`evaluation_tasks_2.json` is a second set of nine tasks. It was written after the shell
+and old arms had solved almost all of the first set, which left nothing to tell the arms
+apart, and before the service arm ran on anything. The first set was not changed. Eight
+of the nine tasks work on whole source trees: `compiler/`, and `pds/`, the server of this
+repository without its scripts and without the tests that need them.
+
+- Every criterion of this set is graded by a program. A failed one records how many places
+  were missed or wrong, so a run that found 17 of 19 differs from one that found none.
+- Four pilot tasks of the same kinds on other names (`pilots` in the file) were run once,
+  in the shell arm only, to see how hard and how dear such tasks are.
+  Later they ran once in the service arm, to see that the installed service answers in a trial.
+- `considered_and_dropped` lists the tasks that were not used, with the reason.
+- A trial of this set may take 1800 seconds instead of 900. The two pilots that edit the
+  compiler had the right files but were still checking them when their 900 seconds ended.
+- A run that a limit stopped counts as not solved in every set, even if its files are
+  right; its criteria are still recorded. One run of the first set was stopped, eight of this.
+- Two faults of the harness showed in the first counted runs. The memory limit of
+  6 GB, which also holds what an agent copies to `/tmp`, stopped a run; it is 10 GB now,
+  and that run is kept aside under `void/` and was repeated. And one check of
+  `add-severity` asked for a function the agent had rightly renamed; it now passes such an
+  answer. `regrade` applied the corrected check to the stored outcomes and keeps the first
+  verdicts beside the new ones. No prompt was changed. One more
+  answer key was wrong: `tests-with-a-hang` counted a test that compares amounts of
+  allocated memory and fails only in some runs; naming it is now neither required nor wrong.
+- Repetitions are planned as for the first set. `run --mix
+  shell:4,5,6/old:4,5,6/service:1,2,3,4,5,6` shuffles repetitions that differ by arm
+  into one queue.
+
+The CLI's credentials file is readable in a trial. After each trial `run` compares the
+transcript and the result with the strings in that file, replaces any it finds, and says
+so in the result (`credentials_seen`).
