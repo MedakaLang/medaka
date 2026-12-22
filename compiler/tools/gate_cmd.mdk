@@ -2046,51 +2046,67 @@ charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
    module header reads as a spawn site that was never written. String
    literals are kept, so a flag like `"--json"` is not mistaken for the start
    of a line comment; `\{…}` interpolation is blanked down to its contents,
-   which is what leaves `\{intToString code}` still matchable. -}
+   which is what leaves `\{intToString code}` still matchable. A line that
+   starts inside a triple-quoted string is indented, so a program held in one
+   never puts a declaration of its own at column 0. -}
 stripComments : String -> List String
-stripComments src = stripLines (splitNl src) 0
+stripComments src = stripLines (splitNl src) 0 Code
 
-stripLines : List String -> Int -> List String
-stripLines [] _ = []
-stripLines (l :: ls) depth =
+-- Where the scan stands outside a block comment.
+data ScanMode = Code | InString | InTripleString deriving (Eq)
+
+stripLines : List String -> Int -> ScanMode -> List String
+stripLines [] _ _ = []
+stripLines (l :: ls) depth mode =
   let cs = stringToChars l
-  match stripLine cs (arrayLength cs) 0 depth False
-    (kept, depth2) => fromChars kept :: stripLines ls depth2
+  let indent = if mode == InTripleString then "  " else ""
+  match stripLine cs (arrayLength cs) depth mode
+    (kept, depth2, mode2) =>
+      "\{indent}\{fromChars kept}" :: stripLines ls depth2 mode2
 
-stripLine : Array Char -> Int -> Int -> Int -> Bool -> (List Char, Int)
-stripLine cs n i0 depth0 inStr0 = go i0 depth0 inStr0
+-- Only a triple-quoted string is still open at the end of a line.
+stripLine : Array Char -> Int -> Int -> ScanMode -> (List Char, Int, ScanMode)
+stripLine cs n depth0 mode0 = go 0 depth0 mode0
   where
-    go i depth inStr
-      | i >= n = ([], depth)
+    go i depth mode
+      | i >= n =
+        ([], depth, if mode == InTripleString then InTripleString else Code)
       | otherwise =
         let c = arrayGetUnsafe i cs
         let d = charAtOr cs n (i + 1)
+        let tripleQuote = c == '"' && d == '"' && charAtOr cs n (i + 2) == '"'
         if depth > 0 then
           if c == '{' && d == '-' then
-            go (i + 2) (depth + 1) False
+            go (i + 2) (depth + 1) Code
           else if c == '-' && d == '}' then
-            go (i + 2) (depth - 1) False
+            go (i + 2) (depth - 1) Code
           else
-            go (i + 1) depth False
-        else if inStr then
-          if c == '\\' then
-            blankTwo (go (i + 2) depth True)
-          else
-            keepChar c (go (i + 1) depth (c /= '"'))
+            go (i + 1) depth Code
+        else if mode /= Code && c == '\\' then
+          keepChars [' ', ' '] (go (i + 2) depth mode)
+        else if mode /= InString && tripleQuote then
+          keepChars
+            ['"', '"', '"']
+            (go (i + 3) depth (if mode == Code then InTripleString else Code))
+        else if mode == InTripleString then
+          keepChars [c] (go (i + 1) depth InTripleString)
         else if c == '"' then
-          keepChar c (go (i + 1) depth True)
+          keepChars
+            [c]
+            (go (i + 1) depth (if mode == Code then InString else Code))
+        else if mode == InString then
+          keepChars [c] (go (i + 1) depth InString)
         else if c == '-' && d == '-' then
-          ([], depth)
+          ([], depth, Code)
         else if c == '{' && d == '-' then
-          go (i + 2) (depth + 1) False
+          go (i + 2) (depth + 1) Code
         else
-          keepChar c (go (i + 1) depth False)
+          keepChars [c] (go (i + 1) depth Code)
 
-keepChar : Char -> (List Char, Int) -> (List Char, Int)
-keepChar c (cs, depth) = (c :: cs, depth)
-
-blankTwo : (List Char, Int) -> (List Char, Int)
-blankTwo (cs, depth) = (' ' :: ' ' :: cs, depth)
+keepChars : List Char ->
+  (List Char, Int, ScanMode) ->
+  (List Char, Int, ScanMode)
+keepChars kept (cs, depth, mode) = (kept ++ cs, depth, mode)
 
 startsChunk : String -> Bool
 startsChunk l =
@@ -2407,13 +2423,12 @@ export data ImportTarget = Followed String String | Elsewhere | Unresolvable
 
 {- | The module ids a source file imports, in source order.
 
-   Reads the raw text rather than the chunk list: an import line is a chunk
-   too, but folding and comment-stripping are irrelevant here and a module id
-   is a prefix of the line. `import m.{a, b}`, `import m.*` and `import m as
+   Reads lines rather than the chunk list: an import line is a chunk too, but
+   folding is irrelevant here and a module id is a prefix of the line. `import m.{a, b}`, `import m.*` and `import m as
    A` all name `m`; a dotted `import test.oracle_support.{…}` names
    `test.oracle_support`, because the trailing `.{`/`.*` is what ends the id. -}
 importedModules : String -> List String
-importedModules src = importedGo (splitNl src)
+importedModules src = importedGo (stripComments src)
 
 importedGo : List String -> List String
 importedGo [] = []

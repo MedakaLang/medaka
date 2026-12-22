@@ -104,6 +104,43 @@ test "a followed helper that grades its own spawn leaves the gate clean" =
       ]
       gateOverHelperSrc)
 
+-- ── a program held in a triple-quoted string ─────────────────────────────────
+
+quotes : String
+quotes = "\"\"\""
+
+programInStringSrc : String
+programInStringSrc =
+  """
+import test.{expectEqual}
+
+program : String
+program = \{quotes}
+import nosuch.{x}
+-- a comment of the program, and an opener {-
+main = println x
+\{quotes}
+
+"""
+
+test "an import inside a triple-quoted program is not the gate's" =
+  expectEqual
+    []
+    (violations
+      [("test", Elsewhere)]
+      (programInStringSrc
+        ++ "test \"one row\" = expectEqual program program\n"))
+
+test "code after a triple-quoted program is still checked, at its own line" =
+  expectTextContainsAll
+    ["test/fixture_gate_test.mdk:10: `runAll` spawns a process"]
+    (firstOr
+      ""
+      (violations
+        [("test", Elsewhere)]
+        (programInStringSrc
+          ++ "runAll x = runVerb \"medaka\" [x]\n\ntest \"one row\" = runAll \"y\"\n")))
+
 -- ── a helper that spawns and grades nothing ──────────────────────────────────
 
 -- The wall this file exists for: `spawnOut` hands back only the captured
