@@ -3461,7 +3461,7 @@ test "every goal that writes a method cell notes into that cell's summary" =
 
 ioJoinPrelude : String
 ioJoinPrelude =
-  "effect Audit\nextern runIt : String -> <Exec> Unit\nextern say : String -> <Stdout> Unit\nextern emitAudit : Unit -> <Audit> Unit\nextern touchIo : Unit -> <IO> Unit\n"
+  "effect Audit\nextern runIt : String -> <Exec> Unit\nextern say : String -> <Stdout> Unit\nextern emitAudit : Unit -> <Audit> Unit\nextern touchAll : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit\n"
 
 -- The drive inputs under the profile `name` names, selected the way
 -- `check --target` selects it.
@@ -3633,9 +3633,14 @@ test "a missing impl for a type of a module the stdlib does not own offers the i
     ["no impl of Addable for LibT\nhelp: write `impl Addable LibT`"]
     (noImplMessages (driveInputsFor None False []) libEntry)
 
+-- The labels a written `IO` stands for on `wasmgc/node`, as a message lists
+-- them, and the clause that says so.
+nodeJoin : String
+nodeJoin =
+  "<Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>"
+
 nodeJoinClause : String
-nodeJoinClause =
-  "; `IO` on `wasmgc/node` is <Clock, Env, FileLink, FileRead, FileWrite, Rand, Stderr, Stdin, Stdout>"
+nodeJoinClause = "; `IO` on `wasmgc/node` is \{nodeJoin}"
 
 test "an <IO> entry performing only granted labels is admitted on wasm" =
   let source = "main : <IO> Unit\nmain = say \"hi\"\n"
@@ -3661,7 +3666,7 @@ test "an <IO> function running a command is refused on wasm at the call" =
             "entry",
             2,
             "T-EFFECT-LEAK",
-            "performs <Exec> where only <IO> is allowed" ++ nodeJoinClause,
+            "performs <Exec> where only \{nodeJoin} is allowed\{nodeJoinClause}",
           ),
         ]
         (ioJoinCheck (Some "wasm") [("entry", source)]),
@@ -3683,7 +3688,7 @@ test "an unused <IO> library function running a command is refused on wasm" =
             "lib",
             7,
             "T-EFFECT-LEAK",
-            "performs <Exec> where only <IO> is allowed" ++ nodeJoinClause,
+            "performs <Exec> where only \{nodeJoin} is allowed\{nodeJoinClause}",
           ),
         ]
         (ioJoinCheck (Some "wasm") sources),
@@ -3714,8 +3719,7 @@ test "a leak past an <IO> bound names what IO joins on a narrowed target only" =
             "entry",
             2,
             "T-EFFECT-LEAK",
-            bare
-              ++ "; `IO` on `wasmgc/edge` is <Clock, Net, Rand, Stderr, Stdout>",
+            "performs <Audit> where only <Clock, Net, Rand, Stderr, Stdout> is allowed; `IO` on `wasmgc/edge` is <Clock, Net, Rand, Stderr, Stdout>",
           ),
         ]
         (ioJoinCheck (Some "wasmgc/edge") [("entry", source)]),
@@ -3761,11 +3765,13 @@ test "a nested let group that itself leaks is reported once, beside the enclosin
     [(3, "T-EFFECT-LEAK"), (10, "T-EFFECT-LEAK"), (15, "T-EFFECT-LEAK")]
     (nestedFlushLeaks "    go y =\n      let _ = say \"go\"\n      c y\n")
 
--- A performed `IO` is covered only by a label of the join, so on
--- `wasmgc/wasi-p2`, whose join is empty, a pure bound still refuses it.
-test "an <IO> extern in a pure function is refused on every profile" =
-  let source = "measure : Unit -> Unit\nmeasure _ = touchIo ()\n"
+-- An extern's row names its labels, so it is the same on `wasmgc/wasi-p2`,
+-- where a written `IO` stands for no label at all.
+test "an extern of every host label in a pure function is refused on every profile" =
+  let source = "measure : Unit -> Unit\nmeasure _ = touchAll ()\n"
   let bare = "performs <IO> where only <> is allowed"
+  let listed =
+    "performs <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> where only <> is allowed"
   let refusedWith = msg => [("entry", 2, "T-EFFECT-LEAK", msg)]
   expectEach [
     (
@@ -3781,13 +3787,13 @@ test "an <IO> extern in a pure function is refused on every profile" =
     (
       "wasm",
       expectEqual
-        (refusedWith (bare ++ nodeJoinClause))
+        (refusedWith (listed ++ nodeJoinClause))
         (ioJoinCheck (Some "wasm") [("entry", source)]),
     ),
     (
       "wasi-p2",
       expectEqual
-        (refusedWith (bare ++ "; `IO` on `wasmgc/wasi-p2` is <>"))
+        (refusedWith (listed ++ "; `IO` on `wasmgc/wasi-p2` is <>"))
         (ioJoinCheck (Some "wasmgc/wasi-p2") [("entry", source)]),
     ),
   ]
@@ -3825,7 +3831,7 @@ test "the memoized drive gives each profile its own result in one process" =
             "lib",
             3,
             "T-EFFECT-LEAK",
-            "performs <Exec> where only <IO> is allowed" ++ nodeJoinClause,
+            "performs <Exec> where only \{nodeJoin} is allowed\{nodeJoinClause}",
           ),
         ]
         onWasm,

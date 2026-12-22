@@ -386,25 +386,28 @@ hitsAgree n drives =
   seedPreludeInterface key saved
   expectEqual (map (d => Some (textOfInterface (snd d))) drives) hits
 
-test "an interface that depends on the IO join gets a section per distinct text" =
+-- A written `IO` is stored as the labels of the drive's join, so a prelude that
+-- writes it reads differently under each.
+test "an interface that writes IO gets a section per join" =
   let wide = driveUnder 21 allGrants syntheticPrelude "x = 1"
   let none = driveUnder 22 noGrants syntheticPrelude "x = 1"
   let narrow = driveUnder 23 stdinOnly syntheticPrelude "x = 1"
   let drives = wide ++ none ++ narrow
   let sections = mergeSections drives
   expectAll [
-    labelFail "section count" (expectEqual 2 (length sections)),
+    labelFail "section count" (expectEqual 3 (length sections)),
     labelFail
-      "joins sharing a text share a section"
+      "one join each"
       (expectEqual
-        [drivesView (wide ++ narrow), drivesView none]
+        [drivesView wide, drivesView none, drivesView narrow]
         (map sectionJoins sections)),
     labelFail
-      "texts differ"
+      "each section's text is its drive's"
       (expectEqual
         [
           textOfInterface (snd (firstDrive wide)),
           textOfInterface (snd (firstDrive none)),
+          textOfInterface (snd (firstDrive narrow)),
         ]
         (map (s => textOfInterface s.isInterface) sections)),
     labelFail "lookup by join" (hitsAgree 23 drives),
@@ -489,8 +492,8 @@ tinyPrelude = (
         "idf x = x",
         "sizeOf : Option a -> Int",
         "sizeOf o = size o",
-        "withIo : (Unit -> <IO | e> String) -> <IO | e> String",
-        "withIo f = f ()",
+        "withStdin : (Unit -> <Stdin | e> String) -> <Stdin | e> String",
+        "withStdin f = f ()",
         "",
       ])),
 )

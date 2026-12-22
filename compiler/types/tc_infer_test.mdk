@@ -2068,7 +2068,7 @@ test "a held read reports its ambiguity once, at the end of its declaration" = e
   ]
 
 test "a field type that differs only in its effect row is rejected by code" = recShows
-  "data W = Wa { f : Int -> <IO> Int } | Wb { f : Int -> Int }"
+  "data W = Wa { f : Int -> <Stdout> Int } | Wb { f : Int -> Int }"
   "main = (Wa { f = n => n }).f"
   "a"
   ["T-FIELD-TYPE-DIFFERS"]

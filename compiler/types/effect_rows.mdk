@@ -147,6 +147,12 @@ hostLabels = [
   "Signal",
 ]
 
+-- The row label by label, never as `IO`.
+export
+renderAtomsListed : List Atom -> String
+renderAtomsListed atoms =
+  joinWith ", " (map (renderAtomWith authvarDefaultName) (atomsNorm atoms))
+
 -- A row that holds every host label over its whole domain prints them as the
 -- shorthand that writes them, `IO`, in the place a label of that name would
 -- take among whatever else the row holds.  Fewer than all of them print one by

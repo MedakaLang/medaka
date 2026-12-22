@@ -62,7 +62,7 @@ analyzedIn rsrc csrc manifestText = do
 
 edgeRefusal : String
 edgeRefusal =
-  "performs <FileRead \"x\"> where only <IO> is allowed; `IO` on `wasmgc/edge` is <Clock, Net, Rand, Stderr, Stdout>"
+  "performs <FileRead \"x\"> where only <Clock, Net, Rand, Stderr, Stdout> is allowed; `IO` on `wasmgc/edge` is <Clock, Net, Rand, Stderr, Stdout>"
 
 check : Unit -> <IO> Expectation
 check () = match readFile "stdlib/runtime.mdk"

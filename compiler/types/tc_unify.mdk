@@ -142,6 +142,7 @@ import types.effect_rows.{
   linkRow,
   pureRow,
   renderAtoms,
+  renderAtomsListed,
   rowFlat,
   rowHasSummary,
 }
@@ -820,21 +821,32 @@ closedRowEqCheck dyn l1 l2 = match (
 export
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectLeakMsg gctx bound extras =
-  "performs <\{renderAtoms extras}> where only <\{renderAtoms bound}> is allowed\{ioJoinClause gctx (bound ++ extras)}"
+  let render = if ioJoinIsNarrowed gctx then renderAtomsListed else renderAtoms
+  "performs <\{render extras}> where only <\{render bound}> is allowed\{ioJoinClause gctx bound extras}"
 
 -- What `IO` means on the selected profile, for a message whose rows hold all of
 -- it: a reader who wrote `IO` cannot otherwise tell why a host label is missing.
--- Empty when `IO` joins every host label at its top.
-ioJoinClause : GraphCtx -> List Atom -> String
-ioJoinClause gctx atoms =
+-- Where it stands for no label, a bound written `<IO>` is the empty one.
+ioJoinClause : GraphCtx -> List Atom -> List Atom -> String
+ioJoinClause gctx bound extras =
   let join = gctx.config.value.tcIoJoin
-  let full = map (atomOfLabel gctx.effectDomains.value) hostLabels
-  if isNonEmptyL join
-    && isEmptyL (atomsDiff join atoms)
-    && isNonEmptyL (atomsDiff full join) then
+  let holdsJoin =
+    if isEmptyL join then
+      isEmptyL bound
+    else
+      isEmptyL (atomsDiff join (bound ++ extras))
+  if ioJoinIsNarrowed gctx && holdsJoin then
     "; `IO` on `\{gctx.config.value.tcIoJoinProfile}` is <\{renderAtoms join}>"
   else
     ""
+
+-- The selected profile grants fewer than all the host labels, so `IO` written
+-- under it is a smaller row than the one `renderAtoms` prints as `IO`.
+ioJoinIsNarrowed : GraphCtx -> Bool
+ioJoinIsNarrowed gctx =
+  let full = map (atomOfLabel gctx.effectDomains.value) hostLabels
+  gctx.config.value.tcIoJoinProfile /= ""
+    && isNonEmptyL (atomsDiff full gctx.config.value.tcIoJoin)
 
 -- lower a row's tail effvar level to <= [level] alongside the tyvar being bound
 -- A row's level is its tail's and every authority its atoms name: a row that
