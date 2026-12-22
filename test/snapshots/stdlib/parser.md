@@ -1,5 +1,5 @@
 # META
-source_lines=642
+source_lines=648
 stages=DESUGAR,MARK
 # SOURCE
 {- | Parsers for structured text, written as ordinary values.
@@ -308,14 +308,20 @@ digit = ParserE (satisfyStep (Note "digit") Char.isDigit)
    Err "line 1, column 1: unexpected 'l', expected \"let\"" -}
 export
 string : String -> Parser String
-string s = ParserE (stringStep s (toChars s))
+string s = ParserE (stringStep s (Note (debug s)) (toChars s))
 
-stringStep : String -> Array Char -> Array Char -> Int -> Far -> Step String
-stringStep s want input pos far =
+stringStep : String ->
+  Notes ->
+  Array Char ->
+  Array Char ->
+  Int ->
+  Far ->
+  Step String
+stringStep s name want input pos far =
   if matchesAt want input pos then
     Done s (pos + arrayLength want) far
   else
-    failAt pos (Note (debug s)) far
+    failAt pos name far
 
 matchesAt : Array Char -> Array Char -> Int -> Bool
 matchesAt want input pos = pos + arrayLength want <= arrayLength input && go 0
@@ -707,9 +713,9 @@ recursive f =
 (DTypeSig true "digit" (TyApp (TyCon "Parser") (TyCon "Char")))
 (DFunDef false "digit" () (EApp (EVar "ParserE") (EApp (EApp (EVar "satisfyStep") (EApp (EVar "Note") (ELit (LString "digit")))) (EVar "Char.isDigit"))))
 (DTypeSig true "string" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "String"))))
-(DFunDef false "string" ((PVar "s")) (EApp (EVar "ParserE") (EApp (EApp (EVar "stringStep") (EVar "s")) (EApp (EVar "toChars") (EVar "s")))))
-(DTypeSig false "stringStep" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Far") (TyApp (TyCon "Step") (TyCon "String"))))))))
-(DFunDef false "stringStep" ((PVar "s") (PVar "want") (PVar "input") (PVar "pos") (PVar "far")) (EIf (EApp (EApp (EApp (EVar "matchesAt") (EVar "want")) (EVar "input")) (EVar "pos")) (EApp (EApp (EApp (EVar "Done") (EVar "s")) (EBinOp "+" (EVar "pos") (EApp (EVar "arrayLength") (EVar "want")))) (EVar "far")) (EApp (EApp (EApp (EVar "failAt") (EVar "pos")) (EApp (EVar "Note") (EApp (EVar "debug") (EVar "s")))) (EVar "far"))))
+(DFunDef false "string" ((PVar "s")) (EApp (EVar "ParserE") (EApp (EApp (EApp (EVar "stringStep") (EVar "s")) (EApp (EVar "Note") (EApp (EVar "debug") (EVar "s")))) (EApp (EVar "toChars") (EVar "s")))))
+(DTypeSig false "stringStep" (TyFun (TyCon "String") (TyFun (TyCon "Notes") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Far") (TyApp (TyCon "Step") (TyCon "String")))))))))
+(DFunDef false "stringStep" ((PVar "s") (PVar "name") (PVar "want") (PVar "input") (PVar "pos") (PVar "far")) (EIf (EApp (EApp (EApp (EVar "matchesAt") (EVar "want")) (EVar "input")) (EVar "pos")) (EApp (EApp (EApp (EVar "Done") (EVar "s")) (EBinOp "+" (EVar "pos") (EApp (EVar "arrayLength") (EVar "want")))) (EVar "far")) (EApp (EApp (EApp (EVar "failAt") (EVar "pos")) (EVar "name")) (EVar "far"))))
 (DTypeSig false "matchesAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "want") (PVar "input") (PVar "pos")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "want"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "$core.index") (EVar "input")) (EBinOp "+" (EVar "pos") (EVar "i"))) (EApp (EApp (EVar "$core.index") (EVar "want")) (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EBinOp "&&" (EBinOp "<=" (EBinOp "+" (EVar "pos") (EApp (EVar "arrayLength") (EVar "want"))) (EApp (EVar "arrayLength") (EVar "input"))) (EApp (EVar "go") (ELit (LInt 0))))))
 (DTypeSig true "takeWhile" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyApp (TyCon "Parser") (TyCon "String"))))
@@ -831,9 +837,9 @@ recursive f =
 (DTypeSig true "digit" (TyApp (TyCon "Parser") (TyCon "Char")))
 (DFunDef false "digit" () (EApp (EVar "ParserE") (EApp (EApp (EVar "satisfyStep") (EApp (EVar "Note") (ELit (LString "digit")))) (EVar "Char.isDigit"))))
 (DTypeSig true "string" (TyFun (TyCon "String") (TyApp (TyCon "Parser") (TyCon "String"))))
-(DFunDef false "string" ((PVar "s")) (EApp (EVar "ParserE") (EApp (EApp (EVar "stringStep") (EVar "s")) (EApp (EVar "toChars") (EVar "s")))))
-(DTypeSig false "stringStep" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Far") (TyApp (TyCon "Step") (TyCon "String"))))))))
-(DFunDef false "stringStep" ((PVar "s") (PVar "want") (PVar "input") (PVar "pos") (PVar "far")) (EIf (EApp (EApp (EApp (EVar "matchesAt") (EVar "want")) (EVar "input")) (EVar "pos")) (EApp (EApp (EApp (EVar "Done") (EVar "s")) (EBinOp "+" (EVar "pos") (EApp (EVar "arrayLength") (EVar "want")))) (EVar "far")) (EApp (EApp (EApp (EVar "failAt") (EVar "pos")) (EApp (EVar "Note") (EApp (EMethodRef "debug") (EVar "s")))) (EVar "far"))))
+(DFunDef false "string" ((PVar "s")) (EApp (EVar "ParserE") (EApp (EApp (EApp (EVar "stringStep") (EVar "s")) (EApp (EVar "Note") (EApp (EMethodRef "debug") (EVar "s")))) (EApp (EVar "toChars") (EVar "s")))))
+(DTypeSig false "stringStep" (TyFun (TyCon "String") (TyFun (TyCon "Notes") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Far") (TyApp (TyCon "Step") (TyCon "String")))))))))
+(DFunDef false "stringStep" ((PVar "s") (PVar "name") (PVar "want") (PVar "input") (PVar "pos") (PVar "far")) (EIf (EApp (EApp (EApp (EVar "matchesAt") (EVar "want")) (EVar "input")) (EVar "pos")) (EApp (EApp (EApp (EVar "Done") (EVar "s")) (EBinOp "+" (EVar "pos") (EApp (EVar "arrayLength") (EVar "want")))) (EVar "far")) (EApp (EApp (EApp (EVar "failAt") (EVar "pos")) (EVar "name")) (EVar "far"))))
 (DTypeSig false "matchesAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "matchesAt" ((PVar "want") (PVar "input") (PVar "pos")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "want"))) (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "$core.index") (EVar "input")) (EBinOp "+" (EVar "pos") (EVar "i"))) (EApp (EApp (EVar "$core.index") (EVar "want")) (EVar "i"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EBinOp "&&" (EBinOp "<=" (EBinOp "+" (EVar "pos") (EApp (EVar "arrayLength") (EVar "want"))) (EApp (EVar "arrayLength") (EVar "input"))) (EApp (EVar "go") (ELit (LInt 0))))))
 (DTypeSig true "takeWhile" (TyFun (TyFun (TyCon "Char") (TyCon "Bool")) (TyApp (TyCon "Parser") (TyCon "String"))))

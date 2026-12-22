@@ -75,7 +75,6 @@ written in the language, each with its own `medaka.toml`:
 - [`pds/`](pds/README.md): a Bluesky Personal Data Server, from HTTP framing and the
   cryptographic primitives up.
 - [`sqlite/`](sqlite/README.md): a SQLite file reader and writer with a small SQL engine.
-- [`parsec/`](parsec/README.md): a general parser-combinator library (`sqlite/` uses it).
 - [`gzip/`](gzip/README.md): a DEFLATE/gzip codec.
 - [`agent-service/`](docs/ops/MCP.md): the MCP server that connects coding agents to
   Medaka compilers.

@@ -1277,7 +1277,7 @@ candidatesFor root pattern = do
 --
 -- That narrowing bounds the census rather than describing every native gate.
 -- A project's floor gate is a native `run` under its OWN `test/` directory
--- (`parsec/test/check_test.mdk`, #2592), which this corpus does not reach and so
+-- (`gzip/test/deflate_oracle_test.mdk`), which this corpus does not reach and so
 -- gets no orphan protection. Widening to `*/test/*_test.mdk` would reach it
 -- and would also sweep in ~29 `pds/test/*_test.mdk` and `sqlite/test/*_test.mdk`
 -- modules that are in-language test suites some project gate RUNS, not gates
@@ -3137,7 +3137,7 @@ explainCmdBody argv = match parseExplainArgs argv
 --      an import name can coincide with a stdlib module's name, so an
 --      import-grep graph invents edges no manifest declares.  Dep VALUES are
 --      compared realpath-canonicalized rather than matched by the manifest KEY,
---      so `parsec = "../parsec"` and `pc = "../parsec"` are ONE edge —
+--      so `lib = "../lib"` and `l = "../lib"` are ONE edge —
 --      `package_graph.rootName` draws exactly the same line for the same reason.
 --   3. CORPUS — a gate whose `corpus` names a PROJECT reads that project's tree
 --      as its fixture corpus (`wasm/diff_gzip` -> gzip, `wasm/diff_sqlite` ->
@@ -3274,9 +3274,9 @@ closeGo fuel deps ces sel
    corpus edges (gate-owning project -> the projects its `corpus` names).
    Sorted and deduplicated.
 
-   The one real manifest edge in the committed tree is `sqlite -> parsec`, so a
-   parsec change must run sqlite's gates too — and sqlite is a corpus project, so
-   `compiler` comes back in behind it:
+   With a manifest edge `sqlite -> parsec`, a change to `parsec` must run
+   sqlite's gates too, and since sqlite is a corpus project, `compiler` comes
+   back in behind it:
 
    > reachProjects ["compiler", "gzip", "parsec", "sqlite"] [("sqlite", ["parsec"])] [("compiler", ["gzip", "sqlite"])] ["parsec/src/x.mdk"]
    ["compiler", "parsec", "sqlite"]
@@ -3348,7 +3348,7 @@ corpusProjectEdges univ (g :: gs) =
   if isEmptyStrs cs then rest else (g.project, cs) :: rest
 
 -- realpath-compare one manifest-resolved dep root against each project dir, so
--- `sqlite/../parsec` and parsec are recognised as the same directory.
+-- `app/../lib` and `lib` are recognised as the same directory.
 projectForRoot : String -> List String -> String -> <IO> Option String
 projectForRoot root xs0 dr =
   find (q => canonicalOrSelf (joinPath root q) == canonicalOrSelf dr) xs0

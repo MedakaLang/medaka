@@ -449,10 +449,11 @@ _projects="$(git -C "$ROOT" ls-files '*medaka.toml' 2>/dev/null \
 # ways, and the arm was blind to both:
 #
 #   DEPENDENCY edge (project → project, from `[dependencies]` in a manifest):
-#   sqlite/medaka.toml declares `parsec = "../parsec"`, so a parsec/ change can
-#   break sqlite's build without touching a single sqlite/ file. The edge runs
-#   the CONSUMER's gates when the DEPENDENCY changes — sqlite's, on a parsec
-#   change, not the reverse.
+#   when `app/medaka.toml` declares `lib = "../lib"`, a lib/ change can break
+#   app's build without touching a single app/ file. The edge runs the
+#   CONSUMER's gates when the DEPENDENCY changes, not the reverse. No project
+#   declares another today; test/diff_compiler_project_enrolment.sh runs this
+#   walk on throwaway projects.
 #
 #   CORPUS edge (project → gate, from `test/gates.toml`'s `corpus =`/`project =`
 #   fields): a `project = "compiler"` gate whose `corpus` names a library
@@ -1578,8 +1579,8 @@ while IFS= read -r f; do
         case "$f" in "$_pr"/*) _proj="$_pr"; break ;; esac
       done
       if [ -n "$_proj" ]; then
-        # Widen across the dependency graph (project → project, e.g. a parsec/
-        # change also runs sqlite's gates, since sqlite depends on parsec) and
+        # Widen across the dependency graph (project → project: a change
+        # also runs the gates of every project that depends on it) and
         # the corpus graph (project → gate, e.g. it also runs wasm/diff_gzip on
         # any gzip/ change) — see the "PROJECT-GRAPH EDGES" block above.
         _proj_set="$(_affected_projects "$_proj")"
@@ -1681,9 +1682,9 @@ done < "$CHANGED_PATHS"
 # gate's `playground/vendor/` exclusion line, by accident rather than by rule).
 #
 # So before this block, a change to demo/ or to any manifest-derived project
-# (parsec, sqlite, gzip, pds) derived that gate NEVER. That was a
+# (sqlite, gzip, pds) derived that gate NEVER. That was a
 # real regression against the old UNMAPPED→FULL fallback, which ran it incidentally.
-# A CR or a NUL pasted into parsec/main.mdk would have reached the merge queue with the
+# A CR or a NUL pasted into gzip/main.mdk would have reached the merge queue with the
 # local loop green.
 #
 # Unconditional by design, and cheap by construction: the gate re-scans the whole

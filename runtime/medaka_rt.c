@@ -6284,12 +6284,40 @@ __attribute__((constructor)) static void mdk_stdout_exit_init(void) {
   atexit(mdk_stdout_report_at_exit);
 }
 
+/* Whether getaddrinfo would read [host] as an IPv4 number that is not written
+ * as one.  It takes inet_aton's spellings: `010.0.0.1` is 8.0.0.1 and `127.1`,
+ * `0x7f.0.0.1` and `2130706433` are 127.0.0.1.  The `Net` label is charged at
+ * the text, so such a host is refused rather than reached under another name.
+ * As in the WHATWG URL standard, a host whose last dot-separated part (before
+ * one optional trailing dot) is a number must be a dotted quad; inet_pton is
+ * the strict reading, with four decimal parts and no leading zeros. */
+static int mdk_host_is_disguised_ipv4(const char *host) {
+  size_t end = strlen(host);
+  if (strchr(host, ':')) return 0;
+  if (end > 0 && host[end - 1] == '.') end--;
+  size_t start = end;
+  while (start > 0 && host[start - 1] != '.') start--;
+  if (start == end) return 0;
+  size_t digits = strspn(host + start, "0123456789");
+  int numeric = start + digits >= end;
+  if (!numeric && host[start] == '0' && (host[start + 1] == 'x' || host[start + 1] == 'X'))
+    numeric = start + 2 + strspn(host + start + 2, "0123456789abcdefABCDEF") >= end;
+  struct in_addr quad;
+  return numeric && inet_pton(AF_INET, host, &quad) != 1;
+}
+
+static long long mdk_err_disguised_ipv4(void) {
+  return mdk_err_token("EINVAL", mdk_str_cstr(
+    "not an IPv4 address: write four decimal numbers from 0 to 255 with no leading zeros"));
+}
+
 /* netResolve : String -> Result String (List String) — getaddrinfo -> numeric IPs. */
 long long mdk_net_resolve(long long host_cell) {
   mdk_performed_extern("netResolve", 1, host_cell);
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
+  if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
@@ -6315,6 +6343,7 @@ long long mdk_net_tcp_connect(long long host_cell, long long port_tagged) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
+  if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;
@@ -6342,6 +6371,7 @@ long long mdk_net_tcp_listen(long long addr_cell, long long port_tagged) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(addr_cell)) return mdk_err_errno(EINVAL);
   const char *addr = (const char *)addr_cell + 24;
+  if (mdk_host_is_disguised_ipv4(addr)) return mdk_err_disguised_ipv4();
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res;
   hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM; hints.ai_flags = AI_PASSIVE;
@@ -6610,6 +6640,7 @@ long long mdk_net_connect_start(long long host_cell, long long port_tagged) {
   mdk_session_withheld("use the network", MDK_SESSION_BUILD_INSTEAD);
   if (mdk_name_has_nul(host_cell)) return mdk_err_errno(EINVAL);
   const char *host = (const char *)host_cell + 24;
+  if (mdk_host_is_disguised_ipv4(host)) return mdk_err_disguised_ipv4();
   char port[16]; snprintf(port, sizeof port, "%d", MDK_NET_UNTAG(port_tagged));
   struct addrinfo hints = {0}, *res, *ai;
   hints.ai_family = AF_UNSPEC;

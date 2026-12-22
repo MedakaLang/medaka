@@ -297,7 +297,6 @@ lintRoots = [
   "compiler",
   "demo",
   "gzip",
-  "parsec",
   "pds",
   "playground",
   "scripts",

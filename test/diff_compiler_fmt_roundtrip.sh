@@ -167,7 +167,7 @@ if [ "$#" -gt 0 ]; then
   full_run=0
 else
   # EVERY tracked .mdk outside test/ (#2500: the old hand-listed corpus missed
-  # pds/, sqlite/, parsec/ and gzip/, which is where the last two formatter bugs
+  # pds/, sqlite/ and gzip/, which is where the last two formatter bugs
   # were found) plus the two formatter fixture corpora.  test/ itself holds
   # many fixtures that are MEANT not to parse, so it is not swept wholesale; a
   # parse failure on any file listed here is a hard failure of this gate.
