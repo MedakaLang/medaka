@@ -1958,6 +1958,10 @@ jobs:
         uses: ./.github/actions/setup-medaka
       - name: Seed must still build a working emitter (drift only warns)
         if: needs.detect.outputs.docs_only != 'true'
+        env:
+          # The emitter built here is rebuilt by the `build` job's stage A before
+          # anything ships, so it is compiled for the one emit it runs.
+          EMITTER_OPT: -O0
         run: |
           sh test/bootstrap_from_seed.sh 2>&1 | tee /tmp/seed.log
           # A seed that cannot do its job is a HARD failure — the script exits

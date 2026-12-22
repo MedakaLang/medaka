@@ -862,7 +862,9 @@ cold_start() {
 if [ ! -x "$EMITTER" ]; then
   rm -f "$EMITTER_TOOLCHAIN_STAMP" || exit 1
   echo "cold start: no $EMITTER — bootstrapping emitter_v0 from the gzipped seed (tolerant) ..."
-  SEED_TOLERANT=1 sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
+  # -O0: stage A below rebuilds this emitter, so it runs once.  Its compile plus
+  # that one emit cost 92 CPU-s at -O0, 135 at -O1 and 164 at -O2, on 2026-12-22.
+  SEED_TOLERANT=1 EMITTER_OPT="${EMITTER_OPT:--O0}" sh "$ROOT/test/bootstrap_from_seed.sh" "$EMITTER" tolerant
   rc=$?
   if [ "$rc" = 2 ]; then echo "skipping (clang/libgc absent)"; exit 2; fi
   if [ "$rc" != 0 ] || [ ! -x "$EMITTER" ]; then
