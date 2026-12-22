@@ -113,13 +113,11 @@ import types.tc_state.{
 import types.tc_env.{
   extendLocalVar,
   extendLocalVars,
-  extendRecursiveVar,
   funClausePair,
   lookupCtor,
   lookupLocalFlag,
   lookupHeadRecord,
   lookupMethodRow,
-  lookupBinding,
   lookupVar,
   seedAlphaLets,
 }
@@ -463,8 +461,9 @@ doChainIsDeferred _ = False
 
 inferArrayLit : TcEnv -> List Expr -> Mono
 inferArrayLit env es =
-  let elem = joinValueTypes env.teDyn JoinArray (inferProduced env es)
-  storedAt env es elem
+  let produced = inferProduced env es
+  let elem = joinValueTypes env.teDyn JoinArray produced
+  storedAt env (zipL es (map snd produced)) elem
   TApp (tconBuiltin "Array") elem
 
 -- [lo..hi] : List Int, [|lo..hi|] : Array Int
@@ -1164,11 +1163,22 @@ inferBinopE env ev op l r =
   else
     let passed = composedSlot op l r lt rt
     let result = inferBinop at.teDyn op lt rt
-    if op == "::" then storedAtHead at l result
+    if op == "::" then storedAtHead at l lt result
     match passed
       Some (first, firstType, slot) => resultStoredAt at first firstType slot
       None => ()
+    if op == ">>" || op == "<<" then
+      composedCallAt at l lt
+      composedCallAt at r rt
     result
+
+-- The composite calls each operand, at the row of that operand's own arrow, from
+-- inside the function it is.
+composedCallAt : TcEnv -> Expr -> Mono -> Unit
+composedCallAt env operand ty = match normalize ty
+  TFun _ row _ if rowMayBoundCall row =>
+    recordCallFileBound env.teDyn.dcModule False operand row
+  _ => ()
 
 -- The operand of a composition that runs first, its type, and the parameter
 -- its result is passed to: `g` and `h`'s parameter in `g >> h` and `h << g`.
@@ -1203,9 +1213,9 @@ resultStoredAt env first firstType slot = match normalize firstType
   _ => ()
 
 -- The head of a cons is stored at the element type of the list it makes.
-storedAtHead : TcEnv -> Expr -> Mono -> Unit
-storedAtHead env headExpr list = match normalize list
-  TApp _ elem => storedAt env [headExpr] elem
+storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
+storedAtHead env headExpr headType list = match normalize list
+  TApp _ elem => storedAt env [(headExpr, headType)] elem
   _ => ()
 
 -- Synthesize the whole-binop span from its operand Exprs: file + start of the
@@ -2176,33 +2186,12 @@ applicationRow env appExpr ft xt result = match normalize ft
 
 recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordCalleeBound env appExpr row
-  | not (rowMayBoundCall row) || recursesInGroup env appExpr = ()
+  | not (rowMayBoundCall row) = ()
   | otherwise =
     each
       (callee =>
         recordCallFileBound env.teDyn.dcModule env.teDyn.dcForcing callee row)
       (appCalleeExpr appExpr)
-
--- A call of an unsigned member from inside its own group runs in the bound of
--- the call that entered the group, and performs nothing but the member's body,
--- whose other calls each have their own.  Leaving it unwrapped keeps it a tail
--- call.  Arguments beyond the member's arity go to a function it returned, and a
--- value being forced enters the group itself: both are bounded.
-recursesInGroup : TcEnv -> Expr -> Bool
-recursesInGroup env appExpr
-  | env.teDyn.dcForcing = False
-  | otherwise =
-    let (head, args) = appSpineExpr appExpr
-    match andThen (plainHeadName head) (lookupBinding env)
-      Some binding => match binding.ebRecursiveArity
-        Some arity => listLen args <= arity
-        None => False
-      None => False
-
-plainHeadName : Expr -> Option String
-plainHeadName (EAnnot _ _) = None
-plainHeadName (ELoc _ e) = plainHeadName e
-plainHeadName e = appSpineName e
 
 -- The context of a function's body.  A body with no parameters is evaluated
 -- where it stands.
@@ -2321,8 +2310,7 @@ inferRecursiveValue env name expr =
       arity
       (freshVar env.teDyn.dcModule)
       (freshEffectSummary env.teDyn.dcModule)
-  let envSelf =
-    extendRecursiveVar env name arity (monoScheme owned.bsRecursiveValue)
+  let envSelf = extendLocalVar env name (monoScheme owned.bsRecursiveValue)
   let (actual, immediate) = captureEffects
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
@@ -2538,15 +2526,16 @@ inferEach env (e :: es) =
 
 inferListLit : TcEnv -> List Expr -> Mono
 inferListLit env es =
-  let elem = joinValueTypes env.teDyn JoinList (inferProduced env es)
-  storedAt env es elem
+  let produced = inferProduced env es
+  let elem = joinValueTypes env.teDyn JoinList produced
+  storedAt env (zipL es (map snd produced)) elem
   TApp (tconBuiltin "List") elem
 
 -- Each of [es] is stored at the element type its container's members are
 -- joined at: that type is the slot it flows into (EFFECTS-SEMANTICS §2.3).
-storedAt : TcEnv -> List Expr -> Mono -> Unit
-storedAt env es elem =
-  each (e => recordValueFileBound env.teDyn.dcModule e elem elem) es
+storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
+storedAt env members elem =
+  each ((e, ty) => recordValueFileBound env.teDyn.dcModule e elem ty) members
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty =
@@ -3006,16 +2995,9 @@ processLetGroup env binds =
     (entry => recordLetBindType env.teDyn.dcModule.mcGraph entry)
     (zipL binds summaries)
   let placeholders = map (p => (fst p, monoScheme (snd p).bsValue)) summaries
-  let env2 =
-    fold
-      (acc (name, owned) =>
-        extendRecursiveVar
-          acc
-          name
-          owned.bsArity
-          (monoScheme owned.bsRecursiveValue))
-      env
-      summaries
+  let recursive =
+    map (p => (fst p, monoScheme (snd p).bsRecursiveValue)) summaries
+  let env2 = extendLocalVars env recursive
   each
     (bind => forgetLocalAbs env.teDyn.dcModule.mcGraph (letBindName bind))
     binds
@@ -3186,7 +3168,6 @@ preunifySigsEx mctx xs0 = go xs0
             },
             ebMethodRow = None,
             ebStandalone = None,
-            ebRecursiveArity = None,
           }
           bindFrom (dynFor mctx) v signedMono
           let regs = [

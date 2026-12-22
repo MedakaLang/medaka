@@ -20,6 +20,7 @@ import frontend.ast.{
   patHasAnnot,
   firstTyLoc,
   noDeclLoc,
+  orElseLoc,
   bareDecl,
   declAttrs,
   stripLocE,
@@ -418,11 +419,15 @@ annotsOut : Pat -> Int -> (Pat, List Expr, Int)
 annotsOut (PAnn q t) n =
   let (q2, checks, n2) = annotsOut q n
   match q2
-    PVar x _ _ => (q2, checks ++ [annotCheck x t], n2)
-    PAs x _ _ _ => (q2, checks ++ [annotCheck x t], n2)
+    PVar x at _ => (q2, checks ++ [annotCheck x at t], n2)
+    PAs x at _ _ => (q2, checks ++ [annotCheck x at t], n2)
     _ =>
       let v = annotName n2
-      (PAs v (Loc "" 0 0 0 0) noBinderId q2, checks ++ [annotCheck v t], n2 + 1)
+      (
+        PAs v (Loc "" 0 0 0 0) noBinderId q2,
+        checks ++ [annotCheck v noDeclLoc t],
+        n2 + 1,
+      )
 annotsOut (PCon c org ps) n =
   let (ps2, checks, n2) = annotsOutOf ps n
   (PCon c org ps2, checks, n2)
@@ -533,10 +538,12 @@ dropFieldBinders (RecPatField k l _ (Some q)) =
 dropFieldBinders (RecPatField k l _ None) =
   RecPatField k l noBinderId (Some PWild)
 
--- `(v : T)`, located at its written type.
-annotCheck : String -> Ty -> Expr
-annotCheck v t =
-  let site = firstTyLoc t
+-- `(v : T)`, located at its written type, or at the binder's own place [at] when
+-- the type names no constructor to be located by.
+annotCheck : String -> Loc -> Ty -> Expr
+annotCheck v at t =
+  let site =
+    orElseLoc (firstTyLoc t) (if at == noDeclLoc then None else Some at)
   locatedAt site (EAnnot (locatedAt (map startOf site) (EVar v)) t)
 
 -- `let _ = c` for each check, in order, ahead of [body].

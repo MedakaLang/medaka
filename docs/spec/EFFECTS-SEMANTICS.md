@@ -263,6 +263,10 @@ refuses a path unless some granted element admits the path's canonical form:
   links included, so such a path is judged by its followed form by every
   extern: `setFileMode "cfg/link/"` is refused when `cfg/link` leads outside
   the bound.
+- A path has no canonical form, and is refused, when the file it reaches is
+  not the file its canonical name reaches. On Linux a link such as
+  `/proc/<pid>/root` leads into the file tree another process sees, and its
+  text names a place in the program's own.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An
@@ -366,11 +370,10 @@ program that may write a name one of its own bounds is spelled through (a
 pattern's directory, which the pattern admits as an entry, or an exact
 element) could otherwise put a link there and move the bound with it. The body
 of `main` is bounded by its row, declared or inferred (§7), and is entered
-before the program's first file operation, so every file a run reaches lies
+before the body performs anything, so every file a run reaches lies
 within what its manifest named when the program started. An implementation may
-take the forms at the first file operation made under the bound, before that
-operation acts: only a file operation changes what a name resolves to, so no
-program can tell that from taking them at entry. An element that has no
+enter a bound with forms it took for an earlier bound of the same elements when
+the program has performed no host operation since. An element that has no
 canonical form when it is taken admits nothing. Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
@@ -427,9 +430,11 @@ what `"cfg/*"` admits, although `half` stored it before that row was known. A
 tail still open at the call belongs to the caller of the function around it, and
 that caller's own call is bounded in turn. A call made while a top-level value
 is forced has no such caller, so the row's atoms are all it performs and they
-are its bound. A call that a function without a signature makes to
-a member of its own binding group is not bounded again: it runs inside the call
-that entered the group, and what the member's body calls is bounded there.
+are its bound; a `test` or `prop` body has none either and is bounded the same
+way. In a composition `g >> h` each function is called at its own arrow's row,
+and a call to a member of the caller's own binding group is a call like any
+other. A tail call made where an equal bound is already in force stays a tail
+call.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -708,7 +713,10 @@ index may also write literals, `String @("a.com/*" | p)`,
 `Socket ("a.com/x" | "b.com/y")`, the spelling a set renders as (§2.2).
 A literal in a qualifier is an element of its names' domain. When the
 qualifier names none, the literal's shape gives the domain: a string is a
-Prefix pattern and a set is a Set element. Axes need a binder to name their
+Prefix pattern and a set is a Set element. Such a string pattern may be read at
+a label whose authorities are paths as well as at one whose are text, so a value
+lies within it only when it does in both orders: `"/usr/bin/../sbin/x"` is not
+within `"/usr/bin/*"`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
 Each authority has exactly one domain. A binder's domain has three sources: a

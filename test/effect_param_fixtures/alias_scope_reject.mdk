@@ -1,0 +1,12 @@
+-- [wanted]'s definition names the outer [name]; the arm's binder of that name is
+-- another value.
+look : String @({"LANG"}) -> <Env {"LANG"}, Stdout> Unit
+look n = println (getEnv n)
+
+go : String -> String @({"LANG"}) -> <Env {"LANG"}, Stdout> Unit
+go name safe =
+  let wanted = name
+  match safe
+    name => look wanted
+
+main = go "HOME" "LANG"

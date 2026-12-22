@@ -62,6 +62,7 @@ import types.registry.{
 import types.effect_solver.{SummaryFailure}
 import types.publish.{TcDiag(..)}
 import types.tc_env.{
+  ordinaryEnvBinding,
   addCtor,
   bindingWithStandalone,
   ceLookupAt,
@@ -95,7 +96,6 @@ import types.tc_env.{
   methodRowsByIdentity,
   methodSlotKey,
   namesToSet,
-  recursiveEnvBinding,
   publicDataDecl,
   publicDataDecls,
   withCtors,
@@ -179,7 +179,7 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
-  checkEffectParams, fromAstType
+  checkEffectParams, checkExternAliases, fromAstType
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
@@ -964,6 +964,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     (envs.deIfaces, declEnvsOrdOf mid envs)
   checkGradedImplHeads mctx kinds (fst classEnvHere) (snd classEnvHere) prog
   rejectCyclicAliases mctx prog
+  checkExternAliases mctx prog
   -- `prog`'s externs' heads and labels already carry what the module's scope
   -- answers (the graph stamp); nothing here stamps them again.
   -- #2072: `userExternSchemes`, not `externSchemes` — this is the extern
@@ -1183,7 +1184,7 @@ inferPropBodiesGo _env [] = ()
 inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
   -- The body's checks are located at the body (the declaration has no span),
   -- and its type at the value it returns.
-  let env = envAtIfSome (exprSpanLoc body) outer
+  let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
   let local = extendPropParams env params
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
@@ -1218,7 +1219,7 @@ inferTestBodies _env [] = ()
 inferTestBodies outer ((DTest _ name body) :: rest) =
   -- The body's checks are located at the body (the declaration has no span),
   -- and its type at the value it returns.
-  let env = envAtIfSome (exprSpanLoc body) outer
+  let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
   let bodyScope = childScope env.teDyn.dcModule parentScope (TestOwner name)
@@ -1895,8 +1896,7 @@ scopedMemberBinding member =
   let binding =
     optionOrElse
       (_ =>
-        recursiveEnvBinding
-          member.smOwned.bsArity
+        ordinaryEnvBinding
           (Forall
             []
             []
@@ -1965,9 +1965,14 @@ alignScopedSchemes _ _ = panic "scope/member scheme arity mismatch"
 forcedEnv : ScopedMember -> TcEnv -> TcEnv
 forcedEnv member env = match member.smForce
   None => env
-  Some _ =>
-    let dyn = env.teDyn
-    { env | teDyn = { dyn | dcForcing = True } }
+  Some _ => withoutCaller env
+
+-- The context of a body no function encloses: a top-level value's, a test's or
+-- a property's.  Nothing chooses a tail left open in it.
+withoutCaller : TcEnv -> TcEnv
+withoutCaller env =
+  let dyn = env.teDyn
+  { env | teDyn = { dyn | dcForcing = True } }
 
 -- Pass B: infer each member's clauses, unifying with its placeholder.
 -- Phase 73 (bidirectional, signature-driven parameter typing): a member WITH a

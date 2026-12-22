@@ -82,8 +82,6 @@ import types.tc_shadow.{
 import types.tc_grants.{
   evOrdinal,
   refuseUnplacedFileBounds,
-  fileBodyLoc,
-  fileBoundSite,
   fileValueKey,
   grantOccOf,
   hasFileBoundValue,
@@ -924,12 +922,12 @@ grantLocalRhs gctx x e = match localGrantIds gctx x
 -- arguments at once.
 grantApp : GraphCtx -> PassEvidence -> Expr -> Expr
 grantApp gctx pe e = match grantSpine e []
-  (EDictAt n _ ev, args) => match grantOccOf gctx ev
+  (EDictAt n r ev, args) => match grantOccOf gctx ev
     Some occ => match occ.goTrailing
       Some arity =>
         saturateGrants
           gctx.graphRun.grants
-          (EVar n)
+          (ERef n r)
           arity
           (grantTerms gctx occ)
           (map (grantExpr gctx pe) args)
@@ -983,7 +981,7 @@ grantUse gctx n r ev =
       Some arity =>
         saturateGrants
           gctx.graphRun.grants
-          (EVar n)
+          (ERef n r)
           arity
           (grantTerms gctx occ)
           []
@@ -1111,14 +1109,10 @@ grantBody gctx pe body =
   if Map.isEmpty boundsBySite then
     inner
   else
-    let bounds = match fileBodyLoc body
-      Some loc =>
-        optionOr
-          []
-          (omLookup
-            (fileBoundSite gctx.graphRun.grants.gsPassingModule.value loc)
-            boundsBySite)
-      None => []
+    let bounds =
+      match fileValueKey gctx.graphRun.grants.gsPassingModule.value body
+        Some key => optionOr [] (omLookup key boundsBySite)
+        None => []
     fold
       (result (row, chain) => fileBoundExpr gctx chain row result)
       inner

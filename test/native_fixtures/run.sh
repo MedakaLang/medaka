@@ -706,11 +706,52 @@ granted head: $slot_refusal
 piped: $slot_refusal" interp
 confine_case deep_recursion . "loop inside: Ok
 loop outside: $slot_refusal
+signed inside: Ok
+signed outside: $slot_refusal
 pair inside: Ok
 pair outside: $slot_refusal
 local inside: Ok
 local outside: $slot_refusal"
 confine_case async_main . "$entry_bound" interp
+confine_case group_member . "member: $slot_refusal
+signed member: $slot_refusal
+returned: $slot_refusal
+composed: $slot_refusal" interp
+confine_case local_function_first . "other granted
+other granted" interp
+confine_case stream_refusal . '("ENOTCAPABLE", "ENOTCAPABLE")'
+# Only a built binary starts a child process.
+confine_case link_after_entry . "during: Err ENOTCAPABLE: new/a.txt $outside [\"new/*\"]
+next entry: Ok" native
+# Another process's file tree is reached by a path whose text names a place in
+# this one.  Making such a process takes a mount namespace, which a machine may
+# refuse; the arm is then NOT RUN.
+if unshare -m true 2>/dev/null; then
+  tree="${TMPDIR:-/tmp}/medaka_foreign_$$"
+  confine_tree "$tree"
+  mkdir "$tree/cfg/priv"
+  (cd "$tree" && exec unshare -m sh -c 'mount -t tmpfs -o size=1m none cfg/priv && echo elsewhere > cfg/priv/n.txt && echo $$ > cfg/pid.new && mv cfg/pid.new cfg/pid && exec sleep 60') &
+  holder=$!
+  tries=0
+  while [ ! -s "$tree/cfg/pid" ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+  (cd "$FIX" && "$M" build "$CONFINE/foreign_root.mdk" -o "$tree/bin" >/dev/null 2>&1)
+  detail=""
+  want="a file there: refused
+a new name there: refused"
+  for engine in vm eval build; do
+    case "$engine" in
+      build) out="$(cd "$tree" && ./bin 2>&1)" ;;
+      *) out="$(cd "$tree" && "$M" run --engine="$engine" "$CONFINE/foreign_root.mdk" 2>/dev/null)" ;;
+    esac
+    [ "$out" = "$want" ] || detail="$detail $engine printed [$out];"
+  done
+  kill "$holder" 2>/dev/null
+  wait "$holder" 2>/dev/null
+  rm -rf "$tree"
+  if [ -z "$detail" ]; then ok confine_foreign_root; else bad confine_foreign_root "$detail"; fi
+else
+  echo "NOT RUN confine_foreign_root: this machine gives no mount namespace"
+fi
 # A run held to a policy is bounded by the policy's file elements as real
 # paths. policy_bound's row names the link, so it fits the policy as text; run
 # with no policy, its own bound is where the link leads.

@@ -1,0 +1,6 @@
+-- A qualifier written with no label can be read at one that takes a path, where
+-- `..` climbs out of the prefix the text begins with.
+tool : String @"/usr/bin/*"
+tool = "/usr/bin/../sbin/nologin"
+
+main = println (runCommand tool [])

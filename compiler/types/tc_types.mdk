@@ -2543,13 +2543,10 @@ public export data ValueScheme = ValueScheme {
   vsDeclared : Option CDeclared,
 }
 
--- [ebRecursiveArity]: the source arity of an unsigned member read inside its
--- own binding group, where it has one type and one row; absent everywhere else.
 public export data EnvBinding = EnvBinding {
   ebValue : ValueScheme,
   ebMethodRow : Option MethodSchemeRow,
   ebStandalone : Option ValueScheme,
-  ebRecursiveArity : Option Int,
 }
 
 -- ── environment ───────────────────────────────────────────────────────────
@@ -3327,13 +3324,13 @@ public export data ScopedImplMethod = ScopedImplMethod {
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 
 -- An expression whose file bound waits for a row to be settled, with the scope
--- it was met in.  [FunctionInSlot] is a function-valued expression and the type
--- of the slot it flows into; [CalledAtRow] is a callee, the row of the arrow it
+-- it was met in.  [FunctionInSlot] is a function-valued expression, the type of
+-- the slot it flows into and its own; [CalledAtRow] is a callee, the row of the arrow it
 -- is applied at, and whether the call is made while a top-level value is forced
 -- (`dcForcing`); [ForcedBody] is the body of a top-level value and
 -- the row forcing it performs.
 public export data FileBoundCandidate =
-  | FunctionInSlot Expr Mono ScopeId
+  | FunctionInSlot Expr Mono Mono ScopeId
   | CalledAtRow Expr EffRow ScopeId Bool
   | ForcedBody Expr EffRow ScopeId
 

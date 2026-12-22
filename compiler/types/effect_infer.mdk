@@ -10,8 +10,8 @@ import types.effect_authority.{
 }
 import types.repr.{Mono(..), normalize}
 import frontend.ast.{
-  Expr(..), Lit(..), Pat(..), Arm(..), LetBind(..), FunClause(..), DoStmt(..),
-  TyConOrigin(..), patBoundNames, sameTyConHead, preludeQualified
+  Expr(..), Lit(..), Pat(..), Arm(..), Guard(..), LetBind(..), FunClause(..),
+  DoStmt(..), TyConOrigin(..), patBoundNames, sameTyConHead, preludeQualified
 }
 import support.util.{reverseL, mapOption}
 
@@ -205,18 +205,33 @@ stmtScope (DoAssign x _) lets = shadowed [x] lets
 stmtScope (DoExpr _) lets = lets
 stmtScope (DoFieldAssign _ _ _) lets = lets
 
--- An arm that merely renames the scrutinee reads it; any other pattern binds
--- names whose values the abstraction cannot see, so they shadow to the top.
+-- An arm that merely renames the scrutinee reads it; any other pattern, and a
+-- binding guard, binds names whose values the abstraction cannot see, so they
+-- shadow to the top.
 armAuthority : Param ->
   AlphaEnv ->
   List (String, AlphaBinder) ->
   Expr ->
   Arm ->
   Option Authority
-armAuthority top env lets scrut (Arm (PVar x _ _) _ rhs) =
-  alphaSyntax top env ((x, ALet scrut) :: lets) rhs
-armAuthority top env lets _ (Arm pat _ rhs) =
-  alphaUnder top env lets (patBoundNames pat) rhs
+armAuthority top env lets scrut (Arm (PVar x _ _) guards rhs) =
+  alphaUnder
+    top
+    env
+    ((x, ALet scrut) :: lets)
+    (flatMap guardBoundNames guards)
+    rhs
+armAuthority top env lets _ (Arm pat guards rhs) =
+  alphaUnder
+    top
+    env
+    lets
+    (flatMap guardBoundNames guards ++ patBoundNames pat)
+    rhs
+
+guardBoundNames : Guard -> List String
+guardBoundNames (GBool _) = []
+guardBoundNames (GBind pat _) = patBoundNames pat
 
 -- The body of a binder whose names the abstraction cannot resolve: each name
 -- enters the scope with no value, so it shadows every outer let and every
@@ -309,10 +324,27 @@ varAuthority : Param ->
   String ->
   Option Authority
 varAuthority top env lets x = match letInScope x lets
-  Some (ALet rhs, older) => alphaSyntax top env older rhs
+  Some (ALet rhs, older) =>
+    alphaSyntax top (typedOutside (boundSince x lets) env) older rhs
   Some (AOpaque, _) => None
   Some (AParam, _) => typedAuthority top env x
   None => typedAuthority top env x
+
+-- [env] knows a name by its innermost binder's type.  A definition mentions the
+-- binder in scope where it stands, so it has no type here for a name that
+-- [rebound] binds again after it.
+typedOutside : List (String, AlphaBinder) -> AlphaEnv -> AlphaEnv
+typedOutside rebound env = { env |
+  aeVarType =
+    x => if any ((n, _) => n == x) rebound then None else env.aeVarType x,
+}
+
+-- The entries of [lets] from the innermost through the one that binds [x].
+boundSince : String -> List (String, AlphaBinder) -> List (String, AlphaBinder)
+boundSince _ [] = []
+boundSince x (entry :: rest)
+  | fst entry == x = [entry]
+  | otherwise = entry :: boundSince x rest
 
 typedAuthority : Param -> AlphaEnv -> String -> Option Authority
 typedAuthority top env x = do

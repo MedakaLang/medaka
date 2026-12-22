@@ -1,0 +1,7 @@
+-- An extern's row is held to the same rule through an alias.
+type R a = <FFI "js/x", IO> a
+
+extern slurp : Int -> R Int
+  bind js "slurp"
+
+main = println (slurp 3)
