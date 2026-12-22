@@ -213,3 +213,29 @@ synthetic app-server stream exercising the complete watchdog and detached child
 cleanup. It does not execute a model. Actual tiny non-corpus model controls and
 their immutable evidence belong to the campaign directory. A privileged test
 skip does not establish isolation support.
+
+## The M4 evaluation
+
+`evaluate.py` answers a different question than the M0 tools above: whether an agent
+finishes tasks more often, or with less time and context, with an MCP server than
+without. It runs `claude -p` with one fixed model on the six tasks of `tasks.json` and
+the six of `evaluation_tasks.json`, in three arms that differ only in the MCP
+configuration: none, the old `medaka mcp`, and the installed agent service.
+Method and results are in the
+[report](../../docs/findings/mcp-m4-evaluation/REPORT.md).
+
+- Each trial is a transient systemd unit with an empty `/root`, `/home`, `/var`, `/tmp`
+  and `/run`, no network but a relay to the model's API, and a memory limit.
+  `evaluate.py isolation` prints what a trial can reach.
+- `evaluation_tasks.json` holds the small project, the prompts, the checks, the source
+  of every expected answer (`basis`) and a reference solution.
+  `evaluate.py check` requires that each reference passes and that an untouched
+  workspace fails; it runs no model.
+- `grep_should_do` marks the tasks on which text search was expected to do as well as
+  a semantic tool. It was set before the first run.
+- Under `--root` it expects `install/old`, a release tree of the compiler on PATH with
+  the documents of the agent service in `docs/`; `install/service`, the prefix the agent
+  service was installed in; and `compiler/`, the compiler's sources without `seed/`,
+  `*.md` and `*.golden`.
+- `run` skips trials that have a result, so an interrupted series goes on where it
+  stopped, and starts none that could take the spending past `--budget`.
