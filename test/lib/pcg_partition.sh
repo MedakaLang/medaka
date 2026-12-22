@@ -12,9 +12,14 @@
 #   pcg_partition <in.ll> <outdir> <n>     -> writes <outdir>/p0 .. p<k-1>,
 #                                             prints "<k> mod" or "<k> nomark"
 #
-# <n> empty means DERIVE k: one partition per module scope, each `impl:` group
-# folded onto the module scope that precedes it, `program` alone at the end. <n>
+# <n> empty means DERIVE k: one partition per scope, `program` at the end. <n>
 # nonzero coalesces to exactly n instead (see MEDAKA_CODEGEN_PARTS).
+#
+# It also writes <outdir>/names, one line per partition in order: the name the
+# caller compiles that partition under. A partition's bitcode carries its input
+# file's name, and p<i> moves whenever a scope is added before it, so under the
+# ordinal a new module would recompile every partition after it. With <n> empty
+# the name is a hash of the scope's word; otherwise it is the ordinal.
 #
 # IR WITH NO MARKERS AT ALL degrades to one partition holding the input verbatim,
 # printing "1 nomark", because the caller cannot avoid meeting it: stage A always
@@ -117,6 +122,25 @@ pcg_partition() {
     }
     part[""] = 0
     for (i = 0; i < NPARTS; i++) OF[i] = DIR "/p" i
+    if (PARTS == "") {
+      for (i = 1; i <= nord; i++) {
+        s = ord[i]
+        if (s == "" || (part[s] in NAME)) continue
+        NAME[part[s]] = stable(s)
+      }
+    }
+  }
+  # A name for a scope that depends on the scope alone: two 31-bit polynomial
+  # hashes of its word.  awk has no ord(), hence the table.
+  function stable(s,   i, n, h1, h2, c) {
+    if (!ordready) { for (i = 1; i < 128; i++) ORD[sprintf("%c", i)] = i; ordready = 1 }
+    h1 = 7; h2 = 11; n = length(s)
+    for (i = 1; i <= n; i++) {
+      c = ORD[substr(s, i, 1)]
+      h1 = (h1 * 31 + c) % 2147483629
+      h2 = (h2 * 131 + c) % 2147483587
+    }
+    return sprintf("m%08x%08x", h1, h2)
   }
   # ONE output file open at a time. A partition per module means ~77 of them, and
   # one-true-awk (the /usr/bin/awk of older macOS) caps simultaneous output
@@ -224,6 +248,16 @@ pcg_partition() {
       }
       close(OF[q])
     }
+    # One line per partition, in order: the name it is compiled under.  Two scopes
+    # with one name, or any partition without one, leave every partition its ordinal.
+    for (q = 0; q < NPARTS; q++) {
+      if (!(q in NAME) || (NAME[q] in taken)) { for (q = 0; q < NPARTS; q++) NAME[q] = "p" q; break }
+      taken[NAME[q]] = 1
+    }
+    NAMES = DIR "/names"
+    printf "" > NAMES
+    for (q = 0; q < NPARTS; q++) print NAME[q] >> NAMES
+    close(NAMES)
     print NPARTS " mod"
   }
   ' "$1" "$1"

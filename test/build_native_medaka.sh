@@ -1013,7 +1013,9 @@ pcg_link() {
   # degrades), so the caller's log line and its cache key read them from here rather
   # than from $MEDAKA_CODEGEN_PARTS and $PCG_MODE, which are decided before any IR
   # exists.
+  _pcg_t0="$(date +%s)"
   _pinfo="$(pcg_partition "$_ll" "$_pdir" "$MEDAKA_CODEGEN_PARTS" 2>>"$_perr")"
+  _pcg_t1="$(date +%s)"
   PCG_PARTS_USED="${_pinfo% *}"
   case "$PCG_PARTS_USED" in
     ''|*[!0-9]*) echo "pcg: module partitioning failed" >>"$_perr"; return 1 ;;
@@ -1036,14 +1038,33 @@ pcg_link() {
     # last job's exit status, so a mid-list failure is otherwise invisible, and
     # concurrent appends to one shared error file interleave. A missing status file
     # counts as a failure, not as success.
+    # Each partition is compiled under the name pcg_partition gave it, which for a
+    # module is a hash of its scope: the bitcode carries the input's name, so under
+    # p<i> adding one module would move every later partition off its cache entry.
+    # n<i> holds partition i's name; a missing or short list keeps the ordinals.
+    _i=0
+    if [ "$(wc -l < names 2>/dev/null | tr -d ' ')" = "$PCG_PARTS_USED" ]; then
+      while IFS= read -r _pcg_name; do
+        [ "$_pcg_name" = "p$_i" ] || mv "p$_i" "$_pcg_name" || exit 1
+        printf '%s' "$_pcg_name" > "n$_i"
+        _i=$(( _i + 1 ))
+      done < names
+    else
+      while [ "$_i" -lt "$PCG_PARTS_USED" ]; do
+        printf 'p%s' "$_i" > "n$_i"
+        _i=$(( _i + 1 ))
+      done
+    fi
+
     _j=0
     while [ "$_j" -lt "$MEDAKA_CODEGEN_JOBS" ]; do
       (
         _k=$_j
         while [ "$_k" -lt "$PCG_PARTS_USED" ]; do
-          if pcg_cached_compile "p$_k" "$_popt" "p$_k.err"
-          then printf 'ok' > "p$_k.status"
-          else printf 'fail' > "p$_k.status"
+          _pcg_part="$(cat "n$_k")"
+          if pcg_cached_compile "$_pcg_part" "$_popt" "$_pcg_part.err"
+          then printf 'ok' > "$_pcg_part.status"; : > "$_pcg_part.$PCG_LAST"
+          else printf 'fail' > "$_pcg_part.status"
           fi
           _k=$(( _k + MEDAKA_CODEGEN_JOBS ))
         done
@@ -1055,18 +1076,27 @@ pcg_link() {
     _objs=""
     _i=0
     while [ "$_i" -lt "$PCG_PARTS_USED" ]; do
-      if [ "$(cat "p$_i.status" 2>/dev/null)" != "ok" ] || [ ! -s "p$_i.o" ]; then
-        echo "pcg: partition $_i produced no ThinLTO object:" >>"$_perr"
-        cat "p$_i.err" >>"$_perr" 2>/dev/null
+      _pcg_part="$(cat "n$_i")"
+      if [ "$(cat "$_pcg_part.status" 2>/dev/null)" != "ok" ] || [ ! -s "$_pcg_part.o" ]; then
+        echo "pcg: partition $_i ($_pcg_part) produced no ThinLTO object:" >>"$_perr"
+        cat "$_pcg_part.err" >>"$_perr" 2>/dev/null
         exit 1
       fi
-      _objs="$_objs p$_i.o"
+      _objs="$_objs $_pcg_part.o"
       _i=$(( _i + 1 ))
     done
 
+    # Where the time went, and how much of it the partition cache saved: the three
+    # steps scale differently (partitioning with the IR, compiles with what an edit
+    # changed, the link with what imports it), so one "link" figure hides which moved.
+    _pcg_t2="$(date +%s)"
+    _pcg_hits="$(ls | grep -c '\.hit$')"
     # $_objs, $PCG_LTO_LDFLAGS and the GC flag vars are deliberately unquoted word lists.
     "$CC" -pthread "$_popt" -flto=thin $PCG_LTO_LDFLAGS "$@" $GC_SECTION_CFLAGS $GC_CFLAGS \
           $_objs "$RT" "$ROOT"/runtime/vm/*.c "$PROCESS_RT" "$STDIO_RT" $GC_LIBS "$GC_SECTION_LDFLAGS" -lm -o "$_pout" 2>>"$_perr"
+    _pcg_rc=$?
+    echo "  codegen: partition $(( _pcg_t1 - _pcg_t0 ))s; compile $(( _pcg_t2 - _pcg_t1 ))s ($_pcg_hits of $PCG_PARTS_USED partitions from the partition cache); ThinLTO link $(( $(date +%s) - _pcg_t2 ))s."
+    exit "$_pcg_rc"
   )
 }
 
