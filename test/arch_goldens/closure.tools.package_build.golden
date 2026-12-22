@@ -88,6 +88,7 @@ ir.sexp
 support.char
 support.content_digest
 support.diag_codes
+support.foreign_names
 support.graph
 support.manifest
 support.opcount

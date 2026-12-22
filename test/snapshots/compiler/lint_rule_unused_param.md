@@ -1,11 +1,12 @@
 # META
-source_lines=228
+source_lines=226
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-unused-param: a function, method or `prop` parameter that no use in its clause resolves to. Rename it `_name` to say it is unused.
 
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{
+  locLine,
   Decl(..),
   Expr(..),
   FunClause(..),
@@ -155,9 +156,6 @@ maxLine = 1073741824
 declPosRange : DeclPos -> (Int, Int)
 declPosRange d = (declPosLine d, declPosEndLine d)
 
-locLine : Loc -> Int
-locLine (Loc _ l _ _ _) = l
-
 -- The fix of every site of the binder.  An unused as-binder that is only ever
 -- written as one drops its `x@`.  Otherwise the sites are renamed.  No fix when
 -- the walk did not place the binder's own token, or a site is not exactly its
@@ -233,7 +231,7 @@ siteKind (NameSite _ _ kind) = kind
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "DeclPos" false) (mem "Positions" true) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "positionsDecls" false))))
 (DUse false (UseGroup ("string") ((mem "length" false "strLength") (mem "sliceClamped" false))))
@@ -268,8 +266,6 @@ siteKind (NameSite _ _ kind) = kind
 (DFunDef false "maxLine" () (ELit (LInt 1073741824)))
 (DTypeSig false "declPosRange" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "declPosRange" ((PVar "d")) (ETuple (EApp (EVar "declPosLine") (EVar "d")) (EApp (EVar "declPosEndLine") (EVar "d"))))
-(DTypeSig false "locLine" (TyFun (TyCon "Loc") (TyCon "Int")))
-(DFunDef false "locLine" ((PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EVar "l"))
 (DTypeSig false "paramFix" (TyFun (TyCon "FileFacts") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Binder") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "paramFix" ((PVar "facts") (PVar "range") (PVar "b") (PVar "mine")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EVar "b") "binderName")) (DoLet false false (PVar "hasPun") (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SitePun")))) (EVar "mine"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteLoc") (EVar "s")) (EFieldAccess (EVar "b") "binderSpan")))) (EVar "mine"))) (EApp (EVar "not") (EApp (EApp (EVar "all") (EApp (EVar "exactName") (EVar "name"))) (EVar "mine")))) (EVar "None") (EIf (EApp (EApp (EVar "all") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SiteAs")))) (EVar "mine")) (EApp (EApp (EVar "dropAsFix") (EApp (EVar "factLines") (EVar "facts"))) (EVar "mine")) (EIf (EBinOp "||" (EVar "hasPun") (EApp (EApp (EApp (EVar "collides") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "range")) (EVar "name"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Suggest")) (EVar "name")) (EVar "mine"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Safe")) (EVar "name")) (EVar "mine")))))))))
 (DTypeSig false "renameFix" (TyFun (TyCon "Applicability") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyCon "Fix")))))
@@ -293,7 +289,7 @@ siteKind (NameSite _ _ kind) = kind
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "locLine" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Loc" true) (mem "Pat" true) (mem "PropParam" true) (mem "RecPatField" true))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "DeclPos" false) (mem "Positions" true) (mem "declPosEndLine" false) (mem "declPosLine" false) (mem "positionsDecls" false))))
 (DUse false (UseGroup ("string") ((mem "length" false "strLength") (mem "sliceClamped" false))))
@@ -328,8 +324,6 @@ siteKind (NameSite _ _ kind) = kind
 (DFunDef false "maxLine" () (ELit (LInt 1073741824)))
 (DTypeSig false "declPosRange" (TyFun (TyCon "DeclPos") (TyTuple (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "declPosRange" ((PVar "d")) (ETuple (EApp (EVar "declPosLine") (EVar "d")) (EApp (EVar "declPosEndLine") (EVar "d"))))
-(DTypeSig false "locLine" (TyFun (TyCon "Loc") (TyCon "Int")))
-(DFunDef false "locLine" ((PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EVar "l"))
 (DTypeSig false "paramFix" (TyFun (TyCon "FileFacts") (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Binder") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "paramFix" ((PVar "facts") (PVar "range") (PVar "b") (PVar "mine")) (EBlock (DoLet false false (PVar "name") (EFieldAccess (EVar "b") "binderName")) (DoLet false false (PVar "hasPun") (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SitePun")))) (EVar "mine"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteLoc") (EVar "s")) (EFieldAccess (EVar "b") "binderSpan")))) (EVar "mine"))) (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EApp (EVar "exactName") (EVar "name"))) (EVar "mine")))) (EVar "None") (EIf (EApp (EApp (EDictApp "all") (ELam ((PVar "s")) (EBinOp "==" (EApp (EVar "siteKind") (EVar "s")) (EVar "SiteAs")))) (EVar "mine")) (EApp (EApp (EVar "dropAsFix") (EApp (EVar "factLines") (EVar "facts"))) (EVar "mine")) (EIf (EBinOp "||" (EVar "hasPun") (EApp (EApp (EApp (EVar "collides") (EApp (EVar "factScopes") (EVar "facts"))) (EVar "range")) (EVar "name"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Suggest")) (EVar "name")) (EVar "mine"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "renameFix") (EVar "Safe")) (EVar "name")) (EVar "mine")))))))))
 (DTypeSig false "renameFix" (TyFun (TyCon "Applicability") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NameSite")) (TyCon "Fix")))))

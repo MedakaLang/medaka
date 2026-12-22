@@ -7,6 +7,7 @@ frontend.name_scope
 frontend.resolve
 frontend.visibility
 support.diag_codes
+support.foreign_names
 support.opcount
 support.ordmap
 support.path

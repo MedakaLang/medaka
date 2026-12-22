@@ -1,5 +1,5 @@
 # META
-source_lines=6805
+source_lines=6807
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -983,6 +983,7 @@ checkAuthorityName : List String -> Option Loc -> String -> List ResError
 checkAuthorityName bound cur n =
   if contains n bound then [] else [UnboundAuthority n cur]
 
+export
 builtInEffects : List String
 builtInEffects = [
   "IO", "Rand", "Stdout", "Stderr", "Stdin", "Clock", "Env", "Exec", "Net",
@@ -2733,6 +2734,7 @@ builtinNames = BuiltinNames {
   bnLabels = builtInEffects,
 }
 
+export
 primitiveTypes : List String
 primitiveTypes = [
   "Int", "Float", "String", "Char", "Bool", "Unit", "List", "Ref", "Array",
@@ -6985,7 +6987,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkEffAtoms" ((PVar "bound") (PVar "cur") (PVar "env") (PVar "atoms")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "a")) (EBinOp "++" (EApp (EApp (EApp (EVar "checkEffect") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur"))) (EVar "env")) (EFieldAccess (EVar "a") "eatLabel")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "checkAuthorityName") (EVar "bound")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur")))) (EApp (EVar "effParamNames") (EFieldAccess (EVar "a") "eatParam")))))) (EVar "atoms")))
 (DTypeSig false "checkAuthorityName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkAuthorityName" ((PVar "bound") (PVar "cur") (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "bound")) (EListLit) (EListLit (EApp (EApp (EVar "UnboundAuthority") (EVar "n")) (EVar "cur")))))
-(DTypeSig false "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "builtInEffects" () (EListLit (ELit (LString "IO")) (ELit (LString "Rand")) (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Net")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Signal")) (ELit (LString "FFI"))))
 (DTypeSig false "checkEffect" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkEffect" ((PVar "cur") (PVar "env") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "ambiguousSpaceImporters") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsEffect")) (EVar "e")) (arm (PCon "Some" (PVar "mods")) () (EListLit (EApp (EApp (EApp (EVar "AmbiguousEffect") (EVar "e")) (EVar "mods")) (EVar "cur")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "e")) (EVar "builtInEffects")) (EApp (EApp (EVar "contains") (EVar "e")) (EFieldAccess (EVar "env") "effects"))) (EListLit) (EListLit (EApp (EApp (EVar "UnknownEffect") (EVar "e")) (EVar "cur")))))))
@@ -7406,7 +7408,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "tupleCtorTyNames" () (EListLit (ELit (LString "__tuple2__")) (ELit (LString "__tuple3__")) (ELit (LString "__tuple4__")) (ELit (LString "__tuple5__"))))
 (DTypeSig false "builtinNames" (TyCon "BuiltinNames"))
 (DFunDef false "builtinNames" () (ERecordCreate "BuiltinNames" ((fa "bnCtors" (EVar "primitiveConstructors")) (fa "bnTypes" (EBinOp "++" (EVar "primitiveTypes") (EVar "tupleCtorTyNames"))) (fa "bnLabels" (EVar "builtInEffects")))))
-(DTypeSig false "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveTypes" () (EListLit (ELit (LString "Int")) (ELit (LString "Float")) (ELit (LString "String")) (ELit (LString "Char")) (ELit (LString "Bool")) (ELit (LString "Unit")) (ELit (LString "List")) (ELit (LString "Ref")) (ELit (LString "Array")) (ELit (LString "ByteBlock")) (ELit (LString "U8")) (ELit (LString "U16")) (ELit (LString "U32")) (ELit (LString "U64")) (ELit (LString "I32")) (ELit (LString "I64"))))
 (DTypeSig true "primitiveConstructors" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveConstructors" () (EListLit (ELit (LString "True")) (ELit (LString "False"))))
@@ -8657,7 +8659,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "checkEffAtoms" ((PVar "bound") (PVar "cur") (PVar "env") (PVar "atoms")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "a")) (EBinOp "++" (EApp (EApp (EApp (EVar "checkEffect") (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur"))) (EVar "env")) (EFieldAccess (EVar "a") "eatLabel")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "checkAuthorityName") (EVar "bound")) (EApp (EApp (EVar "orElseLoc") (EFieldAccess (EVar "a") "eatLoc")) (EVar "cur")))) (EApp (EVar "effParamNames") (EFieldAccess (EVar "a") "eatParam")))))) (EVar "atoms")))
 (DTypeSig false "checkAuthorityName" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkAuthorityName" ((PVar "bound") (PVar "cur") (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "bound")) (EListLit) (EListLit (EApp (EApp (EVar "UnboundAuthority") (EVar "n")) (EVar "cur")))))
-(DTypeSig false "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "builtInEffects" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "builtInEffects" () (EListLit (ELit (LString "IO")) (ELit (LString "Rand")) (ELit (LString "Stdout")) (ELit (LString "Stderr")) (ELit (LString "Stdin")) (ELit (LString "Clock")) (ELit (LString "Env")) (ELit (LString "Exec")) (ELit (LString "Net")) (ELit (LString "FileRead")) (ELit (LString "FileWrite")) (ELit (LString "FileLink")) (ELit (LString "Signal")) (ELit (LString "FFI"))))
 (DTypeSig false "checkEffect" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ResError"))))))
 (DFunDef false "checkEffect" ((PVar "cur") (PVar "env") (PVar "e")) (EMatch (EApp (EApp (EApp (EVar "ambiguousSpaceImporters") (EFieldAccess (EVar "env") "bareScope")) (EVar "NsEffect")) (EVar "e")) (arm (PCon "Some" (PVar "mods")) () (EListLit (EApp (EApp (EApp (EVar "AmbiguousEffect") (EVar "e")) (EVar "mods")) (EVar "cur")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "e")) (EVar "builtInEffects")) (EApp (EApp (EVar "contains") (EVar "e")) (EFieldAccess (EVar "env") "effects"))) (EListLit) (EListLit (EApp (EApp (EVar "UnknownEffect") (EVar "e")) (EVar "cur")))))))
@@ -9078,7 +9080,7 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "tupleCtorTyNames" () (EListLit (ELit (LString "__tuple2__")) (ELit (LString "__tuple3__")) (ELit (LString "__tuple4__")) (ELit (LString "__tuple5__"))))
 (DTypeSig false "builtinNames" (TyCon "BuiltinNames"))
 (DFunDef false "builtinNames" () (ERecordCreate "BuiltinNames" ((fa "bnCtors" (EVar "primitiveConstructors")) (fa "bnTypes" (EBinOp "++" (EVar "primitiveTypes") (EVar "tupleCtorTyNames"))) (fa "bnLabels" (EVar "builtInEffects")))))
-(DTypeSig false "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
+(DTypeSig true "primitiveTypes" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveTypes" () (EListLit (ELit (LString "Int")) (ELit (LString "Float")) (ELit (LString "String")) (ELit (LString "Char")) (ELit (LString "Bool")) (ELit (LString "Unit")) (ELit (LString "List")) (ELit (LString "Ref")) (ELit (LString "Array")) (ELit (LString "ByteBlock")) (ELit (LString "U8")) (ELit (LString "U16")) (ELit (LString "U32")) (ELit (LString "U64")) (ELit (LString "I32")) (ELit (LString "I64"))))
 (DTypeSig true "primitiveConstructors" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "primitiveConstructors" () (EListLit (ELit (LString "True")) (ELit (LString "False"))))

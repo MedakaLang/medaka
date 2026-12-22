@@ -45,6 +45,11 @@ public export data Lit =
 -- native and WasmGC emitters print it.
 public export data Loc = Loc String Int Int Int Int deriving (Eq)
 
+-- The line a location starts on, counted from 1.
+export
+locLine : Loc -> Int
+locLine (Loc _ line _ _ _) = line
+
 -- The site a synthesized `DFunDef`, `DoLet` or `ELet` carries: the zero-width
 -- 1:0 span the unlocated `parse` path gives every token, which the evaluator's
 -- trap-site tracking reads as "no location".

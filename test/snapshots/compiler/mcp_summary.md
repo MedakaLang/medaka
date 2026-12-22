@@ -1,5 +1,5 @@
 # META
-source_lines=451
+source_lines=467
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_summary.mdk — an MCP tool's JSON answer as text.
@@ -374,6 +374,8 @@ incompleteLines doc = match get "incomplete" doc
         else
           [])
         ++ otherProjectsReason why
+        ++ unresolvedReason why
+        ++ withoutNameReason why
         ++ map unplacedReason (items "unplacedUses" why)
         ++ possibleReason why)
 
@@ -398,6 +400,20 @@ otherProjectsReason why = match items "otherProjects" why
   [] => []
   dirs => [
     "these directories are projects of their own and were not searched; pass one as `file`: \{joinWith ", " (filterMap asString dirs)}",
+  ]
+
+unresolvedReason : Json -> List String
+unresolvedReason why = match items "unresolvedNames" why
+  [] => []
+  places => [
+    "what this name means at these places is not known, so they may be further uses: \{joinWith ", " (map locationText places)}",
+  ]
+
+withoutNameReason : Json -> List String
+withoutNameReason why = match items "usesWithoutName" why
+  [] => []
+  forms => [
+    "uses that do not write the name are not listed: \{joinWith ", " (filterMap asString forms)}",
   ]
 
 unplacedReason : Json -> String
@@ -563,13 +579,17 @@ referenceLine (uses@(first :: _)) =
 (DTypeSig false "methodRange" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "methodRange" ((PVar "row")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (ELit (LString "method"))) (EVar "row"))) (EVar "rangeText")))
 (DTypeSig false "incompleteLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "incompleteLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "incomplete"))) (EVar "doc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EVar "map") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "INCOMPLETE: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "limitReason") (EVar "why")) (EApp (EVar "unparsedReason") (EVar "why"))) (EIf (EApp (EApp (EVar "isSet") (ELit (LString "fileLimitReached"))) (EVar "why")) (EListLit (ELit (LString "the project has more files than one call reads"))) (EListLit))) (EApp (EVar "otherProjectsReason") (EVar "why"))) (EApp (EApp (EVar "map") (EVar "unplacedReason")) (EApp (EApp (EVar "items") (ELit (LString "unplacedUses"))) (EVar "why")))) (EApp (EVar "possibleReason") (EVar "why")))))))
+(DFunDef false "incompleteLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "incomplete"))) (EVar "doc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EVar "map") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "INCOMPLETE: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "limitReason") (EVar "why")) (EApp (EVar "unparsedReason") (EVar "why"))) (EIf (EApp (EApp (EVar "isSet") (ELit (LString "fileLimitReached"))) (EVar "why")) (EListLit (ELit (LString "the project has more files than one call reads"))) (EListLit))) (EApp (EVar "otherProjectsReason") (EVar "why"))) (EApp (EVar "unresolvedReason") (EVar "why"))) (EApp (EVar "withoutNameReason") (EVar "why"))) (EApp (EApp (EVar "map") (EVar "unplacedReason")) (EApp (EApp (EVar "items") (ELit (LString "unplacedUses"))) (EVar "why")))) (EApp (EVar "possibleReason") (EVar "why")))))))
 (DTypeSig false "limitReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "limitReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "intField") (ELit (LString "limitReached"))) (EVar "why")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "shown")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these are the first ")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "; pass a larger `limit` for more")))))))
 (DTypeSig false "unparsedReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "unparsedReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "unparsedFiles"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "total") (EApp (EApp (EVar "countField") (ELit (LString "unparsedCount"))) (EVar "why"))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "total") (EApp (EVar "length") (EVar "files"))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EBinOp "-" (EVar "total") (EApp (EVar "length") (EVar "files"))))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "nothing is known of what is in files that do not parse: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "filterMap") (EVar "asString")) (EVar "files"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "")))))))))
 (DTypeSig false "otherProjectsReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "otherProjectsReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "otherProjects"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "dirs") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these directories are projects of their own and were not searched; pass one as `file`: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "filterMap") (EVar "asString")) (EVar "dirs"))))) (ELit (LString "")))))))
+(DTypeSig false "unresolvedReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "unresolvedReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "unresolvedNames"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "places") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "what this name means at these places is not known, so they may be further uses: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "locationText")) (EVar "places"))))) (ELit (LString "")))))))
+(DTypeSig false "withoutNameReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "withoutNameReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "usesWithoutName"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "forms") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "uses that do not write the name are not listed: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "filterMap") (EVar "asString")) (EVar "forms"))))) (ELit (LString "")))))))
 (DTypeSig false "unplacedReason" (TyFun (TyCon "Json") (TyCon "String")))
 (DFunDef false "unplacedReason" ((PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "count"))) (EVar "row"))) (ELit (LString "more use"))))) (ELit (LString " somewhere in "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "uri"))) (EVar "row")))) (ELit (LString " lines "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "firstLine"))) (EVar "row")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "lastLine"))) (EVar "row")))) (ELit (LString ""))))
 (DTypeSig false "possibleReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
@@ -694,13 +714,17 @@ referenceLine (uses@(first :: _)) =
 (DTypeSig false "methodRange" (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "methodRange" ((PVar "row")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (ELit (LString "method"))) (EVar "row"))) (EVar "rangeText")))
 (DTypeSig false "incompleteLines" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "incompleteLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "incomplete"))) (EVar "doc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "INCOMPLETE: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "limitReason") (EVar "why")) (EApp (EVar "unparsedReason") (EVar "why"))) (EIf (EApp (EApp (EVar "isSet") (ELit (LString "fileLimitReached"))) (EVar "why")) (EListLit (ELit (LString "the project has more files than one call reads"))) (EListLit))) (EApp (EVar "otherProjectsReason") (EVar "why"))) (EApp (EApp (EMethodRef "map") (EVar "unplacedReason")) (EApp (EApp (EVar "items") (ELit (LString "unplacedUses"))) (EVar "why")))) (EApp (EVar "possibleReason") (EVar "why")))))))
+(DFunDef false "incompleteLines" ((PVar "doc")) (EMatch (EApp (EApp (EVar "get") (ELit (LString "incomplete"))) (EVar "doc")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "why")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "reason")) (EBinOp "++" (EBinOp "++" (ELit (LString "INCOMPLETE: ")) (EApp (EVar "$core.display") (EVar "reason"))) (ELit (LString ""))))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "limitReason") (EVar "why")) (EApp (EVar "unparsedReason") (EVar "why"))) (EIf (EApp (EApp (EVar "isSet") (ELit (LString "fileLimitReached"))) (EVar "why")) (EListLit (ELit (LString "the project has more files than one call reads"))) (EListLit))) (EApp (EVar "otherProjectsReason") (EVar "why"))) (EApp (EVar "unresolvedReason") (EVar "why"))) (EApp (EVar "withoutNameReason") (EVar "why"))) (EApp (EApp (EMethodRef "map") (EVar "unplacedReason")) (EApp (EApp (EVar "items") (ELit (LString "unplacedUses"))) (EVar "why")))) (EApp (EVar "possibleReason") (EVar "why")))))))
 (DTypeSig false "limitReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "limitReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "intField") (ELit (LString "limitReached"))) (EVar "why")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "shown")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these are the first ")) (EApp (EVar "$core.display") (EVar "shown"))) (ELit (LString "; pass a larger `limit` for more")))))))
 (DTypeSig false "unparsedReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "unparsedReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "unparsedFiles"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "files") () (EBlock (DoLet false false (PVar "total") (EApp (EApp (EVar "countField") (ELit (LString "unparsedCount"))) (EVar "why"))) (DoLet false false (PVar "more") (EIf (EBinOp ">" (EVar "total") (EApp (EMethodRef "length") (EVar "files"))) (EBinOp "++" (EBinOp "++" (ELit (LString " and ")) (EApp (EVar "$core.display") (EBinOp "-" (EVar "total") (EApp (EMethodRef "length") (EVar "files"))))) (ELit (LString " more"))) (ELit (LString "")))) (DoExpr (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "nothing is known of what is in files that do not parse: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "filterMap") (EVar "asString")) (EVar "files"))))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "more"))) (ELit (LString "")))))))))
 (DTypeSig false "otherProjectsReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "otherProjectsReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "otherProjects"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "dirs") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "these directories are projects of their own and were not searched; pass one as `file`: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "filterMap") (EVar "asString")) (EVar "dirs"))))) (ELit (LString "")))))))
+(DTypeSig false "unresolvedReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "unresolvedReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "unresolvedNames"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "places") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "what this name means at these places is not known, so they may be further uses: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "locationText")) (EVar "places"))))) (ELit (LString "")))))))
+(DTypeSig false "withoutNameReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "withoutNameReason" ((PVar "why")) (EMatch (EApp (EApp (EVar "items") (ELit (LString "usesWithoutName"))) (EVar "why")) (arm (PList) () (EListLit)) (arm (PVar "forms") () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "uses that do not write the name are not listed: ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "filterMap") (EVar "asString")) (EVar "forms"))))) (ELit (LString "")))))))
 (DTypeSig false "unplacedReason" (TyFun (TyCon "Json") (TyCon "String")))
 (DFunDef false "unplacedReason" ((PVar "row")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EVar "counted") (EApp (EApp (EVar "countField") (ELit (LString "count"))) (EVar "row"))) (ELit (LString "more use"))))) (ELit (LString " somewhere in "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "textOr") (ELit (LString "?"))) (ELit (LString "uri"))) (EVar "row")))) (ELit (LString " lines "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "firstLine"))) (EVar "row")))) (ELit (LString "-"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "countField") (ELit (LString "lastLine"))) (EVar "row")))) (ELit (LString ""))))
 (DTypeSig false "possibleReason" (TyFun (TyCon "Json") (TyApp (TyCon "List") (TyCon "String"))))

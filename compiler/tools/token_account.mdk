@@ -9,7 +9,7 @@
 -- Matching also places what it can: a use the parse gave no position, and a field access
 -- whose name is not directly after its record.
 
-import frontend.ast.{Loc(..)}
+import frontend.ast.{Loc(..), locLine}
 import hash_map.{
   HashMap, get as hmGet, insertInPlace as hmSet, keys as hmKeys, new as hmNew,
   values as hmValues
@@ -22,9 +22,6 @@ import tools.refindex.{
 import tools.source_tokens.{Tok(..)}
 
 -- # Places
-
-locLine : Loc -> Int
-locLine (Loc _ line _ _ _) = line
 
 -- A line and column as one number, in source order.
 export

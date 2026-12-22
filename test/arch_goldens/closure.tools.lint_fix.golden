@@ -41,6 +41,7 @@ frontend.visibility
 support.char
 support.content_digest
 support.diag_codes
+support.foreign_names
 support.manifest
 support.opcount
 support.ordmap

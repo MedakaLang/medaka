@@ -162,7 +162,19 @@ ir.sexp deferNodeName "EDo" unspellable	1
 support.stage_count stagePrefix "[stage]\t" unspellable	1
 support.util fallthroughName "$fallthrough" unspellable	1
 support.util setRefName "$setRef" unspellable	1
+tools.agent_symbols kindName "constructor" spellable	1
+tools.agent_symbols kindName "effect" spellable	1
+tools.agent_symbols kindName "field" spellable	1
+tools.agent_symbols kindName "interface" spellable	1
+tools.agent_symbols kindName "method" spellable	1
+tools.agent_symbols kindName "type" spellable	1
+tools.agent_symbols kindName "value" spellable	1
 tools.doc headArgName "_" spellable	1
+tools.doc inventoryKindName "instance" spellable	1
+tools.doc inventoryKindName "interface" spellable	1
+tools.doc inventoryKindName "method" spellable	1
+tools.doc inventoryKindName "type" spellable	1
+tools.doc inventoryKindName "value" spellable	1
 tools.doctest EVar "debug" spellable	1
 tools.doctest engineName "eval" spellable	1
 tools.doctest engineName "native" spellable	1
@@ -234,6 +246,10 @@ tools.prop_runner lineDetailPrefix "" unspellable	1
 tools.prop_runner lineDetailPrefix "line \{intToString line}: " unspellable	1
 tools.prop_runner propLocPrefix "" unspellable	1
 tools.prop_runner propLocPrefix "\{target}:\{intToString line}: " unspellable	1
+tools.refindex attributeName "deprecated" spellable	1
+tools.refindex attributeName "inline" spellable	1
+tools.refindex attributeName "must_use" spellable	1
+tools.refindex attributeName "noinline" spellable	1
 tools.repl replWrapPrefix "__repl__ () = " unspellable	1
 tools.repl_session resultName "$replValue" unspellable	1
 tools.repl_vm expressionPrefix "main = " unspellable	1

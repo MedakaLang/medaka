@@ -69,6 +69,7 @@ kindAnnArg : KindAnn -> String
 kindAnnSource : KindAnn -> String
 kindAuthorityUnstamped : String -> Bool -> Option Loc -> KindAnn
 letBindName : LetBind -> String
+locLine : Loc -> Int
 lookupTab : TabKey -> List (TabKey, a) -> Option a
 mapAnnotsInFields : (Ty -> (Ty, Bool)) -> List RecPatField -> (List RecPatField, Bool)
 mapAnnotsInPat : (Ty -> (Ty, Bool)) -> Pat -> (Pat, Bool)

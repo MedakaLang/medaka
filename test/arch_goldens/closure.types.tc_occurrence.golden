@@ -8,6 +8,7 @@ frontend.resolve
 frontend.visibility
 support.char
 support.diag_codes
+support.foreign_names
 support.opcount
 support.ordmap
 support.path

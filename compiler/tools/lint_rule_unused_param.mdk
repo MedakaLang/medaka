@@ -2,6 +2,7 @@
 
 import driver.diagnostics.{Severity(..)}
 import frontend.ast.{
+  locLine,
   Decl(..),
   Expr(..),
   FunClause(..),
@@ -150,9 +151,6 @@ maxLine = 1073741824
 
 declPosRange : DeclPos -> (Int, Int)
 declPosRange d = (declPosLine d, declPosEndLine d)
-
-locLine : Loc -> Int
-locLine (Loc _ l _ _ _) = l
 
 -- The fix of every site of the binder.  An unused as-binder that is only ever
 -- written as one drops its `x@`.  Otherwise the sites are renamed.  No fix when

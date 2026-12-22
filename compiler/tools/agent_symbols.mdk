@@ -28,7 +28,7 @@ import driver.loader.{
   readDeps,
   rekeyImports,
 }
-import frontend.ast.{Decl(..), Loc(..)}
+import frontend.ast.{Decl(..), Loc(..), locLine}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parser.{parseWithPositionsOptPairs}
 import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
@@ -732,9 +732,6 @@ tokenAt src tokens line col = do
 export
 tokensOnLine : List Tok -> Int -> List Tok
 tokensOnLine tokens line = filter (t => locLine t.tkLoc == line + 1) tokens
-
-locLine : Loc -> Int
-locLine (Loc _ l _ _ _) = l
 
 locCol : Loc -> Int
 locCol (Loc _ _ c _ _) = c

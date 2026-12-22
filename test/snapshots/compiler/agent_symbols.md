@@ -1,5 +1,5 @@
 # META
-source_lines=1273
+source_lines=1436
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/agent_symbols.mdk — symbol search and navigation over one snapshot
@@ -13,10 +13,10 @@ stages=DESUGAR,MARK
 -- things are added to it here, both from the lexer's tokens:
 --   * a position is matched to a use by its token, so text in a comment or a string is
 --     never a symbol;
---   * a use the parse gives no position for (a constructor in a pattern, a constraint
---     head, a field label: `LooseUse`) is placed when its declaration holds exactly as
---     many unaccounted tokens of that name as it has such uses, all of one binder.
---     Otherwise it is reported as unplaced.
+--   * every identifier of a project's file is matched to what the index says of it
+--     (`tools/token_account.mdk`).  That places most uses the parse gives no position
+--     for; the others are reported as unplaced, and an identifier nothing accounts for
+--     makes an answer about a symbol so spelled incomplete.
 --
 -- A record field is chosen by its record's type, which the index does not have.  A
 -- field use answers with every field of that name whose module the file reaches
@@ -32,16 +32,23 @@ import driver.loader.{
   readDeps,
   rekeyImports,
 }
-import frontend.ast.{Decl(..), Loc(..)}
-import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.parser.{parseWithPositionsOpt}
-import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
-import list.{findMap, head, indexed, reverse, sort, sortOn, take, unique}
+import frontend.ast.{Decl(..), Loc(..), locLine}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import frontend.parser.{parseWithPositionsOptPairs}
+import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
+import hash_map.{
+  HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
+  new as hmNew, deleteInPlace as hmRemove
+}
+import list.{
+  findMap, head, indexed, reverse, sort, sortOn, take, takeWhile, unique
+}
 import string.{
   contains, endsWith, join, lines as textLines, split, startsWith, toLower, trim
 }
 import support.char.{isIdentChar}
 import support.path.{canonicalOrSelf, dirOf}
+import types.tc_occurrence.{binopDispatchMethod, unopMethod}
 import support.source_index.{
   SourceIndex,
   indexSource,
@@ -52,7 +59,7 @@ import support.source_index.{
 import tools.doc.{docsAbove}
 import tools.packed_index.{
   PackedIndex, bindersAtToken, defsOf, importSitesOf, looseUsesNamed,
-  looseUsesOf, occurrenceStarts, pack, usesOf
+  looseUsesOf, pack, usesOf
 }
 import tools.refindex.{
   DeclForm(..),
@@ -61,7 +68,9 @@ import tools.refindex.{
   LooseUse(..),
   RefIndex(..),
   SymbolSources(..),
+  binaryKey,
   buildSymbolIndex,
+  unaryKey,
   enumerateWithin,
   mkKey,
   nsCtor,
@@ -69,6 +78,11 @@ import tools.refindex.{
   nsField,
   nsMethod,
   nsTy,
+}
+export import tools.source_tokens.{Tok(..), identifierTokens}
+import tools.source_tokens.{identifiersAmong}
+import tools.token_account.{
+  Accounts, accountFile, applyMoves, memberTokens, newAccounts, placeKey
 }
 
 -- ── snapshots ────────────────────────────────────────────────────────────────
@@ -84,8 +98,10 @@ public export data Source = Source {
 -- [snRoot] is the project directory as the caller spelled it.  [snUnparsed] are the
 -- project files that hold no indexed declaration because they do not parse or cannot
 -- be read.  [snOthers] are the directories below [snRoot] that are projects of their
--- own.  [snWhole] is False when the directory walk stopped at its limit.  The last
--- three keep one file each, the last one asked about.
+-- own, and [snDependents] those of them that read this project.  [snWhole] is False
+-- when the directory walk stopped at its limit.  [snLeft] are the identifiers of
+-- project files that nothing in the index accounts for, by name.  The last three keep one file each, the last one asked
+-- about.
 export data Snapshot = Snapshot {
   snId : String,
   snRoot : String,
@@ -98,7 +114,11 @@ export data Snapshot = Snapshot {
   snByKey : HashMap String (List Symbol),
   snUnparsed : List String,
   snOthers : List String,
+  snDependents : List String,
   snWhole : Bool,
+  snAliases : HashMap String String,
+  snRenames : HashMap String (List String),
+  snLeft : HashMap String (List Site),
   snLines : Recent (Array String),
   snTokens : Recent (List Tok),
   snChars : Recent Text,
@@ -127,6 +147,7 @@ snapshotRoot snap = snap.snRoot
 public export data Coverage = Coverage {
   cvUnparsed : List String,
   cvOthers : List String,
+  cvDependents : List String,
   cvWhole : Bool,
 }
 
@@ -135,6 +156,7 @@ coverageOf : Snapshot -> Coverage
 coverageOf snap = Coverage {
   cvUnparsed = snap.snUnparsed,
   cvOthers = snap.snOthers,
+  cvDependents = snap.snDependents,
   cvWhole = snap.snWhole,
 }
 
@@ -241,6 +263,8 @@ data Gathered = Gathered {
 data Files = Files {
   flRows : List Gathered,
   flOthers : List String,
+  flDependents : List String,
+  flManifests : List (String, String),
   flWhole : Bool,
   flDeps : List (String, String),
 }
@@ -268,12 +292,44 @@ gatherFiles stdlibDir root =
         False
   let project = filesOf seen whole isOther False own
   let read = flatMap (filesOf seen whole (_ => False) True) (deps ++ [library])
+  let nested = allNested whole isDependency (reverse !others)
   Files {
     flRows = project ++ read,
     flOthers = reverse !others,
+    flDependents = filter (dependsOn root) nested,
+    flManifests =
+      map
+        (dir =>
+          let path = "\{dir}/medaka.toml"
+          (path, optionOr "" (okOf (readFile path))))
+        (root :: map (p => p.pkRoot) deps ++ nested),
     flWhole = !whole,
     flDeps = flatMap (p => p.pkDeps) (own :: deps),
   }
+
+-- The projects [dirs] and those below them.
+allNested : Ref Bool -> (String -> <IO> Bool) -> List String -> <IO> List String
+allNested whole isDependency = go
+  where
+    go dirs = flatMap below dirs
+    below dir =
+      let found = Ref []
+      let closed sub =
+        if fileExists "\{sub}/medaka.toml" then
+          if not (isDependency sub) then found := sub :: !found
+          True
+        else
+          False
+      let (_, complete) = enumerateWithin walkLimit closed dir
+      if not complete then whole := False
+      dir :: go (reverse !found)
+
+dependsOn : String -> String -> <IO> Bool
+dependsOn root dir =
+  let real = canonicalOrSelf root
+  any
+    (p => canonicalOrSelf p.pkRoot == real)
+    (dependencyPackages [canonicalOrSelf dir] (readDeps dir))
 
 -- The packages [deps] name, and theirs, each once.  [seen] holds real directories.
 dependencyPackages : List String -> List (String, String) -> <IO> List Package
@@ -324,8 +380,11 @@ digestOf root files =
       (buildFingerprint ()
         :: root
         :: map
-          (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
-          files.flRows))
+            ((path, text) => "\{path} \{hashStringHex text}")
+            files.flManifests
+          ++ map
+            (f => "\{f.gaPath} \{optionOr "?" (map hashStringHex f.gaText)}")
+            files.flRows))
 
 buildSnapshot : String -> String -> String -> Files -> <IO> Snapshot
 buildSnapshot stdlibDir root id files =
@@ -351,22 +410,32 @@ buildSnapshot stdlibDir root id files =
     ids
   let unparsed = Ref (map (f => f.gaPath) (filter unreadable files.flRows))
   let keyOf = importKeys stdlibDir sources byReal
+  let tally = newTally ()
+  let isOwn = path => any (s => not s.scLibrary) (hmGet path sources)
   let parse =
-    path src => match parseWithPositionsOpt src
-      None =>
-        unparsed := path :: !unparsed
-        None
-      Some (decls, positions) => Some (
-        rekeyImports (keyOf (hmGet path packages) path decls) decls,
-        positions,
-      )
+    path src =>
+      let (tokens, offsets) = tokenizeWithOffsetPairs src
+      match parseWithPositionsOptPairs src tokens offsets
+        None =>
+          unparsed := path :: !unparsed
+          None
+        Some (decls, positions) =>
+          if isOwn path then
+            hmSet path (identifiersAmong src tokens offsets) tally.tlTokens
+          Some (
+            rekeyImports (keyOf (hmGet path packages) path decls) decls,
+            positions,
+          )
   let index = buildSymbolIndex SymbolSources {
     siRead = path => map (s => s.scText) (hmGet path sources),
     siParse = parse,
+    siWalked = accountWalked tally,
     siRoots = roots,
     siProject = idsOf False ids,
     siLibrary = idsOf True ids,
   }
+  applyMoves tally.tlAccounts index
+  addUndeclared index tally.tlFiles tally.tlLeft
   let symbols = symbolsOf sources index
   Snapshot {
     snId = id,
@@ -380,11 +449,77 @@ buildSnapshot stdlibDir root id files =
     snByKey = groupSymbols symbols,
     snUnparsed = sort !unparsed,
     snOthers = files.flOthers,
+    snDependents = files.flDependents,
+    snAliases = index.aliases,
+    snRenames = index.renames,
+    snLeft = tally.tlLeft,
     snWhole = files.flWhole,
     snLines = Ref None,
     snTokens = Ref None,
     snChars = Ref None,
   }
+
+-- What matching the identifiers of the project's files to the index collects.
+-- [tlTokens] holds what the parse read of each file until the index has walked it.
+data Tally = Tally {
+  tlAccounts : Accounts,
+  tlFiles : HashMap String Unit,
+  tlTokens : HashMap String (List Tok),
+  tlLeft : HashMap String (List Site),
+}
+
+newTally : Unit -> Tally
+newTally () = Tally {
+  tlAccounts = newAccounts (),
+  tlFiles = hmNew (),
+  tlTokens = hmNew (),
+  tlLeft = hmNew (),
+}
+
+-- Match the identifiers of the file [path] to what [index], which has just walked it,
+-- says of them, which completes it with the places that gives.
+accountWalked : Tally -> RefIndex -> String -> Unit
+accountWalked tally index path = match hmGet path tally.tlTokens
+  None => ()
+  Some toks =>
+    hmRemove path tally.tlTokens
+    hmSet path () tally.tlFiles
+    -- [index.declared] is newest first, so this file's are at its front
+    let own = takeWhile (d => d.dcUri == path) index.declared
+    let members = filter (d => not d.dcExact) own
+    each
+      (t =>
+        let held = optionOr [] (hmGet t.tkText tally.tlLeft)
+        hmSet t.tkText (Site path t.tkLoc :: held) tally.tlLeft)
+      (accountFile tally.tlAccounts index path toks members)
+
+-- File in [left] each use in the files [project] of a name that nothing declares and
+-- the language does not have.  A field access is filed by its name alone, so it is one
+-- only when no record anywhere has the field.
+addUndeclared : RefIndex ->
+  HashMap String Unit ->
+  HashMap String (List Site) ->
+  Unit
+addUndeclared index project left =
+  let fields = hmNew ()
+  each (d => if d.dcNs == nsField then hmSet d.dcName () fields) index.declared
+  let undeclared key = match split "\t" key
+    ["?ext", ns, name] if not (isBuiltinName ns name)
+      && not (ns == nsField && isSome (hmGet name fields)) => Some name
+    _ => None
+  let add key path loc = match undeclared key
+    Some name if isSome (hmGet path project) =>
+      hmSet name (Site path loc :: optionOr [] (hmGet name left)) left
+    _ => ()
+  each
+    ((key, rows) =>
+      if isSome (undeclared key) then
+        each ((path, loc) => add key path loc) !rows)
+    (hmEntries index.refs)
+  each
+    ((_, rows) =>
+      each (u => add u.luKey u.luUri (Loc "" u.luFirst 0 u.luLast 0)) !rows)
+    (hmEntries index.looseIn)
 
 unreadable : Gathered -> Bool
 unreadable f = isNone f.gaText
@@ -579,58 +714,11 @@ resolveHandle session stdlibDir handle = match split ":" handle
 
 -- ── tokens ───────────────────────────────────────────────────────────────────
 
--- An identifier token.  [tkQualifier] marks an upper-case one a `.` follows, and
--- [tkLabel] one a `:` follows.
-public export data Tok = Tok {
-  tkText : String,
-  tkLoc : Loc,
-  tkQualifier : Bool,
-  tkLabel : Bool,
-}
-
--- The identifiers of a source, in order.  A comment or a string holds none; the
--- expression in a `\{…}` hole does.
-export
-identifierTokens : String -> List Tok
-identifierTokens src =
-  let index = indexSource src
-  let (tokens, offsets) = tokenizeWithOffsetPairs src
-  go index tokens offsets
-  where
-    go index (t :: ts) ((start, end) :: os) = match named t
-      Some (text, upper) => match locBetween index start end
-        Some loc =>
-          Tok {
-              tkText = text,
-              tkLoc = loc,
-              tkQualifier = upper && nextIs isDot ts,
-              tkLabel = nextIs isColon ts,
-            }
-            :: go index ts os
-        None => go index ts os
-      None => go index ts os
-    go _ _ _ = []
-    named (TIdent x) = Some (x, False)
-    named (TUpper x) = Some (x, True)
-    named _ = None
-    nextIs p (t :: _) = p t
-    nextIs _ [] = False
-    isDot TDot = True
-    isDot _ = False
-    isColon TColon = True
-    isColon _ = False
-
 tokensOf : Snapshot -> String -> List Tok
 tokensOf snap = recall snap snap.snTokens identifierTokens
 
 linesOf : Snapshot -> String -> Array String
 linesOf snap = recall snap snap.snLines (textLines >> arrayFromList)
-
-locBetween : SourceIndex -> Int -> Int -> Option Loc
-locBetween index start end = do
-  (sl, sc) <- offsetToSourcePosition index start
-  (el, ec) <- offsetToSourcePosition index end
-  Some (Loc "" sl sc el ec)
 
 -- The identifier at a zero-based line and UTF-16 column, its end included.
 export
@@ -648,9 +736,6 @@ tokenAt src tokens line col = do
 export
 tokensOnLine : List Tok -> Int -> List Tok
 tokensOnLine tokens line = filter (t => locLine t.tkLoc == line + 1) tokens
-
-locLine : Loc -> Int
-locLine (Loc _ l _ _ _) = l
 
 locCol : Loc -> Int
 locCol (Loc _ _ c _ _) = c
@@ -671,39 +756,58 @@ public export data Answer =
 -- What the identifier [tok] of the file [path] names.
 export
 targetAt : Snapshot -> String -> List Tok -> Tok -> Answer
-targetAt snap path tokens tok = match memberAt snap path tok
-  Some s => Names (OfSymbol s)
-  None =>
-    let keys = match bindersAtToken snap.snIndex path tok.tkLoc
-      [] => if tok.tkQualifier then [] else looseKeysAt snap path tokens tok
-      found => found
-    match keys
-      [] => NoName
-      _ => answerOf tok.tkText (flatMap (targetsOfKey snap path tok) keys)
+targetAt snap path _ tok = match (
+  bindersAtToken snap.snIndex path tok.tkLoc,
+  looseKeysAt snap path tok,
+)
+  ([], []) => NoName
+  ([], loose) =>
+    let targets = flatMap (targetsOfKey snap path tok) loose
+    let many =
+      "a declaration uses `\{tok.tkText}` for each of these, and which is meant here is not known"
+    match (loose, targets)
+      ([_], _) => answerOf tok many targets
+      (_, []) => NoName
+      _ => OneOf many targets
+  (keys, _) =>
+    answerOf
+      tok
+      "`\{tok.tkText}` is bound by more than one import"
+      (flatMap (targetsOfKey snap path tok) keys)
 
--- The constructor or field [tok] declares, when the index has no position for it.
-memberAt : Snapshot -> String -> Tok -> Option Symbol
-memberAt snap path tok =
-  let declaresIt s =
-    not s.syExact
-      && s.syName == tok.tkText
-      && declares path (locLine tok.tkLoc) s
-      && siteOrder (memberSite snap s)
-        == (path, locLine tok.tkLoc, locCol tok.tkLoc)
-      && siteOrder (memberSite snap s) /= siteOrder s.sySite
-  find declaresIt (toList snap.snSymbols)
+-- Every identifier of the project's files that nothing in the index accounts for, or
+-- that nothing declares.
+export
+leftOver : Snapshot -> List Site
+leftOver snap = ordered (flatMap snd (hmEntries snap.snLeft))
 
-answerOf : String -> List Target -> Answer
-answerOf name [] = Unbound name
-answerOf _ [t] = Names t
-answerOf name ts = OneOf (whyMany name ts) ts
+-- Whether the index cannot say what the identifier [tok] of [path] is.
+export
+isUnaccounted : Snapshot -> String -> Tok -> Bool
+isUnaccounted snap path tok =
+  any
+    ((Site at loc) => at == path && placeKey loc == placeKey tok.tkLoc)
+    (optionOr [] (hmGet tok.tkText snap.snLeft))
 
-whyMany : String -> List Target -> String
-whyMany name ts =
-  if all isField ts then
-    "`\{name}` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"
-  else
-    "`\{name}` is bound by more than one import"
+-- [why] is the reason for several targets that are not all fields.
+answerOf : Tok -> String -> List Target -> Answer
+answerOf tok _ [] = Unbound tok.tkText
+answerOf tok _ ts
+  | all isField ts && readsRef tok =
+    OneOf
+      "`.\{refField}` reads a `Ref`, or a record's field of that name; the type of what is before it decides"
+      ts
+answerOf _ _ [t] = Names t
+answerOf (Tok { tkText = name, ... }) why ts =
+  OneOf
+    (if all isField ts then
+      "`\{name}` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"
+    else
+      why)
+    ts
+
+readsRef : Tok -> Bool
+readsRef tok = tok.tkAfterDot && tok.tkText == refField
 
 isField : Target -> Bool
 isField (OfSymbol s) = s.syKind == KindField
@@ -762,61 +866,14 @@ visitModules imports seen order = go
 
 -- ── uses without a position ──────────────────────────────────────────────────
 
--- The declaration and name a set of loose uses share.  A use that says where it is
--- (`luAt`) needs no such search.
-data Group = Group {
-  gpUri : String,
-  gpFirst : Int,
-  gpLast : Int,
-  gpName : String,
-}
-
-groupOf : LooseUse -> Group
-groupOf u = Group {
-  gpUri = u.luUri,
-  gpFirst = u.luFirst,
-  gpLast = u.luLast,
-  gpName = u.luName,
-}
-
-inGroup : Group -> LooseUse -> Bool
-inGroup g u = isNone u.luAt && u.luFirst == g.gpFirst && u.luName == g.gpName
-
--- The loose uses of one declaration's name, and the tokens there that could be them:
--- those of that name no located occurrence accounts for.
-groupTokens : Snapshot -> List Tok -> Group -> (List LooseUse, List Tok)
-groupTokens snap tokens g =
-  let uses = filter (inGroup g) (looseUsesNamed snap.snIndex g.gpUri g.gpName)
-  let named =
-    filter
-      (t =>
-        t.tkText == g.gpName
-          && not t.tkQualifier
-          && g.gpFirst <= locLine t.tkLoc
-          && locLine t.tkLoc <= g.gpLast)
-      tokens
-  let taken = occurrenceStarts snap.snIndex g.gpUri g.gpFirst g.gpLast
-  (uses, filter (t => not (any (== placeOf t.tkLoc) taken)) named)
-
-placeOf : Loc -> (Int, Int)
-placeOf loc = (locLine loc, locCol loc)
-
--- The binders of the loose uses the token can be one of.
-looseKeysAt : Snapshot -> String -> List Tok -> Tok -> List String
-looseKeysAt snap path tokens tok =
+-- The binders of the uses the token may be one of.
+looseKeysAt : Snapshot -> String -> Tok -> List String
+looseKeysAt snap path tok =
   let line = locLine tok.tkLoc
-  let here =
-    filter
-      (u => isNone u.luAt && u.luFirst <= line && line <= u.luLast)
-      (looseUsesNamed snap.snIndex path tok.tkText)
-  match here
-    [] => []
-    u :: _ =>
-      let (uses, free) = groupTokens snap tokens (groupOf u)
-      if any (t => placeOf t.tkLoc == placeOf tok.tkLoc) free then
-        unique (map (x => x.luKey) uses)
-      else
-        []
+  looseUsesNamed snap.snIndex path tok.tkText
+    |> filter (u => isNone u.luAt && u.luFirst <= line && line <= u.luLast)
+    |> map (u => u.luKey)
+    |> unique
 
 -- ── definition ───────────────────────────────────────────────────────────────
 
@@ -832,9 +889,7 @@ definitionSite snap (OfSymbol s)
 -- The binding sites of a local whose place is known.
 localSites : Snapshot -> String -> List Site
 localSites snap key =
-  let binders = filter (u => u.luBinder) (looseUsesOf snap.snIndex key)
-  let (placed, _) = placeLoose snap key binders
-  ordered (filter isPlaced (map siteOf (defsOf snap.snIndex key)) ++ placed)
+  ordered (filter isPlaced (map siteOf (defsOf snap.snIndex key)))
 
 isPlaced : Site -> Bool
 isPlaced (Site _ loc) = locLine loc > 0
@@ -846,62 +901,149 @@ export
 siteOrder : Site -> (String, Int, Int)
 siteOrder (Site path loc) = (path, locLine loc, locCol loc)
 
--- The own token of a constructor or field the parse placed at its type's name: the
--- first one of that name in the declaration, past the type's own.  A short-form record
--- writes its constructor nowhere else, so the type's name stays the answer.
-memberSite : Snapshot -> Symbol -> Site
-memberSite snap s =
+-- The own tokens of a constructor or field the parse placed at its type's name: a
+-- field has one in each variant that declares it.  A short-form record writes its
+-- constructor nowhere, so the type's name stays the answer.
+memberSites : Snapshot -> Symbol -> List Site
+memberSites snap s =
   let (Site path loc) = s.sySite
-  let candidate t =
-    t.tkText == s.syName
-      && s.syFirst <= locLine t.tkLoc
-      && locLine t.tkLoc <= s.syLast
-      && placeOf t.tkLoc /= placeOf loc
-      && (t.tkLabel || s.syKind == KindConstructor && not t.tkQualifier)
-  match find candidate (tokensOf snap path)
-    Some t => Site path t.tkLoc
-    None => s.sySite
+  let ns = if s.syKind == KindField then nsField else nsCtor
+  match memberTokens (tokensOf snap path) ns s.syName s.syFirst s.syLast loc
+    [] => [s.sySite]
+    toks => map (t => Site path t.tkLoc) toks
+
+memberSite : Snapshot -> Symbol -> Site
+memberSite snap s = optionOr s.sySite (head (memberSites snap s))
 
 -- ── references ───────────────────────────────────────────────────────────────
 
 -- [rfSites] are certain.  [rfUnplaced] counts uses by the declaration they are in,
 -- whose own position is not known; [rfPossible] counts field accesses that may read
 -- this field or another of its name.  [rfImports] are the import members naming it.
+-- [rfUnaccounted] are identifiers spelled as the target whose meaning is not known, and
+-- [rfSpellings] the forms of syntax that apply it without its name.  [rfOperators] are
+-- the operators that call it, which do not write its name either: a rename leaves them.
 public export data References = References {
   rfSites : List Site,
+  rfOperators : List Site,
   rfImports : List Site,
   rfUnplaced : List (Site, Int),
   rfPossible : Int,
+  rfUnaccounted : List Site,
+  rfSpellings : List String,
 }
 
 noReferences : References
-noReferences =
-  References { rfSites = [], rfImports = [], rfUnplaced = [], rfPossible = 0 }
+noReferences = References {
+  rfSites = [],
+  rfOperators = [],
+  rfImports = [],
+  rfUnplaced = [],
+  rfPossible = 0,
+  rfUnaccounted = [],
+  rfSpellings = [],
+}
 
 -- Every use of [target] in the project, with its declaration sites and the clause heads
 -- of its `impl`s when [withDefinition].  Library files are not searched.
 export
 references : Snapshot -> Bool -> Target -> References
-references snap withDefinition (OfLocal key _) =
-  usesOfKey snap withDefinition None key
-references snap withDefinition (OfSymbol s) =
-  if s.syKind == KindField then
-    fieldReferences snap withDefinition s
-  else
-    usesOfKey snap withDefinition (Some s) s.syKey
+references snap withDefinition target =
+  let found = match target
+    OfLocal key _ => usesOfKey snap withDefinition None key
+    OfSymbol s =>
+      if s.syKind == KindField then
+        fieldReferences snap withDefinition s
+      else
+        usesOfKey snap withDefinition (Some s) s.syKey
+  let unknown = unaccounted snap target
+  let places = hmNew ()
+  each (s => hmSet (siteKey s) () places) unknown
+  { found |
+    rfSites = filter (s => isNone (hmGet (siteKey s) places)) found.rfSites,
+    rfUnaccounted = unknown,
+    rfOperators = operatorSites snap target,
+    rfSpellings = spellingsOf target,
+  }
+
+siteKey : Site -> String
+siteKey (Site path loc) = "\{path}\t\{intToString (placeKey loc)}"
+
+-- The identifiers of the project spelled as [target], under any name an import gives
+-- it, that the index does not account for or finds no declaration of.
+export
+unaccounted : Snapshot -> Target -> List Site
+unaccounted snap (OfLocal key name) =
+  let files = map ((Site path _) => path) (localSites snap key)
+  filter
+    ((Site path _) => any (== path) files)
+    (optionOr [] (hmGet name snap.snLeft))
+unaccounted snap (OfSymbol s) =
+  let names = s.syName :: optionOr [] (hmGet s.syKey snap.snRenames)
+  ordered
+    (flatMap (name => optionOr [] (hmGet name snap.snLeft)) (unique names))
+
+-- A name of the language itself, which no source declares.
+export
+isBuiltinName : String -> String -> Bool
+isBuiltinName ns name
+  | ns == nsTy = contains' name primitiveTypes
+  | ns == nsCtor = contains' name primitiveConstructors
+  | ns == nsEffect = contains' name builtInEffects
+  | ns == nsField = name == refField
+  | otherwise = False
+  where
+    contains' x xs = any (== x) xs
+
+-- The field that reads a `Ref`.
+refField : String
+refField = "value"
+
+-- The forms of syntax that apply a prelude function without writing its name.
+spellingsOf : Target -> List String
+spellingsOf (OfSymbol s)
+  | s.syModule == "core" = toList (syntaxOf s.syName)
+spellingsOf _ = []
+
+-- The operators of the project that call a prelude method.
+operatorSites : Snapshot -> Target -> List Site
+operatorSites snap (OfSymbol s)
+  | s.syModule == "core" =
+    operatorsOf s.syName
+      |> flatMap (key => map siteOf (usesOf snap.snIndex key))
+      |> filter isPlaced
+      |> ordered
+operatorSites _ _ = []
+
+-- The keys of the operators that dispatch through the prelude method [name].
+operatorsOf : String -> List String
+operatorsOf name =
+  let calls method op = method op == Some name
+  let binary = filter (calls binopDispatchMethod) [
+    "==", "/=", "<", ">", "<=", ">=", "++", "+", "-", "*", "/", "%"
+  ]
+  map binaryKey binary ++ map unaryKey (filter (calls unopMethod) ["-"])
+
+syntaxOf : String -> Option String
+syntaxOf ("andThen" | "pure") = Some "`do` blocks"
+syntaxOf ("deferThen" | "deferPure") = Some "`defer` blocks"
+syntaxOf "display" = Some "`\\{…}` in strings"
+syntaxOf "fromEntries" = Some "`Name { … }` literals"
+syntaxOf "fromInt" = Some "number literals"
+syntaxOf ("index" | "slice" | "sliceInclusiveEnd") = Some "`e[…]`"
+syntaxOf ("arbitrary" | "shrink") = Some "`prop` parameters"
+syntaxOf _ = None
 
 usesOfKey : Snapshot -> Bool -> Option Symbol -> String -> References
 usesOfKey snap withDefinition symbol key =
   let index = snap.snIndex
   let declared = if withDefinition then declarationSites snap symbol key else []
   let (placed, unnamed) = partitionSites snap (map siteOf (usesOf index key))
-  let (loose, unplaced) =
-    placeLoose snap key (filter (u => not u.luBinder) (looseUsesOf index key))
-  References {
+  let (loose, unplaced) = splitLoose snap (looseUsesOf index key)
+  { noReferences |
     rfSites = ordered (declared ++ placed ++ loose),
     rfImports = ordered (map siteOf (importSitesOf index key)),
     rfUnplaced = map (s => (s, 1)) unnamed ++ unplaced,
-    rfPossible = 0,
   }
 
 ordered : List Site -> List Site
@@ -921,7 +1063,7 @@ declarationSites snap (Some s) key =
     if s.syExact then
       map siteOf (defsOf snap.snIndex key)
     else
-      [memberSite snap s]
+      memberSites snap s
   filter (inProjectSite snap) sites
 
 inProjectSite : Snapshot -> Site -> Bool
@@ -973,42 +1115,30 @@ allBetween p start end = go start
   where
     go i = i >= end || p i && go (i + 1)
 
--- The tokens of the loose uses of [key] where they are certain, and the declarations
--- where they are not, with how many each holds.
-placeLoose : Snapshot ->
-  String ->
-  List LooseUse ->
-  (List Site, List (Site, Int))
-placeLoose snap key uses =
+-- The labels a variable's token stands for, and the uses no token was found for, by the
+-- lines of their declaration with how many each holds.
+splitLoose : Snapshot -> List LooseUse -> (List Site, List (Site, Int))
+splitLoose snap uses =
   let own = filter (u => inProject snap u.luUri) uses
-  let located = filterMap (u => map (Site u.luUri) u.luAt) own
-  let placed = Ref []
-  let unplaced = Ref []
+  let counts = hmNew ()
+  let order = Ref []
   each
-    (g =>
-      let (sharing, free) = groupTokens snap (tokensOf snap g.gpUri) g
-      if length sharing == length free
-        && not (any (u => u.luKey /= key) sharing) then
-        placed := map (t => Site g.gpUri t.tkLoc) free ++ !placed
-      else
-        let site = Site g.gpUri (Loc "" g.gpFirst 0 g.gpLast 0)
-        let held = count (u => u.luKey == key) sharing
-        unplaced := (site, held) :: !unplaced)
-    (groupsOf (filter (u => isNone u.luAt) own))
-  (located ++ !placed, reverse !unplaced)
-
-groupsOf : List LooseUse -> List Group
-groupsOf uses =
-  let seen = hmNew ()
-  filterMap
     (u =>
-      let id = "\{u.luUri}\t\{intToString u.luFirst}\t\{u.luName}"
-      match hmGet id seen
-        Some _ => None
-        None =>
-          hmSet id () seen
-          Some (groupOf u))
-    uses
+      if isNone u.luAt then
+        let site = Site u.luUri (Loc "" u.luFirst 0 u.luLast 0)
+        let id = siteKey site
+        match hmGet id counts
+          Some n => hmSet id (n + 1) counts
+          None =>
+            order := site :: !order
+            hmSet id 1 counts)
+    own
+  (
+    filterMap (u => map (Site u.luUri) u.luAt) own,
+    map
+      (site => (site, optionOr 0 (hmGet (siteKey site) counts)))
+      (reverse !order),
+  )
 
 -- A field's uses are filed by name in each module's own index, so every project file is
 -- asked, and a file that reaches another field of the name counts as possible.
@@ -1039,18 +1169,20 @@ fieldReferences snap withDefinition s =
       hmSet path b answers
       b
   let sites = flatMap (r => r.rfSites) filed
-  let mine = filter ((Site path _) => certain path == [s.syOrdinal]) sites
+  let mayReadRef = if s.syName == refField then followsDot snap else _ => False
+  let mine =
+    filter
+      ((site@(Site path _)) =>
+        certain path == [s.syOrdinal] && not (mayReadRef site))
+      sites
   let shared =
     filter
-      ((Site path _) =>
+      ((site@(Site path _)) =>
         let c = certain path
-        length c > 1 && any (== s.syOrdinal) c)
+        (length c > 1 || mayReadRef site) && any (== s.syOrdinal) c)
       sites
   let declared =
-    if withDefinition then
-      filter (inProjectSite snap) (toList (definitionSite snap (OfSymbol s)))
-    else
-      []
+    if withDefinition then declarationSites snap (Some s) s.syKey else []
   { noReferences |
     rfSites = ordered (declared ++ mine),
     rfUnplaced =
@@ -1059,6 +1191,12 @@ fieldReferences snap withDefinition s =
         (flatMap (r => r.rfUnplaced) filed),
     rfPossible = length shared,
   }
+
+followsDot : Snapshot -> Site -> Bool
+followsDot snap (Site path loc) =
+  any
+    (t => t.tkAfterDot && placeKey t.tkLoc == placeKey loc)
+    (tokensOf snap path)
 
 -- ── implementations ──────────────────────────────────────────────────────────
 
@@ -1079,11 +1217,36 @@ export
 implementations : Snapshot -> Symbol -> Option (List Implementation)
 implementations snap s = match s.syKind
   KindInterface => Some (instances snap (i => i.isIface == s.syKey) None)
-  KindType => Some (instances snap (i => any (== s.syKey) i.isTypes) None)
+  KindType =>
+    let named = headOfAlias snap s.syKey
+    let isIt key = headOfAlias snap key == named
+    Some (instances snap (i => any isIt i.isTypes) None)
   KindMethod =>
     let iface = mkKey s.syModule nsTy (optionOr "" s.syOwner)
     Some (instances snap (i => i.isIface == iface) (Some s.syName))
   _ => None
+
+-- The symbols an `impl` of [s] names in its header: the interface, for a method.
+export
+implSubjects : Snapshot -> Symbol -> List Symbol
+implSubjects snap s = match s.syOwner
+  Some owner if s.syKind == KindMethod =>
+    filter
+      (o => o.syKind == KindInterface)
+      (optionOr [] (hmGet (mkKey s.syModule nsTy owner) snap.snByKey))
+  _ => [s]
+
+-- The type an alias stands for, through any other alias; another type's own key.
+headOfAlias : Snapshot -> String -> String
+headOfAlias snap = go aliasLimit
+  where
+    go fuel key = match hmGet key snap.snAliases
+      Some head if fuel > 0 => go (fuel - 1) head
+      _ => key
+
+-- An alias of itself is an error the compiler reports; this only ends on it.
+aliasLimit : Int
+aliasLimit = 100
 
 instances : Snapshot ->
   (ImplSite -> Bool) ->
@@ -1279,20 +1442,25 @@ sliceLines rows first last =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
 (DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "canonicalPathId" false) (mem "deriveProject" false) (mem "moduleFileOf" false) (mem "projectDirOf" false) (mem "readDeps" false) (mem "rekeyImports" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "indexed" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "locLine" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOptPairs" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "builtInEffects" false) (mem "primitiveConstructors" false) (mem "primitiveTypes" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew") (mem "deleteInPlace" false "hmRemove"))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "indexed" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "takeWhile" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false "textLines") (mem "split" false) (mem "startsWith" false) (mem "toLower" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
-(DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "occurrenceStarts" false) (mem "pack" false) (mem "usesOf" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "SymbolSources" true) (mem "buildSymbolIndex" false) (mem "enumerateWithin" false) (mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
+(DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "pack" false) (mem "usesOf" false))))
+(DUse false (UseGroup ("tools" "refindex") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "SymbolSources" true) (mem "binaryKey" false) (mem "buildSymbolIndex" false) (mem "unaryKey" false) (mem "enumerateWithin" false) (mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
+(DUse true (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
+(DUse false (UseGroup ("tools" "source_tokens") ((mem "identifiersAmong" false))))
+(DUse false (UseGroup ("tools" "token_account") ((mem "Accounts" false) (mem "accountFile" false) (mem "applyMoves" false) (mem "memberTokens" false) (mem "newAccounts" false) (mem "placeKey" false))))
 (DData Public "Source" () ((variant "Source" (ConNamed (field "scPath" (TyCon "String")) (field "scModule" (TyCon "String")) (field "scText" (TyCon "String")) (field "scLibrary" (TyCon "Bool"))))) ())
-(DData Abstract "Snapshot" () ((variant "Snapshot" (ConNamed (field "snId" (TyCon "String")) (field "snRoot" (TyCon "String")) (field "snIndex" (TyCon "PackedIndex")) (field "snImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "snImports" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snSources" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Source"))) (field "snByReal" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snSymbols" (TyApp (TyCon "Array") (TyCon "Symbol"))) (field "snByKey" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Symbol")))) (field "snUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "snOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "snWhole" (TyCon "Bool")) (field "snLines" (TyApp (TyCon "Recent") (TyApp (TyCon "Array") (TyCon "String")))) (field "snTokens" (TyApp (TyCon "Recent") (TyApp (TyCon "List") (TyCon "Tok")))) (field "snChars" (TyApp (TyCon "Recent") (TyCon "Text")))))) ())
+(DData Abstract "Snapshot" () ((variant "Snapshot" (ConNamed (field "snId" (TyCon "String")) (field "snRoot" (TyCon "String")) (field "snIndex" (TyCon "PackedIndex")) (field "snImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "snImports" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snSources" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Source"))) (field "snByReal" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snSymbols" (TyApp (TyCon "Array") (TyCon "Symbol"))) (field "snByKey" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Symbol")))) (field "snUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "snOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "snDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "snWhole" (TyCon "Bool")) (field "snAliases" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snRenames" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site")))) (field "snLines" (TyApp (TyCon "Recent") (TyApp (TyCon "Array") (TyCon "String")))) (field "snTokens" (TyApp (TyCon "Recent") (TyApp (TyCon "List") (TyCon "Tok")))) (field "snChars" (TyApp (TyCon "Recent") (TyCon "Text")))))) ())
 (DTypeAlias false "Recent" ("a") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyVar "a")))))
 (DTypeSig false "recall" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Recent") (TyVar "a")) (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyCon "String") (TyVar "a"))))))
 (DFunDef false "recall" ((PVar "snap") (PVar "recent") (PVar "make") (PVar "path")) (EMatch (EUnOp "!" (EVar "recent")) (arm (PCon "Some" (PTuple (PVar "held") (PVar "value"))) ((GBool (EBinOp "==" (EVar "held") (EVar "path")))) (EVar "value")) (arm PWild () (EBlock (DoLet false false (PVar "value") (EApp (EVar "make") (EApp (EApp (EVar "textOf") (EVar "snap")) (EVar "path")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "recent")) (EApp (EVar "Some") (ETuple (EVar "path") (EVar "value"))))) (DoExpr (EVar "value"))))))
@@ -1300,9 +1468,9 @@ sliceLines rows first last =
 (DFunDef false "snapshotId" ((PVar "snap")) (EFieldAccess (EVar "snap") "snId"))
 (DTypeSig true "snapshotRoot" (TyFun (TyCon "Snapshot") (TyCon "String")))
 (DFunDef false "snapshotRoot" ((PVar "snap")) (EFieldAccess (EVar "snap") "snRoot"))
-(DData Public "Coverage" () ((variant "Coverage" (ConNamed (field "cvUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "cvOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "cvWhole" (TyCon "Bool"))))) ())
+(DData Public "Coverage" () ((variant "Coverage" (ConNamed (field "cvUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "cvOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "cvDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "cvWhole" (TyCon "Bool"))))) ())
 (DTypeSig true "coverageOf" (TyFun (TyCon "Snapshot") (TyCon "Coverage")))
-(DFunDef false "coverageOf" ((PVar "snap")) (ERecordCreate "Coverage" ((fa "cvUnparsed" (EFieldAccess (EVar "snap") "snUnparsed")) (fa "cvOthers" (EFieldAccess (EVar "snap") "snOthers")) (fa "cvWhole" (EFieldAccess (EVar "snap") "snWhole")))))
+(DFunDef false "coverageOf" ((PVar "snap")) (ERecordCreate "Coverage" ((fa "cvUnparsed" (EFieldAccess (EVar "snap") "snUnparsed")) (fa "cvOthers" (EFieldAccess (EVar "snap") "snOthers")) (fa "cvDependents" (EFieldAccess (EVar "snap") "snDependents")) (fa "cvWhole" (EFieldAccess (EVar "snap") "snWhole")))))
 (DData Public "Site" () ((variant "Site" (ConPos (TyCon "String") (TyCon "Loc")))) ())
 (DData Public "SymbolKind" () ((variant "KindValue" (ConPos)) (variant "KindType" (ConPos)) (variant "KindInterface" (ConPos)) (variant "KindConstructor" (ConPos)) (variant "KindField" (ConPos)) (variant "KindMethod" (ConPos)) (variant "KindEffect" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "SymbolKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "KindValue") (PCon "KindValue")) () (EVar "True")) (arm (PTuple (PCon "KindType") (PCon "KindType")) () (EVar "True")) (arm (PTuple (PCon "KindInterface") (PCon "KindInterface")) () (EVar "True")) (arm (PTuple (PCon "KindConstructor") (PCon "KindConstructor")) () (EVar "True")) (arm (PTuple (PCon "KindField") (PCon "KindField")) () (EVar "True")) (arm (PTuple (PCon "KindMethod") (PCon "KindMethod")) () (EVar "True")) (arm (PTuple (PCon "KindEffect") (PCon "KindEffect")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1330,9 +1498,13 @@ sliceLines rows first last =
 (DFunDef false "snapshotOf" ((PVar "session") (PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "gatherFiles") (EVar "stdlibDir")) (EVar "root"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "digestOf") (EVar "root")) (EVar "files"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")) (EBinOp "==" (EFieldAccess (EVar "s") "snRoot") (EVar "root"))))) (EUnOp "!" (EVar "session"))) (arm (PCon "Some" (PVar "snap")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session")))))) (DoExpr (EVar "snap")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "keptSnapshots") (ELit (LInt 1)))) (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snRoot") (EVar "root")))) (EUnOp "!" (EVar "session")))))) (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "buildSnapshot") (EVar "stdlibDir")) (EVar "root")) (EVar "id")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EUnOp "!" (EVar "session"))))) (DoExpr (EVar "snap"))))))))
 (DData Private "Package" () ((variant "Package" (ConNamed (field "pkRoot" (TyCon "String")) (field "pkDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DData Private "Gathered" () ((variant "Gathered" (ConNamed (field "gaPath" (TyCon "String")) (field "gaReal" (TyCon "String")) (field "gaPackage" (TyCon "Package")) (field "gaLibrary" (TyCon "Bool")) (field "gaText" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DData Private "Files" () ((variant "Files" (ConNamed (field "flRows" (TyApp (TyCon "List") (TyCon "Gathered"))) (field "flOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "flWhole" (TyCon "Bool")) (field "flDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
+(DData Private "Files" () ((variant "Files" (ConNamed (field "flRows" (TyApp (TyCon "List") (TyCon "Gathered"))) (field "flOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "flDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "flManifests" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "flWhole" (TyCon "Bool")) (field "flDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DTypeSig false "gatherFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Files")))))
-(DFunDef false "gatherFiles" ((PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "own") (ERecordCreate "Package" ((fa "pkRoot" (EVar "root")) (fa "pkDeps" (EApp (EVar "readDeps") (EVar "root")))))) (DoLet false false (PVar "deps") (EApp (EApp (EVar "dependencyPackages") (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root")))) (EFieldAccess (EVar "own") "pkDeps"))) (DoLet false false (PVar "library") (ERecordCreate "Package" ((fa "pkRoot" (EVar "stdlibDir")) (fa "pkDeps" (EListLit))))) (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "whole") (EApp (EVar "Ref") (EVar "True"))) (DoLet false false (PVar "others") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "isDependency") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "p") "pkRoot")) (EVar "real")))) (EVar "deps")))))) (DoLet false false (PVar "isOther") (ELam ((PVar "dir")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EApp (EVar "not") (EApp (EVar "isDependency") (EVar "dir")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "others")) (EBinOp "::" (EVar "dir") (EUnOp "!" (EVar "others"))))) (DoExpr (EVar "True"))) (EVar "False")))) (DoLet false false (PVar "project") (EApp (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (EVar "isOther")) (EVar "False")) (EVar "own"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (ELam (PWild) (EVar "False"))) (EVar "True"))) (EBinOp "++" (EVar "deps") (EListLit (EVar "library"))))) (DoExpr (ERecordCreate "Files" ((fa "flRows" (EBinOp "++" (EVar "project") (EVar "read"))) (fa "flOthers" (EApp (EVar "reverse") (EUnOp "!" (EVar "others")))) (fa "flWhole" (EUnOp "!" (EVar "whole"))) (fa "flDeps" (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "pkDeps"))) (EBinOp "::" (EVar "own") (EVar "deps")))))))))
+(DFunDef false "gatherFiles" ((PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "own") (ERecordCreate "Package" ((fa "pkRoot" (EVar "root")) (fa "pkDeps" (EApp (EVar "readDeps") (EVar "root")))))) (DoLet false false (PVar "deps") (EApp (EApp (EVar "dependencyPackages") (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root")))) (EFieldAccess (EVar "own") "pkDeps"))) (DoLet false false (PVar "library") (ERecordCreate "Package" ((fa "pkRoot" (EVar "stdlibDir")) (fa "pkDeps" (EListLit))))) (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "whole") (EApp (EVar "Ref") (EVar "True"))) (DoLet false false (PVar "others") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "isDependency") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "p") "pkRoot")) (EVar "real")))) (EVar "deps")))))) (DoLet false false (PVar "isOther") (ELam ((PVar "dir")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EApp (EVar "not") (EApp (EVar "isDependency") (EVar "dir")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "others")) (EBinOp "::" (EVar "dir") (EUnOp "!" (EVar "others"))))) (DoExpr (EVar "True"))) (EVar "False")))) (DoLet false false (PVar "project") (EApp (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (EVar "isOther")) (EVar "False")) (EVar "own"))) (DoLet false false (PVar "read") (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (ELam (PWild) (EVar "False"))) (EVar "True"))) (EBinOp "++" (EVar "deps") (EListLit (EVar "library"))))) (DoLet false false (PVar "nested") (EApp (EApp (EApp (EVar "allNested") (EVar "whole")) (EVar "isDependency")) (EApp (EVar "reverse") (EUnOp "!" (EVar "others"))))) (DoExpr (ERecordCreate "Files" ((fa "flRows" (EBinOp "++" (EVar "project") (EVar "read"))) (fa "flOthers" (EApp (EVar "reverse") (EUnOp "!" (EVar "others")))) (fa "flDependents" (EApp (EApp (EVar "filter") (EApp (EVar "dependsOn") (EVar "root"))) (EVar "nested"))) (fa "flManifests" (EApp (EApp (EVar "map") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (ETuple (EVar "path") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "okOf") (EApp (EVar "readFile") (EVar "path"))))))))) (EBinOp "::" (EVar "root") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "pkRoot"))) (EVar "deps")) (EVar "nested"))))) (fa "flWhole" (EUnOp "!" (EVar "whole"))) (fa "flDeps" (EApp (EApp (EVar "flatMap") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "pkDeps"))) (EBinOp "::" (EVar "own") (EVar "deps")))))))))
+(DTypeSig false "allNested" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "allNested" ((PVar "whole") (PVar "isDependency")) (ELetGroup ((lgb "go" (clause ((PVar "dirs")) (EApp (EApp (EVar "flatMap") (EVar "below")) (EVar "dirs")))) (lgb "below" (clause ((PVar "dir")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EListLit))) (DoLet false true (PVar "closed") (ELam ((PVar "sub")) (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "sub"))) (ELit (LString "/medaka.toml")))) (EBlock (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isDependency") (EVar "sub"))) (EApp (EApp (EVar "$setRef") (EVar "found")) (EBinOp "::" (EVar "sub") (EUnOp "!" (EVar "found")))) (ELit LUnit))) (DoExpr (EVar "True"))) (EVar "False")))) (DoLet false false (PTuple PWild (PVar "complete")) (EApp (EApp (EApp (EVar "enumerateWithin") (EVar "walkLimit")) (EVar "closed")) (EVar "dir"))) (DoExpr (EIf (EApp (EVar "not") (EVar "complete")) (EApp (EApp (EVar "$setRef") (EVar "whole")) (EVar "False")) (ELit LUnit))) (DoExpr (EBinOp "::" (EVar "dir") (EApp (EVar "go") (EApp (EVar "reverse") (EUnOp "!" (EVar "found")))))))))) (EVar "go")))
+(DTypeSig false "dependsOn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "dependsOn" ((PVar "root") (PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "p") "pkRoot")) (EVar "real")))) (EApp (EApp (EVar "dependencyPackages") (EListLit (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (EApp (EVar "readDeps") (EVar "dir")))))))
 (DTypeSig false "dependencyPackages" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Package"))))))
 (DFunDef false "dependencyPackages" (PWild (PList)) (EListLit))
 (DFunDef false "dependencyPackages" ((PVar "seen") (PCons (PTuple PWild (PVar "dir")) (PVar "rest"))) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "real")))) (EVar "seen")) (EApp (EApp (EVar "dependencyPackages") (EVar "seen")) (EVar "rest")) (EBlock (DoLet false false (PVar "found") (ERecordCreate "Package" ((fa "pkRoot" (EVar "dir")) (fa "pkDeps" (EApp (EVar "readDeps") (EVar "dir")))))) (DoExpr (EBinOp "::" (EVar "found") (EApp (EApp (EVar "dependencyPackages") (EBinOp "::" (EVar "real") (EVar "seen"))) (EBinOp "++" (EVar "rest") (EFieldAccess (EVar "found") "pkDeps"))))))))))
@@ -1342,9 +1514,16 @@ sliceLines rows first last =
 (DFunDef false "okOf" ((PCon "Ok" (PVar "x"))) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "okOf" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig false "digestOf" (TyFun (TyCon "String") (TyFun (TyCon "Files") (TyCon "String"))))
-(DFunDef false "digestOf" ((PVar "root") (PVar "files")) (EApp (EVar "hashStringHex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EApp (EVar "buildFingerprint") (ELit LUnit)) (EBinOp "::" (EVar "root") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaPath"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EVar "map") (EVar "hashStringHex")) (EFieldAccess (EVar "f") "gaText"))))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flRows")))))))
+(DFunDef false "digestOf" ((PVar "root") (PVar "files")) (EApp (EVar "hashStringHex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EApp (EVar "buildFingerprint") (ELit LUnit)) (EBinOp "::" (EVar "root") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "text")))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flManifests")) (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaPath"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EVar "map") (EVar "hashStringHex")) (EFieldAccess (EVar "f") "gaText"))))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flRows"))))))))
 (DTypeSig false "buildSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Files") (TyEffect ("IO") None (TyCon "Snapshot")))))))
-(DFunDef false "buildSnapshot" ((PVar "stdlibDir") (PVar "root") (PVar "id") (PVar "files")) (EBlock (DoLet false false (PVar "roots") (EIf (EBinOp "==" (EVar "root") (EVar "stdlibDir")) (EListLit (EVar "root")) (EListLit (EVar "root") (EVar "stdlibDir")))) (DoLet false false (PVar "sources") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byReal") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "packages") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "ids") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EApp (EVar "canonicalPathId") (EFieldAccess (EVar "files") "flDeps")) (EVar "roots")) (EFieldAccess (EVar "f") "gaPath")) (EVar "f")))) (EFieldAccess (EVar "files") "flRows"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "mid") (PVar "f"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaReal")) (EFieldAccess (EVar "f") "gaPath")) (EVar "byReal"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (EFieldAccess (EVar "f") "gaPackage")) (EVar "packages"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (ERecordCreate "Source" ((fa "scPath" (EFieldAccess (EVar "f") "gaPath")) (fa "scModule" (EVar "mid")) (fa "scText" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "f") "gaText"))) (fa "scLibrary" (EFieldAccess (EVar "f") "gaLibrary"))))) (EVar "sources")))))) (EVar "ids"))) (DoLet false false (PVar "unparsed") (EApp (EVar "Ref") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "gaPath"))) (EApp (EApp (EVar "filter") (EVar "unreadable")) (EFieldAccess (EVar "files") "flRows"))))) (DoLet false false (PVar "keyOf") (EApp (EApp (EApp (EVar "importKeys") (EVar "stdlibDir")) (EVar "sources")) (EVar "byReal"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EVar "parseWithPositionsOpt") (EVar "src")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "unparsed")) (EBinOp "::" (EVar "path") (EUnOp "!" (EVar "unparsed"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "rekeyImports") (EApp (EApp (EApp (EVar "keyOf") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "packages"))) (EVar "path")) (EVar "decls"))) (EVar "decls")) (EVar "positions"))))))) (DoLet false false (PVar "index") (EApp (EVar "buildSymbolIndex") (ERecordCreate "SymbolSources" ((fa "siRead" (ELam ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scText"))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "sources"))))) (fa "siParse" (EVar "parse")) (fa "siRoots" (EVar "roots")) (fa "siProject" (EApp (EApp (EVar "idsOf") (EVar "False")) (EVar "ids"))) (fa "siLibrary" (EApp (EApp (EVar "idsOf") (EVar "True")) (EVar "ids"))))))) (DoLet false false (PVar "symbols") (EApp (EApp (EVar "symbolsOf") (EVar "sources")) (EVar "index"))) (DoExpr (ERecordCreate "Snapshot" ((fa "snId" (EVar "id")) (fa "snRoot" (EVar "root")) (fa "snIndex" (EApp (EVar "pack") (EVar "index"))) (fa "snImpls" (EFieldAccess (EVar "index") "impls")) (fa "snImports" (EFieldAccess (EVar "index") "modules")) (fa "snSources" (EVar "sources")) (fa "snByReal" (EVar "byReal")) (fa "snSymbols" (EApp (EVar "arrayFromList") (EVar "symbols"))) (fa "snByKey" (EApp (EVar "groupSymbols") (EVar "symbols"))) (fa "snUnparsed" (EApp (EVar "sort") (EUnOp "!" (EVar "unparsed")))) (fa "snOthers" (EFieldAccess (EVar "files") "flOthers")) (fa "snWhole" (EFieldAccess (EVar "files") "flWhole")) (fa "snLines" (EApp (EVar "Ref") (EVar "None"))) (fa "snTokens" (EApp (EVar "Ref") (EVar "None"))) (fa "snChars" (EApp (EVar "Ref") (EVar "None"))))))))
+(DFunDef false "buildSnapshot" ((PVar "stdlibDir") (PVar "root") (PVar "id") (PVar "files")) (EBlock (DoLet false false (PVar "roots") (EIf (EBinOp "==" (EVar "root") (EVar "stdlibDir")) (EListLit (EVar "root")) (EListLit (EVar "root") (EVar "stdlibDir")))) (DoLet false false (PVar "sources") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byReal") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "packages") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "ids") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EApp (EVar "canonicalPathId") (EFieldAccess (EVar "files") "flDeps")) (EVar "roots")) (EFieldAccess (EVar "f") "gaPath")) (EVar "f")))) (EFieldAccess (EVar "files") "flRows"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "mid") (PVar "f"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaReal")) (EFieldAccess (EVar "f") "gaPath")) (EVar "byReal"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (EFieldAccess (EVar "f") "gaPackage")) (EVar "packages"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (ERecordCreate "Source" ((fa "scPath" (EFieldAccess (EVar "f") "gaPath")) (fa "scModule" (EVar "mid")) (fa "scText" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "f") "gaText"))) (fa "scLibrary" (EFieldAccess (EVar "f") "gaLibrary"))))) (EVar "sources")))))) (EVar "ids"))) (DoLet false false (PVar "unparsed") (EApp (EVar "Ref") (EApp (EApp (EVar "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "gaPath"))) (EApp (EApp (EVar "filter") (EVar "unreadable")) (EFieldAccess (EVar "files") "flRows"))))) (DoLet false false (PVar "keyOf") (EApp (EApp (EApp (EVar "importKeys") (EVar "stdlibDir")) (EVar "sources")) (EVar "byReal"))) (DoLet false false (PVar "tally") (EApp (EVar "newTally") (ELit LUnit))) (DoLet false false (PVar "isOwn") (ELam ((PVar "path")) (EApp (EApp (EVar "any") (ELam ((PVar "s")) (EApp (EVar "not") (EFieldAccess (EVar "s") "scLibrary")))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "sources"))))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "parseWithPositionsOptPairs") (EVar "src")) (EVar "tokens")) (EVar "offsets")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "unparsed")) (EBinOp "::" (EVar "path") (EUnOp "!" (EVar "unparsed"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoExpr (EIf (EApp (EVar "isOwn") (EVar "path")) (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets"))) (EFieldAccess (EVar "tally") "tlTokens")) (ELit LUnit))) (DoExpr (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "rekeyImports") (EApp (EApp (EApp (EVar "keyOf") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "packages"))) (EVar "path")) (EVar "decls"))) (EVar "decls")) (EVar "positions"))))))))))) (DoLet false false (PVar "index") (EApp (EVar "buildSymbolIndex") (ERecordCreate "SymbolSources" ((fa "siRead" (ELam ((PVar "path")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scText"))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "sources"))))) (fa "siParse" (EVar "parse")) (fa "siWalked" (EApp (EVar "accountWalked") (EVar "tally"))) (fa "siRoots" (EVar "roots")) (fa "siProject" (EApp (EApp (EVar "idsOf") (EVar "False")) (EVar "ids"))) (fa "siLibrary" (EApp (EApp (EVar "idsOf") (EVar "True")) (EVar "ids"))))))) (DoExpr (EApp (EApp (EVar "applyMoves") (EFieldAccess (EVar "tally") "tlAccounts")) (EVar "index"))) (DoExpr (EApp (EApp (EApp (EVar "addUndeclared") (EVar "index")) (EFieldAccess (EVar "tally") "tlFiles")) (EFieldAccess (EVar "tally") "tlLeft"))) (DoLet false false (PVar "symbols") (EApp (EApp (EVar "symbolsOf") (EVar "sources")) (EVar "index"))) (DoExpr (ERecordCreate "Snapshot" ((fa "snId" (EVar "id")) (fa "snRoot" (EVar "root")) (fa "snIndex" (EApp (EVar "pack") (EVar "index"))) (fa "snImpls" (EFieldAccess (EVar "index") "impls")) (fa "snImports" (EFieldAccess (EVar "index") "modules")) (fa "snSources" (EVar "sources")) (fa "snByReal" (EVar "byReal")) (fa "snSymbols" (EApp (EVar "arrayFromList") (EVar "symbols"))) (fa "snByKey" (EApp (EVar "groupSymbols") (EVar "symbols"))) (fa "snUnparsed" (EApp (EVar "sort") (EUnOp "!" (EVar "unparsed")))) (fa "snOthers" (EFieldAccess (EVar "files") "flOthers")) (fa "snDependents" (EFieldAccess (EVar "files") "flDependents")) (fa "snAliases" (EFieldAccess (EVar "index") "aliases")) (fa "snRenames" (EFieldAccess (EVar "index") "renames")) (fa "snLeft" (EFieldAccess (EVar "tally") "tlLeft")) (fa "snWhole" (EFieldAccess (EVar "files") "flWhole")) (fa "snLines" (EApp (EVar "Ref") (EVar "None"))) (fa "snTokens" (EApp (EVar "Ref") (EVar "None"))) (fa "snChars" (EApp (EVar "Ref") (EVar "None"))))))))
+(DData Private "Tally" () ((variant "Tally" (ConNamed (field "tlAccounts" (TyCon "Accounts")) (field "tlFiles" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "tlTokens" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Tok")))) (field "tlLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site"))))))) ())
+(DTypeSig false "newTally" (TyFun (TyCon "Unit") (TyCon "Tally")))
+(DFunDef false "newTally" ((PLit LUnit)) (ERecordCreate "Tally" ((fa "tlAccounts" (EApp (EVar "newAccounts") (ELit LUnit))) (fa "tlFiles" (EApp (EVar "hmNew") (ELit LUnit))) (fa "tlTokens" (EApp (EVar "hmNew") (ELit LUnit))) (fa "tlLeft" (EApp (EVar "hmNew") (ELit LUnit))))))
+(DTypeSig false "accountWalked" (TyFun (TyCon "Tally") (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "accountWalked" ((PVar "tally") (PVar "index") (PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "tally") "tlTokens")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "toks")) () (EBlock (DoExpr (EApp (EApp (EVar "hmRemove") (EVar "path")) (EFieldAccess (EVar "tally") "tlTokens"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (ELit LUnit)) (EFieldAccess (EVar "tally") "tlFiles"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "takeWhile") (ELam ((PVar "d")) (EBinOp "==" (EFieldAccess (EVar "d") "dcUri") (EVar "path")))) (EFieldAccess (EVar "index") "declared"))) (DoLet false false (PVar "members") (EApp (EApp (EVar "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EFieldAccess (EVar "d") "dcExact")))) (EVar "own"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "t")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "t") "tkText")) (EFieldAccess (EVar "tally") "tlLeft")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "t") "tkText")) (EBinOp "::" (EApp (EApp (EVar "Site") (EVar "path")) (EFieldAccess (EVar "t") "tkLoc")) (EVar "held"))) (EFieldAccess (EVar "tally") "tlLeft")))))) (EApp (EApp (EApp (EApp (EApp (EVar "accountFile") (EFieldAccess (EVar "tally") "tlAccounts")) (EVar "index")) (EVar "path")) (EVar "toks")) (EVar "members"))))))))
+(DTypeSig false "addUndeclared" (TyFun (TyCon "RefIndex") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site"))) (TyCon "Unit")))))
+(DFunDef false "addUndeclared" ((PVar "index") (PVar "project") (PVar "left")) (EBlock (DoLet false false (PVar "fields") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "d")) (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dcNs") (EVar "nsField")) (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "d") "dcName")) (ELit LUnit)) (EVar "fields")) (ELit LUnit)))) (EFieldAccess (EVar "index") "declared"))) (DoLet false true (PVar "undeclared") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "key")) (arm (PList (PLit (LString "?ext")) (PVar "ns") (PVar "name")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "isBuiltinName") (EVar "ns")) (EVar "name"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "nsField")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "fields")))))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))) (DoLet false true (PVar "add") (ELam ((PVar "key")) (ELam ((PVar "path")) (ELam ((PVar "loc")) (EMatch (EApp (EVar "undeclared") (EVar "key")) (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "project"))))) (EApp (EApp (EApp (EVar "hmSet") (EVar "name")) (EBinOp "::" (EApp (EApp (EVar "Site") (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "left"))))) (EVar "left"))) (arm PWild () (ELit LUnit))))))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "key") (PVar "rows"))) (EIf (EApp (EVar "isSome") (EApp (EVar "undeclared") (EVar "key"))) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "path") (PVar "loc"))) (EApp (EApp (EApp (EVar "add") (EVar "key")) (EVar "path")) (EVar "loc")))) (EUnOp "!" (EVar "rows"))) (ELit LUnit)))) (EApp (EVar "hmEntries") (EFieldAccess (EVar "index") "refs")))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple PWild (PVar "rows"))) (EApp (EApp (EVar "each") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "add") (EFieldAccess (EVar "u") "luKey")) (EFieldAccess (EVar "u") "luUri")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EFieldAccess (EVar "u") "luFirst")) (ELit (LInt 0))) (EFieldAccess (EVar "u") "luLast")) (ELit (LInt 0)))))) (EUnOp "!" (EVar "rows"))))) (EApp (EVar "hmEntries") (EFieldAccess (EVar "index") "looseIn"))))))
 (DTypeSig false "unreadable" (TyFun (TyCon "Gathered") (TyCon "Bool")))
 (DFunDef false "unreadable" ((PVar "f")) (EApp (EVar "isNone") (EFieldAccess (EVar "f") "gaText")))
 (DTypeSig false "idsOf" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Gathered"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -1384,35 +1563,31 @@ sliceLines rows first last =
 (DData Public "HandleError" () ((variant "MalformedHandle" (ConPos)) (variant "StaleHandle" (ConPos (TyCon "String")))) ())
 (DTypeSig true "resolveHandle" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "HandleError")) (TyTuple (TyCon "Snapshot") (TyCon "Symbol"))))))))
 (DFunDef false "resolveHandle" ((PVar "session") (PVar "stdlibDir") (PVar "handle")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "handle")) (arm (PCons (PVar "id") (PCons (PVar "place") (PVar "name"))) () (EMatch (EApp (EVar "stringToInt") (EVar "place")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "MalformedHandle"))) (arm (PCon "Some" (PVar "i")) () (EMatch (EApp (EApp (EVar "find") (ELam ((PVar "s")) (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))))) (arm (PCon "Some" (PVar "held")) () (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EFieldAccess (EVar "held") "snRoot"))) (DoExpr (EIf (EBinOp "/=" (EFieldAccess (EVar "now") "snId") (EVar "id")) (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name")))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EFieldAccess (EVar "now") "snSymbols")))) (EApp (EVar "Err") (EVar "MalformedHandle")) (EBlock (DoLet false false (PVar "symbol") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "now") "snSymbols"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "symbol") "syName") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))) (EApp (EVar "Ok") (ETuple (EVar "now") (EVar "symbol"))) (EApp (EVar "Err") (EVar "MalformedHandle")))))))))))))) (arm PWild () (EApp (EVar "Err") (EVar "MalformedHandle")))))
-(DData Public "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkLoc" (TyCon "Loc")) (field "tkQualifier" (TyCon "Bool")) (field "tkLabel" (TyCon "Bool"))))) ())
-(DTypeSig true "identifierTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
-(DFunDef false "identifierTokens" ((PVar "src")) (ELetGroup ((lgb "go" (clause ((PVar "index") (PCons (PVar "t") (PVar "ts")) (PCons (PTuple (PVar "start") (PVar "end")) (PVar "os"))) (EMatch (EApp (EVar "named") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "text") (PVar "upper"))) () (EMatch (EApp (EApp (EApp (EVar "locBetween") (EVar "index")) (EVar "start")) (EVar "end")) (arm (PCon "Some" (PVar "loc")) () (EBinOp "::" (ERecordCreate "Tok" ((fa "tkText" (EVar "text")) (fa "tkLoc" (EVar "loc")) (fa "tkQualifier" (EBinOp "&&" (EVar "upper") (EApp (EApp (EVar "nextIs") (EVar "isDot")) (EVar "ts")))) (fa "tkLabel" (EApp (EApp (EVar "nextIs") (EVar "isColon")) (EVar "ts"))))) (EApp (EApp (EApp (EVar "go") (EVar "index")) (EVar "ts")) (EVar "os")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "index")) (EVar "ts")) (EVar "os"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EVar "index")) (EVar "ts")) (EVar "os"))))) (clause (PWild PWild PWild) (EListLit))) (lgb "named" (clause ((PCon "TIdent" (PVar "x"))) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "False")))) (clause ((PCon "TUpper" (PVar "x"))) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "True")))) (clause (PWild) (EVar "None"))) (lgb "nextIs" (clause ((PVar "p") (PCons (PVar "t") PWild)) (EApp (EVar "p") (EVar "t"))) (clause (PWild (PList)) (EVar "False"))) (lgb "isDot" (clause ((PCon "TDot")) (EVar "True")) (clause (PWild) (EVar "False"))) (lgb "isColon" (clause ((PCon "TColon")) (EVar "True")) (clause (PWild) (EVar "False")))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "index")) (EVar "tokens")) (EVar "offsets"))))))
 (DTypeSig false "tokensOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "tokensOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snTokens")) (EVar "identifierTokens")))
 (DTypeSig false "linesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "String")))))
 (DFunDef false "linesOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snLines")) (EBinOp ">>" (EVar "textLines") (EVar "arrayFromList"))))
-(DTypeSig false "locBetween" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "locBetween" ((PVar "index") (PVar "start") (PVar "end")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "start"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sl") (PVar "sc")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EVar "index")) (EVar "end"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "el") (PVar "ec")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))))))))))
 (DTypeSig true "tokenAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Tok")))))))
 (DFunDef false "tokenAt" ((PVar "src") (PVar "tokens") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EApp (EVar "indexSource") (EVar "src"))) (EVar "line")) (EVar "col"))) (ELam ((PVar "offset")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EApp (EVar "indexSource") (EVar "src"))) (EVar "offset"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "l") (PVar "c")) () (EApp (EApp (EVar "find") (ELam ((PVar "t")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild (PVar "ec")) (EFieldAccess (EVar "t") "tkLoc")) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "sl") (EVar "l")) (EBinOp "<=" (EVar "sc") (EVar "c"))) (EBinOp "<=" (EVar "c") (EVar "ec"))))))) (EVar "tokens")))))))))
 (DTypeSig true "tokensOnLine" (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "tokensOnLine" ((PVar "tokens") (PVar "line")) (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")) (EBinOp "+" (EVar "line") (ELit (LInt 1)))))) (EVar "tokens")))
-(DTypeSig false "locLine" (TyFun (TyCon "Loc") (TyCon "Int")))
-(DFunDef false "locLine" ((PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EVar "l"))
 (DTypeSig false "locCol" (TyFun (TyCon "Loc") (TyCon "Int")))
 (DFunDef false "locCol" ((PCon "Loc" PWild PWild (PVar "c") PWild PWild)) (EVar "c"))
 (DData Public "Target" () ((variant "OfSymbol" (ConPos (TyCon "Symbol"))) (variant "OfLocal" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Answer" () ((variant "Names" (ConPos (TyCon "Target"))) (variant "OneOf" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Target")))) (variant "Unbound" (ConPos (TyCon "String"))) (variant "NoName" (ConPos))) ())
 (DTypeSig true "targetAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Tok") (TyCon "Answer"))))))
-(DFunDef false "targetAt" ((PVar "snap") (PVar "path") (PVar "tokens") (PVar "tok")) (EMatch (EApp (EApp (EApp (EVar "memberAt") (EVar "snap")) (EVar "path")) (EVar "tok")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Names") (EApp (EVar "OfSymbol") (EVar "s")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "keys") (EMatch (EApp (EApp (EApp (EVar "bindersAtToken") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkLoc")) (arm (PList) () (EIf (EFieldAccess (EVar "tok") "tkQualifier") (EListLit) (EApp (EApp (EApp (EApp (EVar "looseKeysAt") (EVar "snap")) (EVar "path")) (EVar "tokens")) (EVar "tok")))) (arm (PVar "found") () (EVar "found")))) (DoExpr (EMatch (EVar "keys") (arm (PList) () (EVar "NoName")) (arm PWild () (EApp (EApp (EVar "answerOf") (EFieldAccess (EVar "tok") "tkText")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "targetsOfKey") (EVar "snap")) (EVar "path")) (EVar "tok"))) (EVar "keys"))))))))))
-(DTypeSig false "memberAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyCon "Tok") (TyApp (TyCon "Option") (TyCon "Symbol"))))))
-(DFunDef false "memberAt" ((PVar "snap") (PVar "path") (PVar "tok")) (EBlock (DoLet false true (PVar "declaresIt") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "s") "syExact")) (EBinOp "==" (EFieldAccess (EVar "s") "syName") (EFieldAccess (EVar "tok") "tkText"))) (EApp (EApp (EApp (EVar "declares") (EVar "path")) (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc"))) (EVar "s"))) (EBinOp "==" (EApp (EVar "siteOrder") (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))) (ETuple (EVar "path") (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc")) (EApp (EVar "locCol") (EFieldAccess (EVar "tok") "tkLoc"))))) (EBinOp "/=" (EApp (EVar "siteOrder") (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))) (EApp (EVar "siteOrder") (EFieldAccess (EVar "s") "sySite")))))) (DoExpr (EApp (EApp (EVar "find") (EVar "declaresIt")) (EApp (EVar "toList") (EFieldAccess (EVar "snap") "snSymbols"))))))
-(DTypeSig false "answerOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyCon "Answer"))))
-(DFunDef false "answerOf" ((PVar "name") (PList)) (EApp (EVar "Unbound") (EVar "name")))
-(DFunDef false "answerOf" (PWild (PList (PVar "t"))) (EApp (EVar "Names") (EVar "t")))
-(DFunDef false "answerOf" ((PVar "name") (PVar "ts")) (EApp (EApp (EVar "OneOf") (EApp (EApp (EVar "whyMany") (EVar "name")) (EVar "ts"))) (EVar "ts")))
-(DTypeSig false "whyMany" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyCon "String"))))
-(DFunDef false "whyMany" ((PVar "name") (PVar "ts")) (EIf (EApp (EApp (EVar "all") (EVar "isField")) (EVar "ts")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is bound by more than one import")))))
+(DFunDef false "targetAt" ((PVar "snap") (PVar "path") PWild (PVar "tok")) (EMatch (ETuple (EApp (EApp (EApp (EVar "bindersAtToken") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkLoc")) (EApp (EApp (EApp (EVar "looseKeysAt") (EVar "snap")) (EVar "path")) (EVar "tok"))) (arm (PTuple (PList) (PList)) () (EVar "NoName")) (arm (PTuple (PList) (PVar "loose")) () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "targetsOfKey") (EVar "snap")) (EVar "path")) (EVar "tok"))) (EVar "loose"))) (DoLet false false (PVar "many") (EBinOp "++" (EBinOp "++" (ELit (LString "a declaration uses `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString "` for each of these, and which is meant here is not known")))) (DoExpr (EMatch (ETuple (EVar "loose") (EVar "targets")) (arm (PTuple (PList PWild) PWild) () (EApp (EApp (EApp (EVar "answerOf") (EVar "tok")) (EVar "many")) (EVar "targets"))) (arm (PTuple PWild (PList)) () (EVar "NoName")) (arm PWild () (EApp (EApp (EVar "OneOf") (EVar "many")) (EVar "targets"))))))) (arm (PTuple (PVar "keys") PWild) () (EApp (EApp (EApp (EVar "answerOf") (EVar "tok")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString "` is bound by more than one import")))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "targetsOfKey") (EVar "snap")) (EVar "path")) (EVar "tok"))) (EVar "keys"))))))
+(DTypeSig true "leftOver" (TyFun (TyCon "Snapshot") (TyApp (TyCon "List") (TyCon "Site"))))
+(DFunDef false "leftOver" ((PVar "snap")) (EApp (EVar "ordered") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EApp (EVar "hmEntries") (EFieldAccess (EVar "snap") "snLeft")))))
+(DTypeSig true "isUnaccounted" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyCon "Tok") (TyCon "Bool")))))
+(DFunDef false "isUnaccounted" ((PVar "snap") (PVar "path") (PVar "tok")) (EApp (EApp (EVar "any") (ELam ((PCon "Site" (PVar "at") (PVar "loc"))) (EBinOp "&&" (EBinOp "==" (EVar "at") (EVar "path")) (EBinOp "==" (EApp (EVar "placeKey") (EVar "loc")) (EApp (EVar "placeKey") (EFieldAccess (EVar "tok") "tkLoc")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "tok") "tkText")) (EFieldAccess (EVar "snap") "snLeft")))))
+(DTypeSig false "answerOf" (TyFun (TyCon "Tok") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyCon "Answer")))))
+(DFunDef false "answerOf" ((PVar "tok") PWild (PList)) (EApp (EVar "Unbound") (EFieldAccess (EVar "tok") "tkText")))
+(DFunDef false "answerOf" ((PVar "tok") PWild (PVar "ts")) (EIf (EBinOp "&&" (EApp (EApp (EVar "all") (EVar "isField")) (EVar "ts")) (EApp (EVar "readsRef") (EVar "tok"))) (EApp (EApp (EVar "OneOf") (EBinOp "++" (EBinOp "++" (ELit (LString "`.")) (EApp (EVar "$core.display") (EVar "refField"))) (ELit (LString "` reads a `Ref`, or a record's field of that name; the type of what is before it decides")))) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "answerOf" (PWild PWild (PList (PVar "t"))) (EApp (EVar "Names") (EVar "t")))
+(DFunDef false "answerOf" ((PRec "Tok" ((rf "tkText" (PVar "name"))) true) (PVar "why") (PVar "ts")) (EApp (EApp (EVar "OneOf") (EIf (EApp (EApp (EVar "all") (EVar "isField")) (EVar "ts")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"))) (EVar "why"))) (EVar "ts")))
+(DTypeSig false "readsRef" (TyFun (TyCon "Tok") (TyCon "Bool")))
+(DFunDef false "readsRef" ((PVar "tok")) (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EBinOp "==" (EFieldAccess (EVar "tok") "tkText") (EVar "refField"))))
 (DTypeSig false "isField" (TyFun (TyCon "Target") (TyCon "Bool")))
 (DFunDef false "isField" ((PCon "OfSymbol" (PVar "s"))) (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")))
 (DFunDef false "isField" ((PCon "OfLocal" PWild PWild)) (EVar "False"))
@@ -1426,38 +1601,56 @@ sliceLines rows first last =
 (DFunDef false "modulesReached" ((PVar "snap") (PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "snap") "snSources")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "source")) () (EBlock (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "visitModules") (EFieldAccess (EVar "snap") "snImports")) (EVar "seen")) (EVar "order")) (EListLit (EFieldAccess (EVar "source") "scModule") (ELit (LString "core"))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))))))
 (DTypeSig false "visitModules" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "visitModules" ((PVar "imports") (PVar "seen") (PVar "order")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "m")) (EVar "seen"))) (EApp (EVar "go") (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "m")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "m") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EVar "go") (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "m")) (EVar "imports"))) (EVar "rest"))))))))) (EVar "go")))
-(DData Private "Group" () ((variant "Group" (ConNamed (field "gpUri" (TyCon "String")) (field "gpFirst" (TyCon "Int")) (field "gpLast" (TyCon "Int")) (field "gpName" (TyCon "String"))))) ())
-(DTypeSig false "groupOf" (TyFun (TyCon "LooseUse") (TyCon "Group")))
-(DFunDef false "groupOf" ((PVar "u")) (ERecordCreate "Group" ((fa "gpUri" (EFieldAccess (EVar "u") "luUri")) (fa "gpFirst" (EFieldAccess (EVar "u") "luFirst")) (fa "gpLast" (EFieldAccess (EVar "u") "luLast")) (fa "gpName" (EFieldAccess (EVar "u") "luName")))))
-(DTypeSig false "inGroup" (TyFun (TyCon "Group") (TyFun (TyCon "LooseUse") (TyCon "Bool"))))
-(DFunDef false "inGroup" ((PVar "g") (PVar "u")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBinOp "==" (EFieldAccess (EVar "u") "luFirst") (EFieldAccess (EVar "g") "gpFirst"))) (EBinOp "==" (EFieldAccess (EVar "u") "luName") (EFieldAccess (EVar "g") "gpName"))))
-(DTypeSig false "groupTokens" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Group") (TyTuple (TyApp (TyCon "List") (TyCon "LooseUse")) (TyApp (TyCon "List") (TyCon "Tok")))))))
-(DFunDef false "groupTokens" ((PVar "snap") (PVar "tokens") (PVar "g")) (EBlock (DoLet false false (PVar "uses") (EApp (EApp (EVar "filter") (EApp (EVar "inGroup") (EVar "g"))) (EApp (EApp (EApp (EVar "looseUsesNamed") (EFieldAccess (EVar "snap") "snIndex")) (EFieldAccess (EVar "g") "gpUri")) (EFieldAccess (EVar "g") "gpName")))) (DoLet false false (PVar "named") (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EFieldAccess (EVar "g") "gpName")) (EApp (EVar "not") (EFieldAccess (EVar "t") "tkQualifier"))) (EBinOp "<=" (EFieldAccess (EVar "g") "gpFirst") (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")))) (EBinOp "<=" (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")) (EFieldAccess (EVar "g") "gpLast"))))) (EVar "tokens"))) (DoLet false false (PVar "taken") (EApp (EApp (EApp (EApp (EVar "occurrenceStarts") (EFieldAccess (EVar "snap") "snIndex")) (EFieldAccess (EVar "g") "gpUri")) (EFieldAccess (EVar "g") "gpFirst")) (EFieldAccess (EVar "g") "gpLast"))) (DoExpr (ETuple (EVar "uses") (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "placeOf") (EFieldAccess (EVar "t") "tkLoc"))))) (EVar "taken"))))) (EVar "named"))))))
-(DTypeSig false "placeOf" (TyFun (TyCon "Loc") (TyTuple (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "placeOf" ((PVar "loc")) (ETuple (EApp (EVar "locLine") (EVar "loc")) (EApp (EVar "locCol") (EVar "loc"))))
-(DTypeSig false "looseKeysAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Tok") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "looseKeysAt" ((PVar "snap") (PVar "path") (PVar "tokens") (PVar "tok")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc"))) (DoLet false false (PVar "here") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBinOp "<=" (EFieldAccess (EVar "u") "luFirst") (EVar "line"))) (EBinOp "<=" (EVar "line") (EFieldAccess (EVar "u") "luLast"))))) (EApp (EApp (EApp (EVar "looseUsesNamed") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkText")))) (DoExpr (EMatch (EVar "here") (arm (PList) () (EListLit)) (arm (PCons (PVar "u") PWild) () (EBlock (DoLet false false (PTuple (PVar "uses") (PVar "free")) (EApp (EApp (EApp (EVar "groupTokens") (EVar "snap")) (EVar "tokens")) (EApp (EVar "groupOf") (EVar "u")))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "placeOf") (EFieldAccess (EVar "t") "tkLoc")) (EApp (EVar "placeOf") (EFieldAccess (EVar "tok") "tkLoc"))))) (EVar "free")) (EApp (EVar "unique") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EFieldAccess (EVar "x") "luKey"))) (EVar "uses"))) (EListLit)))))))))
+(DTypeSig false "looseKeysAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyCon "Tok") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "looseKeysAt" ((PVar "snap") (PVar "path") (PVar "tok")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "looseUsesNamed") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkText")) (EApp (EVar "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBinOp "<=" (EFieldAccess (EVar "u") "luFirst") (EVar "line"))) (EBinOp "<=" (EVar "line") (EFieldAccess (EVar "u") "luLast")))))) (EApp (EVar "map") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "luKey")))) (EVar "unique")))))
 (DTypeSig true "definitionSite" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "Option") (TyCon "Site")))))
 (DFunDef false "definitionSite" ((PVar "snap") (PCon "OfLocal" (PVar "key") PWild)) (EApp (EVar "head") (EApp (EApp (EVar "localSites") (EVar "snap")) (EVar "key"))))
 (DFunDef false "definitionSite" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EIf (EFieldAccess (EVar "s") "syExact") (EApp (EVar "Some") (EFieldAccess (EVar "s") "sySite")) (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "localSites" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Site")))))
-(DFunDef false "localSites" ((PVar "snap") (PVar "key")) (EBlock (DoLet false false (PVar "binders") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "luBinder"))) (EApp (EApp (EVar "looseUsesOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key")))) (DoLet false false (PTuple (PVar "placed") PWild) (EApp (EApp (EApp (EVar "placeLoose") (EVar "snap")) (EVar "key")) (EVar "binders"))) (DoExpr (EApp (EVar "ordered") (EBinOp "++" (EApp (EApp (EVar "filter") (EVar "isPlaced")) (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key")))) (EVar "placed"))))))
+(DFunDef false "localSites" ((PVar "snap") (PVar "key")) (EApp (EVar "ordered") (EApp (EApp (EVar "filter") (EVar "isPlaced")) (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key"))))))
 (DTypeSig false "isPlaced" (TyFun (TyCon "Site") (TyCon "Bool")))
 (DFunDef false "isPlaced" ((PCon "Site" PWild (PVar "loc"))) (EBinOp ">" (EApp (EVar "locLine") (EVar "loc")) (ELit (LInt 0))))
 (DTypeSig false "siteOf" (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyCon "Site")))
 (DFunDef false "siteOf" ((PTuple (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "Site") (EVar "path")) (EVar "loc")))
 (DTypeSig true "siteOrder" (TyFun (TyCon "Site") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "siteOrder" ((PCon "Site" (PVar "path") (PVar "loc"))) (ETuple (EVar "path") (EApp (EVar "locLine") (EVar "loc")) (EApp (EVar "locCol") (EVar "loc"))))
+(DTypeSig false "memberSites" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "memberSites" ((PVar "snap") (PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") (PVar "loc")) (EFieldAccess (EVar "s") "sySite")) (DoLet false false (PVar "ns") (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")) (EVar "nsField") (EVar "nsCtor"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "memberTokens") (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EVar "path"))) (EVar "ns")) (EFieldAccess (EVar "s") "syName")) (EFieldAccess (EVar "s") "syFirst")) (EFieldAccess (EVar "s") "syLast")) (EVar "loc")) (arm (PList) () (EListLit (EFieldAccess (EVar "s") "sySite"))) (arm (PVar "toks") () (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "Site") (EVar "path")) (EFieldAccess (EVar "t") "tkLoc")))) (EVar "toks")))))))
 (DTypeSig false "memberSite" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyCon "Site"))))
-(DFunDef false "memberSite" ((PVar "snap") (PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") (PVar "loc")) (EFieldAccess (EVar "s") "sySite")) (DoLet false true (PVar "candidate") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EFieldAccess (EVar "s") "syName")) (EBinOp "<=" (EFieldAccess (EVar "s") "syFirst") (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")))) (EBinOp "<=" (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")) (EFieldAccess (EVar "s") "syLast"))) (EBinOp "/=" (EApp (EVar "placeOf") (EFieldAccess (EVar "t") "tkLoc")) (EApp (EVar "placeOf") (EVar "loc")))) (EBinOp "||" (EFieldAccess (EVar "t") "tkLabel") (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindConstructor")) (EApp (EVar "not") (EFieldAccess (EVar "t") "tkQualifier"))))))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "candidate")) (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EVar "path"))) (arm (PCon "Some" (PVar "t")) () (EApp (EApp (EVar "Site") (EVar "path")) (EFieldAccess (EVar "t") "tkLoc"))) (arm (PCon "None") () (EFieldAccess (EVar "s") "sySite"))))))
-(DData Public "References" () ((variant "References" (ConNamed (field "rfSites" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfImports" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfUnplaced" (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int")))) (field "rfPossible" (TyCon "Int"))))) ())
+(DFunDef false "memberSite" ((PVar "snap") (PVar "s")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EApp (EVar "head") (EApp (EApp (EVar "memberSites") (EVar "snap")) (EVar "s")))))
+(DData Public "References" () ((variant "References" (ConNamed (field "rfSites" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfOperators" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfImports" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfUnplaced" (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int")))) (field "rfPossible" (TyCon "Int")) (field "rfUnaccounted" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfSpellings" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "noReferences" (TyCon "References"))
-(DFunDef false "noReferences" () (ERecordCreate "References" ((fa "rfSites" (EListLit)) (fa "rfImports" (EListLit)) (fa "rfUnplaced" (EListLit)) (fa "rfPossible" (ELit (LInt 0))))))
+(DFunDef false "noReferences" () (ERecordCreate "References" ((fa "rfSites" (EListLit)) (fa "rfOperators" (EListLit)) (fa "rfImports" (EListLit)) (fa "rfUnplaced" (EListLit)) (fa "rfPossible" (ELit (LInt 0))) (fa "rfUnaccounted" (EListLit)) (fa "rfSpellings" (EListLit)))))
 (DTypeSig true "references" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Target") (TyCon "References")))))
-(DFunDef false "references" ((PVar "snap") (PVar "withDefinition") (PCon "OfLocal" (PVar "key") PWild)) (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EVar "None")) (EVar "key")))
-(DFunDef false "references" ((PVar "snap") (PVar "withDefinition") (PCon "OfSymbol" (PVar "s"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")) (EApp (EApp (EApp (EVar "fieldReferences") (EVar "snap")) (EVar "withDefinition")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EApp (EVar "Some") (EVar "s"))) (EFieldAccess (EVar "s") "syKey"))))
+(DFunDef false "references" ((PVar "snap") (PVar "withDefinition") (PVar "target")) (EBlock (DoLet false false (PVar "found") (EMatch (EVar "target") (arm (PCon "OfLocal" (PVar "key") PWild) () (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EVar "None")) (EVar "key"))) (arm (PCon "OfSymbol" (PVar "s")) () (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")) (EApp (EApp (EApp (EVar "fieldReferences") (EVar "snap")) (EVar "withDefinition")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EApp (EVar "Some") (EVar "s"))) (EFieldAccess (EVar "s") "syKey")))))) (DoLet false false (PVar "unknown") (EApp (EApp (EVar "unaccounted") (EVar "snap")) (EVar "target"))) (DoLet false false (PVar "places") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "s")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "siteKey") (EVar "s"))) (ELit LUnit)) (EVar "places")))) (EVar "unknown"))) (DoExpr (ERecordUpdate (EVar "found") ((fa "rfSites" (EApp (EApp (EVar "filter") (ELam ((PVar "s")) (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EApp (EVar "siteKey") (EVar "s"))) (EVar "places"))))) (EFieldAccess (EVar "found") "rfSites"))) (fa "rfUnaccounted" (EVar "unknown")) (fa "rfOperators" (EApp (EApp (EVar "operatorSites") (EVar "snap")) (EVar "target"))) (fa "rfSpellings" (EApp (EVar "spellingsOf") (EVar "target"))))))))
+(DTypeSig false "siteKey" (TyFun (TyCon "Site") (TyCon "String")))
+(DFunDef false "siteKey" ((PCon "Site" (PVar "path") (PVar "loc"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "placeKey") (EVar "loc"))))) (ELit (LString ""))))
+(DTypeSig true "unaccounted" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "unaccounted" ((PVar "snap") (PCon "OfLocal" (PVar "key") (PVar "name"))) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "map") (ELam ((PCon "Site" (PVar "path") PWild)) (EVar "path"))) (EApp (EApp (EVar "localSites") (EVar "snap")) (EVar "key")))) (DoExpr (EApp (EApp (EVar "filter") (ELam ((PCon "Site" (PVar "path") PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "path")))) (EVar "files")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "name")) (EFieldAccess (EVar "snap") "snLeft")))))))
+(DFunDef false "unaccounted" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EBlock (DoLet false false (PVar "names") (EBinOp "::" (EFieldAccess (EVar "s") "syName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "s") "syKey")) (EFieldAccess (EVar "snap") "snRenames"))))) (DoExpr (EApp (EVar "ordered") (EApp (EApp (EVar "flatMap") (ELam ((PVar "name")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "name")) (EFieldAccess (EVar "snap") "snLeft"))))) (EApp (EVar "unique") (EVar "names")))))))
+(DTypeSig true "isBuiltinName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isBuiltinName" ((PVar "ns") (PVar "name")) (ELetGroup ((lgb "contains'" (clause ((PVar "x") (PVar "xs")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "xs"))))) (EIf (EBinOp "==" (EVar "ns") (EVar "nsTy")) (EApp (EApp (EVar "contains'") (EVar "name")) (EVar "primitiveTypes")) (EIf (EBinOp "==" (EVar "ns") (EVar "nsCtor")) (EApp (EApp (EVar "contains'") (EVar "name")) (EVar "primitiveConstructors")) (EIf (EBinOp "==" (EVar "ns") (EVar "nsEffect")) (EApp (EApp (EVar "contains'") (EVar "name")) (EVar "builtInEffects")) (EIf (EBinOp "==" (EVar "ns") (EVar "nsField")) (EBinOp "==" (EVar "name") (EVar "refField")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
+(DTypeSig false "refField" (TyCon "String"))
+(DFunDef false "refField" () (ELit (LString "value")))
+(DTypeSig false "spellingsOf" (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "spellingsOf" ((PCon "OfSymbol" (PVar "s"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syModule") (ELit (LString "core"))) (EApp (EVar "toList") (EApp (EVar "syntaxOf") (EFieldAccess (EVar "s") "syName"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "spellingsOf" (PWild) (EListLit))
+(DTypeSig false "operatorSites" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "operatorSites" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syModule") (ELit (LString "core"))) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "operatorsOf") (EFieldAccess (EVar "s") "syName")) (EApp (EVar "flatMap") (ELam ((PVar "key")) (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "usesOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key")))))) (EApp (EVar "filter") (EVar "isPlaced"))) (EVar "ordered")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "operatorSites" (PWild PWild) (EListLit))
+(DTypeSig false "operatorsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "operatorsOf" ((PVar "name")) (EBlock (DoLet false true (PVar "calls") (ELam ((PVar "method")) (ELam ((PVar "op")) (EBinOp "==" (EApp (EVar "method") (EVar "op")) (EApp (EVar "Some") (EVar "name")))))) (DoLet false false (PVar "binary") (EApp (EApp (EVar "filter") (EApp (EVar "calls") (EVar "binopDispatchMethod"))) (EListLit (ELit (LString "==")) (ELit (LString "/=")) (ELit (LString "<")) (ELit (LString ">")) (ELit (LString "<=")) (ELit (LString ">=")) (ELit (LString "++")) (ELit (LString "+")) (ELit (LString "-")) (ELit (LString "*")) (ELit (LString "/")) (ELit (LString "%"))))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "map") (EVar "binaryKey")) (EVar "binary")) (EApp (EApp (EVar "map") (EVar "unaryKey")) (EApp (EApp (EVar "filter") (EApp (EVar "calls") (EVar "unopMethod"))) (EListLit (ELit (LString "-")))))))))
+(DTypeSig false "syntaxOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "andThen")) (PLit (LString "pure")))) (EApp (EVar "Some") (ELit (LString "`do` blocks"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "deferThen")) (PLit (LString "deferPure")))) (EApp (EVar "Some") (ELit (LString "`defer` blocks"))))
+(DFunDef false "syntaxOf" ((PLit (LString "display"))) (EApp (EVar "Some") (ELit (LString "`\\{…}` in strings"))))
+(DFunDef false "syntaxOf" ((PLit (LString "fromEntries"))) (EApp (EVar "Some") (ELit (LString "`Name { … }` literals"))))
+(DFunDef false "syntaxOf" ((PLit (LString "fromInt"))) (EApp (EVar "Some") (ELit (LString "number literals"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "index")) (PLit (LString "slice")) (PLit (LString "sliceInclusiveEnd")))) (EApp (EVar "Some") (ELit (LString "`e[…]`"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "arbitrary")) (PLit (LString "shrink")))) (EApp (EVar "Some") (ELit (LString "`prop` parameters"))))
+(DFunDef false "syntaxOf" (PWild) (EVar "None"))
 (DTypeSig false "usesOfKey" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Symbol")) (TyFun (TyCon "String") (TyCon "References"))))))
-(DFunDef false "usesOfKey" ((PVar "snap") (PVar "withDefinition") (PVar "symbol") (PVar "key")) (EBlock (DoLet false false (PVar "index") (EFieldAccess (EVar "snap") "snIndex")) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EApp (EVar "declarationSites") (EVar "snap")) (EVar "symbol")) (EVar "key")) (EListLit))) (DoLet false false (PTuple (PVar "placed") (PVar "unnamed")) (EApp (EApp (EVar "partitionSites") (EVar "snap")) (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "usesOf") (EVar "index")) (EVar "key"))))) (DoLet false false (PTuple (PVar "loose") (PVar "unplaced")) (EApp (EApp (EApp (EVar "placeLoose") (EVar "snap")) (EVar "key")) (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EFieldAccess (EVar "u") "luBinder")))) (EApp (EApp (EVar "looseUsesOf") (EVar "index")) (EVar "key"))))) (DoExpr (ERecordCreate "References" ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EBinOp "++" (EVar "declared") (EVar "placed")) (EVar "loose")))) (fa "rfImports" (EApp (EVar "ordered") (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "importSitesOf") (EVar "index")) (EVar "key"))))) (fa "rfUnplaced" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "s") (ELit (LInt 1))))) (EVar "unnamed")) (EVar "unplaced"))) (fa "rfPossible" (ELit (LInt 0))))))))
+(DFunDef false "usesOfKey" ((PVar "snap") (PVar "withDefinition") (PVar "symbol") (PVar "key")) (EBlock (DoLet false false (PVar "index") (EFieldAccess (EVar "snap") "snIndex")) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EApp (EVar "declarationSites") (EVar "snap")) (EVar "symbol")) (EVar "key")) (EListLit))) (DoLet false false (PTuple (PVar "placed") (PVar "unnamed")) (EApp (EApp (EVar "partitionSites") (EVar "snap")) (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "usesOf") (EVar "index")) (EVar "key"))))) (DoLet false false (PTuple (PVar "loose") (PVar "unplaced")) (EApp (EApp (EVar "splitLoose") (EVar "snap")) (EApp (EApp (EVar "looseUsesOf") (EVar "index")) (EVar "key")))) (DoExpr (ERecordUpdate (EVar "noReferences") ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EBinOp "++" (EVar "declared") (EVar "placed")) (EVar "loose")))) (fa "rfImports" (EApp (EVar "ordered") (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "importSitesOf") (EVar "index")) (EVar "key"))))) (fa "rfUnplaced" (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "s") (ELit (LInt 1))))) (EVar "unnamed")) (EVar "unplaced"))))))))
 (DTypeSig false "ordered" (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Site"))))
 (DFunDef false "ordered" ((PVar "sites")) (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "s"))) (EVar "s"))) (EApp (EVar "dedupe") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EApp (EVar "siteOrder") (EVar "s")) (EVar "s")))) (EVar "sites"))))))
 (DTypeSig false "dedupe" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int")) (TyCon "Site"))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int")) (TyCon "Site")))))
@@ -1465,7 +1658,7 @@ sliceLines rows first last =
 (DFunDef false "dedupe" ((PVar "xs")) (EVar "xs"))
 (DTypeSig false "declarationSites" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Option") (TyCon "Symbol")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Site"))))))
 (DFunDef false "declarationSites" ((PVar "snap") (PCon "None") (PVar "key")) (EApp (EApp (EVar "localSites") (EVar "snap")) (EVar "key")))
-(DFunDef false "declarationSites" ((PVar "snap") (PCon "Some" (PVar "s")) (PVar "key")) (EBlock (DoLet false false (PVar "sites") (EIf (EFieldAccess (EVar "s") "syExact") (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key"))) (EListLit (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))))) (DoExpr (EApp (EApp (EVar "filter") (EApp (EVar "inProjectSite") (EVar "snap"))) (EVar "sites")))))
+(DFunDef false "declarationSites" ((PVar "snap") (PCon "Some" (PVar "s")) (PVar "key")) (EBlock (DoLet false false (PVar "sites") (EIf (EFieldAccess (EVar "s") "syExact") (EApp (EApp (EVar "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key"))) (EApp (EApp (EVar "memberSites") (EVar "snap")) (EVar "s")))) (DoExpr (EApp (EApp (EVar "filter") (EApp (EVar "inProjectSite") (EVar "snap"))) (EVar "sites")))))
 (DTypeSig false "inProjectSite" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyCon "Bool"))))
 (DFunDef false "inProjectSite" ((PVar "snap") (PCon "Site" (PVar "path") PWild)) (EApp (EApp (EVar "inProject") (EVar "snap")) (EVar "path")))
 (DTypeSig false "partitionSites" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Site"))))))
@@ -1477,15 +1670,21 @@ sliceLines rows first last =
 (DFunDef false "isIdentifierSite" ((PVar "snap") (PCon "Site" (PVar "path") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "textIn") (EVar "snap")) (EVar "path"))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EFieldAccess (EVar "text") "txIndex")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EFieldAccess (EVar "text") "txIndex")) (EVar "el")) (EVar "ec"))) (arm (PTuple (PCon "Some" (PVar "start")) (PCon "Some" (PVar "end"))) () (EBlock (DoLet false true (PVar "ident") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EFieldAccess (EVar "text") "txChars")))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "text") "txChars")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "start") (EVar "end")) (EApp (EVar "not") (EApp (EVar "ident") (EBinOp "-" (EVar "start") (ELit (LInt 1)))))) (EApp (EVar "not") (EApp (EVar "ident") (EVar "end")))) (EApp (EApp (EApp (EVar "allBetween") (EVar "ident")) (EVar "start")) (EVar "end")))))) (arm PWild () (EVar "False"))))))
 (DTypeSig false "allBetween" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "allBetween" ((PVar "p") (PVar "start") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EVar "end")) (EBinOp "&&" (EApp (EVar "p") (EVar "i")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "start"))))
-(DTypeSig false "placeLoose" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "LooseUse")) (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int"))))))))
-(DFunDef false "placeLoose" ((PVar "snap") (PVar "key") (PVar "uses")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EApp (EVar "inProject") (EVar "snap")) (EFieldAccess (EVar "u") "luUri")))) (EVar "uses"))) (DoLet false false (PVar "located") (EApp (EApp (EVar "filterMap") (ELam ((PVar "u")) (EApp (EApp (EVar "map") (EApp (EVar "Site") (EFieldAccess (EVar "u") "luUri"))) (EFieldAccess (EVar "u") "luAt")))) (EVar "own"))) (DoLet false false (PVar "placed") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "unplaced") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "g")) (EBlock (DoLet false false (PTuple (PVar "sharing") (PVar "free")) (EApp (EApp (EApp (EVar "groupTokens") (EVar "snap")) (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EFieldAccess (EVar "g") "gpUri"))) (EVar "g"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "length") (EVar "sharing")) (EApp (EVar "length") (EVar "free"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PVar "u")) (EBinOp "/=" (EFieldAccess (EVar "u") "luKey") (EVar "key")))) (EVar "sharing")))) (EApp (EApp (EVar "$setRef") (EVar "placed")) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "t")) (EApp (EApp (EVar "Site") (EFieldAccess (EVar "g") "gpUri")) (EFieldAccess (EVar "t") "tkLoc")))) (EVar "free")) (EUnOp "!" (EVar "placed")))) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "Site") (EFieldAccess (EVar "g") "gpUri")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EFieldAccess (EVar "g") "gpFirst")) (ELit (LInt 0))) (EFieldAccess (EVar "g") "gpLast")) (ELit (LInt 0))))) (DoLet false false (PVar "held") (EApp (EApp (EVar "count") (ELam ((PVar "u")) (EBinOp "==" (EFieldAccess (EVar "u") "luKey") (EVar "key")))) (EVar "sharing"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "unplaced")) (EBinOp "::" (ETuple (EVar "site") (EVar "held")) (EUnOp "!" (EVar "unplaced"))))))))))) (EApp (EVar "groupsOf") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")))) (EVar "own"))))) (DoExpr (ETuple (EBinOp "++" (EVar "located") (EUnOp "!" (EVar "placed"))) (EApp (EVar "reverse") (EUnOp "!" (EVar "unplaced")))))))
-(DTypeSig false "groupsOf" (TyFun (TyApp (TyCon "List") (TyCon "LooseUse")) (TyApp (TyCon "List") (TyCon "Group"))))
-(DFunDef false "groupsOf" ((PVar "uses")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PVar "u")) (EBlock (DoLet false false (PVar "id") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "luUri"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "luFirst")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "luName"))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "id")) (EVar "seen")) (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "id")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EApp (EVar "Some") (EApp (EVar "groupOf") (EVar "u"))))))))))) (EVar "uses")))))
+(DTypeSig false "splitLoose" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "LooseUse")) (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int")))))))
+(DFunDef false "splitLoose" ((PVar "snap") (PVar "uses")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "filter") (ELam ((PVar "u")) (EApp (EApp (EVar "inProject") (EVar "snap")) (EFieldAccess (EVar "u") "luUri")))) (EVar "uses"))) (DoLet false false (PVar "counts") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "u")) (EIf (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "Site") (EFieldAccess (EVar "u") "luUri")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EFieldAccess (EVar "u") "luFirst")) (ELit (LInt 0))) (EFieldAccess (EVar "u") "luLast")) (ELit (LInt 0))))) (DoLet false false (PVar "id") (EApp (EVar "siteKey") (EVar "site"))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "id")) (EVar "counts")) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EApp (EVar "hmSet") (EVar "id")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "counts"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "site") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "id")) (ELit (LInt 1))) (EVar "counts")))))))) (ELit LUnit)))) (EVar "own"))) (DoExpr (ETuple (EApp (EApp (EVar "filterMap") (ELam ((PVar "u")) (EApp (EApp (EVar "map") (EApp (EVar "Site") (EFieldAccess (EVar "u") "luUri"))) (EFieldAccess (EVar "u") "luAt")))) (EVar "own")) (EApp (EApp (EVar "map") (ELam ((PVar "site")) (ETuple (EVar "site") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "hmGet") (EApp (EVar "siteKey") (EVar "site"))) (EVar "counts")))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))))))
 (DTypeSig false "fieldReferences" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Symbol") (TyCon "References")))))
-(DFunDef false "fieldReferences" ((PVar "snap") (PVar "withDefinition") (PVar "s")) (EBlock (DoLet false false (PVar "keys") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "?ext\t")) (EApp (EVar "$core.display") (EVar "nsField"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syName"))) (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName")))) (EApp (EVar "unique") (EApp (EApp (EVar "filterMap") (ELam ((PVar "x")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "x") "syKind") (EVar "KindField")) (EBinOp "==" (EFieldAccess (EVar "x") "syName") (EFieldAccess (EVar "s") "syName"))) (EApp (EVar "Some") (EFieldAccess (EVar "x") "syModule")) (EVar "None")))) (EApp (EVar "toList") (EFieldAccess (EVar "snap") "snSymbols"))))))) (DoLet false false (PVar "filed") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "False")) (EVar "None"))) (EVar "keys"))) (DoLet false false (PVar "answers") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "certain") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "answers")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "symbolsOfKey") (EVar "snap")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName"))))) (EApp (EApp (EVar "modulesReached") (EVar "snap")) (EVar "path")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EFieldAccess (EVar "x") "syOrdinal"))) (EVar "names"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "b")) (EVar "answers"))) (DoExpr (EVar "b"))))))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfSites"))) (EVar "filed"))) (DoLet false false (PVar "mine") (EApp (EApp (EVar "filter") (ELam ((PCon "Site" (PVar "path") PWild)) (EBinOp "==" (EApp (EVar "certain") (EVar "path")) (EListLit (EFieldAccess (EVar "s") "syOrdinal"))))) (EVar "sites"))) (DoLet false false (PVar "shared") (EApp (EApp (EVar "filter") (ELam ((PCon "Site" (PVar "path") PWild)) (EBlock (DoLet false false (PVar "c") (EApp (EVar "certain") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EVar "length") (EVar "c")) (ELit (LInt 1))) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EVar "c"))))))) (EVar "sites"))) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EVar "filter") (EApp (EVar "inProjectSite") (EVar "snap"))) (EApp (EVar "toList") (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))) (EListLit))) (DoExpr (ERecordUpdate (EVar "noReferences") ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EVar "declared") (EVar "mine")))) (fa "rfUnplaced" (EApp (EApp (EVar "filter") (ELam ((PTuple (PCon "Site" (PVar "path") PWild) PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EApp (EVar "certain") (EVar "path"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfUnplaced"))) (EVar "filed")))) (fa "rfPossible" (EApp (EVar "length") (EVar "shared"))))))))
+(DFunDef false "fieldReferences" ((PVar "snap") (PVar "withDefinition") (PVar "s")) (EBlock (DoLet false false (PVar "keys") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "?ext\t")) (EApp (EVar "$core.display") (EVar "nsField"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syName"))) (ELit (LString ""))) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName")))) (EApp (EVar "unique") (EApp (EApp (EVar "filterMap") (ELam ((PVar "x")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "x") "syKind") (EVar "KindField")) (EBinOp "==" (EFieldAccess (EVar "x") "syName") (EFieldAccess (EVar "s") "syName"))) (EApp (EVar "Some") (EFieldAccess (EVar "x") "syModule")) (EVar "None")))) (EApp (EVar "toList") (EFieldAccess (EVar "snap") "snSymbols"))))))) (DoLet false false (PVar "filed") (EApp (EApp (EVar "map") (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "False")) (EVar "None"))) (EVar "keys"))) (DoLet false false (PVar "answers") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "certain") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "answers")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "symbolsOfKey") (EVar "snap")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName"))))) (EApp (EApp (EVar "modulesReached") (EVar "snap")) (EVar "path")))) (DoLet false false (PVar "b") (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EFieldAccess (EVar "x") "syOrdinal"))) (EVar "names"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "b")) (EVar "answers"))) (DoExpr (EVar "b"))))))) (DoLet false false (PVar "sites") (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfSites"))) (EVar "filed"))) (DoLet false false (PVar "mayReadRef") (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syName") (EVar "refField")) (EApp (EVar "followsDot") (EVar "snap")) (ELam (PWild) (EVar "False")))) (DoLet false false (PVar "mine") (EApp (EApp (EVar "filter") (ELam ((PAs "site" (PCon "Site" (PVar "path") PWild))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "certain") (EVar "path")) (EListLit (EFieldAccess (EVar "s") "syOrdinal"))) (EApp (EVar "not") (EApp (EVar "mayReadRef") (EVar "site")))))) (EVar "sites"))) (DoLet false false (PVar "shared") (EApp (EApp (EVar "filter") (ELam ((PAs "site" (PCon "Site" (PVar "path") PWild))) (EBlock (DoLet false false (PVar "c") (EApp (EVar "certain") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "||" (EBinOp ">" (EApp (EVar "length") (EVar "c")) (ELit (LInt 1))) (EApp (EVar "mayReadRef") (EVar "site"))) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EVar "c"))))))) (EVar "sites"))) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EApp (EVar "declarationSites") (EVar "snap")) (EApp (EVar "Some") (EVar "s"))) (EFieldAccess (EVar "s") "syKey")) (EListLit))) (DoExpr (ERecordUpdate (EVar "noReferences") ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EVar "declared") (EVar "mine")))) (fa "rfUnplaced" (EApp (EApp (EVar "filter") (ELam ((PTuple (PCon "Site" (PVar "path") PWild) PWild)) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EApp (EVar "certain") (EVar "path"))))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfUnplaced"))) (EVar "filed")))) (fa "rfPossible" (EApp (EVar "length") (EVar "shared"))))))))
+(DTypeSig false "followsDot" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyCon "Bool"))))
+(DFunDef false "followsDot" ((PVar "snap") (PCon "Site" (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "any") (ELam ((PVar "t")) (EBinOp "&&" (EFieldAccess (EVar "t") "tkAfterDot") (EBinOp "==" (EApp (EVar "placeKey") (EFieldAccess (EVar "t") "tkLoc")) (EApp (EVar "placeKey") (EVar "loc")))))) (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EVar "path"))))
 (DData Public "Implementation" () ((variant "Implementation" (ConNamed (field "imInterface" (TyCon "String")) (field "imHeader" (TyCon "String")) (field "imSite" (TyCon "Site")) (field "imMethod" (TyApp (TyCon "Option") (TyCon "Site"))) (field "imDerived" (TyCon "Bool")) (field "imLibrary" (TyCon "Bool"))))) ())
 (DTypeSig true "implementations" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Implementation"))))))
-(DFunDef false "implementations" ((PVar "snap") (PVar "s")) (EMatch (EFieldAccess (EVar "s") "syKind") (arm (PCon "KindInterface") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EFieldAccess (EVar "s") "syKey")))) (EVar "None")))) (arm (PCon "KindType") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syKey")))) (EFieldAccess (EVar "i") "isTypes")))) (EVar "None")))) (arm (PCon "KindMethod") () (EBlock (DoLet false false (PVar "iface") (EApp (EApp (EApp (EVar "mkKey") (EFieldAccess (EVar "s") "syModule")) (EVar "nsTy")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "s") "syOwner")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EVar "iface")))) (EApp (EVar "Some") (EFieldAccess (EVar "s") "syName"))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "implementations" ((PVar "snap") (PVar "s")) (EMatch (EFieldAccess (EVar "s") "syKind") (arm (PCon "KindInterface") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EFieldAccess (EVar "s") "syKey")))) (EVar "None")))) (arm (PCon "KindType") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "headOfAlias") (EVar "snap")) (EFieldAccess (EVar "s") "syKey"))) (DoLet false true (PVar "isIt") (ELam ((PVar "key")) (EBinOp "==" (EApp (EApp (EVar "headOfAlias") (EVar "snap")) (EVar "key")) (EVar "named")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EApp (EApp (EVar "any") (EVar "isIt")) (EFieldAccess (EVar "i") "isTypes")))) (EVar "None")))))) (arm (PCon "KindMethod") () (EBlock (DoLet false false (PVar "iface") (EApp (EApp (EApp (EVar "mkKey") (EFieldAccess (EVar "s") "syModule")) (EVar "nsTy")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "s") "syOwner")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EVar "iface")))) (EApp (EVar "Some") (EFieldAccess (EVar "s") "syName"))))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "implSubjects" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "List") (TyCon "Symbol")))))
+(DFunDef false "implSubjects" ((PVar "snap") (PVar "s")) (EMatch (EFieldAccess (EVar "s") "syOwner") (arm (PCon "Some" (PVar "owner")) ((GBool (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindMethod")))) (EApp (EApp (EVar "filter") (ELam ((PVar "o")) (EBinOp "==" (EFieldAccess (EVar "o") "syKind") (EVar "KindInterface")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EApp (EApp (EApp (EVar "mkKey") (EFieldAccess (EVar "s") "syModule")) (EVar "nsTy")) (EVar "owner"))) (EFieldAccess (EVar "snap") "snByKey"))))) (arm PWild () (EListLit (EVar "s")))))
+(DTypeSig false "headOfAlias" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "headOfAlias" ((PVar "snap")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snAliases")) (arm (PCon "Some" (PVar "head")) ((GBool (EBinOp ">" (EVar "fuel") (ELit (LInt 0))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "head"))) (arm PWild () (EVar "key")))))) (EApp (EVar "go") (EVar "aliasLimit"))))
+(DTypeSig false "aliasLimit" (TyCon "Int"))
+(DFunDef false "aliasLimit" () (ELit (LInt 100)))
 (DTypeSig false "instances" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "ImplSite") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Implementation"))))))
 (DFunDef false "instances" ((PVar "snap") (PVar "wanted") (PVar "method")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EVar "map") (EApp (EApp (EVar "implementationOf") (EVar "snap")) (EVar "method"))) (EApp (EApp (EVar "filter") (EVar "wanted")) (EFieldAccess (EVar "snap") "snImpls")))) (DoExpr (EApp (EApp (EVar "sortOn") (ELam ((PVar "r")) (ETuple (EApp (EVar "projectFirst") (EFieldAccess (EVar "r") "imLibrary")) (EApp (EVar "siteOrder") (EFieldAccess (EVar "r") "imSite"))))) (EVar "rows")))))
 (DTypeSig false "implementationOf" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ImplSite") (TyCon "Implementation")))))
@@ -1527,20 +1726,25 @@ sliceLines rows first last =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
 (DUse false (UseGroup ("driver" "loader") ((mem "DerivedProject" true) (mem "canonicalPathId" false) (mem "deriveProject" false) (mem "moduleFileOf" false) (mem "projectDirOf" false) (mem "readDeps" false) (mem "rekeyImports" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "lexer") ((mem "Token" true) (mem "tokenizeWithOffsetPairs" false))))
-(DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOpt" false))))
-(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "indexed" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "locLine" false))))
+(DUse false (UseGroup ("frontend" "lexer") ((mem "tokenizeWithOffsetPairs" false))))
+(DUse false (UseGroup ("frontend" "parser") ((mem "parseWithPositionsOptPairs" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "builtInEffects" false) (mem "primitiveConstructors" false) (mem "primitiveTypes" false))))
+(DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew") (mem "deleteInPlace" false "hmRemove"))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "head" false) (mem "indexed" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "takeWhile" false) (mem "unique" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false "textLines") (mem "split" false) (mem "startsWith" false) (mem "toLower" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isIdentChar" false))))
 (DUse false (UseGroup ("support" "path") ((mem "canonicalOrSelf" false) (mem "dirOf" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "binopDispatchMethod" false) (mem "unopMethod" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToSourcePosition" false) (mem "sourcePositionToOffset" false) (mem "utf16PositionToOffset" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
-(DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "occurrenceStarts" false) (mem "pack" false) (mem "usesOf" false))))
-(DUse false (UseGroup ("tools" "refindex") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "SymbolSources" true) (mem "buildSymbolIndex" false) (mem "enumerateWithin" false) (mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
+(DUse false (UseGroup ("tools" "packed_index") ((mem "PackedIndex" false) (mem "bindersAtToken" false) (mem "defsOf" false) (mem "importSitesOf" false) (mem "looseUsesNamed" false) (mem "looseUsesOf" false) (mem "pack" false) (mem "usesOf" false))))
+(DUse false (UseGroup ("tools" "refindex") ((mem "DeclForm" true) (mem "Declared" true) (mem "ImplSite" true) (mem "LooseUse" true) (mem "RefIndex" true) (mem "SymbolSources" true) (mem "binaryKey" false) (mem "buildSymbolIndex" false) (mem "unaryKey" false) (mem "enumerateWithin" false) (mem "mkKey" false) (mem "nsCtor" false) (mem "nsEffect" false) (mem "nsField" false) (mem "nsMethod" false) (mem "nsTy" false))))
+(DUse true (UseGroup ("tools" "source_tokens") ((mem "Tok" true) (mem "identifierTokens" false))))
+(DUse false (UseGroup ("tools" "source_tokens") ((mem "identifiersAmong" false))))
+(DUse false (UseGroup ("tools" "token_account") ((mem "Accounts" false) (mem "accountFile" false) (mem "applyMoves" false) (mem "memberTokens" false) (mem "newAccounts" false) (mem "placeKey" false))))
 (DData Public "Source" () ((variant "Source" (ConNamed (field "scPath" (TyCon "String")) (field "scModule" (TyCon "String")) (field "scText" (TyCon "String")) (field "scLibrary" (TyCon "Bool"))))) ())
-(DData Abstract "Snapshot" () ((variant "Snapshot" (ConNamed (field "snId" (TyCon "String")) (field "snRoot" (TyCon "String")) (field "snIndex" (TyCon "PackedIndex")) (field "snImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "snImports" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snSources" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Source"))) (field "snByReal" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snSymbols" (TyApp (TyCon "Array") (TyCon "Symbol"))) (field "snByKey" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Symbol")))) (field "snUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "snOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "snWhole" (TyCon "Bool")) (field "snLines" (TyApp (TyCon "Recent") (TyApp (TyCon "Array") (TyCon "String")))) (field "snTokens" (TyApp (TyCon "Recent") (TyApp (TyCon "List") (TyCon "Tok")))) (field "snChars" (TyApp (TyCon "Recent") (TyCon "Text")))))) ())
+(DData Abstract "Snapshot" () ((variant "Snapshot" (ConNamed (field "snId" (TyCon "String")) (field "snRoot" (TyCon "String")) (field "snIndex" (TyCon "PackedIndex")) (field "snImpls" (TyApp (TyCon "List") (TyCon "ImplSite"))) (field "snImports" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snSources" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Source"))) (field "snByReal" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snSymbols" (TyApp (TyCon "Array") (TyCon "Symbol"))) (field "snByKey" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Symbol")))) (field "snUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "snOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "snDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "snWhole" (TyCon "Bool")) (field "snAliases" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String"))) (field "snRenames" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))) (field "snLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site")))) (field "snLines" (TyApp (TyCon "Recent") (TyApp (TyCon "Array") (TyCon "String")))) (field "snTokens" (TyApp (TyCon "Recent") (TyApp (TyCon "List") (TyCon "Tok")))) (field "snChars" (TyApp (TyCon "Recent") (TyCon "Text")))))) ())
 (DTypeAlias false "Recent" ("a") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyVar "a")))))
 (DTypeSig false "recall" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Recent") (TyVar "a")) (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyCon "String") (TyVar "a"))))))
 (DFunDef false "recall" ((PVar "snap") (PVar "recent") (PVar "make") (PVar "path")) (EMatch (EUnOp "!" (EVar "recent")) (arm (PCon "Some" (PTuple (PVar "held") (PVar "value"))) ((GBool (EBinOp "==" (EVar "held") (EVar "path")))) (EVar "value")) (arm PWild () (EBlock (DoLet false false (PVar "value") (EApp (EVar "make") (EApp (EApp (EVar "textOf") (EVar "snap")) (EVar "path")))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "recent")) (EApp (EVar "Some") (ETuple (EVar "path") (EVar "value"))))) (DoExpr (EVar "value"))))))
@@ -1548,9 +1752,9 @@ sliceLines rows first last =
 (DFunDef false "snapshotId" ((PVar "snap")) (EFieldAccess (EVar "snap") "snId"))
 (DTypeSig true "snapshotRoot" (TyFun (TyCon "Snapshot") (TyCon "String")))
 (DFunDef false "snapshotRoot" ((PVar "snap")) (EFieldAccess (EVar "snap") "snRoot"))
-(DData Public "Coverage" () ((variant "Coverage" (ConNamed (field "cvUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "cvOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "cvWhole" (TyCon "Bool"))))) ())
+(DData Public "Coverage" () ((variant "Coverage" (ConNamed (field "cvUnparsed" (TyApp (TyCon "List") (TyCon "String"))) (field "cvOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "cvDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "cvWhole" (TyCon "Bool"))))) ())
 (DTypeSig true "coverageOf" (TyFun (TyCon "Snapshot") (TyCon "Coverage")))
-(DFunDef false "coverageOf" ((PVar "snap")) (ERecordCreate "Coverage" ((fa "cvUnparsed" (EFieldAccess (EVar "snap") "snUnparsed")) (fa "cvOthers" (EFieldAccess (EVar "snap") "snOthers")) (fa "cvWhole" (EFieldAccess (EVar "snap") "snWhole")))))
+(DFunDef false "coverageOf" ((PVar "snap")) (ERecordCreate "Coverage" ((fa "cvUnparsed" (EFieldAccess (EVar "snap") "snUnparsed")) (fa "cvOthers" (EFieldAccess (EVar "snap") "snOthers")) (fa "cvDependents" (EFieldAccess (EVar "snap") "snDependents")) (fa "cvWhole" (EFieldAccess (EVar "snap") "snWhole")))))
 (DData Public "Site" () ((variant "Site" (ConPos (TyCon "String") (TyCon "Loc")))) ())
 (DData Public "SymbolKind" () ((variant "KindValue" (ConPos)) (variant "KindType" (ConPos)) (variant "KindInterface" (ConPos)) (variant "KindConstructor" (ConPos)) (variant "KindField" (ConPos)) (variant "KindMethod" (ConPos)) (variant "KindEffect" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "SymbolKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "KindValue") (PCon "KindValue")) () (EVar "True")) (arm (PTuple (PCon "KindType") (PCon "KindType")) () (EVar "True")) (arm (PTuple (PCon "KindInterface") (PCon "KindInterface")) () (EVar "True")) (arm (PTuple (PCon "KindConstructor") (PCon "KindConstructor")) () (EVar "True")) (arm (PTuple (PCon "KindField") (PCon "KindField")) () (EVar "True")) (arm (PTuple (PCon "KindMethod") (PCon "KindMethod")) () (EVar "True")) (arm (PTuple (PCon "KindEffect") (PCon "KindEffect")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1578,9 +1782,13 @@ sliceLines rows first last =
 (DFunDef false "snapshotOf" ((PVar "session") (PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EVar "gatherFiles") (EVar "stdlibDir")) (EVar "root"))) (DoLet false false (PVar "id") (EApp (EApp (EVar "digestOf") (EVar "root")) (EVar "files"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")) (EBinOp "==" (EFieldAccess (EVar "s") "snRoot") (EVar "root"))))) (EUnOp "!" (EVar "session"))) (arm (PCon "Some" (PVar "snap")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session")))))) (DoExpr (EVar "snap")))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "keptSnapshots") (ELit (LInt 1)))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EBinOp "/=" (EFieldAccess (EVar "s") "snRoot") (EVar "root")))) (EUnOp "!" (EVar "session")))))) (DoLet false false (PVar "snap") (EApp (EApp (EApp (EApp (EVar "buildSnapshot") (EVar "stdlibDir")) (EVar "root")) (EVar "id")) (EVar "files"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "session")) (EBinOp "::" (EVar "snap") (EUnOp "!" (EVar "session"))))) (DoExpr (EVar "snap"))))))))
 (DData Private "Package" () ((variant "Package" (ConNamed (field "pkRoot" (TyCon "String")) (field "pkDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DData Private "Gathered" () ((variant "Gathered" (ConNamed (field "gaPath" (TyCon "String")) (field "gaReal" (TyCon "String")) (field "gaPackage" (TyCon "Package")) (field "gaLibrary" (TyCon "Bool")) (field "gaText" (TyApp (TyCon "Option") (TyCon "String")))))) ())
-(DData Private "Files" () ((variant "Files" (ConNamed (field "flRows" (TyApp (TyCon "List") (TyCon "Gathered"))) (field "flOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "flWhole" (TyCon "Bool")) (field "flDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
+(DData Private "Files" () ((variant "Files" (ConNamed (field "flRows" (TyApp (TyCon "List") (TyCon "Gathered"))) (field "flOthers" (TyApp (TyCon "List") (TyCon "String"))) (field "flDependents" (TyApp (TyCon "List") (TyCon "String"))) (field "flManifests" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "flWhole" (TyCon "Bool")) (field "flDeps" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))) ())
 (DTypeSig false "gatherFiles" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Files")))))
-(DFunDef false "gatherFiles" ((PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "own") (ERecordCreate "Package" ((fa "pkRoot" (EVar "root")) (fa "pkDeps" (EApp (EVar "readDeps") (EVar "root")))))) (DoLet false false (PVar "deps") (EApp (EApp (EVar "dependencyPackages") (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root")))) (EFieldAccess (EVar "own") "pkDeps"))) (DoLet false false (PVar "library") (ERecordCreate "Package" ((fa "pkRoot" (EVar "stdlibDir")) (fa "pkDeps" (EListLit))))) (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "whole") (EApp (EVar "Ref") (EVar "True"))) (DoLet false false (PVar "others") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "isDependency") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "p") "pkRoot")) (EVar "real")))) (EVar "deps")))))) (DoLet false false (PVar "isOther") (ELam ((PVar "dir")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EApp (EVar "not") (EApp (EVar "isDependency") (EVar "dir")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "others")) (EBinOp "::" (EVar "dir") (EUnOp "!" (EVar "others"))))) (DoExpr (EVar "True"))) (EVar "False")))) (DoLet false false (PVar "project") (EApp (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (EVar "isOther")) (EVar "False")) (EVar "own"))) (DoLet false false (PVar "read") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (ELam (PWild) (EVar "False"))) (EVar "True"))) (EBinOp "++" (EVar "deps") (EListLit (EVar "library"))))) (DoExpr (ERecordCreate "Files" ((fa "flRows" (EBinOp "++" (EVar "project") (EVar "read"))) (fa "flOthers" (EApp (EVar "reverse") (EUnOp "!" (EVar "others")))) (fa "flWhole" (EUnOp "!" (EVar "whole"))) (fa "flDeps" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "pkDeps"))) (EBinOp "::" (EVar "own") (EVar "deps")))))))))
+(DFunDef false "gatherFiles" ((PVar "stdlibDir") (PVar "root")) (EBlock (DoLet false false (PVar "own") (ERecordCreate "Package" ((fa "pkRoot" (EVar "root")) (fa "pkDeps" (EApp (EVar "readDeps") (EVar "root")))))) (DoLet false false (PVar "deps") (EApp (EApp (EVar "dependencyPackages") (EListLit (EApp (EVar "canonicalOrSelf") (EVar "root")))) (EFieldAccess (EVar "own") "pkDeps"))) (DoLet false false (PVar "library") (ERecordCreate "Package" ((fa "pkRoot" (EVar "stdlibDir")) (fa "pkDeps" (EListLit))))) (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "whole") (EApp (EVar "Ref") (EVar "True"))) (DoLet false false (PVar "others") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "isDependency") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "p") "pkRoot")) (EVar "real")))) (EVar "deps")))))) (DoLet false false (PVar "isOther") (ELam ((PVar "dir")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (EApp (EVar "not") (EApp (EVar "isDependency") (EVar "dir")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "others")) (EBinOp "::" (EVar "dir") (EUnOp "!" (EVar "others"))))) (DoExpr (EVar "True"))) (EVar "False")))) (DoLet false false (PVar "project") (EApp (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (EVar "isOther")) (EVar "False")) (EVar "own"))) (DoLet false false (PVar "read") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EApp (EVar "filesOf") (EVar "seen")) (EVar "whole")) (ELam (PWild) (EVar "False"))) (EVar "True"))) (EBinOp "++" (EVar "deps") (EListLit (EVar "library"))))) (DoLet false false (PVar "nested") (EApp (EApp (EApp (EVar "allNested") (EVar "whole")) (EVar "isDependency")) (EApp (EVar "reverse") (EUnOp "!" (EVar "others"))))) (DoExpr (ERecordCreate "Files" ((fa "flRows" (EBinOp "++" (EVar "project") (EVar "read"))) (fa "flOthers" (EApp (EVar "reverse") (EUnOp "!" (EVar "others")))) (fa "flDependents" (EApp (EApp (EMethodRef "filter") (EApp (EVar "dependsOn") (EVar "root"))) (EVar "nested"))) (fa "flManifests" (EApp (EApp (EMethodRef "map") (ELam ((PVar "dir")) (EBlock (DoLet false false (PVar "path") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml")))) (DoExpr (ETuple (EVar "path") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "okOf") (EApp (EVar "readFile") (EVar "path"))))))))) (EBinOp "::" (EVar "root") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "pkRoot"))) (EVar "deps")) (EVar "nested"))))) (fa "flWhole" (EUnOp "!" (EVar "whole"))) (fa "flDeps" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "p")) (EFieldAccess (EVar "p") "pkDeps"))) (EBinOp "::" (EVar "own") (EVar "deps")))))))))
+(DTypeSig false "allNested" (TyFun (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "allNested" ((PVar "whole") (PVar "isDependency")) (ELetGroup ((lgb "go" (clause ((PVar "dirs")) (EApp (EApp (EDictApp "flatMap") (EVar "below")) (EVar "dirs")))) (lgb "below" (clause ((PVar "dir")) (EBlock (DoLet false false (PVar "found") (EApp (EVar "Ref") (EListLit))) (DoLet false true (PVar "closed") (ELam ((PVar "sub")) (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EMethodRef "sub"))) (ELit (LString "/medaka.toml")))) (EBlock (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isDependency") (EMethodRef "sub"))) (EApp (EApp (EVar "$setRef") (EVar "found")) (EBinOp "::" (EMethodRef "sub") (EUnOp "!" (EVar "found")))) (ELit LUnit))) (DoExpr (EVar "True"))) (EVar "False")))) (DoLet false false (PTuple PWild (PVar "complete")) (EApp (EApp (EApp (EVar "enumerateWithin") (EVar "walkLimit")) (EVar "closed")) (EVar "dir"))) (DoExpr (EIf (EApp (EVar "not") (EVar "complete")) (EApp (EApp (EVar "$setRef") (EVar "whole")) (EVar "False")) (ELit LUnit))) (DoExpr (EBinOp "::" (EVar "dir") (EApp (EVar "go") (EApp (EVar "reverse") (EUnOp "!" (EVar "found")))))))))) (EVar "go")))
+(DTypeSig false "dependsOn" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool")))))
+(DFunDef false "dependsOn" ((PVar "root") (PVar "dir")) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "root"))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PVar "p")) (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "p") "pkRoot")) (EVar "real")))) (EApp (EApp (EVar "dependencyPackages") (EListLit (EApp (EVar "canonicalOrSelf") (EVar "dir")))) (EApp (EVar "readDeps") (EVar "dir")))))))
 (DTypeSig false "dependencyPackages" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Package"))))))
 (DFunDef false "dependencyPackages" (PWild (PList)) (EListLit))
 (DFunDef false "dependencyPackages" ((PVar "seen") (PCons (PTuple PWild (PVar "dir")) (PVar "rest"))) (EBlock (DoLet false false (PVar "real") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "real")))) (EVar "seen")) (EApp (EApp (EVar "dependencyPackages") (EVar "seen")) (EVar "rest")) (EBlock (DoLet false false (PVar "found") (ERecordCreate "Package" ((fa "pkRoot" (EVar "dir")) (fa "pkDeps" (EApp (EVar "readDeps") (EVar "dir")))))) (DoExpr (EBinOp "::" (EVar "found") (EApp (EApp (EVar "dependencyPackages") (EBinOp "::" (EVar "real") (EVar "seen"))) (EBinOp "++" (EVar "rest") (EFieldAccess (EVar "found") "pkDeps"))))))))))
@@ -1590,9 +1798,16 @@ sliceLines rows first last =
 (DFunDef false "okOf" ((PCon "Ok" (PVar "x"))) (EApp (EVar "Some") (EVar "x")))
 (DFunDef false "okOf" ((PCon "Err" PWild)) (EVar "None"))
 (DTypeSig false "digestOf" (TyFun (TyCon "String") (TyFun (TyCon "Files") (TyCon "String"))))
-(DFunDef false "digestOf" ((PVar "root") (PVar "files")) (EApp (EVar "hashStringHex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EApp (EVar "buildFingerprint") (ELit LUnit)) (EBinOp "::" (EVar "root") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaPath"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EMethodRef "map") (EVar "hashStringHex")) (EFieldAccess (EVar "f") "gaText"))))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flRows")))))))
+(DFunDef false "digestOf" ((PVar "root") (PVar "files")) (EApp (EVar "hashStringHex") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EBinOp "::" (EApp (EVar "buildFingerprint") (ELit LUnit)) (EBinOp "::" (EVar "root") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "path") (PVar "text"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "hashStringHex") (EVar "text")))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flManifests")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "gaPath"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "optionOr") (ELit (LString "?"))) (EApp (EApp (EMethodRef "map") (EVar "hashStringHex")) (EFieldAccess (EVar "f") "gaText"))))) (ELit (LString ""))))) (EFieldAccess (EVar "files") "flRows"))))))))
 (DTypeSig false "buildSnapshot" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Files") (TyEffect ("IO") None (TyCon "Snapshot")))))))
-(DFunDef false "buildSnapshot" ((PVar "stdlibDir") (PVar "root") (PVar "id") (PVar "files")) (EBlock (DoLet false false (PVar "roots") (EIf (EBinOp "==" (EVar "root") (EVar "stdlibDir")) (EListLit (EVar "root")) (EListLit (EVar "root") (EVar "stdlibDir")))) (DoLet false false (PVar "sources") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byReal") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "packages") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "ids") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EApp (EVar "canonicalPathId") (EFieldAccess (EVar "files") "flDeps")) (EVar "roots")) (EFieldAccess (EVar "f") "gaPath")) (EVar "f")))) (EFieldAccess (EVar "files") "flRows"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "mid") (PVar "f"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaReal")) (EFieldAccess (EVar "f") "gaPath")) (EVar "byReal"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (EFieldAccess (EVar "f") "gaPackage")) (EVar "packages"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (ERecordCreate "Source" ((fa "scPath" (EFieldAccess (EVar "f") "gaPath")) (fa "scModule" (EVar "mid")) (fa "scText" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "f") "gaText"))) (fa "scLibrary" (EFieldAccess (EVar "f") "gaLibrary"))))) (EVar "sources")))))) (EVar "ids"))) (DoLet false false (PVar "unparsed") (EApp (EVar "Ref") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "gaPath"))) (EApp (EApp (EMethodRef "filter") (EVar "unreadable")) (EFieldAccess (EVar "files") "flRows"))))) (DoLet false false (PVar "keyOf") (EApp (EApp (EApp (EVar "importKeys") (EVar "stdlibDir")) (EVar "sources")) (EVar "byReal"))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EMatch (EApp (EVar "parseWithPositionsOpt") (EVar "src")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "unparsed")) (EBinOp "::" (EVar "path") (EUnOp "!" (EVar "unparsed"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "rekeyImports") (EApp (EApp (EApp (EVar "keyOf") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "packages"))) (EVar "path")) (EVar "decls"))) (EVar "decls")) (EVar "positions"))))))) (DoLet false false (PVar "index") (EApp (EVar "buildSymbolIndex") (ERecordCreate "SymbolSources" ((fa "siRead" (ELam ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scText"))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "sources"))))) (fa "siParse" (EVar "parse")) (fa "siRoots" (EVar "roots")) (fa "siProject" (EApp (EApp (EVar "idsOf") (EVar "False")) (EVar "ids"))) (fa "siLibrary" (EApp (EApp (EVar "idsOf") (EVar "True")) (EVar "ids"))))))) (DoLet false false (PVar "symbols") (EApp (EApp (EVar "symbolsOf") (EVar "sources")) (EMethodRef "index"))) (DoExpr (ERecordCreate "Snapshot" ((fa "snId" (EVar "id")) (fa "snRoot" (EVar "root")) (fa "snIndex" (EApp (EVar "pack") (EMethodRef "index"))) (fa "snImpls" (EFieldAccess (EMethodRef "index") "impls")) (fa "snImports" (EFieldAccess (EMethodRef "index") "modules")) (fa "snSources" (EVar "sources")) (fa "snByReal" (EVar "byReal")) (fa "snSymbols" (EApp (EVar "arrayFromList") (EVar "symbols"))) (fa "snByKey" (EApp (EVar "groupSymbols") (EVar "symbols"))) (fa "snUnparsed" (EApp (EVar "sort") (EUnOp "!" (EVar "unparsed")))) (fa "snOthers" (EFieldAccess (EVar "files") "flOthers")) (fa "snWhole" (EFieldAccess (EVar "files") "flWhole")) (fa "snLines" (EApp (EVar "Ref") (EVar "None"))) (fa "snTokens" (EApp (EVar "Ref") (EVar "None"))) (fa "snChars" (EApp (EVar "Ref") (EVar "None"))))))))
+(DFunDef false "buildSnapshot" ((PVar "stdlibDir") (PVar "root") (PVar "id") (PVar "files")) (EBlock (DoLet false false (PVar "roots") (EIf (EBinOp "==" (EVar "root") (EVar "stdlibDir")) (EListLit (EVar "root")) (EListLit (EVar "root") (EVar "stdlibDir")))) (DoLet false false (PVar "sources") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "byReal") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "packages") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "ids") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (ETuple (EApp (EApp (EApp (EVar "canonicalPathId") (EFieldAccess (EVar "files") "flDeps")) (EVar "roots")) (EFieldAccess (EVar "f") "gaPath")) (EVar "f")))) (EFieldAccess (EVar "files") "flRows"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "mid") (PVar "f"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaReal")) (EFieldAccess (EVar "f") "gaPath")) (EVar "byReal"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (EFieldAccess (EVar "f") "gaPackage")) (EVar "packages"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "f") "gaPath")) (ERecordCreate "Source" ((fa "scPath" (EFieldAccess (EVar "f") "gaPath")) (fa "scModule" (EVar "mid")) (fa "scText" (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "f") "gaText"))) (fa "scLibrary" (EFieldAccess (EVar "f") "gaLibrary"))))) (EVar "sources")))))) (EVar "ids"))) (DoLet false false (PVar "unparsed") (EApp (EVar "Ref") (EApp (EApp (EMethodRef "map") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "gaPath"))) (EApp (EApp (EMethodRef "filter") (EVar "unreadable")) (EFieldAccess (EVar "files") "flRows"))))) (DoLet false false (PVar "keyOf") (EApp (EApp (EApp (EVar "importKeys") (EVar "stdlibDir")) (EVar "sources")) (EVar "byReal"))) (DoLet false false (PVar "tally") (EApp (EVar "newTally") (ELit LUnit))) (DoLet false false (PVar "isOwn") (ELam ((PVar "path")) (EApp (EApp (EDictApp "any") (ELam ((PVar "s")) (EApp (EVar "not") (EFieldAccess (EVar "s") "scLibrary")))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "sources"))))) (DoLet false false (PVar "parse") (ELam ((PVar "path") (PVar "src")) (EBlock (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "parseWithPositionsOptPairs") (EVar "src")) (EVar "tokens")) (EVar "offsets")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "unparsed")) (EBinOp "::" (EVar "path") (EUnOp "!" (EVar "unparsed"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PTuple (PVar "decls") (PVar "positions"))) () (EBlock (DoExpr (EIf (EApp (EVar "isOwn") (EVar "path")) (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EApp (EApp (EApp (EVar "identifiersAmong") (EVar "src")) (EVar "tokens")) (EVar "offsets"))) (EFieldAccess (EVar "tally") "tlTokens")) (ELit LUnit))) (DoExpr (EApp (EVar "Some") (ETuple (EApp (EApp (EVar "rekeyImports") (EApp (EApp (EApp (EVar "keyOf") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "packages"))) (EVar "path")) (EVar "decls"))) (EVar "decls")) (EVar "positions"))))))))))) (DoLet false false (PVar "index") (EApp (EVar "buildSymbolIndex") (ERecordCreate "SymbolSources" ((fa "siRead" (ELam ((PVar "path")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (EFieldAccess (EVar "s") "scText"))) (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "sources"))))) (fa "siParse" (EVar "parse")) (fa "siWalked" (EApp (EVar "accountWalked") (EVar "tally"))) (fa "siRoots" (EVar "roots")) (fa "siProject" (EApp (EApp (EVar "idsOf") (EVar "False")) (EVar "ids"))) (fa "siLibrary" (EApp (EApp (EVar "idsOf") (EVar "True")) (EVar "ids"))))))) (DoExpr (EApp (EApp (EVar "applyMoves") (EFieldAccess (EVar "tally") "tlAccounts")) (EMethodRef "index"))) (DoExpr (EApp (EApp (EApp (EVar "addUndeclared") (EMethodRef "index")) (EFieldAccess (EVar "tally") "tlFiles")) (EFieldAccess (EVar "tally") "tlLeft"))) (DoLet false false (PVar "symbols") (EApp (EApp (EVar "symbolsOf") (EVar "sources")) (EMethodRef "index"))) (DoExpr (ERecordCreate "Snapshot" ((fa "snId" (EVar "id")) (fa "snRoot" (EVar "root")) (fa "snIndex" (EApp (EVar "pack") (EMethodRef "index"))) (fa "snImpls" (EFieldAccess (EMethodRef "index") "impls")) (fa "snImports" (EFieldAccess (EMethodRef "index") "modules")) (fa "snSources" (EVar "sources")) (fa "snByReal" (EVar "byReal")) (fa "snSymbols" (EApp (EVar "arrayFromList") (EVar "symbols"))) (fa "snByKey" (EApp (EVar "groupSymbols") (EVar "symbols"))) (fa "snUnparsed" (EApp (EVar "sort") (EUnOp "!" (EVar "unparsed")))) (fa "snOthers" (EFieldAccess (EVar "files") "flOthers")) (fa "snDependents" (EFieldAccess (EVar "files") "flDependents")) (fa "snAliases" (EFieldAccess (EMethodRef "index") "aliases")) (fa "snRenames" (EFieldAccess (EMethodRef "index") "renames")) (fa "snLeft" (EFieldAccess (EVar "tally") "tlLeft")) (fa "snWhole" (EFieldAccess (EVar "files") "flWhole")) (fa "snLines" (EApp (EVar "Ref") (EVar "None"))) (fa "snTokens" (EApp (EVar "Ref") (EVar "None"))) (fa "snChars" (EApp (EVar "Ref") (EVar "None"))))))))
+(DData Private "Tally" () ((variant "Tally" (ConNamed (field "tlAccounts" (TyCon "Accounts")) (field "tlFiles" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))) (field "tlTokens" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Tok")))) (field "tlLeft" (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site"))))))) ())
+(DTypeSig false "newTally" (TyFun (TyCon "Unit") (TyCon "Tally")))
+(DFunDef false "newTally" ((PLit LUnit)) (ERecordCreate "Tally" ((fa "tlAccounts" (EApp (EVar "newAccounts") (ELit LUnit))) (fa "tlFiles" (EApp (EVar "hmNew") (ELit LUnit))) (fa "tlTokens" (EApp (EVar "hmNew") (ELit LUnit))) (fa "tlLeft" (EApp (EVar "hmNew") (ELit LUnit))))))
+(DTypeSig false "accountWalked" (TyFun (TyCon "Tally") (TyFun (TyCon "RefIndex") (TyFun (TyCon "String") (TyCon "Unit")))))
+(DFunDef false "accountWalked" ((PVar "tally") (PVar "index") (PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "tally") "tlTokens")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "toks")) () (EBlock (DoExpr (EApp (EApp (EVar "hmRemove") (EVar "path")) (EFieldAccess (EVar "tally") "tlTokens"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (ELit LUnit)) (EFieldAccess (EVar "tally") "tlFiles"))) (DoLet false false (PVar "own") (EApp (EApp (EVar "takeWhile") (ELam ((PVar "d")) (EBinOp "==" (EFieldAccess (EVar "d") "dcUri") (EVar "path")))) (EFieldAccess (EMethodRef "index") "declared"))) (DoLet false false (PVar "members") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "d")) (EApp (EVar "not") (EFieldAccess (EVar "d") "dcExact")))) (EVar "own"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "t")) (EBlock (DoLet false false (PVar "held") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "t") "tkText")) (EFieldAccess (EVar "tally") "tlLeft")))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "t") "tkText")) (EBinOp "::" (EApp (EApp (EVar "Site") (EVar "path")) (EFieldAccess (EVar "t") "tkLoc")) (EVar "held"))) (EFieldAccess (EVar "tally") "tlLeft")))))) (EApp (EApp (EApp (EApp (EApp (EVar "accountFile") (EFieldAccess (EVar "tally") "tlAccounts")) (EMethodRef "index")) (EVar "path")) (EVar "toks")) (EVar "members"))))))))
+(DTypeSig false "addUndeclared" (TyFun (TyCon "RefIndex") (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Site"))) (TyCon "Unit")))))
+(DFunDef false "addUndeclared" ((PVar "index") (PVar "project") (PVar "left")) (EBlock (DoLet false false (PVar "fields") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "d")) (EIf (EBinOp "==" (EFieldAccess (EVar "d") "dcNs") (EVar "nsField")) (EApp (EApp (EApp (EVar "hmSet") (EFieldAccess (EVar "d") "dcName")) (ELit LUnit)) (EVar "fields")) (ELit LUnit)))) (EFieldAccess (EMethodRef "index") "declared"))) (DoLet false true (PVar "undeclared") (ELam ((PVar "key")) (EMatch (EApp (EApp (EVar "split") (ELit (LString "\t"))) (EVar "key")) (arm (PList (PLit (LString "?ext")) (PVar "ns") (PVar "name")) ((GBool (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "isBuiltinName") (EVar "ns")) (EVar "name"))) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "ns") (EVar "nsField")) (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "fields")))))))) (EApp (EVar "Some") (EVar "name"))) (arm PWild () (EVar "None"))))) (DoLet false true (PVar "add") (ELam ((PVar "key")) (ELam ((PVar "path")) (ELam ((PVar "loc")) (EMatch (EApp (EVar "undeclared") (EVar "key")) (arm (PCon "Some" (PVar "name")) ((GBool (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "project"))))) (EApp (EApp (EApp (EVar "hmSet") (EVar "name")) (EBinOp "::" (EApp (EApp (EVar "Site") (EVar "path")) (EVar "loc")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "name")) (EVar "left"))))) (EVar "left"))) (arm PWild () (ELit LUnit))))))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "key") (PVar "rows"))) (EIf (EApp (EVar "isSome") (EApp (EVar "undeclared") (EVar "key"))) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "path") (PVar "loc"))) (EApp (EApp (EApp (EMethodRef "add") (EVar "key")) (EVar "path")) (EVar "loc")))) (EUnOp "!" (EVar "rows"))) (ELit LUnit)))) (EApp (EVar "hmEntries") (EFieldAccess (EMethodRef "index") "refs")))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple PWild (PVar "rows"))) (EApp (EApp (EDictApp "each") (ELam ((PVar "u")) (EApp (EApp (EApp (EMethodRef "add") (EFieldAccess (EVar "u") "luKey")) (EFieldAccess (EVar "u") "luUri")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EFieldAccess (EVar "u") "luFirst")) (ELit (LInt 0))) (EFieldAccess (EVar "u") "luLast")) (ELit (LInt 0)))))) (EUnOp "!" (EVar "rows"))))) (EApp (EVar "hmEntries") (EFieldAccess (EMethodRef "index") "looseIn"))))))
 (DTypeSig false "unreadable" (TyFun (TyCon "Gathered") (TyCon "Bool")))
 (DFunDef false "unreadable" ((PVar "f")) (EApp (EVar "isNone") (EFieldAccess (EVar "f") "gaText")))
 (DTypeSig false "idsOf" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Gathered"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
@@ -1632,35 +1847,31 @@ sliceLines rows first last =
 (DData Public "HandleError" () ((variant "MalformedHandle" (ConPos)) (variant "StaleHandle" (ConPos (TyCon "String")))) ())
 (DTypeSig true "resolveHandle" (TyFun (TyCon "Session") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "HandleError")) (TyTuple (TyCon "Snapshot") (TyCon "Symbol"))))))))
 (DFunDef false "resolveHandle" ((PVar "session") (PVar "stdlibDir") (PVar "handle")) (EMatch (EApp (EApp (EVar "split") (ELit (LString ":"))) (EVar "handle")) (arm (PCons (PVar "id") (PCons (PVar "place") (PVar "name"))) () (EMatch (EApp (EVar "stringToInt") (EVar "place")) (arm (PCon "None") () (EApp (EVar "Err") (EVar "MalformedHandle"))) (arm (PCon "Some" (PVar "i")) () (EMatch (EApp (EApp (EDictApp "find") (ELam ((PVar "s")) (EBinOp "==" (EFieldAccess (EVar "s") "snId") (EVar "id")))) (EUnOp "!" (EVar "session"))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))))) (arm (PCon "Some" (PVar "held")) () (EBlock (DoLet false false (PVar "now") (EApp (EApp (EApp (EVar "snapshotOf") (EVar "session")) (EVar "stdlibDir")) (EFieldAccess (EVar "held") "snRoot"))) (DoExpr (EIf (EBinOp "/=" (EFieldAccess (EVar "now") "snId") (EVar "id")) (EApp (EVar "Err") (EApp (EVar "StaleHandle") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name")))) (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EFieldAccess (EVar "now") "snSymbols")))) (EApp (EVar "Err") (EVar "MalformedHandle")) (EBlock (DoLet false false (PVar "symbol") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "now") "snSymbols"))) (DoExpr (EIf (EBinOp "==" (EFieldAccess (EVar "symbol") "syName") (EApp (EApp (EVar "join") (ELit (LString ":"))) (EVar "name"))) (EApp (EVar "Ok") (ETuple (EVar "now") (EVar "symbol"))) (EApp (EVar "Err") (EVar "MalformedHandle")))))))))))))) (arm PWild () (EApp (EVar "Err") (EVar "MalformedHandle")))))
-(DData Public "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkLoc" (TyCon "Loc")) (field "tkQualifier" (TyCon "Bool")) (field "tkLabel" (TyCon "Bool"))))) ())
-(DTypeSig true "identifierTokens" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
-(DFunDef false "identifierTokens" ((PVar "src")) (ELetGroup ((lgb "go" (clause ((PVar "index") (PCons (PVar "t") (PVar "ts")) (PCons (PTuple (PVar "start") (PVar "end")) (PVar "os"))) (EMatch (EApp (EVar "named") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "text") (PVar "upper"))) () (EMatch (EApp (EApp (EApp (EVar "locBetween") (EMethodRef "index")) (EVar "start")) (EVar "end")) (arm (PCon "Some" (PVar "loc")) () (EBinOp "::" (ERecordCreate "Tok" ((fa "tkText" (EVar "text")) (fa "tkLoc" (EVar "loc")) (fa "tkQualifier" (EBinOp "&&" (EVar "upper") (EApp (EApp (EVar "nextIs") (EVar "isDot")) (EVar "ts")))) (fa "tkLabel" (EApp (EApp (EVar "nextIs") (EVar "isColon")) (EVar "ts"))))) (EApp (EApp (EApp (EVar "go") (EMethodRef "index")) (EVar "ts")) (EVar "os")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EMethodRef "index")) (EVar "ts")) (EVar "os"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "go") (EMethodRef "index")) (EVar "ts")) (EVar "os"))))) (clause (PWild PWild PWild) (EListLit))) (lgb "named" (clause ((PCon "TIdent" (PVar "x"))) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "False")))) (clause ((PCon "TUpper" (PVar "x"))) (EApp (EVar "Some") (ETuple (EVar "x") (EVar "True")))) (clause (PWild) (EVar "None"))) (lgb "nextIs" (clause ((PVar "p") (PCons (PVar "t") PWild)) (EApp (EVar "p") (EVar "t"))) (clause (PWild (PList)) (EVar "False"))) (lgb "isDot" (clause ((PCon "TDot")) (EVar "True")) (clause (PWild) (EVar "False"))) (lgb "isColon" (clause ((PCon "TColon")) (EVar "True")) (clause (PWild) (EVar "False")))) (EBlock (DoLet false false (PVar "index") (EApp (EVar "indexSource") (EVar "src"))) (DoLet false false (PTuple (PVar "tokens") (PVar "offsets")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EMethodRef "index")) (EVar "tokens")) (EVar "offsets"))))))
 (DTypeSig false "tokensOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "tokensOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snTokens")) (EVar "identifierTokens")))
 (DTypeSig false "linesOf" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "String")))))
 (DFunDef false "linesOf" ((PVar "snap")) (EApp (EApp (EApp (EVar "recall") (EVar "snap")) (EFieldAccess (EVar "snap") "snLines")) (EBinOp ">>" (EVar "textLines") (EVar "arrayFromList"))))
-(DTypeSig false "locBetween" (TyFun (TyCon "SourceIndex") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Loc"))))))
-(DFunDef false "locBetween" ((PVar "index") (PVar "start") (PVar "end")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "start"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sl") (PVar "sc")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EMethodRef "index")) (EVar "end"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "el") (PVar "ec")) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))))))))))
 (DTypeSig true "tokenAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Tok")))))))
 (DFunDef false "tokenAt" ((PVar "src") (PVar "tokens") (PVar "line") (PVar "col")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "utf16PositionToOffset") (EApp (EVar "indexSource") (EVar "src"))) (EVar "line")) (EVar "col"))) (ELam ((PVar "offset")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "offsetToSourcePosition") (EApp (EVar "indexSource") (EVar "src"))) (EVar "offset"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "l") (PVar "c")) () (EApp (EApp (EDictApp "find") (ELam ((PVar "t")) (EBlock (DoLet false false (PCon "Loc" PWild (PVar "sl") (PVar "sc") PWild (PVar "ec")) (EFieldAccess (EVar "t") "tkLoc")) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "sl") (EVar "l")) (EBinOp "<=" (EVar "sc") (EVar "c"))) (EBinOp "<=" (EVar "c") (EVar "ec"))))))) (EVar "tokens")))))))))
 (DTypeSig true "tokensOnLine" (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Tok")))))
 (DFunDef false "tokensOnLine" ((PVar "tokens") (PVar "line")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")) (EBinOp "+" (EVar "line") (ELit (LInt 1)))))) (EVar "tokens")))
-(DTypeSig false "locLine" (TyFun (TyCon "Loc") (TyCon "Int")))
-(DFunDef false "locLine" ((PCon "Loc" PWild (PVar "l") PWild PWild PWild)) (EVar "l"))
 (DTypeSig false "locCol" (TyFun (TyCon "Loc") (TyCon "Int")))
 (DFunDef false "locCol" ((PCon "Loc" PWild PWild (PVar "c") PWild PWild)) (EVar "c"))
 (DData Public "Target" () ((variant "OfSymbol" (ConPos (TyCon "Symbol"))) (variant "OfLocal" (ConPos (TyCon "String") (TyCon "String")))) ())
 (DData Public "Answer" () ((variant "Names" (ConPos (TyCon "Target"))) (variant "OneOf" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Target")))) (variant "Unbound" (ConPos (TyCon "String"))) (variant "NoName" (ConPos))) ())
 (DTypeSig true "targetAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Tok") (TyCon "Answer"))))))
-(DFunDef false "targetAt" ((PVar "snap") (PVar "path") (PVar "tokens") (PVar "tok")) (EMatch (EApp (EApp (EApp (EVar "memberAt") (EVar "snap")) (EVar "path")) (EVar "tok")) (arm (PCon "Some" (PVar "s")) () (EApp (EVar "Names") (EApp (EVar "OfSymbol") (EVar "s")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "keys") (EMatch (EApp (EApp (EApp (EVar "bindersAtToken") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkLoc")) (arm (PList) () (EIf (EFieldAccess (EVar "tok") "tkQualifier") (EListLit) (EApp (EApp (EApp (EApp (EVar "looseKeysAt") (EVar "snap")) (EVar "path")) (EVar "tokens")) (EVar "tok")))) (arm (PVar "found") () (EVar "found")))) (DoExpr (EMatch (EVar "keys") (arm (PList) () (EVar "NoName")) (arm PWild () (EApp (EApp (EVar "answerOf") (EFieldAccess (EVar "tok") "tkText")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "targetsOfKey") (EVar "snap")) (EVar "path")) (EVar "tok"))) (EVar "keys"))))))))))
-(DTypeSig false "memberAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyCon "Tok") (TyApp (TyCon "Option") (TyCon "Symbol"))))))
-(DFunDef false "memberAt" ((PVar "snap") (PVar "path") (PVar "tok")) (EBlock (DoLet false true (PVar "declaresIt") (ELam ((PVar "s")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EFieldAccess (EVar "s") "syExact")) (EBinOp "==" (EFieldAccess (EVar "s") "syName") (EFieldAccess (EVar "tok") "tkText"))) (EApp (EApp (EApp (EVar "declares") (EVar "path")) (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc"))) (EVar "s"))) (EBinOp "==" (EApp (EVar "siteOrder") (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))) (ETuple (EVar "path") (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc")) (EApp (EVar "locCol") (EFieldAccess (EVar "tok") "tkLoc"))))) (EBinOp "/=" (EApp (EVar "siteOrder") (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))) (EApp (EVar "siteOrder") (EFieldAccess (EVar "s") "sySite")))))) (DoExpr (EApp (EApp (EDictApp "find") (EVar "declaresIt")) (EApp (EMethodRef "toList") (EFieldAccess (EVar "snap") "snSymbols"))))))
-(DTypeSig false "answerOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyCon "Answer"))))
-(DFunDef false "answerOf" ((PVar "name") (PList)) (EApp (EVar "Unbound") (EVar "name")))
-(DFunDef false "answerOf" (PWild (PList (PVar "t"))) (EApp (EVar "Names") (EVar "t")))
-(DFunDef false "answerOf" ((PVar "name") (PVar "ts")) (EApp (EApp (EVar "OneOf") (EApp (EApp (EVar "whyMany") (EVar "name")) (EVar "ts"))) (EVar "ts")))
-(DTypeSig false "whyMany" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyCon "String"))))
-(DFunDef false "whyMany" ((PVar "name") (PVar "ts")) (EIf (EApp (EApp (EDictApp "all") (EVar "isField")) (EVar "ts")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"))) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is bound by more than one import")))))
+(DFunDef false "targetAt" ((PVar "snap") (PVar "path") PWild (PVar "tok")) (EMatch (ETuple (EApp (EApp (EApp (EVar "bindersAtToken") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkLoc")) (EApp (EApp (EApp (EVar "looseKeysAt") (EVar "snap")) (EVar "path")) (EVar "tok"))) (arm (PTuple (PList) (PList)) () (EVar "NoName")) (arm (PTuple (PList) (PVar "loose")) () (EBlock (DoLet false false (PVar "targets") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "targetsOfKey") (EVar "snap")) (EVar "path")) (EVar "tok"))) (EVar "loose"))) (DoLet false false (PVar "many") (EBinOp "++" (EBinOp "++" (ELit (LString "a declaration uses `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString "` for each of these, and which is meant here is not known")))) (DoExpr (EMatch (ETuple (EVar "loose") (EVar "targets")) (arm (PTuple (PList PWild) PWild) () (EApp (EApp (EApp (EVar "answerOf") (EVar "tok")) (EVar "many")) (EVar "targets"))) (arm (PTuple PWild (PList)) () (EVar "NoName")) (arm PWild () (EApp (EApp (EVar "OneOf") (EVar "many")) (EVar "targets"))))))) (arm (PTuple (PVar "keys") PWild) () (EApp (EApp (EApp (EVar "answerOf") (EVar "tok")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "tok") "tkText"))) (ELit (LString "` is bound by more than one import")))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "targetsOfKey") (EVar "snap")) (EVar "path")) (EVar "tok"))) (EVar "keys"))))))
+(DTypeSig true "leftOver" (TyFun (TyCon "Snapshot") (TyApp (TyCon "List") (TyCon "Site"))))
+(DFunDef false "leftOver" ((PVar "snap")) (EApp (EVar "ordered") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EApp (EVar "hmEntries") (EFieldAccess (EVar "snap") "snLeft")))))
+(DTypeSig true "isUnaccounted" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyCon "Tok") (TyCon "Bool")))))
+(DFunDef false "isUnaccounted" ((PVar "snap") (PVar "path") (PVar "tok")) (EApp (EApp (EDictApp "any") (ELam ((PCon "Site" (PVar "at") (PVar "loc"))) (EBinOp "&&" (EBinOp "==" (EVar "at") (EVar "path")) (EBinOp "==" (EApp (EVar "placeKey") (EVar "loc")) (EApp (EVar "placeKey") (EFieldAccess (EVar "tok") "tkLoc")))))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "tok") "tkText")) (EFieldAccess (EVar "snap") "snLeft")))))
+(DTypeSig false "answerOf" (TyFun (TyCon "Tok") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Target")) (TyCon "Answer")))))
+(DFunDef false "answerOf" ((PVar "tok") PWild (PList)) (EApp (EVar "Unbound") (EFieldAccess (EVar "tok") "tkText")))
+(DFunDef false "answerOf" ((PVar "tok") PWild (PVar "ts")) (EIf (EBinOp "&&" (EApp (EApp (EDictApp "all") (EVar "isField")) (EVar "ts")) (EApp (EVar "readsRef") (EVar "tok"))) (EApp (EApp (EVar "OneOf") (EBinOp "++" (EBinOp "++" (ELit (LString "`.")) (EApp (EVar "$core.display") (EVar "refField"))) (ELit (LString "` reads a `Ref`, or a record's field of that name; the type of what is before it decides")))) (EVar "ts")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "answerOf" (PWild PWild (PList (PVar "t"))) (EApp (EVar "Names") (EVar "t")))
+(DFunDef false "answerOf" ((PRec "Tok" ((rf "tkText" (PVar "name"))) true) (PVar "why") (PVar "ts")) (EApp (EApp (EVar "OneOf") (EIf (EApp (EApp (EDictApp "all") (EVar "isField")) (EVar "ts")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "` is a record field, which is chosen by the record's type; these are the fields of that name this file can reach"))) (EVar "why"))) (EVar "ts")))
+(DTypeSig false "readsRef" (TyFun (TyCon "Tok") (TyCon "Bool")))
+(DFunDef false "readsRef" ((PVar "tok")) (EBinOp "&&" (EFieldAccess (EVar "tok") "tkAfterDot") (EBinOp "==" (EFieldAccess (EVar "tok") "tkText") (EVar "refField"))))
 (DTypeSig false "isField" (TyFun (TyCon "Target") (TyCon "Bool")))
 (DFunDef false "isField" ((PCon "OfSymbol" (PVar "s"))) (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")))
 (DFunDef false "isField" ((PCon "OfLocal" PWild PWild)) (EVar "False"))
@@ -1674,38 +1885,56 @@ sliceLines rows first last =
 (DFunDef false "modulesReached" ((PVar "snap") (PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "snap") "snSources")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "source")) () (EBlock (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EApp (EApp (EVar "visitModules") (EFieldAccess (EVar "snap") "snImports")) (EVar "seen")) (EVar "order")) (EListLit (EFieldAccess (EVar "source") "scModule") (ELit (LString "core"))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))))))
 (DTypeSig false "visitModules" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "visitModules" ((PVar "imports") (PVar "seen") (PVar "order")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "m") (PVar "rest"))) (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "hmGet") (EVar "m")) (EVar "seen"))) (EApp (EVar "go") (EVar "rest")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "m")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "m") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EVar "go") (EBinOp "++" (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "m")) (EVar "imports"))) (EVar "rest"))))))))) (EVar "go")))
-(DData Private "Group" () ((variant "Group" (ConNamed (field "gpUri" (TyCon "String")) (field "gpFirst" (TyCon "Int")) (field "gpLast" (TyCon "Int")) (field "gpName" (TyCon "String"))))) ())
-(DTypeSig false "groupOf" (TyFun (TyCon "LooseUse") (TyCon "Group")))
-(DFunDef false "groupOf" ((PVar "u")) (ERecordCreate "Group" ((fa "gpUri" (EFieldAccess (EVar "u") "luUri")) (fa "gpFirst" (EFieldAccess (EVar "u") "luFirst")) (fa "gpLast" (EFieldAccess (EVar "u") "luLast")) (fa "gpName" (EFieldAccess (EVar "u") "luName")))))
-(DTypeSig false "inGroup" (TyFun (TyCon "Group") (TyFun (TyCon "LooseUse") (TyCon "Bool"))))
-(DFunDef false "inGroup" ((PVar "g") (PVar "u")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBinOp "==" (EFieldAccess (EVar "u") "luFirst") (EFieldAccess (EVar "g") "gpFirst"))) (EBinOp "==" (EFieldAccess (EVar "u") "luName") (EFieldAccess (EVar "g") "gpName"))))
-(DTypeSig false "groupTokens" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Group") (TyTuple (TyApp (TyCon "List") (TyCon "LooseUse")) (TyApp (TyCon "List") (TyCon "Tok")))))))
-(DFunDef false "groupTokens" ((PVar "snap") (PVar "tokens") (PVar "g")) (EBlock (DoLet false false (PVar "uses") (EApp (EApp (EMethodRef "filter") (EApp (EVar "inGroup") (EVar "g"))) (EApp (EApp (EApp (EVar "looseUsesNamed") (EFieldAccess (EVar "snap") "snIndex")) (EFieldAccess (EVar "g") "gpUri")) (EFieldAccess (EVar "g") "gpName")))) (DoLet false false (PVar "named") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EFieldAccess (EVar "g") "gpName")) (EApp (EVar "not") (EFieldAccess (EVar "t") "tkQualifier"))) (EBinOp "<=" (EFieldAccess (EVar "g") "gpFirst") (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")))) (EBinOp "<=" (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")) (EFieldAccess (EVar "g") "gpLast"))))) (EVar "tokens"))) (DoLet false false (PVar "taken") (EApp (EApp (EApp (EApp (EVar "occurrenceStarts") (EFieldAccess (EVar "snap") "snIndex")) (EFieldAccess (EVar "g") "gpUri")) (EFieldAccess (EVar "g") "gpFirst")) (EFieldAccess (EVar "g") "gpLast"))) (DoExpr (ETuple (EVar "uses") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EApp (EVar "placeOf") (EFieldAccess (EVar "t") "tkLoc"))))) (EVar "taken"))))) (EVar "named"))))))
-(DTypeSig false "placeOf" (TyFun (TyCon "Loc") (TyTuple (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "placeOf" ((PVar "loc")) (ETuple (EApp (EVar "locLine") (EVar "loc")) (EApp (EVar "locCol") (EVar "loc"))))
-(DTypeSig false "looseKeysAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Tok")) (TyFun (TyCon "Tok") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "looseKeysAt" ((PVar "snap") (PVar "path") (PVar "tokens") (PVar "tok")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc"))) (DoLet false false (PVar "here") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBinOp "<=" (EFieldAccess (EVar "u") "luFirst") (EVar "line"))) (EBinOp "<=" (EVar "line") (EFieldAccess (EVar "u") "luLast"))))) (EApp (EApp (EApp (EVar "looseUsesNamed") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkText")))) (DoExpr (EMatch (EVar "here") (arm (PList) () (EListLit)) (arm (PCons (PVar "u") PWild) () (EBlock (DoLet false false (PTuple (PVar "uses") (PVar "free")) (EApp (EApp (EApp (EVar "groupTokens") (EVar "snap")) (EVar "tokens")) (EApp (EVar "groupOf") (EVar "u")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EBinOp "==" (EApp (EVar "placeOf") (EFieldAccess (EVar "t") "tkLoc")) (EApp (EVar "placeOf") (EFieldAccess (EVar "tok") "tkLoc"))))) (EVar "free")) (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EFieldAccess (EVar "x") "luKey"))) (EVar "uses"))) (EListLit)))))))))
+(DTypeSig false "looseKeysAt" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyCon "Tok") (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "looseKeysAt" ((PVar "snap") (PVar "path") (PVar "tok")) (EBlock (DoLet false false (PVar "line") (EApp (EVar "locLine") (EFieldAccess (EVar "tok") "tkLoc"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "looseUsesNamed") (EFieldAccess (EVar "snap") "snIndex")) (EVar "path")) (EFieldAccess (EVar "tok") "tkText")) (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBinOp "<=" (EFieldAccess (EVar "u") "luFirst") (EVar "line"))) (EBinOp "<=" (EVar "line") (EFieldAccess (EVar "u") "luLast")))))) (EApp (EMethodRef "map") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "luKey")))) (EVar "unique")))))
 (DTypeSig true "definitionSite" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "Option") (TyCon "Site")))))
 (DFunDef false "definitionSite" ((PVar "snap") (PCon "OfLocal" (PVar "key") PWild)) (EApp (EVar "head") (EApp (EApp (EVar "localSites") (EVar "snap")) (EVar "key"))))
 (DFunDef false "definitionSite" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EIf (EFieldAccess (EVar "s") "syExact") (EApp (EVar "Some") (EFieldAccess (EVar "s") "sySite")) (EIf (EVar "otherwise") (EApp (EVar "Some") (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "localSites" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Site")))))
-(DFunDef false "localSites" ((PVar "snap") (PVar "key")) (EBlock (DoLet false false (PVar "binders") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EFieldAccess (EVar "u") "luBinder"))) (EApp (EApp (EVar "looseUsesOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key")))) (DoLet false false (PTuple (PVar "placed") PWild) (EApp (EApp (EApp (EVar "placeLoose") (EVar "snap")) (EVar "key")) (EVar "binders"))) (DoExpr (EApp (EVar "ordered") (EBinOp "++" (EApp (EApp (EMethodRef "filter") (EVar "isPlaced")) (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key")))) (EVar "placed"))))))
+(DFunDef false "localSites" ((PVar "snap") (PVar "key")) (EApp (EVar "ordered") (EApp (EApp (EMethodRef "filter") (EVar "isPlaced")) (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key"))))))
 (DTypeSig false "isPlaced" (TyFun (TyCon "Site") (TyCon "Bool")))
 (DFunDef false "isPlaced" ((PCon "Site" PWild (PVar "loc"))) (EBinOp ">" (EApp (EVar "locLine") (EVar "loc")) (ELit (LInt 0))))
 (DTypeSig false "siteOf" (TyFun (TyTuple (TyCon "String") (TyCon "Loc")) (TyCon "Site")))
 (DFunDef false "siteOf" ((PTuple (PVar "path") (PVar "loc"))) (EApp (EApp (EVar "Site") (EVar "path")) (EVar "loc")))
 (DTypeSig true "siteOrder" (TyFun (TyCon "Site") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "siteOrder" ((PCon "Site" (PVar "path") (PVar "loc"))) (ETuple (EVar "path") (EApp (EVar "locLine") (EVar "loc")) (EApp (EVar "locCol") (EVar "loc"))))
+(DTypeSig false "memberSites" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "memberSites" ((PVar "snap") (PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") (PVar "loc")) (EFieldAccess (EVar "s") "sySite")) (DoLet false false (PVar "ns") (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")) (EVar "nsField") (EVar "nsCtor"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "memberTokens") (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EVar "path"))) (EVar "ns")) (EFieldAccess (EVar "s") "syName")) (EFieldAccess (EVar "s") "syFirst")) (EFieldAccess (EVar "s") "syLast")) (EVar "loc")) (arm (PList) () (EListLit (EFieldAccess (EVar "s") "sySite"))) (arm (PVar "toks") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EVar "Site") (EVar "path")) (EFieldAccess (EVar "t") "tkLoc")))) (EVar "toks")))))))
 (DTypeSig false "memberSite" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyCon "Site"))))
-(DFunDef false "memberSite" ((PVar "snap") (PVar "s")) (EBlock (DoLet false false (PCon "Site" (PVar "path") (PVar "loc")) (EFieldAccess (EVar "s") "sySite")) (DoLet false true (PVar "candidate") (ELam ((PVar "t")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "t") "tkText") (EFieldAccess (EVar "s") "syName")) (EBinOp "<=" (EFieldAccess (EVar "s") "syFirst") (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")))) (EBinOp "<=" (EApp (EVar "locLine") (EFieldAccess (EVar "t") "tkLoc")) (EFieldAccess (EVar "s") "syLast"))) (EBinOp "/=" (EApp (EVar "placeOf") (EFieldAccess (EVar "t") "tkLoc")) (EApp (EVar "placeOf") (EVar "loc")))) (EBinOp "||" (EFieldAccess (EVar "t") "tkLabel") (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindConstructor")) (EApp (EVar "not") (EFieldAccess (EVar "t") "tkQualifier"))))))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "candidate")) (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EVar "path"))) (arm (PCon "Some" (PVar "t")) () (EApp (EApp (EVar "Site") (EVar "path")) (EFieldAccess (EVar "t") "tkLoc"))) (arm (PCon "None") () (EFieldAccess (EVar "s") "sySite"))))))
-(DData Public "References" () ((variant "References" (ConNamed (field "rfSites" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfImports" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfUnplaced" (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int")))) (field "rfPossible" (TyCon "Int"))))) ())
+(DFunDef false "memberSite" ((PVar "snap") (PVar "s")) (EApp (EApp (EVar "optionOr") (EFieldAccess (EVar "s") "sySite")) (EApp (EVar "head") (EApp (EApp (EVar "memberSites") (EVar "snap")) (EVar "s")))))
+(DData Public "References" () ((variant "References" (ConNamed (field "rfSites" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfOperators" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfImports" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfUnplaced" (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int")))) (field "rfPossible" (TyCon "Int")) (field "rfUnaccounted" (TyApp (TyCon "List") (TyCon "Site"))) (field "rfSpellings" (TyApp (TyCon "List") (TyCon "String")))))) ())
 (DTypeSig false "noReferences" (TyCon "References"))
-(DFunDef false "noReferences" () (ERecordCreate "References" ((fa "rfSites" (EListLit)) (fa "rfImports" (EListLit)) (fa "rfUnplaced" (EListLit)) (fa "rfPossible" (ELit (LInt 0))))))
+(DFunDef false "noReferences" () (ERecordCreate "References" ((fa "rfSites" (EListLit)) (fa "rfOperators" (EListLit)) (fa "rfImports" (EListLit)) (fa "rfUnplaced" (EListLit)) (fa "rfPossible" (ELit (LInt 0))) (fa "rfUnaccounted" (EListLit)) (fa "rfSpellings" (EListLit)))))
 (DTypeSig true "references" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Target") (TyCon "References")))))
-(DFunDef false "references" ((PVar "snap") (PVar "withDefinition") (PCon "OfLocal" (PVar "key") PWild)) (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EVar "None")) (EVar "key")))
-(DFunDef false "references" ((PVar "snap") (PVar "withDefinition") (PCon "OfSymbol" (PVar "s"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")) (EApp (EApp (EApp (EVar "fieldReferences") (EVar "snap")) (EVar "withDefinition")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EApp (EVar "Some") (EVar "s"))) (EFieldAccess (EVar "s") "syKey"))))
+(DFunDef false "references" ((PVar "snap") (PVar "withDefinition") (PVar "target")) (EBlock (DoLet false false (PVar "found") (EMatch (EVar "target") (arm (PCon "OfLocal" (PVar "key") PWild) () (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EVar "None")) (EVar "key"))) (arm (PCon "OfSymbol" (PVar "s")) () (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindField")) (EApp (EApp (EApp (EVar "fieldReferences") (EVar "snap")) (EVar "withDefinition")) (EVar "s")) (EApp (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "withDefinition")) (EApp (EVar "Some") (EVar "s"))) (EFieldAccess (EVar "s") "syKey")))))) (DoLet false false (PVar "unknown") (EApp (EApp (EVar "unaccounted") (EVar "snap")) (EVar "target"))) (DoLet false false (PVar "places") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "s")) (EApp (EApp (EApp (EVar "hmSet") (EApp (EVar "siteKey") (EVar "s"))) (ELit LUnit)) (EVar "places")))) (EVar "unknown"))) (DoExpr (ERecordUpdate (EVar "found") ((fa "rfSites" (EApp (EApp (EMethodRef "filter") (ELam ((PVar "s")) (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EApp (EVar "siteKey") (EVar "s"))) (EVar "places"))))) (EFieldAccess (EVar "found") "rfSites"))) (fa "rfUnaccounted" (EVar "unknown")) (fa "rfOperators" (EApp (EApp (EVar "operatorSites") (EVar "snap")) (EVar "target"))) (fa "rfSpellings" (EApp (EVar "spellingsOf") (EVar "target"))))))))
+(DTypeSig false "siteKey" (TyFun (TyCon "Site") (TyCon "String")))
+(DFunDef false "siteKey" ((PCon "Site" (PVar "path") (PVar "loc"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "placeKey") (EVar "loc"))))) (ELit (LString ""))))
+(DTypeSig true "unaccounted" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "unaccounted" ((PVar "snap") (PCon "OfLocal" (PVar "key") (PVar "name"))) (EBlock (DoLet false false (PVar "files") (EApp (EApp (EMethodRef "map") (ELam ((PCon "Site" (PVar "path") PWild)) (EVar "path"))) (EApp (EApp (EVar "localSites") (EVar "snap")) (EVar "key")))) (DoExpr (EApp (EApp (EMethodRef "filter") (ELam ((PCon "Site" (PVar "path") PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "path")))) (EVar "files")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "name")) (EFieldAccess (EVar "snap") "snLeft")))))))
+(DFunDef false "unaccounted" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EBlock (DoLet false false (PVar "names") (EBinOp "::" (EFieldAccess (EVar "s") "syName") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EFieldAccess (EVar "s") "syKey")) (EFieldAccess (EVar "snap") "snRenames"))))) (DoExpr (EApp (EVar "ordered") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "name")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EVar "name")) (EFieldAccess (EVar "snap") "snLeft"))))) (EApp (EVar "unique") (EVar "names")))))))
+(DTypeSig true "isBuiltinName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isBuiltinName" ((PVar "ns") (PVar "name")) (ELetGroup ((lgb "contains'" (clause ((PVar "x") (PVar "xs")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "x")))) (EVar "xs"))))) (EIf (EBinOp "==" (EVar "ns") (EVar "nsTy")) (EApp (EApp (EVar "contains'") (EVar "name")) (EVar "primitiveTypes")) (EIf (EBinOp "==" (EVar "ns") (EVar "nsCtor")) (EApp (EApp (EVar "contains'") (EVar "name")) (EVar "primitiveConstructors")) (EIf (EBinOp "==" (EVar "ns") (EVar "nsEffect")) (EApp (EApp (EVar "contains'") (EVar "name")) (EVar "builtInEffects")) (EIf (EBinOp "==" (EVar "ns") (EVar "nsField")) (EBinOp "==" (EVar "name") (EVar "refField")) (EIf (EVar "otherwise") (EVar "False") (EApp (EVar "$fallthrough") (ELit LUnit)))))))))
+(DTypeSig false "refField" (TyCon "String"))
+(DFunDef false "refField" () (ELit (LString "value")))
+(DTypeSig false "spellingsOf" (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "spellingsOf" ((PCon "OfSymbol" (PVar "s"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syModule") (ELit (LString "core"))) (EApp (EMethodRef "toList") (EApp (EVar "syntaxOf") (EFieldAccess (EVar "s") "syName"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "spellingsOf" (PWild) (EListLit))
+(DTypeSig false "operatorSites" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Target") (TyApp (TyCon "List") (TyCon "Site")))))
+(DFunDef false "operatorSites" ((PVar "snap") (PCon "OfSymbol" (PVar "s"))) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syModule") (ELit (LString "core"))) (EBinOp "|>" (EBinOp "|>" (EBinOp "|>" (EApp (EVar "operatorsOf") (EFieldAccess (EVar "s") "syName")) (EApp (EDictApp "flatMap") (ELam ((PVar "key")) (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "usesOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key")))))) (EApp (EMethodRef "filter") (EVar "isPlaced"))) (EVar "ordered")) (EApp (EVar "$fallthrough") (ELit LUnit))))
+(DFunDef false "operatorSites" (PWild PWild) (EListLit))
+(DTypeSig false "operatorsOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "operatorsOf" ((PVar "name")) (EBlock (DoLet false true (PVar "calls") (ELam ((PVar "method")) (ELam ((PVar "op")) (EBinOp "==" (EApp (EVar "method") (EVar "op")) (EApp (EVar "Some") (EVar "name")))))) (DoLet false false (PVar "binary") (EApp (EApp (EMethodRef "filter") (EApp (EVar "calls") (EVar "binopDispatchMethod"))) (EListLit (ELit (LString "==")) (ELit (LString "/=")) (ELit (LString "<")) (ELit (LString ">")) (ELit (LString "<=")) (ELit (LString ">=")) (ELit (LString "++")) (ELit (LString "+")) (ELit (LString "-")) (ELit (LString "*")) (ELit (LString "/")) (ELit (LString "%"))))) (DoExpr (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "binaryKey")) (EVar "binary")) (EApp (EApp (EMethodRef "map") (EVar "unaryKey")) (EApp (EApp (EMethodRef "filter") (EApp (EVar "calls") (EVar "unopMethod"))) (EListLit (ELit (LString "-")))))))))
+(DTypeSig false "syntaxOf" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "andThen")) (PLit (LString "pure")))) (EApp (EVar "Some") (ELit (LString "`do` blocks"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "deferThen")) (PLit (LString "deferPure")))) (EApp (EVar "Some") (ELit (LString "`defer` blocks"))))
+(DFunDef false "syntaxOf" ((PLit (LString "display"))) (EApp (EVar "Some") (ELit (LString "`\\{…}` in strings"))))
+(DFunDef false "syntaxOf" ((PLit (LString "fromEntries"))) (EApp (EVar "Some") (ELit (LString "`Name { … }` literals"))))
+(DFunDef false "syntaxOf" ((PLit (LString "fromInt"))) (EApp (EVar "Some") (ELit (LString "number literals"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "index")) (PLit (LString "slice")) (PLit (LString "sliceInclusiveEnd")))) (EApp (EVar "Some") (ELit (LString "`e[…]`"))))
+(DFunDef false "syntaxOf" ((POr (PLit (LString "arbitrary")) (PLit (LString "shrink")))) (EApp (EVar "Some") (ELit (LString "`prop` parameters"))))
+(DFunDef false "syntaxOf" (PWild) (EVar "None"))
 (DTypeSig false "usesOfKey" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Symbol")) (TyFun (TyCon "String") (TyCon "References"))))))
-(DFunDef false "usesOfKey" ((PVar "snap") (PVar "withDefinition") (PVar "symbol") (PVar "key")) (EBlock (DoLet false false (PVar "index") (EFieldAccess (EVar "snap") "snIndex")) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EApp (EVar "declarationSites") (EVar "snap")) (EVar "symbol")) (EVar "key")) (EListLit))) (DoLet false false (PTuple (PVar "placed") (PVar "unnamed")) (EApp (EApp (EVar "partitionSites") (EVar "snap")) (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "usesOf") (EMethodRef "index")) (EVar "key"))))) (DoLet false false (PTuple (PVar "loose") (PVar "unplaced")) (EApp (EApp (EApp (EVar "placeLoose") (EVar "snap")) (EVar "key")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EVar "not") (EFieldAccess (EVar "u") "luBinder")))) (EApp (EApp (EVar "looseUsesOf") (EMethodRef "index")) (EVar "key"))))) (DoExpr (ERecordCreate "References" ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EBinOp "++" (EVar "declared") (EVar "placed")) (EVar "loose")))) (fa "rfImports" (EApp (EVar "ordered") (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "importSitesOf") (EMethodRef "index")) (EVar "key"))))) (fa "rfUnplaced" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "s") (ELit (LInt 1))))) (EVar "unnamed")) (EVar "unplaced"))) (fa "rfPossible" (ELit (LInt 0))))))))
+(DFunDef false "usesOfKey" ((PVar "snap") (PVar "withDefinition") (PVar "symbol") (PVar "key")) (EBlock (DoLet false false (PVar "index") (EFieldAccess (EVar "snap") "snIndex")) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EApp (EVar "declarationSites") (EVar "snap")) (EVar "symbol")) (EVar "key")) (EListLit))) (DoLet false false (PTuple (PVar "placed") (PVar "unnamed")) (EApp (EApp (EVar "partitionSites") (EVar "snap")) (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "usesOf") (EMethodRef "index")) (EVar "key"))))) (DoLet false false (PTuple (PVar "loose") (PVar "unplaced")) (EApp (EApp (EVar "splitLoose") (EVar "snap")) (EApp (EApp (EVar "looseUsesOf") (EMethodRef "index")) (EVar "key")))) (DoExpr (ERecordUpdate (EVar "noReferences") ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EBinOp "++" (EVar "declared") (EVar "placed")) (EVar "loose")))) (fa "rfImports" (EApp (EVar "ordered") (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "importSitesOf") (EMethodRef "index")) (EVar "key"))))) (fa "rfUnplaced" (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "s") (ELit (LInt 1))))) (EVar "unnamed")) (EVar "unplaced"))))))))
 (DTypeSig false "ordered" (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Site"))))
 (DFunDef false "ordered" ((PVar "sites")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "s"))) (EVar "s"))) (EApp (EVar "dedupe") (EApp (EApp (EVar "sortOn") (EVar "fst")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EApp (EVar "siteOrder") (EVar "s")) (EVar "s")))) (EVar "sites"))))))
 (DTypeSig false "dedupe" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int")) (TyCon "Site"))) (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Int")) (TyCon "Site")))))
@@ -1713,7 +1942,7 @@ sliceLines rows first last =
 (DFunDef false "dedupe" ((PVar "xs")) (EVar "xs"))
 (DTypeSig false "declarationSites" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Option") (TyCon "Symbol")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Site"))))))
 (DFunDef false "declarationSites" ((PVar "snap") (PCon "None") (PVar "key")) (EApp (EApp (EVar "localSites") (EVar "snap")) (EVar "key")))
-(DFunDef false "declarationSites" ((PVar "snap") (PCon "Some" (PVar "s")) (PVar "key")) (EBlock (DoLet false false (PVar "sites") (EIf (EFieldAccess (EVar "s") "syExact") (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key"))) (EListLit (EApp (EApp (EVar "memberSite") (EVar "snap")) (EVar "s"))))) (DoExpr (EApp (EApp (EMethodRef "filter") (EApp (EVar "inProjectSite") (EVar "snap"))) (EVar "sites")))))
+(DFunDef false "declarationSites" ((PVar "snap") (PCon "Some" (PVar "s")) (PVar "key")) (EBlock (DoLet false false (PVar "sites") (EIf (EFieldAccess (EVar "s") "syExact") (EApp (EApp (EMethodRef "map") (EVar "siteOf")) (EApp (EApp (EVar "defsOf") (EFieldAccess (EVar "snap") "snIndex")) (EVar "key"))) (EApp (EApp (EVar "memberSites") (EVar "snap")) (EVar "s")))) (DoExpr (EApp (EApp (EMethodRef "filter") (EApp (EVar "inProjectSite") (EVar "snap"))) (EVar "sites")))))
 (DTypeSig false "inProjectSite" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyCon "Bool"))))
 (DFunDef false "inProjectSite" ((PVar "snap") (PCon "Site" (PVar "path") PWild)) (EApp (EApp (EVar "inProject") (EVar "snap")) (EVar "path")))
 (DTypeSig false "partitionSites" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "Site")) (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyCon "Site"))))))
@@ -1725,15 +1954,21 @@ sliceLines rows first last =
 (DFunDef false "isIdentifierSite" ((PVar "snap") (PCon "Site" (PVar "path") (PCon "Loc" PWild (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EVar "textIn") (EVar "snap")) (EVar "path"))) (DoExpr (EMatch (ETuple (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EFieldAccess (EVar "text") "txIndex")) (EVar "sl")) (EVar "sc")) (EApp (EApp (EApp (EVar "sourcePositionToOffset") (EFieldAccess (EVar "text") "txIndex")) (EVar "el")) (EVar "ec"))) (arm (PTuple (PCon "Some" (PVar "start")) (PCon "Some" (PVar "end"))) () (EBlock (DoLet false true (PVar "ident") (ELam ((PVar "i")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (ELit (LInt 0))) (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EFieldAccess (EVar "text") "txChars")))) (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "text") "txChars")))))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EVar "start") (EVar "end")) (EApp (EVar "not") (EApp (EVar "ident") (EBinOp "-" (EVar "start") (ELit (LInt 1)))))) (EApp (EVar "not") (EApp (EVar "ident") (EVar "end")))) (EApp (EApp (EApp (EVar "allBetween") (EVar "ident")) (EVar "start")) (EVar "end")))))) (arm PWild () (EVar "False"))))))
 (DTypeSig false "allBetween" (TyFun (TyFun (TyCon "Int") (TyCon "Bool")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "allBetween" ((PVar "p") (PVar "start") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EBinOp "||" (EBinOp ">=" (EVar "i") (EVar "end")) (EBinOp "&&" (EApp (EVar "p") (EVar "i")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))) (EApp (EVar "go") (EVar "start"))))
-(DTypeSig false "placeLoose" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "LooseUse")) (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int"))))))))
-(DFunDef false "placeLoose" ((PVar "snap") (PVar "key") (PVar "uses")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EApp (EVar "inProject") (EVar "snap")) (EFieldAccess (EVar "u") "luUri")))) (EVar "uses"))) (DoLet false false (PVar "located") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "u")) (EApp (EApp (EMethodRef "map") (EApp (EVar "Site") (EFieldAccess (EVar "u") "luUri"))) (EFieldAccess (EVar "u") "luAt")))) (EVar "own"))) (DoLet false false (PVar "placed") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "unplaced") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "g")) (EBlock (DoLet false false (PTuple (PVar "sharing") (PVar "free")) (EApp (EApp (EApp (EVar "groupTokens") (EVar "snap")) (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EFieldAccess (EVar "g") "gpUri"))) (EVar "g"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EMethodRef "length") (EVar "sharing")) (EApp (EMethodRef "length") (EVar "free"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PVar "u")) (EBinOp "/=" (EFieldAccess (EVar "u") "luKey") (EVar "key")))) (EVar "sharing")))) (EApp (EApp (EVar "$setRef") (EVar "placed")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (EApp (EApp (EVar "Site") (EFieldAccess (EVar "g") "gpUri")) (EFieldAccess (EVar "t") "tkLoc")))) (EVar "free")) (EUnOp "!" (EVar "placed")))) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "Site") (EFieldAccess (EVar "g") "gpUri")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EFieldAccess (EVar "g") "gpFirst")) (ELit (LInt 0))) (EFieldAccess (EVar "g") "gpLast")) (ELit (LInt 0))))) (DoLet false false (PVar "held") (EApp (EApp (EDictApp "count") (ELam ((PVar "u")) (EBinOp "==" (EFieldAccess (EVar "u") "luKey") (EVar "key")))) (EVar "sharing"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "unplaced")) (EBinOp "::" (ETuple (EVar "site") (EVar "held")) (EUnOp "!" (EVar "unplaced"))))))))))) (EApp (EVar "groupsOf") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")))) (EVar "own"))))) (DoExpr (ETuple (EBinOp "++" (EVar "located") (EUnOp "!" (EVar "placed"))) (EApp (EVar "reverse") (EUnOp "!" (EVar "unplaced")))))))
-(DTypeSig false "groupsOf" (TyFun (TyApp (TyCon "List") (TyCon "LooseUse")) (TyApp (TyCon "List") (TyCon "Group"))))
-(DFunDef false "groupsOf" ((PVar "uses")) (EBlock (DoLet false false (PVar "seen") (EApp (EVar "hmNew") (ELit LUnit))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "u")) (EBlock (DoLet false false (PVar "id") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "luUri"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "u") "luFirst")))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "u") "luName"))) (ELit (LString "")))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "id")) (EVar "seen")) (arm (PCon "Some" PWild) () (EVar "None")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "id")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EApp (EVar "Some") (EApp (EVar "groupOf") (EVar "u"))))))))))) (EVar "uses")))))
+(DTypeSig false "splitLoose" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "List") (TyCon "LooseUse")) (TyTuple (TyApp (TyCon "List") (TyCon "Site")) (TyApp (TyCon "List") (TyTuple (TyCon "Site") (TyCon "Int")))))))
+(DFunDef false "splitLoose" ((PVar "snap") (PVar "uses")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "u")) (EApp (EApp (EVar "inProject") (EVar "snap")) (EFieldAccess (EVar "u") "luUri")))) (EVar "uses"))) (DoLet false false (PVar "counts") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false false (PVar "order") (EApp (EVar "Ref") (EListLit))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "u")) (EIf (EApp (EVar "isNone") (EFieldAccess (EVar "u") "luAt")) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "Site") (EFieldAccess (EVar "u") "luUri")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (EFieldAccess (EVar "u") "luFirst")) (ELit (LInt 0))) (EFieldAccess (EVar "u") "luLast")) (ELit (LInt 0))))) (DoLet false false (PVar "id") (EApp (EVar "siteKey") (EVar "site"))) (DoExpr (EMatch (EApp (EApp (EVar "hmGet") (EVar "id")) (EVar "counts")) (arm (PCon "Some" (PVar "n")) () (EApp (EApp (EApp (EVar "hmSet") (EVar "id")) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EVar "counts"))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "order")) (EBinOp "::" (EVar "site") (EUnOp "!" (EVar "order"))))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "id")) (ELit (LInt 1))) (EVar "counts")))))))) (ELit LUnit)))) (EVar "own"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "u")) (EApp (EApp (EMethodRef "map") (EApp (EVar "Site") (EFieldAccess (EVar "u") "luUri"))) (EFieldAccess (EVar "u") "luAt")))) (EVar "own")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "site")) (ETuple (EVar "site") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "hmGet") (EApp (EVar "siteKey") (EVar "site"))) (EVar "counts")))))) (EApp (EVar "reverse") (EUnOp "!" (EVar "order"))))))))
 (DTypeSig false "fieldReferences" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Bool") (TyFun (TyCon "Symbol") (TyCon "References")))))
-(DFunDef false "fieldReferences" ((PVar "snap") (PVar "withDefinition") (PVar "s")) (EBlock (DoLet false false (PVar "keys") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "?ext\t")) (EApp (EVar "$core.display") (EVar "nsField"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syName"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName")))) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "x")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "x") "syKind") (EVar "KindField")) (EBinOp "==" (EFieldAccess (EVar "x") "syName") (EFieldAccess (EVar "s") "syName"))) (EApp (EVar "Some") (EFieldAccess (EVar "x") "syModule")) (EVar "None")))) (EApp (EMethodRef "toList") (EFieldAccess (EVar "snap") "snSymbols"))))))) (DoLet false false (PVar "filed") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "False")) (EVar "None"))) (EVar "keys"))) (DoLet false false (PVar "answers") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "certain") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "answers")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "symbolsOfKey") (EVar "snap")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName"))))) (EApp (EApp (EVar "modulesReached") (EVar "snap")) (EVar "path")))) (DoLet false false (PVar "b") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EFieldAccess (EVar "x") "syOrdinal"))) (EVar "names"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "b")) (EVar "answers"))) (DoExpr (EVar "b"))))))) (DoLet false false (PVar "sites") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfSites"))) (EVar "filed"))) (DoLet false false (PVar "mine") (EApp (EApp (EMethodRef "filter") (ELam ((PCon "Site" (PVar "path") PWild)) (EBinOp "==" (EApp (EVar "certain") (EVar "path")) (EListLit (EFieldAccess (EVar "s") "syOrdinal"))))) (EVar "sites"))) (DoLet false false (PVar "shared") (EApp (EApp (EMethodRef "filter") (ELam ((PCon "Site" (PVar "path") PWild)) (EBlock (DoLet false false (PVar "c") (EApp (EVar "certain") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp ">" (EApp (EMethodRef "length") (EVar "c")) (ELit (LInt 1))) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EVar "c"))))))) (EVar "sites"))) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EMethodRef "filter") (EApp (EVar "inProjectSite") (EVar "snap"))) (EApp (EMethodRef "toList") (EApp (EApp (EVar "definitionSite") (EVar "snap")) (EApp (EVar "OfSymbol") (EVar "s"))))) (EListLit))) (DoExpr (ERecordUpdate (EVar "noReferences") ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EVar "declared") (EVar "mine")))) (fa "rfUnplaced" (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PCon "Site" (PVar "path") PWild) PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EApp (EVar "certain") (EVar "path"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfUnplaced"))) (EVar "filed")))) (fa "rfPossible" (EApp (EMethodRef "length") (EVar "shared"))))))))
+(DFunDef false "fieldReferences" ((PVar "snap") (PVar "withDefinition") (PVar "s")) (EBlock (DoLet false false (PVar "keys") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "?ext\t")) (EApp (EVar "$core.display") (EVar "nsField"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "s") "syName"))) (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName")))) (EApp (EVar "unique") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "x")) (EIf (EBinOp "&&" (EBinOp "==" (EFieldAccess (EVar "x") "syKind") (EVar "KindField")) (EBinOp "==" (EFieldAccess (EVar "x") "syName") (EFieldAccess (EVar "s") "syName"))) (EApp (EVar "Some") (EFieldAccess (EVar "x") "syModule")) (EVar "None")))) (EApp (EMethodRef "toList") (EFieldAccess (EVar "snap") "snSymbols"))))))) (DoLet false false (PVar "filed") (EApp (EApp (EMethodRef "map") (EApp (EApp (EApp (EVar "usesOfKey") (EVar "snap")) (EVar "False")) (EVar "None"))) (EVar "keys"))) (DoLet false false (PVar "answers") (EApp (EVar "hmNew") (ELit LUnit))) (DoLet false true (PVar "certain") (ELam ((PVar "path")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "answers")) (arm (PCon "Some" (PVar "b")) () (EVar "b")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "names") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EApp (EApp (EVar "symbolsOfKey") (EVar "snap")) (EApp (EApp (EApp (EVar "mkKey") (EVar "m")) (EVar "nsField")) (EFieldAccess (EVar "s") "syName"))))) (EApp (EApp (EVar "modulesReached") (EVar "snap")) (EVar "path")))) (DoLet false false (PVar "b") (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EFieldAccess (EVar "x") "syOrdinal"))) (EVar "names"))) (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (EVar "b")) (EVar "answers"))) (DoExpr (EVar "b"))))))) (DoLet false false (PVar "sites") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfSites"))) (EVar "filed"))) (DoLet false false (PVar "mayReadRef") (EIf (EBinOp "==" (EFieldAccess (EVar "s") "syName") (EVar "refField")) (EApp (EVar "followsDot") (EVar "snap")) (ELam (PWild) (EVar "False")))) (DoLet false false (PVar "mine") (EApp (EApp (EMethodRef "filter") (ELam ((PAs "site" (PCon "Site" (PVar "path") PWild))) (EBinOp "&&" (EBinOp "==" (EApp (EVar "certain") (EVar "path")) (EListLit (EFieldAccess (EVar "s") "syOrdinal"))) (EApp (EVar "not") (EApp (EVar "mayReadRef") (EVar "site")))))) (EVar "sites"))) (DoLet false false (PVar "shared") (EApp (EApp (EMethodRef "filter") (ELam ((PAs "site" (PCon "Site" (PVar "path") PWild))) (EBlock (DoLet false false (PVar "c") (EApp (EVar "certain") (EVar "path"))) (DoExpr (EBinOp "&&" (EBinOp "||" (EBinOp ">" (EApp (EMethodRef "length") (EVar "c")) (ELit (LInt 1))) (EApp (EVar "mayReadRef") (EVar "site"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EVar "c"))))))) (EVar "sites"))) (DoLet false false (PVar "declared") (EIf (EVar "withDefinition") (EApp (EApp (EApp (EVar "declarationSites") (EVar "snap")) (EApp (EVar "Some") (EVar "s"))) (EFieldAccess (EVar "s") "syKey")) (EListLit))) (DoExpr (ERecordUpdate (EVar "noReferences") ((fa "rfSites" (EApp (EVar "ordered") (EBinOp "++" (EVar "declared") (EVar "mine")))) (fa "rfUnplaced" (EApp (EApp (EMethodRef "filter") (ELam ((PTuple (PCon "Site" (PVar "path") PWild) PWild)) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syOrdinal")))) (EApp (EVar "certain") (EVar "path"))))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "r")) (EFieldAccess (EVar "r") "rfUnplaced"))) (EVar "filed")))) (fa "rfPossible" (EApp (EMethodRef "length") (EVar "shared"))))))))
+(DTypeSig false "followsDot" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Site") (TyCon "Bool"))))
+(DFunDef false "followsDot" ((PVar "snap") (PCon "Site" (PVar "path") (PVar "loc"))) (EApp (EApp (EDictApp "any") (ELam ((PVar "t")) (EBinOp "&&" (EFieldAccess (EVar "t") "tkAfterDot") (EBinOp "==" (EApp (EVar "placeKey") (EFieldAccess (EVar "t") "tkLoc")) (EApp (EVar "placeKey") (EVar "loc")))))) (EApp (EApp (EVar "tokensOf") (EVar "snap")) (EVar "path"))))
 (DData Public "Implementation" () ((variant "Implementation" (ConNamed (field "imInterface" (TyCon "String")) (field "imHeader" (TyCon "String")) (field "imSite" (TyCon "Site")) (field "imMethod" (TyApp (TyCon "Option") (TyCon "Site"))) (field "imDerived" (TyCon "Bool")) (field "imLibrary" (TyCon "Bool"))))) ())
 (DTypeSig true "implementations" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Implementation"))))))
-(DFunDef false "implementations" ((PVar "snap") (PVar "s")) (EMatch (EFieldAccess (EVar "s") "syKind") (arm (PCon "KindInterface") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EFieldAccess (EVar "s") "syKey")))) (EVar "None")))) (arm (PCon "KindType") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EFieldAccess (EVar "s") "syKey")))) (EFieldAccess (EVar "i") "isTypes")))) (EVar "None")))) (arm (PCon "KindMethod") () (EBlock (DoLet false false (PVar "iface") (EApp (EApp (EApp (EVar "mkKey") (EFieldAccess (EVar "s") "syModule")) (EVar "nsTy")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "s") "syOwner")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EVar "iface")))) (EApp (EVar "Some") (EFieldAccess (EVar "s") "syName"))))))) (arm PWild () (EVar "None"))))
+(DFunDef false "implementations" ((PVar "snap") (PVar "s")) (EMatch (EFieldAccess (EVar "s") "syKind") (arm (PCon "KindInterface") () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EFieldAccess (EVar "s") "syKey")))) (EVar "None")))) (arm (PCon "KindType") () (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "headOfAlias") (EVar "snap")) (EFieldAccess (EVar "s") "syKey"))) (DoLet false true (PVar "isIt") (ELam ((PVar "key")) (EBinOp "==" (EApp (EApp (EVar "headOfAlias") (EVar "snap")) (EVar "key")) (EVar "named")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EApp (EApp (EDictApp "any") (EVar "isIt")) (EFieldAccess (EVar "i") "isTypes")))) (EVar "None")))))) (arm (PCon "KindMethod") () (EBlock (DoLet false false (PVar "iface") (EApp (EApp (EApp (EVar "mkKey") (EFieldAccess (EVar "s") "syModule")) (EVar "nsTy")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EFieldAccess (EVar "s") "syOwner")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "instances") (EVar "snap")) (ELam ((PVar "i")) (EBinOp "==" (EFieldAccess (EVar "i") "isIface") (EVar "iface")))) (EApp (EVar "Some") (EFieldAccess (EVar "s") "syName"))))))) (arm PWild () (EVar "None"))))
+(DTypeSig true "implSubjects" (TyFun (TyCon "Snapshot") (TyFun (TyCon "Symbol") (TyApp (TyCon "List") (TyCon "Symbol")))))
+(DFunDef false "implSubjects" ((PVar "snap") (PVar "s")) (EMatch (EFieldAccess (EVar "s") "syOwner") (arm (PCon "Some" (PVar "owner")) ((GBool (EBinOp "==" (EFieldAccess (EVar "s") "syKind") (EVar "KindMethod")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "o")) (EBinOp "==" (EFieldAccess (EVar "o") "syKind") (EVar "KindInterface")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "hmGet") (EApp (EApp (EApp (EVar "mkKey") (EFieldAccess (EVar "s") "syModule")) (EVar "nsTy")) (EVar "owner"))) (EFieldAccess (EVar "snap") "snByKey"))))) (arm PWild () (EListLit (EVar "s")))))
+(DTypeSig false "headOfAlias" (TyFun (TyCon "Snapshot") (TyFun (TyCon "String") (TyCon "String"))))
+(DFunDef false "headOfAlias" ((PVar "snap")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "key")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "key")) (EFieldAccess (EVar "snap") "snAliases")) (arm (PCon "Some" (PVar "head")) ((GBool (EBinOp ">" (EVar "fuel") (ELit (LInt 0))))) (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "head"))) (arm PWild () (EVar "key")))))) (EApp (EVar "go") (EVar "aliasLimit"))))
+(DTypeSig false "aliasLimit" (TyCon "Int"))
+(DFunDef false "aliasLimit" () (ELit (LInt 100)))
 (DTypeSig false "instances" (TyFun (TyCon "Snapshot") (TyFun (TyFun (TyCon "ImplSite") (TyCon "Bool")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Implementation"))))))
 (DFunDef false "instances" ((PVar "snap") (PVar "wanted") (PVar "method")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "implementationOf") (EVar "snap")) (EVar "method"))) (EApp (EApp (EMethodRef "filter") (EVar "wanted")) (EFieldAccess (EVar "snap") "snImpls")))) (DoExpr (EApp (EApp (EVar "sortOn") (ELam ((PVar "r")) (ETuple (EApp (EVar "projectFirst") (EFieldAccess (EVar "r") "imLibrary")) (EApp (EVar "siteOrder") (EFieldAccess (EVar "r") "imSite"))))) (EVar "rows")))))
 (DTypeSig false "implementationOf" (TyFun (TyCon "Snapshot") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "ImplSite") (TyCon "Implementation")))))
