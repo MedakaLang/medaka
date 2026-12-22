@@ -434,9 +434,8 @@ variantPayload (Variant _ payload) = payload
 -- Every occurrence of parameter [p] inside [t], each reported at the polarity
 -- [pol] the surrounding context gives it.  `TyFun`'s DOMAIN flips (mirroring
 -- `argPerformableOccs`' flip convention); `TyEffect`/`TyConstrained`/
--- `TyTuple` pass the context through; `TyRow` contributes nothing (a written
--- row in an index slot is #1094's invariance, already enforced by
--- `unifyIndexRow`, and is not this table's business).
+-- `TyTuple` pass the context through.  An `Effect` parameter occurs where it is a
+-- row's tail: `(Unit -> <e> a) -> b` takes `e` and `Unit -> <e> a` performs it.
 paramOccPolarities : List (TabKey, List Polarity) ->
   String ->
   Polarity ->
@@ -448,9 +447,9 @@ paramOccPolarities tab p pol0 x0 = go pol0 x0
     go _ (TyCon { tyConName = _ }) = []
     go pol (TyFun a b) = go (polMul pol PContra) a ++ go pol b
     go pol (TyTuple ts) = flatMap (paramOccPolarities tab p pol) ts
-    go pol (TyEffect _ _ t) = go pol t
+    go pol (TyEffect _ tails t) = tailOccs pol tails ++ go pol t
     go pol (TyConstrained _ t) = go pol t
-    go _ (TyRow _ _ _) = []
+    go pol (TyRow _ tails _) = tailOccs pol tails
     go _ (TyAuth _ _) = []
     go pol (TyNamed _ t _) = go pol t
     go pol (TyQual t _ _) = go pol t
@@ -494,6 +493,7 @@ paramOccPolarities tab p pol0 x0 = go pol0 x0
       -- the two sides actually report, so a parameter that does not occur here
       -- still contributes nothing.
       _ => map (q => polMul PInv q) (go pol a ++ go pol b)
+    tailOccs pol tails = map (_ => pol) (filterList (== p) tails)
 
 paramOccPolaritiesArgs : List (TabKey, List Polarity) ->
   String ->

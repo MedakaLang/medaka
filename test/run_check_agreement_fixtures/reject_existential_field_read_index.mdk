@@ -1,0 +1,21 @@
+-- `Runner` takes the effect it is indexed by, so a `Runner <Env p>` read out of `Job`
+-- would run a function that reads any variable, and `Job` hides that `p` is "HOME".
+data Runner (e : Effect) =
+  | Runner ((Unit -> <e> String) -> <Env {"HOME"}> String)
+
+data Job = Job (p : Authority Env) { key : String @p, run : Runner <Env p> }
+
+homeOnly : (Unit -> <Env {"HOME"}> String) -> <Env {"HOME"}> String
+homeOnly f = f ()
+
+runWith : Runner e -> (Unit -> <e> String) -> <Env {"HOME"}> String
+runWith (Runner f) g = f g
+
+job : Job
+job = Job { key = "HOME", run = Runner homeOnly }
+
+other : Unit -> <Env {"SECRET"}> String
+other _ = optionOr "unset" (getEnv "SECRET")
+
+main : <Env {"HOME"}, Stdout> Unit
+main = println (runWith job.run other)

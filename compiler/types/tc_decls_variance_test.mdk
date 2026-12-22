@@ -69,6 +69,23 @@ test "a parameter used only as an argument is contravariant" = expectAll [
     (polsOf "export data Sink a = S1 (a -> Int) | S2 (a -> Bool)" "Sink"),
 ]
 
+test "an effect parameter has the polarity of the rows it is the tail of" = expectAll
+  [
+    expectEqual
+      (Some ["co"])
+      (polsOf "export data Task (e : Effect) = Task (Unit -> <e> Int)" "Task"),
+    expectEqual
+      (Some ["contra"])
+      (polsOf
+        "export data Runner (e : Effect) = Runner ((Unit -> <e> Int) -> Int)"
+        "Runner"),
+    expectEqual
+      (Some ["inv"])
+      (polsOf
+        "export data Both (e : Effect) = Both ((Unit -> <e> Int) -> <e> Int)"
+        "Both"),
+  ]
+
 test "covariant joined with contravariant is invariant, in either field order" = expectAll
   [
     expectEqual
