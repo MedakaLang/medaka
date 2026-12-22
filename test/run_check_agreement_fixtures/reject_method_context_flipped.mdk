@@ -1,0 +1,18 @@
+-- A method's own context is held as a signature's is: `Bin b c` does not answer the
+-- body's `Bin c b`.
+interface Bin a b where
+  bin : a -> b -> String
+
+impl Bin Int String where
+  bin _ s = s
+
+call : Bin a b => a -> b -> String
+call x y = bin x y
+
+interface I a where
+  im : Bin b c => a -> b -> c -> String
+
+impl I Unit where
+  im _ x y = call y x
+
+main = println (im () 1 "s")

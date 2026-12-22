@@ -21,13 +21,13 @@ import types.tc_types.{
   CDeclaredPrefix(..),
   ConstraintReg(..),
   DeclaringBinder(..),
+  WrittenContext(..),
   DoCtx(..),
   DynCtx(..),
   EnvBinding(..),
   GoalKind(..),
   HeldFieldRead(..),
   JoinContext(..),
-  SlotUse(..),
   NumBoundary(..),
   NumBoundaryDisposition(..),
   SiteKind(..),
@@ -112,11 +112,8 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  extendArguments,
-  isArgument,
   extendLocalVar,
   extendLocalVars,
-  extendPattern,
   funClausePair,
   lookupCtor,
   lookupLocalFlag,
@@ -176,7 +173,7 @@ import types.tc_solve.{
 import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   callOblsWindow,
-  checkSigVarGoals,
+  checkWrittenContext,
   declaredPredicateSlots,
   finalizeNumBoundary,
   localNumGuard,
@@ -203,7 +200,7 @@ import types.tc_grants.{
   rowMayBoundCall,
   recordClauseFileBound,
   recordGrantOcc,
-  mayBeFunction,
+  recordInstanceFileBound,
   recordValueFileBound,
 }
 import types.tc_occurrence.{
@@ -271,7 +268,7 @@ import types.tc_infer_records.{
   fieldSelectionWellTyped,
   firstFieldName,
   inferFieldOfRecord,
-  instantiateRecordShared,
+  instantiateRecordPacking,
   instantiateRecordUpdate,
   recordFieldMap,
   recordFieldNames,
@@ -643,7 +640,7 @@ inferStmtAt env (DoBind pat e) =
   let pr = inferPat env pat
   bindFrom env.teDyn (fst pr) t
   settlePatLits env.teDyn lits
-  extendPattern env pat (snd pr)
+  extendLocalVars env (snd pr)
 inferStmtAt _env _ = panic "typecheck: unsupported block statement"
 
 -- A bare (non-final, non-`let`) block statement discards its value.  A free
@@ -864,7 +861,7 @@ blockLet env pat e =
   bindFrom env.teDyn (fst pr) t
   settlePatLits env.teDyn lits
   checkBinderPat env (fst pr) pat
-  extendPattern env pat (snd pr)
+  extendLocalVars env (snd pr)
 
 inferRecordCreate : TcEnv -> String -> TyConOrigin -> List FieldAssign -> Mono
 inferRecordCreate env name org fields =
@@ -885,7 +882,7 @@ inferRecordCreateWith : TcEnv ->
   List FieldAssign ->
   Mono
 inferRecordCreateWith env rname ri fields =
-  let sr = instantiateRecordShared env.teDyn.dcModule ri
+  let sr = instantiateRecordPacking env.teDyn.dcModule ri
   checkRepeatedFields env.teDyn.dcModule rname fields
   checkMissingFields
     env.teDyn.dcModule
@@ -1218,13 +1215,8 @@ parameterOf t = match normalize t
 -- [slot] (EFFECTS-SEMANTICS §2.3).  Its own arrow is not a slot here.
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 resultStoredAt env first firstType slot = match normalize firstType
-  TFun dom _ _ =>
-    recordValueFileBound
-      env.teDyn.dcModule
-      GivenAway
-      first
-      (TFun dom pureRow slot)
-      firstType
+  TFun dom row _ =>
+    recordValueFileBound env.teDyn.dcModule first (TFun dom row slot) firstType
   _ => ()
 
 -- The head of a cons is stored at the element type of the list it makes.
@@ -1644,7 +1636,17 @@ inferVarPlainId env x id = match lookupVar env x
   None => unboundVarFresh env.teDyn.dcModule x
 
 inferVarSchemeId : TcEnv -> String -> Int -> Scheme -> Mono
-inferVarSchemeId env x id s = match lookupMethodRow env x
+inferVarSchemeId env x id s =
+  let ty = instantiateOccurrence env x id s
+  let (Forall _ _ _ _ _ body) = s
+  each
+    (loc =>
+      recordInstanceFileBound env.teDyn.dcModule (ELoc loc (EVar x)) body ty)
+    env.teDyn.dcModule.mcLoc
+  ty
+
+instantiateOccurrence : TcEnv -> String -> Int -> Scheme -> Mono
+instantiateOccurrence env x id s = match lookupMethodRow env x
   Some _ =>
     let inst = instantiateVarTrackedWithSubst env x id s
     recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
@@ -1921,14 +1923,11 @@ inferBindingChecked judge outer expected pats body =
       (takeOpenedExistentials env.teDyn.dcModule ())
   settlePatLits env.teDyn lits
   if judge then checkBinderPats env (fst pr) pats
-  match expected
-    Some want => recordClauseFileBound env.teDyn.dcModule body arity want
-    None => ()
   let (bodyTy, bodyEff) = captureEffects
     env.teDyn.dcModule.mcCells.curEffect
     (joinCellOf env.teDyn.dcModule.mcGraph)
     (_ =>
-      let bodyEnv = extendArguments env (snd pr)
+      let bodyEnv = extendLocalVars env (snd pr)
       let actual = infer bodyEnv body
       match expected
         Some want => match resultAfterArrows arity want
@@ -1938,7 +1937,9 @@ inferBindingChecked judge outer expected pats body =
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   let force = if isEmptyL pats then bodyEff else pureRow
   -- closure construction is pure; only the source body's final application runs it
-  (bodyArrows (fst pr) bodyEff bodyTy, force)
+  let own = bodyArrows (fst pr) bodyEff bodyTy
+  recordClauseFileBound env.teDyn.dcModule body arity (optionOr own expected)
+  (own, force)
 
 -- #894: is `appExpr`'s own callee EXACTLY the synthesized `andThen` `lowerDo` builds
 -- for a `do`-bind (`callAndThen`, `compiler/frontend/desugar.mdk`)?  A STRUCTURAL
@@ -2137,8 +2138,7 @@ argumentInto env arg dom xt = argumentIntoOrd False env arg dom xt
 argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 argumentIntoOrd valueFirst env arg dom xt =
   match arg
-    Some e =>
-      recordValueFileBound env.teDyn.dcModule (slotUse env dom e) e dom xt
+    Some e => recordValueFileBound env.teDyn.dcModule e dom xt
     None => ()
   match normalize dom
     TQual d q =>
@@ -2157,7 +2157,7 @@ argumentIntoOrd valueFirst env arg dom xt =
 -- the caller's own directed check, and [actual] is returned unchanged.
 checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 checkedInto env e expected actual =
-  recordValueFileBound env.teDyn.dcModule HandedOn e expected actual
+  recordValueFileBound env.teDyn.dcModule e expected actual
   match normalize expected
     TQual _ _ =>
       argumentInto (envAtIfSome (exprLoc e) env) (Some e) expected actual
@@ -2485,7 +2485,7 @@ inferLetBody env bodyLoc pat t1 _ _ e2 _ _ _ _ =
   bindFrom env.teDyn (fst pr) t1
   settlePatLits env.teDyn lits
   checkBinderPat env (fst pr) pat
-  infer (envAt bodyLoc (extendPattern env pat (snd pr))) e2
+  infer (envAt bodyLoc (extendLocalVars env (snd pr))) e2
 
 inferIf : TcEnv -> Expr -> Expr -> Expr -> Mono
 inferIf env c t e =
@@ -2497,7 +2497,10 @@ inferIf env c t e =
   let tt = infer env t
   let ee = infer env e
   let context = if isOmittedElse e then JoinElselessIf else JoinIf
-  joinValueTypes env.teDyn context [(exprLoc t, tt), (exprLoc e, ee)]
+  let joined =
+    joinValueTypes env.teDyn context [(exprLoc t, tt), (exprLoc e, ee)]
+  storedAt env [(t, tt), (e, ee)] joined
+  joined
 
 -- The parser builds an omitted `else` as a bare unit literal (`elseBranch`,
 -- `compiler/frontend/parser.mdk`) and wraps every atom it reads in `ELoc`, a
@@ -2559,27 +2562,11 @@ inferListLit env es =
   storedAt env (zipL es (map snd produced)) elem
   TApp (tconBuiltin "List") elem
 
--- Each of [es] is stored at the element type its container's members are
--- joined at: that type is the slot it flows into (EFFECTS-SEMANTICS §2.3).
+-- Each of [members] is used at [elem], the type a container's members or a branch's
+-- values are joined at (EFFECTS-SEMANTICS §2.3).
 storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
 storedAt env members elem =
-  each
-    ((e, ty) =>
-      recordValueFileBound env.teDyn.dcModule (slotUse env elem e) e elem ty)
-    members
-
--- How the slot of type [ty] that [e] is passed to or stored in uses it.
-slotUse : TcEnv -> Mono -> Expr -> SlotUse
-slotUse env ty e =
-  if mayBeFunction ty && isPassedOn env e then HandedOn else GivenAway
-
-isPassedOn : TcEnv -> Expr -> Bool
-isPassedOn env (ELoc _ e) = isPassedOn env e
-isPassedOn env (EIf _ yes no) = isPassedOn env yes && isPassedOn env no
-isPassedOn env (EVar x) = isArgument env x
--- Any other expression makes the function it gives away, which is then bound here.
--- lint-disable-next-line rule-walker-wildcard
-isPassedOn _ _ = False
+  each ((e, ty) => recordValueFileBound env.teDyn.dcModule e elem ty) members
 
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty =
@@ -2600,11 +2587,15 @@ inferAnnot env e ty =
   if omSize declared == 0 then
     ()
   else
-    checkSigVarGoals
+    checkWrittenContext
       env.teDyn.dcModule
-      DeclaredByAnnotation
-      declared
-      annotation
+      WrittenContext {
+        wcBinder = DeclaredByAnnotation,
+        wcVarMaps = annotation,
+        wcVars = declared,
+        wcRigid = declared,
+        wcGivens = [],
+      }
       (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
         ++ callUOblsWindow env.teDyn.dcModule callN0)
   annot
@@ -2631,7 +2622,12 @@ inferHeadAnnot env e ty =
 
 inferMatch : TcEnv -> Mono -> List Arm -> Mono
 inferMatch env scrutTy arms =
-  let result = joinValueTypes env.teDyn JoinMatch (inferArms env scrutTy arms)
+  let values = inferArms env scrutTy arms
+  let result = joinValueTypes env.teDyn JoinMatch values
+  storedAt
+    env
+    (zipL (map ((Arm _ _ body) => body) arms) (map snd values))
+    result
   scheduleMatchChecks
     env
     scrutTy
@@ -2972,7 +2968,7 @@ inferArm env scrutTy pat gs body
     let pr = inferPat env pat
     bindFrom env.teDyn (fst pr) scrutTy
     settlePatLits env.teDyn lits
-    let envBody = inferArmGuards (extendPattern env pat (snd pr)) gs
+    let envBody = inferArmGuards (extendLocalVars env (snd pr)) gs
     infer envBody body
 
 -- An arm whose pattern opened existential authorities (§4.1) is their scope.
@@ -2994,7 +2990,7 @@ inferArmOpening env scrutTy pat gs body =
       env.teDyn.dcModule
       (takeOpenedExistentials env.teDyn.dcModule ())
   settlePatLits env.teDyn lits
-  let envBody = inferArmGuards (extendPattern env pat (snd pr)) gs
+  let envBody = inferArmGuards (extendLocalVars env (snd pr)) gs
   let t = infer envBody body
   closeExistentialScope env.teDyn.dcModule scope t (exprLoc body)
   t
@@ -3018,7 +3014,7 @@ inferArmGuards env ((GBind p e) :: rest) =
   let pr = inferPat at p
   bindFrom at.teDyn (fst pr) te
   settlePatLits at.teDyn lits
-  inferArmGuards (extendPattern env p (snd pr)) rest
+  inferArmGuards (extendLocalVars env (snd pr)) rest
 
 inferLetGroup : TcEnv -> List LetBind -> Expr -> Mono
 inferLetGroup env binds body =
@@ -3268,7 +3264,20 @@ inferMemberClauses _env _ _ [] = []
 inferMemberClauses env peel owned clauses =
   let (values, effects) = inferClauseValues env peel owned clauses
   publishProducedResults env.teDyn owned values
+  each
+    (((_, body), (_, value)) =>
+      boundClause env owned.bsArity (optionOr owned.bsValue peel) body value)
+    (zipL clauses values)
   effrowLabels (collectRows (joinCellOf env.teDyn.dcModule.mcGraph) effects)
+
+-- A clause runs, and its value is used, at the type of the member it is a clause of.
+boundClause : TcEnv -> Int -> Mono -> Expr -> Mono -> Unit
+boundClause env arity member body clause =
+  recordClauseFileBound env.teDyn.dcModule body arity member
+  match (resultAfterArrows arity member, resultAfterArrows arity clause)
+    (Some slot, Some value) =>
+      recordValueFileBound env.teDyn.dcModule body slot value
+    _ => ()
 
 inferClauseValues : TcEnv ->
   Option Mono ->
@@ -3313,9 +3322,6 @@ inferClauseEff outer peel (pats, body) =
       env.teDyn.dcModule
       (takeOpenedExistentials env.teDyn.dcModule ())
   settlePatLits env.teDyn lits
-  match peel
-    Some src => recordClauseFileBound env.teDyn.dcModule body (listLen pats) src
-    None => ()
   -- #2109: a signed clause's body is inferred AGAINST the signature's result
   -- type (result-first), so a fresh construction at a non-covariant slot meets
   -- the declaration while its own slot is still a metavariable.  See
@@ -3326,14 +3332,14 @@ inferClauseEff outer peel (pats, body) =
     (_ => match peel
       Some src => match resultAfterArrows (listLen pats) src
         Some expected =>
-          let bodyEnv = extendArguments env (snd pr)
+          let bodyEnv = extendLocalVars env (snd pr)
           checkedInto
             bodyEnv
             body
             expected
             (inferExpected bodyEnv body expected)
-        None => infer (extendArguments env (snd pr)) body
-      None => infer (extendArguments env (snd pr)) body)
+        None => infer (extendLocalVars env (snd pr)) body
+      None => infer (extendLocalVars env (snd pr)) body)
   closeExistentialScope env.teDyn.dcModule scope bodyTy (exprLoc body)
   (bodyArrows (fst pr) bodyEff bodyTy, bodyEff)
 

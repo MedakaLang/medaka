@@ -205,6 +205,15 @@ The rest of the standard library is ordinary Medaka, checked like your own code.
   Putting a link there takes `FileLink`. Without it one route is left: a
   relative link the host made changes meaning when the program renames the
   directory that holds it.
+- **A function stored before its bound was known.** A function's body always
+  runs inside the bound of the function's own row, and a call runs inside the
+  bound of the row it is made at. A helper whose row is still open
+  (`<FileRead "notes/link/*" | e>`) can put a function in a value whose type a
+  caller later narrows to `<FileRead "notes/*">`. That later type decides which
+  calls the compiler allows. It does not bind the stored function again, so if
+  `notes/link` leads out of `notes/`, a call made where the row is still open
+  reads what the link names. `main`'s bound holds over all of it, so the
+  program's manifest does too.
 - **Moving files inside a directory the program may write.** `rename` needs
   `FileWrite` on both names and nothing more. A program that may write `logs/*`
   and read `logs/mine/*` can move any file of `logs/` under `logs/mine/` and
@@ -258,7 +267,7 @@ These are open, and each is the thing to search the tracker for.
 - **An `Exec` bound holds of strings only.** `runCommand` with a bare name
   searches `PATH`, follows a link at the program's path, and hands the child the
   parent's environment, working directory, standard input and open sockets. It
-also writes the child's output to temporary files.
+  also writes the child's output to temporary files.
   [#5299](https://github.com/MedakaLang/medaka/issues/5299)
 - **A path that climbs out with `..` shows whether a directory exists.** A path
   is judged by where the file system says it leads, so the system walks it
@@ -269,9 +278,8 @@ also writes the child's output to temporary files.
   The program learns that the directory exists, and nothing of what it holds.
   [#3644](https://github.com/MedakaLang/medaka/issues/3644)
 
-Two more are places where the system refuses a program it should accept, or
-accepts one that it then refuses at run time. None lets a program do more than
-its row says:
+One more is a place where the compiler accepts a call that the runtime then
+refuses. It lets a program do no more than its row says:
 
 - A `..` in a suffix chosen at run time is not seen by the compiler, and the
   runtime refuses it, as in the example above.

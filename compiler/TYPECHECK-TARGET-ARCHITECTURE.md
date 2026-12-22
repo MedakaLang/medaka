@@ -1558,7 +1558,7 @@ keyed by qualified identity, **assembled once and never per-module**:
   declaration-time check. DICT §3 states it as a rule on each walk through
   instance contexts (owner ruling R-W2, 2026-10-10), and one helper enforces it,
   `reqWalkEnter` beside `monoSizes` (`compiler/types/typecheck.mdk`), called by
-  every `requires` walk: the solving walks (`residualPredsOf`, `implGoalResiduals`,
+  every `requires` walk: the solving walks (`residualPredsOf`, `goalResiduals`,
   `checkNestedReqs`, `nestedRequireGoals`) and the route walk
   (`argImplRequiresRoutesForRow`). A step to a strictly smaller goal vector is
   free, any other step spends one unit of `requiresNonShrinkingFuel` (32), and a

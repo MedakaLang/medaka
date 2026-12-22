@@ -1663,38 +1663,6 @@ export
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
 extendLocalVar env n s = extendLocalAs AParam env n s
 
--- The names of values that were passed as an argument or stored in a container, as a
--- function's own parameters are.
-export
-extendArguments : TcEnv -> List (String, Scheme) -> TcEnv
-extendArguments env vars =
-  fold (acc (n, s) => extendLocalAs AArgument acc n s) env vars
-
--- The names [vars] of the pattern [pat].  What a constructor, tuple or list holds was
--- stored there; a name for the whole value is one more name for whatever it was.
-export
-extendPattern : TcEnv -> Pat -> List (String, Scheme) -> TcEnv
-extendPattern env pat vars = match wholeNames pat
-  [] => extendArguments env vars
-  names =>
-    let (whole, parts) = partition ((n, _) => elem n names) vars
-    extendLocalVars (extendArguments env parts) whole
-
-wholeNames : Pat -> List String
-wholeNames (PVar x _ _) = [x]
-wholeNames (PAs x _ _ p) = x :: wholeNames p
-wholeNames (POr ps) = flatMap wholeNames ps
-wholeNames (PAnn p _) = wholeNames p
-wholeNames (PWild | PLit _ | PCon _ _ _ | PCons _ _ | PTuple _ | PList _ | PRng _ _ _ | PRec _ _ _ _) =
-  []
-
--- Whether [n] names a value that came through an argument or a container.
-export
-isArgument : TcEnv -> String -> Bool
-isArgument env n = match lookupAssoc n env.teAlphaLets
-  Some AArgument => True
-  _ => False
-
 extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
 extendLocalAs binder env n s = { env |
   teVars = omInsert n (ordinaryEnvBinding s) env.teVars,

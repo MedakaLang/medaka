@@ -877,10 +877,8 @@ grantExprInner gctx pe (e@(EApp _ _))
   | boundCalleeOutrunsArgument gctx e = grantSpineInOrder gctx pe e
   | calleeIsBound gctx e = mapChildExprs (grantExpr gctx pe) e
   | otherwise = grantApp gctx pe e
--- `x |> f a` is the application `f a x` (`lowerBinop`, compiler/ir/core_ir_lower.mdk).
-grantExprInner gctx pe (EBinOp "|>" x f _)
-  | boundCalleeOutrunsArgument gctx (EApp f x) =
-    grantSpineInOrder gctx pe (EApp f x)
+grantExprInner gctx pe (e@(EBinOp "|>" _ _ _))
+  | boundCalleeOutrunsArgument gctx e = grantSpineInOrder gctx pe e
 grantExprInner gctx _ (EDictAt n r ev) = grantUse gctx n r ev
 grantExprInner gctx pe (EMethodAt n r ev) = match methodGrantUse gctx pe n ev
   MethodGrants arity grants =>
@@ -959,9 +957,10 @@ calleeIsBound gctx e
   | Map.isEmpty gctx.graphRun.grants.gsPassingValueBounds.value = False
   | otherwise = go e
   where
-    go (ELoc _ inner) = go inner
-    go (EApp callee _) = hasValueBound gctx callee || go callee
-    go _ = False
+    go e = match spineNode e
+      Wrapped inner => go inner
+      Applied callee _ => hasValueBound gctx callee || go callee
+      Head => False
 
 -- An application evaluates every argument of its spine before it applies the head
 -- (EFFECTS-SEMANTICS §2.3: a bound changes no value).  A bound placed on `f a` in
@@ -972,24 +971,42 @@ boundCalleeOutrunsArgument gctx e
   | Map.isEmpty gctx.graphRun.grants.gsPassingValueBounds.value = False
   | otherwise = go False e
   where
-    -- Only an application's own spine is read: any other expression ends it.
-    -- lint-disable-next-line rule-walker-wildcard
-    go computes (ELoc _ inner) =
-      computes && isSpine inner && hasValueBound gctx inner || go computes inner
-    go computes (EApp callee arg) =
-      let later = computes || not (isEvaluated arg)
-      later && isSpine callee && hasValueBound gctx callee || go later callee
-    go _ _ = False
+    go computes e = match spineNode e
+      Wrapped inner =>
+        computes && isSpine inner && hasValueBound gctx inner
+          || go computes inner
+      Applied callee arg =>
+        let later = computes || not (isEvaluated arg)
+        later && isSpine callee && hasValueBound gctx callee || go later callee
+      Head => False
+
+-- A node of an application's spine as `lower` (compiler/ir/core_ir_lower.mdk) reads
+-- one: an annotation and a source location are the expression they wrap, and
+-- `x |> f a` is the application `f a x` (`lowerBinop`).
+data SpineNode = Wrapped Expr | Applied Expr Expr | Head
+
+spineNode : Expr -> SpineNode
+spineNode (ELoc _ e) = Wrapped e
+spineNode (EAnnot e _) = Wrapped e
+spineNode (EHeadAnnot e _) = Wrapped e
+spineNode (EDoOrigin _ e) = Wrapped e
+spineNode (EApp callee arg) = Applied callee arg
+spineNode (EBinOp "|>" arg callee _) = Applied callee arg
+-- Any other expression ends the spine: it is the head.
+-- lint-disable-next-line rule-walker-wildcard
+spineNode _ = Head
 
 isSpine : Expr -> Bool
-isSpine (ELoc _ e) = isSpine e
-isSpine (EApp _ _) = True
-isSpine _ = False
+isSpine e = match spineNode e
+  Wrapped inner => isSpine inner
+  Applied _ _ => True
+  Head => False
 
--- Evaluating [e] computes nothing.
+-- Evaluating [e] computes nothing.  An integer literal can: at a program's own `Num`
+-- type it is a call to that type's `fromInt`.
 isEvaluated : Expr -> Bool
 isEvaluated (ELoc _ e) = isEvaluated e
-isEvaluated (EVar _ | ERef _ _ | ELit _ | ENumLit _ _ _ | ELam _ _) = True
+isEvaluated (EVar _ | ERef _ _ | ELit _ | ELam _ _) = True
 isEvaluated _ = False
 
 -- The spine [e] with its head and arguments bound first, in the order the program
@@ -1011,24 +1028,43 @@ boundSpine gctx pe spine = go spine
         ELoc l inner =>
           let (binds, applied) = go inner
           (binds, ELoc l (placeValueBounds gctx inner applied))
-        EApp callee arg =>
-          let (binds, applied) = go callee
-          let (more, x) = nameArgument gctx.graphRun.grants arg
-          (more ++ binds, EApp (placeValueBounds gctx callee applied) x)
-        _ => ([], grantExprInner gctx pe e)
+        EAnnot inner ty =>
+          let (binds, applied) = go inner
+          (binds, EAnnot (placeValueBounds gctx inner applied) ty)
+        EHeadAnnot inner ty =>
+          let (binds, applied) = go inner
+          (binds, EHeadAnnot (placeValueBounds gctx inner applied) ty)
+        EDoOrigin l inner =>
+          let (binds, applied) = go inner
+          (binds, EDoOrigin l (placeValueBounds gctx inner applied))
+        _ => match spineNode e
+          Applied callee arg =>
+            let (binds, applied) = go callee
+            let (more, x) = nameArgument gctx.graphRun.grants arg
+            (more ++ binds, EApp (placeValueBounds gctx callee applied) x)
+          Wrapped _ | Head => ([], grantExprInner gctx pe e)
 
 -- The spine [e], no application of which is bounded, over names for its arguments.
 nameArguments : GrantState -> Expr -> (List (String, Expr), Expr)
 nameArguments st (ELoc l e) =
   let (binds, renamed) = nameArguments st e
   (binds, ELoc l renamed)
-nameArguments st (EApp f arg) =
-  let (binds, renamed) = nameArguments st f
-  let (more, x) = nameArgument st arg
-  (more ++ binds, EApp renamed x)
-nameArguments st head
-  | isReference head || isEvaluated head = ([], head)
-  | otherwise = nameArgument st head
+nameArguments st (EAnnot e ty) =
+  let (binds, renamed) = nameArguments st e
+  (binds, EAnnot renamed ty)
+nameArguments st (EHeadAnnot e ty) =
+  let (binds, renamed) = nameArguments st e
+  (binds, EHeadAnnot renamed ty)
+nameArguments st (EDoOrigin l e) =
+  let (binds, renamed) = nameArguments st e
+  (binds, EDoOrigin l renamed)
+nameArguments st e = match spineNode e
+  Applied f arg =>
+    let (binds, renamed) = nameArguments st f
+    let (more, x) = nameArgument st arg
+    (more ++ binds, EApp renamed x)
+  Wrapped _ | Head =>
+    if isReference e || isEvaluated e then ([], e) else nameArgument st e
 
 -- A name whose occurrence takes evidence or grants, which the walk reads off it.
 isReference : Expr -> Bool

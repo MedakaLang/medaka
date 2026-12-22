@@ -20,6 +20,7 @@ import types.tc_mono.{
   cohPpPair,
   dedupI,
   findTvName,
+  monoUnboundIds,
   firstIdConflict,
   headIdConflict,
   headTyconMono,
@@ -1160,6 +1161,11 @@ partialExistentialUpdateMsg rname names =
   "updating `\{rname}` replaces a field under an existential authority binder, but the binder's fields \{quotedNames names} must change together; replace them all, or rebuild the record"
 
 export
+existentialFieldReadMsg : String -> String -> String
+existentialFieldReadMsg rname fname =
+  "the type of field `\{fname}` takes an authority that `\{rname}` hides, and reading a field does not open it; match on the value instead: `\{rname} { \{fname} } => …`"
+
+export
 letRecNonFunctionMsg : String -> String
 letRecNonFunctionMsg name =
   "`"
@@ -1377,7 +1383,7 @@ sigVarGoalMsg binder sigTvMaps sigVarIds iface args =
     "\{iface.irName} \{joinWith " " (ppEach (Ref named) (Ref 0) 3 args)}"
   let vars = joinWith " and " (map (owner => "`\{snd (snd owner)}`") owners)
   match binder
-    DeclaredBySignature =>
+    DeclaredBySignature | DeclaredByMethod _ _ =>
       let member = match owners
         (m, _) :: _ => m
         [] => ""
@@ -1443,10 +1449,34 @@ pinsTyvarMsg : String -> Ty -> List String -> String
 pinsTyvarMsg subject mty pinned =
   "\{subject} pins the method's quantified type \{tyVarNoun pinned} \{quotedNames pinned}, which the declared type `\{ppTy mty}` leaves to the caller; make the body parametric in \{quotedNames pinned}"
 
+-- A predicate over a binder's variables that its written context does not give.
 export
-undeclaredConstraintMsg : String -> Ty -> String -> String -> String
-undeclaredConstraintMsg subject mty oiface vname =
-  "\{subject} requires `\{oiface}` on the method's quantified type variable `\{vname}`, which the declared type `\{ppTy mty}` does not; add `\{oiface} \{vname} =>` to the method's signature"
+uncoveredGoalMsg : DeclaringBinder ->
+  List (String, Ty, List (String, Mono)) ->
+  IfaceRef ->
+  List Mono ->
+  String
+uncoveredGoalMsg binder varMaps iface args =
+  let owners =
+    flatMap (sigVarOwner varMaps) (dedupI (flatMap monoUnboundIds args))
+  let rendered = ppEach (Ref (map snd owners)) (Ref 0) 3 args
+  let pred = joinWith " " (iface.irName :: rendered)
+  match binder
+    DeclaredBySignature =>
+      let member = match owners
+        (m, _) :: _ => m
+        [] => ""
+      "the body of `\{member}` requires `\{pred}`, which its signature does not declare; add `\{pred} =>`"
+    DeclaredByAnnotation =>
+      let written = match varMaps
+        (_, ty, _) :: _ => ppTy ty
+        [] => ""
+      "this expression requires `\{pred}`, which its annotation `\{written}` does not declare; add `\{pred} =>`"
+    DeclaredByMethod subject mty => match (map normalize args, rendered)
+      ([TVar _], [vname]) =>
+        "\{subject} requires `\{iface.irName}` on the method's quantified type variable `\{vname}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
+      _ =>
+        "\{subject} requires `\{pred}`, which the declared type `\{ppTy mty}` does not; add `\{pred} =>` to the method's signature"
 
 export
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String
@@ -1615,12 +1645,6 @@ requiresUnroutedMsg : IfaceRef -> List Mono -> String
 requiresUnroutedMsg iface args =
   "cannot pass a dictionary for `\{iface.irName} \{ppPredArgsShared args}`: a matching `impl \{iface.irName} ...` exists but is declared in a module this one does not import; import that module here, and if this binding has a signature, declare the constraint there too"
 
-export
-missingConstraintVecMsg : String -> String -> List String -> String
-missingConstraintVecMsg name iface varNames =
-  let pred = joinWith " " (iface :: varNames)
-  "the body of `\{name}` requires `\{pred}`, which its signature does not declare; add `\{pred} =>`"
-
 -- recover the sig-tyvar NAME for a constraint var id (for a readable message);
 -- falls back to "a" if the id isn't found among the member's sig tyvars.
 export
@@ -1636,11 +1660,6 @@ findSigTvMap _ [] = None
 findSigTvMap m ((n, _, tvMap) :: rest)
   | n == m = Some tvMap
   | otherwise = findSigTvMap m rest
-
-export
-missingConstraintMsg : String -> String -> String -> String
-missingConstraintMsg name iface varName =
-  "the body of `\{name}` requires `\{iface} \{varName}`, which its signature does not declare; add `\{iface} \{varName} =>`"
 
 -- wording mirrors `cohCrossModuleMsg`'s shape — name the thing, then name BOTH owners —
 -- without reusing its sentence, which is about a conflicting `impl` and would misname

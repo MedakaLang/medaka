@@ -71,7 +71,7 @@ data AlphaEnv = AlphaEnv {
 -- through the checked type), or a binder inside the argument itself, whose
 -- value nothing can see (the domain's top).  [AArgument] is an [AParam] whose
 -- value was passed as an argument or taken out of a container.
-public export data AlphaBinder = ALet Expr | AParam | AArgument | AOpaque
+public export data AlphaBinder = ALet Expr | AParam | AOpaque
 
 -- The qualifier a checked type carries, else the domain's top. A qualifier
 -- of another domain (a Product of another schema, a Prefix read at a Set) is
@@ -328,7 +328,7 @@ varAuthority top env lets x = match letInScope x lets
   Some (ALet rhs, older) =>
     alphaSyntax top (typedOutside (boundSince x lets) env) older rhs
   Some (AOpaque, _) => None
-  Some (AParam | AArgument, _) => typedAuthority top env x
+  Some (AParam, _) => typedAuthority top env x
   None => typedAuthority top env x
 
 -- [env] knows a name by its innermost binder's type.  A definition mentions the

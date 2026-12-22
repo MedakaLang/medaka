@@ -41,6 +41,7 @@ import types.repr.{
   normalize,
   normalizeLink,
   ppGo,
+  standInName,
   tupleHeadTagTc,
   tupleSpine,
 }
@@ -2052,9 +2053,8 @@ cohApply subst m = match cohResolve subst m
   TQual a q => TQual (cohApply subst a) q
   other@(TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _) => other
 
--- A name no type or type variable can spell, standing in for a signature variable.
 sigStandIn : Ref Tyvar -> String
-sigStandIn cell = "%sig\{intToString (tyvarId cell)}"
+sigStandIn cell = standInName (tyvarId cell)
 
 export
 sigCellsOf : OrdMap Unit -> List (Ref Tyvar) -> List (Ref Tyvar)

@@ -40,7 +40,6 @@ import types.tc_types.{
   ReqStep(..),
 }
 import types.tc_mono.{
-  abstractSlotIds,
   boundTyvarIds,
   cohApply,
   containsI,
@@ -70,13 +69,10 @@ import types.tc_diag_text.{
   groundedSigVarMsg,
   letRecNonFunctionMsg,
   localCyclicValueMsg,
-  missingConstraintMsg,
-  missingConstraintVecMsg,
   escapedSigVarsMsg,
   sigOverExpansiveMsg,
   sigTooGeneralMsg,
   siblingSharedSigVarMsg,
-  varNameForId,
 }
 import types.tc_state.{mctxAtIfSome}
 import types.tc_env.{
@@ -96,11 +92,8 @@ import types.tc_env.{
   implMethodNameTc,
   lookupCtor,
   namesToSet,
-  oblIfaceKey,
   originMethodName,
-  sameIfaceDecl,
   seedAlphaLets,
-  superLookup,
 }
 import types.tc_diag.{
   boundaryOwnsOpen, pushTypeError, pushTypeErrorAt, pushTypeErrorOnceAt
@@ -148,8 +141,6 @@ import types.tc_solve.{
 }
 import types.tc_solve_check.{
   callPredOf,
-  ifaceForInferredId,
-  inferredConstraintIds,
   oblPredOf,
   predsLeftOver,
   residualBoundPreds,
@@ -206,11 +197,10 @@ import support.ordmap.{
   omSize, OrdMap
 }
 import types.effect_solver.{ScopeRoles(..)}
-import types.superclass.{SuperNode(..), lookupPos, mapAll, superClosure}
+import types.superclass.{SuperNode(..)}
 import support.util.{
   allList,
   anyList,
-  contains,
   dedup,
   dedupBy,
   filterList,
@@ -222,7 +212,7 @@ import support.util.{
   lookupAssoc,
 }
 import frontend.desugar.{exprSpanLoc}
-import types.registry.{regKeyOfTab, regKeyRender}
+import types.registry.{regKeyOfTab}
 import support.scc.{tarjanSCCs}
 import map as IdMap
 
@@ -418,7 +408,7 @@ refIsValue env goals e =
 
 -- A goal over the binding's own variables alone, which no instance answers: nothing is
 -- evaluated at one.  The binding abstracts the goal, or its signature leaves the
--- constraint out and `checkSigConstraintCoverage` rejects it for that.  An instance
+-- constraint out and `checkWrittenContext` rejects it for that.  An instance
 -- answers such a goal only where a boundary's determination committed the goal to it.
 goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalIsOpen mctx iface args =
@@ -662,7 +652,7 @@ calleeIsValue env name ref
     Some (ALet rhs) =>
       isNonexpansive env rhs
         && not (anyList takesEvidence (valueReferences rhs))
-    Some (AParam | AArgument) => True
+    Some AParam => True
     _ => False
   | otherwise = match ref
     Global i => identIsValue env.teDyn.dcModule omEmpty i
@@ -1953,13 +1943,13 @@ fixedSibling id ((i, sibling) :: rest)
 --   • SIGNED binding   → obligations come SOLELY from the declared `=>` context
 --       (declaredSchemeOblsFor).  The body's inferred obligations
 --       (schemeObligationsOf / forwardedVecObls) are NOT merged in — they are
---       CHECKED as entailed by the declared context (checkSigConstraintCoverage);
+--       CHECKED as entailed by the declared context (checkWrittenContext);
 --       a body that genuinely needs MORE than the signature declares is a def-site
 --       type error (T-MISSING-CONSTRAINT), not a silent widening.
 --   • UNSIGNED binding → no declared context exists, so the inferred principal
 --       context stands: direct body dispatch (schemeObligationsOf) plus any
 --       constraint forwarded from a constrained callee (forwardedVecObls).  Its
---       inferred constraints are promoted, not checked (see checkSigConstraintOne).
+--       inferred constraints are promoted, not checked (see checkWrittenContext).
 -- #610 stays satisfied: a declared constraint the body never dispatches on
 -- (`sz2 : Sz a => a -> Int; sz2 x = 9`) is still sourced from declaredSchemeOblsFor,
 -- so the scheme keeps `Sz a` and every caller discharges it.  #619 additionally drops
@@ -2165,14 +2155,6 @@ vecOblKey : VecObl -> String
 vecOblKey o =
   "\{lenKey o.voIface.irName}\{joinWith "," (map intToString o.voIds)}|\{joinWith "," (map oblArgKey o.voArgs)}"
 
--- membership of ONE vector in the DECLARED set (reportUncoveredVec) — not a
--- dedup, and the declared set is a handful of entries, so it stays a scan.
-containsVecObl : VecObl -> List VecObl -> Bool
-containsVecObl _ [] = False
-containsVecObl o (o2 :: rest) =
-  sameIfaceDecl o.voIface o2.voIface && o.voIds == o2.voIds
-    || containsVecObl o rest
-
 -- the (iface, var-id VECTOR) entries of the obligations whose discriminating monos are
 -- all quantified ids of this scheme.  Deduped on (iface, ids).
 schemeObligationsOf : ModuleCtx ->
@@ -2257,7 +2239,7 @@ residualVecObls mctx generalizing boundIds iface ds loc =
 -- `voArgs` is the ids-only `[]` for an all-bare residual and the whole vector for a
 -- mixed one: the same split `declaredOblOne` makes between its own arm and
 -- `declaredOblMixed`, so the OBLIGATION channel's readers (`substVecOblArgs`,
--- `dedupVecObls`, `reportUncoveredVec`) see, for each shape, precisely the shape they
+-- `dedupVecObls`) see, for each shape, precisely the shape they
 -- have always seen from the declared channel.  Every residual that reached a `VecObl`
 -- before this change is all-bare by construction (it came through `boundTyvarIds`), so
 -- its entry is byte-identical; the mixed entries are the ones #1905 adds.
@@ -2278,263 +2260,6 @@ residualOblArgs : List Int -> List Mono -> List Mono
 residualOblArgs ids args
   | allList isBareTyvarMono args && listLen ids == listLen args = []
   | otherwise = args
-
--- shatter vector obligations into (interface declaration, id) pairs — the currency of the
--- coverage subset test.  See checkSigConstraintCoverage's header.
--- A signed body's inferred predicate is covered only by the same interface declaration;
--- same spelling from a foreign module is not evidence.
-pairsOfVecObls : List VecObl -> List (IfaceRef, Int)
-pairsOfVecObls [] = []
-pairsOfVecObls (o :: rest) =
-  map (id => (o.voIface, id)) o.voIds ++ pairsOfVecObls rest
-
--- ── signature-constraint soundness check ─────────────────────────────────────
--- For each SIGNED member, the interface constraints its body INFERS on the
--- member's own quantified vars must be covered by the DECLARED `=>` context,
--- closed under the interface `requires` (superclass) graph.  An uncovered
--- inferred constraint ⇒ def-site type_error (the constraint analogue of
--- checkEffectEscape).  Under #619 DECLARED-ONLY this is the SOLE enforcement of the
--- body's inferred obligations: registerSchemeObligations does not merge them into
--- the scheme, so a body needing more than its signature declares is caught HERE or
--- silently severed.  The inferred obligations are the UNION of the flat-path
--- (schemeObligationsOf over addedObls), the FORWARDED path (forwardedVecObls over the
--- constrained-callee call delta — #619: a signed forwarder that under-declares is not
--- backstopped by the union, so it must be checked here), and the marked-path
--- (inferredConstraintIds + ifaceForInferredId) sources — a return-position-method
--- constraint lands only in the last.
--- #607: the PAIR test runs in (iface, var-id) currency on both sides — a multi-param
--- predicate is shattered per argument before the subset test (pairsOfVecObls /
--- declaredPairsFor).  Shattering both sides is sound for a COVERAGE (subset) question
--- — declared `Ix a i` covers inferred `Ix a` and `Ix i` — and it makes the reject
--- direction live at n>=2.  On its own it UNDER-rejects the exotic cross-pairing
--- (declared `Ix a b, Ix c d` vs inferred `Ix a d`: all four pairs a,b,c,d are declared,
--- so pair coverage passes though the JOINT `Ix a d` is undeclared).
--- #619/#607 item 4: reportUncoveredVec closes that gap — an inferred JOINT vector
--- (arity >= 2) whose EXACT argument vector is not among the declared vectors
--- (vector-valued superclass closure, censusSuperCloseVec) is
--- uncovered, and is reported when the pair test did not already flag one of its args.
-export
-checkSigConstraintCoverage : ModuleCtx ->
-  List ConstraintReg ->
-  List (String, Ty) ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
-  List (String, Scheme) ->
-  Unit
-checkSigConstraintCoverage mctx regs sigs tvMaps callObls added xs0 = go xs0
-  where
-    go [] = ()
-    go ((m, sch) :: rest) =
-      checkSigConstraintOne mctx regs sigs tvMaps callObls added m sch
-      go rest
-
-checkSigConstraintOne : ModuleCtx ->
-  List ConstraintReg ->
-  List (String, Ty) ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  List UObligation ->
-  String ->
-  Scheme ->
-  Unit
-checkSigConstraintOne mctx regs _sigs sigTvMaps callObls addedObls m sch =
-  match omLookup m mctx.mcCells.sigTyMapRef.value
-    None => ()  -- unsigned member: its inferred constraints are promoted, not checked
-    Some _ =>
-      let declaredPairs =
-        censusSuperClose mctx.mcGraph (declaredPairsFor m regs)
-      let boundIds = schemeIds sch
-      let bodyVecs =
-        quantifiedVecObls
-          boundIds
-          (schemeObligationsOf mctx False boundIds addedObls)
-      let fwdVecs =
-        quantifiedVecObls
-          boundIds
-          (forwardedVecObls mctx False boundIds callObls)
-      let inferredB = inferredIfacePairs mctx m boundIds
-      let inferred =
-        dedupIfacePairs
-          (pairsOfVecObls bodyVecs ++ pairsOfVecObls fwdVecs ++ inferredB)
-      reportUncovered mctx m sigTvMaps declaredPairs inferred
-      let declaredVecs =
-        censusSuperCloseVec
-          mctx.mcGraph
-          (declaredSchemeOblsFor mctx regs sigTvMaps m boundIds)
-      reportUncoveredVec
-        mctx
-        m
-        sigTvMaps
-        declaredPairs
-        declaredVecs
-        (bodyVecs ++ fwdVecs)
-
--- The vectors over [boundIds] alone.  A signature can declare no predicate on a
--- variable it does not quantify, so a residual that mentions one is never this
--- check's to cover: its verdict is the undetermined goal's, or `checkSigVarGoals`'.
-quantifiedVecObls : List Int -> List VecObl -> List VecObl
-quantifiedVecObls boundIds vecs =
-  filterList
-    (o =>
-      allList (id => containsI id boundIds) (flatMap monoUnboundIds o.voArgs))
-    vecs
-
--- inferred (iface, id) pairs from the marked path: each inferred constraint var id
--- paired with its recovered iface (skip an id whose iface can't be recovered).
-inferredIfacePairs : ModuleCtx -> String -> List Int -> List (IfaceRef, Int)
-inferredIfacePairs mctx m boundIds =
-  flatMap (pairIface mctx m) (inferredConstraintIds mctx m boundIds)
-
-pairIface : ModuleCtx -> String -> Int -> List (IfaceRef, Int)
-pairIface mctx m id =
-  let ir = ifaceForInferredId mctx m id
-  match ir.irName
-    "" => []
-    _ => [(ir, id)]
-
--- the declared (iface, id) constraint pairs of member m: each declared constraint
--- mono normalized to its surviving tyvar id (single-param shape; concrete-grounded
--- constraints — no tyvar — carry no dict slot and are skipped).
-declaredPairsFor : String -> List ConstraintReg -> List (IfaceRef, Int)
-declaredPairsFor m regs = flatMap declaredPairOne (regIfaceMonosFor m regs)
-
--- #1161 (F-3a-ii): a reg is a triple, so its (iface, mono) component needs a named
--- accessor (`snd`/`lookupAssoc` do not apply).  Both spellings — first-match by name,
--- and the whole-list projection — are what the two consumers need.
-regIfaceMonosFor : String -> List ConstraintReg -> List (IfaceRef, List Mono)
-regIfaceMonosFor _ [] = []
-regIfaceMonosFor m (reg :: rest)
-  | m == reg.crName = reg.crIfaceMonos
-  | otherwise = regIfaceMonosFor m rest
-
-declaredPairOne : (IfaceRef, List Mono) -> List (IfaceRef, Int)
-declaredPairOne (iface, monos) = map (id => (iface, id)) (abstractSlotIds monos)
-
--- Superclass closure over declared (iface, id) slots, so prelude super chains
--- (Applicative requires Mappable, Thenable requires Applicative, …) are included.  It
--- only feeds the read-only subset test; no dict slot comes from it.
-censusSuperClose : GraphCtx -> List (IfaceRef, Int) -> List (IfaceRef, Int)
-censusSuperClose gctx declared =
-  map
-    (n => (n.superIface, n.superPayload))
-    (superClosure
-      (superLookup gctx)
-      censusSuperStep
-      (iface id => ifacePairKey (iface, id))
-      declared)
-
--- A super shares the sub-predicate's lead id (0 for a nullary super) when every one of
--- its parameters is one of the sub's type parameters.
-censusSuperStep : List String -> Int -> Super -> Option Int
-censusSuperStep typarams id (Super { superParams = params, ... })
-  | not (all (p => contains p typarams) params) = None
-  | isEmptyL params = Some 0
-  | otherwise = Some id
-
--- #619/#607 item 4: VECTOR-valued superclass closure over declared constraint vectors.
--- Unlike censusSuperClose (which collapses each predicate to per-arg pairs), this
--- preserves the whole argument vector, so an inferred JOINT predicate can be tested for
--- membership as a unit — the exotic cross-pairing `Ix a d` is NOT a member of
--- {`Ix a b`, `Ix c d`} even though every one of its args appears in some declared
--- predicate.  Ungated, like censusSuperClose.  The interface's type parameters map
--- POSITIONALLY onto a predicate's ids, so a multi-param super carries the right per-arg
--- ids; a super's ground argument positions are not recovered.
-censusSuperCloseVec : GraphCtx -> List VecObl -> List VecObl
-censusSuperCloseVec gctx declared =
-  map
-    vecOblOfNode
-    (superClosure
-      (superLookup gctx)
-      censusVecSuperStep
-      (iface payload =>
-        vecOblKey
-          (vecOblOfNode SuperNode {
-            superPath = [],
-            superIface = iface,
-            superPayload = payload,
-          }))
-      (map (o => (o.voIface, (o.voIds, o.voArgs))) declared))
-
-censusVecSuperStep : List String ->
-  (List Int, List Mono) ->
-  Super ->
-  Option (List Int, List Mono)
-censusVecSuperStep typarams (ids, _) (Super { superParams = params, ... }) =
-  map (mapped => (mapped, [])) (mapAll (p => lookupPos p typarams ids) params)
-
-vecOblOfNode : SuperNode (List Int, List Mono) -> VecObl
-vecOblOfNode n =
-  let (ids, args) = n.superPayload
-  VecObl { voIface = n.superIface, voIds = ids, voArgs = args }
-
--- one type_error per inferred JOINT vector (arity >= 2) whose exact vector the declared
--- (super-closed) set does not contain.  Skipped when the pair test already flagged one
--- of the vector's args (allPairsIn False) — so a genuinely absent constraint reports
--- ONCE, via reportUncovered, and only the cross-pairing (all args present, joint
--- vector absent) reports here.  Arity < 2 is fully handled by the pair test.
-reportUncoveredVec : ModuleCtx ->
-  String ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, Int) ->
-  List VecObl ->
-  List VecObl ->
-  Unit
-reportUncoveredVec mctx m sigTvMaps declaredPairs declaredVecs xs0 = go xs0
-  where
-    go [] = ()
-    go (o :: rest) =
-      if listLen o.voIds < 2 then
-        ()
-      else if containsVecObl o declaredVecs then
-        ()
-      else if not (allPairsIn o.voIface o.voIds declaredPairs) then
-        ()
-      else
-        pushTypeError
-          mctx
-          TMissingConstraint
-          (missingConstraintVecMsg
-            m
-            o.voIface.irName
-            (map (varNameForId sigTvMaps m) o.voIds))
-      go rest
-
-allPairsIn : IfaceRef -> List Int -> List (IfaceRef, Int) -> Bool
-allPairsIn iface ids declaredPairs =
-  allList (id => containsIfacePair (iface, id) declaredPairs) ids
-
--- one type_error per inferred (iface, id) not covered by the declared-closed set.
-reportUncovered : ModuleCtx ->
-  String ->
-  List (String, Ty, List (String, Mono)) ->
-  List (IfaceRef, Int) ->
-  List (IfaceRef, Int) ->
-  Unit
-reportUncovered mctx m sigTvMaps declared xs0 = go xs0
-  where
-    go [] = ()
-    go ((iface, id) :: rest) =
-      if containsIfacePair (iface, id) declared then
-        ()
-      else
-        pushTypeError
-          mctx
-          TMissingConstraint
-          (missingConstraintMsg m iface.irName (varNameForId sigTvMaps m id))
-      go rest
-
-containsIfacePair : (IfaceRef, Int) -> List (IfaceRef, Int) -> Bool
-containsIfacePair _ [] = False
-containsIfacePair (i, d) ((i2, d2) :: rest) =
-  sameIfaceDecl i i2 && d == d2 || containsIfacePair (i, d) rest
-
-dedupIfacePairs : List (IfaceRef, Int) -> List (IfaceRef, Int)
-dedupIfacePairs xs = dedupBy ifacePairKey xs
-
-ifacePairKey : (IfaceRef, Int) -> String
-ifacePairKey (iface, id) =
-  regKeyRender (regKeyOfTab (oblIfaceKey iface)) ++ intToString id
 
 -- The names a declaration's bodies read that no binder inside the declaration
 -- binds: a clause's, impl method's or `prop`'s own parameters, and every `where`,

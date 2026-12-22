@@ -40,9 +40,9 @@ import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
   setFunConstraintDeclared, setMethodPredicateSlots, ScopeClass(..),
   BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
-  ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
-  OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
-  GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
+  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
+  DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
   MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..), ModuleMarking(..),
   ModuleSeed(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..),
   ObligationSite(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
@@ -159,11 +159,12 @@ import types.tc_state.{
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkSigVarGoals, finalizeNumBoundary,
-  liveNumVarGo, funSlotTableAfterPass, numConstrainedIds,
-  registerConstraintRegs, registerInferredConstraints,
-  rejectUndeterminedVectors, rejectWithheldAmbiguity, setModulePredicateSlots,
-  tiedSurvivors, undeterminedVectorVerdict
+  callOblsWindow, checkCallObligationsU, checkWrittenContext,
+  declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
+  funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
+  registerInferredConstraints, rejectUndeterminedVectors,
+  rejectWithheldAmbiguity, setModulePredicateSlots, tiedSurvivors,
+  undeterminedVectorVerdict
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
@@ -186,12 +187,11 @@ import types.tc_infer.{
   valueSpanLoc
 }
 import types.tc_groups.{
-  GoalMarks(..), checkLetRecDecls, checkRecursiveValue,
-  checkSigConstraintCoverage, checkSigsEscaped, checkSigsFixedByExpansive,
-  checkSigsOverExpansive, checkSigsTooGeneral, declRefNames, depGraphMap,
-  groupClauses, groupNames, isLetrecGroup, memberForce, memberVerdicts,
-  nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
-  sccProtectedSignatureIds, sccSchemes
+  GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
+  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
+  declRefNames, depGraphMap, groupClauses, groupNames, isLetrecGroup,
+  memberForce, memberVerdicts, nestedRequireGoals, quantifiableAuthorities,
+  registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1799,11 +1799,25 @@ processSCC outer sigs grouped0 members =
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn protectedSigIds groupObls
   determineByUniqueInstance env.teDyn.dcModule unownedIds groupObls
-  checkSigVarGoals
+  -- Signed members' contexts are what callers supply, so a body that needs more would
+  -- run with a dictionary nobody passed.
+  checkWrittenContext
     env.teDyn.dcModule
-    DeclaredBySignature
-    protectedSigIds
-    sigTvMaps
+    WrittenContext {
+      wcBinder = DeclaredBySignature,
+      wcVarMaps = sigTvMaps,
+      wcVars = protectedSigIds,
+      wcRigid = protectedSigIds,
+      -- An unsigned member poses its goals over a signed one's variables outside
+      -- that signature's scope, and it is the signature that must give them.
+      wcGivens =
+        flatMap
+          (reg =>
+            withKnownSupers
+              env.teDyn.dcModule
+              (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
+          regs,
+    }
     groupObls
   let verdicts =
     memberVerdicts
@@ -1844,19 +1858,6 @@ processSCC outer sigs grouped0 members =
     (callUOblsWindow env.teDyn.dcModule callN0
       ++ nestedRequireGoals env.teDyn.dcModule unownedIds liveIds groupObls)
   rejectWithheldAmbiguity env.teDyn.dcModule unownedIds withheld groupObls
-  -- Signature constraint soundness: a signed member whose body induces an
-  -- interface constraint on one of its own quantified vars that its declared `=>`
-  -- context (superclass-closed) does NOT cover severs the constraint for callers
-  -- → wrong-dictionary dispatch (a silent wrong answer).  Reject at the def-site.
-  -- Runs on every path; the census over compiler+stdlib+sqlite was 0 new failures.
-  checkSigConstraintCoverage
-    env.teDyn.dcModule
-    regs
-    sigs
-    sigTvMaps
-    callOblsDelta
-    addedObls
-    schemes
   registerInferredConstraints
     env.teDyn.dcModule
     sigs
@@ -1865,7 +1866,7 @@ processSCC outer sigs grouped0 members =
     scopedSchemes
   -- From here on every instance-head matcher holds this group's declared variables
   -- rigid; the group's own generalization above reads them as free variables, so a
-  -- goal `checkSigVarGoals` rejected is not reported a second time.
+  -- goal `checkWrittenContext` rejected is not reported a second time.
   declareRigidVars env.teDyn.dcModule (omKeys protectedSigIds)
   dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see

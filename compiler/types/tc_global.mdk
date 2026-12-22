@@ -15,6 +15,7 @@ import types.tc_types.{
   BuiltinClass(..),
   CohSweep(..),
   DeclaringBinder(..),
+  WrittenContext(..),
   GrantBinder(..),
   HeadVarRoot(..),
   ImplBodySite(..),
@@ -218,12 +219,12 @@ import types.tc_solve.{
 import types.tc_solve_check.{
   callOblsWindow,
   callPredOf,
-  checkSigVarGoals,
-  checkSurvivorDispatchMonos,
-  checkSurvivorObligations,
+  checkWrittenContext,
   finalizeNumBoundary,
+  gateRefutes,
+  goalResiduals,
+  withKnownSupers,
   ifaceSelfAndSupers,
-  implGoalResiduals,
   numConstrainedIds,
   numObligIds,
   oblPredOf,
@@ -278,7 +279,7 @@ import types.repr.{
   IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom
 }
 import map.{Map}
-import support.ordmap.{omEmpty, omFromNames, omHasKey, omLookup, OrdMap}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omKeys, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
 import support.util.{
@@ -2132,17 +2133,14 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let bodyObls = addedObls ++ callUOblsWindow env.teDyn.dcModule callN0
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
   determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
-  checkMethodRigidityCore
-    env.teDyn.dcModule
-    subject
-    iface.irName
-    mty
-    headMonos
-    inst.mbiSurvivors
-    (methodBodyOwnTyparams kind params)
-    addedObls
-    addedCallObls
-    loc
+  let bodyIsGeneral =
+    checkMethodRigidityCore
+      env.teDyn.dcModule
+      subject
+      mty
+      headMonos
+      inst.mbiSurvivors
+      loc
   match kind
     ImplBody site =>
       checkImplHeadRigidity
@@ -2166,6 +2164,10 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         (site.ibHeadMonos
           ++ methodLevelConstraintMonos params mty inst.mbiNamedVars)
     DefaultBody => monoRootIdSet [inst.mbiExpected]
+  -- A caller chooses the method's own variables, so a literal at one is never
+  -- defaulted: the method must declare its `Num` (`checkWrittenContext`).
+  let methodSig = [(mname, mty, inst.mbiSurvivors)]
+  let methodVarIds = sccProtectedSignatureIds methodSig
   match kind
     ImplBody site =>
       checkImplHeadNumObligations
@@ -2230,7 +2232,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     NumBoundary {
       nbDisposition = NumBoundaryOwnedMethodBody bodyLevel,
       nbMembers = [inst.mbiExpected],
-      nbSurvivingIds = survivingNumIds,
+      nbSurvivingIds = omFromNames (omKeys methodVarIds) survivingNumIds,
       nbDefaultObls =
         addedObls ++ calleeNumObls env.teDyn.dcModule callN0 dictN0,
       nbAmbiguityObls = addedObls,
@@ -2252,15 +2254,23 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- do not join `declaredSigVarIds`: the module-end verdict on a default body's
   -- open goal reads the instances its receiver variables reach
   -- (`test/dict_fixtures/undetermined-method-goal-default-body.mdk`).
-  let methodSig = [(mname, mty, inst.mbiSurvivors)]
-  let methodVarIds = sccProtectedSignatureIds methodSig
+  let headSig = match kind
+    ImplBody site => [(mname, mty, site.ibImplTvMap)]
+    DefaultBody => []
   publishMethodPredGivens env.teDyn.dcModule params mty inst bodyScope
-  checkSigVarGoals
-    env.teDyn.dcModule
-    DeclaredBySignature
-    methodVarIds
-    methodSig
-    bodyObls
+  -- The goals of a body that fixes a declared variable are over what it fixed.
+  if bodyIsGeneral then
+    checkWrittenContext
+      env.teDyn.dcModule
+      WrittenContext {
+        wcBinder = DeclaredByMethod subject mty,
+        wcVarMaps = methodSig ++ headSig,
+        wcVars = methodVarIds,
+        wcRigid = bodyRigidIds,
+        wcGivens =
+          methodBodyGivens env.teDyn.dcModule iface kind params mty inst,
+      }
+      bodyObls
   rejectUndeterminedVectors
     env.teDyn.dcModule
     bodyRigidIds
@@ -2440,12 +2450,6 @@ instantiateSigVars sigVars subst = SigVars {
 methodBodyHeadMonos : MethodBodyKind -> List Mono
 methodBodyHeadMonos (ImplBody site) = site.ibHeadMonos
 methodBodyHeadMonos DefaultBody = []
-
--- An obligation on a receiver typaram is entailed by the interface itself on a
--- default body; an impl body's receiver is its head, so it has none.
-methodBodyOwnTyparams : MethodBodyKind -> List String -> List String
-methodBodyOwnTyparams (ImplBody _) _ = []
-methodBodyOwnTyparams DefaultBody typarams = typarams
 
 -- The cascade gates of ERROR-QUALITY.md §6 (dim R: one root cause, no cascade; dim
 -- X: one diagnostic per root cause), which a default body is checked under: S1
@@ -2637,6 +2641,12 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
 --     receiver's evidence (directly, or projected onto a super) instead of being
 --     left for an engine to select.  The binder is no parameter of the body — see
 --     `defaultReceiverDict`.
+receiverSlot : IfaceRef -> List String -> MethodBodyInstance -> PredicateSlot
+receiverSlot iface params inst =
+  knownPredicateSlot
+    iface
+    (map (tp => optionOr (TRigid tp) (lookupAssoc tp inst.mbiNamedVars)) params)
+
 registerMethodBodyGivens : GraphCtx ->
   IfaceRef ->
   MethodBodyKind ->
@@ -2653,17 +2663,9 @@ registerMethodBodyGivens gctx iface kind params mty inst scope =
       registerMethodDictSlots gctx scope 0 inst.mbiDictSlots inst.mbiTypeSubst
   match kind
     DefaultBody =>
-      let receiverArgs =
-        map
-          (tp => optionOr (TRigid tp) (lookupAssoc tp inst.mbiNamedVars))
-          params
       registerFunPredGiven
         gctx
-        PredicateSlot {
-          psIface = iface,
-          psArgs = PSArgsKnown receiverArgs,
-          psBoundIds = dedupI (flatMap monoTyvarIds receiverArgs),
-        }
+        (receiverSlot iface params inst)
         (Scopes.binderAt scope defaultReceiverOrdinal)
     ImplBody _ => ()
 
@@ -2698,54 +2700,28 @@ implBodyLoc (ELit _ | EVar _ | EApp _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ 
 --                    is vacuous (anyContainsI _ [] = False).
 --   * [extraMap]     the survivor set: an impl body's non-head vars, every
 --                    signature var of a default body (`defaultSurvivorMap`).
---   * [ownTyparams]  [] on an impl body, the interface typarams on a default body:
---                    a receiver-typaram obligation is self-entailed there.
+-- The answer is whether rigidity holds.
 checkMethodRigidityCore : ModuleCtx ->
-  String ->
   String ->
   Ty ->
   List Mono ->
   List (String, Mono) ->
-  List String ->
-  List UObligation ->
-  List (IfaceRef, List Mono, Option Loc) ->
   Option Loc ->
-  Unit
-checkMethodRigidityCore mctx subject iface mty headMonos extraMap ownTyparams addedObls addedCallObls loc =
+  Bool
+checkMethodRigidityCore mctx subject mty headMonos extraMap loc =
   let pinned = map fst (filterList (p => not (isUnboundTvar (snd p))) extraMap)
+  let survivors = sigTvarIds (map snd extraMap)
+  let refuse =
+    message =>
+      pushTypeErrorOnceAt mctx TImplTooSpecific loc message
+      False
   if isNonEmptyL pinned then
-    pushTypeErrorOnceAt
-      mctx
-      TImplTooSpecific
-      loc
-      (pinsTyvarMsg subject mty pinned)
+    refuse (pinsTyvarMsg subject mty pinned)
+  else if hasDupI survivors
+    || anyContainsI survivors (flatMap monoTyvarIds headMonos) then
+    refuse (collapsesTyvarsMsg subject mty)
   else
-    let survivors = sigTvarIds (map snd extraMap)
-    if hasDupI survivors
-      || anyContainsI survivors (flatMap monoTyvarIds headMonos) then
-      pushTypeErrorOnceAt
-        mctx
-        TImplTooSpecific
-        loc
-        (collapsesTyvarsMsg subject mty)
-  checkSurvivorObligations
-    mctx
-    subject
-    iface
-    ownTyparams
-    mty
-    extraMap
-    addedObls
-    loc
-  checkSurvivorCallObligations
-    mctx
-    subject
-    iface
-    ownTyparams
-    mty
-    extraMap
-    addedCallObls
-    loc
+    True
 
 -- A default body's survivor set: [tvs] is sigToSchemeTvs' name→scheme-var map and
 -- [subst] instantiateTracked's scheme-var-id→fresh-mono subst; crossing them
@@ -2989,17 +2965,39 @@ checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then
     let headIds = omFromNames (map (r => intToString (snd r)) roots) omEmpty
     let leaves =
-      implGoalResiduals
+      goalResiduals
         { sx | sxSite = loc }
         (reqWalkStart ())
         headIds
-        givens
+        (goal vector => anyList (givenAnswers goal vector) givens)
+        (goal vector =>
+          gateRefutes sx.sxModule goal vector
+            && not (answeredOnlyByBindingHead sx.sxModule headIds goal vector))
         iface
         args
     fold
       (_ leaf => reportImplHeadResidual sx.sxModule subject roots loc leaf)
       ()
       leaves
+
+-- What a method body is given: an impl body its head and the contexts written on the
+-- impl and the method, a default body its interface at the receiver and the method's.
+methodBodyGivens : ModuleCtx ->
+  IfaceRef ->
+  MethodBodyKind ->
+  List String ->
+  Ty ->
+  MethodBodyInstance ->
+  List PredicateSlot
+methodBodyGivens mctx iface (ImplBody site) _ mty inst =
+  implBodyGivens mctx iface site inst mty
+methodBodyGivens mctx iface DefaultBody params mty inst =
+  withKnownSupers
+    mctx
+    (receiverSlot iface params inst
+      :: map
+        (constraintPredicateSlot mctx inst.mbiSigVars inst.mbiNamedVars)
+        (sigConstraintsOf mty))
 
 -- The impl's own head is given as written: its superinterfaces are separate
 -- instances whose own contexts must hold, so they are not given with it.
@@ -3017,11 +3015,7 @@ implBodyGivens mctx iface site inst mty =
       ++ map
         (constraintPredicateSlot mctx inst.mbiSigVars inst.mbiNamedVars)
         (sigConstraintsOf mty)
-  knownPredicateSlot iface site.ibHeadMonos
-    :: declared
-      ++ flatMap
-        (s => map fst (predicateSlotKnownSupers mctx.mcGraph s))
-        declared
+  knownPredicateSlot iface site.ibHeadMonos :: withKnownSupers mctx declared
 
 -- A `requires` predicate is written in its impl head's scope, so a row variable
 -- or an authority binder the head quantifies is that same variable here.
@@ -3094,37 +3088,6 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
   else if isEmptyL
     (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
     reportUndeterminedNoImpl mctx iface args loc
-
--- the CALL-obligation half of the constraint axis: recordCallObligations pushes
--- (iface, [constraint-var mono], loc) for each dict slot a constrained CALLEE
--- discharges at a call site, so the monos here are the dispatch monos directly
--- (no declared-type walk needed).  Same rule as checkSurvivorObligations: a
--- predicate landing on a method-scheme var must be entailed by a declared
--- method-level constraint under requires-closure.
-checkSurvivorCallObligations : ModuleCtx ->
-  String ->
-  String ->
-  List String ->
-  Ty ->
-  List (String, Mono) ->
-  List (IfaceRef, List Mono, Option Loc) ->
-  Option Loc ->
-  Unit
-checkSurvivorCallObligations mctx subj ownI ownTps mty extra l0 loc = go l0
-  where
-    go [] = ()
-    go ((oiface, monos, _) :: rest) =
-      checkSurvivorDispatchMonos
-        mctx
-        subj
-        ownI
-        ownTps
-        mty
-        extra
-        oiface.irName
-        monos
-        loc
-      go rest
 
 methodLevelConstraintMonos : List String ->
   Ty ->

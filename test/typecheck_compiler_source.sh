@@ -1342,7 +1342,7 @@ require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'OpNumLit _ => ()
 require_typecheck_arm liveNumVarGo generalizeGroup 'OpNumLit occ => match findTvarInMono occ id'
 require_typecheck_arm noteNumericObligationChecked checkOneCallObligation '(_, OpNumLit _) =>'
 require_typecheck_arm determineByUniqueInstanceGo determineGoal 'uOblArgs mctx.mcGraph o'
-require_typecheck_arm checkSurvivorObligations checkSurvivorCallObligations 'OpNumLit _ =>'
+require_typecheck_arm checkWrittenGoal fixesDeclaredVariable 'let args = map normalize (uOblArgs mctx.mcGraph o)'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpNumLit _ => match o.pred.args'
 require_typecheck_arm ifaceForConstraintIdGo registerActiveDictVars 'OpNumLit occ => match normalize occ'
 
@@ -1424,7 +1424,6 @@ require_typecheck_arm numObligIds finalizeNumBoundary 'monoUnboundIds request.mr
 require_typecheck_arm oblDispatchMonos oblDispatchMonosGo 'OpExactReturn request =>'
 require_typecheck_arm registerAmbiguousGo registerOneAmbiguous 'request.mrrScope'
 require_typecheck_arm liveNumVarGo generalizeGroup 'findTvarInMono request.mrrOccurrence id'
-require_typecheck_arm checkSurvivorObligations checkSurvivorCallObligations 'OpExactReturn request =>'
 require_typecheck_arm oblPredOf vecOblOfPred 'OpExactReturn request => match methodReturnArgs gctx request'
 require_typecheck_arm ifaceForConstraintIdGo registerActiveDictVars 'OpExactReturn request => match normalize request.mrrOccurrence'
 
