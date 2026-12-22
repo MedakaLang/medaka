@@ -667,12 +667,12 @@ noSrcLines = SrcLines "" (arrayFromList [])
 -- The offsets just past each `\n` byte at or after `i`.  A `\n` byte is never
 -- part of a multi-byte character, so each offset is a character boundary.
 lineStartsFrom : ByteBlock -> Int -> Int -> List Int
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lineStartsFrom bytes n i
-  | i >= n = []
-  | byteBlockGetUnsafe i bytes == 10 = i + 1 :: lineStartsFrom bytes n (i + 1)
-  | otherwise = lineStartsFrom bytes n (i + 1)
+lineStartsFrom bytes n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | byteBlockGetUnsafe i bytes == 10 = i + 1 :: go (i + 1)
+      | otherwise = go (i + 1)
 
 -- 1-based Nth line, or None if out of range.
 nthLineArr : SrcLines -> Int -> Option String
@@ -1546,12 +1546,12 @@ putBucket : String ->
   List Diag ->
   List (String, List Diag) ->
   List (String, List Diag)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-putBucket f v [] = [(f, v)]
-putBucket f v ((k, old) :: rest)
-  | k == f = (f, v) :: rest
-  | otherwise = (k, old) :: putBucket f v rest
+putBucket f v xs0 = go xs0
+  where
+    go [] = [(f, v)]
+    go ((k, old) :: rest)
+      | k == f = (f, v) :: rest
+      | otherwise = (k, old) :: go rest
 
 -- Append one diagnostic to a file's bucket (seeding the bucket if absent).
 pushDiag : String ->
@@ -3580,13 +3580,13 @@ cjFoldIntoFile : String ->
   List Diag ->
   List (String, String, List Diag) ->
   List (String, String, List Diag)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-cjFoldIntoFile _ [] triples = triples
-cjFoldIntoFile _ _ [] = []
-cjFoldIntoFile path extra ((p, s, ds) :: rest)
-  | p == path = (p, s, ds ++ extra) :: rest
-  | otherwise = (p, s, ds) :: cjFoldIntoFile path extra rest
+cjFoldIntoFile _ [] triples0 = triples0
+cjFoldIntoFile path extra triples0 = go triples0
+  where
+    go [] = []
+    go ((p, s, ds) :: rest)
+      | p == path = (p, s, ds ++ extra) :: rest
+      | otherwise = (p, s, ds) :: go rest
 
 -- ── main shape (0.1.0 audit #3; #1236; #2413) ──────────────────────────────
 -- Every verb forces a zero-arg `main`; none applies one.  A zero-arg VALUE
@@ -4221,7 +4221,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "noSrcLines" (TyCon "SrcLines"))
 (DFunDef false "noSrcLines" () (EApp (EApp (EVar "SrcLines") (ELit (LString ""))) (EApp (EVar "arrayFromList") (EListLit))))
 (DTypeSig false "lineStartsFrom" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "lineStartsFrom" ((PVar "bytes") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bytes")) (ELit (LInt 10))) (EBinOp "::" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "lineStartsFrom") (EVar "bytes")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lineStartsFrom") (EVar "bytes")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "lineStartsFrom" ((PVar "bytes") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bytes")) (ELit (LInt 10))) (EBinOp "::" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "nthLineArr" (TyFun (TyCon "SrcLines") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nthLineArr" ((PCon "SrcLines" (PVar "src") (PVar "starts")) (PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 1))) (EBinOp ">" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts")))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "end") (EIf (EBinOp "<" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts"))) (EBinOp "-" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "n")) (EVar "starts")) (ELit (LInt 1))) (EApp (EVar "stringByteLength") (EVar "src")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "starts"))) (EVar "end")) (EVar "src"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "analyze" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
@@ -4331,8 +4331,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "lookupBucket" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupBucket" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupBucket") (EVar "f")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "putBucket" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "putBucket" ((PVar "f") (PVar "v") (PList)) (EListLit (ETuple (EVar "f") (EVar "v"))))
-(DFunDef false "putBucket" ((PVar "f") (PVar "v") (PCons (PTuple (PVar "k") (PVar "old")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EBinOp "::" (ETuple (EVar "f") (EVar "v")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "old")) (EApp (EApp (EApp (EVar "putBucket") (EVar "f")) (EVar "v")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "putBucket" ((PVar "f") (PVar "v") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "f") (EVar "v")))) (clause ((PCons (PTuple (PVar "k") (PVar "old")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EBinOp "::" (ETuple (EVar "f") (EVar "v")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "old")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "pushDiag" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DFunDef false "pushDiag" ((PVar "f") (PVar "d") (PVar "buckets")) (EMatch (EApp (EApp (EVar "lookupBucket") (EVar "f")) (EVar "buckets")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "putBucket") (EVar "f")) (EListLit (EVar "d"))) (EVar "buckets"))) (arm (PCon "Some" (PVar "ds")) () (EApp (EApp (EApp (EVar "putBucket") (EVar "f")) (EBinOp "++" (EVar "ds") (EListLit (EVar "d")))) (EVar "buckets")))))
 (DTypeSig false "seedBucket" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
@@ -4709,9 +4708,8 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "relDiagTriple" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "relDiagTriple" ((PVar "root") (PTuple (PVar "path") (PVar "src") (PVar "diags"))) (ETuple (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EVar "path")) (EVar "src") (EVar "diags")))
 (DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples")) (EVar "triples"))
-(DFunDef false "cjFoldIntoFile" (PWild PWild (PList)) (EListLit))
-(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "path")) (EVar "extra")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples0")) (EVar "triples0"))
+(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "triples0"))))
 (DTypeSig true "findMainFunDef" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
 (DFunDef false "findMainFunDef" ((PList)) (EVar "None"))
 (DFunDef false "findMainFunDef" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "findMainFunDef") (EBinOp "::" (EVar "d") (EVar "rest"))))
@@ -4925,7 +4923,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "noSrcLines" (TyCon "SrcLines"))
 (DFunDef false "noSrcLines" () (EApp (EApp (EVar "SrcLines") (ELit (LString ""))) (EApp (EVar "arrayFromList") (EListLit))))
 (DTypeSig false "lineStartsFrom" (TyFun (TyCon "ByteBlock") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "lineStartsFrom" ((PVar "bytes") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bytes")) (ELit (LInt 10))) (EBinOp "::" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EApp (EApp (EVar "lineStartsFrom") (EVar "bytes")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lineStartsFrom") (EVar "bytes")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "lineStartsFrom" ((PVar "bytes") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "==" (EApp (EApp (EVar "byteBlockGetUnsafe") (EVar "i")) (EVar "bytes")) (ELit (LInt 10))) (EBinOp "::" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "nthLineArr" (TyFun (TyCon "SrcLines") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "nthLineArr" ((PCon "SrcLines" (PVar "src") (PVar "starts")) (PVar "n")) (EIf (EBinOp "||" (EBinOp "<" (EVar "n") (ELit (LInt 1))) (EBinOp ">" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts")))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "end") (EIf (EBinOp "<" (EVar "n") (EApp (EVar "arrayLength") (EVar "starts"))) (EBinOp "-" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "n")) (EVar "starts")) (ELit (LInt 1))) (EApp (EVar "stringByteLength") (EVar "src")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSliceBytes") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "starts"))) (EVar "end")) (EVar "src"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "analyze" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
@@ -5035,8 +5033,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "lookupBucket" (PWild (PList)) (EVar "None"))
 (DFunDef false "lookupBucket" ((PVar "f") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupBucket") (EVar "f")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "putBucket" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "putBucket" ((PVar "f") (PVar "v") (PList)) (EListLit (ETuple (EVar "f") (EVar "v"))))
-(DFunDef false "putBucket" ((PVar "f") (PVar "v") (PCons (PTuple (PVar "k") (PVar "old")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EBinOp "::" (ETuple (EVar "f") (EVar "v")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "old")) (EApp (EApp (EApp (EVar "putBucket") (EVar "f")) (EVar "v")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "putBucket" ((PVar "f") (PVar "v") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "f") (EVar "v")))) (clause ((PCons (PTuple (PVar "k") (PVar "old")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "f")) (EBinOp "::" (ETuple (EVar "f") (EVar "v")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k") (EVar "old")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "pushDiag" (TyFun (TyCon "String") (TyFun (TyCon "Diag") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
 (DFunDef false "pushDiag" ((PVar "f") (PVar "d") (PVar "buckets")) (EMatch (EApp (EApp (EVar "lookupBucket") (EVar "f")) (EVar "buckets")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "putBucket") (EVar "f")) (EListLit (EVar "d"))) (EVar "buckets"))) (arm (PCon "Some" (PVar "ds")) () (EApp (EApp (EApp (EVar "putBucket") (EVar "f")) (EBinOp "++" (EVar "ds") (EListLit (EVar "d")))) (EVar "buckets")))))
 (DTypeSig false "seedBucket" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))))))
@@ -5413,9 +5410,8 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig true "relDiagTriple" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))) (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "relDiagTriple" ((PVar "root") (PTuple (PVar "path") (PVar "src") (PVar "diags"))) (ETuple (EApp (EApp (EVar "relDiagPath") (EVar "root")) (EVar "path")) (EVar "src") (EVar "diags")))
 (DTypeSig true "cjFoldIntoFile" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))))
-(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples")) (EVar "triples"))
-(DFunDef false "cjFoldIntoFile" (PWild PWild (PList)) (EListLit))
-(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EApp (EApp (EVar "cjFoldIntoFile") (EVar "path")) (EVar "extra")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "cjFoldIntoFile" (PWild (PList) (PVar "triples0")) (EVar "triples0"))
+(DFunDef false "cjFoldIntoFile" ((PVar "path") (PVar "extra") (PVar "triples0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PVar "p") (PVar "s") (PVar "ds")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "p") (EVar "path")) (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EBinOp "++" (EVar "ds") (EVar "extra"))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "p") (EVar "s") (EVar "ds")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "triples0"))))
 (DTypeSig true "findMainFunDef" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))))
 (DFunDef false "findMainFunDef" ((PList)) (EVar "None"))
 (DFunDef false "findMainFunDef" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "findMainFunDef") (EBinOp "::" (EVar "d") (EVar "rest"))))

@@ -1234,7 +1234,7 @@ cost `O(n log n)` when the elements, or a key of them, have an order.
 
 ```
 deleteBy : (a -> a -> <e> Bool) -> a -> List a -> <e> List a
-deleteBy same x _
+deleteBy same x xs
 ```
 
 The list without the first element that `same` matches against `x`.

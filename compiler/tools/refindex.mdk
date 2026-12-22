@@ -65,10 +65,7 @@ import frontend.ast.{
   Guard(..),
   Arm(..),
   DoStmt(..),
-  InterpPart(..),
   GuardArm(..),
-  FieldAssign(..),
-  Section(..),
   FunClause(..),
   LetBind(..),
   Expr(..),
@@ -88,12 +85,14 @@ import frontend.ast.{
   Decl(..),
   ExternDecl(..),
   SiblingPair,
+  FieldAssign(..),
   Constraint(..),
   Require(..),
   Super(..),
   DeriveRef(..),
   EffAtomTy(..),
 }
+import frontend.ast_walk.{childExprs}
 import frontend.parser.{
   parseWithPositionsOpt,
   positionsDecls,
@@ -626,6 +625,9 @@ keyModId k = match splitOnChar '\t' k
 -- `curLoc` is the location of the nearest enclosing `ELoc` wrapper — the parser
 -- wraps every atom (incl. every `EVar`) in one, so a leaf `EVar`/`ECon` sees its
 -- own precise span here.
+-- An arm is written out only for a node that names a binder, a constructor, a
+-- field or a type, or whose children see different scopes; every other node
+-- passes its scope unchanged to each of its `childExprs`.
 walkExpr : W -> List (List (String, String)) -> Loc -> Expr -> Unit
 walkExpr w scope _ (ELoc l e) = walkExpr w scope (locWithUriOf w l) e
 walkExpr w scope _ (EDoOrigin l e) = walkExpr w scope (locWithUriOf w l) e
@@ -634,9 +636,6 @@ walkExpr w scope curLoc (EVar n)
   | otherwise = match lookupScope (ctxOf w) n scope
     Some key => recordRef (ctxOf w) key (uriOf w) curLoc
     None => recordUse w nsVal n curLoc
-walkExpr w scope curLoc (EApp f x) =
-  walkExpr w scope curLoc f
-  walkExpr w scope curLoc x
 walkExpr w scope curLoc (ELam pats body) =
   each (walkPat w curLoc) pats
   let frame = mkNamedFrame w (flatMap (patBinders curLoc) pats)
@@ -655,35 +654,8 @@ walkExpr w scope curLoc (ELetGroup binds body) =
 walkExpr w scope curLoc (EMatch e0 arms) =
   walkExpr w scope curLoc e0
   walkArms w scope curLoc arms
-walkExpr w scope curLoc (EIf c t el) =
-  walkExpr w scope curLoc c
-  walkExpr w scope curLoc t
-  walkExpr w scope curLoc el
-walkExpr w scope curLoc (EBinOp _ a b _) =
-  walkExpr w scope curLoc a
-  walkExpr w scope curLoc b
-walkExpr w scope curLoc (EUnOp _ a _) = walkExpr w scope curLoc a
-walkExpr w scope curLoc (EInfix _ a b) =
-  walkExpr w scope curLoc a
-  walkExpr w scope curLoc b
 walkExpr w scope curLoc (EFieldAccess e0 f _) =
   walkFieldAccess w scope curLoc e0 f
-walkExpr w scope curLoc (ETuple es) = walkEach w scope curLoc es
-walkExpr w scope curLoc (EListLit es) = walkEach w scope curLoc es
-walkExpr w scope curLoc (EArrayLit es) = walkEach w scope curLoc es
-walkExpr w scope curLoc (ERangeList lo hi _) =
-  walkExpr w scope curLoc lo
-  walkExpr w scope curLoc hi
-walkExpr w scope curLoc (ERangeArray lo hi _) =
-  walkExpr w scope curLoc lo
-  walkExpr w scope curLoc hi
-walkExpr w scope curLoc (ESlice e0 lo hi _) =
-  walkExpr w scope curLoc e0
-  walkExpr w scope curLoc lo
-  walkExpr w scope curLoc hi
-walkExpr w scope curLoc (EIndex e0 i) =
-  walkExpr w scope curLoc e0
-  walkExpr w scope curLoc i
 walkExpr w scope curLoc (EAnnot e0 t) =
   walkTy w curLoc t
   walkExpr w scope curLoc e0
@@ -692,7 +664,6 @@ walkExpr w scope curLoc (EHeadAnnot e0 t) =
   walkExpr w scope curLoc e0
 walkExpr w scope curLoc (EBlock stmts) = walkStmts w scope curLoc stmts
 walkExpr w scope curLoc (EDo _ stmts) = walkStmts w scope curLoc stmts
-walkExpr w scope curLoc (EStringInterp parts) = walkInterp w scope curLoc parts
 walkExpr w scope curLoc (EGuards arms) = walkGuardArms w scope curLoc arms
 walkExpr w scope curLoc (ERecordCreate name _ fs) =
   recordUse w nsCtor name (headToken name curLoc)
@@ -704,17 +675,13 @@ walkExpr w scope curLoc (EVariantUpdate con _ e0 fs) =
   recordUse w nsCtor con (headToken con curLoc)
   walkExpr w scope curLoc e0
   walkFields w scope curLoc fs
-walkExpr w scope curLoc (EMapLit name kvs) =
+walkExpr w scope curLoc (e@(EMapLit name _)) =
   recordUse w nsTy name (headToken name curLoc)
-  walkKvs w scope curLoc kvs
-walkExpr w scope curLoc (ESetLit name es) =
+  walkEach w scope curLoc (childExprs e)
+walkExpr w scope curLoc (e@(ESetLit name _)) =
   recordUse w nsTy name (headToken name curLoc)
-  walkEach w scope curLoc es
-walkExpr w scope curLoc (EAsPat _ e0) = walkExpr w scope curLoc e0
-walkExpr w scope curLoc (EOrPat es) = walkEach w scope curLoc es
-walkExpr w scope curLoc (ESection s) = walkSection w scope curLoc s
-walkExpr _ _ _ (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  ()
+  walkEach w scope curLoc (childExprs e)
+walkExpr w scope curLoc e = walkEach w scope curLoc (childExprs e)
 
 -- alias-qualified `A.f` vs a genuine record field access `record.field`.  The parse
 -- wraps the base in a span and the access itself in none, so the name's own token is
@@ -771,15 +738,6 @@ walkEach w scope curLoc xs0 = go xs0
       walkExpr w scope curLoc e
       go rest
 
-walkKvs : W -> List (List (String, String)) -> Loc -> List (Expr, Expr) -> Unit
-walkKvs w scope curLoc xs0 = go xs0
-  where
-    go [] = ()
-    go ((k, v) :: rest) =
-      walkExpr w scope curLoc k
-      walkExpr w scope curLoc v
-      go rest
-
 walkFields : W ->
   List (List (String, String)) ->
   Loc ->
@@ -790,20 +748,6 @@ walkFields w scope curLoc xs0 = go xs0
     go [] = ()
     go ((FieldAssign f e) :: rest) =
       recordLoose w (resolveIn w nsField f) f
-      walkExpr w scope curLoc e
-      go rest
-
-walkSection : W -> List (List (String, String)) -> Loc -> Section -> Unit
-walkSection _ _ _ (SecBare _) = ()
-walkSection w scope curLoc (SecRight _ e) = walkExpr w scope curLoc e
-walkSection w scope curLoc (SecLeft e _) = walkExpr w scope curLoc e
-
-walkInterp : W -> List (List (String, String)) -> Loc -> List InterpPart -> Unit
-walkInterp w scope curLoc xs0 = go xs0
-  where
-    go [] = ()
-    go ((InterpStr _) :: rest) = go rest
-    go ((InterpExpr e) :: rest) =
       walkExpr w scope curLoc e
       go rest
 

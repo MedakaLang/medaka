@@ -1,5 +1,5 @@
 # META
-source_lines=1376
+source_lines=1380
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -180,6 +180,10 @@ ruleNameOrElseStaircase = "rule-orelse-staircase"
 export
 ruleNameCloneType : String
 ruleNameCloneType = "rule-clone-type"
+
+export
+ruleNameParamClump : String
+ruleNameParamClump = "rule-param-clump"
 
 export
 ruleNameClauseMap : String
@@ -1468,6 +1472,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameOrElseStaircase" () (ELit (LString "rule-orelse-staircase")))
 (DTypeSig true "ruleNameCloneType" (TyCon "String"))
 (DFunDef false "ruleNameCloneType" () (ELit (LString "rule-clone-type")))
+(DTypeSig true "ruleNameParamClump" (TyCon "String"))
+(DFunDef false "ruleNameParamClump" () (ELit (LString "rule-param-clump")))
 (DTypeSig true "ruleNameClauseMap" (TyCon "String"))
 (DFunDef false "ruleNameClauseMap" () (ELit (LString "rule-clause-map")))
 (DTypeSig true "ruleNameDirectiveReason" (TyCon "String"))
@@ -1910,6 +1916,8 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameOrElseStaircase" () (ELit (LString "rule-orelse-staircase")))
 (DTypeSig true "ruleNameCloneType" (TyCon "String"))
 (DFunDef false "ruleNameCloneType" () (ELit (LString "rule-clone-type")))
+(DTypeSig true "ruleNameParamClump" (TyCon "String"))
+(DFunDef false "ruleNameParamClump" () (ELit (LString "rule-param-clump")))
 (DTypeSig true "ruleNameClauseMap" (TyCon "String"))
 (DFunDef false "ruleNameClauseMap" () (ELit (LString "rule-clause-map")))
 (DTypeSig true "ruleNameDirectiveReason" (TyCon "String"))

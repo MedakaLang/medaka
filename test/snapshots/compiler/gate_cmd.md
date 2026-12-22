@@ -1,5 +1,5 @@
 # META
-source_lines=4026
+source_lines=4024
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
@@ -1324,15 +1324,15 @@ allRuns (g :: gs) = g.run :: allRuns gs
 -- Check 1: every candidate is enrolled (its path is some entry's `run`) or
 -- excluded (its path minus `.sh` is in test/CI-COVERAGE-TOOLS.txt).
 unenrolledViolations : List String -> List String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-unenrolledViolations _ _ [] = []
-unenrolledViolations tools runs (c :: cs)
-  | contains (stripSh c) tools = unenrolledViolations tools runs cs
-  | contains c runs = unenrolledViolations tools runs cs
-  | otherwise =
-    "unenrolled: \{c}  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"
-      :: unenrolledViolations tools runs cs
+unenrolledViolations tools runs xs0 = go xs0
+  where
+    go [] = []
+    go (c :: cs)
+      | contains (stripSh c) tools = go cs
+      | contains c runs = go cs
+      | otherwise =
+        "unenrolled: \{c}  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"
+          :: go cs
 
 -- Check 2: every entry's `run` target exists on disk (S-1/S-2's decision:
 -- `run` is already the resolved relative path — a plain file-exists check,
@@ -1375,15 +1375,14 @@ foreignOracles : List String
 foreignOracles = ["wasm_emit_main", "wasm_emit_modules_main"]
 
 oracleNamesMissing : List String -> String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-oracleNamesMissing _ _ [] = []
-oracleNamesMissing known gname (o :: os)
-  | contains o known || contains o foreignOracles =
-    oracleNamesMissing known gname os
-  | otherwise =
-    "\{gname}: oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): \{o}"
-      :: oracleNamesMissing known gname os
+oracleNamesMissing known gname xs0 = go xs0
+  where
+    go [] = []
+    go (o :: os)
+      | contains o known || contains o foreignOracles = go os
+      | otherwise =
+        "\{gname}: oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): \{o}"
+          :: go os
 
 oracleTargetViolations : List String -> List Gate -> List String
 oracleTargetViolations _ [] = []
@@ -2112,13 +2111,12 @@ identPrefix s =
   fromChars (identPrefixGo cs (arrayLength cs) 0)
 
 identPrefixGo : Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-identPrefixGo cs n i
-  | i >= n = []
-  | isIdentChar (arrayGetUnsafe i cs) =
-    arrayGetUnsafe i cs :: identPrefixGo cs n (i + 1)
-  | otherwise = []
+identPrefixGo cs n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | isIdentChar (arrayGetUnsafe i cs) = arrayGetUnsafe i cs :: go (i + 1)
+      | otherwise = []
 
 testLabel : String -> Option String
 testLabel l = match splitOnChar '"' l
@@ -2454,13 +2452,13 @@ dottedPrefix s =
   fromChars (dottedPrefixGo cs (arrayLength cs) 0)
 
 dottedPrefixGo : Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-dottedPrefixGo cs n i
-  | i >= n = []
-  | isIdentChar (arrayGetUnsafe i cs) || arrayGetUnsafe i cs == '.' =
-    arrayGetUnsafe i cs :: dottedPrefixGo cs n (i + 1)
-  | otherwise = []
+dottedPrefixGo cs n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | isIdentChar (arrayGetUnsafe i cs) || arrayGetUnsafe i cs == '.' =
+        arrayGetUnsafe i cs :: go (i + 1)
+      | otherwise = []
 
 -- `map.` (from `map.{X}` / `map.*`) is the module `map`; a bare `map` is
 -- itself.
@@ -3345,12 +3343,12 @@ depRootsOf [] = []
 depRootsOf ((_, r) :: rest) = r :: depRootsOf rest
 
 depProjectsGo : String -> List String -> List String -> <IO> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-depProjectsGo _ _ [] = []
-depProjectsGo root univ (dr :: rest) = match projectForRoot root univ dr
-  Some q => q :: depProjectsGo root univ rest
-  None => depProjectsGo root univ rest
+depProjectsGo root univ xs0 = go xs0
+  where
+    go [] = []
+    go (dr :: rest) = match projectForRoot root univ dr
+      Some q => q :: go rest
+      None => go rest
 
 -- The projects `p`'s own medaka.toml declares in `[dependencies]`.  A dep
 -- pointing outside the project universe (a vendored path, say) is dropped: it
@@ -3689,12 +3687,12 @@ ciAfterEnd end (l :: ls)
   | otherwise = ciAfterEnd end ls
 
 ciSpliceGo : String -> String -> List String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ciSpliceGo _ _ _ [] = []
-ciSpliceGo begin end gen (l :: ls)
-  | l == begin = l :: gen ++ ciAfterEnd end ls
-  | otherwise = l :: ciSpliceGo begin end gen ls
+ciSpliceGo begin end gen xs0 = go xs0
+  where
+    go [] = []
+    go (l :: ls)
+      | l == begin = l :: gen ++ ciAfterEnd end ls
+      | otherwise = l :: go ls
 
 -- The markers `begin` and `end` must appear EXACTLY once each, in order.
 -- Anything else is a malformed file, and splicing it would quietly drop or
@@ -4256,8 +4254,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "allRuns" ((PList)) (EListLit))
 (DFunDef false "allRuns" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "::" (EFieldAccess (EVar "g") "run") (EApp (EVar "allRuns") (EVar "gs"))))
 (DTypeSig false "unenrolledViolations" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "unenrolledViolations" (PWild PWild (PList)) (EListLit))
-(DFunDef false "unenrolledViolations" ((PVar "tools") (PVar "runs") (PCons (PVar "c") (PVar "cs"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "stripSh") (EVar "c"))) (EVar "tools")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cs")) (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "runs")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "unenrolled: ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"))) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "unenrolledViolations" ((PVar "tools") (PVar "runs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "c") (PVar "cs"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "stripSh") (EVar "c"))) (EVar "tools")) (EApp (EVar "go") (EVar "cs")) (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "runs")) (EApp (EVar "go") (EVar "cs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "unenrolled: ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"))) (EApp (EVar "go") (EVar "cs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "runTargetViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "runTargetViolations" (PWild (PList)) (EListLit))
 (DFunDef false "runTargetViolations" ((PVar "root") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "runTargetViolations") (EVar "root")) (EVar "gs"))) (DoExpr (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (EVar "rest") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": run target does not exist: "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString ""))) (EVar "rest"))))))
@@ -4268,8 +4265,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "foreignOracles" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "foreignOracles" () (EListLit (ELit (LString "wasm_emit_main")) (ELit (LString "wasm_emit_modules_main"))))
 (DTypeSig false "oracleNamesMissing" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oracleNamesMissing" (PWild PWild (PList)) (EListLit))
-(DFunDef false "oracleNamesMissing" ((PVar "known") (PVar "gname") (PCons (PVar "o") (PVar "os"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "o")) (EVar "known")) (EApp (EApp (EVar "contains") (EVar "o")) (EVar "foreignOracles"))) (EApp (EApp (EApp (EVar "oracleNamesMissing") (EVar "known")) (EVar "gname")) (EVar "os")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gname"))) (ELit (LString ": oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): "))) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "oracleNamesMissing") (EVar "known")) (EVar "gname")) (EVar "os"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "oracleNamesMissing" ((PVar "known") (PVar "gname") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "o") (PVar "os"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "o")) (EVar "known")) (EApp (EApp (EVar "contains") (EVar "o")) (EVar "foreignOracles"))) (EApp (EVar "go") (EVar "os")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gname"))) (ELit (LString ": oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): "))) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))) (EApp (EVar "go") (EVar "os"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "oracleTargetViolations" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "oracleTargetViolations" (PWild (PList)) (EListLit))
 (DFunDef false "oracleTargetViolations" ((PVar "known") (PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EApp (EApp (EVar "oracleNamesMissing") (EVar "known")) (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "oracles")) (EApp (EApp (EVar "oracleTargetViolations") (EVar "known")) (EVar "gs"))))
@@ -4440,7 +4436,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "identPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "identPrefix" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "identPrefixGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0)))))))
 (DTypeSig false "identPrefixGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "identPrefixGo" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EApp (EVar "identPrefixGo") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "identPrefixGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "testLabel" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "testLabel" ((PVar "l")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\""))) (EVar "l")) (arm (PCons PWild (PCons (PVar "lbl") (PCons PWild PWild))) () (EApp (EVar "Some") (EVar "lbl"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "chunkNames" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -4516,7 +4512,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "dottedPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dottedPrefix" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "dottedPrefixGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0)))))))
 (DTypeSig false "dottedPrefixGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "dottedPrefixGo" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ".")))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EApp (EVar "dottedPrefixGo") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "dottedPrefixGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ".")))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "stringTrimDots" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stringTrimDots" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "s")) (EApp (EVar "stringTrimDots") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 1)))) (EVar "s"))) (EVar "s")))
 (DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
@@ -4684,8 +4680,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "depRootsOf" ((PList)) (EListLit))
 (DFunDef false "depRootsOf" ((PCons (PTuple PWild (PVar "r")) (PVar "rest"))) (EBinOp "::" (EVar "r") (EApp (EVar "depRootsOf") (EVar "rest"))))
 (DTypeSig false "depProjectsGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "depProjectsGo" (PWild PWild (PList)) (EListLit))
-(DFunDef false "depProjectsGo" ((PVar "root") (PVar "univ") (PCons (PVar "dr") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "projectForRoot") (EVar "root")) (EVar "univ")) (EVar "dr")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EApp (EApp (EVar "depProjectsGo") (EVar "root")) (EVar "univ")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "depProjectsGo") (EVar "root")) (EVar "univ")) (EVar "rest")))))
+(DFunDef false "depProjectsGo" ((PVar "root") (PVar "univ") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "dr") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "projectForRoot") (EVar "root")) (EVar "univ")) (EVar "dr")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "depProjectsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "depProjectsOf" ((PVar "root") (PVar "univ") (PVar "p")) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "depProjectsGo") (EVar "root")) (EVar "univ")) (EApp (EVar "depRootsOf") (EApp (EVar "readDeps") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "p")))))))
 (DTypeSig false "projectDepEdges" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))
@@ -4762,8 +4757,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "ciAfterEnd" (PWild (PList)) (EListLit))
 (DFunDef false "ciAfterEnd" ((PVar "end") (PCons (PVar "l") (PVar "ls"))) (EIf (EBinOp "==" (EVar "l") (EVar "end")) (EBinOp "::" (EVar "l") (EVar "ls")) (EIf (EVar "otherwise") (EApp (EApp (EVar "ciAfterEnd") (EVar "end")) (EVar "ls")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ciSpliceGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ciSpliceGo" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "ciSpliceGo" ((PVar "begin") (PVar "end") (PVar "gen") (PCons (PVar "l") (PVar "ls"))) (EIf (EBinOp "==" (EVar "l") (EVar "begin")) (EBinOp "::" (EVar "l") (EBinOp "++" (EVar "gen") (EApp (EApp (EVar "ciAfterEnd") (EVar "end")) (EVar "ls")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EApp (EApp (EVar "ciSpliceGo") (EVar "begin")) (EVar "end")) (EVar "gen")) (EVar "ls"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ciSpliceGo" ((PVar "begin") (PVar "end") (PVar "gen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "l") (PVar "ls"))) (EIf (EBinOp "==" (EVar "l") (EVar "begin")) (EBinOp "::" (EVar "l") (EBinOp "++" (EVar "gen") (EApp (EApp (EVar "ciAfterEnd") (EVar "end")) (EVar "ls")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EVar "go") (EVar "ls"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "ciSpliceRegion" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "ciSpliceRegion" ((PVar "begin") (PVar "end") (PVar "gen") (PVar "src")) (EIf (EBinOp "/=" (EApp (EApp (EVar "ciCountLine") (EVar "begin")) (EVar "src")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate ci: ")) (EApp (EVar "$core.display") (EVar "ciWorkflowRel"))) (ELit (LString " must contain exactly one BEGIN marker line (found "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "ciCountLine") (EVar "begin")) (EVar "src"))))) (ELit (LString "):\n"))) (EApp (EVar "$core.display") (EVar "begin"))) (ELit (LString "")))) (EIf (EBinOp "/=" (EApp (EApp (EVar "ciCountLine") (EVar "end")) (EVar "src")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate ci: ")) (EApp (EVar "$core.display") (EVar "ciWorkflowRel"))) (ELit (LString " must contain exactly one END marker line (found "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "ciCountLine") (EVar "end")) (EVar "src"))))) (ELit (LString "):\n"))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "")))) (EIf (EBinOp "<" (EApp (EApp (EApp (EVar "ciIndexOf") (EVar "end")) (EVar "src")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "ciIndexOf") (EVar "begin")) (EVar "src")) (ELit (LInt 0)))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate ci: ")) (EApp (EVar "$core.display") (EVar "ciWorkflowRel"))) (ELit (LString ": the END marker precedes the BEGIN marker")))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "ciSpliceGo") (EVar "begin")) (EVar "end")) (EVar "gen")) (EVar "src"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "ciSplice" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
@@ -5052,8 +5046,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "allRuns" ((PList)) (EListLit))
 (DFunDef false "allRuns" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "::" (EFieldAccess (EVar "g") "run") (EApp (EVar "allRuns") (EVar "gs"))))
 (DTypeSig false "unenrolledViolations" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "unenrolledViolations" (PWild PWild (PList)) (EListLit))
-(DFunDef false "unenrolledViolations" ((PVar "tools") (PVar "runs") (PCons (PVar "c") (PVar "cs"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "stripSh") (EVar "c"))) (EVar "tools")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cs")) (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "runs")) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "unenrolled: ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"))) (EApp (EApp (EApp (EVar "unenrolledViolations") (EVar "tools")) (EVar "runs")) (EVar "cs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "unenrolledViolations" ((PVar "tools") (PVar "runs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "c") (PVar "cs"))) (EIf (EApp (EApp (EVar "contains") (EApp (EVar "stripSh") (EVar "c"))) (EVar "tools")) (EApp (EVar "go") (EVar "cs")) (EIf (EApp (EApp (EVar "contains") (EVar "c")) (EVar "runs")) (EApp (EVar "go") (EVar "cs")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "unenrolled: ")) (EApp (EVar "$core.display") (EVar "c"))) (ELit (LString "  (not a `run` in test/gates.toml, not listed in test/CI-COVERAGE-TOOLS.txt)"))) (EApp (EVar "go") (EVar "cs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "runTargetViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "runTargetViolations" (PWild (PList)) (EListLit))
 (DFunDef false "runTargetViolations" ((PVar "root") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "runTargetViolations") (EVar "root")) (EVar "gs"))) (DoExpr (EIf (EApp (EVar "fileExists") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString "")))) (EVar "rest") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString ": run target does not exist: "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "run"))) (ELit (LString ""))) (EVar "rest"))))))
@@ -5064,8 +5057,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "foreignOracles" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "foreignOracles" () (EListLit (ELit (LString "wasm_emit_main")) (ELit (LString "wasm_emit_modules_main"))))
 (DTypeSig false "oracleNamesMissing" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "oracleNamesMissing" (PWild PWild (PList)) (EListLit))
-(DFunDef false "oracleNamesMissing" ((PVar "known") (PVar "gname") (PCons (PVar "o") (PVar "os"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "o")) (EVar "known")) (EApp (EApp (EVar "contains") (EVar "o")) (EVar "foreignOracles"))) (EApp (EApp (EApp (EVar "oracleNamesMissing") (EVar "known")) (EVar "gname")) (EVar "os")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gname"))) (ELit (LString ": oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): "))) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))) (EApp (EApp (EApp (EVar "oracleNamesMissing") (EVar "known")) (EVar "gname")) (EVar "os"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "oracleNamesMissing" ((PVar "known") (PVar "gname") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "o") (PVar "os"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "o")) (EVar "known")) (EApp (EApp (EVar "contains") (EVar "o")) (EVar "foreignOracles"))) (EApp (EVar "go") (EVar "os")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "gname"))) (ELit (LString ": oracle not known to `test/build_oracles.sh --list` (nor the wasm-foreign set): "))) (EApp (EVar "$core.display") (EVar "o"))) (ELit (LString ""))) (EApp (EVar "go") (EVar "os"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "oracleTargetViolations" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "oracleTargetViolations" (PWild (PList)) (EListLit))
 (DFunDef false "oracleTargetViolations" ((PVar "known") (PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EApp (EApp (EVar "oracleNamesMissing") (EVar "known")) (EFieldAccess (EVar "g") "name")) (EFieldAccess (EVar "g") "oracles")) (EApp (EApp (EVar "oracleTargetViolations") (EVar "known")) (EVar "gs"))))
@@ -5236,7 +5228,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "identPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "identPrefix" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "identPrefixGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0)))))))
 (DTypeSig false "identPrefixGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "identPrefixGo" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EApp (EVar "identPrefixGo") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "identPrefixGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "testLabel" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "testLabel" ((PVar "l")) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "\""))) (EVar "l")) (arm (PCons PWild (PCons (PVar "lbl") (PCons PWild PWild))) () (EApp (EVar "Some") (EVar "lbl"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "chunkNames" (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -5312,7 +5304,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DTypeSig false "dottedPrefix" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "dottedPrefix" ((PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EVar "fromChars") (EApp (EApp (EApp (EVar "dottedPrefixGo") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0)))))))
 (DTypeSig false "dottedPrefixGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Char"))))))
-(DFunDef false "dottedPrefixGo" ((PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ".")))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EApp (EApp (EVar "dottedPrefixGo") (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "dottedPrefixGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EBinOp "||" (EApp (EVar "isIdentChar") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar ".")))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "stringTrimDots" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "stringTrimDots" ((PVar "s")) (EIf (EApp (EApp (EVar "endsWith") (ELit (LString "."))) (EVar "s")) (EApp (EVar "stringTrimDots") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 1)))) (EVar "s"))) (EVar "s")))
 (DTypeSig false "gradeChunks" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "GateChunk"))))))))
@@ -5480,8 +5472,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "depRootsOf" ((PList)) (EListLit))
 (DFunDef false "depRootsOf" ((PCons (PTuple PWild (PVar "r")) (PVar "rest"))) (EBinOp "::" (EVar "r") (EApp (EVar "depRootsOf") (EVar "rest"))))
 (DTypeSig false "depProjectsGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "depProjectsGo" (PWild PWild (PList)) (EListLit))
-(DFunDef false "depProjectsGo" ((PVar "root") (PVar "univ") (PCons (PVar "dr") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "projectForRoot") (EVar "root")) (EVar "univ")) (EVar "dr")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EApp (EApp (EVar "depProjectsGo") (EVar "root")) (EVar "univ")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "depProjectsGo") (EVar "root")) (EVar "univ")) (EVar "rest")))))
+(DFunDef false "depProjectsGo" ((PVar "root") (PVar "univ") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "dr") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "projectForRoot") (EVar "root")) (EVar "univ")) (EVar "dr")) (arm (PCon "Some" (PVar "q")) () (EBinOp "::" (EVar "q") (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "depProjectsOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "depProjectsOf" ((PVar "root") (PVar "univ") (PVar "p")) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "depProjectsGo") (EVar "root")) (EVar "univ")) (EApp (EVar "depRootsOf") (EApp (EVar "readDeps") (EApp (EApp (EVar "joinPath") (EVar "root")) (EVar "p")))))))
 (DTypeSig false "projectDepEdges" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))))
@@ -5558,8 +5549,7 @@ budgetCmdBody argv = match parseBudgetArgs argv
 (DFunDef false "ciAfterEnd" (PWild (PList)) (EListLit))
 (DFunDef false "ciAfterEnd" ((PVar "end") (PCons (PVar "l") (PVar "ls"))) (EIf (EBinOp "==" (EVar "l") (EVar "end")) (EBinOp "::" (EVar "l") (EVar "ls")) (EIf (EVar "otherwise") (EApp (EApp (EVar "ciAfterEnd") (EVar "end")) (EVar "ls")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "ciSpliceGo" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ciSpliceGo" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "ciSpliceGo" ((PVar "begin") (PVar "end") (PVar "gen") (PCons (PVar "l") (PVar "ls"))) (EIf (EBinOp "==" (EVar "l") (EVar "begin")) (EBinOp "::" (EVar "l") (EBinOp "++" (EVar "gen") (EApp (EApp (EVar "ciAfterEnd") (EVar "end")) (EVar "ls")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EApp (EApp (EApp (EVar "ciSpliceGo") (EVar "begin")) (EVar "end")) (EVar "gen")) (EVar "ls"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "ciSpliceGo" ((PVar "begin") (PVar "end") (PVar "gen") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "l") (PVar "ls"))) (EIf (EBinOp "==" (EVar "l") (EVar "begin")) (EBinOp "::" (EVar "l") (EBinOp "++" (EVar "gen") (EApp (EApp (EVar "ciAfterEnd") (EVar "end")) (EVar "ls")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "l") (EApp (EVar "go") (EVar "ls"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "ciSpliceRegion" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "ciSpliceRegion" ((PVar "begin") (PVar "end") (PVar "gen") (PVar "src")) (EIf (EBinOp "/=" (EApp (EApp (EVar "ciCountLine") (EVar "begin")) (EVar "src")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate ci: ")) (EApp (EVar "$core.display") (EVar "ciWorkflowRel"))) (ELit (LString " must contain exactly one BEGIN marker line (found "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "ciCountLine") (EVar "begin")) (EVar "src"))))) (ELit (LString "):\n"))) (EApp (EVar "$core.display") (EVar "begin"))) (ELit (LString "")))) (EIf (EBinOp "/=" (EApp (EApp (EVar "ciCountLine") (EVar "end")) (EVar "src")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate ci: ")) (EApp (EVar "$core.display") (EVar "ciWorkflowRel"))) (ELit (LString " must contain exactly one END marker line (found "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "ciCountLine") (EVar "end")) (EVar "src"))))) (ELit (LString "):\n"))) (EApp (EVar "$core.display") (EVar "end"))) (ELit (LString "")))) (EIf (EBinOp "<" (EApp (EApp (EApp (EVar "ciIndexOf") (EVar "end")) (EVar "src")) (ELit (LInt 0))) (EApp (EApp (EApp (EVar "ciIndexOf") (EVar "begin")) (EVar "src")) (ELit (LInt 0)))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka gate ci: ")) (EApp (EVar "$core.display") (EVar "ciWorkflowRel"))) (ELit (LString ": the END marker precedes the BEGIN marker")))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EVar "ciSpliceGo") (EVar "begin")) (EVar "end")) (EVar "gen")) (EVar "src"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "ciSplice" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))

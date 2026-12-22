@@ -127,7 +127,7 @@ import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{TrustClasses}
-import tools.target_parse.{targetDesugared, parseTargetResult}
+import tools.target_parse.{parsedTarget, parseTargetResult}
 import driver.loader.{
   loadProgramFilesLocatedE, loadProgramFilesUsing, readSource, readSourceE,
   readVerbTarget, targetSearchRoots, sourceNotUtf8Message, dropPathTriple,
@@ -181,6 +181,8 @@ import tools.test_cmd.{
   parseTestQuiet,
   adoptTestPolicy,
   Report(..),
+  PhaseScope(..),
+  TestOptions(..),
   runTestOne,
   initTestSeed,
   printTestSeedLine,
@@ -189,6 +191,7 @@ import tools.test_cmd.{
   cliSeedOnFailure,
   checkTestMdkRoster,
   testFilesGo,
+  WalkOutcome(..),
   runEvalWorker,
 }
 import tools.probe_transcript.{testSeedRef}
@@ -2317,48 +2320,48 @@ runTestCmd argv0 =
             let _ = match seedOpt
               Some s => seedPropRng s
               None => ()
-            let cases = optionOr 100 casesOpt
-            let filterOpt = flagValue "--filter" a
+            let options = TestOptions {
+              engines = engines,
+              cases = optionOr 100 casesOpt,
+              filter = flagValue "--filter" a,
+              phases = PropsAndTests,
+            }
             let jsonMode = flag "--json" a
             match (initTestSeed (), adoptTestPolicy a engines)
               (Err msg, _) => testDie "medaka test: \{msg}"
               (_, Err msg) => testDie "medaka test: \{msg}"
-              (Ok _, Ok _) =>
-                runTestTargets engines report cases filterOpt seedOpt jsonMode a
+              (Ok _, Ok _) => runTestTargets options report seedOpt jsonMode a
 
-runTestTargets : List Engine ->
+runTestTargets : TestOptions ->
   Report ->
-  Int ->
-  Option String ->
   Option Int ->
   Bool ->
   Args ->
   <IO> Unit
-runTestTargets engines report cases filterOpt seedOpt jsonMode a =
-  match a.positionals
-    [] =>
+runTestTargets options report seedOpt jsonMode a = match a.positionals
+  [] =>
+    if jsonMode then
+      testDie
+        "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"
+    else
+      runTestProjectCmd options report seedOpt
+  [target] => match listDir target
+    Err _ =>
+      if jsonMode then
+        runTestJsonCmd options target
+      else
+        runTestOne options report target
+    Ok _ =>
       if jsonMode then
         testDie
-          "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"
+          "medaka test --json: directory targets are not supported; pass a single file.mdk target"
       else
-        runTestProjectCmd engines report cases filterOpt seedOpt
-    [target] => match listDir target
-      Err _ =>
-        if jsonMode then
-          runTestJsonCmd engines cases filterOpt target
-        else
-          runTestOne engines report cases filterOpt target
-      Ok _ =>
-        if jsonMode then
-          testDie
-            "medaka test --json: directory targets are not supported; pass a single file.mdk target"
-        else
-          runTestManyTargets engines report cases filterOpt seedOpt [target]
-    targets =>
-      if jsonMode then
-        testDie "medaka test --json: exactly one file.mdk target is supported"
-      else
-        runTestManyTargets engines report cases filterOpt seedOpt targets
+        runTestManyTargets options report seedOpt [target]
+  targets =>
+    if jsonMode then
+      testDie "medaka test --json: exactly one file.mdk target is supported"
+    else
+      runTestManyTargets options report seedOpt targets
 
 -- The supervisor sends the target, the `--filter` value (a JSON string, or
 -- null for none), the property count N, N JSON-string encoded exact `(name,
@@ -2437,13 +2440,8 @@ parseWorkerField role text = match parseJson text
 -- to stderr, because a run started in a subdirectory tests more than that
 -- subdirectory. With no manifest anywhere above, it refuses; it never falls back
 -- to testing the cwd.
-runTestProjectCmd : List Engine ->
-  Report ->
-  Int ->
-  Option String ->
-  Option Int ->
-  <IO> Unit
-runTestProjectCmd engines report cases filterOpt seedOpt =
+runTestProjectCmd : TestOptions -> Report -> Option Int -> <IO> Unit
+runTestProjectCmd options report seedOpt =
   let cwd = canonicalOrSelf "."
   match findProjectRoot cwd
     None =>
@@ -2451,7 +2449,7 @@ runTestProjectCmd engines report cases filterOpt seedOpt =
         "medaka test: no target given and no medaka.toml in \{cwd} or any directory above it; pass a file.mdk or directory target, or run inside a project"
     Some root =>
       ePutStrLn "medaka test: no target given; testing the project at \{root}"
-      runTestManyTargets engines report cases filterOpt seedOpt [root]
+      runTestManyTargets options report seedOpt [root]
 
 -- ── test --json (#2295 (d)) ──────────────────────────────────────────────────
 -- `medaka test --json <file.mdk>`: structured counterpart of the human
@@ -2461,18 +2459,12 @@ runTestProjectCmd engines report cases filterOpt seedOpt =
 -- now (mirrors this slice's scope — the directory/multi-target walk stays
 -- human-text-only).
 --
--- Built on `runTestReport` rather than `mcp.mdk`'s `testReportJson`: that
--- function's envelope deliberately excludes the `test "…"` phase (#1443,
--- #252 scope), and this slice's acceptance requires the JSON and human arms
--- to agree INCLUDING that phase — so a CLI-side renderer that folds in the
--- `test "…"` results `runTestReport` now also returns is needed; adapting
--- `testReportJson` in place would have changed medaka_test's (unrelated,
--- settled) contract.  F1: `cases`/`filterOpt` ARE now threaded through (they
--- are easy to drop here, and dropping them makes `--json --filter`/`--cases`
--- report on ALL tests regardless) — `--seed` already reaches this path
--- unchanged, via `seedPropRng` in `runTestCmd` before this function is called.
-runTestJsonCmd : List Engine -> Int -> Option String -> String -> <IO> Unit
-runTestJsonCmd engines cases filterOpt target =
+-- `mcp.mdk`'s `testReportJson` is a different envelope: medaka_test does not run
+-- the `test "…"` phase, and the JSON and human arms of `medaka test` agree on all
+-- three phases.  `--seed` reaches this path through `seedPropRng` in `runTestCmd`,
+-- before this function is called.
+runTestJsonCmd : TestOptions -> String -> <IO> Unit
+runTestJsonCmd options path =
   -- An eval-engine panic aborts this process before the report prints; the
   -- panic chokepoint then emits the `run --json` envelope on stderr, so the
   -- seed rides in it.
@@ -2483,45 +2475,25 @@ runTestJsonCmd engines cases filterOpt target =
   let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
   let stdlibDir = root ++ "/stdlib"
   let r = do
-    prelude <- readPreludeSources stdlibDir
-    let _ = seedCheckPrelude prelude
-    tsrc <- readSource target
-    _ <- parseTargetOrRefuse target tsrc
-    let userDecls = targetDesugared tsrc
-    if filterMatchedNothing filterOpt tsrc userDecls then
-      Err (filterMatchedNothingText target)
+    inputs <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude inputs
+    source <- readSource path
+    _ <- parseTargetOrRefuse path source
+    let target = parsedTarget stdlibDir path source
+    if filterMatchedNothing options.filter target then
+      Err (filterMatchedNothingText path)
     else
-      let (typeError, runs, props, tests, typecheckSkipped) =
-        runTestGradedReport
-          engines
-          prelude.pnRuntimeSrc
-          prelude.pnCoreSrc
-          target
-          tsrc
-          userDecls
-          stdlibDir
-          cases
-          filterOpt
-          True
-      let ok = cliGradedTestReportOk typeError runs props tests
-      let report =
-        cliGradedTestReportJson
-          target
-          typeError
-          engines
-          runs
-          props
-          tests
-          typecheckSkipped
-      putStrLn (render (cliSeedOnFailure typeError ok report))
-      Ok ok
+      let outcome = runTestGradedReport options inputs target
+      let report = cliGradedTestReportJson path options.engines outcome
+      putStrLn (render (cliSeedOnFailure outcome report))
+      Ok (cliGradedTestReportOk outcome)
   match r
     Err e => testDie e
     Ok ok => if ok then flushStaleNoticeProse () else testExit 1
 
 -- The located parse refusal the human arm prints (`runTestUnderProfile`), as an
 -- `Err`, so a parse error under `--json` never reaches the panicking
--- `targetDesugared`.
+-- `parsedTarget`.
 parseTargetOrRefuse : String -> String -> Result String Unit
 parseTargetOrRefuse target tsrc = match parseTargetResult tsrc
   Err e => Err (ppDiagCliSrc tsrc target (parseErrDiag target e))
@@ -2536,14 +2508,12 @@ parseTargetOrRefuse target tsrc = match parseTargetResult tsrc
 -- "didn't run looks like passed" failure the test arc exists to close.
 -- `runTest`'s single-file zero-doctest pass is a DIFFERENT case and unchanged:
 -- there a file was resolved and examined, and it had nothing to assert.
-runTestManyTargets : List Engine ->
+runTestManyTargets : TestOptions ->
   Report ->
-  Int ->
-  Option String ->
   Option Int ->
   List String ->
   <IO> Unit
-runTestManyTargets engines report cases filterOpt seedOpt targets =
+runTestManyTargets options report seedOpt targets =
   let files = flatMap expandLintTarget targets
   match files
     [] => dieMsg "medaka test: no .mdk files found"
@@ -2554,19 +2524,9 @@ runTestManyTargets engines report cases filterOpt seedOpt targets =
       let stdlibDir = root ++ "/stdlib"
       let rosterOk = checkTestMdkRoster root targets files
       reportSupervisedTrees stdlibDir rtPath corePath
-      let (anyFailed, seedSeen) = testFilesGo
-        engines
-        report
-        rtPath
-        corePath
-        stdlibDir
-        cases
-        filterOpt
-        seedOpt
-        files
-        (False, False)
-      if anyFailed || not rosterOk then
-        if seedSeen then printTestSeedLine ()
+      let walk = testFilesGo options report stdlibDir seedOpt files
+      if walk.walkFailed || not rosterOk then
+        if walk.walkSeed then printTestSeedLine ()
         stageExit 1
 
 -- The trees' verdict for a `test` run that hands every file to a child process:

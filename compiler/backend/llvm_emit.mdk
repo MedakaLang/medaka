@@ -10454,7 +10454,7 @@ emitConChain : Emit ->
   Ref LTy ->
   Bool ->
   Unit
--- Bound: the formatter lays this where-go head out as a line the parser rejects (#4896); convert then.
+-- Bound: a where-local go would take 15 parameters and captures, past the lambda-lift cap of six, so it would allocate a closure on every call.
 -- lint-disable-next-line rule-threaded-invariant
 emitConChain e env roots arms _ rest _ _ [] dft slot endL ftL rty exh
   | exh && ftL == "" = match dft

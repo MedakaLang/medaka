@@ -375,16 +375,16 @@ classifyIdxs : Int ->
   Int ->
   List Comment ->
   List (Comment, Int, CKind)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-classifyIdxs _ _ _ [] = []
-classifyIdxs startLine srcLines eaten (c :: cs) =
-  let k = classifyKind srcLines c
-  let idx = commentLine c - startLine - eaten
-  let eaten1 = match k
-    CStandalone => eaten + 1
-    CTrailing => eaten
-  (c, idx, k) :: classifyIdxs startLine srcLines eaten1 cs
+classifyIdxs startLine srcLines eaten0 xs0 = go eaten0 xs0
+  where
+    go _ [] = []
+    go eaten (c :: cs) =
+      let k = classifyKind srcLines c
+      let idx = commentLine c - startLine - eaten
+      let eaten1 = match k
+        CStandalone => eaten + 1
+        CTrailing => eaten
+      (c, idx, k) :: go eaten1 cs
 
 -- Group consecutive (source-order) comments sharing the same computed index.
 groupRuns : List (Comment, Int, CKind) -> List (Int, List (Comment, CKind))

@@ -286,13 +286,13 @@ readerLines subject codeLines =
   readerLinesGo subject codeLines (arrayLength codeLines) 1
 
 readerLinesGo : String -> Array String -> Int -> Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-readerLinesGo subject codeLines n line
-  | line > n = []
-  | isReaderLine subject (arrayGetUnsafe (line - 1) codeLines) =
-    line :: readerLinesGo subject codeLines n (line + 1)
-  | otherwise = readerLinesGo subject codeLines n (line + 1)
+readerLinesGo subject codeLines n line0 = go line0
+  where
+    go line
+      | line > n = []
+      | isReaderLine subject (arrayGetUnsafe (line - 1) codeLines) =
+        line :: go (line + 1)
+      | otherwise = go (line + 1)
 
 isReaderLine : String -> String -> Bool
 isReaderLine subject c =
