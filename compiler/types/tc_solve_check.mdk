@@ -38,7 +38,7 @@ import types.tc_types.{
   MethodReturnTraceStage(..),
   GoalReach(..),
   GivenProvenance(..),
-  GivenMatch(..),
+  HeldWrittenGoal(..),
   CDeclaredPrefix(..),
   BuiltinClass(..),
   ArmedGuard(..),
@@ -159,22 +159,19 @@ import types.tc_diag.{
 }
 import types.tc_scope.{argDispatchOf}
 import types.tc_unify.{
-  lowerOwnedRoot, monoUnboundVarLevels, recordOblAt, unifyIn
+  freshVar, lowerOwnedRoot, monoUnboundVarLevels, recordOblAt, unifyIn
 }
 import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{methodDictArityOf}
 import types.tc_solve_givens.{
-  activeDictVarOf,
+  knownPredicateSlot,
   givenAnswers,
   givenVectorAt,
   goalGivenAt,
+  slotsGivenWithin,
+  slotStates,
   predicateSlotKnownArgs,
   predicateSlotKnownSupers,
-  pushGiven,
-  registerActiveDictVars,
-  registerEachActive,
-  registerFunPredGivenSlots,
-  registerPredGiven,
   registerSlotPredGivens,
 }
 import types.tc_solve_entail.{
@@ -374,7 +371,6 @@ registerLocalAbs mctx name lscope sch oblN0 callN0 =
     [] => st.lasBinders := omInsert name None st.lasBinders.value
     _ =>
       registerSlotPredGivens mctx.mcGraph lscope 0 slots
-      registerActiveDictVars mctx.mcGraph lscope 0 slots
       let la = LocalAbs {
         laScope = lscope,
         laSlots = slots,
@@ -473,7 +469,7 @@ stripFront n (e :: rest)
 -- One dict slot per distinct predicate (`cslotVecKey`), in order.  A superinterface of a
 -- declared predicate takes no slot of its own: the dictionary a slot receives carries
 -- its supers, and a superclass method is answered by projecting that dictionary (the
--- `ProjectedGiven` givens `registerFunPredGiven` registers beside each slot).
+-- `ProjectedGiven` givens `registerSlotPredGivens` registers beside each slot).
 --
 -- It runs where a binding's slot list is made (`declaredPredicateSlots`,
 -- `inferredPredicateSlots`) and nowhere after.  The definition's dictionary parameters
@@ -854,6 +850,7 @@ absorbMeeting reached (v :: vs) rest grew =
     absorbMeeting reached vs (v :: rest) grew
 
 -- Not `IdMap.fromList`: it allocates a pair per id and needs a union with [acc].
+export
 idSetOf : List Int -> Map Int Unit -> Map Int Unit
 idSetOf [] acc = acc
 idSetOf (i :: more) acc = idSetOf more (IdMap.insert i () acc)
@@ -1027,7 +1024,7 @@ registerAmbiguousGo mctx xs0 groupLevel memberIds anchoredIds = go xs0
 -- dispatchMonosOf — NOT the whole method type), register it as a call obligation
 -- when it carries an escaped, unanchored this-group var.  Pushing the dispatch mono
 -- (not the method type) is essential: the undetermined-goal verdict's guards
--- (`headTyconMono`, `activeDictVarOf`, `allConcreteHeads`) inspect a bare dispatch
+-- (`headTyconMono`, `allConcreteHeads`) inspect a bare dispatch
 -- mono and do NOT traverse `TFun`, so a concrete-headed dispatch and a forwarded-
 -- dict element var are correctly NOT flagged, while a bare-var dispatch with ≥2
 -- impls and no anchor (`Thing t0` from `make`) IS rejected.
@@ -1706,9 +1703,8 @@ verdictCandidates mctx window args unifying =
 -- the obligation gate's.  A goal whose variable a primary mismatch already
 -- explained is not reported twice.  A goal generalization abstracts is the
 -- caller's: every free variable in it is quantified by a scheme, the test residual
--- selection admits a predicate into a scheme by (`declaredOblArgOk`).  A goal each
--- argument of which is a forwarded enclosing dictionary's variable, or that a
--- given answers, is answered.
+-- selection admits a predicate into a scheme by (`declaredOblArgOk`).  A goal a given
+-- states is answered.
 export
 undeterminedGoalExempt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 undeterminedGoalExempt mctx iface args scope =
@@ -1720,7 +1716,6 @@ undeterminedGoalExempt mctx iface args scope =
     || allList
       (declaredOblArgOk (i => IdMap.has i mctx.mcCells.deferrableVarIds.value))
       args
-    || allList (a => isSome (activeDictVarOf mctx.mcGraph a scope)) args
     || goalGivenAt mctx.mcGraph iface args scope
 
 -- The verdict on an undetermined goal (DICT-SEMANTICS §3, §4.2 OD3).  No unifying
@@ -1961,6 +1956,12 @@ undeterminedNoImplMsg gctx iface args =
 -- gen-sig): each step of its reduction asks the givens first, exactly, then the
 -- instances, and a predicate left over the caller's variables alone is one the caller
 -- never supplies.
+--
+-- A goal with a variable neither declared nor closed can change its answer when that
+-- variable is bound: another instance head can then need a declared variable fixed, and
+-- its reduction can leave a predicate the context does not give.  Such a goal is held, and
+-- judged again once nothing in the module is left to bind the variable
+-- (`settleWrittenGoals`).
 export
 checkWrittenContext : ModuleCtx -> WrittenContext -> List UObligation -> Unit
 checkWrittenContext mctx ctx obls
@@ -1969,13 +1970,135 @@ checkWrittenContext mctx ctx obls
 
 checkWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
 checkWrittenGoal mctx ctx o =
+  judgeWrittenGoal mctx ctx o
+  let args = uOblArgs mctx.mcGraph o
+  if goalIsOpen ctx args && mentionsDeclared ctx args then
+    mctx.mcCells.heldWrittenGoalsRef :=
+      HeldWrittenGoal {
+          hwContext = ctx,
+          hwGoal = o,
+          hwFrozen = frozenAnnotationGoal mctx ctx o,
+        }
+        :: mctx.mcCells.heldWrittenGoalsRef.value
+
+mentionsDeclared : WrittenContext -> List Mono -> Bool
+mentionsDeclared ctx args =
+  anyList
+    (i => omHasKey (intToString i) ctx.wcVars)
+    (flatMap monoUnboundIds args)
+
+-- Whether some variable of [args] is none the binder's caller chooses.
+goalIsOpen : WrittenContext -> List Mono -> Bool
+goalIsOpen ctx args =
+  anyList
+    (i => not (omHasKey (intToString i) ctx.wcRigid))
+    (flatMap monoUnboundIds args)
+
+-- The goal and context of an annotation with its declared variables replaced by fresh
+-- ones.  A signature's variables and a method's stay rigid past their binder, so their
+-- goals need no copy.
+frozenAnnotationGoal : ModuleCtx ->
+  WrittenContext ->
+  UObligation ->
+  Option (WrittenContext, UObligation)
+frozenAnnotationGoal mctx ctx o = match ctx.wcBinder
+  DeclaredBySignature | DeclaredByMethod _ _ => None
+  DeclaredByAnnotation _ =>
+    let declared =
+      flatMap
+        ((_, _, vars) =>
+          sigCellsOf ctx.wcVars (flatMap (snd >> monoVarCells) vars))
+        ctx.wcVarMaps
+    let fresh = map (c => (tyvarId c, freshVar mctx ())) declared
+    let freeze = substMono mctx.mcGraph fresh [] []
+    let ids =
+      omFromNames
+        (map intToString (flatMap (snd >> monoUnboundIds) fresh))
+        omEmpty
+    Some (
+      { ctx |
+        wcVarMaps =
+          map
+            ((name, ty, vars) => (name, ty, map ((v, m) => (v, freeze m)) vars))
+            ctx.wcVarMaps,
+        wcVars = ids,
+        wcRigid = ids,
+      },
+      { o |
+        pred = Predicate {
+          iface = o.pred.iface,
+          args = map freeze (uOblArgs mctx.mcGraph o),
+        },
+        oblProj = OpProjected,
+      },
+    )
+
+-- The module's held goals, judged again.  Every group has closed, so a variable that is
+-- still open is a live root's, one of [liveIds], which only the graph can bind, or is
+-- never bound.  A goal over the latter has no answer: no instance unifies with it, or the
+-- dictionary it leaves out is reported as an undetermined goal's is.  The goals left to
+-- the graph are returned, in the order they were held.
+export
+settleWrittenGoals : ModuleCtx ->
+  Map Int Unit ->
+  List (WrittenContext, UObligation)
+settleWrittenGoals mctx liveIds =
+  let held = reverse mctx.mcCells.heldWrittenGoalsRef.value
+  mctx.mcCells.heldWrittenGoalsRef := []
+  filterMap (settleWrittenGoal mctx liveIds) held
+
+settleWrittenGoal : ModuleCtx ->
+  Map Int Unit ->
+  HeldWrittenGoal ->
+  Option (WrittenContext, UObligation)
+settleWrittenGoal mctx liveIds hw =
+  let (ctx, o) = match hw.hwFrozen
+    None => (hw.hwContext, hw.hwGoal)
+    Some frozen => match standingAnnotation hw.hwContext
+      Some ctx => (ctx, hw.hwGoal)
+      None => frozen
+  let args = map normalize (uOblArgs mctx.mcGraph o)
+  let iface = o.pred.iface
+  judgeWrittenGoal mctx ctx o
+  if anyList (i => IdMap.has i liveIds) (flatMap monoUnboundIds args) then
+    Some (ctx, o)
+  else
+    if goalIsOpen ctx args
+      && isEmptyL
+        (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
+      reportUndeterminedNoImpl mctx iface args o.loc
+    None
+
+-- The annotation's context over its declared variables as they are now, while they are
+-- still that many distinct variables.  A variable unified with another can have become
+-- the other's cell.
+standingAnnotation : WrittenContext -> Option WrittenContext
+standingAnnotation ctx =
+  let declared = flatMap ((_, _, vars) => map snd vars) ctx.wcVarMaps
+  let ids =
+    omFromNames (map intToString (flatMap monoUnboundIds declared)) omEmpty
+  if allList isBareTyvarMono (map normalize declared)
+    && omSize ids == omSize ctx.wcVars then
+    Some ({ ctx | wcVars = ids, wcRigid = ids })
+  else
+    None
+
+-- Judges the goal as it stands: reports each predicate its reduction leaves over the
+-- caller's variables alone that no given states.
+export
+judgeWrittenGoal : ModuleCtx -> WrittenContext -> UObligation -> Unit
+judgeWrittenGoal mctx ctx o =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let cells = flatMap monoVarCells args
   let iface = o.pred.iface
-  let given =
-    goal vector =>
-      goalGivenAt mctx.mcGraph goal vector o.uoScope
-        || anyList (givenAnswers goal vector) ctx.wcGivens
+  let given = match ctx.wcBinder
+    DeclaredByAnnotation outer =>
+      let inner = slotsGivenWithin mctx.mcGraph outer o.uoScope
+      goal vector => anyList (slotStates goal vector) inner
+    DeclaredBySignature | DeclaredByMethod _ _ =>
+      goal vector =>
+        goalGivenAt mctx.mcGraph goal vector o.uoScope
+          || anyList (givenAnswers goal vector) ctx.wcGivens
   if isEmptyL (sigCellsOf ctx.wcVars cells) || given iface args then
     ()
   else if fixesDeclaredVariable mctx ctx.wcVars iface args then
@@ -1991,18 +2114,21 @@ checkWrittenGoal mctx ctx o =
       filterList (i => not (containsI i own)) (flatMap monoUnboundIds args)
         ++ mctx.mcCells.poisonedVars.value
   else
-    each
-      (leaf => reportUncovered mctx ctx o.loc leaf)
-      (goalResiduals
-        { siteFor mctx | sxSite = o.loc }
-        (reqWalkStart ())
-        ctx.wcRigid
-        given
-        ctx.wcReported
-        iface
-        args)
+    let uncovered =
+      filterList
+        (leaf =>
+          mentionsDeclared ctx (snd leaf) && not (goalIsOpen ctx (snd leaf)))
+        (goalResiduals
+          { siteFor mctx | sxSite = o.loc }
+          (reqWalkStart ())
+          ctx.wcRigid
+          given
+          ctx.wcReported
+          iface
+          args)
+    each (reportUncovered mctx ctx o.loc) uncovered
 
--- [gateRefutes] for a goal over a signature's variables.  The gate leaves such a goal
+-- [gateRefutes] for a goal over the variables of a written type.  The gate leaves such a goal
 -- to generalization while no context in scope claims them (`goalDefersOpenWorld`), and a
 -- signature that declares none never will.
 export
@@ -2034,24 +2160,20 @@ fixesDeclaredVariable mctx sigIds iface args =
         (rowHeadMatches mctx (map (substMono mctx.mcGraph rigid [] []) args))
         rows)
 
--- A predicate that mentions a variable of the body's own is the undetermined goal's.
 reportUncovered : ModuleCtx ->
   WrittenContext ->
   Option Loc ->
   (IfaceRef, List Mono) ->
   Unit
 reportUncovered mctx ctx loc (iface, args) =
-  let ids = map intToString (dedupI (flatMap monoUnboundIds args))
-  if allList (i => omHasKey i ctx.wcRigid) ids
-    && anyList (i => omHasKey i ctx.wcVars) ids then
-    let code = match ctx.wcBinder
-      DeclaredByMethod _ _ => TImplTooSpecific
-      DeclaredBySignature | DeclaredByAnnotation => TMissingConstraint
-    pushTypeErrorOnceAt
-      mctx
-      code
-      loc
-      (uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps iface args)
+  let code = match ctx.wcBinder
+    DeclaredByMethod _ _ => TImplTooSpecific
+    DeclaredBySignature | DeclaredByAnnotation _ => TMissingConstraint
+  pushTypeErrorOnceAt
+    mctx
+    code
+    loc
+    (uncoveredGoalMsg ctx.wcBinder ctx.wcVarMaps iface args)
 
 -- After the impl head for (iface, args) matched, a CONDITIONAL instance's
 -- `requires` constraints must ALSO be satisfied (`impl Display (a, b) requires
@@ -2462,10 +2584,8 @@ survivorNameOfId id ((n, m) :: rest) = match normalize m
   _ => survivorNameOfId id rest
 
 -- AFTER body inference: for each method of the impl that dispatches the element
--- (return-position OR, on the emit path, argument-position), register the requires'
--- surviving (normalized) tyvar ids → its `$dict_<method>_<slot>` param, so the
--- inner ref's pendingSite/pendingArgStamp (also normalizing to that id) routes
--- RDict.  D3b-1: arg-position methods (`eq`/`compare`/`debug`/… on the element)
+-- (return-position OR, on the emit path, argument-position), register the requires as
+-- givens of its body's scope, each its `$dict_<method>_<slot>` param.  D3b-1: arg-position methods (`eq`/`compare`/`debug`/… on the element)
 -- register whenever argDispatchOf finds a dispatch index (single elaboration mode;
 -- return-position-only methods are unaffected).  (The element tyvar is shared
 -- across an impl's methods, so per-method dict names only disambiguate for
@@ -2509,10 +2629,8 @@ registersElementDict : ModuleCtx -> String -> List String -> Bool
 registersElementDict mctx mname rpNames =
   contains mname rpNames || isSome (argDispatchOf mctx mname)
 
--- One dict parameter per declared `requires` predicate, starting at [base].  Each is
--- direct evidence; the predicate's transitive supers are projections of that same
--- parameter (the dictionary carries them), registered beside it exactly as a
--- signature slot's are (`registerFunPredGivenSlots`).
+-- One dict parameter per declared `requires` predicate, starting at [base]: each is given
+-- in the body's scope with its supers, exactly as a signature's slots are.
 registerReqSlots : ModuleCtx ->
   ScopeId ->
   SigVars ->
@@ -2520,31 +2638,22 @@ registerReqSlots : ModuleCtx ->
   Int ->
   List Require ->
   Unit
-registerReqSlots mctx scope headSig implTvMap slot0 xs0 = go slot0 xs0
-  where
-    go _ [] = ()
-    go slot ((Require { requireHead = iface, requireArgs = rargs, requireOrigin = ro }) :: rest) =
-      let argMonos = map (a => fromAstTypeE mctx headSig implTvMap a) rargs
-      let ids = flatMap monoTyvarIds argMonos
-      let binder = Scopes.binderAt scope slot
-      let reqIface = IfaceRef { irName = iface, irOrigin = ro }
-      let slotPred = PredicateSlot {
-        psIface = reqIface,
-        psArgs = PSArgsKnown argMonos,
-        psBoundIds = ids,
-      }
-      registerEachActive mctx.mcGraph ids binder
-      registerPredGiven mctx.mcGraph reqIface argMonos binder
-      -- #1154 RESIDUAL: record the WHOLE predicate beside the ids, in the SAME op that
-      -- registers them, so the two can never be written apart (`setFunConstraintEntry`'s
-      -- rule, one channel over).  `registerPredGiven` above cannot serve this: it is
-      -- single-subject and STRUCTURED-only, so `requires Ix a Char` registers nothing there.
-      pushGiven mctx.mcGraph GMIdWitnessed DirectGiven slotPred binder
-      registerFunPredGivenSlots
-        mctx.mcGraph
-        (predicateSlotKnownSupers mctx.mcGraph slotPred)
-        binder
-      go (slot + 1) rest
+registerReqSlots mctx scope headSig implTvMap base reqs =
+  registerSlotPredGivens
+    mctx.mcGraph
+    scope
+    base
+    (map (requireSlot mctx headSig implTvMap) reqs)
+
+requireSlot : ModuleCtx ->
+  SigVars ->
+  List (String, Mono) ->
+  Require ->
+  PredicateSlot
+requireSlot mctx headSig implTvMap (Require { requireHead = name, requireArgs = rargs, requireOrigin = origin }) =
+  knownPredicateSlot
+    IfaceRef { irName = name, irOrigin = origin }
+    (map (fromAstTypeE mctx headSig implTvMap) rargs)
 
 -- the (interface, argument-vector) predicate a constrained-callee call-delta entry
 -- carries.  An entry whose interface name is unrecoverable contributes nothing: the
@@ -2557,9 +2666,8 @@ callPredOf (iface, monos, loc)
   | otherwise = [(iface, monos, loc)]
 
 -- After body inference, register each member's constraint variables by their
--- *surviving* (normalized) tyvar id: in activeDictVars (id → dict param name, for
--- in-body RDict routing) and per-fn in `funPredicateSlotsRef` (for call-site dict
--- application).  Done per group so a callee's constraints are known before its
+-- *surviving* (normalized) tyvar id: as givens of the member's scope (for in-body RDict
+-- routing) and per-fn in `funPredicateSlotsRef` (for call-site dict application).  Done per group so a callee's constraints are known before its
 -- (later-group) callers infer.
 export
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit
@@ -2592,8 +2700,8 @@ setFunConstraintEntry mctx m slots =
   -- the declared prefix.
   addFunConstraintDeclared mctx.mcCells m (CDPLen (listLen slots))
 
--- register a member's constraints: its slots into `funPredicateSlotsRef` + activeDictVars
--- (the kept/abstract slots).
+-- register a member's constraints: its kept/abstract slots into `funPredicateSlotsRef`,
+-- and as givens of its scope.
 -- declaredPredicateSlots keeps a slot only when its mono is still an abstract TVar (a
 -- body-forced-concrete constraint takes no dict slot); it emits each slot's interface and
 -- ids in ONE traversal, so the two cannot be filtered differently.
@@ -2616,10 +2724,6 @@ registerMember : ModuleCtx ->
 registerMember _mctx _ _ [] _ = ()
 registerMember mctx m scope ifaceMonos argVecs =
   let slots = declaredPredicateSlots ifaceMonos argVecs
-  registerPredicateSlotIds mctx.mcGraph scope 0 slots
-  -- #1909: the PREDICATE-keyed half of the given, alongside the tyvar-id half
-  -- `registerPredicateSlotIds` just wrote. Exactly `registerReqSlots`' pairing, one channel
-  -- over — see `registerSlotPredGivens`.
   registerSlotPredGivens mctx.mcGraph scope 0 slots
   setFunConstraintEntry mctx m slots
 
@@ -2644,13 +2748,6 @@ registerMember mctx m scope ifaceMonos argVecs =
 -- variables the body forced concrete takes no dict, as before), and it is keyed on the
 -- FIRST such id — the same "first dispatch variable" rule the method-level channel has
 -- used since #818 (`constraintSlotDispatchVar`).
---
--- EVERY abstract id of the predicate is registered in `activeDictVars` against THAT
--- ONE slot, not just the lead: `Ix a b => …` binds one dict param, and a body use whose
--- dispatch variable is `b` must still find it.  `activeDictVarOf`'s id-keyed lookup
--- is what answers those sites (`enclSlotIndex`'s predicate/first-id rungs are keyed on
--- the slot's lead id and legitimately miss).  This mirrors `registerReqSlots`'
--- `registerEachActive`, which has keyed many ids onto one `requires` slot all along.
 --
 -- A predicate the context writes twice is one slot (`dedupPredicateSlots`).
 export
@@ -2690,24 +2787,11 @@ writtenPredicateSlots ((iface, monos) :: rest) (args :: argRest) =
         }
         :: writtenPredicateSlots rest argRest
 
-registerPredicateSlotIds : GraphCtx ->
-  ScopeId ->
-  Int ->
-  List PredicateSlot ->
-  Unit
-registerPredicateSlotIds gctx scope x20 xs0 = go x20 xs0
-  where
-    go _ [] = ()
-    go kept (slot :: rest) =
-      registerEachActive gctx slot.psBoundIds (Scopes.binderAt scope kept)
-      go (kept + 1) rest
-
 -- ── inferred-constraint promotion (unsignatured `=>` — the two-pass layer) ──
 -- After a group is generalized, an UNSIGNATURED eligible member that uses a
 -- return-position method (methodSiteFns) — or calls a constrained fn (dictAppFns)
 -- — at one of its OWN quantified tyvars carries an INFERRED constraint.  Register
--- it exactly as a signatured one (`funPredicateSlotsRef` + activeDictVars, keyed by the
--- *surviving* normalized id) so its body's method routes RDict and dict_pass
+-- it exactly as a signatured one (`funPredicateSlotsRef` and the givens of its scope) so its body's method routes RDict and dict_pass
 -- prepends a dict param; and record it in `promotedRef` so scheduled marking sees its
 -- occurrences EDictAt on the next pass.  Signatured members are skipped (their
 -- constraints came from preunifySigs); prelude fns are skipped (not eligible).
@@ -3239,9 +3323,6 @@ registerInferredFor mctx m scope ids vecs =
     ()
   else
     setFunConstraintEntry mctx m slots
-    registerActiveDictVars mctx.mcGraph scope 0 slots
-    -- #1909, the inferred twin of `registerMember`: complete predicate slots also
-    -- register their structured givens. PSArgsUnknown fallbacks register nothing.
     registerSlotPredGivens mctx.mcGraph scope 0 slots
     mctx.mcCells.promotedRef := m :: mctx.mcCells.promotedRef.value
 

@@ -1893,6 +1893,14 @@ matchStep (TyFun a b) m = match peelQual m
   _ => MFail
 matchStep (TyEffect _ _ t) m = MKids [(t, m)]
 matchStep (TyConstrained _ t) m = MKids [(t, m)]
+-- A named parameter, a qualifier and an authority index state an authority, which selects
+-- no instance (an instance head writes none).  A method's type can write them, and its
+-- occurrence's interface parameters are recovered through them.
+matchStep (TyNamed _ t _) m = MKids [(t, m)]
+matchStep (TyQual t _ _) m = MKids [(t, peelQual m)]
+matchStep (TyAuth _ _) m = match peelQual m
+  TAuth _ => MOk
+  _ => MFail
 -- A row written in an `Effect` slot (`f (e | e2) b`) matches any effect row, as the
 -- rows an arrow carries do: a row is not a dispatch position, so it binds nothing.
 matchStep (TyRow _ _ _) m = match peelQual m
@@ -2366,8 +2374,7 @@ declaredOblArgOk isBound m = match normalize m
 -- come from the SAME predicate occurrence in the SAME signature, normalized together.
 -- The slot dedups compare keys only WITHIN one binding's slot list and
 -- `vecOblKey`'s `voIds` are equally raw — so this adds no exposure the lead id did not
--- already carry.  The G4 hazard at `registerPredGiven` is about `activeDictVars`, which
--- no key here consults.
+-- already carry.
 export
 oblArgKey : Mono -> String
 oblArgKey m = argKeyWith authorityKey qualifierKey m

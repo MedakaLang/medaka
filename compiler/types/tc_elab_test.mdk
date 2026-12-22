@@ -896,8 +896,7 @@ opSiteAt seed operand =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  let inImpl = False
-  resolveOpSite (siteFor m) isBinop "add" tag operand inImpl "enc" (scopeIn m)
+  resolveOpSite (siteFor m) isBinop "add" tag operand "enc" (scopeIn m)
   routeTag tag.value
 
 test "an operator at a primitive operand keeps the route it was minted with" = expectAll
@@ -1245,14 +1244,12 @@ predOpAt seed mono =
   let m = readerOfLib ()
   let tag = Ref seed
   let isBinop = True
-  let inImpl = False
   resolvePredicateOpSite
     (siteFor m)
     isBinop
     "size"
     tag
     mono
-    inImpl
     (sizeablePred mono)
     "enc"
     (scopeIn m)

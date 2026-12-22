@@ -1,0 +1,88 @@
+-- An operator in a constrained body calls the dictionary given for its own class at its
+-- own operand type, wherever that constraint stands in the context and whatever other
+-- constraints share its type variable.
+data Pair a = Pair a a
+
+data Digit = Digit Int
+
+-- Equal and ordered by the last digit only, so no structural comparison answers for it.
+impl Eq Digit where
+  eq (Digit a) (Digit b) = a % 10 == b % 10
+
+impl Ord Digit where
+  compare (Digit a) (Digit b) = compare (a % 10) (b % 10)
+
+impl Debug Digit where
+  debug (Digit n) = "Digit \{debug n}"
+
+data Text = Text String
+
+impl Semigroup Text where
+  append (Text a) (Text b) = Text (b ++ "." ++ a)
+
+impl Debug Text where
+  debug (Text s) = "<\{s}>"
+
+interface Shown k where
+  shown : k -> String
+
+data EqFirst a = EqFirst (Pair a)
+
+impl Shown (EqFirst a) requires Eq a, Debug a where
+  shown (EqFirst (Pair x y)) = if x == y then "same" else debug x
+
+data EqLast a = EqLast (Pair a)
+
+impl Shown (EqLast a) requires Debug a, Eq a where
+  shown (EqLast (Pair x y)) = if x == y then "same" else debug x
+
+data OrdFirst a = OrdFirst (Pair a)
+
+impl Shown (OrdFirst a) requires Ord a, Debug a where
+  shown (OrdFirst (Pair x y)) = if x > y then debug x else debug y
+
+data Sum a = Sum (Pair a)
+
+impl Shown (Sum a) requires Num a, Debug a where
+  shown (Sum (Pair x y)) = debug (x * y + x)
+
+data Joined a = Joined (Pair a)
+
+impl Shown (Joined a) requires Semigroup a, Debug a where
+  shown (Joined (Pair x y)) = debug (x ++ y)
+
+-- The method's own context, second constraint first used.
+interface Judge k where
+  judge : (Debug a, Eq a) => k -> a -> a -> String
+
+impl Judge Int where
+  judge _ x y = if x == y then "same" else debug y
+
+-- A constraint on a type built over the variable.
+sameWrapped : Eq (Option a) => Option a -> Option a -> Bool
+sameWrapped x y = x == y
+
+wraps : Eq (List a) => a -> a -> Bool
+wraps x y = [x] == [y]
+
+below : Ord (List a) => a -> a -> Bool
+below x y = [x] < [y]
+
+both : (Eq (List a), Eq a) => a -> a -> Bool
+both x y = x == y
+
+main =
+  println (shown (EqFirst (Pair (Digit 1) (Digit 11))))
+  println (shown (EqFirst (Pair (Digit 1) (Digit 2))))
+  println (shown (EqLast (Pair (Digit 1) (Digit 11))))
+  println (shown (OrdFirst (Pair (Digit 19) (Digit 25))))
+  println (shown (Sum (Pair 1 6)))
+  println (shown (Sum (Pair 1.5 2.0)))
+  println (shown (Joined (Pair (Text "a") (Text "b"))))
+  println (judge 0 (Digit 3) (Digit 23))
+  println (judge 0 (Digit 3) (Digit 24))
+  println (debug (sameWrapped (Some 1) (Some 1)))
+  println (debug (sameWrapped (Some (Digit 1)) (Some (Digit 21))))
+  println (debug (wraps (Digit 4) (Digit 14)))
+  println (debug (below (Digit 11) (Digit 2)))
+  println (debug (both (Digit 5) (Digit 15)))

@@ -42,11 +42,12 @@ import types.tc_types.{
   BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
   DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
-  GraphCtx(..), GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
-  MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..), ModuleMarking(..),
-  ModuleSeed(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..),
-  ObligationSite(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
-  StampCtx(..), TcEnv(..), dynFor
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
+  LiveGoal(..), MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..),
+  ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
+  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
+  dynFor
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import map.{Map}
@@ -134,8 +135,8 @@ import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
 import types.tc_solve.{
-  determineByUniqueInstance, goalsMark, improveByUniqueImpl, outerRigidIds,
-  refileDeterminedRows, uOblArgs
+  determineByUniqueInstance, goalsMark, goalsSince, improveByUniqueImpl,
+  outerRigidIds, refileDeterminedRows, uOblArgs
 }
 import types.effect_authority.{authvarId, authVars}
 import types.tc_effects.{
@@ -163,10 +164,10 @@ import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
   declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
-  funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
+  funSlotTableAfterPass, idSetOf, numConstrainedIds, registerConstraintRegs,
   registerInferredConstraints, rejectUndeterminedVectors,
-  rejectWithheldAmbiguity, setModulePredicateSlots, tiedSurvivors,
-  undeterminedVectorVerdict
+  rejectWithheldAmbiguity, setModulePredicateSlots, settleWrittenGoals,
+  tiedSurvivors, undeterminedVectorVerdict
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
@@ -191,9 +192,10 @@ import types.tc_infer.{
 import types.tc_groups.{
   GoalMarks(..), checkLetRecDecls, checkRecursiveValue, checkSigsEscaped,
   checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  declRefNames, depGraphMap, groupClauses, groupNames, isLetrecGroup,
-  memberForce, memberVerdicts, nestedRequireGoals, quantifiableAuthorities,
-  registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
+  declRefNames, depGraphMap, groupCallGoals, groupClauses, groupNames,
+  isLetrecGroup, memberForce, memberVerdicts, nestedRequireGoals,
+  quantifiableAuthorities, registerSchemeObligations, sccProtectedSignatureIds,
+  sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -1129,7 +1131,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- here on any driver any more: the Float literal stamp is `SSNumlitFloats`,
   -- first step of the graph-end drain every Module-arm driver now runs.
   settleFieldReads mctx True
-  recordLiveRoots mctx ()
+  let heldWritten =
+    settleWrittenGoals
+      mctx
+      (idSetOf
+        (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMemberMonosRef.value)
+        Map.empty)
+  recordLiveRoots mctx heldWritten
   judgeQuiescentGoals mctx ()
   refileDeterminedRows mctx ()
   checkCallObligationsU mctx True obUniv mctx.mcCells.implObls.items.value
@@ -1281,8 +1289,8 @@ extendPropParams env ((PropParam x _ _ ty) :: rest) =
 
 -- Records, at the module's end, the variables its non-generalized members still
 -- leave open, for the graph-end drain (`GraphRun.liveRoots`).
-recordLiveRoots : ModuleCtx -> Unit -> Unit
-recordLiveRoots mctx _ =
+recordLiveRoots : ModuleCtx -> List (WrittenContext, UObligation) -> Unit
+recordLiveRoots mctx heldWritten =
   let members = mctx.mcCells.liveMemberMonosRef.value
   let liveIds = dedupI (flatMap (liveVarIdsOf mctx) members)
   if isNonEmptyL liveIds then
@@ -1297,7 +1305,8 @@ recordLiveRoots mctx _ =
     let g = mctx.mcGraph.graphRun
     g.liveRoots :=
       filterMap (findTvarInMonos members) liveIds ++ g.liveRoots.value
-    g.liveGoals := reverseL (liveGoalsOf mctx members) ++ g.liveGoals.value
+    g.liveGoals :=
+      reverseL (liveGoalsOf mctx members heldWritten) ++ g.liveGoals.value
     if isNonEmptyL numRoots then
       g.liveNumRoots := numRoots ++ g.liveNumRoots.value
       g.liveNumGoals :=
@@ -1312,31 +1321,37 @@ recordLiveRoots mctx _ =
 -- The module's held goals that a live root still leaves open, in the order they
 -- were held, each under the first of [members] whose type mentions one of its live
 -- variables.  A goal a later group grounded is the module's obligation check's.
-liveGoalsOf : ModuleCtx -> List Mono -> List LiveGoal
-liveGoalsOf mctx members =
+-- [heldWritten] are the ones a written context has still to give.
+liveGoalsOf : ModuleCtx ->
+  List Mono ->
+  List (WrittenContext, UObligation) ->
+  List LiveGoal
+liveGoalsOf mctx members heldWritten =
   let mid = mctx.mcCells.currentModuleRef.value
   let owners = memberOfIds mctx members
-  filterMap
-    ((rigidIds, window, o) =>
-      let ids = flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)
+  let openIds = o => flatMap monoUnboundIds (uOblArgs mctx.mcGraph o)
+  let held =
+    verdict o =>
       map
         (k => LiveGoal {
           lgModule = mid,
           lgBinding = k,
-          lgRigidIds =
-            fold
-              (acc i =>
-                if IdMap.has i owners then
-                  omDelete (intToString i) acc
-                else
-                  acc)
-              rigidIds
-              ids,
-          lgWindow = window,
+          lgVerdict = verdict,
           lgGoal = o,
         })
-        (findMap (i => IdMap.get i owners) ids))
-    (reverseL mctx.mcCells.heldLiveGoalsRef.value)
+        (findMap (i => IdMap.get i owners) (openIds o))
+  let withoutLive =
+    ids rigidIds =>
+      fold
+        (acc i =>
+          if IdMap.has i owners then omDelete (intToString i) acc else acc)
+        rigidIds
+        ids
+  filterMap
+      ((rigidIds, window, o) =>
+        held (HeldUndetermined (withoutLive (openIds o) rigidIds) window) o)
+      (reverseL mctx.mcCells.heldLiveGoalsRef.value)
+    ++ filterMap ((ctx, o) => held (HeldWritten ctx) o) heldWritten
 
 -- Each live variable of [members] under the index of the first member whose type
 -- mentions it.
@@ -1777,25 +1792,23 @@ processSCC outer sigs grouped0 members =
   determineByUniqueInstance env.teDyn.dcModule unownedIds groupObls
   -- Signed members' contexts are what callers supply, so a body that needs more would
   -- run with a dictionary nobody passed.
-  checkWrittenContext
-    env.teDyn.dcModule
-    WrittenContext {
-      wcBinder = DeclaredBySignature,
-      wcVarMaps = sigTvMaps,
-      wcVars = protectedSigIds,
-      wcRigid = protectedSigIds,
-      -- An unsigned member poses its goals over a signed one's variables outside
-      -- that signature's scope, and it is the signature that must give them.
-      wcGivens =
-        flatMap
-          (reg =>
-            withKnownSupers
-              env.teDyn.dcModule
-              (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
-          regs,
-      wcReported = gateRefutesSigned env.teDyn.dcModule,
-    }
-    groupObls
+  let writtenContext = WrittenContext {
+    wcBinder = DeclaredBySignature,
+    wcVarMaps = sigTvMaps,
+    wcVars = protectedSigIds,
+    wcRigid = protectedSigIds,
+    -- An unsigned member poses its goals over a signed one's variables outside
+    -- that signature's scope, and it is the signature that must give them.
+    wcGivens =
+      flatMap
+        (reg =>
+          withKnownSupers
+            env.teDyn.dcModule
+            (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
+        regs,
+    wcReported = gateRefutesSigned env.teDyn.dcModule,
+  }
+  checkWrittenContext env.teDyn.dcModule writtenContext groupObls
   let verdicts =
     memberVerdicts
       env2
@@ -1848,6 +1861,7 @@ processSCC outer sigs grouped0 members =
   dropResolvedNumlits env.teDyn.dcModule
   -- The group's own occurrences of the members it just promoted (see
   -- `markRecursiveOccurrences`); Flat marks nothing here.
+  let groupCallsMark = goalsMark env.teDyn.dcModule.mcGraph ()
   let groupedOut = match marking
     Some mm =>
       markRecursiveOccurrences
@@ -1857,6 +1871,16 @@ processSCC outer sigs grouped0 members =
         scopedMembers
         grouped
     None => grouped
+  -- The members' givens are registered by now, so each call is held to the context
+  -- of the member that makes it.
+  checkWrittenContext
+    env.teDyn.dcModule
+    { writtenContext | wcGivens = [] }
+    (flatMap
+      (groupCallGoals env.teDyn.dcModule (name => membersSpanLoc grouped [
+        name,
+      ]))
+      (goalsSince env.teDyn.dcModule.mcGraph groupCallsMark))
   match marking
     Some _ =>
       recordTopGrants
@@ -3241,9 +3265,8 @@ ifaceMethodSlotKeys (_ :: rest) = ifaceMethodSlotKeys rest
 -- resolved discriminating-argument monos — the multi-module analogue of
 -- the shared `resolveArgStamps`. [implDecls] is core + every earlier module +
 -- this module, so a cross-module parametric `requires` element dict resolves; a
--- still-unresolvable case stays RNone (arg-tag fallback).  activeDictVars (the
--- constraint-var → dict-param map registerConstraintRegs built in checkModuleFull)
--- is also still bound, so a tyvar receiver routes RDict.
+-- still-unresolvable case stays RNone (arg-tag fallback).  A goal a
+-- given of the site's scopes states routes RDict (`givenFor`).
 export
 elabModuleStamp : ModuleCtx ->
   String ->

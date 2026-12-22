@@ -1416,9 +1416,7 @@ bareVectorLeads (m :: ms) (v :: vs)
   | otherwise = bareVectorLeads ms vs
 
 -- Map a comparison/equality operator to its Eq/Ord method and stash a pending
--- binop site; non-comparison operators record nothing.  G4: snapshot
--- currentImplBody so resolveBinopSite gates the RDict element-dict route to genuine
--- in-impl-body sites (a top-level operand may collide with stale activeDictVars ids).
+-- binop site; non-comparison operators record nothing.
 recordBinopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordBinopSite mctx node op dref m = match binopMethod op
   Some method =>
@@ -1432,7 +1430,7 @@ recordBinopSite mctx node op dref m = match binopMethod op
         dref
         m
         mctx.mcCells.currentFn.value
-        (SKOp mctx.mcCells.currentImplBody.value)
+        SKOp
         mctx.mcLoc
         (captureScope mctx ())
         (freshEvId mctx ()))
@@ -1481,7 +1479,7 @@ recordBinopGoals mctx node op dref m = match arithDispatchMethod op
           dref
           m
           mctx.mcCells.currentFn.value
-          (SKPredicateOp mctx.mcCells.currentImplBody.value predicate)
+          (SKPredicateOp predicate)
           mctx.mcLoc
           scope
           (freshEvId mctx ()))
@@ -1532,15 +1530,14 @@ export
 recordUnopSite : ModuleCtx -> EvId -> String -> Ref Route -> Mono -> Unit
 recordUnopSite mctx node op dref m = match unopMethod op
   Some method =>
-    let inImpl = mctx.mcCells.currentImplBody.value
     let kind =
       if builtinClassPresent mctx.mcGraph BNum then
-        SKPredicateOp inImpl ClassPredicate {
+        SKPredicateOp ClassPredicate {
           predicateInterface = builtinIfaceRef mctx.mcGraph BNum,
           predicateArguments = [m],
         }
       else
-        SKOp inImpl
+        SKOp
     pushSiteGoal
       mctx.mcGraph
       GKUnopSite

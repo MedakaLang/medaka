@@ -1199,7 +1199,6 @@ ambiguityVarsRef - -- Map keyed by variable id; ids are run-unique
 bodyImplEnvRef W -- one graph-global IE value, not a keyed table of this record
 curEffect - -- stack of effect rows of the walk; not keyed
 currentFn W -- one String; not a table
-currentImplBody W -- one Bool; not a table
 currentImportDefinersRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the defining module
 currentImportOriginsRef W -- OrdMap keyed by the local spelling of this module`s own imports and constrained prelude names to the origin name
 currentLevel W -- one Int; not a table
@@ -1231,6 +1230,7 @@ funConstraintDeclaredMemoRef W -- first-match memo over funConstraintDeclaredRef
 funPredicateSlotsIdxRef W -- first-wins index over funPredicateSlotsRef (the module`s own rows over the cross-module table`s index), same key and scope
 funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s own constrained functions; the cross-module snapshots are the CrossRun rows pinned in check 1, module-qualified
 heldLiveGoalsRef W -- list of goals; not keyed
+heldWrittenGoalsRef W -- list of goals; not keyed
 implObls - -- windowed list of impl obligations; not keyed
 importedSchemeOblsRef W -- OrdMap keyed by the LOCAL spelling of this module`s own imports (a per-module projection)
 indexSubstitutedRef W -- Map keyed by index-variable id; ids are run-unique

@@ -168,6 +168,7 @@ import types.tc_decls.{
 }
 import types.tc_solve.{
   goalsMark,
+  improveAnnotatedGoals,
   improveLocalGoals,
   isLocalAbsName,
   pushLocalDictApp,
@@ -176,7 +177,7 @@ import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   callOblsWindow,
   checkWrittenContext,
-  gateRefutes,
+  gateRefutesSigned,
   declaredPredicateSlots,
   finalizeNumBoundary,
   localNumGuard,
@@ -2610,18 +2611,21 @@ inferAnnot env e ty =
   if omSize declared == 0 then
     ()
   else
+    let goals =
+      wWindow env.teDyn.dcModule.mcCells.implObls oblN0
+        ++ callUOblsWindow env.teDyn.dcModule callN0
+    improveAnnotatedGoals env.teDyn declared goals
     checkWrittenContext
       env.teDyn.dcModule
       WrittenContext {
-        wcBinder = DeclaredByAnnotation,
+        wcBinder = DeclaredByAnnotation (captureScope env.teDyn.dcModule ()),
         wcVarMaps = annotation,
         wcVars = declared,
         wcRigid = declared,
         wcGivens = [],
-        wcReported = gateRefutes env.teDyn.dcModule,
+        wcReported = gateRefutesSigned env.teDyn.dcModule,
       }
-      (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
-        ++ callUOblsWindow env.teDyn.dcModule callN0)
+      goals
   annot
 
 -- An annotated expression is evaluated where it stands, by no call, so a row its

@@ -35,17 +35,16 @@ import types.runtime_ops.{arithmeticTag}
 import types.scopes as Scopes
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import types.solver_contract.{ClassPredicate(..)}
-import types.tc_elab.{builtinClassOfMethod}
-import types.tc_env.{builtinIfaceRef, ieRowsAll, originMethodName}
+import types.tc_env.{
+  builtinClassOfMethod, builtinIfaceRef, ieRowsAll, originMethodName
+}
 import types.tc_mono.{
   monoUnboundIds, monoVecSameGiven, selectionArgKey, tyvarId
 }
 import types.tc_occurrence.{siteCellOf}
 import types.tc_scope.{methodAdmittedHere, methodIfaceHere, methodVisibleHere}
 import types.tc_shadow.{methodCellOf}
-import types.tc_solve.{
-  admittedDeclGoal, localSourceName, recPredicateArgs, reqToObligation
-}
+import types.tc_solve.{admittedDeclGoal, localSourceName, reqToObligation}
 import types.tc_solve_entail.{
   builtinOperandHead, directSuperGoals, occurrenceParamMonos, rowRouteKey,
   selectedRowReqMatch
@@ -157,10 +156,17 @@ rowsByWord mctx =
 -- superinterfaces are read through it, never listed beside it.
 directGivens : ModuleCtx -> List GivenEntry
 directGivens mctx =
-  let given = mctx.mcGraph.graphRun.gGiven.value
+  let store = currentScopeStore mctx.mcGraph ()
+  let here = mctx.mcCells.currentModuleRef.value
+  let declaredHere entry =
+    entry.geProvenance == DirectGiven
+      && (Scopes.scopeFrame
+          store
+          (Scopes.binderScope entry.geBinder)).sfModuleId
+        == here
   filter
-    (entry => entry.geProvenance == DirectGiven)
-    (optionOr [] (omLookup mctx.mcCells.currentModuleRef.value given))
+    declaredHere
+    (flatMap identity (IntMap.values mctx.mcGraph.graphRun.gGiven.value))
 
 -- A name is the parameter's in the elaborated code, so two impls' methods of one name share
 -- it: the scope of a use tells them apart (`givenAt`).
@@ -293,7 +299,7 @@ solvedUses mctx o = match o.oPayload
       (Some (predicateGoal predicate))
       None,
   ]
-  GPSite method m (site@(SKPredicateOp _ predicate)) =>
+  GPSite method m (site@(SKPredicateOp predicate)) =>
     let builtin = builtinOperandHead (isBinopGoal o.oKind) site method m
     [
       siteUse
@@ -304,7 +310,7 @@ solvedUses mctx o = match o.oPayload
         (Some (predicateGoal predicate))
         builtin,
     ]
-  GPSite method m (site@(SKOp _)) =>
+  GPSite method m (site@SKOp) =>
     let iface = map (builtinIfaceRef mctx.mcGraph) (builtinClassOfMethod method)
     let builtin = builtinOperandHead (isBinopGoal o.oKind) site method m
     [
@@ -326,12 +332,12 @@ solvedUses mctx o = match o.oPayload
       (CallConstraint (writtenName app.pdaCallee))
       (dictAppGoals app.pdaMonos app.pdaIfaces app.pdaArgVecs)
       (solvedRoutes o.oDest)
-  GPRecDictApp (RecDictApp _ callee _ mono _ _) =>
+  GPRecDictApp (RecDictApp _ callee _ _ _ _) =>
     slotUses
       Unplaced
       (CallConstraint (writtenName callee))
       (map
-        (recursiveCallGoal mctx mono)
+        slotGoal
         (optionOr
           []
           (lookupPredicateSlots
@@ -486,10 +492,6 @@ dictAppGoals (m :: ms) (iface :: ifaces) vecs =
 namedGoal : IfaceRef -> List Mono -> Option PosedGoal
 namedGoal iface args =
   if iface.irName == "" then None else Some (PosedGoal iface args)
-
-recursiveCallGoal : ModuleCtx -> Mono -> PredicateSlot -> Option PosedGoal
-recursiveCallGoal mctx mono slot =
-  namedGoal slot.psIface (optionOr [] (recPredicateArgs mctx.mcGraph mono slot))
 
 slotGoal : PredicateSlot -> Option PosedGoal
 slotGoal slot = match givenGoal slot

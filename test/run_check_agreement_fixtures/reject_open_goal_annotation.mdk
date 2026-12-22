@@ -1,0 +1,26 @@
+-- An annotation without a context is held to it once `cell`'s type is known.
+interface Cv a b where
+  cv : a -> b -> String
+
+impl Cv Bool Int where
+  cv _ _ = "bool int"
+
+impl Cv Bool Bool where
+  cv _ _ = "bool bool"
+
+impl Cv Int Int where
+  cv _ _ = "int int"
+
+call : Cv c d => c -> d -> String
+call z w = cv z w
+
+-- lint-disable-next-line rule-missing-signature
+cell = Ref None
+
+main =
+  let f : a -> String =
+    x => match cell.value
+      Some y => call x y
+      None => "none"
+  cell := Some 1
+  println (f True)

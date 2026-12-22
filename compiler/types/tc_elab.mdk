@@ -15,7 +15,6 @@ import types.tc_types.{
   setFunConstraintDeclared,
   setMethodPredicateSlots,
   AdmittedAnswer(..),
-  BuiltinClass(..),
   EntailKind(..),
   GrantBinder(..),
   MethodGrantUse(..),
@@ -43,6 +42,7 @@ import types.tc_types.{
 import types.tc_mono.{anyMember}
 import types.tc_state.{dictParamName, interners}
 import types.tc_env.{
+  builtinClassOfMethod,
   builtinClassName,
   builtinClassOrigin,
   declTopFnNames,
@@ -64,13 +64,12 @@ import types.tc_solve.{
   admittedSelection,
   exactReturnRoutes,
   isLocalAbsName,
-  methodPredicateRoutes,
   methodReturnAmbiguousWithoutGiven,
   methodReturnArgs,
   methodReturnResolutionValid,
   noteMethodReturnTrace,
   numericReturnRoute,
-  recRoutes,
+  slotRoutes,
   routesOfMonosTopV,
   solveExactReturnOnce,
 }
@@ -319,25 +318,12 @@ builtinMethodRef gctx method =
       "builtinMethodRef: no identity for the method of an operator or literal"
       ident)
 
-export
-builtinClassOfMethod : String -> Option BuiltinClass
-builtinClassOfMethod "eq" = Some BEq
-builtinClassOfMethod "append" = Some BSemigroup
-builtinClassOfMethod m
-  | contains m ["compare", "lt", "gt", "lte", "gte"] = Some BOrd
-  | contains m ["add", "sub", "mul", "div", "rem", "negate", "fromInt"] =
-    Some BNum
-  | otherwise = None
-
 -- D3a/D3b-1: stamp each queued arg-position route from its now-resolved
--- discriminating arg mono.  D3b-1 first: a mono pinned to an impl's `requires`
--- element tyvar (registered in activeDictVars by registerImplRequires) → the
--- element dict param RDict $dict_<method>_<slot> — the ARGUMENT-position analogue
--- of resolveSite's return-position RDict.  Else (D3a): a concrete head
--- (Int/String/Float/… or any ADT tycon) → a static `RKey tag …`, and when that
--- head names a parametric impl WITH a requires, fill the impl-dicts ref so the
--- call threads the element dict (concrete element → RKey Int; a recursive element
--- of the SAME parametric type → RDict forwarding the in-scope dict param).  A
+-- discriminating arg mono.  A given in scope that states the goal answers it as a dict
+-- parameter (RDict); an impl's `requires` is one, `$dict_<method>_<slot>`.  Else a concrete
+-- head (Int/String/Float/… or any ADT tycon) → a static `RKey tag …`, and when that head
+-- names a parametric impl with a `requires`, fill the impl-dicts ref so the call threads
+-- the element dict (concrete element → RKey Int; an element a given answers → RDict).  A
 -- still-unsolved free type variable → left RNone (the emitter arg-tag-dispatches).
 export
 resolveArgStamps : SiteCtx -> List PendingEntry -> Unit
@@ -541,7 +527,7 @@ resolveArithSite dref m = match !dref
   _ => ()
 
 -- A thin adapter over `entail` (EKOp kind).  `entail`'s ladder IS this
--- resolver's ladder: assum = opDictVarOf → RDict; inst = stampOpRouteVal (builtin head →
+-- resolver's ladder: assum = the given that states the operator's class at the operand → RDict; inst = stampOpRouteVal (builtin head →
 -- RNone; else RKey with the element reqs PACKED in, so `snd` is empty and no separate
 -- implRef exists); fallback = RNone.  Op-site route cells are minted `RNone`-seeded
 -- (`mintOpSite`), and the mark pass mints each site once, so the two do-nothing arms
@@ -552,12 +538,11 @@ resolveOpSite : SiteCtx ->
   String ->
   Ref Route ->
   Mono ->
-  Bool ->
   String ->
   ScopeId ->
   Unit
-resolveOpSite sx isBinop method tagRef operandMono inImpl encl scope =
-  match fst (entail sx method operandMono encl scope (EKOp isBinop inImpl))
+resolveOpSite sx isBinop method tagRef operandMono encl scope =
+  match fst (entail sx method operandMono encl scope (EKOp isBinop))
     RNone => ()
     route => tagRef := route
 
@@ -567,20 +552,13 @@ resolvePredicateOpSite : SiteCtx ->
   String ->
   Ref Route ->
   Mono ->
-  Bool ->
   ClassPredicate ->
   String ->
   ScopeId ->
   Unit
-resolvePredicateOpSite sx isBinop method tagRef operandMono inImpl predicate encl scope =
+resolvePredicateOpSite sx isBinop method tagRef operandMono predicate encl scope =
   match (fst
-    (entail
-      sx
-      method
-      operandMono
-      encl
-      scope
-      (EKPredicateOp isBinop inImpl predicate)))
+    (entail sx method operandMono encl scope (EKPredicateOp isBinop predicate)))
     RNone => ()
     route => tagRef := route
 
@@ -594,7 +572,7 @@ resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
 resolveMethodDicts _sx [] = ()
 resolveMethodDicts sx (pending :: rest) =
   pending.pmdRoutesRef :=
-    methodPredicateRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots
+    slotRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots
   resolveMethodDicts sx rest
 
 -- fill each constrained-fn call site's routes: one route per constraint mono.  A
@@ -617,20 +595,21 @@ resolveDictApps sx (app :: rest) =
   resolveDictApps sx rest
 
 -- A deferred recursive call records one route per the CALLEE's constraint slot
--- (matching the dict params dict_pass prepends to its def), each forwarding the
--- ENCLOSING fn's own dict param.  Run after inference, when `funPredicateSlotsRef` is
+-- (matching the dict params dict_pass prepends to its def).  The callee is monomorphic
+-- inside its group, so a slot's predicate is the goal as it stands, answered like any
+-- other: by the enclosing function's given that states it.  Run after inference, when `funPredicateSlotsRef` is
 -- fully populated.
 export
 realizeRecDictApps : SiteCtx -> List RecDictApp -> Unit
 realizeRecDictApps _sx [] = ()
-realizeRecDictApps sx ((RecDictApp routesRef callee encl mono scope _) :: rest) =
+realizeRecDictApps sx ((RecDictApp routesRef callee encl _ scope _) :: rest) =
   let slots =
     optionOr
       []
       (lookupPredicateSlots
         callee
         sx.sxModule.mcCells.funPredicateSlotsIdxRef.value)
-  let routes = recRoutes sx encl scope mono slots
+  let routes = slotRoutes sx encl scope slots
   routesRef := routes
   realizeRecDictApps sx rest
 

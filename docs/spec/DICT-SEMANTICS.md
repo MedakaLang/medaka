@@ -385,9 +385,26 @@ Notes.
 
 - **`assum`** is dictionary-variable use: a constraint already in scope is
   witnessed by its bound variable. This is the rule that makes a constrained
-  function *receive* rather than *rebuild* its evidence.
+  function *receive* rather than *rebuild* its evidence. An assumption answers
+  only the goal it equals: the same interface declaration, and the same type at
+  every argument position, effect rows included. `Eq (Option a)` does not answer
+  `Eq a`, nor `Eq a` the goal `Eq (Option a)`; `Cv a Bool` does not answer
+  `Cv a Int`; and `Debug a` does not answer an `==` at `a`, whatever order a
+  context lists them in (`test/engine_fixtures/given_operator_predicate.mdk`,
+  `test/run_check_agreement_fixtures/reject_given_other_argument.mdk`). A goal
+  no assumption equals goes on to `inst`. An authority qualifier does not take part
+  in that choice: an assumption that differs from the goal in nothing else is the one
+  the goal is held to, and is rejected there unless its dictionary holds at the
+  goal's authority too. The assumptions also answer the selected
+  instance's own context
+  (`test/run_check_agreement_fixtures/accept_given_reduced_through_instance.mdk`).
 - **`super`** is pure projection into the nested record — never a re-resolution.
-  It is the formal meaning of `requires` on an interface.
+  It is the formal meaning of `requires` on an interface. `super(C)` is a set of
+  predicates, not of interfaces: `interface C a b requires R a, R b` has two
+  superinterfaces, each owed where a `C` dictionary is built and each projected
+  from one that is given
+  (`test/run_check_agreement_fixtures/reject_super_second_argument.mdk`,
+  `test/run_check_agreement_fixtures/accept_super_second_argument.mdk`).
 - **`inst`** is the only rule that *builds* a fresh dictionary. It selects the
   goal's **unique most-specific matching instance** `I` and resolves to *`I`'s*
   evidence: it recursively discharges **`I`'s own
@@ -594,7 +611,9 @@ One rule, two rejections:
   `requires S (List a)` gives `S (List a)` as written rather than reducing it to an
   undeclared `S a`), and otherwise an instance reduces a goal with a constructed
   argument, with `c̄` rigid in its matcher, as a signature's variables are
-  (`Pick a Int Int` is not reduced by `impl Pick x x x`). A goal whose arguments
+  (`Pick a Int Int` is not reduced by `impl Pick x x x`). The goal is read at its
+  final type, a literal's defaulted one included
+  (`test/run_check_agreement_fixtures/accept_impl_requires_literal.mdk`). A goal whose arguments
   are all type variables is never reduced by an instance, exactly as in a
   signature's body: it is its own residual, so a blanket `impl Describe a` does not
   answer `Describe c` for a head variable `c`, and only a given does. The
@@ -748,7 +767,10 @@ is held the same way, at its binder's close:
   its site with `T-MISSING-CONSTRAINT` when the body closes, unless the method's
   own `=>` context gives it, closed under superinterfaces as a signature's is
   (`test/dict_fixtures/sig-var-rigid-method-var.mdk`,
-  `test/dict_fixtures/method-given-through-super.mdk`).
+  `test/dict_fixtures/method-given-through-super.mdk`). Nor does such an instance
+  compete with the one that is generic in the variable: `impl Cv (W a) a` does not
+  make `Cv b (R Int)` ambiguous beside `impl Cv a (R b)`
+  (`test/run_check_agreement_fixtures/accept_method_context_reduced.mdk`).
 - A variable written in an expression annotation, for the annotated expression:
   a goal of the expression that an instance answers only by binding one is
   rejected at its site (`test/dict_fixtures/sig-var-rigid-annotation-var.mdk`).
@@ -992,7 +1014,12 @@ Reading.
   fresh entailment. Re-resolving instead rebuilds a divergent or duplicated
   dictionary at each recursive step (non-termination, or evidence that disagrees
   with the caller's). A mutually-recursive group shares **one** `λ d̄.` prefix
-  over the whole group.
+  over the whole group. A member with an ascribed signature is `gen-sig`'s, so its
+  prefix is its own `Q_sig`: where it calls an unsigned member, that member's
+  inferred predicates are goals `Q_sig` must entail, and a predicate it does not
+  entail is `T-MISSING-CONSTRAINT`
+  (`test/run_check_agreement_fixtures/reject_group_call_undeclared.mdk`,
+  `test/run_check_agreement_fixtures/accept_group_call_declared.mdk`).
 
 - **`gen-sig`** is `gen` for a binding carrying an **ascribed signature** (#619).
   The distinction from `gen` is which set becomes the binding's principal context.
@@ -1017,6 +1044,18 @@ Reading.
       `Thenable requires Applicative`). Merging it in — the pre-#619 behaviour —
       was sound but produced a redundant `(Applicative m, Thenable m) ⇒` display
       and propagated a superclass-redundant predicate to every caller.
+  The side condition is judged on the goal's final type. A goal over a declared
+  variable can also mention a variable that is open when the binding closes, such
+  as the element type of a top-level `Ref None`; it is judged again once nothing
+  is left to bind that variable, at the end of the module or, for a variable the
+  importing modules can still ground, of the graph. What is still open there is
+  chosen by no one: such a goal is undetermined (§6.2 T4), and the hole it leaves in
+  the evidence is the reject. A method's context and an expression annotation are
+  judged the same way, an annotation's goals once improvement (§3) has run on them
+  (`test/run_check_agreement_fixtures/reject_open_goal_undeclared.mdk`,
+  `test/run_check_agreement_fixtures/accept_open_goal_declared.mdk`,
+  `test/run_check_agreement_fixtures/reject_open_goal_annotation.mdk`,
+  `test/run_check_agreement_fixtures/reject_improved_goal_annotation.mdk`).
   When `Q_sig` is empty the rule degenerates to the ordinary monomorphic-signature
   case, and `gen-sig` still fires (a signed binding with no `⇒` has principal
   context `∅`, so a body that infers **any** predicate on `ā` is rejected — the
@@ -3212,8 +3251,8 @@ not this paragraph.
 | Clause | Stage / site | What it enforces | **Keying assumption** |
 |---|---|---|---|
 | §2 evidence representation (word + requires + supers) | `compiler/eval/eval.mdk:168` `VDict String (List (Value e)) (List (Value e))` (word, reqs, supers); `compiler/frontend/ast.mdk:1125` `RKey String (List Route) (List Route)` (word, reqs, supers) | the runtime/IR shape of evidence — one dict per instance, carrying both its required sub-evidence and its own resolved superclass evidence as real fields, not a flat trailing slot | ✅ LANDED (#993/#679, un-widening the arity): a dict is `[word | req_1..n | super_1..m]`. Supers are a field of the route/value itself, resolved once at construction (`inst`, row below) and never re-derived; a super is read back by PROJECTING that field (`RProj`, §3 `super` row below), not by re-entailing. The former flat-appended-slot layout (`expandSupersTable`) is deleted |
-| §3 `assum` | `entailAssum`/`entailAssumVar`/`entailAssumRoute`, `compiler/types/tc_solve_entail.mdk` | an in-scope `=>` dict is used directly, never rebuilt | keyed on the call site's **enclosing binding's** dict-variable name (`activeDictVarOfEncl`/`activeDictVarOf`, via `encl`), not on predicate identity — assumes at most one matching in-scope dict per predicate per enclosing binding |
-| §3 `super` | A registered predicate's supers push `ProjectedGiven binder path` (`registerFunPredGivenSlots`, `compiler/types/tc_solve_givens.mdk`), read back as `SemanticGiven (SuperclassEvidence parent path)` and lowered by `givenEvidenceBinder`; at the call site the super is emitted as `RProj route path` (`compiler/frontend/ast.mdk:1125`), a projection into the constructed dictionary's own `supers` field | superclass access as evidence-DAG projection: a given's super is never a fresh given, only `SuperclassEvidence`'s parent-binder-plus-path answered from the projecting given's own evidence, materialized at runtime by indexing that dictionary's `supers` list | ✅ LANDED (owner ruling D4, 2026-09-26, un-widening #679/#993): the dict-VALUE representation now carries its supers as a real field (`VDict word reqs supers`), so `RProj` projects that field directly — no second `entail`, no appended dictionary slot. `LegacySuperclassAlias` (a super registered as its own given) and the flat-slot layout (`expandSupersTable`/`expandSupersVecs`) are both deleted |
+| §3 `assum` | `givenFor`, `compiler/types/tc_solve_givens.mdk`, asked by `entailAssum`, `compiler/types/tc_solve_entail.mdk` | an in-scope `=>` dict is used directly, never rebuilt | keyed on the whole predicate (`slotStates`: the interface's declaration and every argument) over the givens of the goal's scope chain |
+| §3 `super` | A registered predicate's supers push `ProjectedGiven binder path` (`registerSlotPredGivens`, `compiler/types/tc_solve_givens.mdk`), read back by `givenFor` as `SuperclassEvidence parent path` and lowered by `givenEntryRoute`; at the call site the super is emitted as `RProj route path` (`compiler/frontend/ast.mdk:1125`), a projection into the constructed dictionary's own `supers` field | superclass access as evidence-DAG projection: a given's super is never a fresh given, only `SuperclassEvidence`'s parent-binder-plus-path answered from the projecting given's own evidence, materialized at runtime by indexing that dictionary's `supers` list | ✅ LANDED (owner ruling D4, 2026-09-26, un-widening #679/#993): the dict-VALUE representation now carries its supers as a real field (`VDict word reqs supers`), so `RProj` projects that field directly — no second `entail`, no appended dictionary slot. `LegacySuperclassAlias` (a super registered as its own given) and the flat-slot layout (`expandSupersTable`/`expandSupersVecs`) are both deleted |
 | §3 specificity `⊑` / `min⊑` | `pickMostSpecificEntry` → `findMostSpecificEntry`; `tySubsumesV`; `matchStep`; `ieSelectRowByIface` (all `compiler/types/tc_mono.mdk`, `compiler/types/tc_solve_entail.mdk` — **symbol names only**, for the non-monotone-drift reason the C1 row below gives at length) | the unique most-specific matching instance | ✅ **The no-unique-minimum arm is a HARD REJECT since #1155 / F-3c (2026-08-01)** — `reportAmbiguousOverlap` pushes a located `T-AMBIGUOUS-INSTANCE` naming the goal and every competing impl head. This cell read *"it falls back to the head of the list (the pre-existing first-match behaviour) rather than signalling ambiguity"*, which is now true only of the residue below. ⚠️ **The residue is real and deliberate: the reject is gated on the goal being CLOSED** (`goalsClosed` — ground, or every free variable quantified by an enclosing scheme, i.e. §6.2 T3's class), because T4 defers a goal still carrying an unbound metavariable rather than deciding it. At a NON-closed goal the arm still silently returns the head of the list. Closing that is T4's work, not the selector's — and it is currently **unreachable**, see the C1 row and `test/MUST-FAIL-NOT-PINNABLE.txt` (#1155). ⚠️ The arm still RETURNS the first match after reporting: the program is rejected by the sticky-error channel, so no route moves and the rejected program's emitted IR is unchanged |
 | §3 `inst` | `entailInst`, `compiler/types/tc_solve_entail.mdk`, via `keyForSite` → `pickMostSpecificEntry` | fresh dictionary construction at the `min⊑` instance, recursively discharging its own context | goal keyed by `ifaceParamMonos`'s **full param-mono vector** (the #609 fix, code comment 11971-11978) — shares ONE binding between the method route and its own `requires`-context routes so both arms pick the same impl (closes the C2 "same-impl" hazard) |
 | §3 precedence (`assum`/`super` before `inst`) | `entail`, `compiler/types/tc_solve_entail.mdk` | in-scope evidence wins over instance construction | tries `entailAssum` first, falls to `entailInst` only on `None` |

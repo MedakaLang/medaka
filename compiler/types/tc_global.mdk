@@ -135,7 +135,6 @@ import types.tc_env.{
   ceRowTyparams,
   ceSlotKindsAt,
   kindOfParams,
-  constraintSlotDispatchVar,
   declGradedScope,
   extendVars,
   ieRowInst,
@@ -190,12 +189,12 @@ import types.tc_decls.{
 }
 import types.tc_solve_givens.{
   givenAnswers,
+  knownPredicateSlot,
   methodLevelPredicateSlots,
+  predicateSlotKnownArgs,
   predicateSlotKnownSupers,
   publishMethodPredGivens,
-  registerFunPredGiven,
-  registerImplMethodDicts,
-  registerMethodDictSlots,
+  registerSlotPredGivens,
   stateContext,
 }
 import types.tc_solve_entail.{
@@ -249,7 +248,9 @@ import types.tc_grants.{
 }
 import types.tc_occurrence.{mkMethodOccObl, noteDeclaration}
 import types.tc_groups.{exprLoc, nestedRequireGoals, sccProtectedSignatureIds}
-import types.tc_infer.{appArgLoc, inferBindingChecked, valueSpanLoc}
+import types.tc_infer.{
+  appArgLoc, declareRigidVars, inferBindingChecked, valueSpanLoc
+}
 import types.scopes.{DefaultBodyIdentity(..), ScopeOwner(..)}
 import frontend.ast.{
   implIfaceLoc,
@@ -1551,7 +1552,7 @@ implHeadParametric _ = False
 -- (Ord.lt/gt/min/max, Foldable.length/isEmpty, Filterable.filter, …) would
 -- silently accept a bad default body.  The constrained branch still registers dict slots (needed
 -- for the emit/dict path); the unconstrained branch only type-checks — safe on
--- the plain-check path (activeDictVars mutation is harmless; reset by `freshModuleCtx`).
+-- the plain-check path (the givens registered are harmless; reset by `freshModuleCtx`).
 export
 inferDefaultBodies : TcEnv -> List Decl -> Unit
 inferDefaultBodies _env [] = ()
@@ -1826,6 +1827,15 @@ inferPlainImpl env ce cur iface tys methods source =
   inferImplMethods env ce cur iface implTvMap headSig headMonos [] scopedMethods
   exitLevel env.teDyn.dcModule ()
   checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
+  declareImplHead env.teDyn.dcModule implTvMap
+
+-- Once an impl's bodies are checked, its head's variables are its uses' to choose, and
+-- rigid in every instance-head matcher.
+declareImplHead : ModuleCtx -> List (String, Mono) -> Unit
+declareImplHead mctx implTvMap =
+  declareRigidVars
+    mctx
+    (map (r => intToString (snd r)) (implHeadTypeVarRoots implTvMap))
 
 -- Says of each method's scope what the impl's head calls it (`noteDeclaration`).
 noteImplMethods : ModuleCtx ->
@@ -1844,7 +1854,7 @@ noteImplMethods mctx implTvMap tys source methods =
 -- shared between the head (`List a`) and the requires (`Iface a`) so the body's
 -- inner method ref unifies its discriminating var to the head's `a`; infer each
 -- method body against the method type instantiated at the head; THEN register the
--- requires' post-unification ids in activeDictVars keyed to `$dict_<method>_<slot>`.
+-- requires as givens of each body's scope, the parameters `$dict_<method>_<slot>`.
 inferRequiresImpl : TcEnv ->
   List String ->
   ClassEnv ->
@@ -1887,6 +1897,7 @@ inferRequiresImpl env rpNames ce cur iface tys reqs methods source =
     scopedMethods
   exitLevel env.teDyn.dcModule ()
   checkHeadVarsEscaped env.teDyn.dcModule iface implTvMap headSig
+  declareImplHead env.teDyn.dcModule implTvMap
 
 scopeImplMethods : ModuleCtx ->
   IfaceRef ->
@@ -1964,9 +1975,8 @@ inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
 -- body-local numeric boundary and publish the method-level givens.  Each step at
 -- which the kinds differ reads [kind] explicitly, and no flag governs two
 -- unrelated steps.  In order:
---   * scope and currentFn: `openMethodBodyScope`; an impl body also sets
---     currentImplBody and resets currentFn to "" afterwards, where a default body
---     restores the caller's.
+--   * scope and currentFn: `openMethodBodyScope`; an impl body resets currentFn to ""
+--     afterwards, where a default body restores the caller's.
 --   * instantiation: `instantiateMethodBody`.  A default body's rigidity reads the
 --     same instantiation as its body and forcing row; a second signature would
 --     disconnect force-only variables from the body being checked (guard fixture:
@@ -1982,7 +1992,8 @@ inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
 --   * the numeric channel: an impl body intersects the head and declared-dictionary
 --     roots and checks its head's numeric prerequisites; a default body's surviving
 --     roots are its declared type's.
---   * givens: `registerMethodBodyGivens`.
+--   * givens: `publishMethodPredGivens`, and a default body's receiver
+--     (`registerReceiverGiven`).
 inferMethodBody : TcEnv ->
   IfaceRef ->
   MethodBodyKind ->
@@ -1999,19 +2010,9 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   let bodyLevel = env.teDyn.dcModule.mcCells.currentLevel.value
   let bodyScope = openMethodBodyScope env.teDyn.dcModule iface mname kind
   let savedCurrentFn = env.teDyn.dcModule.mcCells.currentFn.value
-  -- currentFn = the method name (NOT "") so arg-/return-position sites in THIS
-  -- body record `encl = mname`.  registerImplRequires keys every method of an impl
-  -- under the SAME impl tyvar id (`impl Ord (List a)` registers `a` once per
-  -- compare/lt/min/max/…), so the global first-match route resolution returns the
-  -- LAST-registered method's `$dict_<m>_<slot>` for ALL bodies — corrupting e.g.
-  -- compare's element dispatch to `$dict_max_0` (unbound in compare's scope).  With
-  -- encl = mname, activeDictVarOfEncl/argImplDictRoutesForEncl prefer THIS method's
-  -- own `$dict_<mname>_<slot>`.  Pre-specialization each Ord impl defined only
-  -- compare so there was no collision; universal default specialization exposes it.
+  -- currentFn = the method name (NOT ""), so the sites in this body record
+  -- `encl = mname`.
   env.teDyn.dcModule.mcCells.currentFn := mname
-  match kind
-    ImplBody _ => env.teDyn.dcModule.mcCells.currentImplBody := True
-    DefaultBody => ()
   -- #518: window this body's newly-added obligations, exactly as processLetGroup /
   -- `checkBodyImpl` does for a let-group, so the Num defaulting below is scoped to
   -- THIS method and can never touch an already-generalized outer var.
@@ -2178,18 +2179,6 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         survivingNumIds
         addedObls
     DefaultBody => ()
-  match kind
-    ImplBody site =>
-      checkImplHeadPrerequisites
-        env.teDyn.dcModule
-        subject
-        iface
-        site
-        inst
-        mty
-        addedObls
-        addedCallObls
-    DefaultBody => ()
   exitLevel env.teDyn.dcModule ()
   checkMethodVarsEscaped
     env.teDyn.dcModule
@@ -2246,14 +2235,23 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
   -- improved and determined once more.
   improveByUniqueImpl env.teDyn bodyRigidIds bodyObls
   determineByUniqueInstance env.teDyn.dcModule bodyRigidIds bodyObls
+  match kind
+    ImplBody site =>
+      checkImplHeadPrerequisites
+        env.teDyn.dcModule
+        subject
+        iface
+        site
+        inst
+        mty
+        addedObls
+        addedCallObls
+    DefaultBody => ()
   -- The method signature's own variables are held at the body's close as a
   -- top-level signature's are at its group's.  A goal that fixes a head variable is
   -- W3-inst's (`checkImplHeadPrerequisites`), so only these are held.  The method's
   -- own `=>` context is given in the body's scope, with its supers, before they are
-  -- (`publishMethodPredGivens`), so the check reads it through `goalGivenAt`.  They
-  -- do not join `declaredSigVarIds`: the module-end verdict on a default body's
-  -- open goal reads the instances its receiver variables reach
-  -- (`test/dict_fixtures/undetermined-method-goal-default-body.mdk`).
+  -- (`publishMethodPredGivens`), so the check reads it through `goalGivenAt`.
   let headSig = match kind
     ImplBody site => [(mname, mty, site.ibImplTvMap)]
     DefaultBody => []
@@ -2269,10 +2267,7 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         wcRigid = bodyRigidIds,
         wcGivens =
           methodBodyGivens env.teDyn.dcModule iface kind params mty inst,
-        wcReported =
-          goal vector =>
-            gateRefutes env.teDyn.dcModule goal vector
-              || headCheckReports env.teDyn.dcModule kind goal vector,
+        wcReported = gateRefutes env.teDyn.dcModule,
       }
       bodyObls
   rejectUndeterminedVectors
@@ -2283,17 +2278,27 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
     (callUOblsWindow env.teDyn.dcModule callN0
       ++ nestedRequireGoals env.teDyn.dcModule bodyRigidIds omEmpty bodyObls)
   rejectWithheldAmbiguity env.teDyn.dcModule bodyRigidIds withheld bodyObls
-  registerMethodBodyGivens
-    env.teDyn.dcModule.mcGraph
-    iface
-    kind
-    params
-    mty
-    inst
-    bodyScope
-  match kind
-    ImplBody _ => env.teDyn.dcModule.mcCells.currentImplBody := False
+  -- From here on every instance-head matcher holds the method's own variables rigid, as
+  -- `declareImplHead` does an impl head's.  A default body's receiver variables do not
+  -- join them: the module-end verdict on its open goal reads the instances they reach
+  -- (`test/dict_fixtures/undetermined-method-goal-default-body.mdk`).
+  let receiverIds = match kind
+    ImplBody _ => omEmpty
     DefaultBody =>
+      monoRootIdSet
+        (predicateSlotKnownArgs (receiverSlot iface params inst).psArgs)
+  declareRigidVars
+    env.teDyn.dcModule
+    (filter (i => not (omHasKey i receiverIds)) (omKeys methodVarIds))
+  match kind
+    ImplBody _ => ()
+    DefaultBody =>
+      registerReceiverGiven
+        env.teDyn.dcModule.mcGraph
+        iface
+        params
+        inst
+        bodyScope
       noteDeclaration env.teDyn.dcModule bodyScope inst.mbiNamedVars None
   let restoredFn = match kind
     ImplBody _ => ""
@@ -2397,23 +2402,15 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
     mbiSurvivors = extraMap,
     mbiDeclared = declaredVarMonos extraMap effMap,
     mbiNamedVars = mtvs,
-    mbiDictSlots = [],
-    mbiTypeSubst = [],
   }
 -- A default body: the interface's own scheme for the method, instantiated once.
 -- #822: [dscope] is the declaration-derived graded scope the method's scheme was
 -- built under (inferOneIfaceDefaults → methodSchemesPure), so a default body of a
 -- graded method sees its Row slots as rows, not as tyvars.
--- The constraint slot ids AND the instantiation MUST come from the SAME
--- sigToSchemeTvs build of this method's type.  Reading the ids from
--- methodPredicateSlotsRef (filled by a separate method-row build with its own
--- fresh tyvar ids) and instantiating an unrelated methodSchemesPure scheme gave ids
--- that did not appear in the instantiation subst → registerOneMethodDict's
--- `lookupAssocI id subst` returned None → activeDictVars got no entry → the in-body
--- `empty`/`++` routed RNone → eval's `++` saw a non-monoid acc and panicked
--- ('++' requires Semigroup).
+-- The named variables the method's context is read over and the instantiation must come
+-- from the same sigToSchemeTvs build of this method's type.
 -- The effect variables and authority binders are read off the same substitution.
-instantiateMethodBody mctx DefaultBody typarams mty dscope =
+instantiateMethodBody mctx DefaultBody _ mty dscope =
   let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx dscope mty
   let descriptor = instantiateMethodTracked mctx scheme
   let subst = descriptor.mtiSubstitution.misTypeSubst
@@ -2427,8 +2424,6 @@ instantiateMethodBody mctx DefaultBody typarams mty dscope =
     mbiSurvivors = survivors,
     mbiDeclared = declaredVarMonos survivors instanceVars,
     mbiNamedVars = instantiateNamedMonos mctx.mcGraph tvs subst,
-    mbiDictSlots = methodConstraintSlotIds typarams mty tvs,
-    mbiTypeSubst = subst,
   }
 
 -- A scheme's table at one instantiation of it.
@@ -2627,51 +2622,27 @@ checkMethodBodyAgainst env iface kind mname mty gscope inst contract loc pats bo
     ImplBody _ => ()
   check
 
--- Publish the method-level dictionary givens after body inference, so each
--- constraint var's id is its SURVIVING (normalized) union-find root — the same id
--- an in-body return-position site (`pure []`, `empty`, `++`) normalizes to
--- (activeDictVarOf reads that root).  Registering BEFORE inference recorded the
--- pre-unification id, the in-body site could become the surviving root instead,
--- and the route fell to RNone.  Mirrors registerImplRequires's ordering.
---   * the scalar slots: an impl body registers them by name over its tv map
---     (registerImplMethodDicts), a default body by slot id over its instantiation
---     (registerMethodDictSlots);
---   * the predicate-keyed twin, from this very instantiation, into the lexical
---     given registry before route resolution — a complete request miss is
---     terminal, so this carrier is not optional.  `inferMethodBody` publishes it
---     earlier, once the body's goals are settled (`publishMethodPredGivens`);
---   * a default body's receiver: the body answers for whichever instance inherits
---     it, so a sibling or superclass call inside it is discharged by the
---     receiver's evidence (directly, or projected onto a super) instead of being
---     left for an engine to select.  The binder is no parameter of the body — see
---     `defaultReceiverDict`.
+-- A default body answers for whichever instance inherits it, so a sibling or superclass
+-- call inside it is discharged by the receiver's evidence (directly, or projected onto a
+-- super) instead of being left for an engine to select.  The binder is no parameter of
+-- the body (`defaultReceiverDict`).
 receiverSlot : IfaceRef -> List String -> MethodBodyInstance -> PredicateSlot
 receiverSlot iface params inst =
   knownPredicateSlot
     iface
     (map (tp => optionOr (TRigid tp) (lookupAssoc tp inst.mbiNamedVars)) params)
 
-registerMethodBodyGivens : GraphCtx ->
+registerReceiverGiven : GraphCtx ->
   IfaceRef ->
-  MethodBodyKind ->
   List String ->
-  Ty ->
   MethodBodyInstance ->
   ScopeId ->
   Unit
-registerMethodBodyGivens gctx iface kind params mty inst scope =
-  match kind
-    ImplBody _ =>
-      registerImplMethodDicts gctx scope params mty inst.mbiNamedVars
-    DefaultBody =>
-      registerMethodDictSlots gctx scope 0 inst.mbiDictSlots inst.mbiTypeSubst
-  match kind
-    DefaultBody =>
-      registerFunPredGiven
-        gctx
-        (receiverSlot iface params inst)
-        (Scopes.binderAt scope defaultReceiverOrdinal)
-    ImplBody _ => ()
+registerReceiverGiven gctx iface params inst scope = registerSlotPredGivens
+  gctx
+  scope
+  defaultReceiverOrdinal
+  [receiverSlot iface params inst]
 
 -- the first source span inside an impl-method body, for locating T-EFFECT-LAUNDER
 -- at the offending body rather than the shared interface signature.  Peels the
@@ -2934,7 +2905,8 @@ narrowedImplHead iface site =
 -- with the head variables free is left to the obligation gate's no-impl verdict only
 -- when the gate decides it (`allConcreteHeads`, as `uOblIsDecidableNow` asks).  A
 -- vector the gate defers is a residual here: the head variable it waits on is rigid
--- for the body and never binds, so no later reader judges it.
+-- for the body and never binds, so no later reader judges it.  A residual that mentions a
+-- variable of the method's own signature is the method context's (`checkWrittenContext`).
 checkImplHeadPrerequisites : ModuleCtx ->
   String ->
   IfaceRef ->
@@ -2949,21 +2921,24 @@ checkImplHeadPrerequisites mctx subject iface site inst mty addedObls addedCallO
     [] => ()
     roots =>
       let givens = implBodyGivens mctx iface site inst mty
+      let methodIds = sccProtectedSignatureIds [("", mty, inst.mbiSurvivors)]
       let goals =
         flatMap (oblPredOf mctx.mcGraph) addedObls
           ++ flatMap callPredOf addedCallObls
       fold
-        (_ g => checkImplHeadGoal (siteFor mctx) subject roots givens g)
+        (_ g =>
+          checkImplHeadGoal (siteFor mctx) subject roots methodIds givens g)
         ()
         goals
 
 checkImplHeadGoal : SiteCtx ->
   String ->
   List (String, Int) ->
+  OrdMap Unit ->
   List PredicateSlot ->
   (IfaceRef, List Mono, Option Loc) ->
   Unit
-checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
+checkImplHeadGoal sx subject roots methodIds givens (iface, ds, loc) =
   let args = map normalize ds
   let rootIds = map snd roots
   if any (i => elem i rootIds) (flatMap monoUnboundIds args) then
@@ -2979,28 +2954,15 @@ checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
             && not (answeredOnlyByBindingHead sx.sxModule headIds goal vector))
         iface
         args
+    let ofMethod =
+      leaf =>
+        anyList
+          (i => omHasKey (intToString i) methodIds)
+          (flatMap monoUnboundIds (snd leaf))
     fold
       (_ leaf => reportImplHeadResidual sx.sxModule subject roots loc leaf)
       ()
-      leaves
-
--- `reportImplHeadResidual` reports this goal, which mentions a variable of the impl's
--- head and one that is not.
-headCheckReports : ModuleCtx -> MethodBodyKind -> IfaceRef -> List Mono -> Bool
-headCheckReports _ DefaultBody _ _ = False
-headCheckReports mctx (ImplBody site) iface args =
-  let headIds = map snd (implHeadTypeVarRoots site.ibImplTvMap)
-  anyList (i => containsI i headIds) (flatMap monoUnboundIds args)
-    && (answeredOnlyByBindingHead
-        mctx
-        (omFromNames (map intToString headIds) omEmpty)
-        iface
-        args
-      || noInstanceUnifies mctx iface args)
-
-noInstanceUnifies : ModuleCtx -> IfaceRef -> List Mono -> Bool
-noInstanceUnifies mctx iface args =
-  isEmptyL (goalCandidates mctx omEmpty args (goalRows mctx iface args))
+      (filterList (leaf => not (ofMethod leaf)) leaves)
 
 -- What a method body is given: an impl body its head and the contexts written on the
 -- impl and the method, a default body its interface at the receiver and the method's.
@@ -3063,13 +3025,6 @@ constraintPredicateSlot mctx sigVars tvs (Constraint { constraintHead = h, const
     IfaceRef { irName = h, irOrigin = o }
     (map (fromAstTypeE mctx sigVars tvs) cargs)
 
-knownPredicateSlot : IfaceRef -> List Mono -> PredicateSlot
-knownPredicateSlot iface args = PredicateSlot {
-  psIface = iface,
-  psArgs = PSArgsKnown args,
-  psBoundIds = dedupI (flatMap monoTyvarIds args),
-}
-
 -- A residual over head variables alone names the `requires` to add.  One that also
 -- mentions a variable of the body's own has no `requires` to name, so it is
 -- reported when an instance answers it only by fixing a head variable, and as
@@ -3107,7 +3062,8 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
       TImplMissingRequires
       loc
       (implGoalFixesHeadMsg subject pred fixed)
-  else if noInstanceUnifies mctx iface args then
+  else if isEmptyL
+    (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
     reportUndeterminedNoImpl mctx iface args loc
 
 methodLevelConstraintMonos : List String ->
@@ -3120,22 +3076,6 @@ methodLevelConstraintMonos ifaceParams mty tvMap =
       Some m => [m]
       None => [])
     (methodLevelConstraintVarNames ifaceParams mty)
-
-methodConstraintSlotIds : List String -> Ty -> List (String, Mono) -> List Int
-methodConstraintSlotIds typarams x0 tvs = go x0
-  where
-    go (TyConstrained cs t) = flatMap (constraintSlotId typarams tvs) cs ++ go t
-    go (TyEffect _ _ t) = go t
-    go _ = []
-
--- one slot per method-level constraint: the id of its dispatch var
--- (constraintSlotDispatchVar), which the supplied dict narrows by.
-constraintSlotId : List String -> List (String, Mono) -> Constraint -> List Int
-constraintSlotId typarams tvs c = match constraintSlotDispatchVar typarams c
-  [] => []
-  n :: _ => match lookupAssoc n tvs
-    Some m => [monoTyvarId m]
-    None => []
 
 -- The Num obligations of variables that reach a boundary only through a
 -- constrained callee's instantiation (a where helper generalized as
