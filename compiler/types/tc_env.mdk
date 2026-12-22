@@ -3019,13 +3019,13 @@ ieRowIfaceMatches ir iface =
 
 export
 ieEntriesForIface : List ImplRow -> IfaceRef -> List Mono -> List KeyEntry
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ieEntriesForIface [] _ _ = []
-ieEntriesForIface ((r@(ImplRow _ _ ir tys _ _ _)) :: rest) iface goals
-  | ieRowIfaceMatches ir iface && ieRowHeadMatches tys goals =
-    keyEntryOfRow r ++ ieEntriesForIface rest iface goals
-  | otherwise = ieEntriesForIface rest iface goals
+ieEntriesForIface xs0 iface goals = go xs0
+  where
+    go [] = []
+    go ((r@(ImplRow _ _ ir tys _ _ _)) :: rest)
+      | ieRowIfaceMatches ir iface && ieRowHeadMatches tys goals =
+        keyEntryOfRow r ++ go rest
+      | otherwise = go rest
 
 -- The METHOD-keyed candidate scan.  Same
 -- method-name membership test, same head match, same order.
@@ -3070,15 +3070,15 @@ ieEntriesForMethod : GraphCtx ->
   Option (List IfaceRef) ->
   List Mono ->
   List KeyEntry
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-ieEntriesForMethod _gctx [] _ _ _ = []
-ieEntriesForMethod gctx ((r@(ImplRow _ _ ir tys _ ms _)) :: rest) name admitted goals
-  | ieRowAdmittedBy ir admitted
-    && ieRowHeadMatches tys goals
-    && ieRowAnswersMethod gctx r ms name admitted =
-    keyEntryOfRow r ++ ieEntriesForMethod gctx rest name admitted goals
-  | otherwise = ieEntriesForMethod gctx rest name admitted goals
+ieEntriesForMethod gctx xs0 name admitted goals = go xs0
+  where
+    go [] = []
+    go ((r@(ImplRow _ _ ir tys _ ms _)) :: rest)
+      | ieRowAdmittedBy ir admitted
+        && ieRowHeadMatches tys goals
+        && ieRowAnswersMethod gctx r ms name admitted =
+        keyEntryOfRow r ++ go rest
+      | otherwise = go rest
 
 -- Does [r] answer [name]: does a call of [name] at this instance reach a body?  It
 -- does for every method the impl supplies ([ms]), and for every method its

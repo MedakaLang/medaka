@@ -181,17 +181,16 @@ externScan : List Decl ->
   HashMap String Unit ->
   HashMap String Unit ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-externScan [] _ _ = []
-externScan ((DAttrib _ d) :: rest) bound emitted =
-  externScan (d :: rest) bound emitted
-externScan ((DExtern (ExternDecl { edName = n, ... })) :: rest) bound emitted
-  | has n bound || has n emitted = externScan rest bound emitted
-  | otherwise =
-    insertInPlace n () emitted
-    n :: externScan rest bound emitted
-externScan (_ :: rest) bound emitted = externScan rest bound emitted
+externScan xs0 bound emitted = go xs0
+  where
+    go [] = []
+    go ((DAttrib _ d) :: rest) = go (d :: rest)
+    go ((DExtern (ExternDecl { edName = n, ... })) :: rest)
+      | has n bound || has n emitted = go rest
+      | otherwise =
+        insertInPlace n () emitted
+        n :: go rest
+    go (_ :: rest) = go rest
 
 -- The names a decl references GLOBALLY: everything its bodies mention, minus
 -- everything it binds locally (its own parameters included).  `dce.mdk` walks

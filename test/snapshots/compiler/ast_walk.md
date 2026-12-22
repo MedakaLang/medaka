@@ -1,5 +1,5 @@
 # META
-source_lines=369
+source_lines=357
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/ast_walk.mdk — exhaustive traversal of the raw (pre-desugar)
@@ -35,11 +35,6 @@ import frontend.ast.{
   PropParam,
   Section(..),
 }
-
--- lint-disable-file rule-duplicate-body
--- The one-level rebuilders below are structural twins of frontend.desugar's
--- mapChildren family; desugar adopts this module in #4649, where the move gets
--- its own Ir measurement (desugar maps EAsPat/EOrPat as identity).
 
 -- One constructor per `Expr` constructor, for selecting nodes by kind.
 public export data ExprKind =
@@ -218,11 +213,10 @@ kvExprs : (Expr, Expr) -> List Expr
 kvExprs (k, v) = [k, v]
 
 -- Rebuild a node with `g` applied to each immediate sub-expression, recursing
--- no further; every other field, `ELoc` spans included, is kept.
+-- no further; every other field, `ELoc` spans included, is kept, and a node
+-- with no sub-expressions is returned as it is.
 export
 mapChildExprs : (Expr -> Expr) -> Expr -> Expr
-mapChildExprs _ (ELit l) = ELit l
-mapChildExprs _ (EVar n) = EVar n
 mapChildExprs g (EApp a b) = EApp (g a) (g b)
 mapChildExprs g (ELam ps b) = ELam ps (g b)
 mapChildExprs g (ELet m r p e1 e2) = ELet m r p (g e1) (g e2)
@@ -258,16 +252,10 @@ mapChildExprs g (EMapLit n kvs) =
 mapChildExprs g (ESetLit n es) = ESetLit n (map g es)
 mapChildExprs g (EAsPat x e) = EAsPat x (g e)
 mapChildExprs g (EOrPat es) = EOrPat (map g es)
-mapChildExprs _ (EMethodRef n) = EMethodRef n
-mapChildExprs _ (EDictApp n) = EDictApp n
-mapChildExprs _ (EVarAt n a) = EVarAt n a
-mapChildExprs _ (ERef n i) = ERef n i
-mapChildExprs _ (EMethodAt n r ev) = EMethodAt n r ev
-mapChildExprs _ (EDictAt n r ev) = EDictAt n r ev
 mapChildExprs g (ELoc l e) = ELoc l (g e)
 mapChildExprs g (EDoOrigin l e) = EDoOrigin l (g e)
-mapChildExprs _ (ENumLit n ev lexeme) = ENumLit n ev lexeme
-mapChildExprs _ (EWideLit hi lo ev lexeme) = EWideLit hi lo ev lexeme
+mapChildExprs _ (e@(ELit _ | EVar _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _)) =
+  e
 
 mapArm : (Expr -> Expr) -> Arm -> Arm
 mapArm g (Arm p gs b) = Arm p (map (mapGuard g) gs) (g b)
@@ -491,8 +479,6 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "kvExprs" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "kvExprs" ((PTuple (PVar "k") (PVar "v"))) (EListLit (EVar "k") (EVar "v")))
 (DTypeSig true "mapChildExprs" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "mapChildExprs" (PWild (PCon "ELit" (PVar "l"))) (EApp (EVar "ELit") (EVar "l")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EVar" (PVar "n"))) (EApp (EVar "EVar") (EVar "n")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "EApp") (EApp (EVar "g") (EVar "a"))) (EApp (EVar "g") (EVar "b"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELam" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "ELam") (EVar "ps")) (EApp (EVar "g") (EVar "b"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELet" (PVar "m") (PVar "r") (PVar "p") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EVar "g") (EVar "e1"))) (EApp (EVar "g") (EVar "e2"))))
@@ -524,16 +510,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EVar "map") (EVar "g")) (EVar "es"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EOrPat" (PVar "es"))) (EApp (EVar "EOrPat") (EApp (EApp (EVar "map") (EVar "g")) (EVar "es"))))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodRef" (PVar "n"))) (EApp (EVar "EMethodRef") (EVar "n")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictApp" (PVar "n"))) (EApp (EVar "EDictApp") (EVar "n")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
-(DFunDef false "mapChildExprs" (PWild (PCon "ERef" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "i")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
-(DFunDef false "mapChildExprs" (PWild (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "ev")) (EVar "lexeme")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "ev")) (EVar "lexeme")))
+(DFunDef false "mapChildExprs" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild)))) (EVar "e"))
 (DTypeSig false "mapArm" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Arm") (TyCon "Arm"))))
 (DFunDef false "mapArm" ((PVar "g") (PCon "Arm" (PVar "p") (PVar "gs") (PVar "b"))) (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EApp (EApp (EVar "map") (EApp (EVar "mapGuard") (EVar "g"))) (EVar "gs"))) (EApp (EVar "g") (EVar "b"))))
 (DTypeSig false "mapGuard" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Guard") (TyCon "Guard"))))
@@ -714,8 +693,6 @@ letGroupBodies (LetBind name clauses _ _) =
 (DTypeSig false "kvExprs" (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyApp (TyCon "List") (TyCon "Expr"))))
 (DFunDef false "kvExprs" ((PTuple (PVar "k") (PVar "v"))) (EListLit (EVar "k") (EVar "v")))
 (DTypeSig true "mapChildExprs" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
-(DFunDef false "mapChildExprs" (PWild (PCon "ELit" (PVar "l"))) (EApp (EVar "ELit") (EVar "l")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EVar" (PVar "n"))) (EApp (EVar "EVar") (EVar "n")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "EApp") (EApp (EVar "g") (EVar "a"))) (EApp (EVar "g") (EVar "b"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELam" (PVar "ps") (PVar "b"))) (EApp (EApp (EVar "ELam") (EVar "ps")) (EApp (EVar "g") (EVar "b"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELet" (PVar "m") (PVar "r") (PVar "p") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "ELet") (EVar "m")) (EVar "r")) (EVar "p")) (EApp (EVar "g") (EVar "e1"))) (EApp (EVar "g") (EVar "e2"))))
@@ -747,16 +724,9 @@ letGroupBodies (LetBind name clauses _ _) =
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ESetLit" (PVar "n") (PVar "es"))) (EApp (EApp (EVar "ESetLit") (EVar "n")) (EApp (EApp (EMethodRef "map") (EVar "g")) (EVar "es"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EAsPat" (PVar "x") (PVar "e"))) (EApp (EApp (EVar "EAsPat") (EVar "x")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EOrPat" (PVar "es"))) (EApp (EVar "EOrPat") (EApp (EApp (EMethodRef "map") (EVar "g")) (EVar "es"))))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodRef" (PVar "n"))) (EApp (EVar "EMethodRef") (EVar "n")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictApp" (PVar "n"))) (EApp (EVar "EDictApp") (EVar "n")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EVarAt" (PVar "n") (PVar "a"))) (EApp (EApp (EVar "EVarAt") (EVar "n")) (EVar "a")))
-(DFunDef false "mapChildExprs" (PWild (PCon "ERef" (PVar "n") (PVar "i"))) (EApp (EApp (EVar "ERef") (EVar "n")) (EVar "i")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EMethodAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EMethodAt") (EVar "n")) (EVar "r")) (EVar "ev")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EDictAt" (PVar "n") (PVar "r") (PVar "ev"))) (EApp (EApp (EApp (EVar "EDictAt") (EVar "n")) (EVar "r")) (EVar "ev")))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "ELoc" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "ELoc") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
 (DFunDef false "mapChildExprs" ((PVar "g") (PCon "EDoOrigin" (PVar "l") (PVar "e"))) (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EApp (EVar "g") (EVar "e"))))
-(DFunDef false "mapChildExprs" (PWild (PCon "ENumLit" (PVar "n") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EVar "ENumLit") (EVar "n")) (EVar "ev")) (EVar "lexeme")))
-(DFunDef false "mapChildExprs" (PWild (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lexeme"))) (EApp (EApp (EApp (EApp (EVar "EWideLit") (EVar "hi")) (EVar "lo")) (EVar "ev")) (EVar "lexeme")))
+(DFunDef false "mapChildExprs" (PWild (PAs "e" (POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild)))) (EVar "e"))
 (DTypeSig false "mapArm" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Arm") (TyCon "Arm"))))
 (DFunDef false "mapArm" ((PVar "g") (PCon "Arm" (PVar "p") (PVar "gs") (PVar "b"))) (EApp (EApp (EApp (EVar "Arm") (EVar "p")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mapGuard") (EVar "g"))) (EVar "gs"))) (EApp (EVar "g") (EVar "b"))))
 (DTypeSig false "mapGuard" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Guard") (TyCon "Guard"))))

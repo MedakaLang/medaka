@@ -535,11 +535,11 @@ rowCellsWithIpk : Option Int -> Row -> List Cell
 rowCellsWithIpk pkIdx row = substituteIpk pkIdx 0 (rowRowid row) (rowCells row)
 
 substituteIpk : Option Int -> Int -> Int -> List Cell -> List Cell
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-substituteIpk _pkIdx _idx _rowid [] = []
-substituteIpk pkIdx idx rowid (c :: rest) =
-  let cell = match pkIdx
-    Some p => if p == idx then CInt rowid else c
-    None => c
-  cell :: substituteIpk pkIdx (idx + 1) rowid rest
+substituteIpk pkIdx idx0 rowid xs0 = go idx0 xs0
+  where
+    go _idx [] = []
+    go idx (c :: rest) =
+      let cell = match pkIdx
+        Some p => if p == idx then CInt rowid else c
+        None => c
+      cell :: go (idx + 1) rest

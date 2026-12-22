@@ -1,0 +1,205 @@
+{- | The parsing and expiry rules of `test/lint_expiry_census.mdk`, on small
+   inputs and a fake table of issue states. Nothing here calls `git` or `gh`. -}
+
+import lint_expiry_census.{
+  Hit(..),
+  IssueState(..),
+  Site(..),
+  decode,
+  expired,
+  report,
+  scanned,
+  sites,
+  wanted,
+}
+import map as M
+import string.{join}
+import test.{expectEqual}
+
+states : M.Map Int IssueState
+states =
+  M.fromList [(1, Open), (2, Closed "2026-01-02"), (3, Closed "2026-03-04")]
+
+-- The issues each directive in `text` waits on.
+conditions : List String -> List (List Int)
+conditions text = map (s => s.conditions) (sites "a.mdk" (join "\n" text))
+
+-- The `(issue, line)` of every expired condition in `text`.
+hits : List String -> Result String (List (Int, Int))
+hits text =
+  map
+    (map (h => (h.issue, h.site.line)))
+    (expired states (sites "a.mdk" (join "\n" text)))
+
+test "an open issue has not expired" =
+  expectEqual
+    (hits [
+      "-- kept until the pass lands (#1).",
+      "-- lint-disable-next-line rule-x",
+      "f = 1",
+    ])
+    (Ok [])
+
+test "a closed issue has expired" =
+  expectEqual
+    (hits [
+      "-- kept until the pass lands (#2).",
+      "-- lint-disable-next-line rule-x",
+      "f = 1",
+    ])
+    (Ok [(2, 2)])
+
+test "an issue with no known state is an error, not a pass" =
+  expectEqual
+    (hits [
+      "-- kept until the pass lands (#9).",
+      "-- lint-disable-next-line rule-x",
+    ])
+    (Err "no state for #9")
+
+test "a reason may run over several lines" = expectEqual (conditions [
+  "-- Bound: a where-local loop allocates once per call until the",
+  "-- lambda-lift pass (#2); convert then.",
+  "-- lint-disable-next-line rule-x",
+]) [
+  [2],
+]
+
+test "a directive with no reason waits on nothing" = expectEqual (conditions [
+  "f = 1",
+  "-- lint-disable-next-line rule-x",
+  "g = 2",
+]) [
+  [],
+]
+
+test "a comment block ends at a line of code" = expectEqual (conditions [
+  "-- waits on #2.",
+  "f = 1",
+  "-- lint-disable-next-line rule-x",
+]) [
+  [],
+]
+
+test "a reference in an earlier sentence is provenance" = expectEqual
+  (conditions [
+    "-- A bare row atom (#2) has no wrapped type.",
+    "-- An intentional duplicate of the other walker.",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [[]]
+
+test "a reference in an earlier paragraph is provenance" = expectEqual
+  (conditions [
+    "-- added for #2",
+    "--",
+    "-- the two walkers diverge by design",
+    "-- lint-disable-next-line rule-x",
+  ])
+  [[]]
+
+test "a period inside a sentence does not end it" = expectEqual (conditions [
+  "-- the parser in parse.mdk rejects this layout, e.g. here (#2).",
+  "-- lint-disable-next-line rule-x",
+]) [
+  [2],
+]
+
+test "a reference followed by a colon is a label" = expectEqual (conditions [
+  "-- #2: which engine the run reflects.",
+  "-- lint-disable-next-line rule-x",
+  "f = 1",
+  "-- same-spelled methods stay apart (#2, #3): a route names a type.",
+  "-- lint-disable-next-line rule-x",
+]) [
+  [],
+  [],
+]
+
+test "several conditions, and a qualified reference" = expectEqual (conditions [
+  "-- blocked on #2 and MedakaLang/medaka#3, not on other/repo#1.",
+  "-- lint-disable-next-line rule-x",
+]) [
+  [2, 3],
+]
+
+test "a reason on the directive line, for a file directive" = expectEqual (sites
+  "a.mdk"
+  "-- lint-disable-file rule-x -- until #2") [
+  Site { path = "a.mdk", line = 1, rule = "rule-x", conditions = [2] },
+]
+
+test "stacked directives share the reason above them" = expectEqual
+  (conditions [
+    "-- until #2",
+    "-- lint-disable-next-line rule-x",
+    "-- lint-disable-next-line rule-y",
+  ])
+  [[2], [2]]
+
+test "a directive quoted in a string is not one" =
+  expectEqual (conditions ["s = \"-- lint-disable-next-line rule-x\""]) []
+
+test "wanted lists each number once" = expectEqual (wanted
+  (sites
+    "a.mdk"
+    (join "\n" [
+      "-- until #3 and #2",
+      "-- lint-disable-next-line rule-x",
+      "-- lint-disable-next-line rule-y",
+    ]))) [
+  2, 3
+]
+
+test "the report groups by issue with counts" =
+  expectEqual
+    (map
+      report
+      (expired
+        states
+        (sites
+          "a.mdk"
+          (join "\n" [
+            "-- until #3",
+            "-- lint-disable-next-line rule-x",
+            "f = 1",
+            "-- until #2",
+            "-- lint-disable-next-line rule-y",
+            "g = 1",
+            "-- until #3",
+            "-- lint-disable-next-line rule-z",
+          ]))))
+    (Ok [
+      "#2 closed 2026-01-02: 1 suppression(s)",
+      "  a.mdk:5 rule-y #2 closed 2026-01-02",
+      "#3 closed 2026-03-04: 2 suppression(s)",
+      "  a.mdk:2 rule-x #3 closed 2026-03-04",
+      "  a.mdk:8 rule-z #3 closed 2026-03-04",
+    ])
+
+test "a response naming every number decodes" =
+  expectEqual
+    (decode
+      [1, 2]
+      "{\"data\":{\"repository\":{\"n1\":{\"state\":\"OPEN\",\"closedAt\":null},\"n2\":{\"state\":\"MERGED\",\"closedAt\":\"2026-01-02T03:04:05Z\"}}}}")
+    (Ok [
+      (1, Open),
+      (2, Closed "2026-01-02"),
+    ])
+
+test "a number the response leaves null is an error" =
+  expectEqual
+    (decode [1] "{\"data\":{\"repository\":{\"n1\":null}}}")
+    (Err "lookup of #1 returned no usable state")
+
+test "a response with no data is an error" =
+  expectEqual (decode [1] "{}") (Err "lookup of #1 returned no usable state")
+
+test "fixtures and snapshots are not scanned" = expectEqual (map scanned [
+  "compiler/tools/lint_rule_fixtures_test.mdk",
+  "test/lint_fixtures/a.mdk",
+  "test/must_fail_fixtures/x/main.mdk",
+  "test/snapshots/a.mdk",
+]) [
+  True, False, False, False
+]

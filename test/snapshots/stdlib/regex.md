@@ -1029,32 +1029,30 @@ foundYet : Vm -> Bool
 foundYet vm = isSome !vm.found
 
 addThread : Vm -> ThreadList -> Int -> Int -> Array Int -> Int -> Unit
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-addThread vm list pc pos slots start =
-  vm.steps := !vm.steps + 1
-  if arrayGetUnsafe pc list.mark == !list.gen then
-    ()
-  else
-    arraySetUnsafe pc !list.gen list.mark
-    match arrayGetUnsafe pc vm.prog
-      IJmp x => addThread vm list x pos slots start
-      ISplit x y =>
-        addThread vm list x pos slots start
-        addThread vm list y pos slots start
-      ISave n =>
-        let written = arrayCopy slots
-        arraySetUnsafe n pos written
-        addThread vm list (pc + 1) pos written start
-      IAssert kind =>
-        if assertHolds vm kind pos then
-          addThread vm list (pc + 1) pos slots start
-      _ =>
-        let i = !list.live
-        arraySetUnsafe i pc list.dense
-        arraySetUnsafe i slots list.slots
-        arraySetUnsafe i start list.starts
-        list.live := i + 1
+addThread vm list pc0 pos slots0 start = go pc0 slots0
+  where
+    go pc slots =
+      vm.steps := !vm.steps + 1
+      if arrayGetUnsafe pc list.mark == !list.gen then
+        ()
+      else
+        arraySetUnsafe pc !list.gen list.mark
+        match arrayGetUnsafe pc vm.prog
+          IJmp x => go x slots
+          ISplit x y =>
+            go x slots
+            go y slots
+          ISave n =>
+            let written = arrayCopy slots
+            arraySetUnsafe n pos written
+            go (pc + 1) written
+          IAssert kind => if assertHolds vm kind pos then go (pc + 1) slots
+          _ =>
+            let i = !list.live
+            arraySetUnsafe i pc list.dense
+            arraySetUnsafe i slots list.slots
+            arraySetUnsafe i start list.starts
+            list.live := i + 1
 
 assertHolds : Vm -> Int -> Int -> Bool
 assertHolds vm kind pos =
@@ -1081,39 +1079,43 @@ wordAt vm i =
 -- already in nlist may still overwrite that record later, which is what
 -- makes greedy repetition win.
 stepThreads : Vm -> ThreadList -> ThreadList -> Int -> Int -> Unit
--- Bound: runs once for every position of the subject: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-stepThreads vm clist nlist pos i =
-  if i >= !clist.live then
-    ()
-  else
-    let pc = arrayGetUnsafe i clist.dense
-    let slots = arrayGetUnsafe i clist.slots
-    let start = arrayGetUnsafe i clist.starts
-    match arrayGetUnsafe pc vm.prog
-      IChar ch =>
-        if pos < vm.subjEnd && charCode (arrayGetUnsafe pos vm.codes) == ch then
-          addThread vm nlist (pc + 1) (pos + 1) slots start
-        stepThreads vm clist nlist pos (i + 1)
-      ISet rs negated =>
-        if pos < vm.subjEnd
-          && setMatches rs negated (charCode (arrayGetUnsafe pos vm.codes)) then
-          addThread vm nlist (pc + 1) (pos + 1) slots start
-        stepThreads vm clist nlist pos (i + 1)
-      IAny dotAll =>
-        if pos < vm.subjEnd
-          && (dotAll || charCode (arrayGetUnsafe pos vm.codes) /= 10) then
-          addThread vm nlist (pc + 1) (pos + 1) slots start
-        stepThreads vm clist nlist pos (i + 1)
-      IMatch =>
-        if vm.anchorEnd && pos /= vm.subjEnd then
-          stepThreads vm clist nlist pos (i + 1)
-        else
-          let done = arrayCopy slots
-          arraySetUnsafe 0 start done
-          arraySetUnsafe 1 pos done
-          vm.found := Some done
-      _ => stepThreads vm clist nlist pos (i + 1)
+stepThreads vm clist nlist pos i0 = go i0
+  where
+    go i =
+      if i >= !clist.live then
+        ()
+      else
+        let pc = arrayGetUnsafe i clist.dense
+        let slots = arrayGetUnsafe i clist.slots
+        let start = arrayGetUnsafe i clist.starts
+        match arrayGetUnsafe pc vm.prog
+          IChar ch =>
+            if pos < vm.subjEnd
+              && charCode (arrayGetUnsafe pos vm.codes) == ch then
+              addThread vm nlist (pc + 1) (pos + 1) slots start
+            go (i + 1)
+          ISet rs negated =>
+            if pos < vm.subjEnd
+              && setMatches
+                rs
+                negated
+                (charCode (arrayGetUnsafe pos vm.codes)) then
+              addThread vm nlist (pc + 1) (pos + 1) slots start
+            go (i + 1)
+          IAny dotAll =>
+            if pos < vm.subjEnd
+              && (dotAll || charCode (arrayGetUnsafe pos vm.codes) /= 10) then
+              addThread vm nlist (pc + 1) (pos + 1) slots start
+            go (i + 1)
+          IMatch =>
+            if vm.anchorEnd && pos /= vm.subjEnd then
+              go (i + 1)
+            else
+              let done = arrayCopy slots
+              arraySetUnsafe 0 start done
+              arraySetUnsafe 1 pos done
+              vm.found := Some done
+          _ => go (i + 1)
 
 -- A fresh thread is seeded at every position until a match is found, at the
 -- end of the list so it loses to everything already running: that is the
@@ -1140,32 +1142,30 @@ vmLoop : Vm ->
   ThreadList ->
   ThreadList ->
   Option (Array Int)
--- Bound: inlined hot path (hot-list): the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-vmLoop vm startAt anchorStart pos0 clist nlist =
-  let pos =
-    if !clist.live == 0 && not anchorStart && not (foundYet vm) then
-      nextStart vm pos0
-    else
-      pos0
-  seedThread vm clist pos startAt anchorStart
-  if !clist.live == 0 && (foundYet vm || anchorStart) then
-    vm.reachedEnd := pos >= vm.subjEnd
-    !vm.found
-  else
-    resetThreads nlist
-    stepThreads vm clist nlist pos 0
-    if pos >= vm.subjEnd then
-      vm.reachedEnd := True
-      !vm.found
-    else
-      vmLoop vm startAt anchorStart (pos + 1) nlist clist
+vmLoop vm startAt anchorStart pos1 clist1 nlist1 = go pos1 clist1 nlist1
+  where
+    go pos0 clist nlist =
+      let pos =
+        if !clist.live == 0 && not anchorStart && not (foundYet vm) then
+          nextStart vm pos0
+        else
+          pos0
+      seedThread vm clist pos startAt anchorStart
+      if !clist.live == 0 && (foundYet vm || anchorStart) then
+        vm.reachedEnd := pos >= vm.subjEnd
+        !vm.found
+      else
+        resetThreads nlist
+        stepThreads vm clist nlist pos 0
+        if pos >= vm.subjEnd then
+          vm.reachedEnd := True
+          !vm.found
+        else
+          go (pos + 1) nlist clist
 
 -- The first position at or after `pos` whose code can begin a match. With no
 -- thread alive, no match begins at a position this passes over.
 nextStart : Vm -> Int -> Int
--- Bound: runs once for every gap between matches: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
 nextStart vm pos =
   if arrayLength vm.leading == 0
     || pos >= vm.subjEnd
@@ -1444,20 +1444,20 @@ groupsOfWith : (Int -> Int -> String) ->
   Array Int ->
   Int ->
   List (Option Group)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-groupsOfWith textOf re slots k =
-  if k > re.ngroups then
-    []
-  else
-    let lo = arrayGetUnsafe (2 * k) slots
-    let hi = arrayGetUnsafe (2 * k + 1) slots
-    let g =
-      if lo < 0 || hi < 0 then
-        None
+groupsOfWith textOf re slots k0 = go k0
+  where
+    go k =
+      if k > re.ngroups then
+        []
       else
-        Some Group { start = lo, end = hi, text = textOf lo hi }
-    g :: groupsOfWith textOf re slots (k + 1)
+        let lo = arrayGetUnsafe (2 * k) slots
+        let hi = arrayGetUnsafe (2 * k + 1) slots
+        let g =
+          if lo < 0 || hi < 0 then
+            None
+          else
+            Some Group { start = lo, end = hi, text = textOf lo hi }
+        g :: go (k + 1)
 
 mkMatch : Regex -> String -> Array Int -> Match
 mkMatch re s slots = mkMatchWith (lo hi => sliceClamped lo hi s) re slots
@@ -2452,19 +2452,19 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "foundYet" (TyFun (TyCon "Vm") (TyCon "Bool")))
 (DFunDef false "foundYet" ((PVar "vm")) (EApp (EVar "isSome") (EUnOp "!" (EFieldAccess (EVar "vm") "found"))))
 (DTypeSig false "addThread" (TyFun (TyCon "Vm") (TyFun (TyCon "ThreadList") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Unit"))))))))
-(DFunDef false "addThread" ((PVar "vm") (PVar "list") (PVar "pc") (PVar "pos") (PVar "slots") (PVar "start")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "steps")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "vm") "steps")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "list") "mark")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "pc")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (EFieldAccess (EVar "list") "mark"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IJmp" (PVar "x")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EVar "x")) (EVar "pos")) (EVar "slots")) (EVar "start"))) (arm (PCon "ISplit" (PVar "x") (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EVar "x")) (EVar "pos")) (EVar "slots")) (EVar "start"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EVar "y")) (EVar "pos")) (EVar "slots")) (EVar "start"))))) (arm (PCon "ISave" (PVar "n")) () (EBlock (DoLet false false (PVar "written") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "n")) (EVar "pos")) (EVar "written"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "pos")) (EVar "written")) (EVar "start"))))) (arm (PCon "IAssert" (PVar "kind")) () (EIf (EApp (EApp (EApp (EVar "assertHolds") (EVar "vm")) (EVar "kind")) (EVar "pos")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "pos")) (EVar "slots")) (EVar "start")) (ELit LUnit))) (arm PWild () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EFieldAccess (EVar "list") "live"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "pc")) (EFieldAccess (EVar "list") "dense"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "slots")) (EFieldAccess (EVar "list") "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "start")) (EFieldAccess (EVar "list") "starts"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "list") "live")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))))))
+(DFunDef false "addThread" ((PVar "vm") (PVar "list") (PVar "pc0") (PVar "pos") (PVar "slots0") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "pc") (PVar "slots")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "steps")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "vm") "steps")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "list") "mark")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "pc")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (EFieldAccess (EVar "list") "mark"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IJmp" (PVar "x")) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "slots"))) (arm (PCon "ISplit" (PVar "x") (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "slots"))) (DoExpr (EApp (EApp (EVar "go") (EVar "y")) (EVar "slots"))))) (arm (PCon "ISave" (PVar "n")) () (EBlock (DoLet false false (PVar "written") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "n")) (EVar "pos")) (EVar "written"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "written"))))) (arm (PCon "IAssert" (PVar "kind")) () (EIf (EApp (EApp (EApp (EVar "assertHolds") (EVar "vm")) (EVar "kind")) (EVar "pos")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "slots")) (ELit LUnit))) (arm PWild () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EFieldAccess (EVar "list") "live"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "pc")) (EFieldAccess (EVar "list") "dense"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "slots")) (EFieldAccess (EVar "list") "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "start")) (EFieldAccess (EVar "list") "starts"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "list") "live")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))))))))) (EApp (EApp (EVar "go") (EVar "pc0")) (EVar "slots0"))))
 (DTypeSig false "assertHolds" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "assertHolds" ((PVar "vm") (PVar "kind") (PVar "pos")) (EIf (EBinOp "==" (EVar "kind") (EVar "asStart")) (EBinOp "||" (EBinOp "==" (EVar "pos") (EFieldAccess (EVar "vm") "subjStart")) (EBinOp "&&" (EFieldAccess (EVar "vm") "multi") (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EIf (EBinOp "==" (EVar "kind") (EVar "asEnd")) (EBinOp "||" (EBinOp "==" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "&&" (EFieldAccess (EVar "vm") "multi") (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EIf (EBinOp "==" (EVar "kind") (EVar "asWordB")) (EBinOp "/=" (EApp (EApp (EVar "wordAt") (EVar "vm")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EVar "wordAt") (EVar "vm")) (EVar "pos"))) (EBinOp "==" (EApp (EApp (EVar "wordAt") (EVar "vm")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EVar "wordAt") (EVar "vm")) (EVar "pos")))))))
 (DTypeSig false "wordAt" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "wordAt" ((PVar "vm") (PVar "i")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (EFieldAccess (EVar "vm") "subjStart")) (EBinOp "<" (EVar "i") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EVar "isWordCode") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "vm") "codes"))))))
 (DTypeSig false "stepThreads" (TyFun (TyCon "Vm") (TyFun (TyCon "ThreadList") (TyFun (TyCon "ThreadList") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
-(DFunDef false "stepThreads" ((PVar "vm") (PVar "clist") (PVar "nlist") (PVar "pos") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EUnOp "!" (EFieldAccess (EVar "clist") "live"))) (ELit LUnit) (EBlock (DoLet false false (PVar "pc") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "dense"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "slots"))) (DoLet false false (PVar "start") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "starts"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IChar" (PVar "ch")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (EVar "ch"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "ISet" (PVar "rs") (PVar "negated")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IAny" (PVar "dotAll")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "||" (EVar "dotAll") (EBinOp "/=" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IMatch") () (EIf (EBinOp "&&" (EFieldAccess (EVar "vm") "anchorEnd") (EBinOp "/=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "done") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 0))) (EVar "start")) (EVar "done"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 1))) (EVar "pos")) (EVar "done"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "found")) (EApp (EVar "Some") (EVar "done"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))
+(DFunDef false "stepThreads" ((PVar "vm") (PVar "clist") (PVar "nlist") (PVar "pos") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EUnOp "!" (EFieldAccess (EVar "clist") "live"))) (ELit LUnit) (EBlock (DoLet false false (PVar "pc") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "dense"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "slots"))) (DoLet false false (PVar "start") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "starts"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IChar" (PVar "ch")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (EVar "ch"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "ISet" (PVar "rs") (PVar "negated")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IAny" (PVar "dotAll")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "||" (EVar "dotAll") (EBinOp "/=" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IMatch") () (EIf (EBinOp "&&" (EFieldAccess (EVar "vm") "anchorEnd") (EBinOp "/=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "done") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 0))) (EVar "start")) (EVar "done"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 1))) (EVar "pos")) (EVar "done"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "found")) (EApp (EVar "Some") (EVar "done"))))))) (arm PWild () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "seedThread" (TyFun (TyCon "Vm") (TyFun (TyCon "ThreadList") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Unit")))))))
 (DFunDef false "seedThread" ((PVar "vm") (PVar "clist") (PVar "pos") (PVar "startAt") (PVar "anchorStart")) (EIf (EBinOp "||" (EApp (EVar "foundYet") (EVar "vm")) (EBinOp "&&" (EVar "anchorStart") (EBinOp "/=" (EVar "pos") (EVar "startAt")))) (ELit LUnit) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "clist")) (ELit (LInt 0))) (EVar "pos")) (EFieldAccess (EVar "vm") "blank")) (EVar "pos"))))
 (DTypeSig false "vmSearch" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int")))))))
 (DFunDef false "vmSearch" ((PVar "vm") (PVar "startAt") (PVar "anchorStart")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "found")) (EVar "None"))) (DoExpr (EApp (EVar "resetThreads") (EFieldAccess (EVar "vm") "current"))) (DoExpr (EApp (EVar "resetThreads") (EFieldAccess (EVar "vm") "next"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmLoop") (EVar "vm")) (EVar "startAt")) (EVar "anchorStart")) (EVar "startAt")) (EFieldAccess (EVar "vm") "current")) (EFieldAccess (EVar "vm") "next")))))
 (DTypeSig false "vmLoop" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "ThreadList") (TyFun (TyCon "ThreadList") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
-(DFunDef false "vmLoop" ((PVar "vm") (PVar "startAt") (PVar "anchorStart") (PVar "pos0") (PVar "clist") (PVar "nlist")) (EBlock (DoLet false false (PVar "pos") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EApp (EVar "not") (EVar "anchorStart"))) (EApp (EVar "not") (EApp (EVar "foundYet") (EVar "vm")))) (EApp (EApp (EVar "nextStart") (EVar "vm")) (EVar "pos0")) (EVar "pos0"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "seedThread") (EVar "vm")) (EVar "clist")) (EVar "pos")) (EVar "startAt")) (EVar "anchorStart"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "foundYet") (EVar "vm")) (EVar "anchorStart"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EBlock (DoExpr (EApp (EVar "resetThreads") (EVar "nlist"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EVar "True"))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmLoop") (EVar "vm")) (EVar "startAt")) (EVar "anchorStart")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "nlist")) (EVar "clist")))))))))
+(DFunDef false "vmLoop" ((PVar "vm") (PVar "startAt") (PVar "anchorStart") (PVar "pos1") (PVar "clist1") (PVar "nlist1")) (ELetGroup ((lgb "go" (clause ((PVar "pos0") (PVar "clist") (PVar "nlist")) (EBlock (DoLet false false (PVar "pos") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EApp (EVar "not") (EVar "anchorStart"))) (EApp (EVar "not") (EApp (EVar "foundYet") (EVar "vm")))) (EApp (EApp (EVar "nextStart") (EVar "vm")) (EVar "pos0")) (EVar "pos0"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "seedThread") (EVar "vm")) (EVar "clist")) (EVar "pos")) (EVar "startAt")) (EVar "anchorStart"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "foundYet") (EVar "vm")) (EVar "anchorStart"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EBlock (DoExpr (EApp (EVar "resetThreads") (EVar "nlist"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EVar "True"))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "nlist")) (EVar "clist"))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "pos1")) (EVar "clist1")) (EVar "nlist1"))))
 (DTypeSig false "nextStart" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "nextStart" ((PVar "vm") (PVar "pos")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EApp (EVar "arrayLength") (EFieldAccess (EVar "vm") "leading")) (ELit (LInt 0))) (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EVar "min") (ELit (LInt 128))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))))) (EFieldAccess (EVar "vm") "leading"))) (EVar "pos") (EApp (EApp (EVar "nextStart") (EVar "vm")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))))
 (DTypeSig false "leadingCodes" (TyFun (TyApp (TyCon "Array") (TyCon "Inst")) (TyApp (TyCon "Array") (TyCon "Bool"))))
@@ -2516,7 +2516,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "mkMatchWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")))))
 (DFunDef false "mkMatchWith" ((PVar "textOf") (PVar "re") (PVar "slots")) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoExpr (ERecordCreate "Match" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi"))) (fa "groups" (EApp (EApp (EApp (EApp (EVar "groupsOfWith") (EVar "textOf")) (EVar "re")) (EVar "slots")) (ELit (LInt 1)))))))))
 (DTypeSig false "groupsOfWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Group"))))))))
-(DFunDef false "groupsOfWith" ((PVar "textOf") (PVar "re") (PVar "slots") (PVar "k")) (EIf (EBinOp ">" (EVar "k") (EFieldAccess (EVar "re") "ngroups")) (EListLit) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "k"))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "k")) (ELit (LInt 1)))) (EVar "slots"))) (DoLet false false (PVar "g") (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (ELit (LInt 0)))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Group" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi")))))))) (DoExpr (EBinOp "::" (EVar "g") (EApp (EApp (EApp (EApp (EVar "groupsOfWith") (EVar "textOf")) (EVar "re")) (EVar "slots")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))))))
+(DFunDef false "groupsOfWith" ((PVar "textOf") (PVar "re") (PVar "slots") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp ">" (EVar "k") (EFieldAccess (EVar "re") "ngroups")) (EListLit) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "k"))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "k")) (ELit (LInt 1)))) (EVar "slots"))) (DoLet false false (PVar "g") (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (ELit (LInt 0)))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Group" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi")))))))) (DoExpr (EBinOp "::" (EVar "g") (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "mkMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")))))
 (DFunDef false "mkMatch" ((PVar "re") (PVar "s") (PVar "slots")) (EApp (EApp (EApp (EVar "mkMatchWith") (ELam ((PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "s")))) (EVar "re")) (EVar "slots")))
 (DTypeSig false "lacksRequired" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2840,19 +2840,19 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "foundYet" (TyFun (TyCon "Vm") (TyCon "Bool")))
 (DFunDef false "foundYet" ((PVar "vm")) (EApp (EVar "isSome") (EUnOp "!" (EFieldAccess (EVar "vm") "found"))))
 (DTypeSig false "addThread" (TyFun (TyCon "Vm") (TyFun (TyCon "ThreadList") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Unit"))))))))
-(DFunDef false "addThread" ((PVar "vm") (PVar "list") (PVar "pc") (PVar "pos") (PVar "slots") (PVar "start")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "steps")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "vm") "steps")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "list") "mark")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "pc")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (EFieldAccess (EVar "list") "mark"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IJmp" (PVar "x")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EVar "x")) (EVar "pos")) (EVar "slots")) (EVar "start"))) (arm (PCon "ISplit" (PVar "x") (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EVar "x")) (EVar "pos")) (EVar "slots")) (EVar "start"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EVar "y")) (EVar "pos")) (EVar "slots")) (EVar "start"))))) (arm (PCon "ISave" (PVar "n")) () (EBlock (DoLet false false (PVar "written") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "n")) (EVar "pos")) (EVar "written"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "pos")) (EVar "written")) (EVar "start"))))) (arm (PCon "IAssert" (PVar "kind")) () (EIf (EApp (EApp (EApp (EVar "assertHolds") (EVar "vm")) (EVar "kind")) (EVar "pos")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "list")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "pos")) (EVar "slots")) (EVar "start")) (ELit LUnit))) (arm PWild () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EFieldAccess (EVar "list") "live"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "pc")) (EFieldAccess (EVar "list") "dense"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "slots")) (EFieldAccess (EVar "list") "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "start")) (EFieldAccess (EVar "list") "starts"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "list") "live")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))))))
+(DFunDef false "addThread" ((PVar "vm") (PVar "list") (PVar "pc0") (PVar "pos") (PVar "slots0") (PVar "start")) (ELetGroup ((lgb "go" (clause ((PVar "pc") (PVar "slots")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "steps")) (EBinOp "+" (EUnOp "!" (EFieldAccess (EVar "vm") "steps")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "list") "mark")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (ELit LUnit) (EBlock (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "pc")) (EUnOp "!" (EFieldAccess (EVar "list") "gen"))) (EFieldAccess (EVar "list") "mark"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IJmp" (PVar "x")) () (EApp (EApp (EVar "go") (EVar "x")) (EVar "slots"))) (arm (PCon "ISplit" (PVar "x") (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EVar "go") (EVar "x")) (EVar "slots"))) (DoExpr (EApp (EApp (EVar "go") (EVar "y")) (EVar "slots"))))) (arm (PCon "ISave" (PVar "n")) () (EBlock (DoLet false false (PVar "written") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "n")) (EVar "pos")) (EVar "written"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "written"))))) (arm (PCon "IAssert" (PVar "kind")) () (EIf (EApp (EApp (EApp (EVar "assertHolds") (EVar "vm")) (EVar "kind")) (EVar "pos")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EVar "slots")) (ELit LUnit))) (arm PWild () (EBlock (DoLet false false (PVar "i") (EUnOp "!" (EFieldAccess (EVar "list") "live"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "pc")) (EFieldAccess (EVar "list") "dense"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "slots")) (EFieldAccess (EVar "list") "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EVar "start")) (EFieldAccess (EVar "list") "starts"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "list") "live")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))))))))) (EApp (EApp (EVar "go") (EVar "pc0")) (EVar "slots0"))))
 (DTypeSig false "assertHolds" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
 (DFunDef false "assertHolds" ((PVar "vm") (PVar "kind") (PVar "pos")) (EIf (EBinOp "==" (EVar "kind") (EVar "asStart")) (EBinOp "||" (EBinOp "==" (EVar "pos") (EFieldAccess (EVar "vm") "subjStart")) (EBinOp "&&" (EFieldAccess (EVar "vm") "multi") (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EIf (EBinOp "==" (EVar "kind") (EVar "asEnd")) (EBinOp "||" (EBinOp "==" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "&&" (EFieldAccess (EVar "vm") "multi") (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EIf (EBinOp "==" (EVar "kind") (EVar "asWordB")) (EBinOp "/=" (EApp (EApp (EVar "wordAt") (EVar "vm")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EVar "wordAt") (EVar "vm")) (EVar "pos"))) (EBinOp "==" (EApp (EApp (EVar "wordAt") (EVar "vm")) (EBinOp "-" (EVar "pos") (ELit (LInt 1)))) (EApp (EApp (EVar "wordAt") (EVar "vm")) (EVar "pos")))))))
 (DTypeSig false "wordAt" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "wordAt" ((PVar "vm") (PVar "i")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "i") (EFieldAccess (EVar "vm") "subjStart")) (EBinOp "<" (EVar "i") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EVar "isWordCode") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "vm") "codes"))))))
 (DTypeSig false "stepThreads" (TyFun (TyCon "Vm") (TyFun (TyCon "ThreadList") (TyFun (TyCon "ThreadList") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
-(DFunDef false "stepThreads" ((PVar "vm") (PVar "clist") (PVar "nlist") (PVar "pos") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EUnOp "!" (EFieldAccess (EVar "clist") "live"))) (ELit LUnit) (EBlock (DoLet false false (PVar "pc") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "dense"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "slots"))) (DoLet false false (PVar "start") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "starts"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IChar" (PVar "ch")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (EVar "ch"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "ISet" (PVar "rs") (PVar "negated")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IAny" (PVar "dotAll")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "||" (EVar "dotAll") (EBinOp "/=" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IMatch") () (EIf (EBinOp "&&" (EFieldAccess (EVar "vm") "anchorEnd") (EBinOp "/=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "done") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 0))) (EVar "start")) (EVar "done"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 1))) (EVar "pos")) (EVar "done"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "found")) (EApp (EVar "Some") (EVar "done"))))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))
+(DFunDef false "stepThreads" ((PVar "vm") (PVar "clist") (PVar "nlist") (PVar "pos") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EUnOp "!" (EFieldAccess (EVar "clist") "live"))) (ELit LUnit) (EBlock (DoLet false false (PVar "pc") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "dense"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "slots"))) (DoLet false false (PVar "start") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EFieldAccess (EVar "clist") "starts"))) (DoExpr (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pc")) (EFieldAccess (EVar "vm") "prog")) (arm (PCon "IChar" (PVar "ch")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "==" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (EVar "ch"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "ISet" (PVar "rs") (PVar "negated")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IAny" (PVar "dotAll")) () (EBlock (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBinOp "||" (EVar "dotAll") (EBinOp "/=" (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))) (ELit (LInt 10))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "nlist")) (EBinOp "+" (EVar "pc") (ELit (LInt 1)))) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "slots")) (EVar "start")) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (arm (PCon "IMatch") () (EIf (EBinOp "&&" (EFieldAccess (EVar "vm") "anchorEnd") (EBinOp "/=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBlock (DoLet false false (PVar "done") (EApp (EVar "arrayCopy") (EVar "slots"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 0))) (EVar "start")) (EVar "done"))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 1))) (EVar "pos")) (EVar "done"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "found")) (EApp (EVar "Some") (EVar "done"))))))) (arm PWild () (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "seedThread" (TyFun (TyCon "Vm") (TyFun (TyCon "ThreadList") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyCon "Unit")))))))
 (DFunDef false "seedThread" ((PVar "vm") (PVar "clist") (PVar "pos") (PVar "startAt") (PVar "anchorStart")) (EIf (EBinOp "||" (EApp (EVar "foundYet") (EVar "vm")) (EBinOp "&&" (EVar "anchorStart") (EBinOp "/=" (EVar "pos") (EVar "startAt")))) (ELit LUnit) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "addThread") (EVar "vm")) (EVar "clist")) (ELit (LInt 0))) (EVar "pos")) (EFieldAccess (EVar "vm") "blank")) (EVar "pos"))))
 (DTypeSig false "vmSearch" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int")))))))
 (DFunDef false "vmSearch" ((PVar "vm") (PVar "startAt") (PVar "anchorStart")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "found")) (EVar "None"))) (DoExpr (EApp (EVar "resetThreads") (EFieldAccess (EVar "vm") "current"))) (DoExpr (EApp (EVar "resetThreads") (EFieldAccess (EVar "vm") "next"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmLoop") (EVar "vm")) (EVar "startAt")) (EVar "anchorStart")) (EVar "startAt")) (EFieldAccess (EVar "vm") "current")) (EFieldAccess (EVar "vm") "next")))))
 (DTypeSig false "vmLoop" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "ThreadList") (TyFun (TyCon "ThreadList") (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
-(DFunDef false "vmLoop" ((PVar "vm") (PVar "startAt") (PVar "anchorStart") (PVar "pos0") (PVar "clist") (PVar "nlist")) (EBlock (DoLet false false (PVar "pos") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EApp (EVar "not") (EVar "anchorStart"))) (EApp (EVar "not") (EApp (EVar "foundYet") (EVar "vm")))) (EApp (EApp (EVar "nextStart") (EVar "vm")) (EVar "pos0")) (EVar "pos0"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "seedThread") (EVar "vm")) (EVar "clist")) (EVar "pos")) (EVar "startAt")) (EVar "anchorStart"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "foundYet") (EVar "vm")) (EVar "anchorStart"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EBlock (DoExpr (EApp (EVar "resetThreads") (EVar "nlist"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EVar "True"))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "vmLoop") (EVar "vm")) (EVar "startAt")) (EVar "anchorStart")) (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "nlist")) (EVar "clist")))))))))
+(DFunDef false "vmLoop" ((PVar "vm") (PVar "startAt") (PVar "anchorStart") (PVar "pos1") (PVar "clist1") (PVar "nlist1")) (ELetGroup ((lgb "go" (clause ((PVar "pos0") (PVar "clist") (PVar "nlist")) (EBlock (DoLet false false (PVar "pos") (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EApp (EVar "not") (EVar "anchorStart"))) (EApp (EVar "not") (EApp (EVar "foundYet") (EVar "vm")))) (EApp (EApp (EVar "nextStart") (EVar "vm")) (EVar "pos0")) (EVar "pos0"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "seedThread") (EVar "vm")) (EVar "clist")) (EVar "pos")) (EVar "startAt")) (EVar "anchorStart"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EUnOp "!" (EFieldAccess (EVar "clist") "live")) (ELit (LInt 0))) (EBinOp "||" (EApp (EVar "foundYet") (EVar "vm")) (EVar "anchorStart"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EBlock (DoExpr (EApp (EVar "resetThreads") (EVar "nlist"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "stepThreads") (EVar "vm")) (EVar "clist")) (EVar "nlist")) (EVar "pos")) (ELit (LInt 0)))) (DoExpr (EIf (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "vm") "reachedEnd")) (EVar "True"))) (DoExpr (EUnOp "!" (EFieldAccess (EVar "vm") "found")))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "pos") (ELit (LInt 1)))) (EVar "nlist")) (EVar "clist"))))))))))) (EApp (EApp (EApp (EVar "go") (EVar "pos1")) (EVar "clist1")) (EVar "nlist1"))))
 (DTypeSig false "nextStart" (TyFun (TyCon "Vm") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "nextStart" ((PVar "vm") (PVar "pos")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EApp (EVar "arrayLength") (EFieldAccess (EVar "vm") "leading")) (ELit (LInt 0))) (EBinOp ">=" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd"))) (EApp (EApp (EVar "arrayGetUnsafe") (EApp (EApp (EMethodRef "min") (ELit (LInt 128))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "pos")) (EFieldAccess (EVar "vm") "codes"))))) (EFieldAccess (EVar "vm") "leading"))) (EVar "pos") (EApp (EApp (EVar "nextStart") (EVar "vm")) (EBinOp "+" (EVar "pos") (ELit (LInt 1))))))
 (DTypeSig false "leadingCodes" (TyFun (TyApp (TyCon "Array") (TyCon "Inst")) (TyApp (TyCon "Array") (TyCon "Bool"))))
@@ -2904,7 +2904,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "mkMatchWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")))))
 (DFunDef false "mkMatchWith" ((PVar "textOf") (PVar "re") (PVar "slots")) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoExpr (ERecordCreate "Match" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi"))) (fa "groups" (EApp (EApp (EApp (EApp (EVar "groupsOfWith") (EVar "textOf")) (EVar "re")) (EVar "slots")) (ELit (LInt 1)))))))))
 (DTypeSig false "groupsOfWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Group"))))))))
-(DFunDef false "groupsOfWith" ((PVar "textOf") (PVar "re") (PVar "slots") (PVar "k")) (EIf (EBinOp ">" (EVar "k") (EFieldAccess (EVar "re") "ngroups")) (EListLit) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "k"))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "k")) (ELit (LInt 1)))) (EVar "slots"))) (DoLet false false (PVar "g") (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (ELit (LInt 0)))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Group" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi")))))))) (DoExpr (EBinOp "::" (EVar "g") (EApp (EApp (EApp (EApp (EVar "groupsOfWith") (EVar "textOf")) (EVar "re")) (EVar "slots")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))))))))
+(DFunDef false "groupsOfWith" ((PVar "textOf") (PVar "re") (PVar "slots") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp ">" (EVar "k") (EFieldAccess (EVar "re") "ngroups")) (EListLit) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "*" (ELit (LInt 2)) (EVar "k"))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EBinOp "*" (ELit (LInt 2)) (EVar "k")) (ELit (LInt 1)))) (EVar "slots"))) (DoLet false false (PVar "g") (EIf (EBinOp "||" (EBinOp "<" (EVar "lo") (ELit (LInt 0))) (EBinOp "<" (EVar "hi") (ELit (LInt 0)))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Group" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi")))))))) (DoExpr (EBinOp "::" (EVar "g") (EApp (EVar "go") (EBinOp "+" (EVar "k") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "mkMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")))))
 (DFunDef false "mkMatch" ((PVar "re") (PVar "s") (PVar "slots")) (EApp (EApp (EApp (EVar "mkMatchWith") (ELam ((PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "s")))) (EVar "re")) (EVar "slots")))
 (DTypeSig false "lacksRequired" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Bool"))))

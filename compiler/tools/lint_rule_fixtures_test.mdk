@@ -137,6 +137,7 @@ fixtureNames = [
   "not-eq",
   "option-eliminators",
   "orelse-staircase",
+  "param-clump",
   "passthrough-arm",
   "prefer-assign-op",
   "prelude-shadow",
@@ -383,6 +384,8 @@ test "rule-bool-simplify fixture" = fixtureHolds "bool-simplify"
 test "rule-clause-map fixture" = fixtureHolds "clause-map"
 
 test "rule-clone-type fixture" = fixtureHolds "clone-type"
+
+test "rule-param-clump fixture" = fixtureHolds "param-clump"
 
 test "rule-complement-predicate fixture" = fixtureHolds "complement-predicate"
 

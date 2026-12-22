@@ -1005,6 +1005,100 @@ jobs:
           job-name: "must_fail_census (tracker vs corpus; findings are FILED, not failed — #569)"
           gate-label: "must_fail_census (infra failure)"
 
+  # ── lint-expiry-census: suppressions waiting on an issue that has closed ──────
+  #
+  # A `lint-disable` reason that says "until #N" expires when #N closes, and no
+  # diff to this repository says so. That is also why this is not a PR check:
+  # closing an issue must not red an unrelated PR. Same shape as
+  # must-fail-census above: findings are filed on ONE tracking issue, and only a
+  # census that could not answer fails the job.
+  # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
+  lint-expiry-census:
+    name: "lint_expiry_census (suppressions citing a closed issue; findings are FILED, not failed)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup medaka (toolchain + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+
+      - name: Census the lint suppressions against the tracker
+        id: census
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          make --no-print-directory lint-expiry-census > /tmp/expiry.log 2>&1
+          set -e
+          cat /tmp/expiry.log
+
+          # make collapses the census's exit 1 (findings) and 2 (cannot tell)
+          # into one status, so the verdict is the marker line. A run that
+          # printed neither marker has not answered.
+          if grep -q '^census-status: findings' /tmp/expiry.log; then
+            echo "findings=1" >> "$GITHUB_OUTPUT"
+          elif grep -q '^census-status: clean' /tmp/expiry.log; then
+            echo "findings=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::lint_expiry_census could not run (infra). This is NOT a clean census — see the log."
+            exit 1
+          fi
+          {
+            echo "## lint suppression expiry census"
+            echo ""
+            echo '```'
+            cat /tmp/expiry.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: File or update the expiry tracking issue
+        if: steps.census.outputs.findings == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          TITLE="nightly lint expiry census: suppressions citing a closed issue"
+          RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          BODY_FILE="$(mktemp)"
+          {
+            echo "Census on $(date -u +%Y-%m-%dT%H:%MZ). Run: $RUN_URL"
+            echo ""
+            echo "Each suppression below gives an issue as the reason it exists, and that issue"
+            echo "is closed. Remove the suppression and fix what it hid, or rewrite its reason."
+            echo '`make lint-expiry-census` reproduces the full list.'
+            echo ""
+            # A comment body is capped at 65536 characters.
+            echo '```'
+            head -c 60000 /tmp/expiry.log
+            echo ""
+            echo '```'
+          } > "$BODY_FILE"
+
+          existing="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+            --jq ".[] | select(.title == \"$TITLE\") | .number" | head -1)"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$BODY_FILE"
+            echo "updated existing tracking issue #$existing"
+          else
+            gh issue create --title "$TITLE" --label "ws:testing" --body-file "$BODY_FILE"
+            echo "opened a new tracking issue"
+          fi
+
+      - name: File or update the known-red issue on job failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "lint_expiry_census (suppressions citing a closed issue; findings are FILED, not failed)"
+          gate-label: "lint_expiry_census (infra failure)"
+
   # ── ci-shard-cost-drift: the same self-draining shape as must-fail-census (#1935) ──
   #
   # `.github/workflows/ci.yml` used to carry hand-written per-shard cost numbers in its

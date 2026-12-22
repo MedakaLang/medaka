@@ -20,7 +20,10 @@ import types.effect_rows.{renderAtoms}
 import support.util.{contains, lookupAssoc}
 
 effectPrelude : String
-effectPrelude = "effect Audit\nextern emitAudit : Unit -> <Audit> Unit\n"
+effectPrelude = """
+  effect Audit
+  extern emitAudit : Unit -> <Audit> Unit
+  """
 
 test "recursive declared contracts keep universal type variables" =
   let source = "extern width : String -> Int\n"
@@ -30,53 +33,88 @@ test "recursive declared contracts keep universal type variables" =
         "T-TYPE-TOO-GENERAL"
         (errorsFor
           (source
-            ++ "f : Bool -> a -> Int\nf again x = if again then f False x else width x\n"))),
+            ++ """
+              f : Bool -> a -> Int
+              f again x = if again then f False x else width x
+              """))),
     expectEqual
       []
       (errorsFor
         (source
-          ++ "f : Bool -> String -> Int\nf again x = if again then f False x else width x\n")),
+          ++ """
+            f : Bool -> String -> Int
+            f again x = if again then f False x else width x
+            """)),
     expectTrue
-      (contains "T-TYPE-TOO-GENERAL" (errorsFor "f : a -> a\nf _ = ()\n")),
+      (contains "T-TYPE-TOO-GENERAL" (errorsFor """
+        f : a -> a
+        f _ = ()
+        """)),
   ]
 
 test "recursive declared predicates follow their occurrence substitution" =
   let source =
-    "interface Render a where\n  render : a -> String\nimpl Render String where\n  render x = x\n"
+    """
+      interface Render a where
+        render : a -> String
+      impl Render String where
+        render x = x
+      """
   expectAll [
     expectEqual
       []
       (errorsFor
         (source
-          ++ "f : Render a => Bool -> a -> String\nf again x = if again then f False \"ok\" else render x\n")),
+          ++ """
+            f : Render a => Bool -> a -> String
+            f again x = if again then f False "ok" else render x
+            """)),
     expectTrue
       (contains
         "T-NO-IMPL"
         (errorsFor
           (source
-            ++ "f : Render a => Bool -> a -> String\nf again x = if again then f False () else render x\n"))),
+            ++ """
+              f : Render a => Bool -> a -> String
+              f again x = if again then f False () else render x
+              """))),
   ]
 
 test "qualified signature kinds are identity scoped and order independent" =
   let graded =
-    "export interface C (f : Effect -> Type -> Type) where\n  inject : a -> f e a\n"
-  let plain = "export interface C (f : Type -> Type) where\n  wrap : a -> f a\n"
+    """
+      export interface C (f : Effect -> Type -> Type) where
+        inject : a -> f e a
+      """
+  let plain = """
+    export interface C (f : Type -> Type) where
+      wrap : a -> f a
+    """
   let body =
-    "keep : G.C m => Bool -> m e Unit -> m e Unit\nkeep flag x = if flag then x else G.inject ()\n"
+    """
+      keep : G.C m => Bool -> m e Unit -> m e Unit
+      keep flag x = if flag then x else G.inject ()
+      """
   expectAll [
     expectEqual
       []
       (moduleErrorsChain [
         ("graded", graded),
         ("plain", plain),
-        ("entry", "import graded as G\nimport plain as P\n" ++ body),
+        ("entry", """
+          import graded as G
+          import plain as P
+          """ ++ body),
       ]),
     expectEqual
       []
       (moduleErrorsChain [
         ("plain", plain),
         ("graded", graded),
-        ("entry", "import plain as P\nimport graded as G\n" ++ body),
+        ("entry", """
+          import plain as P
+          import graded as G
+          """ ++ body),
       ]),
     expectTrue
       (contains
@@ -86,16 +124,31 @@ test "qualified signature kinds are identity scoped and order independent" =
           ("plain", plain),
           (
             "entry",
-            "import graded as G\nimport plain as P\nbad : (G.C m, P.C m) => m e Unit -> m e Unit\nbad x = x\n",
+            """
+              import graded as G
+              import plain as P
+              bad : (G.C m, P.C m) => m e Unit -> m e Unit
+              bad x = x
+              """,
           ),
         ])),
   ]
 
 test "qualified kind errors are located in the signature" =
   let provider =
-    "export interface G (f : Effect -> Type -> Type) where\n  inject : a -> f e a\nexport interface P (f : Type -> Type) where\n  wrap : a -> f a\n"
+    """
+      export interface G (f : Effect -> Type -> Type) where
+        inject : a -> f e a
+      export interface P (f : Type -> Type) where
+        wrap : a -> f a
+      """
   let entry =
-    "import provider.*\n\nbad : (G m, P m) => Bool -> m e Unit -> m e Unit\nbad _ x = x\n"
+    """
+      import provider.*
+
+      bad : (G m, P m) => Bool -> m e Unit -> m e Unit
+      bad _ x = x
+      """
   let diags = moduleErrorDiags provider entry
   expectAll [
     expectEqual ["T-EFFECT-KIND-MISMATCH"] (diagCodeTexts diags),
@@ -103,16 +156,33 @@ test "qualified kind errors are located in the signature" =
   ]
 
 test "recursive callback instantiations stay independent in either declaration order" =
-  let firstDef = "first f True = f\nfirst f False = second f True\n"
+  let firstDef = """
+    first f True = f
+    first f False = second f True
+    """
   let secondDef =
-    "second g flag =\n  let callback = first g flag\n  let _ = callback ()\n  emitAudit\n"
+    """
+      second g flag =
+        let callback = first g flag
+        let _ = callback ()
+        emitAudit
+      """
   expectAll
     (map
       (definitions =>
         let source =
-          "effect Clock\neffect Bell\nextern tick : Unit -> <Clock> Unit\nextern ring : Unit -> <Bell> Unit\n"
+          """
+            effect Clock
+            effect Bell
+            extern tick : Unit -> <Clock> Unit
+            extern ring : Unit -> <Bell> Unit
+            """
             ++ definitions
-            ++ "clockValue = first tick False ()\nbellValue = first ring False ()\npureValue = first (u => ()) False ()\n"
+            ++ """
+              clockValue = first tick False ()
+              bellValue = first ring False ()
+              pureValue = first (u => ()) False ()
+              """
         expectAll [
           expectEqual [] (errorsFor source),
           expectEqual "Audit, Clock" (forcingFor source "clockValue"),
@@ -125,40 +195,65 @@ test "recursive callback instantiations stay independent in either declaration o
 
 test "nested callback aliases retain intrinsic effects under universal contracts" =
   let source =
-    "mix f flag =\n  let chosen = if flag then f else emitAudit\n  let alias = chosen\n  alias\n"
+    """
+      mix f flag =
+        let chosen = if flag then f else emitAudit
+        let alias = chosen
+        alias
+      """
   expectAll [
     expectTrue
       (contains
         "T-EFFECT-LAUNDER"
         (errorsFor
           (source
-            ++ "bad : (Unit -> <e> Unit) -> Bool -> Unit -> <e> Unit\nbad f flag = mix f flag\n"))),
+            ++ """
+              bad : (Unit -> <e> Unit) -> Bool -> Unit -> <e> Unit
+              bad f flag = mix f flag
+              """))),
     expectEqual
       []
       (errorsFor
         (source
-          ++ "honest : (Unit -> <e> Unit) -> Bool -> Unit -> <Audit | e> Unit\nhonest f flag = mix f flag\n")),
+          ++ """
+            honest : (Unit -> <e> Unit) -> Bool -> Unit -> <Audit | e> Unit
+            honest f flag = mix f flag
+            """)),
   ]
 
 test "a generic identity preserves an existing reference's invariant callback row" =
-  let source = "extern Ref : a -> Ref a\nidentity x = x\n"
+  let source = """
+    extern Ref : a -> Ref a
+    identity x = x
+    """
   expectAll [
     expectTrue
       (contains
         "T-EFFECT-PARAM-VARIANCE"
         (errorsFor
           (source
-            ++ "bad : Ref (Unit -> <Audit> Unit) -> Ref (Unit -> Unit)\nbad r = identity r\n"))),
+            ++ """
+              bad : Ref (Unit -> <Audit> Unit) -> Ref (Unit -> Unit)
+              bad r = identity r
+              """))),
     expectEqual
       []
       (errorsFor
         (source
-          ++ "honest : Ref (Unit -> <Audit> Unit) -> Ref (Unit -> <Audit> Unit)\nhonest r = identity r\n")),
+          ++ """
+            honest : Ref (Unit -> <Audit> Unit) -> Ref (Unit -> <Audit> Unit)
+            honest r = identity r
+            """)),
   ]
 
 test "positive receiving allowances publish tight singleton results" =
   let source =
-    "extern Ref : a -> Ref a\nidentity x = x\ncallback = identity (x => x)\ncell = Ref (x => x)\n"
+    """
+      extern Ref : a -> Ref a
+      identity x = x
+      callback = identity (x => x)
+      cell = Ref (x => x)
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "a -> a" (renderedFor source "callback"),
@@ -167,7 +262,11 @@ test "positive receiving allowances publish tight singleton results" =
 
 test "generic produced choices collect callback effects in either argument order" =
   let source =
-    "choose x y flag = if flag then x else y\nfirst = choose emitAudit (x => x) True ()\nsecond = choose (x => x) emitAudit False ()\n"
+    """
+      choose x y flag = if flag then x else y
+      first = choose emitAudit (x => x) True ()
+      second = choose (x => x) emitAudit False ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "first"),
@@ -179,7 +278,10 @@ test "generic produced choices collect callback effects in either argument order
         "T-EFFECT-LEAK"
         (errorsFor
           (source
-            ++ "quiet : Unit -> Unit\nquiet _ = choose (x => x) emitAudit False ()\n"))),
+            ++ """
+              quiet : Unit -> Unit
+              quiet _ = choose (x => x) emitAudit False ()
+              """))),
   ]
 
 test "generic produced choices cannot widen an existing mutable container" =
@@ -195,7 +297,17 @@ test "generic produced choices cannot widen an existing mutable container" =
 
 test "mutual unknown produced shapes retain an unrelated callback effect" =
   let source =
-    "effect Clock\nextern tick : Unit -> <Clock> Unit\nfirst f True = f\nfirst f False = second f True\nsecond g flag =\n  let callback = first g flag\n  let _ = callback ()\n  emitAudit\nvalue = first tick False ()\n"
+    """
+      effect Clock
+      extern tick : Unit -> <Clock> Unit
+      first f True = f
+      first f False = second f True
+      second g flag =
+        let callback = first g flag
+        let _ = callback ()
+        emitAudit
+      value = first tick False ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit, Clock" (forcingFor source "value"),
@@ -204,12 +316,22 @@ test "mutual unknown produced shapes retain an unrelated callback effect" =
         "T-EFFECT-LEAK"
         (errorsFor
           (source
-            ++ "quiet : Unit -> <Audit> Unit\nquiet _ = first tick False ()\n"))),
+            ++ """
+              quiet : Unit -> <Audit> Unit
+              quiet _ = first tick False ()
+              """))),
   ]
 
 test "recursive produced closures solve their own least row" =
   let source =
-    "pure True = x => x\npure False = x => pure True x\neffectful True = emitAudit\neffectful False = x => effectful True x\na = pure False ()\nb = effectful False ()\n"
+    """
+      pure True = x => x
+      pure False = x => pure True x
+      effectful True = emitAudit
+      effectful False = x => effectful True x
+      a = pure False ()
+      b = effectful False ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "a"),
@@ -220,7 +342,13 @@ test "recursive produced closures solve their own least row" =
 
 test "mutual returned closures retain effects independent of order" =
   let source =
-    "first True = emitAudit\nfirst False = x => second True x\nsecond flag = x => first flag x\na = first False ()\nb = second False ()\n"
+    """
+      first True = emitAudit
+      first False = x => second True x
+      second flag = x => first flag x
+      a = first False ()
+      b = second False ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "a"),
@@ -231,12 +359,20 @@ test "mutual returned closures retain effects independent of order" =
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
-          (source ++ "quiet : Unit -> Unit\nquiet _ = second False ()\n"))),
+          (source ++ """
+            quiet : Unit -> Unit
+            quiet _ = second False ()
+            """))),
   ]
 
 test "recursive output equations cannot close a borrowed callback row" =
   let source =
-    "relay f True = x => f x\nrelay f False = x => relay f True x\na = relay emitAudit False ()\nb = relay (x => x) True ()\n"
+    """
+      relay f True = x => f x
+      relay f False = x => relay f True x
+      a = relay emitAudit False ()
+      b = relay (x => x) True ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "a"),
@@ -248,7 +384,10 @@ test "recursive output equations cannot close a borrowed callback row" =
         "T-EFFECT-LEAK"
         (errorsFor
           (source
-            ++ "quiet : Unit -> Unit\nquiet _ = relay emitAudit False ()\n"))),
+            ++ """
+              quiet : Unit -> Unit
+              quiet _ = relay emitAudit False ()
+              """))),
   ]
 
 test "produced joins diagnose direct and cross-position infinite types" =
@@ -271,11 +410,19 @@ test "different produced constructor heads diagnose and recover" =
   expectEqual
     ["T-TYPE-MISMATCH"]
     (errorsFor
-      "bad flag = if flag then [emitAudit] else [|x => x|]\nafter x = x\n")
+      """
+        bad flag = if flag then [emitAudit] else [|x => x|]
+        after x = x
+        """)
 
 test "produced joins preserve declaration variance through tuples and data" =
   let source =
-    "data Wrap a = Wrap a\nchoose flag = if flag then (Wrap emitAudit, ()) else (Wrap (x => x), ())\nrun (Wrap f, _) = f ()\nvalue = run (choose True)\n"
+    """
+      data Wrap a = Wrap a
+      choose flag = if flag then (Wrap emitAudit, ()) else (Wrap (x => x), ())
+      run (Wrap f, _) = f ()
+      value = run (choose True)
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "value"),
@@ -284,12 +431,28 @@ test "produced joins preserve declaration variance through tuples and data" =
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
-          (source ++ "quiet : Unit -> Unit\nquiet _ = run (choose True)\n"))),
+          (source ++ """
+            quiet : Unit -> Unit
+            quiet _ = run (choose True)
+            """))),
   ]
 
 test "multi-clause returned callbacks join independently of source invocation" =
   let source =
-    "choose True = emitAudit\nchoose False = x => x\nreverse True = x => x\nreverse False = emitAudit\nclosure = choose True\na = closure ()\nb = reverse False ()\nlocal flag = helper flag\n  where\n    helper True = emitAudit\n    helper False = x => x\nc = local True ()\n"
+    """
+      choose True = emitAudit
+      choose False = x => x
+      reverse True = x => x
+      reverse False = emitAudit
+      closure = choose True
+      a = closure ()
+      b = reverse False ()
+      local flag = helper flag
+        where
+          helper True = emitAudit
+          helper False = x => x
+      c = local True ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "closure"),
@@ -301,12 +464,24 @@ test "multi-clause returned callbacks join independently of source invocation" =
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (source ++ "quiet : Unit -> Unit\nquiet _ = closure ()\n"))),
+        (errorsFor (source ++ """
+          quiet : Unit -> Unit
+          quiet _ = closure ()
+          """))),
   ]
 
 test "produced callback branches join latent effects in either order" =
   let source =
-    "left flag = if flag then emitAudit else (x => x)\nright flag = if flag then (x => x) else emitAudit\nmatched flag = match flag\n  True => emitAudit\n  False => (x => x)\na = left True ()\nb = right False ()\nc = matched True ()\n"
+    """
+      left flag = if flag then emitAudit else (x => x)
+      right flag = if flag then (x => x) else emitAudit
+      matched flag = match flag
+        True => emitAudit
+        False => (x => x)
+      a = left True ()
+      b = right False ()
+      c = matched True ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "a"),
@@ -317,12 +492,21 @@ test "produced callback branches join latent effects in either order" =
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
-          (source ++ "quiet : Unit -> Unit\nquiet _ = left True ()\n"))),
+          (source ++ """
+            quiet : Unit -> Unit
+            quiet _ = left True ()
+            """))),
   ]
 
 test "a callback join preserves its borrowed input row" =
   let source =
-    "choose f flag = if flag then f else emitAudit\npureCase = choose (x => x) True ()\neffect Clock\nextern tick : Unit -> <Clock> Unit\nclockCase = choose tick True ()\n"
+    """
+      choose f flag = if flag then f else emitAudit
+      pureCase = choose (x => x) True ()
+      effect Clock
+      extern tick : Unit -> <Clock> Unit
+      clockCase = choose tick True ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "pureCase"),
@@ -333,7 +517,14 @@ test "a callback join preserves its borrowed input row" =
 
 test "list construction and cons use the same produced-value join" =
   let source =
-    "literal = [emitAudit, x => x]\nconsed = emitAudit :: [x => x]\nrun (f :: _) = f ()\nrun [] = ()\na = run literal\nb = run consed\n"
+    """
+      literal = [emitAudit, x => x]
+      consed = emitAudit :: [x => x]
+      run (f :: _) = f ()
+      run [] = ()
+      a = run literal
+      b = run consed
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "a"),
@@ -351,12 +542,24 @@ test "fresh array elements join but existing mutable containers stay invariant" 
     expectNotEqual
       []
       (errorsFor
-        "extern Ref : a -> Ref a\npureRef : Ref (Unit -> Unit)\npureRef = Ref (x => x)\nauditRef : Ref (Unit -> <Audit> Unit)\nauditRef = Ref emitAudit\nbad flag = if flag then auditRef else pureRef\n"),
+        """
+          extern Ref : a -> Ref a
+          pureRef : Ref (Unit -> Unit)
+          pureRef = Ref (x => x)
+          auditRef : Ref (Unit -> <Audit> Unit)
+          auditRef = Ref emitAudit
+          bad flag = if flag then auditRef else pureRef
+          """),
   ]
 
 test "fresh reference construction can infer one shared callback allowance" =
   let source =
-    "extern Ref : a -> Ref a\nextern readRef : Ref a -> a\nchoose flag = if flag then Ref emitAudit else Ref (x => x)\nvalue = (readRef (choose True)) ()\n"
+    """
+      extern Ref : a -> Ref a
+      extern readRef : Ref a -> a
+      choose flag = if flag then Ref emitAudit else Ref (x => x)
+      value = (readRef (choose True)) ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "value"),
@@ -365,59 +568,98 @@ test "fresh reference construction can infer one shared callback allowance" =
         "T-EFFECT-LEAK"
         (errorsFor
           (source
-            ++ "quiet : Unit -> Unit\nquiet _ = (readRef (choose True)) ()\n"))),
+            ++ """
+              quiet : Unit -> Unit
+              quiet _ = (readRef (choose True)) ()
+              """))),
   ]
 
 test "a do-bound function passed to a closed slot inside a let is proved at its owner" =
   let monad =
-    "public export data Opt a = Nothing | Just a\n"
-      ++ "export interface Monad m where\n  andThen : m a -> (a -> <e> m b) -> <e> m b\n"
+    """
+      public export data Opt a = Nothing | Just a
+      export interface Monad m where
+        andThen : m a -> (a -> <e> m b) -> <e> m b
+      """
       ++ """
-export impl Monad Opt where
-  andThen o k = match o
-    Just x => k x
-    Nothing => Nothing
-"""
-  let source = "useFn : (Int -> Int) -> Int\nuseFn f = f 0\n"
+        export impl Monad Opt where
+          andThen o k = match o
+            Just x => k x
+            Nothing => Nothing
+        """
+  let source = """
+    useFn : (Int -> Int) -> Int
+    useFn f = f 0
+    """
   expectAll [
     expectEqual
       []
       (errorsUnder
         monad
         (source
-          ++ "run : Opt (Int -> Int) -> Opt Int\nrun o = do\n  f <- o\n  let out = useFn f\n  Just out\n")),
+          ++ """
+            run : Opt (Int -> Int) -> Opt Int
+            run o = do
+              f <- o
+              let out = useFn f
+              Just out
+            """)),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
         (errorsUnder
           monad
           (source
-            ++ "run : Opt (Int -> <Audit> Int) -> Opt Int\nrun o = do\n  f <- o\n  let out = useFn f\n  Just out\n"))),
+            ++ """
+              run : Opt (Int -> <Audit> Int) -> Opt Int
+              run o = do
+                f <- o
+                let out = useFn f
+                Just out
+              """))),
   ]
 
 test "repeated top-prefix writes inside a continuation stay within a bare contract" =
   let monad =
-    "public export data Res a = Ok a | Err String\n"
-      ++ "export interface Monad m where\n  andThen : m a -> (a -> <e> m b) -> <e> m b\n"
-      ++ "export impl Monad Res where\n  andThen r k = match r\n    Ok x => k x\n    Err e => Err e\n"
+    """
+      public export data Res a = Ok a | Err String
+      export interface Monad m where
+        andThen : m a -> (a -> <e> m b) -> <e> m b
+      export impl Monad Res where
+        andThen r k = match r
+          Ok x => k x
+          Err e => Err e
+      """
   let source = """
-fsync : String -> <FileWrite> Res Unit
-fsync _ = Ok ()
-"""
+    fsync : String -> <FileWrite> Res Unit
+    fsync _ = Ok ()
+    """
   expectAll [
     expectEqual
       []
       (errorsUnder
         monad
         (source
-          ++ "w : String -> <FileWrite> Res Unit\nw d = do\n  _ <- Ok ()\n  _ <- fsync (\"\" ++ d ++ \"/x\")\n  fsync (\"\" ++ d ++ \"/y\")\n")),
+          ++ """
+            w : String -> <FileWrite> Res Unit
+            w d = do
+              _ <- Ok ()
+              _ <- fsync ("" ++ d ++ "/x")
+              fsync ("" ++ d ++ "/y")
+            """)),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
         (errorsUnder
           monad
           (source
-            ++ "w : String -> <FileWrite \"/tmp\"> Res Unit\nw d = do\n  _ <- Ok ()\n  _ <- fsync (\"\" ++ d ++ \"/x\")\n  fsync (\"\" ++ d ++ \"/y\")\n"))),
+            ++ """
+              w : String -> <FileWrite "/tmp"> Res Unit
+              w d = do
+                _ <- Ok ()
+                _ <- fsync ("" ++ d ++ "/x")
+                fsync ("" ++ d ++ "/y")
+              """))),
   ]
 
 -- `errorsFor` with [core] as the prelude, which a `do` block binds through.
@@ -447,7 +689,38 @@ errorsFor source =
 -- checks against through the real prelude.
 numPrelude : String
 numPrelude =
-  "interface Num a where\n  add : a -> a -> a\n  sub : a -> a -> a\n  mul : a -> a -> a\n  div : a -> a -> a\n  negate : a -> a\n  abs : a -> a\n  signum : a -> a\n  fromInt : Int -> a\n  rem : a -> a -> a\nimpl Num Int where\n  add x _ = x\n  sub x _ = x\n  mul x _ = x\n  div x _ = x\n  negate x = x\n  abs x = x\n  signum x = x\n  fromInt n = n\n  rem x _ = x\nimpl Num Float where\n  add x _ = x\n  sub x _ = x\n  mul x _ = x\n  div x _ = x\n  negate x = x\n  abs x = x\n  signum x = x\n  fromInt _ = 0.0\n  rem x _ = x\n"
+  """
+    interface Num a where
+      add : a -> a -> a
+      sub : a -> a -> a
+      mul : a -> a -> a
+      div : a -> a -> a
+      negate : a -> a
+      abs : a -> a
+      signum : a -> a
+      fromInt : Int -> a
+      rem : a -> a -> a
+    impl Num Int where
+      add x _ = x
+      sub x _ = x
+      mul x _ = x
+      div x _ = x
+      negate x = x
+      abs x = x
+      signum x = x
+      fromInt n = n
+      rem x _ = x
+    impl Num Float where
+      add x _ = x
+      sub x _ = x
+      mul x _ = x
+      div x _ = x
+      negate x = x
+      abs x = x
+      signum x = x
+      fromInt _ = 0.0
+      rem x _ = x
+    """
 
 -- `errorsFor` under `numPrelude`.
 numErrorsFor : String -> List String
@@ -545,12 +818,28 @@ test "an effect leak names the signature only when the binding's own body exceed
       [None],
     ]
     [
-      helpsFor "f : Unit -> Unit\nf () = emitAudit ()\n",
-      helpsFor "effect Other\nf : Unit -> <Other> Unit\nf () = emitAudit ()\n",
+      helpsFor """
+        f : Unit -> Unit
+        f () = emitAudit ()
+        """,
+      helpsFor """
+        effect Other
+        f : Unit -> <Other> Unit
+        f () = emitAudit ()
+        """,
       helpsFor
-        "callsIt : (Unit -> Unit) -> Unit\ncallsIt g = g ()\nf : Unit -> Unit\nf () = callsIt emitAudit\n",
+        """
+          callsIt : (Unit -> Unit) -> Unit
+          callsIt g = g ()
+          f : Unit -> Unit
+          f () = callsIt emitAudit
+          """,
       helpsFor
-        "data Box = Box (Unit -> Unit)\nf : Unit -> Box\nf () = Box emitAudit\n",
+        """
+          data Box = Box (Unit -> Unit)
+          f : Unit -> Box
+          f () = Box emitAudit
+          """,
     ]
 
 -- A label that takes a parameter is performed at an authority the solver reads
@@ -576,12 +865,26 @@ test "an effect leak names the signature when the label's parameter comes from a
       [None],
     ]
     [
-      helpsFor (reader ++ "f : String -> String\nf p = readIt p\n"),
-      helpsFor (reader ++ "f : Unit -> String\nf () = readIt \"a.txt\"\n"),
-      helpsFor (reader ++ "f : String -> <Audit> String\nf p = readIt p\n"),
+      helpsFor (reader ++ """
+        f : String -> String
+        f p = readIt p
+        """),
+      helpsFor (reader ++ """
+        f : Unit -> String
+        f () = readIt "a.txt"
+        """),
+      helpsFor (reader ++ """
+        f : String -> <Audit> String
+        f p = readIt p
+        """),
       helpsFor
         (reader
-          ++ "callsIt : (String -> String) -> String\ncallsIt g = g \"a\"\nf : Unit -> String\nf () = callsIt readIt\n"),
+          ++ """
+            callsIt : (String -> String) -> String
+            callsIt g = g "a"
+            f : Unit -> String
+            f () = callsIt readIt
+            """),
     ]
 
 moduleErrors : String -> String -> List String
@@ -651,11 +954,14 @@ diagSpan (TcDiag _ _ (Some (Loc _ startLine startCol endLine endCol)) _ _ _) =
 diagSpan _ = (0, 0, 0, 0)
 
 test "imported lazy standalone forcing survives a method layer and local shadows" =
-  let provider = "export value : Unit\nvalue = emitAudit ()\n"
+  let provider = """
+    export value : Unit
+    value = emitAudit ()
+    """
   let entry = """
-import provider.{value}
-quiet : Unit -> Unit
-"""
+    import provider.{value}
+    quiet : Unit -> Unit
+    """
   expectAll [
     expectTrue
       (contains
@@ -665,22 +971,31 @@ quiet : Unit -> Unit
       []
       (moduleErrors
         provider
-        (entry ++ "quiet _ =\n  let value = ()\n  value\n")),
+        (entry ++ """
+          quiet _ =
+            let value = ()
+            value
+          """)),
   ]
 
 test "an own method answers its name over a wildcard-imported standalone and charges nothing" =
   let provider =
-    "export size : Bool -> Bool\nsize =\n  let _ = emitAudit ()\n  x => x\n"
+    """
+      export size : Bool -> Bool
+      size =
+        let _ = emitAudit ()
+        x => x
+      """
   let entry =
     """
-import provider.*
-interface Sizeable a where
-  size : a -> Bool
-data Box = Box Bool
-impl Sizeable Box where
-  size (Box x) = x
-quiet : Unit -> Bool
-"""
+      import provider.*
+      interface Sizeable a where
+        size : a -> Bool
+      data Box = Box Bool
+      impl Sizeable Box where
+        size (Box x) = x
+      quiet : Unit -> Bool
+      """
   expectAll [
     expectEqual
       []
@@ -701,13 +1016,21 @@ impl AliasPick String where
 """
 
 test "an alias import's method never outranks an explicit standalone, in either import order (L2)" =
-  let standalone = "export pick : String -> Int -> Int\npick _ n = n\n"
+  let standalone = """
+    export pick : String -> Int -> Int
+    pick _ n = n
+    """
   let methodFirst = moduleErrorsChain [
     ("method", aliasPickMethod),
     ("standalone", standalone),
     (
       "entry",
-      "import method as M\nimport standalone.{pick}\nmain : Int\nmain = pick \"x\" 1\n",
+      """
+        import method as M
+        import standalone.{pick}
+        main : Int
+        main = pick "x" 1
+        """,
     ),
   ]
   let standaloneFirst = moduleErrorsChain [
@@ -715,7 +1038,12 @@ test "an alias import's method never outranks an explicit standalone, in either 
     ("standalone", standalone),
     (
       "entry",
-      "import standalone.{pick}\nimport method as M\nmain : Int\nmain = pick \"x\" 1\n",
+      """
+        import standalone.{pick}
+        import method as M
+        main : Int
+        main = pick "x" 1
+        """,
     ),
   ]
   expectEach [
@@ -764,26 +1092,58 @@ main = pick 1 "x"
 
 test "a shadow-selected standalone application records its inferred interface obligation" =
   let provider =
-    "export interface Addable a where\n  add : a -> a -> a\nexport interface Summable a where\n  sum : a -> a -> a\nimpl Addable String where\n  add x _ = x\nimpl Summable Int where\n  sum x _ = x\n"
-  let entry = "import provider.*\nadd x y = sum x y\n"
+    """
+      export interface Addable a where
+        add : a -> a -> a
+      export interface Summable a where
+        sum : a -> a -> a
+      impl Addable String where
+        add x _ = x
+      impl Summable Int where
+        sum x _ = x
+      """
+  let entry = """
+    import provider.*
+    add x y = sum x y
+    """
   expectAll [
     expectEqual
       ["T-NO-IMPL"]
       (moduleErrors
         provider
-        (entry ++ "bad : String\nbad = add \"a\" \"b\"\n")),
+        (entry ++ """
+          bad : String
+          bad = add "a" "b"
+          """)),
     expectEqual
       []
       (moduleErrors
         provider
-        "import provider.{add}\nok : String\nok = add \"a\" \"b\"\n"),
+        """
+          import provider.{add}
+          ok : String
+          ok = add "a" "b"
+          """),
   ]
 
 test "a k>0 shadow-selected standalone attributes a missing impl to its callee" =
   let provider =
-    "export interface Selectable a where\n  pick : Int -> a -> Int\n  fuse : Int -> a -> Int\nimpl Selectable Int where\n  pick _ _ = 1\n  fuse _ _ = 1\n"
+    """
+      export interface Selectable a where
+        pick : Int -> a -> Int
+        fuse : Int -> a -> Int
+      impl Selectable Int where
+        pick _ _ = 1
+        fuse _ _ = 1
+      """
   let entry =
-    "import provider.*\ndata Box = Box Int\npick n x = fuse n x\nbad : Int\nbad = pick 7 (Box 3)\n"
+    """
+      import provider.*
+      data Box = Box Int
+      pick n x = fuse n x
+      bad : Int
+      bad = pick 7 (Box 3)
+      """
   let diags = moduleErrorDiags provider entry
   expectAll [
     expectEqual ["T-NO-IMPL"] (diagCodeTexts diags),
@@ -791,19 +1151,22 @@ test "a k>0 shadow-selected standalone attributes a missing impl to its callee" 
   ]
 
 test "standalone forcing survives named and wildcard re-export paths" =
-  let provider = "export value : Unit\nvalue = emitAudit ()\n"
+  let provider = """
+    export value : Unit
+    value = emitAudit ()
+    """
   let entryViaWildcard =
     """
-import relay.*
-quiet : Unit -> Unit
-quiet _ = value
-"""
+      import relay.*
+      quiet : Unit -> Unit
+      quiet _ = value
+      """
   let entryViaName =
     """
-import relay.{value}
-quiet : Unit -> Unit
-quiet _ = value
-"""
+      import relay.{value}
+      quiet : Unit -> Unit
+      quiet _ = value
+      """
   let namedReexport = moduleErrorsChain [
     ("provider", provider),
     ("relay", "export import provider.{value}\n"),
@@ -821,29 +1184,35 @@ quiet _ = value
 
 test "keyed supplier-tag prefixes preserve changed suffix diagnostics" =
   let badSources = [
-    ("provider", "export value : Unit\nvalue = emitAudit ()\n"),
+    ("provider", """
+      export value : Unit
+      value = emitAudit ()
+      """),
     ("relay", "export import provider.{value}\n"),
     (
       "entry",
       """
-import relay.*
-quiet : Unit -> Unit
-quiet _ = value
-""",
+        import relay.*
+        quiet : Unit -> Unit
+        quiet _ = value
+        """,
     ),
   ]
   let pureSources = [
-    ("provider", "export value : Unit\nvalue = emitAudit ()\n"),
+    ("provider", """
+      export value : Unit
+      value = emitAudit ()
+      """),
     ("relay", "export import provider.{value}\n"),
     (
       "entry",
       """
-import relay.*
-quiet : Unit -> Unit
-quiet _ =
-  let value = ()
-  value
-""",
+        import relay.*
+        quiet : Unit -> Unit
+        quiet _ =
+          let value = ()
+          value
+        """,
     ),
   ]
   let cold = keyedModuleErrors "named-reexport-v1" badSources
@@ -856,7 +1225,11 @@ quiet _ =
   ]
 
 test "value annotations and aliases retain initializer effects" =
-  let source = "value : Unit\nvalue = emitAudit ()\nalias = value\n"
+  let source = """
+    value : Unit
+    value = emitAudit ()
+    alias = value
+    """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "value"),
@@ -865,7 +1238,12 @@ test "value annotations and aliases retain initializer effects" =
 
 test "a function-valued initializer has a force distinct from its arrow" =
   let source =
-    "factory _ =\n  let _ = emitAudit ()\n  x => x\nvalue = factory ()\n"
+    """
+      factory _ =
+        let _ = emitAudit ()
+        x => x
+      value = factory ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "factory"),
@@ -873,26 +1251,45 @@ test "a function-valued initializer has a force distinct from its arrow" =
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (source ++ "quiet : Unit -> Unit\nquiet _ = value ()\n"))),
+        (errorsFor (source ++ """
+          quiet : Unit -> Unit
+          quiet _ = value ()
+          """))),
   ]
 
 test "strict local lookup does not inherit a same-named lazy binding" =
   expectEqual
     []
     (errorsFor
-      "value = emitAudit ()\nquiet : Unit -> Unit\nquiet _ =\n  let value = ()\n  value\n")
+      """
+        value = emitAudit ()
+        quiet : Unit -> Unit
+        quiet _ =
+          let value = ()
+          value
+        """)
 
 test "unforced top-level computations do not charge an unrelated binding" =
-  let source = "unused = emitAudit ()\nquiet : Unit -> Unit\nquiet _ = ()\n"
+  let source = """
+    unused = emitAudit ()
+    quiet : Unit -> Unit
+    quiet _ = ()
+    """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "quiet"),
   ]
 
 test "forcing summaries are stable across a failed request" =
-  let source = "value = emitAudit ()\nalias = value\n"
+  let source = """
+    value = emitAudit ()
+    alias = value
+    """
   let before = forcingFor source "alias"
-  let bad = errorsFor "bad : String\nbad = ()\n"
+  let bad = errorsFor """
+    bad : String
+    bad = ()
+    """
   let after = forcingFor source "alias"
   expectAll [
     expectEqual "Audit" before,
@@ -904,25 +1301,52 @@ test "a pure alternative fits an open effect allowance without closing its tail"
   expectEqual
     []
     (errorsFor
-      "choose : (Unit -> <e> Unit) -> Bool -> <Audit | e> Unit\nchoose f True =\n  let _ = emitAudit ()\n  f ()\nchoose _ False = ()\n")
+      """
+        choose : (Unit -> <e> Unit) -> Bool -> <Audit | e> Unit
+        choose f True =
+          let _ = emitAudit ()
+          f ()
+        choose _ False = ()
+        """)
 
 test "unsigned clause effects join regardless of clause order" = expectAll [
-  expectEqual [] (errorsFor "choose True = ()\nchoose False = emitAudit ()\n"),
-  expectEqual [] (errorsFor "choose True = emitAudit ()\nchoose False = ()\n"),
+  expectEqual [] (errorsFor """
+    choose True = ()
+    choose False = emitAudit ()
+    """),
+  expectEqual [] (errorsFor """
+    choose True = emitAudit ()
+    choose False = ()
+    """),
   expectEqual
     []
     (errorsFor
-      "choose x = go x\n  where\n    go True = ()\n    go False = emitAudit ()\n"),
+      """
+        choose x = go x
+          where
+            go True = ()
+            go False = emitAudit ()
+        """),
   expectTrue
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "choose True = ()\nchoose False = emitAudit ()\nquiet : Bool -> Unit\nquiet x = choose x\n")),
+        """
+          choose True = ()
+          choose False = emitAudit ()
+          quiet : Bool -> Unit
+          quiet x = choose x
+          """)),
   expectTrue
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "choose True = emitAudit ()\nchoose False = ()\nquiet : Bool -> Unit\nquiet x = choose x\n")),
+        """
+          choose True = emitAudit ()
+          choose False = ()
+          quiet : Bool -> Unit
+          quiet x = choose x
+          """)),
 ]
 
 test "recursive forcing equations retain concrete effects" = expectAll [
@@ -930,31 +1354,72 @@ test "recursive forcing equations retain concrete effects" = expectAll [
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "value : <Audit> Unit\nvalue = emitAudit ()\nloop =\n  let _ = value\n  loop\nquiet : Unit -> Unit\nquiet _ = loop\n")),
+        """
+          value : <Audit> Unit
+          value = emitAudit ()
+          loop =
+            let _ = value
+            loop
+          quiet : Unit -> Unit
+          quiet _ = loop
+          """)),
   expectEqual
     "Audit"
     (forcingFor
-      "value : <Audit> Unit\nvalue = emitAudit ()\nloop =\n  let _ = value\n  loop\n"
+      """
+        value : <Audit> Unit
+        value = emitAudit ()
+        loop =
+          let _ = value
+          loop
+        """
       "loop"),
   expectEqual
     "Audit"
     (forcingFor
-      "value : <Audit> Unit\nvalue = emitAudit ()\na = b\nb =\n  let _ = value\n  a\n"
+      """
+        value : <Audit> Unit
+        value = emitAudit ()
+        a = b
+        b =
+          let _ = value
+          a
+        """
       "a"),
   expectEqual
     "Audit"
     (forcingFor
-      "value = emitAudit ()\nloop =\n  let _ = value\n  loop\n"
+      """
+        value = emitAudit ()
+        loop =
+          let _ = value
+          loop
+        """
       "loop"),
   expectEqual
     "Audit"
-    (forcingFor "value = emitAudit ()\na = b\nb =\n  let _ = value\n  a\n" "a"),
+    (forcingFor """
+      value = emitAudit ()
+      a = b
+      b =
+        let _ = value
+        a
+      """ "a"),
   expectEqual
     "Audit"
-    (forcingFor "value =\n  let _ = emitAudit ()\n  value\n" "value"),
+    (forcingFor """
+      value =
+        let _ = emitAudit ()
+        value
+      """ "value"),
   expectEqual
     "Audit"
-    (forcingFor "a = b\nb =\n  let _ = emitAudit ()\n  a\n" "a"),
+    (forcingFor """
+      a = b
+      b =
+        let _ = emitAudit ()
+        a
+      """ "a"),
 ]
 
 test "recursive clause inference retains later effects" = expectAll [
@@ -962,97 +1427,180 @@ test "recursive clause inference retains later effects" = expectAll [
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "choose x = go x ()\n  where\n    go True acc = acc\n    go False acc =\n      let _ = emitAudit ()\n      go True acc\nquiet : Bool -> Unit\nquiet x = choose x\n")),
+        """
+          choose x = go x ()
+            where
+              go True acc = acc
+              go False acc =
+                let _ = emitAudit ()
+                go True acc
+          quiet : Bool -> Unit
+          quiet x = choose x
+          """)),
   expectEqual
     []
     (messagesFor
-      "choose x = go x ()\n  where\n    go True acc = acc\n    go False acc =\n      let _ = emitAudit ()\n      go True acc\n"),
+      """
+        choose x = go x ()
+          where
+            go True acc = acc
+            go False acc =
+              let _ = emitAudit ()
+              go True acc
+        """),
   expectEqual
     []
     (messagesFor
-      "choose : (Unit -> <Audit> a) -> Bool -> <Audit> List a\nchoose gen flag = go flag []\n  where\n    go True acc = acc\n    go False acc = go True (gen () :: acc)\n"),
+      """
+        choose : (Unit -> <Audit> a) -> Bool -> <Audit> List a
+        choose gen flag = go flag []
+          where
+            go True acc = acc
+            go False acc = go True (gen () :: acc)
+        """),
 ]
 
 test "pure defaults can fit a concrete plus variable allowance" =
   expectEqual
     []
     (errorsFor
-      "interface I a where\n  f : (Unit -> <e> Unit) -> a -> <Audit | e> Unit\n  f _ _ = ()\nimpl I Unit\n")
+      """
+        interface I a where
+          f : (Unit -> <e> Unit) -> a -> <Audit | e> Unit
+          f _ _ = ()
+        impl I Unit
+        """)
 
 test "nullary method initialization cannot launder effects through its value type" =
   expectTrue
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "interface Has a where\n  value : a\ndata Box = Box\nimpl Has Box where\n  value =\n    let _ = emitAudit ()\n    Box\nquiet : Unit -> Box\nquiet _ = value\n"))
+        """
+          interface Has a where
+            value : a
+          data Box = Box
+          impl Has Box where
+            value =
+              let _ = emitAudit ()
+              Box
+          quiet : Unit -> Box
+          quiet _ = value
+          """))
 
 test "nullary default initialization cannot hide effects in a returned closure" =
   expectTrue
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "interface Has a where\n  value : a -> a\n  value =\n    let _ = emitAudit ()\n    x => x\nimpl Has Unit\n"))
+        """
+          interface Has a where
+            value : a -> a
+            value =
+              let _ = emitAudit ()
+              x => x
+          impl Has Unit
+          """))
 
 test "written force contracts charge honest methods at their occurrences" =
   let source =
-    "interface Has a where\n  value : <Audit> a\ndata Box = Box\nimpl Has Box where\n  value =\n    let _ = emitAudit ()\n    Box\n"
+    """
+      interface Has a where
+        value : <Audit> a
+      data Box = Box
+      impl Has Box where
+        value =
+          let _ = emitAudit ()
+          Box
+      """
   expectAll [
     expectEqual
       []
       (messagesFor
-        (source ++ "honest : Unit -> <Audit> Box\nhonest _ = value\n")),
+        (source ++ """
+          honest : Unit -> <Audit> Box
+          honest _ = value
+          """)),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (source ++ "quiet : Unit -> Box\nquiet _ = value\n"))),
+        (errorsFor (source ++ """
+          quiet : Unit -> Box
+          quiet _ = value
+          """))),
   ]
 
 test "a dict-bound receiver does not reach the wildcard-imported method (L8)" =
   let provider =
     """
-export interface Sizeable a where
-  size : <Audit> (Bool -> a -> Bool)
-"""
+      export interface Sizeable a where
+        size : <Audit> (Bool -> a -> Bool)
+      """
   let entry =
     """
-import provider.*
-size : Bool -> Bool -> Bool
-size _ _ = False
-"""
+      import provider.*
+      size : Bool -> Bool -> Bool
+      size _ _ = False
+      """
   expectAll [
     expectEqual
       ["T-TYPE-TOO-GENERAL"]
       (moduleErrors
         provider
         (entry
-          ++ "quiet : Sizeable a => a -> <> Bool\nquiet x = size True x\n")),
+          ++ """
+            quiet : Sizeable a => a -> <> Bool
+            quiet x = size True x
+            """)),
     expectEqual
       []
       (moduleErrors
         provider
-        (entry ++ "local : Bool -> <> Bool\nlocal x = size True x\n")),
+        (entry ++ """
+          local : Bool -> <> Bool
+          local x = size True x
+          """)),
   ]
 
 test "written force contracts are enforced on ordinary bindings" = expectAll [
   expectTrue
     (contains
       "T-EFFECT-LEAK"
-      (errorsFor "value : <> Unit\nvalue = emitAudit ()\n")),
-  expectEqual [] (messagesFor "value : <Audit> Unit\nvalue = emitAudit ()\n"),
+      (errorsFor """
+        value : <> Unit
+        value = emitAudit ()
+        """)),
+  expectEqual [] (messagesFor """
+    value : <Audit> Unit
+    value = emitAudit ()
+    """),
 ]
 
 test "honest defaults preserve the force on a function-valued method" =
   let source =
-    "interface Has a where\n  value : <Audit> (a -> a)\n  value =\n    let _ = emitAudit ()\n    x => x\nimpl Has Unit\n"
+    """
+      interface Has a where
+        value : <Audit> (a -> a)
+        value =
+          let _ = emitAudit ()
+          x => x
+      impl Has Unit
+      """
   expectAll [
     expectEqual
       []
       (messagesFor
-        (source ++ "honest : Unit -> <Audit> Unit\nhonest x = value x\n")),
+        (source ++ """
+          honest : Unit -> <Audit> Unit
+          honest x = value x
+          """)),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (source ++ "quiet : Unit -> Unit\nquiet x = value x\n"))),
+        (errorsFor (source ++ """
+          quiet : Unit -> Unit
+          quiet x = value x
+          """))),
   ]
 
 test "a default cannot choose its caller's force row" =
@@ -1060,11 +1608,27 @@ test "a default cannot choose its caller's force row" =
     (contains
       "T-EFFECT-LAUNDER"
       (errorsFor
-        "interface Has a where\n  value : <e> ((Unit -> <e> Unit) -> a -> a)\n  value =\n    let _ = emitAudit ()\n    k => x => x\nimpl Has Unit\nquiet : Unit -> Unit\nquiet _ = value (u => ()) ()\n"))
+        """
+          interface Has a where
+            value : <e> ((Unit -> <e> Unit) -> a -> a)
+            value =
+              let _ = emitAudit ()
+              k => x => x
+          impl Has Unit
+          quiet : Unit -> Unit
+          quiet _ = value (u => ()) ()
+          """))
 
 test "a returned effect index is inferred from callback constraints" =
   let source =
-    "data Box (e : Effect) = Box (Unit -> <e> Unit)\nstore : (Unit -> <e> Unit) -> Box e\nstore f = Box f\nvalue = store emitAudit\nrun : Box e -> <e> Unit\nrun (Box f) = f ()\n"
+    """
+      data Box (e : Effect) = Box (Unit -> <e> Unit)
+      store : (Unit -> <e> Unit) -> Box e
+      store f = Box f
+      value = store emitAudit
+      run : Box e -> <e> Unit
+      run (Box f) = f ()
+      """
   expectAll [
     expectEqual [] (messagesFor source),
     expectEqual
@@ -1073,12 +1637,24 @@ test "a returned effect index is inferred from callback constraints" =
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (source ++ "quiet : Unit -> Unit\nquiet _ = run value\n"))),
+        (errorsFor (source ++ """
+          quiet : Unit -> Unit
+          quiet _ = run value
+          """))),
   ]
 
 test "one call accumulates both callback lower bounds independent of order" =
   let source =
-    "effect Clock\nextern tick : Unit -> <Clock> Unit\nboth : (Unit -> <e> Unit) -> (Unit -> <e> Unit) -> <e> Unit\nboth f g =\n  let _ = f ()\n  g ()\nforward = both emitAudit tick\nbackward = both tick emitAudit\n"
+    """
+      effect Clock
+      extern tick : Unit -> <Clock> Unit
+      both : (Unit -> <e> Unit) -> (Unit -> <e> Unit) -> <e> Unit
+      both f g =
+        let _ = f ()
+        g ()
+      forward = both emitAudit tick
+      backward = both tick emitAudit
+      """
   expectAll [
     expectEqual [] (messagesFor source),
     expectEqual "Audit, Clock" (forcingFor source "forward"),
@@ -1087,12 +1663,30 @@ test "one call accumulates both callback lower bounds independent of order" =
 
 test "a lambda's inferred callee row is constrained by its typed input" =
   let source =
-    "data List a = Nil | Cons a (List a)\nanyList : (a -> Bool) -> List a -> Bool\nanyList _ Nil = False\nanyList p (Cons x xs) = p x || anyList p xs\npredicate : Unit -> Bool\npredicate _ = True\ncatalog : List (Unit -> Bool, Unit)\ncatalog = Cons (predicate, ()) Nil\nuse : Unit -> Bool\nuse name = anyList ((pred, _) => pred name) catalog\n"
+    """
+      data List a = Nil | Cons a (List a)
+      anyList : (a -> Bool) -> List a -> Bool
+      anyList _ Nil = False
+      anyList p (Cons x xs) = p x || anyList p xs
+      predicate : Unit -> Bool
+      predicate _ = True
+      catalog : List (Unit -> Bool, Unit)
+      catalog = Cons (predicate, ()) Nil
+      use : Unit -> Bool
+      use name = anyList ((pred, _) => pred name) catalog
+      """
   expectEqual [] (messagesFor source)
 
 test "composition retains both invoked rows without charging construction" =
   let source =
-    "effect Clock\nextern tick : Unit -> <Clock> Unit\nforward = emitAudit >> tick\nbackward = tick << emitAudit\nfirst = forward ()\nsecond = backward ()\n"
+    """
+      effect Clock
+      extern tick : Unit -> <Clock> Unit
+      forward = emitAudit >> tick
+      backward = tick << emitAudit
+      first = forward ()
+      second = backward ()
+      """
   expectAll [
     expectEqual [] (messagesFor source),
     expectEqual "" (forcingFor source "forward"),
@@ -1102,15 +1696,25 @@ test "composition retains both invoked rows without charging construction" =
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor "quiet : Unit -> Unit\nquiet = emitAudit >> (x => x)\n")),
+        (errorsFor """
+          quiet : Unit -> Unit
+          quiet = emitAudit >> (x => x)
+          """)),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor "quiet : Unit -> Unit\nquiet = (x => x) << emitAudit\n")),
+        (errorsFor """
+          quiet : Unit -> Unit
+          quiet = (x => x) << emitAudit
+          """)),
   ]
 
 test "pure direct calls and nullary values close inferred forcing rows" =
-  let source = "identity x = x\nvalue = identity ()\nplain = ()\n"
+  let source = """
+    identity x = x
+    value = identity ()
+    plain = ()
+    """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "value"),
@@ -1120,24 +1724,45 @@ test "pure direct calls and nullary values close inferred forcing rows" =
   ]
 
 test "recursive and mutual functions retain effects while pure recursion closes" =
-  let direct = "loop True = emitAudit ()\nloop False = loop True\n"
+  let direct = """
+    loop True = emitAudit ()
+    loop False = loop True
+    """
   let mutual =
-    "left True = emitAudit ()\nleft False = right True\nright True = left True\nright False = ()\n"
+    """
+      left True = emitAudit ()
+      left False = right True
+      right True = left True
+      right False = ()
+      """
   let pure =
-    "pureLoop True = ()\npureLoop False = pureLoop True\nvalue = pureLoop False\n"
+    """
+      pureLoop True = ()
+      pureLoop False = pureLoop True
+      value = pureLoop False
+      """
   expectAll [
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (direct ++ "quiet : Bool -> Unit\nquiet b = loop b\n"))),
+        (errorsFor (direct ++ """
+          quiet : Bool -> Unit
+          quiet b = loop b
+          """))),
     expectEqual
       []
       (errorsFor
-        (direct ++ "honest : Bool -> <Audit> Unit\nhonest b = loop b\n")),
+        (direct ++ """
+          honest : Bool -> <Audit> Unit
+          honest b = loop b
+          """)),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (mutual ++ "quiet : Bool -> Unit\nquiet b = left b\n"))),
+        (errorsFor (mutual ++ """
+          quiet : Bool -> Unit
+          quiet b = left b
+          """))),
     expectEqual [] (errorsFor pure),
     expectEqual "" (forcingFor pure "value"),
     expectEqual 0 (forcingTailCount pure "value"),
@@ -1145,9 +1770,21 @@ test "recursive and mutual functions retain effects while pure recursion closes"
 
 test "multi-clause effects are order independent at a forced call site" =
   let pureFirst =
-    "choose True = ()\nchoose False = emitAudit ()\nvalue = choose True\nquiet : Bool -> Unit\nquiet b = choose b\n"
+    """
+      choose True = ()
+      choose False = emitAudit ()
+      value = choose True
+      quiet : Bool -> Unit
+      quiet b = choose b
+      """
   let effectFirst =
-    "choose True = emitAudit ()\nchoose False = ()\nvalue = choose False\nquiet : Bool -> Unit\nquiet b = choose b\n"
+    """
+      choose True = emitAudit ()
+      choose False = ()
+      value = choose False
+      quiet : Bool -> Unit
+      quiet b = choose b
+      """
   expectAll [
     expectTrue (contains "T-EFFECT-LEAK" (errorsFor pureFirst)),
     expectEqual "Audit" (forcingFor pureFirst "value"),
@@ -1159,7 +1796,15 @@ test "multi-clause effects are order independent at a forced call site" =
 
 test "inferred callback effects instantiate independently and remain protected" =
   let source =
-    "apply f = f ()\npureValue = apply (u => ())\nloudValue = apply emitAudit\npure : Unit -> Unit\npure _ = apply (u => ())\nhonest : Unit -> <Audit> Unit\nhonest _ = apply emitAudit\n"
+    """
+      apply f = f ()
+      pureValue = apply (u => ())
+      loudValue = apply emitAudit
+      pure : Unit -> Unit
+      pure _ = apply (u => ())
+      honest : Unit -> <Audit> Unit
+      honest _ = apply emitAudit
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "pureValue"),
@@ -1170,32 +1815,69 @@ test "inferred callback effects instantiate independently and remain protected" 
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
-          (source ++ "quiet : Unit -> Unit\nquiet _ = apply emitAudit\n"))),
+          (source ++ """
+            quiet : Unit -> Unit
+            quiet _ = apply emitAudit
+            """))),
   ]
 
 test "local recursive and where helpers retain their inferred effects" =
   let effectful =
-    "fromLet flag =\n  let rec go here = if here then emitAudit () else go True\n  go flag\nfromWhere flag = go flag\n  where\n    go here = if here then emitAudit () else go True\n"
+    """
+      fromLet flag =
+        let rec go here = if here then emitAudit () else go True
+        go flag
+      fromWhere flag = go flag
+        where
+          go here = if here then emitAudit () else go True
+      """
   let pure =
-    "pureLet flag =\n  let rec go here = if here then () else go True\n  go flag\npureWhere flag = go flag\n  where\n    go here = if here then () else go True\nquietLet : Bool -> Unit\nquietLet b = pureLet b\nquietWhere : Bool -> Unit\nquietWhere b = pureWhere b\n"
+    """
+      pureLet flag =
+        let rec go here = if here then () else go True
+        go flag
+      pureWhere flag = go flag
+        where
+          go here = if here then () else go True
+      quietLet : Bool -> Unit
+      quietLet b = pureLet b
+      quietWhere : Bool -> Unit
+      quietWhere b = pureWhere b
+      """
   expectAll [
     expectTrue
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
-          (effectful ++ "quietLet : Bool -> Unit\nquietLet b = fromLet b\n"))),
+          (effectful ++ """
+            quietLet : Bool -> Unit
+            quietLet b = fromLet b
+            """))),
     expectTrue
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
           (effectful
-            ++ "quietWhere : Bool -> Unit\nquietWhere b = fromWhere b\n"))),
+            ++ """
+              quietWhere : Bool -> Unit
+              quietWhere b = fromWhere b
+              """))),
     expectEqual [] (errorsFor pure),
   ]
 
 test "a nullary function value charges initialization and invocation separately" =
   let source =
-    "effect Call\nextern emitCall : Unit -> <Call> Unit\nfactory _ =\n  let _ = emitAudit ()\n  x =>\n    let _ = emitCall ()\n    x\nvalue = factory ()\ncall = value ()\n"
+    """
+      effect Call
+      extern emitCall : Unit -> <Call> Unit
+      factory _ =
+        let _ = emitAudit ()
+        x =>
+          let _ = emitCall ()
+          x
+      value = factory ()
+      call = value ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "value"),
@@ -1205,12 +1887,18 @@ test "a nullary function value charges initialization and invocation separately"
     expectTrue
       (contains
         "T-EFFECT-LEAK"
-        (errorsFor (source ++ "quiet : Unit -> Unit\nquiet _ = value ()\n"))),
+        (errorsFor (source ++ """
+          quiet : Unit -> Unit
+          quiet _ = value ()
+          """))),
     expectEqual
       []
       (errorsFor
         (source
-          ++ "honest : Unit -> <Audit, Call> Unit\nhonest _ = value ()\n")),
+          ++ """
+            honest : Unit -> <Audit, Call> Unit
+            honest _ = value ()
+            """)),
   ]
 
 test "strict where values charge initialization even when unused" = expectAll [
@@ -1218,16 +1906,30 @@ test "strict where values charge initialization even when unused" = expectAll [
     (contains
       "T-EFFECT-LEAK"
       (errorsFor
-        "quiet : Unit -> Unit\nquiet _ = ()\n  where\n    value = emitAudit ()\n")),
+        """
+          quiet : Unit -> Unit
+          quiet _ = ()
+            where
+              value = emitAudit ()
+          """)),
   expectEqual
     []
     (errorsFor
-      "honest : Unit -> <Audit> Unit\nhonest _ = ()\n  where\n    value = emitAudit ()\n"),
+      """
+        honest : Unit -> <Audit> Unit
+        honest _ = ()
+          where
+            value = emitAudit ()
+        """),
 ]
 
 test "partial application is pure and saturation charges the source body" =
   let source =
-    "perform x y = emitAudit ()\npartial = perform ()\nfull = partial ()\n"
+    """
+      perform x y = emitAudit ()
+      partial = perform ()
+      full = partial ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "partial"),
@@ -1238,7 +1940,11 @@ test "partial application is pure and saturation charges the source body" =
 
 test "a monomorphic local binding's row is solved by the scope that uses it" =
   let apply =
-    "apply : (a -> <e> b) -> a -> <e> b\napply f x = f x\nextern flip : Bool -> Bool\n"
+    """
+      apply : (a -> <e> b) -> a -> <e> b
+      apply f x = f x
+      extern flip : Bool -> Bool
+      """
   expectAll
     [
       -- Nothing bounds the row below, so it is the empty row.
@@ -1246,46 +1952,92 @@ test "a monomorphic local binding's row is solved by the scope that uses it" =
         []
         (errorsFor
           (apply
-            ++ "quiet : Bool -> Bool\nquiet x =\n  let g = apply flip\n  g x\n")),
+            ++ """
+              quiet : Bool -> Bool
+              quiet x =
+                let g = apply flip
+                g x
+              """)),
       expectEqual
         []
         (errorsFor
           (apply
-            ++ "twice : Bool -> Bool\ntwice x =\n  let g = apply flip\n  let h = g\n  h (g x)\n")),
+            ++ """
+              twice : Bool -> Bool
+              twice x =
+                let g = apply flip
+                let h = g
+                h (g x)
+              """)),
       -- A performing callback bounds it below, and the signature answers for that.
       expectEqual
         []
         (errorsFor
           (apply
-            ++ "loud : Unit -> <Audit> Unit\nloud x =\n  let g = apply emitAudit\n  g x\n")),
+            ++ """
+              loud : Unit -> <Audit> Unit
+              loud x =
+                let g = apply emitAudit
+                g x
+              """)),
       expectEqual
         ["T-EFFECT-LEAK"]
         (errorsFor
           (apply
-            ++ "sly : Unit -> Unit\nsly x =\n  let g = apply emitAudit\n  g x\n")),
+            ++ """
+              sly : Unit -> Unit
+              sly x =
+                let g = apply emitAudit
+                g x
+              """)),
       -- The binding's own scope hands the row on, through a nested binding
       -- and to a local function that uses it.
       expectEqual
         []
         (errorsFor
           (apply
-            ++ "nested : Bool -> Bool\nnested x =\n  let g =\n    let k = apply flip\n    k\n  g x\n")),
+            ++ """
+              nested : Bool -> Bool
+              nested x =
+                let g =
+                  let k = apply flip
+                  k
+                g x
+              """)),
       expectEqual
         []
         (errorsFor
           (apply
-            ++ "viaLocal : Bool -> Bool\nviaLocal x =\n  let g = apply flip\n  let inner y = g y\n  inner x\n")),
+            ++ """
+              viaLocal : Bool -> Bool
+              viaLocal x =
+                let g = apply flip
+                let inner y = g y
+                inner x
+              """)),
       expectEqual
         ["T-EFFECT-LEAK"]
         (errorsFor
           (apply
-            ++ "slyNested : Unit -> Unit\nslyNested x =\n  let g =\n    let k = apply emitAudit\n    k\n  g x\n")),
+            ++ """
+              slyNested : Unit -> Unit
+              slyNested x =
+                let g =
+                  let k = apply emitAudit
+                  k
+                g x
+              """)),
       -- A row the caller chooses is not the scope's to solve.
       expectEqual
         ["T-EFFECT-LAUNDER"]
         (errorsFor
           (apply
-            ++ "relay : (Bool -> <e> Bool) -> Bool -> Bool\nrelay f x =\n  let g = apply f\n  g x\n")),
+            ++ """
+              relay : (Bool -> <e> Bool) -> Bool -> Bool
+              relay f x =
+                let g = apply f
+                g x
+              """)),
     ]
 
 test "invariant effect indices preserve universals and permit fresh instantiation" =
@@ -1295,28 +2047,57 @@ test "invariant effect indices preserve universals and permit fresh instantiatio
       []
       (errorsFor
         (declaration
-          ++ "relay : Box e a -> Box e a\nrelay x = x\npureBox : Unit -> Box <> Unit\npureBox _ = Box (u => ())\nrun : Box e a -> Unit -> <e> a\nrun (Box f) x = f x\n")),
+          ++ """
+            relay : Box e a -> Box e a
+            relay x = x
+            pureBox : Unit -> Box <> Unit
+            pureBox _ = Box (u => ())
+            run : Box e a -> Unit -> <e> a
+            run (Box f) x = f x
+            """)),
     expectNotEqual
       []
       (errorsFor
-        (declaration ++ "bad : Box <Audit | e> a -> Box e a\nbad x = x\n")),
+        (declaration ++ """
+          bad : Box <Audit | e> a -> Box e a
+          bad x = x
+          """)),
   ]
 
 test "a local indexed value solves toward its enclosing contract" =
   expectEqual
     []
     (errorsFor
-      "data Box (e : Effect) a = Box (Unit -> <e> a)\nrelay : Box e a -> Box e a\nrelay x = x\nlocal : Box e a -> Box e a\nlocal x =\n  let y = relay x\n  y\n")
+      """
+        data Box (e : Effect) a = Box (Unit -> <e> a)
+        relay : Box e a -> Box e a
+        relay x = x
+        local : Box e a -> Box e a
+        local x =
+          let y = relay x
+          y
+        """)
 
 test "signed mutual recursion instantiates contracts per occurrence" =
   expectEqual
     []
     (errorsFor
-      "first : (Unit -> <e> Unit) -> Bool -> <e> Unit\nfirst f flag = if flag then second f False else f ()\nsecond : (Unit -> <e> Unit) -> Bool -> <e> Unit\nsecond f flag = if flag then first f False else f ()\n")
+      """
+        first : (Unit -> <e> Unit) -> Bool -> <e> Unit
+        first f flag = if flag then second f False else f ()
+        second : (Unit -> <e> Unit) -> Bool -> <e> Unit
+        second f flag = if flag then first f False else f ()
+        """)
 
 test "a caller may choose pure for an output-only quantified effect" =
   let source =
-    "fresh : Unit -> <e> Unit\nfresh _ = ()\nvalue = fresh ()\nquiet : Unit -> Unit\nquiet _ = fresh ()\n"
+    """
+      fresh : Unit -> <e> Unit
+      fresh _ = ()
+      value = fresh ()
+      quiet : Unit -> Unit
+      quiet _ = fresh ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual 0 (forcingTailCount source "value"),
@@ -1328,22 +2109,41 @@ test "invoking a declared callback cannot solve its caller-chosen row" = expectA
   [
     expectEqual
       []
-      (errorsFor "call : (Unit -> <e> Unit) -> <e> Unit\ncall f = f ()\n"),
+      (errorsFor """
+        call : (Unit -> <e> Unit) -> <e> Unit
+        call f = f ()
+        """),
     expectTrue
       (contains
         "T-EFFECT-LAUNDER"
         (errorsFor
-          "bad : (Unit -> <e> Unit) -> <e> Unit\nbad f =\n  let _ = f ()\n  emitAudit ()\n")),
+          """
+            bad : (Unit -> <e> Unit) -> <e> Unit
+            bad f =
+              let _ = f ()
+              emitAudit ()
+            """)),
     expectTrue
       (contains
         "T-EFFECT-LAUNDER"
         (errorsFor
-          "bad : (Unit -> <e> Unit) -> <e> Unit\nbad f =\n  let _ = emitAudit ()\n  f ()\n")),
+          """
+            bad : (Unit -> <e> Unit) -> <e> Unit
+            bad f =
+              let _ = emitAudit ()
+              f ()
+            """)),
   ]
 
 test "an alias preserves a quantified latent callback row" =
   let source =
-    "relay : (Unit -> <e> Unit) -> Unit -> <e> Unit\nrelay f = f\nalias = relay\npure = alias (u => ()) ()\nloud = alias emitAudit ()\n"
+    """
+      relay : (Unit -> <e> Unit) -> Unit -> <e> Unit
+      relay f = f
+      alias = relay
+      pure = alias (u => ()) ()
+      loud = alias emitAudit ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "pure"),
@@ -1354,12 +2154,22 @@ test "an alias preserves a quantified latent callback row" =
       (contains
         "T-EFFECT-LEAK"
         (errorsFor
-          (source ++ "quiet : Unit -> Unit\nquiet _ = alias emitAudit ()\n"))),
+          (source ++ """
+            quiet : Unit -> Unit
+            quiet _ = alias emitAudit ()
+            """))),
   ]
 
 test "a constructor's result-only index is generalized at a lazy alias" =
   let source =
-    "data Token (e : Effect) = Token\nfresh = Token\npure : Token <>\npure = fresh\naudited : Token <Audit>\naudited = fresh\n"
+    """
+      data Token (e : Effect) = Token
+      fresh = Token
+      pure : Token <>
+      pure = fresh
+      audited : Token <Audit>
+      audited = fresh
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "" (forcingFor source "fresh"),
@@ -1368,7 +2178,24 @@ test "a constructor's result-only index is generalized at a lazy alias" =
 
 test "function alternatives join through if match list array and tuple values" =
   let source =
-    "extern firstArray : Array a -> a\nifPick flag = if flag then emitAudit else (u => ())\nmatchPick flag = match flag\n  True => emitAudit\n  False => (u => ())\nlistPick = [emitAudit, u => ()]\narrayPick = [|emitAudit, u => ()|]\ntuplePick = ((), emitAudit)\nifValue = ifPick True ()\nmatchValue = matchPick True ()\nlistValue = match listPick\n  f :: _ => f ()\n  [] => ()\narrayValue = firstArray arrayPick ()\ntupleValue = match tuplePick\n  (_, f) => f ()\n"
+    """
+      extern firstArray : Array a -> a
+      ifPick flag = if flag then emitAudit else (u => ())
+      matchPick flag = match flag
+        True => emitAudit
+        False => (u => ())
+      listPick = [emitAudit, u => ()]
+      arrayPick = [|emitAudit, u => ()|]
+      tuplePick = ((), emitAudit)
+      ifValue = ifPick True ()
+      matchValue = matchPick True ()
+      listValue = match listPick
+        f :: _ => f ()
+        [] => ()
+      arrayValue = firstArray arrayPick ()
+      tupleValue = match tuplePick
+        (_, f) => f ()
+      """
   expectAll [
     expectEqual [] (errorsFor source),
     expectEqual "Audit" (forcingFor source "ifValue"),
@@ -1382,7 +2209,15 @@ test "function alternatives join through if match list array and tuple values" =
         "T-EFFECT-LEAK"
         (errorsFor
           (source
-            ++ "quiet : Unit -> Unit\nquiet _ =\n  let _ = ifValue\n  let _ = matchValue\n  let _ = listValue\n  let _ = arrayValue\n  tupleValue\n"))),
+            ++ """
+              quiet : Unit -> Unit
+              quiet _ =
+                let _ = ifValue
+                let _ = matchValue
+                let _ = listValue
+                let _ = arrayValue
+                tupleValue
+              """))),
   ]
 
 -- #3462 (b): alternatives with no shape yet are joined once a later use
@@ -1391,16 +2226,39 @@ test "function alternatives join through if match list array and tuple values" =
 -- its laundering twin.
 delayedJoinHead : String
 delayedJoinHead =
-  "data Box a = Box a\n"
-    ++ "runPure : (Unit -> Unit) -> Unit\nrunPure k = k ()\n"
-    ++ "runPureBox : Box (Unit -> Unit) -> Unit\nrunPureBox (Box k) = k ()\n"
-    ++ "loud : Unit -> <Audit> Unit\nloud _ = emitAudit ()\n"
-    ++ "quiet : Unit -> Unit\nquiet _ = ()\n"
-    ++ "choose c f g =\n  let r = if c then f else g\n  let _ = runPure g\n  r\n"
-    ++ "chooseKnown c f g =\n  let _ = runPure g\n  let r = if c then f else g\n  r\n"
-    ++ "chooseBox c f g =\n  let r = if c then Box f else Box g\n  let _ = runPureBox (Box g)\n  r\n"
-    ++ "listBoth f g =\n  let xs = [f, g]\n  let _ = runPure g\n  xs\n"
-    ++ "chooseMatch c f g =\n  let r = match c\n    True => f\n    False => g\n  let _ = runPure g\n  r\n"
+  """
+    data Box a = Box a
+    runPure : (Unit -> Unit) -> Unit
+    runPure k = k ()
+    runPureBox : Box (Unit -> Unit) -> Unit
+    runPureBox (Box k) = k ()
+    loud : Unit -> <Audit> Unit
+    loud _ = emitAudit ()
+    quiet : Unit -> Unit
+    quiet _ = ()
+    choose c f g =
+      let r = if c then f else g
+      let _ = runPure g
+      r
+    chooseKnown c f g =
+      let _ = runPure g
+      let r = if c then f else g
+      r
+    chooseBox c f g =
+      let r = if c then Box f else Box g
+      let _ = runPureBox (Box g)
+      r
+    listBoth f g =
+      let xs = [f, g]
+      let _ = runPure g
+      xs
+    chooseMatch c f g =
+      let r = match c
+        True => f
+        False => g
+      let _ = runPure g
+      r
+    """
 
 delayed : String -> String
 delayed body = delayedJoinHead ++ body
@@ -1445,19 +2303,38 @@ test "a join a later use shapes first is decided by that use" = expectAll [
   expectEqual
     []
     (errorsFor
-      "apply2 : (Int -> Int -> Int) -> Int\napply2 k = k 1 2\nviaApply c f g = apply2 (if c then f else g)\n"),
+      """
+        apply2 : (Int -> Int -> Int) -> Int
+        apply2 k = k 1 2
+        viaApply c f g = apply2 (if c then f else g)
+        """),
   expectEqual
     []
     (errorsFor
-      "runAll : List (Int -> Int) -> Int\nrunAll ks = 0\nboth f g = runAll [f, g]\n"),
+      """
+        runAll : List (Int -> Int) -> Int
+        runAll ks = 0
+        both f g = runAll [f, g]
+        """),
   expectEqual
     []
     (errorsFor
-      "annotated c f g =\n  let r : Int -> Int = if c then f else g\n  r 1\n"),
+      """
+        annotated c f g =
+          let r : Int -> Int = if c then f else g
+          r 1
+        """),
   expectNotEqual
     []
     (errorsFor
-      "apply2 : (Unit -> Unit -> Unit) -> Unit\napply2 k = k () ()\nviaApply c f g = apply2 (if c then f else g)\nloud2 : Unit -> Unit -> <Audit> Unit\nloud2 _ _ = emitAudit ()\nuse = viaApply True loud2 (_ _ => ())\n"),
+      """
+        apply2 : (Unit -> Unit -> Unit) -> Unit
+        apply2 k = k () ()
+        viaApply c f g = apply2 (if c then f else g)
+        loud2 : Unit -> Unit -> <Audit> Unit
+        loud2 _ _ = emitAudit ()
+        use = viaApply True loud2 (_ _ => ())
+        """),
 ]
 
 -- A join with a local alternative is decided before the binding
@@ -1465,7 +2342,10 @@ test "a join a later use shapes first is decided by that use" = expectAll [
 -- binding generalizes the alternative the join still ties to [f] (review
 -- round 2).  The control passes [f] itself.
 test "a join with a local alternative is decided before its binding generalizes" =
-  let outer = "outer c f k =\n  let h x = k (if c then f else x)\n"
+  let outer = """
+    outer c f k =
+      let h x = k (if c then f else x)
+    """
   expectAll [
     expectEqual
       "Bool -> String -> (String -> <a> b) -> <a> b"
@@ -1474,11 +2354,19 @@ test "a join with a local alternative is decided before its binding generalizes"
       []
       (errorsFor
         (outer
-          ++ "  h \"hello\"\nuse : Int\nuse = outer False 100 (n => n)\n")),
+          ++ """
+              h "hello"
+            use : Int
+            use = outer False 100 (n => n)
+            """)),
     expectEqual
       []
       (errorsFor
-        (outer ++ "  h f\nuse : Int\nuse = outer False 100 (n => n)\n")),
+        (outer ++ """
+            h f
+          use : Int
+          use = outer False 100 (n => n)
+          """)),
   ]
 
 -- A `where` block's bindings are checked in dependency order, as a module's
@@ -1488,7 +2376,14 @@ test "a where helper is generalized before the siblings that use it" =
   expectEqual
     []
     (errorsFor
-      "pair : (Int, Bool)\npair = (a, b)\n  where\n    g x = x\n    a = g 1\n    b = g True\n")
+      """
+        pair : (Int, Bool)
+        pair = (a, b)
+          where
+            g x = x
+            a = g 1
+            b = g True
+        """)
 
 -- A where FUNCTION whose type mentions a Num-only variable generalizes it, so
 -- two uses may pick two types; a where VALUE stays shared, so a sibling or
@@ -1498,22 +2393,52 @@ test "a where function generalizes a Num-only type; a where value is shared" = e
     expectEqual
       []
       (numErrorsFor
-        "g : Unit -> (Int, Float)\ng _ = (go 7, go 2.5)\n  where\n    two _ = 2\n    go y = y / two ()\n"),
+        """
+          g : Unit -> (Int, Float)
+          g _ = (go 7, go 2.5)
+            where
+              two _ = 2
+              go y = y / two ()
+          """),
     expectEqual
       []
       (numErrorsFor
-        "area : Float -> Float\narea w = full\n  where\n    margin = 2\n    full = w * w + margin\n"),
+        """
+          area : Float -> Float
+          area w = full
+            where
+              margin = 2
+              full = w * w + margin
+          """),
     expectEqual
       []
       (numErrorsFor
-        "norm : Float -> Float\nnorm x = go x\n  where\n    scale = 100\n    go y = y / scale\n"),
+        """
+          norm : Float -> Float
+          norm x = go x
+            where
+              scale = 100
+              go y = y / scale
+          """),
     expectEqual
       []
-      (numErrorsFor "f : Int -> Int\nf x = x + k\n  where\n    k = 2\n"),
+      (numErrorsFor """
+        f : Int -> Int
+        f x = x + k
+          where
+            k = 2
+        """),
     expectNotEqual
       []
       (numErrorsFor
-        "bad : Unit -> Float\nbad _ = a\n  where\n    scale = 100\n    a = scale + 1.5\n    b = scale + (1 : Int)\n"),
+        """
+          bad : Unit -> Float
+          bad _ = a
+            where
+              scale = 100
+              a = scale + 1.5
+              b = scale + (1 : Int)
+          """),
   ]
 
 test "a join the result's own use shapes keeps each alternative's row" = expectAll
@@ -1525,7 +2450,10 @@ test "a join the result's own use shapes keeps each alternative's row" = expectA
       "<Audit> Unit"
       (renderedFor
         (delayed
-          "pickApply c f g = (if c then f else g) ()\nuse = pickApply True loud quiet\n")
+          """
+            pickApply c f g = (if c then f else g) ()
+            use = pickApply True loud quiet
+            """)
         "use"),
   ]
 
@@ -1534,30 +2462,72 @@ test "a join the result's own use shapes keeps each alternative's row" = expectA
 -- in the result, or takes the row as an `Effect` argument.
 functionAliasSource : String
 functionAliasSource =
-  "effect Other\neffect Sign Set\nextern emitOther : Unit -> <Other> Unit\nextern signAny : Int -> <Sign> Int\ntype Tick = Unit -> <Audit> Unit\ntype Signed = Int -> <Sign> Int\ntype Commit = Int -> <Sign \"commit\"> Int\ntype Twice = Int -> Tick\ntype Wide (e : Effect) = Unit -> <Audit | e> Unit\nsign : (purpose : String) -> Int -> <Sign purpose> Int\nsign _ x = x\n"
+  """
+    effect Other
+    effect Sign Set
+    extern emitOther : Unit -> <Other> Unit
+    extern signAny : Int -> <Sign> Int
+    type Tick = Unit -> <Audit> Unit
+    type Signed = Int -> <Sign> Int
+    type Commit = Int -> <Sign "commit"> Int
+    type Twice = Int -> Tick
+    type Wide (e : Effect) = Unit -> <Audit | e> Unit
+    sign : (purpose : String) -> Int -> <Sign purpose> Int
+    sign _ x = x
+    """
 
 test "a function-type alias signature declares the alias's row" = expectAll [
   expectEqual
     []
     (messagesFor
       (functionAliasSource
-        ++ "d : Tick\nd u = emitAudit u\ne : Signed\ne x = signAny x\nf : Commit\nf x = sign \"commit\" x\nt : Twice\nt _ u = emitAudit u\np : Tick\np _ = ()\nw : Wide <Other>\nw u =\n  let _ = emitOther u\n  emitAudit u\nopen : Wide r\nopen u = emitAudit u\n")),
+        ++ """
+          d : Tick
+          d u = emitAudit u
+          e : Signed
+          e x = signAny x
+          f : Commit
+          f x = sign "commit" x
+          t : Twice
+          t _ u = emitAudit u
+          p : Tick
+          p _ = ()
+          w : Wide <Other>
+          w u =
+            let _ = emitOther u
+            emitAudit u
+          open : Wide r
+          open u = emitAudit u
+          """)),
   expectEqual
     ["performs <Other> where only <Audit> is allowed"]
-    (messagesFor (functionAliasSource ++ "bad : Tick\nbad u = emitOther u\n")),
+    (messagesFor (functionAliasSource ++ """
+      bad : Tick
+      bad u = emitOther u
+      """)),
   expectEqual
     ["performs <Other> where only <Audit> is allowed"]
     (messagesFor
-      (functionAliasSource ++ "bad : Twice\nbad _ u = emitOther u\n")),
+      (functionAliasSource ++ """
+        bad : Twice
+        bad _ u = emitOther u
+        """)),
   expectEqual
     ["performs <Other> where only <Audit> is allowed"]
     (messagesFor
-      (functionAliasSource ++ "bad : Wide <>\nbad u = emitOther u\n")),
+      (functionAliasSource ++ """
+        bad : Wide <>
+        bad u = emitOther u
+        """)),
 ]
 
 test "an imported function-type alias signature declares the alias's row" =
   let provider =
-    "export effect Other\nexport extern emitOther : Unit -> <Other> Unit\nexport type Tick = Unit -> <Audit> Unit\n"
+    """
+      export effect Other
+      export extern emitOther : Unit -> <Other> Unit
+      export type Tick = Unit -> <Audit> Unit
+      """
   expectAll [
     expectEqual
       []
@@ -1565,7 +2535,14 @@ test "an imported function-type alias signature declares the alias's row" =
         ("provider", provider),
         (
           "entry",
-          "import provider.{Tick}\nimport provider as P\nd : Tick\nd u = emitAudit u\nq : P.Tick\nq u = emitAudit u\n",
+          """
+            import provider.{Tick}
+            import provider as P
+            d : Tick
+            d u = emitAudit u
+            q : P.Tick
+            q u = emitAudit u
+            """,
         ),
       ]),
     expectTrue
@@ -1575,7 +2552,11 @@ test "an imported function-type alias signature declares the alias's row" =
           ("provider", provider),
           (
             "entry",
-            "import provider.{Tick, emitOther}\nbad : Tick\nbad u = emitOther u\n",
+            """
+              import provider.{Tick, emitOther}
+              bad : Tick
+              bad u = emitOther u
+              """,
           ),
         ])),
   ]
@@ -1585,11 +2566,23 @@ test "an imported function-type alias signature declares the alias's row" =
 -- spelled-out signatures do.  `Box` stands in for any row-indexed data type.
 rowAliasGroupSource : String
 rowAliasGroupSource =
-  "effect Clock\ndata Box (e : Effect) a = Box a\nboxPure : a -> Box e a\nboxPure x = Box x\n"
+  """
+    effect Clock
+    data Box (e : Effect) a = Box a
+    boxPure : a -> Box e a
+    boxPure x = Box x
+    """
 
 twoBackEdges : String -> String -> String
 twoBackEdges sig base =
-  "f : Int -> \{sig}\nf n = if n > 3 then g (n - 1) else \{base}\ng : Int -> \{sig}\ng n = if n > 5 then f n else h n\nh : Int -> \{sig}\nh n = f (n + 1)\n"
+  """
+    f : Int -> \{sig}
+    f n = if n > 3 then g (n - 1) else \{base}
+    g : Int -> \{sig}
+    g n = if n > 5 then f n else h n
+    h : Int -> \{sig}
+    h n = f (n + 1)
+    """
 
 test "an Effect-parameter alias types a recursion group with two back edges" = expectAll
   [
@@ -1622,12 +2615,26 @@ test "an Effect-parameter alias types a recursion group with two back edges" = e
       []
       (messagesFor
         (rowAliasGroupSource
-          ++ "type S (e : Effect) a = Box <Clock | e> a\nf : Int -> S e Int\nf n = if n > 3 then g (n - 1) else boxPure n\ng : Int -> S e Int\ng n = h n\nh : Int -> S e Int\nh n = f (n + 1)\n")),
+          ++ """
+            type S (e : Effect) a = Box <Clock | e> a
+            f : Int -> S e Int
+            f n = if n > 3 then g (n - 1) else boxPure n
+            g : Int -> S e Int
+            g n = h n
+            h : Int -> S e Int
+            h n = f (n + 1)
+            """)),
     expectEqual
       []
       (messagesFor
         (rowAliasGroupSource
-          ++ "type S (e : Effect) a = Box <Clock | e> a\nf : Int -> S e Int\nf n = if n > 3 then g (n - 1) else boxPure n\ng : Int -> S e Int\ng n = f n\n")),
+          ++ """
+            type S (e : Effect) a = Box <Clock | e> a
+            f : Int -> S e Int
+            f n = if n > 3 then g (n - 1) else boxPure n
+            g : Int -> S e Int
+            g n = f n
+            """)),
     expectEqual
       [
         "`f` performs <Audit> on a caller-chosen row <Clock | a>; declare <Audit> in that row, or perform it through an argument",
@@ -1641,35 +2648,73 @@ test "an Effect-parameter alias types a recursion group with two back edges" = e
 -- arrow whose result it is.
 rowWrappedAliasSource : String
 rowWrappedAliasSource =
-  "effect Sign\nextern emitSign : Unit -> <Sign> Int\ntype SS = <Sign> Int\ntype SE (e : Effect) = <Sign | e> Int\n"
+  """
+    effect Sign
+    extern emitSign : Unit -> <Sign> Int
+    type SS = <Sign> Int
+    type SE (e : Effect) = <Sign | e> Int
+    """
 
 test "a row-wrapped alias contributes its row where it is written" = expectAll [
   expectEqual
     []
     (messagesFor
       (rowWrappedAliasSource
-        ++ "v : SS\nv = emitSign ()\nw : SE <Audit>\nw =\n  let _ = emitAudit ()\n  emitSign ()\nf : Int -> SS\nf n = n\n")),
+        ++ """
+          v : SS
+          v = emitSign ()
+          w : SE <Audit>
+          w =
+            let _ = emitAudit ()
+            emitSign ()
+          f : Int -> SS
+          f n = n
+          """)),
   expectEqual
     ["performs <Audit> where only <Sign> is allowed"]
     (messagesFor
-      (rowWrappedAliasSource ++ "v : SS\nv =\n  let _ = emitAudit ()\n  1\n")),
+      (rowWrappedAliasSource ++ """
+        v : SS
+        v =
+          let _ = emitAudit ()
+          1
+        """)),
   expectEqual
     "Sign"
-    (forcingFor (rowWrappedAliasSource ++ "v : SS\nv = 1\n") "v"),
+    (forcingFor (rowWrappedAliasSource ++ """
+      v : SS
+      v = 1
+      """) "v"),
   expectEqual
     "Int -> <Sign> Int"
-    (renderedFor (rowWrappedAliasSource ++ "f : Int -> SS\nf n = n\n") "f"),
+    (renderedFor (rowWrappedAliasSource ++ """
+      f : Int -> SS
+      f n = n
+      """) "f"),
   expectEqual
     "Int -> <Sign | a> Int"
-    (renderedFor (rowWrappedAliasSource ++ "g : Int -> SE e\ng n = n\n") "g"),
+    (renderedFor (rowWrappedAliasSource ++ """
+      g : Int -> SE e
+      g n = n
+      """) "g"),
   expectEqual
     ["performs <Sign> where only <> is allowed"]
     (messagesFor
       (rowWrappedAliasSource
-        ++ "f : Int -> SS\nf n = n\ncaller : Int -> <> Int\ncaller n = f n\n")),
+        ++ """
+          f : Int -> SS
+          f n = n
+          caller : Int -> <> Int
+          caller n = f n
+          """)),
   expectEqual
     ["performs <Audit> where only <Sign> is allowed"]
     (messagesFor
       (rowWrappedAliasSource
-        ++ "k : Int -> SE <>\nk n =\n  let _ = emitAudit ()\n  n\n")),
+        ++ """
+          k : Int -> SE <>
+          k n =
+            let _ = emitAudit ()
+            n
+          """)),
 ]

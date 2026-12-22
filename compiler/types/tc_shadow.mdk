@@ -198,12 +198,12 @@ callArgVecsV : GraphCtx ->
   List (CSlot, List Mono) ->
   List (Int, Mono) ->
   List (List Mono)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-callArgVecsV _gctx [] _ = []
-callArgVecsV gctx ((s, v) :: rest) subst = match lookupAssocI s.csId subst
-  Some m => substArgVec gctx subst m v :: callArgVecsV gctx rest subst
-  None => callArgVecsV gctx rest subst
+callArgVecsV gctx slots0 subst = go slots0
+  where
+    go [] = []
+    go ((s, v) :: rest) = match lookupAssocI s.csId subst
+      Some m => substArgVec gctx subst m v :: go rest
+      None => go rest
 
 -- STRUCTURAL, not top-level-only.  The stored vector is in the SIGNATURE's
 -- instantiation vars; the call's [subst] maps the scheme's quantified ids to THIS

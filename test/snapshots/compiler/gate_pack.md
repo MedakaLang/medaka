@@ -1,5 +1,5 @@
 # META
-source_lines=3100
+source_lines=3099
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_pack.mdk — the gate SCHEDULER: `medaka gate balance`'s bin packing and
@@ -712,34 +712,34 @@ balUncosted base (g :: gs)
 
 -- `wait` is `balWaitMs` for the rows these gates are packed onto.
 balCands : Setup -> Int -> List GateCost -> List Gate -> List Cand
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balCands _ _ _ [] = []
-balCands s wait base (g :: gs)
-  | g.shard == balOtherJob = balCands s wait base gs
-  | otherwise = match costOf g.run base
-    None => balCands s wait base gs
-    Some ms =>
-      let w = balNeedsWasm g.toolchain
-      let o = balNeedsOracleJob s g
-      let orcs = balGateOrcs s g.name
-      let p = s.price
-      Cand {
-          cname = g.name,
-          crun = g.run,
-          curRow = g.shard,
-          cms = ms,
-          needsWasm = w,
-          needsOracleJob = o,
-          corcs = orcs,
-          cwasmOrc = w || balGateReadsWasm s g.name,
-          csetupMs =
-            p.fixedMs
-              + (if w then p.wasmMs else 0)
-              + balOrcMakespan p.buildJobs orcs,
-          cwaitMs = if o then wait else 0,
-        }
-        :: balCands s wait base gs
+balCands s wait base gs0 = go gs0
+  where
+    go [] = []
+    go (g :: gs)
+      | g.shard == balOtherJob = go gs
+      | otherwise = match costOf g.run base
+        None => go gs
+        Some ms =>
+          let w = balNeedsWasm g.toolchain
+          let o = balNeedsOracleJob s g
+          let orcs = balGateOrcs s g.name
+          let p = s.price
+          Cand {
+              cname = g.name,
+              crun = g.run,
+              curRow = g.shard,
+              cms = ms,
+              needsWasm = w,
+              needsOracleJob = o,
+              corcs = orcs,
+              cwasmOrc = w || balGateReadsWasm s g.name,
+              csetupMs =
+                p.fixedMs
+                  + (if w then p.wasmMs else 0)
+                  + balOrcMakespan p.buildJobs orcs,
+              cwaitMs = if o then wait else 0,
+            }
+            :: go gs
 
 -- A `full_cores` row is CLOSED, not merely preferred.
 --
@@ -758,28 +758,28 @@ balCands s wait base (g :: gs)
 -- `wait` is `balWaitMs` for these rows: what a row with `oracle_job` starts
 -- behind one without.
 balRows : Price -> Int -> List RunRecord -> List Shard -> List Row
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balRows _ _ _ [] = []
-balRows p wait runs (s :: ss) =
-  let j = balJobsFor s.name runs
-  Row {
-      rname = s.name,
-      rwasm = s.wasmArm,
-      roracle = s.oracleJob,
-      rwaitMs = if s.oracleJob then wait else 0,
-      rclosed = s.fullCores,
-      rload = p.fixedMs,
-      rcount = 0,
-      rjobs = j,
-      rbuckets = balZeros j,
-      rgateMs = 0,
-      rorcs = [],
-      rorcMs = 0,
-      rwasmOn = False,
-      rprice = p,
-    }
-    :: balRows p wait runs ss
+balRows p wait runs shards0 = go shards0
+  where
+    go [] = []
+    go (s :: ss) =
+      let j = balJobsFor s.name runs
+      Row {
+          rname = s.name,
+          rwasm = s.wasmArm,
+          roracle = s.oracleJob,
+          rwaitMs = if s.oracleJob then wait else 0,
+          rclosed = s.fullCores,
+          rload = p.fixedMs,
+          rcount = 0,
+          rjobs = j,
+          rbuckets = balZeros j,
+          rgateMs = 0,
+          rorcs = [],
+          rorcMs = 0,
+          rwasmOn = False,
+          rprice = p,
+        }
+        :: go ss
 
 {- | The worker count to model this row's fan-out with: the `jobs` its own most
    recent recorded run actually used (S-1, #2208).
@@ -1122,12 +1122,12 @@ balRowKey c n rs0 = go rs0
 -- so the committed assignment and the derived one are scored by the same
 -- model rather than by two schedules that happen to share a function.
 balAdd : String -> Cand -> List Row -> List Row
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balAdd _ _ [] = []
-balAdd n c (r :: rs)
-  | r.rname == n = balRowAdd c r :: rs
-  | otherwise = r :: balAdd n c rs
+balAdd n c rows0 = go rows0
+  where
+    go [] = []
+    go (r :: rs)
+      | r.rname == n = balRowAdd c r :: rs
+      | otherwise = r :: go rs
 
 -- One row with one more gate on it.
 balRowAdd : Cand -> Row -> Row
@@ -1171,12 +1171,12 @@ balBucketAdd ms [] = ms :: []
 balBucketAdd ms bs = balBucketPut ms (balMinL bs) bs
 
 balBucketPut : Int -> Int -> List Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balBucketPut _ _ [] = []
-balBucketPut ms m (b :: bs)
-  | b == m = b + ms :: bs
-  | otherwise = b :: balBucketPut ms m bs
+balBucketPut ms m xs0 = go xs0
+  where
+    go [] = []
+    go (b :: bs)
+      | b == m = b + ms :: bs
+      | otherwise = b :: go bs
 
 balMinL : List Int -> Int
 balMinL [] = 0
@@ -1362,12 +1362,12 @@ balRowMembers n (g :: gs)
 -- Declared, but not there: the pinned gate has been moved off the closed row
 -- (F3(b)).  Naming where it went instead is the whole diagnosis.
 balPinMissing : String -> List Gate -> List String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balPinMissing _ _ [] _ = []
-balPinMissing n gs (p :: ps) members
-  | balElemStr p members = balPinMissing n gs ps members
-  | otherwise = balPinPlace n gs p :: balPinMissing n gs ps members
+balPinMissing n gs xs0 members = go xs0
+  where
+    go [] = []
+    go (p :: ps)
+      | balElemStr p members = go ps
+      | otherwise = balPinPlace n gs p :: go ps
 
 balPinPlace : String -> List Gate -> String -> String
 balPinPlace n gs p = match balShardOfGate p gs
@@ -1383,14 +1383,14 @@ balShardOfGate n (g :: gs)
 
 -- There, but not declared: a gate has been moved onto the closed row (F3(a)).
 balPinExtra : String -> List String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balPinExtra _ _ [] = []
-balPinExtra n pinned (m :: ms)
-  | balElemStr m pinned = balPinExtra n pinned ms
-  | otherwise =
-    "row '\{n}': '\{m}' is committed on this closed row but is not in its pinned_gates"
-      :: balPinExtra n pinned ms
+balPinExtra n pinned xs0 = go xs0
+  where
+    go [] = []
+    go (m :: ms)
+      | balElemStr m pinned = go ms
+      | otherwise =
+        "row '\{n}': '\{m}' is committed on this closed row but is not in its pinned_gates"
+          :: go ms
 
 balElemStr : String -> List String -> Bool
 balElemStr _ [] = False
@@ -1898,11 +1898,10 @@ balDefaultTag False = ""
 
    A residual near zero or negative is the surprising one. -}
 balCalibLines : List Cand -> List Row -> List RunRecord -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balCalibLines _ [] _ = []
-balCalibLines cs (r :: rs) runs =
-  balCalibLine cs r runs :: balCalibLines cs rs runs
+balCalibLines cs rows0 runs = go rows0
+  where
+    go [] = []
+    go (r :: rs) = balCalibLine cs r runs :: go rs
 
 {- | The recorded run and the committed assignment describe the same gate set
    only as long as the row has not been rebalanced since that run.  Two
@@ -2198,15 +2197,15 @@ balOosBlock base cs runs =
       ]
 
 balOosFolds : List (List Int) -> List String -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balOosFolds vs ids i nr
-  | i >= nr = []
-  | otherwise =
-    let p = balOosPred vs i
-    let a = balOosAct vs i
-    "    run \{balPadR 13 (balNthStr i ids)} predicted \{balPadL 9 (balSecs p)}   actual \{balPadL 9 (balSecs a)}   \{balPadL 7 (balPct1 (p - a) a)}"
-      :: balOosFolds vs ids (i + 1) nr
+balOosFolds vs ids i0 nr = go i0
+  where
+    go i
+      | i >= nr = []
+      | otherwise =
+        let p = balOosPred vs i
+        let a = balOosAct vs i
+        "    run \{balPadR 13 (balNthStr i ids)} predicted \{balPadL 9 (balSecs p)}   actual \{balPadL 9 (balSecs a)}   \{balPadL 7 (balPct1 (p - a) a)}"
+          :: go (i + 1)
 
 -- The bias is the number a reader should carry away, so it says which way it
 -- points: the median is the LOW-side robust choice, and the underestimate is
@@ -2245,14 +2244,14 @@ balStatDrift (c :: cs)
 -- (`balUncosted`), so the `None` arm here is unreachable in a real run and
 -- drops rather than guesses.
 balOosVecs : List GateCost -> List Cand -> List String -> List (List Int)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balOosVecs _ [] _ = []
-balOosVecs base (c :: cs) ids = match costRowOf c.crun base
-  None => balOosVecs base cs ids
-  Some g => match balOosVecFor g ids
-    None => balOosVecs base cs ids
-    Some v => v :: balOosVecs base cs ids
+balOosVecs base cands0 ids = go cands0
+  where
+    go [] = []
+    go (c :: cs) = match costRowOf c.crun base
+      None => go cs
+      Some g => match balOosVecFor g ids
+        None => go cs
+        Some v => v :: go cs
 
 -- `Some v` only when EVERY id resolves; one miss drops the whole gate, per
 -- the "same admitted set across every fold" rule in `balOosBlock`.
@@ -2918,29 +2917,29 @@ budgetTimeoutRemedy =
   "Re-classing a gate changes its CI kill timeout (cheap=300s / medium=900s / heavy=3600s, `timeoutFor`) — pick deliberately, not just to silence this gate."
 
 budgetOverClassLines : List GateCost -> String -> List Gate -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-budgetOverClassLines _ _ [] = []
-budgetOverClassLines base commitMessage (g :: gs) =
-  -- `ms` is always `Some` here — `budgetOverClassGates` only keeps gates
-  -- `costOf` already resolved; the 0 fallback is unreachable, not a real cost.
-  let ms = optionOr 0 (costOf g.run base)
-  let tok = "over-class:\{g.name}"
-  let ack = if budgetAcked commitMessage tok then " [ACKNOWLEDGED]" else ""
-  stringConcat [
-      "\{g.name} (\{g.cost}, measured \{balSecs ms}, tolerance-adjusted ceiling ",
-      balSecs (budgetToleratedMs g.cost),
-      " of a \{intToString (timeoutFor 0 g.cost)}s timeout)",
-      ack,
-      " — remedy: declare a higher `cost` class, split the gate into cheaper",
-      " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the",
-      " merge-required path. ",
-      budgetTimeoutRemedy,
-      " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ",
-      tok,
-      "\n",
-    ]
-    :: budgetOverClassLines base commitMessage gs
+budgetOverClassLines base commitMessage gates0 = go gates0
+  where
+    go [] = []
+    go (g :: gs) =
+      -- `ms` is always `Some` here — `budgetOverClassGates` only keeps gates
+      -- `costOf` already resolved; the 0 fallback is unreachable, not a real cost.
+      let ms = optionOr 0 (costOf g.run base)
+      let tok = "over-class:\{g.name}"
+      let ack = if budgetAcked commitMessage tok then " [ACKNOWLEDGED]" else ""
+      stringConcat [
+          "\{g.name} (\{g.cost}, measured \{balSecs ms}, tolerance-adjusted ceiling ",
+          balSecs (budgetToleratedMs g.cost),
+          " of a \{intToString (timeoutFor 0 g.cost)}s timeout)",
+          ack,
+          " — remedy: declare a higher `cost` class, split the gate into cheaper",
+          " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the",
+          " merge-required path. ",
+          budgetTimeoutRemedy,
+          " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ",
+          tok,
+          "\n",
+        ]
+        :: go gs
 
 -- ── Clause (c) ───────────────────────────────────────────────────────────────
 --
@@ -3188,11 +3187,9 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balUncosted" (PWild (PList)) (EListLit))
 (DFunDef false "balUncosted" ((PVar "base") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "balOtherJob")) (EApp (EApp (EVar "balUncosted") (EVar "base")) (EVar "gs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "balUncosted") (EVar "base")) (EVar "gs"))) (arm (PCon "None") () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString " (baseline key '"))) (EApp (EVar "$core.display") (EApp (EVar "baselineKey") (EFieldAccess (EVar "g") "run")))) (ELit (LString "')"))) (EApp (EApp (EVar "balUncosted") (EVar "base")) (EVar "gs"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balCands" (TyFun (TyCon "Setup") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Cand")))))))
-(DFunDef false "balCands" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "balCands" ((PVar "s") (PVar "wait") (PVar "base") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "balOtherJob")) (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "s")) (EVar "wait")) (EVar "base")) (EVar "gs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "s")) (EVar "wait")) (EVar "base")) (EVar "gs"))) (arm (PCon "Some" (PVar "ms")) () (EBlock (DoLet false false (PVar "w") (EApp (EVar "balNeedsWasm") (EFieldAccess (EVar "g") "toolchain"))) (DoLet false false (PVar "o") (EApp (EApp (EVar "balNeedsOracleJob") (EVar "s")) (EVar "g"))) (DoLet false false (PVar "orcs") (EApp (EApp (EVar "balGateOrcs") (EVar "s")) (EFieldAccess (EVar "g") "name"))) (DoLet false false (PVar "p") (EFieldAccess (EVar "s") "price")) (DoExpr (EBinOp "::" (ERecordCreate "Cand" ((fa "cname" (EFieldAccess (EVar "g") "name")) (fa "crun" (EFieldAccess (EVar "g") "run")) (fa "curRow" (EFieldAccess (EVar "g") "shard")) (fa "cms" (EVar "ms")) (fa "needsWasm" (EVar "w")) (fa "needsOracleJob" (EVar "o")) (fa "corcs" (EVar "orcs")) (fa "cwasmOrc" (EBinOp "||" (EVar "w") (EApp (EApp (EVar "balGateReadsWasm") (EVar "s")) (EFieldAccess (EVar "g") "name")))) (fa "csetupMs" (EBinOp "+" (EBinOp "+" (EFieldAccess (EVar "p") "fixedMs") (EIf (EVar "w") (EFieldAccess (EVar "p") "wasmMs") (ELit (LInt 0)))) (EApp (EApp (EVar "balOrcMakespan") (EFieldAccess (EVar "p") "buildJobs")) (EVar "orcs")))) (fa "cwaitMs" (EIf (EVar "o") (EVar "wait") (ELit (LInt 0)))))) (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "s")) (EVar "wait")) (EVar "base")) (EVar "gs"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balCands" ((PVar "s") (PVar "wait") (PVar "base") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "balOtherJob")) (EApp (EVar "go") (EVar "gs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")) (arm (PCon "None") () (EApp (EVar "go") (EVar "gs"))) (arm (PCon "Some" (PVar "ms")) () (EBlock (DoLet false false (PVar "w") (EApp (EVar "balNeedsWasm") (EFieldAccess (EVar "g") "toolchain"))) (DoLet false false (PVar "o") (EApp (EApp (EVar "balNeedsOracleJob") (EVar "s")) (EVar "g"))) (DoLet false false (PVar "orcs") (EApp (EApp (EVar "balGateOrcs") (EVar "s")) (EFieldAccess (EVar "g") "name"))) (DoLet false false (PVar "p") (EFieldAccess (EVar "s") "price")) (DoExpr (EBinOp "::" (ERecordCreate "Cand" ((fa "cname" (EFieldAccess (EVar "g") "name")) (fa "crun" (EFieldAccess (EVar "g") "run")) (fa "curRow" (EFieldAccess (EVar "g") "shard")) (fa "cms" (EVar "ms")) (fa "needsWasm" (EVar "w")) (fa "needsOracleJob" (EVar "o")) (fa "corcs" (EVar "orcs")) (fa "cwasmOrc" (EBinOp "||" (EVar "w") (EApp (EApp (EVar "balGateReadsWasm") (EVar "s")) (EFieldAccess (EVar "g") "name")))) (fa "csetupMs" (EBinOp "+" (EBinOp "+" (EFieldAccess (EVar "p") "fixedMs") (EIf (EVar "w") (EFieldAccess (EVar "p") "wasmMs") (ELit (LInt 0)))) (EApp (EApp (EVar "balOrcMakespan") (EFieldAccess (EVar "p") "buildJobs")) (EVar "orcs")))) (fa "cwaitMs" (EIf (EVar "o") (EVar "wait") (ELit (LInt 0)))))) (EApp (EVar "go") (EVar "gs"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "gs0"))))
 (DTypeSig false "balRows" (TyFun (TyCon "Price") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyApp (TyCon "List") (TyCon "Row")))))))
-(DFunDef false "balRows" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "balRows" ((PVar "p") (PVar "wait") (PVar "runs") (PCons (PVar "s") (PVar "ss"))) (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "balJobsFor") (EFieldAccess (EVar "s") "name")) (EVar "runs"))) (DoExpr (EBinOp "::" (ERecordCreate "Row" ((fa "rname" (EFieldAccess (EVar "s") "name")) (fa "rwasm" (EFieldAccess (EVar "s") "wasmArm")) (fa "roracle" (EFieldAccess (EVar "s") "oracleJob")) (fa "rwaitMs" (EIf (EFieldAccess (EVar "s") "oracleJob") (EVar "wait") (ELit (LInt 0)))) (fa "rclosed" (EFieldAccess (EVar "s") "fullCores")) (fa "rload" (EFieldAccess (EVar "p") "fixedMs")) (fa "rcount" (ELit (LInt 0))) (fa "rjobs" (EVar "j")) (fa "rbuckets" (EApp (EVar "balZeros") (EVar "j"))) (fa "rgateMs" (ELit (LInt 0))) (fa "rorcs" (EListLit)) (fa "rorcMs" (ELit (LInt 0))) (fa "rwasmOn" (EVar "False")) (fa "rprice" (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "balRows") (EVar "p")) (EVar "wait")) (EVar "runs")) (EVar "ss"))))))
+(DFunDef false "balRows" ((PVar "p") (PVar "wait") (PVar "runs") (PVar "shards0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "s") (PVar "ss"))) (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "balJobsFor") (EFieldAccess (EVar "s") "name")) (EVar "runs"))) (DoExpr (EBinOp "::" (ERecordCreate "Row" ((fa "rname" (EFieldAccess (EVar "s") "name")) (fa "rwasm" (EFieldAccess (EVar "s") "wasmArm")) (fa "roracle" (EFieldAccess (EVar "s") "oracleJob")) (fa "rwaitMs" (EIf (EFieldAccess (EVar "s") "oracleJob") (EVar "wait") (ELit (LInt 0)))) (fa "rclosed" (EFieldAccess (EVar "s") "fullCores")) (fa "rload" (EFieldAccess (EVar "p") "fixedMs")) (fa "rcount" (ELit (LInt 0))) (fa "rjobs" (EVar "j")) (fa "rbuckets" (EApp (EVar "balZeros") (EVar "j"))) (fa "rgateMs" (ELit (LInt 0))) (fa "rorcs" (EListLit)) (fa "rorcMs" (ELit (LInt 0))) (fa "rwasmOn" (EVar "False")) (fa "rprice" (EVar "p")))) (EApp (EVar "go") (EVar "ss")))))))) (EApp (EVar "go") (EVar "shards0"))))
 (DTypeSig false "balJobsFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyCon "Int"))))
 (DFunDef false "balJobsFor" ((PVar "n") (PVar "runs")) (EMatch (EApp (EApp (EVar "latestRunForShard") (EVar "n")) (EVar "runs")) (arm (PCon "Some" (PVar "r")) () (EMatch (EFieldAccess (EVar "r") "parallel") (arm (PCon "Some" (PCon "False")) () (ELit (LInt 1))) (arm PWild () (EMatch (EFieldAccess (EVar "r") "jobs") (arm (PCon "Some" (PVar "j")) ((GBool (EBinOp ">=" (EVar "j") (ELit (LInt 1))))) (EVar "j")) (arm PWild () (EApp (EApp (EVar "balAnyJobs") (EVar "runs")) (ELit (LInt 1)))))))) (arm (PCon "None") () (EApp (EApp (EVar "balAnyJobs") (EVar "runs")) (ELit (LInt 1))))))
 (DTypeSig false "balAnyJobs" (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -3255,8 +3252,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DTypeSig false "balRowKey" (TyFun (TyCon "Cand") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Row")) (TyCon "Int")))))
 (DFunDef false "balRowKey" ((PVar "c") (PVar "n") (PVar "rs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LInt 0))) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "r") "rname") (EVar "n")) (EApp (EApp (EVar "balKey") (EVar "c")) (EVar "r")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rs")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "rs0"))))
 (DTypeSig false "balAdd" (TyFun (TyCon "String") (TyFun (TyCon "Cand") (TyFun (TyApp (TyCon "List") (TyCon "Row")) (TyApp (TyCon "List") (TyCon "Row"))))))
-(DFunDef false "balAdd" (PWild PWild (PList)) (EListLit))
-(DFunDef false "balAdd" ((PVar "n") (PVar "c") (PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "r") "rname") (EVar "n")) (EBinOp "::" (EApp (EApp (EVar "balRowAdd") (EVar "c")) (EVar "r")) (EVar "rs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "balAdd") (EVar "n")) (EVar "c")) (EVar "rs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balAdd" ((PVar "n") (PVar "c") (PVar "rows0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "r") "rname") (EVar "n")) (EBinOp "::" (EApp (EApp (EVar "balRowAdd") (EVar "c")) (EVar "r")) (EVar "rs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "r") (EApp (EVar "go") (EVar "rs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "rows0"))))
 (DTypeSig false "balRowAdd" (TyFun (TyCon "Cand") (TyFun (TyCon "Row") (TyCon "Row"))))
 (DFunDef false "balRowAdd" ((PVar "c") (PVar "r")) (EBlock (DoLet false false (PVar "bs") (EApp (EApp (EVar "balBucketAdd") (EFieldAccess (EVar "c") "cms")) (EFieldAccess (EVar "r") "rbuckets"))) (DoLet false false (PVar "orcs") (EIf (EApp (EApp (EVar "balAllBuilt") (EFieldAccess (EVar "c") "corcs")) (EFieldAccess (EVar "r") "rorcs")) (EFieldAccess (EVar "r") "rorcs") (EApp (EApp (EVar "balUnionOrcs") (EFieldAccess (EVar "c") "corcs")) (EFieldAccess (EVar "r") "rorcs")))) (DoLet false false (PVar "orcMs") (EIf (EApp (EApp (EVar "balAllBuilt") (EFieldAccess (EVar "c") "corcs")) (EFieldAccess (EVar "r") "rorcs")) (EFieldAccess (EVar "r") "rorcMs") (EApp (EApp (EVar "balOrcMakespan") (EFieldAccess (EFieldAccess (EVar "r") "rprice") "buildJobs")) (EVar "orcs")))) (DoLet false false (PVar "r2") (EVariantUpdate "Row" (EVar "r") ((fa "rbuckets" (EVar "bs")) (fa "rgateMs" (EApp (EVar "balMaxL") (EVar "bs"))) (fa "rorcs" (EVar "orcs")) (fa "rorcMs" (EVar "orcMs")) (fa "rwasmOn" (EBinOp "||" (EFieldAccess (EVar "r") "rwasmOn") (EBinOp "&&" (EFieldAccess (EVar "r") "rwasm") (EFieldAccess (EVar "c") "cwasmOrc")))) (fa "rcount" (EBinOp "+" (EFieldAccess (EVar "r") "rcount") (ELit (LInt 1))))))) (DoExpr (EVariantUpdate "Row" (EVar "r2") ((fa "rload" (EApp (EVar "balLoadOf") (EVar "r2"))))))))
 (DTypeSig false "balLoadOf" (TyFun (TyCon "Row") (TyCon "Int")))
@@ -3265,8 +3261,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balBucketAdd" ((PVar "ms") (PList)) (EBinOp "::" (EVar "ms") (EListLit)))
 (DFunDef false "balBucketAdd" ((PVar "ms") (PVar "bs")) (EApp (EApp (EApp (EVar "balBucketPut") (EVar "ms")) (EApp (EVar "balMinL") (EVar "bs"))) (EVar "bs")))
 (DTypeSig false "balBucketPut" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "balBucketPut" (PWild PWild (PList)) (EListLit))
-(DFunDef false "balBucketPut" ((PVar "ms") (PVar "m") (PCons (PVar "b") (PVar "bs"))) (EIf (EBinOp "==" (EVar "b") (EVar "m")) (EBinOp "::" (EBinOp "+" (EVar "b") (EVar "ms")) (EVar "bs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "b") (EApp (EApp (EApp (EVar "balBucketPut") (EVar "ms")) (EVar "m")) (EVar "bs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balBucketPut" ((PVar "ms") (PVar "m") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "b") (PVar "bs"))) (EIf (EBinOp "==" (EVar "b") (EVar "m")) (EBinOp "::" (EBinOp "+" (EVar "b") (EVar "ms")) (EVar "bs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "b") (EApp (EVar "go") (EVar "bs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "balMinL" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "balMinL" ((PList)) (ELit (LInt 0)))
 (DFunDef false "balMinL" ((PCons (PVar "x") (PList))) (EVar "x"))
@@ -3304,16 +3299,14 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balRowMembers" (PWild (PList)) (EListLit))
 (DFunDef false "balRowMembers" ((PVar "n") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "n")) (EBinOp "::" (EFieldAccess (EVar "g") "name") (EApp (EApp (EVar "balRowMembers") (EVar "n")) (EVar "gs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "balRowMembers") (EVar "n")) (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balPinMissing" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "balPinMissing" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "balPinMissing" ((PVar "n") (PVar "gs") (PCons (PVar "p") (PVar "ps")) (PVar "members")) (EIf (EApp (EApp (EVar "balElemStr") (EVar "p")) (EVar "members")) (EApp (EApp (EApp (EApp (EVar "balPinMissing") (EVar "n")) (EVar "gs")) (EVar "ps")) (EVar "members")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "balPinPlace") (EVar "n")) (EVar "gs")) (EVar "p")) (EApp (EApp (EApp (EApp (EVar "balPinMissing") (EVar "n")) (EVar "gs")) (EVar "ps")) (EVar "members"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balPinMissing" ((PVar "n") (PVar "gs") (PVar "xs0") (PVar "members")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "p") (PVar "ps"))) (EIf (EApp (EApp (EVar "balElemStr") (EVar "p")) (EVar "members")) (EApp (EVar "go") (EVar "ps")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "balPinPlace") (EVar "n")) (EVar "gs")) (EVar "p")) (EApp (EVar "go") (EVar "ps"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "balPinPlace" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "balPinPlace" ((PVar "n") (PVar "gs") (PVar "p")) (EMatch (EApp (EApp (EVar "balShardOfGate") (EVar "p")) (EVar "gs")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': pinned gate '"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "' is not in the registry at all")))) (arm (PCon "Some" (PVar "other")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': pinned gate '"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "' is committed on row '"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "' instead"))))))
 (DTypeSig false "balShardOfGate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "balShardOfGate" (PWild (PList)) (EVar "None"))
 (DFunDef false "balShardOfGate" ((PVar "n") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "name") (EVar "n")) (EApp (EVar "Some") (EFieldAccess (EVar "g") "shard")) (EIf (EVar "otherwise") (EApp (EApp (EVar "balShardOfGate") (EVar "n")) (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balPinExtra" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "balPinExtra" (PWild PWild (PList)) (EListLit))
-(DFunDef false "balPinExtra" ((PVar "n") (PVar "pinned") (PCons (PVar "m") (PVar "ms"))) (EIf (EApp (EApp (EVar "balElemStr") (EVar "m")) (EVar "pinned")) (EApp (EApp (EApp (EVar "balPinExtra") (EVar "n")) (EVar "pinned")) (EVar "ms")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': '"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "' is committed on this closed row but is not in its pinned_gates"))) (EApp (EApp (EApp (EVar "balPinExtra") (EVar "n")) (EVar "pinned")) (EVar "ms"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balPinExtra" ((PVar "n") (PVar "pinned") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EIf (EApp (EApp (EVar "balElemStr") (EVar "m")) (EVar "pinned")) (EApp (EVar "go") (EVar "ms")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': '"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "' is committed on this closed row but is not in its pinned_gates"))) (EApp (EVar "go") (EVar "ms"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "balElemStr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "balElemStr" (PWild (PList)) (EVar "False"))
 (DFunDef false "balElemStr" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "balElemStr") (EVar "x")) (EVar "ys")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -3444,8 +3437,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balDefaultTag" ((PCon "True")) (ELit (LString " (DEFAULT: no sample recorded)")))
 (DFunDef false "balDefaultTag" ((PCon "False")) (ELit (LString "")))
 (DTypeSig false "balCalibLines" (TyFun (TyApp (TyCon "List") (TyCon "Cand")) (TyFun (TyApp (TyCon "List") (TyCon "Row")) (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "balCalibLines" (PWild (PList) PWild) (EListLit))
-(DFunDef false "balCalibLines" ((PVar "cs") (PCons (PVar "r") (PVar "rs")) (PVar "runs")) (EBinOp "::" (EApp (EApp (EApp (EVar "balCalibLine") (EVar "cs")) (EVar "r")) (EVar "runs")) (EApp (EApp (EApp (EVar "balCalibLines") (EVar "cs")) (EVar "rs")) (EVar "runs"))))
+(DFunDef false "balCalibLines" ((PVar "cs") (PVar "rows0") (PVar "runs")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "r") (PVar "rs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "balCalibLine") (EVar "cs")) (EVar "r")) (EVar "runs")) (EApp (EVar "go") (EVar "rs")))))) (EApp (EVar "go") (EVar "rows0"))))
 (DTypeSig false "balCalibStaleness" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "String"))))))
 (DFunDef false "balCalibStaleness" (PWild (PCon "None") PWild PWild) (ELit (LString "")))
 (DFunDef false "balCalibStaleness" ((PVar "cur") (PCon "Some" (PVar "recorded")) (PVar "curDig") (PVar "recDig")) (EIf (EBinOp "/=" (EVar "cur") (EVar "recorded")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " [STALE: ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "cur")))) (ELit (LString " gates now, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "recorded")))) (ELit (LString " when recorded]"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "balCalibSetStaleness") (EVar "cur")) (EVar "curDig")) (EVar "recDig")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -3493,7 +3485,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DTypeSig false "balOosBlock" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "Cand")) (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyCon "String")))))
 (DFunDef false "balOosBlock" ((PVar "base") (PVar "cs") (PVar "runs")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "balRunIds") (EVar "runs")) (EListLit))) (DoLet false false (PVar "nr") (EApp (EVar "listLen") (EVar "ids"))) (DoExpr (EIf (EBinOp "<" (EVar "nr") (ELit (LInt 2))) (EBinOp "++" (EBinOp "++" (ELit (LString "  out-of-sample error of the packing statistic: not derivable (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nr")))) (ELit (LString " recorded run(s); predicting one run from the others needs at least two)\n"))) (EBlock (DoLet false false (PVar "vs") (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))) (DoLet false false (PVar "ne") (EApp (EVar "listLen") (EVar "vs"))) (DoExpr (EIf (EBinOp "==" (EVar "ne") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  out-of-sample error of the packing statistic: not derivable — ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "balAttrKnown") (EVar "base")) (EVar "cs"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "balAttrTotal") (EVar "base")) (EVar "cs"))))) (ELit (LString " retained samples carry run attribution, and no schedulable gate carries an exactly attributed sample from each of the "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nr")))) (ELit (LString " recorded runs\n"))) (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  out-of-sample error of the packing statistic (leave-one-run-out over the ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nr")))) (ELit (LString " runs in runs[], across the "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ne")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "cs"))))) (ELit (LString " schedulable gates carrying a run-attributed sample from every run):\n"))) (EApp (EVar "joinNl") (EApp (EApp (EApp (EApp (EVar "balOosFolds") (EVar "vs")) (EVar "ids")) (ELit (LInt 0))) (EVar "nr"))) (ELit (LString "\n")) (EApp (EApp (EVar "balOosSummary") (EVar "vs")) (EVar "nr")) (EApp (EVar "balOosDriftLine") (EVar "base")))))))))))
 (DTypeSig false "balOosFolds" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "balOosFolds" ((PVar "vs") (PVar "ids") (PVar "i") (PVar "nr")) (EIf (EBinOp ">=" (EVar "i") (EVar "nr")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "balOosPred") (EVar "vs")) (EVar "i"))) (DoLet false false (PVar "a") (EApp (EApp (EVar "balOosAct") (EVar "vs")) (EVar "i"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    run ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadR") (ELit (LInt 13))) (EApp (EApp (EVar "balNthStr") (EVar "i")) (EVar "ids"))))) (ELit (LString " predicted "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "p"))))) (ELit (LString "   actual "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "a"))))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 7))) (EApp (EApp (EVar "balPct1") (EBinOp "-" (EVar "p") (EVar "a"))) (EVar "a"))))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "balOosFolds") (EVar "vs")) (EVar "ids")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "nr"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balOosFolds" ((PVar "vs") (PVar "ids") (PVar "i0") (PVar "nr")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "nr")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "balOosPred") (EVar "vs")) (EVar "i"))) (DoLet false false (PVar "a") (EApp (EApp (EVar "balOosAct") (EVar "vs")) (EVar "i"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    run ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadR") (ELit (LInt 13))) (EApp (EApp (EVar "balNthStr") (EVar "i")) (EVar "ids"))))) (ELit (LString " predicted "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "p"))))) (ELit (LString "   actual "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "a"))))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 7))) (EApp (EApp (EVar "balPct1") (EBinOp "-" (EVar "p") (EVar "a"))) (EVar "a"))))) (ELit (LString ""))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "balOosSummary" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "balOosSummary" ((PVar "vs") (PVar "nr")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "balOosPredAll") (EVar "vs")) (ELit (LInt 0))) (EVar "nr"))) (DoLet false false (PVar "a") (EApp (EApp (EApp (EVar "balOosActAll") (EVar "vs")) (ELit (LInt 0))) (EVar "nr"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    mean |error| ")) (EApp (EVar "$core.display") (EApp (EVar "balTenth") (EBinOp "/" (EApp (EApp (EApp (EApp (EVar "balOosAbsPm") (EVar "vs")) (ELit (LInt 0))) (EVar "nr")) (ELit (LInt 0))) (EVar "nr"))))) (ELit (LString "   systematic bias "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPct1") (EBinOp "-" (EVar "p") (EVar "a"))) (EVar "a")))) (ELit (LString " (the median is the low-side robust choice — see gate_cost.packStat)\n"))))))
 (DTypeSig false "balOosDriftLine" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyCon "String")))
@@ -3502,8 +3494,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balStatDrift" ((PList)) (ELit (LInt 0)))
 (DFunDef false "balStatDrift" ((PCons (PVar "c") (PVar "cs"))) (EIf (EBinOp "==" (EApp (EVar "packStat") (EFieldAccess (EVar "c") "ms")) (EFieldAccess (EVar "c") "medianMs")) (EApp (EVar "balStatDrift") (EVar "cs")) (EIf (EVar "otherwise") (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "balStatDrift") (EVar "cs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balOosVecs" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "Cand")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "balOosVecs" (PWild (PList) PWild) (EListLit))
-(DFunDef false "balOosVecs" ((PVar "base") (PCons (PVar "c") (PVar "cs")) (PVar "ids")) (EMatch (EApp (EApp (EVar "costRowOf") (EFieldAccess (EVar "c") "crun")) (EVar "base")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))) (arm (PCon "Some" (PVar "g")) () (EMatch (EApp (EApp (EVar "balOosVecFor") (EVar "g")) (EVar "ids")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (EVar "v") (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))))))))
+(DFunDef false "balOosVecs" ((PVar "base") (PVar "cands0") (PVar "ids")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "c") (PVar "cs"))) (EMatch (EApp (EApp (EVar "costRowOf") (EFieldAccess (EVar "c") "crun")) (EVar "base")) (arm (PCon "None") () (EApp (EVar "go") (EVar "cs"))) (arm (PCon "Some" (PVar "g")) () (EMatch (EApp (EApp (EVar "balOosVecFor") (EVar "g")) (EVar "ids")) (arm (PCon "None") () (EApp (EVar "go") (EVar "cs"))) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (EVar "v") (EApp (EVar "go") (EVar "cs")))))))))) (EApp (EVar "go") (EVar "cands0"))))
 (DTypeSig false "balOosVecFor" (TyFun (TyCon "GateCost") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "balOosVecFor" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "balOosVecFor" ((PVar "g") (PCons (PVar "r") (PVar "rs"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "balSampleForRun") (EVar "r")) (EFieldAccess (EVar "g") "ms")) (EFieldAccess (EVar "g") "sampleRuns")) (EVar "None"))) (ELam ((PVar "v")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "v") (EVar "$sec$s")))) (EApp (EApp (EVar "balOosVecFor") (EVar "g")) (EVar "rs"))))))
@@ -3627,8 +3618,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DTypeSig false "budgetTimeoutRemedy" (TyCon "String"))
 (DFunDef false "budgetTimeoutRemedy" () (ELit (LString "Re-classing a gate changes its CI kill timeout (cheap=300s / medium=900s / heavy=3600s, `timeoutFor`) — pick deliberately, not just to silence this gate.")))
 (DTypeSig false "budgetOverClassLines" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "budgetOverClassLines" (PWild PWild (PList)) (EListLit))
-(DFunDef false "budgetOverClassLines" ((PVar "base") (PVar "commitMessage") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")))) (DoLet false false (PVar "tok") (EBinOp "++" (EBinOp "++" (ELit (LString "over-class:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "")))) (DoLet false false (PVar "ack") (EIf (EApp (EApp (EVar "budgetAcked") (EVar "commitMessage")) (EVar "tok")) (ELit (LString " [ACKNOWLEDGED]")) (ELit (LString "")))) (DoExpr (EBinOp "::" (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ", measured "))) (EApp (EVar "$core.display") (EApp (EVar "balSecs") (EVar "ms")))) (ELit (LString ", tolerance-adjusted ceiling "))) (EApp (EVar "balSecs") (EApp (EVar "budgetToleratedMs") (EFieldAccess (EVar "g") "cost"))) (EBinOp "++" (EBinOp "++" (ELit (LString " of a ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "timeoutFor") (ELit (LInt 0))) (EFieldAccess (EVar "g") "cost"))))) (ELit (LString "s timeout)"))) (EVar "ack") (ELit (LString " — remedy: declare a higher `cost` class, split the gate into cheaper")) (ELit (LString " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the")) (ELit (LString " merge-required path. ")) (EVar "budgetTimeoutRemedy") (ELit (LString " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ")) (EVar "tok") (ELit (LString "\n")))) (EApp (EApp (EApp (EVar "budgetOverClassLines") (EVar "base")) (EVar "commitMessage")) (EVar "gs"))))))
+(DFunDef false "budgetOverClassLines" ((PVar "base") (PVar "commitMessage") (PVar "gates0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")))) (DoLet false false (PVar "tok") (EBinOp "++" (EBinOp "++" (ELit (LString "over-class:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "")))) (DoLet false false (PVar "ack") (EIf (EApp (EApp (EVar "budgetAcked") (EVar "commitMessage")) (EVar "tok")) (ELit (LString " [ACKNOWLEDGED]")) (ELit (LString "")))) (DoExpr (EBinOp "::" (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ", measured "))) (EApp (EVar "$core.display") (EApp (EVar "balSecs") (EVar "ms")))) (ELit (LString ", tolerance-adjusted ceiling "))) (EApp (EVar "balSecs") (EApp (EVar "budgetToleratedMs") (EFieldAccess (EVar "g") "cost"))) (EBinOp "++" (EBinOp "++" (ELit (LString " of a ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "timeoutFor") (ELit (LInt 0))) (EFieldAccess (EVar "g") "cost"))))) (ELit (LString "s timeout)"))) (EVar "ack") (ELit (LString " — remedy: declare a higher `cost` class, split the gate into cheaper")) (ELit (LString " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the")) (ELit (LString " merge-required path. ")) (EVar "budgetTimeoutRemedy") (ELit (LString " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ")) (EVar "tok") (ELit (LString "\n")))) (EApp (EVar "go") (EVar "gs")))))))) (EApp (EVar "go") (EVar "gates0"))))
 (DTypeSig false "budgetPoleFactor" (TyFun (TyCon "Setup") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DFunDef false "budgetPoleFactor" ((PVar "setup") (PVar "gates") (PVar "shs") (PVar "base") (PVar "runs")) (EBlock (DoLet false false (PVar "wait") (EApp (EApp (EVar "balWaitMs") (EVar "setup")) (EVar "shs"))) (DoLet false false (PVar "cs") (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "setup")) (EVar "wait")) (EVar "base")) (EVar "gates"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "balTarget") (EVar "True")) (EVar "cs")) (EApp (EApp (EApp (EApp (EVar "balRows") (EFieldAccess (EVar "setup") "price")) (EVar "wait")) (EVar "runs")) (EVar "shs")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "rows")) () (ELet false (PVar "factor") (EApp (EApp (EVar "balFactorMilli") (EVar "cs")) (EVar "rows")) (EIf (EBinOp "<=" (EVar "factor") (EVar "balTargetMilli")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "factor"))))))))))))
 (DTypeSig false "budgetPoleFloorLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -3741,11 +3731,9 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balUncosted" (PWild (PList)) (EListLit))
 (DFunDef false "balUncosted" ((PVar "base") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "balOtherJob")) (EApp (EApp (EVar "balUncosted") (EVar "base")) (EVar "gs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")) (arm (PCon "Some" PWild) () (EApp (EApp (EVar "balUncosted") (EVar "base")) (EVar "gs"))) (arm (PCon "None") () (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString " (baseline key '"))) (EApp (EVar "$core.display") (EApp (EVar "baselineKey") (EFieldAccess (EVar "g") "run")))) (ELit (LString "')"))) (EApp (EApp (EVar "balUncosted") (EVar "base")) (EVar "gs"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balCands" (TyFun (TyCon "Setup") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Cand")))))))
-(DFunDef false "balCands" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "balCands" ((PVar "s") (PVar "wait") (PVar "base") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "balOtherJob")) (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "s")) (EVar "wait")) (EVar "base")) (EVar "gs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "s")) (EVar "wait")) (EVar "base")) (EVar "gs"))) (arm (PCon "Some" (PVar "ms")) () (EBlock (DoLet false false (PVar "w") (EApp (EVar "balNeedsWasm") (EFieldAccess (EVar "g") "toolchain"))) (DoLet false false (PVar "o") (EApp (EApp (EVar "balNeedsOracleJob") (EVar "s")) (EVar "g"))) (DoLet false false (PVar "orcs") (EApp (EApp (EVar "balGateOrcs") (EVar "s")) (EFieldAccess (EVar "g") "name"))) (DoLet false false (PVar "p") (EFieldAccess (EVar "s") "price")) (DoExpr (EBinOp "::" (ERecordCreate "Cand" ((fa "cname" (EFieldAccess (EVar "g") "name")) (fa "crun" (EFieldAccess (EVar "g") "run")) (fa "curRow" (EFieldAccess (EVar "g") "shard")) (fa "cms" (EVar "ms")) (fa "needsWasm" (EVar "w")) (fa "needsOracleJob" (EVar "o")) (fa "corcs" (EVar "orcs")) (fa "cwasmOrc" (EBinOp "||" (EVar "w") (EApp (EApp (EVar "balGateReadsWasm") (EVar "s")) (EFieldAccess (EVar "g") "name")))) (fa "csetupMs" (EBinOp "+" (EBinOp "+" (EFieldAccess (EVar "p") "fixedMs") (EIf (EVar "w") (EFieldAccess (EVar "p") "wasmMs") (ELit (LInt 0)))) (EApp (EApp (EVar "balOrcMakespan") (EFieldAccess (EVar "p") "buildJobs")) (EVar "orcs")))) (fa "cwaitMs" (EIf (EVar "o") (EVar "wait") (ELit (LInt 0)))))) (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "s")) (EVar "wait")) (EVar "base")) (EVar "gs"))))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balCands" ((PVar "s") (PVar "wait") (PVar "base") (PVar "gs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "balOtherJob")) (EApp (EVar "go") (EVar "gs")) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")) (arm (PCon "None") () (EApp (EVar "go") (EVar "gs"))) (arm (PCon "Some" (PVar "ms")) () (EBlock (DoLet false false (PVar "w") (EApp (EVar "balNeedsWasm") (EFieldAccess (EVar "g") "toolchain"))) (DoLet false false (PVar "o") (EApp (EApp (EVar "balNeedsOracleJob") (EVar "s")) (EVar "g"))) (DoLet false false (PVar "orcs") (EApp (EApp (EVar "balGateOrcs") (EVar "s")) (EFieldAccess (EVar "g") "name"))) (DoLet false false (PVar "p") (EFieldAccess (EVar "s") "price")) (DoExpr (EBinOp "::" (ERecordCreate "Cand" ((fa "cname" (EFieldAccess (EVar "g") "name")) (fa "crun" (EFieldAccess (EVar "g") "run")) (fa "curRow" (EFieldAccess (EVar "g") "shard")) (fa "cms" (EVar "ms")) (fa "needsWasm" (EVar "w")) (fa "needsOracleJob" (EVar "o")) (fa "corcs" (EVar "orcs")) (fa "cwasmOrc" (EBinOp "||" (EVar "w") (EApp (EApp (EVar "balGateReadsWasm") (EVar "s")) (EFieldAccess (EVar "g") "name")))) (fa "csetupMs" (EBinOp "+" (EBinOp "+" (EFieldAccess (EVar "p") "fixedMs") (EIf (EVar "w") (EFieldAccess (EVar "p") "wasmMs") (ELit (LInt 0)))) (EApp (EApp (EVar "balOrcMakespan") (EFieldAccess (EVar "p") "buildJobs")) (EVar "orcs")))) (fa "cwaitMs" (EIf (EVar "o") (EVar "wait") (ELit (LInt 0)))))) (EApp (EVar "go") (EVar "gs"))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "gs0"))))
 (DTypeSig false "balRows" (TyFun (TyCon "Price") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyApp (TyCon "List") (TyCon "Row")))))))
-(DFunDef false "balRows" (PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "balRows" ((PVar "p") (PVar "wait") (PVar "runs") (PCons (PVar "s") (PVar "ss"))) (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "balJobsFor") (EFieldAccess (EVar "s") "name")) (EVar "runs"))) (DoExpr (EBinOp "::" (ERecordCreate "Row" ((fa "rname" (EFieldAccess (EVar "s") "name")) (fa "rwasm" (EFieldAccess (EVar "s") "wasmArm")) (fa "roracle" (EFieldAccess (EVar "s") "oracleJob")) (fa "rwaitMs" (EIf (EFieldAccess (EVar "s") "oracleJob") (EVar "wait") (ELit (LInt 0)))) (fa "rclosed" (EFieldAccess (EVar "s") "fullCores")) (fa "rload" (EFieldAccess (EVar "p") "fixedMs")) (fa "rcount" (ELit (LInt 0))) (fa "rjobs" (EVar "j")) (fa "rbuckets" (EApp (EVar "balZeros") (EVar "j"))) (fa "rgateMs" (ELit (LInt 0))) (fa "rorcs" (EListLit)) (fa "rorcMs" (ELit (LInt 0))) (fa "rwasmOn" (EVar "False")) (fa "rprice" (EVar "p")))) (EApp (EApp (EApp (EApp (EVar "balRows") (EVar "p")) (EVar "wait")) (EVar "runs")) (EVar "ss"))))))
+(DFunDef false "balRows" ((PVar "p") (PVar "wait") (PVar "runs") (PVar "shards0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "s") (PVar "ss"))) (EBlock (DoLet false false (PVar "j") (EApp (EApp (EVar "balJobsFor") (EFieldAccess (EVar "s") "name")) (EVar "runs"))) (DoExpr (EBinOp "::" (ERecordCreate "Row" ((fa "rname" (EFieldAccess (EVar "s") "name")) (fa "rwasm" (EFieldAccess (EVar "s") "wasmArm")) (fa "roracle" (EFieldAccess (EVar "s") "oracleJob")) (fa "rwaitMs" (EIf (EFieldAccess (EVar "s") "oracleJob") (EVar "wait") (ELit (LInt 0)))) (fa "rclosed" (EFieldAccess (EVar "s") "fullCores")) (fa "rload" (EFieldAccess (EVar "p") "fixedMs")) (fa "rcount" (ELit (LInt 0))) (fa "rjobs" (EVar "j")) (fa "rbuckets" (EApp (EVar "balZeros") (EVar "j"))) (fa "rgateMs" (ELit (LInt 0))) (fa "rorcs" (EListLit)) (fa "rorcMs" (ELit (LInt 0))) (fa "rwasmOn" (EVar "False")) (fa "rprice" (EVar "p")))) (EApp (EVar "go") (EVar "ss")))))))) (EApp (EVar "go") (EVar "shards0"))))
 (DTypeSig false "balJobsFor" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyCon "Int"))))
 (DFunDef false "balJobsFor" ((PVar "n") (PVar "runs")) (EMatch (EApp (EApp (EVar "latestRunForShard") (EVar "n")) (EVar "runs")) (arm (PCon "Some" (PVar "r")) () (EMatch (EFieldAccess (EVar "r") "parallel") (arm (PCon "Some" (PCon "False")) () (ELit (LInt 1))) (arm PWild () (EMatch (EFieldAccess (EVar "r") "jobs") (arm (PCon "Some" (PVar "j")) ((GBool (EBinOp ">=" (EVar "j") (ELit (LInt 1))))) (EVar "j")) (arm PWild () (EApp (EApp (EVar "balAnyJobs") (EVar "runs")) (ELit (LInt 1)))))))) (arm (PCon "None") () (EApp (EApp (EVar "balAnyJobs") (EVar "runs")) (ELit (LInt 1))))))
 (DTypeSig false "balAnyJobs" (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyFun (TyCon "Int") (TyCon "Int"))))
@@ -3808,8 +3796,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DTypeSig false "balRowKey" (TyFun (TyCon "Cand") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Row")) (TyCon "Int")))))
 (DFunDef false "balRowKey" ((PVar "c") (PVar "n") (PVar "rs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LInt 0))) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "r") "rname") (EVar "n")) (EApp (EApp (EVar "balKey") (EVar "c")) (EVar "r")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rs")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "rs0"))))
 (DTypeSig false "balAdd" (TyFun (TyCon "String") (TyFun (TyCon "Cand") (TyFun (TyApp (TyCon "List") (TyCon "Row")) (TyApp (TyCon "List") (TyCon "Row"))))))
-(DFunDef false "balAdd" (PWild PWild (PList)) (EListLit))
-(DFunDef false "balAdd" ((PVar "n") (PVar "c") (PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "r") "rname") (EVar "n")) (EBinOp "::" (EApp (EApp (EVar "balRowAdd") (EVar "c")) (EVar "r")) (EVar "rs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "r") (EApp (EApp (EApp (EVar "balAdd") (EVar "n")) (EVar "c")) (EVar "rs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balAdd" ((PVar "n") (PVar "c") (PVar "rows0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "r") (PVar "rs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "r") "rname") (EVar "n")) (EBinOp "::" (EApp (EApp (EVar "balRowAdd") (EVar "c")) (EVar "r")) (EVar "rs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "r") (EApp (EVar "go") (EVar "rs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "rows0"))))
 (DTypeSig false "balRowAdd" (TyFun (TyCon "Cand") (TyFun (TyCon "Row") (TyCon "Row"))))
 (DFunDef false "balRowAdd" ((PVar "c") (PVar "r")) (EBlock (DoLet false false (PVar "bs") (EApp (EApp (EVar "balBucketAdd") (EFieldAccess (EVar "c") "cms")) (EFieldAccess (EVar "r") "rbuckets"))) (DoLet false false (PVar "orcs") (EIf (EApp (EApp (EVar "balAllBuilt") (EFieldAccess (EVar "c") "corcs")) (EFieldAccess (EVar "r") "rorcs")) (EFieldAccess (EVar "r") "rorcs") (EApp (EApp (EVar "balUnionOrcs") (EFieldAccess (EVar "c") "corcs")) (EFieldAccess (EVar "r") "rorcs")))) (DoLet false false (PVar "orcMs") (EIf (EApp (EApp (EVar "balAllBuilt") (EFieldAccess (EVar "c") "corcs")) (EFieldAccess (EVar "r") "rorcs")) (EFieldAccess (EVar "r") "rorcMs") (EApp (EApp (EVar "balOrcMakespan") (EFieldAccess (EFieldAccess (EVar "r") "rprice") "buildJobs")) (EVar "orcs")))) (DoLet false false (PVar "r2") (EVariantUpdate "Row" (EVar "r") ((fa "rbuckets" (EVar "bs")) (fa "rgateMs" (EApp (EVar "balMaxL") (EVar "bs"))) (fa "rorcs" (EVar "orcs")) (fa "rorcMs" (EVar "orcMs")) (fa "rwasmOn" (EBinOp "||" (EFieldAccess (EVar "r") "rwasmOn") (EBinOp "&&" (EFieldAccess (EVar "r") "rwasm") (EFieldAccess (EVar "c") "cwasmOrc")))) (fa "rcount" (EBinOp "+" (EFieldAccess (EVar "r") "rcount") (ELit (LInt 1))))))) (DoExpr (EVariantUpdate "Row" (EVar "r2") ((fa "rload" (EApp (EVar "balLoadOf") (EVar "r2"))))))))
 (DTypeSig false "balLoadOf" (TyFun (TyCon "Row") (TyCon "Int")))
@@ -3818,8 +3805,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balBucketAdd" ((PVar "ms") (PList)) (EBinOp "::" (EVar "ms") (EListLit)))
 (DFunDef false "balBucketAdd" ((PVar "ms") (PVar "bs")) (EApp (EApp (EApp (EVar "balBucketPut") (EVar "ms")) (EApp (EVar "balMinL") (EVar "bs"))) (EVar "bs")))
 (DTypeSig false "balBucketPut" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
-(DFunDef false "balBucketPut" (PWild PWild (PList)) (EListLit))
-(DFunDef false "balBucketPut" ((PVar "ms") (PVar "m") (PCons (PVar "b") (PVar "bs"))) (EIf (EBinOp "==" (EVar "b") (EVar "m")) (EBinOp "::" (EBinOp "+" (EVar "b") (EVar "ms")) (EVar "bs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "b") (EApp (EApp (EApp (EVar "balBucketPut") (EVar "ms")) (EVar "m")) (EVar "bs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balBucketPut" ((PVar "ms") (PVar "m") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "b") (PVar "bs"))) (EIf (EBinOp "==" (EVar "b") (EVar "m")) (EBinOp "::" (EBinOp "+" (EVar "b") (EVar "ms")) (EVar "bs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "b") (EApp (EVar "go") (EVar "bs"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "balMinL" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "balMinL" ((PList)) (ELit (LInt 0)))
 (DFunDef false "balMinL" ((PCons (PVar "x") (PList))) (EVar "x"))
@@ -3857,16 +3843,14 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balRowMembers" (PWild (PList)) (EListLit))
 (DFunDef false "balRowMembers" ((PVar "n") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "shard") (EVar "n")) (EBinOp "::" (EFieldAccess (EVar "g") "name") (EApp (EApp (EVar "balRowMembers") (EVar "n")) (EVar "gs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "balRowMembers") (EVar "n")) (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balPinMissing" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "balPinMissing" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "balPinMissing" ((PVar "n") (PVar "gs") (PCons (PVar "p") (PVar "ps")) (PVar "members")) (EIf (EApp (EApp (EVar "balElemStr") (EVar "p")) (EVar "members")) (EApp (EApp (EApp (EApp (EVar "balPinMissing") (EVar "n")) (EVar "gs")) (EVar "ps")) (EVar "members")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "balPinPlace") (EVar "n")) (EVar "gs")) (EVar "p")) (EApp (EApp (EApp (EApp (EVar "balPinMissing") (EVar "n")) (EVar "gs")) (EVar "ps")) (EVar "members"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balPinMissing" ((PVar "n") (PVar "gs") (PVar "xs0") (PVar "members")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "p") (PVar "ps"))) (EIf (EApp (EApp (EVar "balElemStr") (EVar "p")) (EVar "members")) (EApp (EVar "go") (EVar "ps")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EApp (EVar "balPinPlace") (EVar "n")) (EVar "gs")) (EVar "p")) (EApp (EVar "go") (EVar "ps"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "balPinPlace" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "balPinPlace" ((PVar "n") (PVar "gs") (PVar "p")) (EMatch (EApp (EApp (EVar "balShardOfGate") (EVar "p")) (EVar "gs")) (arm (PCon "None") () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': pinned gate '"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "' is not in the registry at all")))) (arm (PCon "Some" (PVar "other")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': pinned gate '"))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString "' is committed on row '"))) (EApp (EVar "$core.display") (EVar "other"))) (ELit (LString "' instead"))))))
 (DTypeSig false "balShardOfGate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "balShardOfGate" (PWild (PList)) (EVar "None"))
 (DFunDef false "balShardOfGate" ((PVar "n") (PCons (PVar "g") (PVar "gs"))) (EIf (EBinOp "==" (EFieldAccess (EVar "g") "name") (EVar "n")) (EApp (EVar "Some") (EFieldAccess (EVar "g") "shard")) (EIf (EVar "otherwise") (EApp (EApp (EVar "balShardOfGate") (EVar "n")) (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balPinExtra" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "balPinExtra" (PWild PWild (PList)) (EListLit))
-(DFunDef false "balPinExtra" ((PVar "n") (PVar "pinned") (PCons (PVar "m") (PVar "ms"))) (EIf (EApp (EApp (EVar "balElemStr") (EVar "m")) (EVar "pinned")) (EApp (EApp (EApp (EVar "balPinExtra") (EVar "n")) (EVar "pinned")) (EVar "ms")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': '"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "' is committed on this closed row but is not in its pinned_gates"))) (EApp (EApp (EApp (EVar "balPinExtra") (EVar "n")) (EVar "pinned")) (EVar "ms"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balPinExtra" ((PVar "n") (PVar "pinned") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "m") (PVar "ms"))) (EIf (EApp (EApp (EVar "balElemStr") (EVar "m")) (EVar "pinned")) (EApp (EVar "go") (EVar "ms")) (EIf (EVar "otherwise") (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "row '")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "': '"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "' is committed on this closed row but is not in its pinned_gates"))) (EApp (EVar "go") (EVar "ms"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "balElemStr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "balElemStr" (PWild (PList)) (EVar "False"))
 (DFunDef false "balElemStr" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "balElemStr") (EVar "x")) (EVar "ys")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -3997,8 +3981,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balDefaultTag" ((PCon "True")) (ELit (LString " (DEFAULT: no sample recorded)")))
 (DFunDef false "balDefaultTag" ((PCon "False")) (ELit (LString "")))
 (DTypeSig false "balCalibLines" (TyFun (TyApp (TyCon "List") (TyCon "Cand")) (TyFun (TyApp (TyCon "List") (TyCon "Row")) (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "balCalibLines" (PWild (PList) PWild) (EListLit))
-(DFunDef false "balCalibLines" ((PVar "cs") (PCons (PVar "r") (PVar "rs")) (PVar "runs")) (EBinOp "::" (EApp (EApp (EApp (EVar "balCalibLine") (EVar "cs")) (EVar "r")) (EVar "runs")) (EApp (EApp (EApp (EVar "balCalibLines") (EVar "cs")) (EVar "rs")) (EVar "runs"))))
+(DFunDef false "balCalibLines" ((PVar "cs") (PVar "rows0") (PVar "runs")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "r") (PVar "rs"))) (EBinOp "::" (EApp (EApp (EApp (EVar "balCalibLine") (EVar "cs")) (EVar "r")) (EVar "runs")) (EApp (EVar "go") (EVar "rs")))))) (EApp (EVar "go") (EVar "rows0"))))
 (DTypeSig false "balCalibStaleness" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyCon "String"))))))
 (DFunDef false "balCalibStaleness" (PWild (PCon "None") PWild PWild) (ELit (LString "")))
 (DFunDef false "balCalibStaleness" ((PVar "cur") (PCon "Some" (PVar "recorded")) (PVar "curDig") (PVar "recDig")) (EIf (EBinOp "/=" (EVar "cur") (EVar "recorded")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " [STALE: ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "cur")))) (ELit (LString " gates now, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "recorded")))) (ELit (LString " when recorded]"))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "balCalibSetStaleness") (EVar "cur")) (EVar "curDig")) (EVar "recDig")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -4046,7 +4029,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DTypeSig false "balOosBlock" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "Cand")) (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyCon "String")))))
 (DFunDef false "balOosBlock" ((PVar "base") (PVar "cs") (PVar "runs")) (EBlock (DoLet false false (PVar "ids") (EApp (EApp (EVar "balRunIds") (EVar "runs")) (EListLit))) (DoLet false false (PVar "nr") (EApp (EVar "listLen") (EVar "ids"))) (DoExpr (EIf (EBinOp "<" (EVar "nr") (ELit (LInt 2))) (EBinOp "++" (EBinOp "++" (ELit (LString "  out-of-sample error of the packing statistic: not derivable (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nr")))) (ELit (LString " recorded run(s); predicting one run from the others needs at least two)\n"))) (EBlock (DoLet false false (PVar "vs") (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))) (DoLet false false (PVar "ne") (EApp (EVar "listLen") (EVar "vs"))) (DoExpr (EIf (EBinOp "==" (EVar "ne") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  out-of-sample error of the packing statistic: not derivable — ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "balAttrKnown") (EVar "base")) (EVar "cs"))))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "balAttrTotal") (EVar "base")) (EVar "cs"))))) (ELit (LString " retained samples carry run attribution, and no schedulable gate carries an exactly attributed sample from each of the "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nr")))) (ELit (LString " recorded runs\n"))) (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  out-of-sample error of the packing statistic (leave-one-run-out over the ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "nr")))) (ELit (LString " runs in runs[], across the "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "ne")))) (ELit (LString " of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "listLen") (EVar "cs"))))) (ELit (LString " schedulable gates carrying a run-attributed sample from every run):\n"))) (EApp (EVar "joinNl") (EApp (EApp (EApp (EApp (EVar "balOosFolds") (EVar "vs")) (EVar "ids")) (ELit (LInt 0))) (EVar "nr"))) (ELit (LString "\n")) (EApp (EApp (EVar "balOosSummary") (EVar "vs")) (EVar "nr")) (EApp (EVar "balOosDriftLine") (EVar "base")))))))))))
 (DTypeSig false "balOosFolds" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "balOosFolds" ((PVar "vs") (PVar "ids") (PVar "i") (PVar "nr")) (EIf (EBinOp ">=" (EVar "i") (EVar "nr")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "balOosPred") (EVar "vs")) (EVar "i"))) (DoLet false false (PVar "a") (EApp (EApp (EVar "balOosAct") (EVar "vs")) (EVar "i"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    run ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadR") (ELit (LInt 13))) (EApp (EApp (EVar "balNthStr") (EVar "i")) (EVar "ids"))))) (ELit (LString " predicted "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "p"))))) (ELit (LString "   actual "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "a"))))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 7))) (EApp (EApp (EVar "balPct1") (EBinOp "-" (EVar "p") (EVar "a"))) (EVar "a"))))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EVar "balOosFolds") (EVar "vs")) (EVar "ids")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "nr"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "balOosFolds" ((PVar "vs") (PVar "ids") (PVar "i0") (PVar "nr")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "nr")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "p") (EApp (EApp (EVar "balOosPred") (EVar "vs")) (EVar "i"))) (DoLet false false (PVar "a") (EApp (EApp (EVar "balOosAct") (EVar "vs")) (EVar "i"))) (DoExpr (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    run ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadR") (ELit (LInt 13))) (EApp (EApp (EVar "balNthStr") (EVar "i")) (EVar "ids"))))) (ELit (LString " predicted "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "p"))))) (ELit (LString "   actual "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 9))) (EApp (EVar "balSecs") (EVar "a"))))) (ELit (LString "   "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPadL") (ELit (LInt 7))) (EApp (EApp (EVar "balPct1") (EBinOp "-" (EVar "p") (EVar "a"))) (EVar "a"))))) (ELit (LString ""))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "balOosSummary" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "balOosSummary" ((PVar "vs") (PVar "nr")) (EBlock (DoLet false false (PVar "p") (EApp (EApp (EApp (EVar "balOosPredAll") (EVar "vs")) (ELit (LInt 0))) (EVar "nr"))) (DoLet false false (PVar "a") (EApp (EApp (EApp (EVar "balOosActAll") (EVar "vs")) (ELit (LInt 0))) (EVar "nr"))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    mean |error| ")) (EApp (EVar "$core.display") (EApp (EVar "balTenth") (EBinOp "/" (EApp (EApp (EApp (EApp (EVar "balOosAbsPm") (EVar "vs")) (ELit (LInt 0))) (EVar "nr")) (ELit (LInt 0))) (EVar "nr"))))) (ELit (LString "   systematic bias "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "balPct1") (EBinOp "-" (EVar "p") (EVar "a"))) (EVar "a")))) (ELit (LString " (the median is the low-side robust choice — see gate_cost.packStat)\n"))))))
 (DTypeSig false "balOosDriftLine" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyCon "String")))
@@ -4055,8 +4038,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DFunDef false "balStatDrift" ((PList)) (ELit (LInt 0)))
 (DFunDef false "balStatDrift" ((PCons (PVar "c") (PVar "cs"))) (EIf (EBinOp "==" (EApp (EVar "packStat") (EFieldAccess (EVar "c") "ms")) (EFieldAccess (EVar "c") "medianMs")) (EApp (EVar "balStatDrift") (EVar "cs")) (EIf (EVar "otherwise") (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "balStatDrift") (EVar "cs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "balOosVecs" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "Cand")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "balOosVecs" (PWild (PList) PWild) (EListLit))
-(DFunDef false "balOosVecs" ((PVar "base") (PCons (PVar "c") (PVar "cs")) (PVar "ids")) (EMatch (EApp (EApp (EVar "costRowOf") (EFieldAccess (EVar "c") "crun")) (EVar "base")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))) (arm (PCon "Some" (PVar "g")) () (EMatch (EApp (EApp (EVar "balOosVecFor") (EVar "g")) (EVar "ids")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (EVar "v") (EApp (EApp (EApp (EVar "balOosVecs") (EVar "base")) (EVar "cs")) (EVar "ids"))))))))
+(DFunDef false "balOosVecs" ((PVar "base") (PVar "cands0") (PVar "ids")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "c") (PVar "cs"))) (EMatch (EApp (EApp (EVar "costRowOf") (EFieldAccess (EVar "c") "crun")) (EVar "base")) (arm (PCon "None") () (EApp (EVar "go") (EVar "cs"))) (arm (PCon "Some" (PVar "g")) () (EMatch (EApp (EApp (EVar "balOosVecFor") (EVar "g")) (EVar "ids")) (arm (PCon "None") () (EApp (EVar "go") (EVar "cs"))) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (EVar "v") (EApp (EVar "go") (EVar "cs")))))))))) (EApp (EVar "go") (EVar "cands0"))))
 (DTypeSig false "balOosVecFor" (TyFun (TyCon "GateCost") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "balOosVecFor" (PWild (PList)) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "balOosVecFor" ((PVar "g") (PCons (PVar "r") (PVar "rs"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "balSampleForRun") (EVar "r")) (EFieldAccess (EVar "g") "ms")) (EFieldAccess (EVar "g") "sampleRuns")) (EVar "None"))) (ELam ((PVar "v")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "::" (EVar "v") (EVar "$sec$s")))) (EApp (EApp (EVar "balOosVecFor") (EVar "g")) (EVar "rs"))))))
@@ -4180,8 +4162,7 @@ budgetOutput regPath regSrc baseSrc gateOrcs entries multicall commitMessage =
 (DTypeSig false "budgetTimeoutRemedy" (TyCon "String"))
 (DFunDef false "budgetTimeoutRemedy" () (ELit (LString "Re-classing a gate changes its CI kill timeout (cheap=300s / medium=900s / heavy=3600s, `timeoutFor`) — pick deliberately, not just to silence this gate.")))
 (DTypeSig false "budgetOverClassLines" (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "budgetOverClassLines" (PWild PWild (PList)) (EListLit))
-(DFunDef false "budgetOverClassLines" ((PVar "base") (PVar "commitMessage") (PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")))) (DoLet false false (PVar "tok") (EBinOp "++" (EBinOp "++" (ELit (LString "over-class:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "")))) (DoLet false false (PVar "ack") (EIf (EApp (EApp (EVar "budgetAcked") (EVar "commitMessage")) (EVar "tok")) (ELit (LString " [ACKNOWLEDGED]")) (ELit (LString "")))) (DoExpr (EBinOp "::" (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ", measured "))) (EApp (EVar "$core.display") (EApp (EVar "balSecs") (EVar "ms")))) (ELit (LString ", tolerance-adjusted ceiling "))) (EApp (EVar "balSecs") (EApp (EVar "budgetToleratedMs") (EFieldAccess (EVar "g") "cost"))) (EBinOp "++" (EBinOp "++" (ELit (LString " of a ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "timeoutFor") (ELit (LInt 0))) (EFieldAccess (EVar "g") "cost"))))) (ELit (LString "s timeout)"))) (EVar "ack") (ELit (LString " — remedy: declare a higher `cost` class, split the gate into cheaper")) (ELit (LString " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the")) (ELit (LString " merge-required path. ")) (EVar "budgetTimeoutRemedy") (ELit (LString " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ")) (EVar "tok") (ELit (LString "\n")))) (EApp (EApp (EApp (EVar "budgetOverClassLines") (EVar "base")) (EVar "commitMessage")) (EVar "gs"))))))
+(DFunDef false "budgetOverClassLines" ((PVar "base") (PVar "commitMessage") (PVar "gates0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "g") (PVar "gs"))) (EBlock (DoLet false false (PVar "ms") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "costOf") (EFieldAccess (EVar "g") "run")) (EVar "base")))) (DoLet false false (PVar "tok") (EBinOp "++" (EBinOp "++" (ELit (LString "over-class:")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "")))) (DoLet false false (PVar "ack") (EIf (EApp (EApp (EVar "budgetAcked") (EVar "commitMessage")) (EVar "tok")) (ELit (LString " [ACKNOWLEDGED]")) (ELit (LString "")))) (DoExpr (EBinOp "::" (EApp (EVar "stringConcat") (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "cost"))) (ELit (LString ", measured "))) (EApp (EVar "$core.display") (EApp (EVar "balSecs") (EVar "ms")))) (ELit (LString ", tolerance-adjusted ceiling "))) (EApp (EVar "balSecs") (EApp (EVar "budgetToleratedMs") (EFieldAccess (EVar "g") "cost"))) (EBinOp "++" (EBinOp "++" (ELit (LString " of a ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EApp (EVar "timeoutFor") (ELit (LInt 0))) (EFieldAccess (EVar "g") "cost"))))) (ELit (LString "s timeout)"))) (EVar "ack") (ELit (LString " — remedy: declare a higher `cost` class, split the gate into cheaper")) (ELit (LString " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the")) (ELit (LString " merge-required path. ")) (EVar "budgetTimeoutRemedy") (ELit (LString " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ")) (EVar "tok") (ELit (LString "\n")))) (EApp (EVar "go") (EVar "gs")))))))) (EApp (EVar "go") (EVar "gates0"))))
 (DTypeSig false "budgetPoleFactor" (TyFun (TyCon "Setup") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyFun (TyApp (TyCon "List") (TyCon "GateCost")) (TyFun (TyApp (TyCon "List") (TyCon "RunRecord")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Int")))))))))
 (DFunDef false "budgetPoleFactor" ((PVar "setup") (PVar "gates") (PVar "shs") (PVar "base") (PVar "runs")) (EBlock (DoLet false false (PVar "wait") (EApp (EApp (EVar "balWaitMs") (EVar "setup")) (EVar "shs"))) (DoLet false false (PVar "cs") (EApp (EApp (EApp (EApp (EVar "balCands") (EVar "setup")) (EVar "wait")) (EVar "base")) (EVar "gates"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "balTarget") (EVar "True")) (EVar "cs")) (EApp (EApp (EApp (EApp (EVar "balRows") (EFieldAccess (EVar "setup") "price")) (EVar "wait")) (EVar "runs")) (EVar "shs")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple PWild (PVar "rows")) () (ELet false (PVar "factor") (EApp (EApp (EVar "balFactorMilli") (EVar "cs")) (EVar "rows")) (EIf (EBinOp "<=" (EVar "factor") (EVar "balTargetMilli")) (EApp (EVar "Ok") (EVar "None")) (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "factor"))))))))))))
 (DTypeSig false "budgetPoleFloorLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))

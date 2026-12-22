@@ -1497,15 +1497,15 @@ asciiTrapGoW : (String -> Int -> String) ->
   Int ->
   Int ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-asciiTrapGoW callW tailW cs n i =
-  if i >= n then
-    []
-  else
-    "        i32.const " ++ intToString (charCode (arrayGetUnsafe i cs))
-      :: "        \{callW "mdk_write_err_byte" 1}"
-      :: asciiTrapGoW callW tailW cs n (i + 1)
+asciiTrapGoW callW _tailW cs n i0 = go i0
+  where
+    go i =
+      if i >= n then
+        []
+      else
+        "        i32.const " ++ intToString (charCode (arrayGetUnsafe i cs))
+          :: "        \{callW "mdk_write_err_byte" 1}"
+          :: go (i + 1)
 
 -- the fixed [E-DIV-ZERO]/[E-MOD-ZERO] lines, matching native's mdk_num_div/
 -- mdk_num_mod message bytes exactly (runtime/medaka_rt.c:622,627).
@@ -4433,7 +4433,7 @@ plannedHelperBlock _callW _tailW _ _ name =
 (DTypeSig false "asciiTrapBytesW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "asciiTrapBytesW" ((PVar "callW") (PVar "tailW") (PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "asciiTrapGoW") (EVar "callW")) (EVar "tailW")) (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))))))
 (DTypeSig false "asciiTrapGoW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "asciiTrapGoW" ((PVar "callW") (PVar "tailW") (PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EBinOp "++" (ELit (LString "        i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "        ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_write_err_byte"))) (ELit (LInt 1))))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EVar "asciiTrapGoW") (EVar "callW")) (EVar "tailW")) (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))
+(DFunDef false "asciiTrapGoW" ((PVar "callW") (PVar "_tailW") (PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EBinOp "++" (ELit (LString "        i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "        ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_write_err_byte"))) (ELit (LInt 1))))) (ELit (LString ""))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "valueDivZeroTrapW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "valueDivZeroTrapW" ((PVar "callW") (PVar "tailW")) (EBinOp "++" (EApp (EApp (EApp (EVar "asciiTrapBytesW") (EVar "callW")) (EVar "tailW")) (EBinOp "++" (EBinOp "++" (ELit (LString "runtime error [")) (EApp (EVar "$core.display") (EVar "EDivZero"))) (ELit (LString "]: division by zero\n")))) (EListLit (ELit (LString "        unreachable")))))
 (DTypeSig false "valueModZeroTrapW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
@@ -4934,7 +4934,7 @@ plannedHelperBlock _callW _tailW _ _ name =
 (DTypeSig false "asciiTrapBytesW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "asciiTrapBytesW" ((PVar "callW") (PVar "tailW") (PVar "s")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "s"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "asciiTrapGoW") (EVar "callW")) (EVar "tailW")) (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))))))
 (DTypeSig false "asciiTrapGoW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "asciiTrapGoW" ((PVar "callW") (PVar "tailW") (PVar "cs") (PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EBinOp "++" (ELit (LString "        i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "        ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_write_err_byte"))) (ELit (LInt 1))))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EVar "asciiTrapGoW") (EVar "callW")) (EVar "tailW")) (EVar "cs")) (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))
+(DFunDef false "asciiTrapGoW" ((PVar "callW") (PVar "_tailW") (PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBinOp "::" (EBinOp "++" (ELit (LString "        i32.const ")) (EApp (EVar "intToString") (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "        ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "callW") (ELit (LString "mdk_write_err_byte"))) (ELit (LInt 1))))) (ELit (LString ""))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "valueDivZeroTrapW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "valueDivZeroTrapW" ((PVar "callW") (PVar "tailW")) (EBinOp "++" (EApp (EApp (EApp (EVar "asciiTrapBytesW") (EVar "callW")) (EVar "tailW")) (EBinOp "++" (EBinOp "++" (ELit (LString "runtime error [")) (EApp (EVar "$core.display") (EVar "EDivZero"))) (ELit (LString "]: division by zero\n")))) (EListLit (ELit (LString "        unreachable")))))
 (DTypeSig false "valueModZeroTrapW" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))

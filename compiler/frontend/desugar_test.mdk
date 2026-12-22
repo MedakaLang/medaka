@@ -15,6 +15,9 @@ import frontend.ast.{
   Attr(..), BinderId(..), Decl(..), Expr(..), InterpPart(..), Loc(..),
   PropParam(..), UsePath(..), noBinderId, stripLocE
 }
+import frontend.ast_walk.{
+  DeclBody(..), ExprKind(..), childExprs, declBodies, exprKind
+}
 import frontend.parser.{parseLocatedResult}
 
 -- Each binding below shadows the prelude name the sugar generates; that shadow
@@ -185,6 +188,36 @@ computed x = R { (do
         [("plain", "record"), ("computed", "container")]
         (filterMap shape (desugar decls))
     Err _ => fail "record literal and single-expression do block did not parse"
+
+-- `x@e` and `(e | f)` outside a binding position are errors resolve reports, and
+-- it reads the expressions inside them as desugared ones.
+test "sugar inside a misplaced as-pattern or or-pattern is lowered" = expectEach
+  [
+    (
+      "record pun in an as-pattern",
+      expectEqual (Some []) (literalsLeft "f a = g (x@(R { a }))"),
+    ),
+    (
+      "set literal in an or-pattern",
+      expectEqual (Some []) (literalsLeft "f a = g (Set { a } | a)"),
+    ),
+  ]
+
+-- The kinds of brace literal desugar left in the program, or `None` when the
+-- source does not parse.
+literalsLeft : String -> Option (List ExprKind)
+literalsLeft src = match parseLocatedResult "data R = R { a : Int }\n\{src}"
+  Ok decls =>
+    Some
+      (flatMap
+        ((DeclBody _ e) => literalKinds e)
+        (flatMap declBodies (desugar decls)))
+  Err _ => None
+
+literalKinds : Expr -> List ExprKind
+literalKinds e = match exprKind e
+  k@(KSetLit | KMapLit) => k :: flatMap literalKinds (childExprs e)
+  _ => flatMap literalKinds (childExprs e)
 
 -- Each property parameter is a binder that desugar gives its own id: one per
 -- parameter, so none keeps `noBinderId` and no two share one.

@@ -1504,12 +1504,12 @@ leafEdges : PlanEnv ->
   OrdMap Unit ->
   List (GenPlan, Bool) ->
   List (String, Bool)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-leafEdges _ _ [] = []
-leafEdges env truth ((GNominal key args, crossed) :: rest) =
-  (stateWord env truth key args, crossed) :: leafEdges env truth rest
-leafEdges env truth (_ :: rest) = leafEdges env truth rest
+leafEdges env truth xs0 = go xs0
+  where
+    go [] = []
+    go ((GNominal key args, crossed) :: rest) =
+      (stateWord env truth key args, crossed) :: go rest
+    go (_ :: rest) = go rest
 
 anyStateReturns : OrdMap (List (String, Bool)) -> List String -> Bool
 anyStateReturns _ [] = False
@@ -2161,9 +2161,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DTypeSig false "ctorLeaves" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "GenPlan") (TyCon "Bool"))) (TyApp (TyCon "List") (TyTuple (TyCon "GenPlan") (TyCon "Bool"))))))))
 (DFunDef false "ctorLeaves" ((PVar "env") (PVar "nominal") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "ctor") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "nominalLeavesAll") (EApp (EVar "fieldPlansOnly") (EVar "fields"))) (EVar "False")) (EVar "acc")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
 (DTypeSig false "leafEdges" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "GenPlan") (TyCon "Bool"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool")))))))
-(DFunDef false "leafEdges" (PWild PWild (PList)) (EListLit))
-(DFunDef false "leafEdges" ((PVar "env") (PVar "truth") (PCons (PTuple (PCon "GNominal" (PVar "key") (PVar "args")) (PVar "crossed")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EApp (EApp (EVar "stateWord") (EVar "env")) (EVar "truth")) (EVar "key")) (EVar "args")) (EVar "crossed")) (EApp (EApp (EApp (EVar "leafEdges") (EVar "env")) (EVar "truth")) (EVar "rest"))))
-(DFunDef false "leafEdges" ((PVar "env") (PVar "truth") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "leafEdges") (EVar "env")) (EVar "truth")) (EVar "rest")))
+(DFunDef false "leafEdges" ((PVar "env") (PVar "truth") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PCon "GNominal" (PVar "key") (PVar "args")) (PVar "crossed")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EApp (EApp (EVar "stateWord") (EVar "env")) (EVar "truth")) (EVar "key")) (EVar "args")) (EVar "crossed")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "anyStateReturns" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "anyStateReturns" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyStateReturns" ((PVar "graph") (PCons (PVar "word") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "graph")) (arm (PCon "Some" (PVar "edges")) () (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "walkReturns") (EVar "graph")) (EVar "word")) (EVar "omEmpty")) (EVar "edges")) (EApp (EApp (EVar "anyStateReturns") (EVar "graph")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "anyStateReturns") (EVar "graph")) (EVar "rest")))))
@@ -2689,9 +2687,7 @@ intShrinkSteps = [IntToZero, IntHalf, IntTowardZero]
 (DTypeSig false "ctorLeaves" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "GenPlan") (TyCon "Bool"))) (TyApp (TyCon "List") (TyTuple (TyCon "GenPlan") (TyCon "Bool"))))))))
 (DFunDef false "ctorLeaves" ((PVar "env") (PVar "nominal") (PVar "xs0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "acc")) (EVar "acc")) (clause ((PCons (PVar "ctor") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "nominal")) (EVar "ctor")) (arm (PCon "Ok" (PVar "fields")) () (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EVar "nominalLeavesAll") (EApp (EVar "fieldPlansOnly") (EVar "fields"))) (EVar "False")) (EVar "acc")))) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "acc"))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "acc0"))))
 (DTypeSig false "leafEdges" (TyFun (TyCon "PlanEnv") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "GenPlan") (TyCon "Bool"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool")))))))
-(DFunDef false "leafEdges" (PWild PWild (PList)) (EListLit))
-(DFunDef false "leafEdges" ((PVar "env") (PVar "truth") (PCons (PTuple (PCon "GNominal" (PVar "key") (PVar "args")) (PVar "crossed")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EApp (EApp (EVar "stateWord") (EVar "env")) (EVar "truth")) (EVar "key")) (EVar "args")) (EVar "crossed")) (EApp (EApp (EApp (EVar "leafEdges") (EVar "env")) (EVar "truth")) (EVar "rest"))))
-(DFunDef false "leafEdges" ((PVar "env") (PVar "truth") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "leafEdges") (EVar "env")) (EVar "truth")) (EVar "rest")))
+(DFunDef false "leafEdges" ((PVar "env") (PVar "truth") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PTuple (PCon "GNominal" (PVar "key") (PVar "args")) (PVar "crossed")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EApp (EApp (EApp (EVar "stateWord") (EVar "env")) (EVar "truth")) (EVar "key")) (EVar "args")) (EVar "crossed")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "anyStateReturns" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "anyStateReturns" (PWild (PList)) (EVar "False"))
 (DFunDef false "anyStateReturns" ((PVar "graph") (PCons (PVar "word") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "graph")) (arm (PCon "Some" (PVar "edges")) () (EBinOp "||" (EApp (EApp (EApp (EApp (EVar "walkReturns") (EVar "graph")) (EVar "word")) (EVar "omEmpty")) (EVar "edges")) (EApp (EApp (EVar "anyStateReturns") (EVar "graph")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "anyStateReturns") (EVar "graph")) (EVar "rest")))))

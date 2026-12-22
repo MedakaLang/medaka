@@ -784,14 +784,14 @@ indexOpenClosed mctx lOpen v lClosed =
 -- obligation, so a variable is solved and a mismatch reads as an atom the
 -- bound does not cover (`wantIndexCovered`).
 indexAtomsCovered : ModuleCtx -> List Atom -> List Atom -> List Atom
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-indexAtomsCovered _mctx [] _ = []
-indexAtomsCovered mctx (x :: rest) bound = match findAtom (atomKey x) bound
-  Some y =>
-    wantIndexCovered mctx (atomAuth x) (atomAuth y)
-    indexAtomsCovered mctx rest bound
-  None => x :: indexAtomsCovered mctx rest bound
+indexAtomsCovered mctx xs0 bound = go xs0
+  where
+    go [] = []
+    go (x :: rest) = match findAtom (atomKey x) bound
+      Some y =>
+        wantIndexCovered mctx (atomAuth x) (atomAuth y)
+        go rest
+      None => x :: go rest
 
 -- The atoms of [l1] whose label [l2] does not carry.  A shared label's two
 -- authorities were already equated by `unifyIndexAtomAuthorities`, which
@@ -999,7 +999,7 @@ tyvarLevel cell = match !cell
 
 -- occurs-check + lower the levels of vars in [t] to <= [level] (Phase: Rémy levels)
 occursAdjust : ModuleCtx -> Int -> Int -> Mono -> Unit
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level (#5417).
 -- lint-disable-next-line rule-threaded-invariant
 occursAdjust mctx id level t = match normalize t
   TVar cell => occursAdjustVar mctx id level cell
@@ -2094,7 +2094,7 @@ freshAuthvarRanged mctx top pat name =
 -- the head's declared kinds.
 export
 authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- Bound: recurses once per level of a type on a path Wasm runs, where a where-local go can cost a stack frame per level (#5417).
 -- lint-disable-next-line rule-threaded-invariant
 authSlotNamesIn mctx readSlots (TyApp a b) = match tyAppSpine (TyApp a b)
   (TyCon { tyConName = n, tyConOrigin = o }, args) =>
@@ -2333,12 +2333,12 @@ qualConstraintKey mctx name =
 -- collecting disables.
 export
 lookupQualPayload : String -> String -> List ((String, String), a) -> Option a
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-lookupQualPayload _ _ [] = None
-lookupQualPayload src name (((m, n), v) :: rest)
-  | m == src && n == name = Some v
-  | otherwise = lookupQualPayload src name rest
+lookupQualPayload src name xs0 = go xs0
+  where
+    go [] = None
+    go (((m, n), v) :: rest)
+      | m == src && n == name = Some v
+      | otherwise = go rest
 
 -- B-2.2-f (#1113): a recorded prefix, clamped to the slots it indexes into; an ABSENT
 -- one stays `CDPUnknown`, which every reader must treat as WITHHOLD (prefix 0).  Do not
@@ -3373,8 +3373,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "indexOpenClosed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit"))))))
 (DFunDef false "indexOpenClosed" ((PVar "mctx") (PVar "lOpen") (PVar "v") (PVar "lClosed")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "effectLeakCheck") (EVar "mctx")) (EApp (EApp (EApp (EVar "indexAtomsCovered") (EVar "mctx")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "lOpen")) (EVar "lClosed"))) (EVar "lClosed"))) (EVar "lClosed"))) (DoExpr (EApp (EApp (EVar "linkRow") (EVar "v")) (EApp (EApp (EVar "EffRow") (EApp (EApp (EVar "atomsDiff") (EVar "lClosed")) (EVar "lOpen"))) (EVar "None"))))))
 (DTypeSig false "indexAtomsCovered" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "indexAtomsCovered" ((PVar "_mctx") (PList) PWild) (EListLit))
-(DFunDef false "indexAtomsCovered" ((PVar "mctx") (PCons (PVar "x") (PVar "rest")) (PVar "bound")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound")) (arm (PCon "Some" (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantIndexCovered") (EVar "mctx")) (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (DoExpr (EApp (EApp (EApp (EVar "indexAtomsCovered") (EVar "mctx")) (EVar "rest")) (EVar "bound"))))) (arm (PCon "None") () (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "indexAtomsCovered") (EVar "mctx")) (EVar "rest")) (EVar "bound"))))))
+(DFunDef false "indexAtomsCovered" ((PVar "mctx") (PVar "xs0") (PVar "bound")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound")) (arm (PCon "Some" (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantIndexCovered") (EVar "mctx")) (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (arm (PCon "None") () (EBinOp "::" (EVar "x") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "labelsMissing" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "labelsMissing" ((PVar "l1") (PVar "l2")) (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EVar "isNone") (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "l2"))))) (EVar "l1")))
 (DTypeSig false "indexRowEqCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))))
@@ -3675,8 +3674,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "qualConstraintKey" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "qualConstraintKey" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "src")) (EApp (EApp (EVar "qualKey") (EVar "src")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportOriginsRef") "value")))))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))))
 (DTypeSig true "lookupQualPayload" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "Option") (TyVar "a"))))))
-(DFunDef false "lookupQualPayload" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "lookupQualPayload" ((PVar "src") (PVar "name") (PCons (PTuple (PTuple (PVar "m") (PVar "n")) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "src")) (EBinOp "==" (EVar "n") (EVar "name"))) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "name")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lookupQualPayload" ((PVar "src") (PVar "name") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PTuple (PVar "m") (PVar "n")) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "src")) (EBinOp "==" (EVar "n") (EVar "name"))) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "clampPrefix" (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "Option") (TyCon "CDeclaredPrefix")) (TyCon "CDeclaredPrefix"))))
 (DFunDef false "clampPrefix" (PWild (PCon "None")) (EVar "CDPUnknown"))
 (DFunDef false "clampPrefix" (PWild (PCon "Some" (PCon "CDPUnknown"))) (EVar "CDPUnknown"))
@@ -3972,8 +3970,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig false "indexOpenClosed" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "Ref") (TyCon "Effvar")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit"))))))
 (DFunDef false "indexOpenClosed" ((PVar "mctx") (PVar "lOpen") (PVar "v") (PVar "lClosed")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "effectLeakCheck") (EVar "mctx")) (EApp (EApp (EApp (EVar "indexAtomsCovered") (EVar "mctx")) (EApp (EApp (EApp (EVar "atomsEscape") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "lOpen")) (EVar "lClosed"))) (EVar "lClosed"))) (EVar "lClosed"))) (DoExpr (EApp (EApp (EVar "linkRow") (EVar "v")) (EApp (EApp (EVar "EffRow") (EApp (EApp (EVar "atomsDiff") (EVar "lClosed")) (EVar "lOpen"))) (EVar "None"))))))
 (DTypeSig false "indexAtomsCovered" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "indexAtomsCovered" ((PVar "_mctx") (PList) PWild) (EListLit))
-(DFunDef false "indexAtomsCovered" ((PVar "mctx") (PCons (PVar "x") (PVar "rest")) (PVar "bound")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound")) (arm (PCon "Some" (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantIndexCovered") (EVar "mctx")) (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (DoExpr (EApp (EApp (EApp (EVar "indexAtomsCovered") (EVar "mctx")) (EVar "rest")) (EVar "bound"))))) (arm (PCon "None") () (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "indexAtomsCovered") (EVar "mctx")) (EVar "rest")) (EVar "bound"))))))
+(DFunDef false "indexAtomsCovered" ((PVar "mctx") (PVar "xs0") (PVar "bound")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "x") (PVar "rest"))) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "bound")) (arm (PCon "Some" (PVar "y")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "wantIndexCovered") (EVar "mctx")) (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (DoExpr (EApp (EVar "go") (EVar "rest"))))) (arm (PCon "None") () (EBinOp "::" (EVar "x") (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "labelsMissing" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "labelsMissing" ((PVar "l1") (PVar "l2")) (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EVar "isNone") (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "l2"))))) (EVar "l1")))
 (DTypeSig false "indexRowEqCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "Unit")))))))
@@ -4274,8 +4271,7 @@ zipBindFrom _dyn _ _ = ()
 (DTypeSig true "qualConstraintKey" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "qualConstraintKey" ((PVar "mctx") (PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (EApp (EApp (EVar "qualKey") (EVar "src")) (EApp (EApp (EVar "optionOr") (EVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportOriginsRef") "value")))))) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentImportDefinersRef") "value"))))
 (DTypeSig true "lookupQualPayload" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyVar "a"))) (TyApp (TyCon "Option") (TyVar "a"))))))
-(DFunDef false "lookupQualPayload" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "lookupQualPayload" ((PVar "src") (PVar "name") (PCons (PTuple (PTuple (PVar "m") (PVar "n")) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "src")) (EBinOp "==" (EVar "n") (EVar "name"))) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "lookupQualPayload") (EVar "src")) (EVar "name")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lookupQualPayload" ((PVar "src") (PVar "name") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PTuple (PVar "m") (PVar "n")) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "src")) (EBinOp "==" (EVar "n") (EVar "name"))) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "clampPrefix" (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "Option") (TyCon "CDeclaredPrefix")) (TyCon "CDeclaredPrefix"))))
 (DFunDef false "clampPrefix" (PWild (PCon "None")) (EVar "CDPUnknown"))
 (DFunDef false "clampPrefix" (PWild (PCon "Some" (PCon "CDPUnknown"))) (EVar "CDPUnknown"))

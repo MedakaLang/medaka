@@ -290,13 +290,13 @@ readerLines subject codeLines =
   readerLinesGo subject codeLines (arrayLength codeLines) 1
 
 readerLinesGo : String -> Array String -> Int -> Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-readerLinesGo subject codeLines n line
-  | line > n = []
-  | isReaderLine subject (arrayGetUnsafe (line - 1) codeLines) =
-    line :: readerLinesGo subject codeLines n (line + 1)
-  | otherwise = readerLinesGo subject codeLines n (line + 1)
+readerLinesGo subject codeLines n line0 = go line0
+  where
+    go line
+      | line > n = []
+      | isReaderLine subject (arrayGetUnsafe (line - 1) codeLines) =
+        line :: go (line + 1)
+      | otherwise = go (line + 1)
 
 isReaderLine : String -> String -> Bool
 isReaderLine subject c =
@@ -415,7 +415,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "readerLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "readerLines" ((PVar "subject") (PVar "codeLines")) (EApp (EApp (EApp (EApp (EVar "readerLinesGo") (EVar "subject")) (EVar "codeLines")) (EApp (EVar "arrayLength") (EVar "codeLines"))) (ELit (LInt 1))))
 (DTypeSig false "readerLinesGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "readerLinesGo" ((PVar "subject") (PVar "codeLines") (PVar "n") (PVar "line")) (EIf (EBinOp ">" (EVar "line") (EVar "n")) (EListLit) (EIf (EApp (EApp (EVar "isReaderLine") (EVar "subject")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EVar "codeLines"))) (EBinOp "::" (EVar "line") (EApp (EApp (EApp (EApp (EVar "readerLinesGo") (EVar "subject")) (EVar "codeLines")) (EVar "n")) (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "readerLinesGo") (EVar "subject")) (EVar "codeLines")) (EVar "n")) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "readerLinesGo" ((PVar "subject") (PVar "codeLines") (PVar "n") (PVar "line0")) (ELetGroup ((lgb "go" (clause ((PVar "line")) (EIf (EBinOp ">" (EVar "line") (EVar "n")) (EListLit) (EIf (EApp (EApp (EVar "isReaderLine") (EVar "subject")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EVar "codeLines"))) (EBinOp "::" (EVar "line") (EApp (EVar "go") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "line0"))))
 (DTypeSig false "isReaderLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isReaderLine" ((PVar "subject") (PVar "c")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "isDefinitionLine") (EVar "subject")) (EVar "c"))) (EApp (EApp (EVar "wordReadIn") (EVar "subject")) (EVar "c"))))
 (DTypeSig false "isDefinitionLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -497,7 +497,7 @@ assignFollows cs n i0 = go i0
 (DTypeSig false "readerLines" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "readerLines" ((PVar "subject") (PVar "codeLines")) (EApp (EApp (EApp (EApp (EVar "readerLinesGo") (EVar "subject")) (EVar "codeLines")) (EApp (EVar "arrayLength") (EVar "codeLines"))) (ELit (LInt 1))))
 (DTypeSig false "readerLinesGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int")))))))
-(DFunDef false "readerLinesGo" ((PVar "subject") (PVar "codeLines") (PVar "n") (PVar "line")) (EIf (EBinOp ">" (EVar "line") (EVar "n")) (EListLit) (EIf (EApp (EApp (EVar "isReaderLine") (EVar "subject")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EVar "codeLines"))) (EBinOp "::" (EVar "line") (EApp (EApp (EApp (EApp (EVar "readerLinesGo") (EVar "subject")) (EVar "codeLines")) (EVar "n")) (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EVar "readerLinesGo") (EVar "subject")) (EVar "codeLines")) (EVar "n")) (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "readerLinesGo" ((PVar "subject") (PVar "codeLines") (PVar "n") (PVar "line0")) (ELetGroup ((lgb "go" (clause ((PVar "line")) (EIf (EBinOp ">" (EVar "line") (EVar "n")) (EListLit) (EIf (EApp (EApp (EVar "isReaderLine") (EVar "subject")) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "-" (EVar "line") (ELit (LInt 1)))) (EVar "codeLines"))) (EBinOp "::" (EVar "line") (EApp (EVar "go") (EBinOp "+" (EVar "line") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EVar "go") (EBinOp "+" (EVar "line") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "line0"))))
 (DTypeSig false "isReaderLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isReaderLine" ((PVar "subject") (PVar "c")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "isDefinitionLine") (EVar "subject")) (EVar "c"))) (EApp (EApp (EVar "wordReadIn") (EVar "subject")) (EVar "c"))))
 (DTypeSig false "isDefinitionLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))

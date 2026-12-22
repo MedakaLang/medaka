@@ -205,11 +205,11 @@ sanitizePath p =
   stringFromChars (arrayFromList (sanitizeGo cs start n))
 
 sanitizeGo : Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-sanitizeGo cs i n
-  | i >= n = []
-  | otherwise = sanitizeChar (arrayGetUnsafe i cs) :: sanitizeGo cs (i + 1) n
+sanitizeGo cs i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = sanitizeChar (arrayGetUnsafe i cs) :: go (i + 1)
 
 sanitizeChar : Char -> Char
 sanitizeChar c

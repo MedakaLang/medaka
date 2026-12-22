@@ -1,0 +1,61 @@
+{- | The `agent-service/` project's gate.
+
+   It runs the project's own unit tests, then packs a release with
+   `scripts/make_dist.sh` and gives it to the two drivers beside this file:
+   `installation.py` for the installer and the client wrapper, `supervise.py` for
+   the installed supervisor. Both drive the real programs from outside, so their
+   verdicts do not rest on the code under test. They read `/proc` and need
+   Linux, the one platform the supervisor starts compilers on.
+
+   Run it on its own: a test run over the whole project would start itself. -}
+
+import fs.{listDir}
+import list.{sort}
+import string.{endsWith, stripSuffix, trimRight, unwords}
+import test.{Expectation, expectEqual, fail, pass}
+import test_process.{
+  boundedVerbSeconds, medakaBin, medakaRoot, underRoot, withScratchDir
+}
+
+unitTests : List String
+unitTests = [
+  "framing_test.mdk", "supervisor_test.mdk", "worker_test.mdk",
+  "workspace_test.mdk"
+]
+
+test "every unit test file of the project is run here" =
+  match listDir (underRoot "agent-service")
+    Err e => fail (display e)
+    Ok names =>
+      expectEqual unitTests (sort (filter (endsWith "_test.mdk") names))
+
+-- What a command that must succeed printed on standard output.
+ran : String -> List String -> <Exec> Result String String
+ran cmd args = match boundedVerbSeconds 300 cmd args
+  Err e => Err "could not run \{cmd}: \{e}"
+  Ok (0, out, _) => Ok out
+  Ok (code, out, err) =>
+    Err "\{unwords (cmd :: args)} exited \{intToString code}:\n\{out}\{err}"
+
+verdict : Result String a -> Expectation
+verdict (Err why) = fail why
+verdict (Ok _) = pass
+
+test "unit tests" =
+  let files = map (name => underRoot "agent-service/\{name}") unitTests
+  verdict (ran (medakaBin ()) ("test" :: files))
+
+scenarios : String -> <Env, Exec> Result String String
+scenarios dir = do
+  packed <- ran "sh" [underRoot "scripts/make_dist.sh", dir]
+  let tarball = trimRight packed
+  bundle <- okOr
+    "make_dist.sh named no tarball: \{tarball}"
+    (stripSuffix ".tar.gz" tarball)
+  ran "tar" ["-xzf", tarball, "-C", dir]
+  let subject = [bundle, medakaRoot ()]
+  ran "python3" (underRoot "agent-service/test/installation.py" :: subject)
+  ran "python3" (underRoot "agent-service/test/supervise.py" :: subject)
+
+test "the installer and the installed supervisor, driven from outside" =
+  withScratchDir (scenarios >> verdict)

@@ -1,5 +1,5 @@
 # META
-source_lines=2644
+source_lines=2592
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -290,16 +290,13 @@ planCapabilities : List Decl ->
   OrdMap PropRequest ->
   String ->
   List NativePlanOutcome
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-planCapabilities [] _ _ = []
-planCapabilities ((d@(DProp _ _ _ _)) :: rest) requests message =
-  match omLookup (propName d) requests
-    Some r =>
-      NativeCapability d r message :: planCapabilities rest requests message
-    None => planCapabilities rest requests message
-planCapabilities (_ :: rest) requests message =
-  planCapabilities rest requests message
+planCapabilities xs0 requests message = go xs0
+  where
+    go [] = []
+    go ((d@(DProp _ _ _ _)) :: rest) = match omLookup (propName d) requests
+      Some r => NativeCapability d r message :: go rest
+      None => go rest
+    go (_ :: rest) = go rest
 
 -- Planning is deliberately per declaration, before the one shared native
 -- build.  A parameter the engines cannot generate is a capability result for
@@ -315,36 +312,30 @@ plannedOutcomes : PlanEnv ->
   List Decl ->
   OrdMap PropRequest ->
   List NativePlanOutcome
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-plannedOutcomes _ _ _ [] _ = []
-plannedOutcomes env spellings modules ((d@(DProp _ _ _ _)) :: rest) requests =
-  match omLookup (propName d) requests
-    None => plannedOutcomes env spellings modules rest requests
-    Some r => match runtimePropParams modules (propName d)
-      None =>
-        NativeCapability
-            d
-            r
-            "property declaration was absent from the elaborated module"
-          :: plannedOutcomes env spellings modules rest requests
-      Some ps => match planParameters env (propName d) ps []
-        Ok plans =>
-          match (unimportableOwner
-            spellings
-            modules
-            (sharedGraph env [NativeRunnable d r plans]))
-            None =>
-              NativeRunnable d r plans
-                :: plannedOutcomes env spellings modules rest requests
-            Some (owner, why) =>
-              NativeCapability d r (unimportableOwnerMessage owner why)
-                :: plannedOutcomes env spellings modules rest requests
-        Err e =>
-          NativeCapability d r (planErrorText e)
-            :: plannedOutcomes env spellings modules rest requests
-plannedOutcomes env spellings modules (_ :: rest) requests =
-  plannedOutcomes env spellings modules rest requests
+plannedOutcomes env spellings modules xs0 requests = go xs0
+  where
+    go [] = []
+    go ((d@(DProp _ _ _ _)) :: rest) = match omLookup (propName d) requests
+      None => go rest
+      Some r => match runtimePropParams modules (propName d)
+        None =>
+          NativeCapability
+              d
+              r
+              "property declaration was absent from the elaborated module"
+            :: go rest
+        Some ps => match planParameters env (propName d) ps []
+          Ok plans =>
+            match (unimportableOwner
+              spellings
+              modules
+              (sharedGraph env [NativeRunnable d r plans]))
+              None => NativeRunnable d r plans :: go rest
+              Some (owner, why) =>
+                NativeCapability d r (unimportableOwnerMessage owner why)
+                  :: go rest
+          Err e => NativeCapability d r (planErrorText e) :: go rest
+    go (_ :: rest) = go rest
 
 -- What the probe's `import` line writes for each module keyed by its file's
 -- path, which no `import` can write, or why no spelling reaches that file.  A
@@ -467,21 +458,21 @@ plannedResults : ProbeBackend ->
   List NativePlanOutcome ->
   List PropResult ->
   List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-plannedResults _ [] _ = []
-plannedResults backend ((NativeCapability d r message) :: rest) rows =
-  PropResult
-      (probeLabel backend)
-      (propName d)
-      PropErroredResult
-      (Some PropCapabilityError)
-      message
-      (propRequestSeed r)
-      (propRequestCases r)
-    :: plannedResults backend rest rows
-plannedResults backend ((NativeRunnable d r _) :: rest) rows =
-  nativeRowFor backend (propName d) r rows :: plannedResults backend rest rows
+plannedResults backend xs0 rows = go xs0
+  where
+    go [] = []
+    go ((NativeCapability d r message) :: rest) =
+      PropResult
+          (probeLabel backend)
+          (propName d)
+          PropErroredResult
+          (Some PropCapabilityError)
+          message
+          (propRequestSeed r)
+          (propRequestCases r)
+        :: go rest
+    go ((NativeRunnable d r _) :: rest) =
+      nativeRowFor backend (propName d) r rows :: go rest
 
 nativeRowFor : ProbeBackend ->
   String ->
@@ -799,12 +790,11 @@ renderIndexed : ProbeBackend ->
   Int ->
   List (Decl, PropRequest) ->
   List PropResult
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-renderIndexed _ _ _ _ [] = []
-renderIndexed backend chunks note i ((_, request) :: rest) =
-  classifyNativeFields backend chunks note request i
-    :: renderIndexed backend chunks note (i + 1) rest
+renderIndexed backend chunks note i0 xs0 = go i0 xs0
+  where
+    go _ [] = []
+    go i ((_, request) :: rest) =
+      classifyNativeFields backend chunks note request i :: go (i + 1) rest
 
 -- What the replay of property [i] printed on [stream], one line each.
 replayed : OrdMap Chunk -> Int -> String
@@ -1588,43 +1578,20 @@ graphCtorChoiceAt : String ->
   List SoftWeight ->
   String ->
   String
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-graphCtorChoiceAt _ _ _ _ _ _ _ [] _ _ =
-  "panic \"native property runner: no finite constructor\""
-graphCtorChoiceAt nonce modules env graph prefix plan owner (ctor :: rest) (weight :: weights) picked =
-  if not (softWeightPositive weight) then
-    graphCtorChoiceAt
-      nonce
-      modules
-      env
-      graph
-      prefix
-      plan
-      owner
-      rest
-      weights
-      picked
-  else
-    let here = graphCtorValue nonce modules env graph prefix plan owner ctor
-    let tail =
-      graphCtorChoiceAt
-        nonce
-        modules
-        env
-        graph
-        prefix
-        plan
-        owner
-        rest
-        weights
-        "(\{picked} - \{softWeightExpr weight})"
-    if not (anySoftWeightPositive weights) then
-      here
-    else
-      "if \{picked} < \{softWeightExpr weight} then \{here} else \{tail}"
-graphCtorChoiceAt _ _ _ _ _ _ _ _ _ _ =
-  "panic \"native property runner: no finite constructor\""
+graphCtorChoiceAt nonce modules env graph prefix plan owner xs0 xs1 picked0 = go xs0 xs1 picked0
+  where
+    go [] _ _ = "panic \"native property runner: no finite constructor\""
+    go (ctor :: rest) (weight :: weights) picked =
+      if not (softWeightPositive weight) then
+        go rest weights picked
+      else
+        let here = graphCtorValue nonce modules env graph prefix plan owner ctor
+        let tail = go rest weights "(\{picked} - \{softWeightExpr weight})"
+        if not (anySoftWeightPositive weights) then
+          here
+        else
+          "if \{picked} < \{softWeightExpr weight} then \{here} else \{tail}"
+    go _ _ _ = "panic \"native property runner: no finite constructor\""
 
 graphCtorValue : String ->
   List PlanModule ->
@@ -1925,17 +1892,15 @@ graphListCandidateFamilies : String ->
   String ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphListCandidateFamilies _ _ _ _ _ [] = []
-graphListCandidateFamilies nonce graph prefix plan name (DeleteElements :: actions) =
-  "\{generatedPrefix nonce}delete_each \{name}"
-    :: graphListCandidateFamilies nonce graph prefix plan name actions
-graphListCandidateFamilies nonce graph prefix plan name (ShrinkChildren :: actions) =
-  "\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) \{name}"
-    :: graphListCandidateFamilies nonce graph prefix plan name actions
-graphListCandidateFamilies nonce graph prefix plan name (_ :: actions) =
-  graphListCandidateFamilies nonce graph prefix plan name actions
+graphListCandidateFamilies nonce graph prefix plan name xs0 = go xs0
+  where
+    go [] = []
+    go (DeleteElements :: actions) =
+      "\{generatedPrefix nonce}delete_each \{name}" :: go actions
+    go (ShrinkChildren :: actions) =
+      "\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) \{name}"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphArrayCandidates : String ->
   NativeGraph ->
@@ -1955,17 +1920,16 @@ graphArrayCandidateFamilies : String ->
   String ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphArrayCandidateFamilies _ _ _ _ _ [] = []
-graphArrayCandidateFamilies nonce graph prefix plan name (DeleteElements :: actions) =
-  "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}delete_each (\{generatedPrefix nonce}array_to_list \{name}))"
-    :: graphArrayCandidateFamilies nonce graph prefix plan name actions
-graphArrayCandidateFamilies nonce graph prefix plan name (ShrinkChildren :: actions) =
-  "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) (\{generatedPrefix nonce}array_to_list \{name}))"
-    :: graphArrayCandidateFamilies nonce graph prefix plan name actions
-graphArrayCandidateFamilies nonce graph prefix plan name (_ :: actions) =
-  graphArrayCandidateFamilies nonce graph prefix plan name actions
+graphArrayCandidateFamilies nonce graph prefix plan name xs0 = go xs0
+  where
+    go [] = []
+    go (DeleteElements :: actions) =
+      "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}delete_each (\{generatedPrefix nonce}array_to_list \{name}))"
+        :: go actions
+    go (ShrinkChildren :: actions) =
+      "\{coreAlias nonce}.map \{runtimeAlias nonce}.arrayFromList (\{generatedPrefix nonce}replace_each (x => \{graphShrinkRef graph prefix plan "x"}) (\{generatedPrefix nonce}array_to_list \{name}))"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphOptionCandidates : String ->
   NativeGraph ->
@@ -1983,16 +1947,14 @@ graphOptionCandidateFamilies : String ->
   GenPlan ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphOptionCandidateFamilies _ _ _ _ [] = []
-graphOptionCandidateFamilies nonce graph prefix plan (ReplaceEarlierNullary :: actions) =
-  "[None]" :: graphOptionCandidateFamilies nonce graph prefix plan actions
-graphOptionCandidateFamilies nonce graph prefix plan (ShrinkChildren :: actions) =
-  "\{coreAlias nonce}.map Some (\{graphShrinkRef graph prefix plan "x"})"
-    :: graphOptionCandidateFamilies nonce graph prefix plan actions
-graphOptionCandidateFamilies nonce graph prefix plan (_ :: actions) =
-  graphOptionCandidateFamilies nonce graph prefix plan actions
+graphOptionCandidateFamilies nonce graph prefix plan xs0 = go xs0
+  where
+    go [] = []
+    go (ReplaceEarlierNullary :: actions) = "[None]" :: go actions
+    go (ShrinkChildren :: actions) =
+      "\{coreAlias nonce}.map Some (\{graphShrinkRef graph prefix plan "x"})"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphResultCandidates : String ->
   NativeGraph ->
@@ -2012,14 +1974,13 @@ graphResultCandidateFamilies : String ->
   String ->
   List ShrinkAction ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-graphResultCandidateFamilies _ _ _ _ _ [] = []
-graphResultCandidateFamilies nonce graph prefix plan tag (ShrinkChildren :: actions) =
-  "\{coreAlias nonce}.map \{tag} (\{graphShrinkRef graph prefix plan "x"})"
-    :: graphResultCandidateFamilies nonce graph prefix plan tag actions
-graphResultCandidateFamilies nonce graph prefix plan tag (_ :: actions) =
-  graphResultCandidateFamilies nonce graph prefix plan tag actions
+graphResultCandidateFamilies nonce graph prefix plan tag xs0 = go xs0
+  where
+    go [] = []
+    go (ShrinkChildren :: actions) =
+      "\{coreAlias nonce}.map \{tag} (\{graphShrinkRef graph prefix plan "x"})"
+        :: go actions
+    go (_ :: actions) = go actions
 
 graphTupleCandidates : String ->
   NativeGraph ->
@@ -2090,7 +2051,7 @@ graphNominalCandidateArms : String ->
   List PlanCtor ->
   Option PlanCtor ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 9 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 graphNominalCandidateArms _ _ _ _ _ _ _ [] _ = []
 graphNominalCandidateArms nonce modules env graph prefix plan owner (ctor :: ctors) earlier =
@@ -2185,24 +2146,12 @@ graphNominalFieldCandidatesByActions : String ->
   Int ->
   List ShrinkAction ->
   String
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-graphNominalFieldCandidatesByActions _ _ _ _ _ _ _ _ _ _ [] = "[]"
-graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index (ShrinkChildren :: actions) =
-  "\{graphNominalFieldCandidates nonce graph prefix ref all fields allValues values named index} ++ \{graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index actions}"
-graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index (_ :: actions) =
-  graphNominalFieldCandidatesByActions
-    nonce
-    graph
-    prefix
-    ref
-    all
-    fields
-    allValues
-    values
-    named
-    index
-    actions
+graphNominalFieldCandidatesByActions nonce graph prefix ref all fields allValues values named index xs0 = go xs0
+  where
+    go [] = "[]"
+    go (ShrinkChildren :: actions) =
+      "\{graphNominalFieldCandidates nonce graph prefix ref all fields allValues values named index} ++ \{go actions}"
+    go (_ :: actions) = go actions
 
 graphNominalFieldCandidates : String ->
   NativeGraph ->
@@ -2215,12 +2164,12 @@ graphNominalFieldCandidates : String ->
   Bool ->
   Int ->
   String
--- Bound: the where-go head line would exceed 80 columns and fmt lays it out as a head the parser rejects (#4896); convert when that is fixed.
--- lint-disable-next-line rule-threaded-invariant
-graphNominalFieldCandidates _nonce _ _ _ _ [] _ _ _ _ = "[]"
-graphNominalFieldCandidates nonce graph prefix ref all ((_, plan) :: rest) allValues (value :: values) named index =
-  "\{coreAlias nonce}.map (candidate => \{rebuildCtor ref all (replaceName index "candidate" allValues) named}) (\{graphShrinkRef graph prefix plan value}) ++ \{graphNominalFieldCandidates nonce graph prefix ref all rest allValues values named (index + 1)}"
-graphNominalFieldCandidates _nonce _ _ _ _ _ _ _ _ _ = "[]"
+graphNominalFieldCandidates nonce graph prefix ref all xs0 allValues xs1 named index0 = go xs0 xs1 index0
+  where
+    go [] _ _ = "[]"
+    go ((_, plan) :: rest) (value :: values) index =
+      "\{coreAlias nonce}.map (candidate => \{rebuildCtor ref all (replaceName index "candidate" allValues) named}) (\{graphShrinkRef graph prefix plan value}) ++ \{go rest values (index + 1)}"
+    go _ _ _ = "[]"
 
 graphJoinDisplays : NativeGraph ->
   String ->
@@ -2386,11 +2335,10 @@ paramSlots : String -> Int -> List PropParam -> List String
 paramSlots nonce i ps = paramSlotsGo nonce i ps 0
 
 paramSlotsGo : String -> Int -> List PropParam -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-paramSlotsGo _ _ [] _ = []
-paramSlotsGo nonce i (_ :: rest) j =
-  slotName nonce i j :: paramSlotsGo nonce i rest (j + 1)
+paramSlotsGo nonce i xs0 j0 = go xs0 j0
+  where
+    go [] _ = []
+    go (_ :: rest) j = slotName nonce i j :: go rest (j + 1)
 
 plannedFailureLines : String ->
   Int ->
@@ -2719,14 +2667,10 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "plannedRoot" ((PList (PCon "PlanModule" (PVar "name") PWild PWild))) (EVar "name"))
 (DFunDef false "plannedRoot" ((PCons PWild (PVar "rest"))) (EApp (EVar "plannedRoot") (EVar "rest")))
 (DTypeSig false "planCapabilities" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))))
-(DFunDef false "planCapabilities" ((PList) PWild PWild) (EListLit))
-(DFunDef false "planCapabilities" ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests") (PVar "message")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EVar "message")) (EApp (EApp (EApp (EVar "planCapabilities") (EVar "rest")) (EVar "requests")) (EVar "message")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "planCapabilities") (EVar "rest")) (EVar "requests")) (EVar "message")))))
-(DFunDef false "planCapabilities" ((PCons PWild (PVar "rest")) (PVar "requests") (PVar "message")) (EApp (EApp (EApp (EVar "planCapabilities") (EVar "rest")) (EVar "requests")) (EVar "message")))
+(DFunDef false "planCapabilities" ((PVar "xs0") (PVar "requests") (PVar "message")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EVar "message")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DData Private "NativePlanOutcome" () ((variant "NativeRunnable" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyApp (TyCon "List") (TyCon "GenPlan")))) (variant "NativeCapability" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyCon "String")))) ())
 (DTypeSig false "plannedOutcomes" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))))))
-(DFunDef false "plannedOutcomes" (PWild PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EApp (EVar "unimportableOwner") (EVar "spellings")) (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "why"))) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EApp (EVar "unimportableOwnerMessage") (EVar "owner")) (EVar "why"))) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests"))))))))))
-(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PCons PWild (PVar "rest")) (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))
+(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PVar "xs0") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EApp (EVar "unimportableOwner") (EVar "spellings")) (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "why"))) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EApp (EVar "unimportableOwnerMessage") (EVar "owner")) (EVar "why"))) (EApp (EVar "go") (EVar "rest")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EVar "go") (EVar "rest")))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeAlias false "ImportSpellings" () (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DTypeSig false "probeImportSpellings" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyEffect ("IO") None (TyCon "ImportSpellings")))))
 (DFunDef false "probeImportSpellings" ((PVar "target") (PVar "modules")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "spellings") (PCon "PlanModule" (PVar "name") PWild PWild)) (EIf (EApp (EVar "isPathKey") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "importSpellingOf") (EVar "deps")) (EVar "roots")) (EVar "name"))) (EVar "spellings")) (EVar "spellings")))) (EVar "omEmpty")) (EVar "modules")))))
@@ -2760,9 +2704,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild)) (EApp (EApp (EApp (EVar "nativeFailure") (EVar "backend")) (EVar "failure")) (ETuple (EVar "d") (EVar "r"))))
 (DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "plannedResults" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "PropResult"))))))
-(DFunDef false "plannedResults" (PWild (PList) PWild) (EListLit))
-(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
-(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "nativeRowFor") (EVar "backend")) (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
+(DFunDef false "plannedResults" ((PVar "backend") (PVar "xs0") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "nativeRowFor") (EVar "backend")) (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "nativeRowFor" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyCon "PropResult"))))))
 (DFunDef false "nativeRowFor" ((PVar "backend") (PVar "name") (PVar "r") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: the compiled probe omitted this property result")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r")))) (clause ((PCons (PAs "row" (PCon "PropResult" PWild (PVar "rowName") PWild PWild PWild PWild PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "rowName")) (EVar "row") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "requestIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "PropRequest"))))))
@@ -2818,8 +2760,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "indexNativeChunks" ((PList) (PVar "index")) (EVar "index"))
 (DFunDef false "indexNativeChunks" ((PCons (PAs "chunk" (PCon "Chunk" (PVar "tag") PWild PWild)) (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "omHasKey") (EVar "tag")) (EVar "index")) (EVar "index") (EApp (EApp (EApp (EVar "omInsert") (EVar "tag")) (EVar "chunk")) (EVar "index")))) (DoExpr (EApp (EApp (EVar "indexNativeChunks") (EVar "rest")) (EVar "next")))))
 (DTypeSig false "renderIndexed" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Indexed") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "renderIndexed" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderIndexed" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderIndexed" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
 (DTypeSig false "replayed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "replayed" ((PVar "chunks") (PVar "i")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "replayTag") (EVar "i"))) (EVar "chunks")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "lines") PWild)) () (EApp (EVar "joinNl") (EVar "lines"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "classifyNativeFields" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Indexed") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Int") (TyCon "PropResult")))))))
@@ -3026,9 +2967,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "graphCtorChoice" (PWild PWild PWild PWild PWild PWild PWild (PList) PWild) (ELit (LString "panic \"native property runner: no finite constructor\"")))
 (DFunDef false "graphCtorChoice" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PVar "ctors") (PVar "weights")) (EIf (EApp (EVar "not") (EApp (EVar "anySoftWeightPositive") (EVar "weights"))) (ELit (LString "panic \"native property runner: no finite constructor\"")) (EBlock (DoLet false false (PVar "picked") (EApp (EApp (EVar "generatedName") (EVar "nonce")) (ELit (LString "ctor_choice")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(let ")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "choose "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightTotal") (EVar "weights")))) (ELit (LString " in "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorChoiceAt") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "ctors")) (EVar "weights")) (EVar "picked")))) (ELit (LString ")")))))))
 (DTypeSig false "graphCtorChoiceAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "List") (TyCon "SoftWeight")) (TyFun (TyCon "String") (TyCon "String"))))))))))))
-(DFunDef false "graphCtorChoiceAt" (PWild PWild PWild PWild PWild PWild PWild (PList) PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\"")))
-(DFunDef false "graphCtorChoiceAt" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PCons (PVar "ctor") (PVar "rest")) (PCons (PVar "weight") (PVar "weights")) (PVar "picked")) (EIf (EApp (EVar "not") (EApp (EVar "softWeightPositive") (EVar "weight"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorChoiceAt") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "rest")) (EVar "weights")) (EVar "picked")) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorValue") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "ctor"))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorChoiceAt") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "rest")) (EVar "weights")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " - "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString ")"))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "anySoftWeightPositive") (EVar "weights"))) (EVar "here") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "if ")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " < "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString " then "))) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString " else "))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString ""))))))))
-(DFunDef false "graphCtorChoiceAt" (PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\"")))
+(DFunDef false "graphCtorChoiceAt" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PVar "xs0") (PVar "xs1") (PVar "picked0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\""))) (clause ((PCons (PVar "ctor") (PVar "rest")) (PCons (PVar "weight") (PVar "weights")) (PVar "picked")) (EIf (EApp (EVar "not") (EApp (EVar "softWeightPositive") (EVar "weight"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "weights")) (EVar "picked")) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorValue") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "ctor"))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "weights")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " - "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString ")"))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "anySoftWeightPositive") (EVar "weights"))) (EVar "here") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "if ")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " < "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString " then "))) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString " else "))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))) (clause (PWild PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\""))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1")) (EVar "picked0"))))
 (DTypeSig false "graphCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyCon "PlanCtor") (TyCon "String"))))))))))
 (DFunDef false "graphCtorValue" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PAs "ctor" (PCon "PlanCtor" (PVar "source") PWild PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "plan")) (EVar "ctor")) (arm (PCon "Err" PWild) () (ELit (LString "panic \"native property runner: invalid constructor plan\""))) (arm (PCon "Ok" (PVar "fields")) () (EBlock (DoLet false false (PVar "values") (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "snd") (EApp (EApp (EApp (EApp (EVar "graphCtorDraw") (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")))) (EVar "fields"))) (DoLet false false (PVar "ref") (EApp (EApp (EApp (EApp (EVar "qualifiedCtor") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (EVar "source"))) (DoExpr (EIf (EApp (EVar "hasNamedField") (EVar "fields")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ref"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "namedAssignments") (EVar "fields")) (EVar "values"))))) (ELit (LString " }"))) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "values")) (ELit (LInt 0))) (EVar "ref") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ref"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "paren")) (EVar "values"))))) (ELit (LString ""))))))))))
 (DTypeSig false "renderOptionChoice" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "String")))))
@@ -3124,30 +3063,19 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "graphListCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphListCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "actions")) (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
 (DTypeSig false "graphListCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "graphListCandidateFamilies" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions")))
+(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphArrayCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphArrayCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "actions")) (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
 (DTypeSig false "graphArrayCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "graphArrayCandidateFamilies" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions")))
+(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphOptionCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphOptionCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "actions")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n  None => []\n  Some x => "))) (EApp (EVar "$core.display") (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions"))))) (ELit (LString ""))))
 (DTypeSig false "graphOptionCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "graphOptionCandidateFamilies" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (ELit (LString "[None]")) (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions"))))
-(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map Some ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions"))))
-(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions")))
+(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (ELit (LString "[None]")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map Some ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphResultCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String")))))))))
 (DFunDef false "graphResultCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "err") (PVar "ok") (PVar "name") (PVar "actions")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n  Err x => "))) (EApp (EVar "$core.display") (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "err")) (ELit (LString "Err"))) (EVar "actions"))))) (ELit (LString "\n  Ok x => "))) (EApp (EVar "$core.display") (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ok")) (ELit (LString "Ok"))) (EVar "actions"))))) (ELit (LString ""))))
 (DTypeSig false "graphResultCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "graphResultCandidateFamilies" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphResultCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "tag") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "tag")) (EVar "actions"))))
-(DFunDef false "graphResultCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "tag") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "tag")) (EVar "actions")))
+(DFunDef false "graphResultCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphTupleCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphTupleCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plans") (PVar "name") (PVar "actions")) (EBlock (DoLet false false (PVar "values") (EApp (EVar "tupleVars") (EApp (EVar "listLen") (EVar "plans")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "values")))) (ELit (LString ") => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphTupleCandidatesByActions") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plans")) (EVar "values")) (EVar "values")) (EVar "actions")))) (ELit (LString ""))))))
 (DTypeSig false "graphTupleCandidatesByActions" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String")))))))))
@@ -3172,13 +3100,9 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "graphNominalReplacement" ((PVar "nonce") (PVar "modules") (PVar "owner") (PCon "Some" (PCon "PlanCtor" (PVar "source") PWild (PList)))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "qualifiedCtor") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (EVar "source")))) (ELit (LString "]"))))
 (DFunDef false "graphNominalReplacement" (PWild PWild PWild (PCon "Some" PWild)) (ELit (LString "[]")))
 (DTypeSig false "graphNominalFieldCandidatesByActions" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String")))))))))))))
-(DFunDef false "graphNominalFieldCandidatesByActions" (PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild (PList)) (ELit (LString "[]")))
-(DFunDef false "graphNominalFieldCandidatesByActions" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "fields") (PVar "allValues") (PVar "values") (PVar "named") (PVar "index") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidates") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EVar "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EVar "index")))) (ELit (LString " ++ "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidatesByActions") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EVar "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EVar "index")) (EVar "actions")))) (ELit (LString ""))))
-(DFunDef false "graphNominalFieldCandidatesByActions" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "fields") (PVar "allValues") (PVar "values") (PVar "named") (PVar "index") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidatesByActions") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EVar "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EVar "index")) (EVar "actions")))
+(DFunDef false "graphNominalFieldCandidatesByActions" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "fields") (PVar "allValues") (PVar "values") (PVar "named") (PVar "index") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString "[]"))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidates") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EVar "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EVar "index")))) (ELit (LString " ++ "))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "actions")))) (ELit (LString "")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphNominalFieldCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "String"))))))))))))
-(DFunDef false "graphNominalFieldCandidates" ((PVar "_nonce") PWild PWild PWild PWild (PList) PWild PWild PWild PWild) (ELit (LString "[]")))
-(DFunDef false "graphNominalFieldCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PCons (PTuple PWild (PVar "plan")) (PVar "rest")) (PVar "allValues") (PCons (PVar "value") (PVar "values")) (PVar "named") (PVar "index")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map (candidate => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "rebuildCtor") (EVar "ref")) (EVar "all")) (EApp (EApp (EApp (EVar "replaceName") (EVar "index")) (ELit (LString "candidate"))) (EVar "allValues"))) (EVar "named")))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "value")))) (ELit (LString ") ++ "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidates") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EVar "all")) (EVar "rest")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EBinOp "+" (EVar "index") (ELit (LInt 1)))))) (ELit (LString ""))))
-(DFunDef false "graphNominalFieldCandidates" ((PVar "_nonce") PWild PWild PWild PWild PWild PWild PWild PWild PWild) (ELit (LString "[]")))
+(DFunDef false "graphNominalFieldCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "xs0") (PVar "allValues") (PVar "xs1") (PVar "named") (PVar "index0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (ELit (LString "[]"))) (clause ((PCons (PTuple PWild (PVar "plan")) (PVar "rest")) (PCons (PVar "value") (PVar "values")) (PVar "index")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map (candidate => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "rebuildCtor") (EVar "ref")) (EVar "all")) (EApp (EApp (EApp (EVar "replaceName") (EVar "index")) (ELit (LString "candidate"))) (EVar "allValues"))) (EVar "named")))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "value")))) (ELit (LString ") ++ "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "values")) (EBinOp "+" (EVar "index") (ELit (LInt 1)))))) (ELit (LString "")))) (clause (PWild PWild PWild) (ELit (LString "[]"))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1")) (EVar "index0"))))
 (DTypeSig false "graphJoinDisplays" (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "graphJoinDisplays" (PWild PWild (PList) PWild) (ELit (LString "\"\"")))
 (DFunDef false "graphJoinDisplays" ((PVar "graph") (PVar "prefix") (PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "graphDisplayRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "value")) (EApp (EApp (EApp (EApp (EVar "graphJoinDisplaysTail") (EVar "graph")) (EVar "prefix")) (EVar "plans")) (EVar "values"))))
@@ -3210,8 +3134,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "paramSlots" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "paramSlots" ((PVar "nonce") (PVar "i") (PVar "ps")) (EApp (EApp (EApp (EApp (EVar "paramSlotsGo") (EVar "nonce")) (EVar "i")) (EVar "ps")) (ELit (LInt 0))))
 (DTypeSig false "paramSlotsGo" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "paramSlotsGo" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "paramSlotsGo" ((PVar "nonce") (PVar "i") (PCons PWild (PVar "rest")) (PVar "j")) (EBinOp "::" (EApp (EApp (EApp (EVar "slotName") (EVar "nonce")) (EVar "i")) (EVar "j")) (EApp (EApp (EApp (EApp (EVar "paramSlotsGo") (EVar "nonce")) (EVar "i")) (EVar "rest")) (EBinOp "+" (EVar "j") (ELit (LInt 1))))))
+(DFunDef false "paramSlotsGo" ((PVar "nonce") (PVar "i") (PVar "xs0") (PVar "j0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons PWild (PVar "rest")) (PVar "j")) (EBinOp "::" (EApp (EApp (EApp (EVar "slotName") (EVar "nonce")) (EVar "i")) (EVar "j")) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "j0"))))
 (DTypeSig false "plannedFailureLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "plannedFailureLines" ((PVar "nonce") (PVar "i") (PList) PWild) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    if ok then ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "cases - 1) else (False, \"counterexample\", (_ => False))")))))
 (DFunDef false "plannedFailureLines" ((PVar "nonce") (PVar "i") (PVar "ps") (PVar "plans")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    if ok then ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "cases - 1) else "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "plannedShrinkStart") (EVar "nonce")) (EVar "i")) (EVar "ps")) (EVar "plans")))) (ELit (LString "")))))
@@ -3352,14 +3275,10 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "plannedRoot" ((PList (PCon "PlanModule" (PVar "name") PWild PWild))) (EVar "name"))
 (DFunDef false "plannedRoot" ((PCons PWild (PVar "rest"))) (EApp (EVar "plannedRoot") (EVar "rest")))
 (DTypeSig false "planCapabilities" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))))
-(DFunDef false "planCapabilities" ((PList) PWild PWild) (EListLit))
-(DFunDef false "planCapabilities" ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests") (PVar "message")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EVar "message")) (EApp (EApp (EApp (EVar "planCapabilities") (EVar "rest")) (EVar "requests")) (EVar "message")))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "planCapabilities") (EVar "rest")) (EVar "requests")) (EVar "message")))))
-(DFunDef false "planCapabilities" ((PCons PWild (PVar "rest")) (PVar "requests") (PVar "message")) (EApp (EApp (EApp (EVar "planCapabilities") (EVar "rest")) (EVar "requests")) (EVar "message")))
+(DFunDef false "planCapabilities" ((PVar "xs0") (PVar "requests") (PVar "message")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "Some" (PVar "r")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EVar "message")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DData Private "NativePlanOutcome" () ((variant "NativeRunnable" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyApp (TyCon "List") (TyCon "GenPlan")))) (variant "NativeCapability" (ConPos (TyCon "Decl") (TyCon "PropRequest") (TyCon "String")))) ())
 (DTypeSig false "plannedOutcomes" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "ImportSpellings") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyCon "List") (TyCon "NativePlanOutcome"))))))))
-(DFunDef false "plannedOutcomes" (PWild PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest")) (PVar "requests")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EApp (EVar "unimportableOwner") (EVar "spellings")) (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "why"))) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EApp (EVar "unimportableOwnerMessage") (EVar "owner")) (EVar "why"))) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests"))))))))))
-(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PCons PWild (PVar "rest")) (PVar "requests")) (EApp (EApp (EApp (EApp (EApp (EVar "plannedOutcomes") (EVar "env")) (EVar "spellings")) (EVar "modules")) (EVar "rest")) (EVar "requests")))
+(DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PVar "xs0") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild)) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EApp (EVar "unimportableOwner") (EVar "spellings")) (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "why"))) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EApp (EVar "unimportableOwnerMessage") (EVar "owner")) (EVar "why"))) (EApp (EVar "go") (EVar "rest")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EVar "go") (EVar "rest")))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeAlias false "ImportSpellings" () (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DTypeSig false "probeImportSpellings" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyEffect ("IO") None (TyCon "ImportSpellings")))))
 (DFunDef false "probeImportSpellings" ((PVar "target") (PVar "modules")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "spellings") (PCon "PlanModule" (PVar "name") PWild PWild)) (EIf (EApp (EVar "isPathKey") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "importSpellingOf") (EVar "deps")) (EVar "roots")) (EVar "name"))) (EVar "spellings")) (EVar "spellings")))) (EVar "omEmpty")) (EVar "modules")))))
@@ -3393,9 +3312,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild)) (EApp (EApp (EApp (EVar "nativeFailure") (EVar "backend")) (EVar "failure")) (ETuple (EVar "d") (EVar "r"))))
 (DFunDef false "nativePlannedFailure" ((PVar "backend") (PVar "failure") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (ELit (LString "<invalid prop>"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EApp (EVar "nativeFailureKind") (EVar "failure")))) (EApp (EVar "nativeFailureText") (EVar "failure"))) (ELit (LInt 0))) (ELit (LInt 0))))
 (DTypeSig false "plannedResults" (TyFun (TyCon "ProbeBackend") (TyFun (TyApp (TyCon "List") (TyCon "NativePlanOutcome")) (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyApp (TyCon "List") (TyCon "PropResult"))))))
-(DFunDef false "plannedResults" (PWild (PList) PWild) (EListLit))
-(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
-(DFunDef false "plannedResults" ((PVar "backend") (PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest")) (PVar "rows")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "nativeRowFor") (EVar "backend")) (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EApp (EApp (EVar "plannedResults") (EVar "backend")) (EVar "rest")) (EVar "rows"))))
+(DFunDef false "plannedResults" ((PVar "backend") (PVar "xs0") (PVar "rows")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "NativeCapability" (PVar "d") (PVar "r") (PVar "message")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propName") (EVar "d"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropCapabilityError"))) (EVar "message")) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "NativeRunnable" (PVar "d") (PVar "r") PWild) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "nativeRowFor") (EVar "backend")) (EApp (EVar "propName") (EVar "d"))) (EVar "r")) (EVar "rows")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "nativeRowFor" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyApp (TyCon "List") (TyCon "PropResult")) (TyCon "PropResult"))))))
 (DFunDef false "nativeRowFor" ((PVar "backend") (PVar "name") (PVar "r") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EApp (EVar "probeLabel") (EVar "backend"))) (EApp (EVar "propRequestName") (EVar "r"))) (EVar "PropErroredResult")) (EApp (EVar "Some") (EVar "PropRuntimeError"))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "probeLabel") (EVar "backend")))) (ELit (LString " property runner: the compiled probe omitted this property result")))) (EApp (EVar "propRequestSeed") (EVar "r"))) (EApp (EVar "propRequestCases") (EVar "r")))) (clause ((PCons (PAs "row" (PCon "PropResult" PWild (PVar "rowName") PWild PWild PWild PWild PWild)) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "rowName")) (EVar "row") (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "requestIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropRequest")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "PropRequest")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "PropRequest"))))))
@@ -3451,8 +3368,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "indexNativeChunks" ((PList) (PVar "index")) (EMethodRef "index"))
 (DFunDef false "indexNativeChunks" ((PCons (PAs "chunk" (PCon "Chunk" (PVar "tag") PWild PWild)) (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "omHasKey") (EVar "tag")) (EMethodRef "index")) (EMethodRef "index") (EApp (EApp (EApp (EVar "omInsert") (EVar "tag")) (EVar "chunk")) (EMethodRef "index")))) (DoExpr (EApp (EApp (EVar "indexNativeChunks") (EVar "rest")) (EVar "next")))))
 (DTypeSig false "renderIndexed" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Indexed") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Decl") (TyCon "PropRequest"))) (TyApp (TyCon "List") (TyCon "PropResult"))))))))
-(DFunDef false "renderIndexed" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "renderIndexed" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "renderIndexed") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))
+(DFunDef false "renderIndexed" ((PVar "backend") (PVar "chunks") (PVar "note") (PVar "i0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "i") (PCons (PTuple PWild (PVar "request")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EApp (EApp (EVar "classifyNativeFields") (EVar "backend")) (EVar "chunks")) (EVar "note")) (EVar "request")) (EVar "i")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "xs0"))))
 (DTypeSig false "replayed" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Chunk")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "replayed" ((PVar "chunks") (PVar "i")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "replayTag") (EVar "i"))) (EVar "chunks")) (arm (PCon "Some" (PCon "Chunk" PWild (PVar "lines") PWild)) () (EApp (EVar "joinNl") (EVar "lines"))) (arm (PCon "None") () (ELit (LString "")))))
 (DTypeSig false "classifyNativeFields" (TyFun (TyCon "ProbeBackend") (TyFun (TyCon "Indexed") (TyFun (TyCon "String") (TyFun (TyCon "PropRequest") (TyFun (TyCon "Int") (TyCon "PropResult")))))))
@@ -3659,9 +3575,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "graphCtorChoice" (PWild PWild PWild PWild PWild PWild PWild (PList) PWild) (ELit (LString "panic \"native property runner: no finite constructor\"")))
 (DFunDef false "graphCtorChoice" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PVar "ctors") (PVar "weights")) (EIf (EApp (EVar "not") (EApp (EVar "anySoftWeightPositive") (EVar "weights"))) (ELit (LString "panic \"native property runner: no finite constructor\"")) (EBlock (DoLet false false (PVar "picked") (EApp (EApp (EVar "generatedName") (EVar "nonce")) (ELit (LString "ctor_choice")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(let ")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "choose "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightTotal") (EVar "weights")))) (ELit (LString " in "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorChoiceAt") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "ctors")) (EVar "weights")) (EVar "picked")))) (ELit (LString ")")))))))
 (DTypeSig false "graphCtorChoiceAt" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanCtor")) (TyFun (TyApp (TyCon "List") (TyCon "SoftWeight")) (TyFun (TyCon "String") (TyCon "String"))))))))))))
-(DFunDef false "graphCtorChoiceAt" (PWild PWild PWild PWild PWild PWild PWild (PList) PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\"")))
-(DFunDef false "graphCtorChoiceAt" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PCons (PVar "ctor") (PVar "rest")) (PCons (PVar "weight") (PVar "weights")) (PVar "picked")) (EIf (EApp (EVar "not") (EApp (EVar "softWeightPositive") (EVar "weight"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorChoiceAt") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "rest")) (EVar "weights")) (EVar "picked")) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorValue") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "ctor"))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorChoiceAt") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "rest")) (EVar "weights")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " - "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString ")"))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "anySoftWeightPositive") (EVar "weights"))) (EVar "here") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "if ")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " < "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString " then "))) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString " else "))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString ""))))))))
-(DFunDef false "graphCtorChoiceAt" (PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\"")))
+(DFunDef false "graphCtorChoiceAt" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PVar "xs0") (PVar "xs1") (PVar "picked0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\""))) (clause ((PCons (PVar "ctor") (PVar "rest")) (PCons (PVar "weight") (PVar "weights")) (PVar "picked")) (EIf (EApp (EVar "not") (EApp (EVar "softWeightPositive") (EVar "weight"))) (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "weights")) (EVar "picked")) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphCtorValue") (EVar "nonce")) (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "owner")) (EVar "ctor"))) (DoLet false false (PVar "tail") (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "weights")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " - "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString ")"))))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "anySoftWeightPositive") (EVar "weights"))) (EVar "here") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "if ")) (EApp (EVar "$core.display") (EVar "picked"))) (ELit (LString " < "))) (EApp (EVar "$core.display") (EApp (EVar "softWeightExpr") (EVar "weight")))) (ELit (LString " then "))) (EApp (EVar "$core.display") (EVar "here"))) (ELit (LString " else "))) (EApp (EVar "$core.display") (EVar "tail"))) (ELit (LString "")))))))) (clause (PWild PWild PWild) (ELit (LString "panic \"native property runner: no finite constructor\""))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1")) (EVar "picked0"))))
 (DTypeSig false "graphCtorValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyFun (TyCon "PlanEnv") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyCon "PlanCtor") (TyCon "String"))))))))))
 (DFunDef false "graphCtorValue" ((PVar "nonce") (PVar "modules") (PVar "env") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "owner") (PAs "ctor" (PCon "PlanCtor" (PVar "source") PWild PWild))) (EMatch (EApp (EApp (EApp (EVar "instantiateCtor") (EVar "env")) (EVar "plan")) (EVar "ctor")) (arm (PCon "Err" PWild) () (ELit (LString "panic \"native property runner: invalid constructor plan\""))) (arm (PCon "Ok" (PVar "fields")) () (EBlock (DoLet false false (PVar "values") (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "snd") (EApp (EApp (EApp (EApp (EVar "graphCtorDraw") (EVar "modules")) (EVar "env")) (EVar "graph")) (EVar "prefix")))) (EVar "fields"))) (DoLet false false (PVar "ref") (EApp (EApp (EApp (EApp (EVar "qualifiedCtor") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (EVar "source"))) (DoExpr (EIf (EApp (EVar "hasNamedField") (EVar "fields")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ref"))) (ELit (LString " { "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "namedAssignments") (EVar "fields")) (EVar "values"))))) (ELit (LString " }"))) (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "values")) (ELit (LInt 0))) (EVar "ref") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ref"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "paren")) (EVar "values"))))) (ELit (LString ""))))))))))
 (DTypeSig false "renderOptionChoice" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "String") (TyCon "String")))))
@@ -3757,30 +3671,19 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "graphListCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphListCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "actions")) (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
 (DTypeSig false "graphListCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "graphListCandidateFamilies" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphListCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions")))
+(DFunDef false "graphListCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ""))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphArrayCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphArrayCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "actions")) (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
 (DTypeSig false "graphArrayCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "graphArrayCandidateFamilies" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions"))))
-(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphArrayCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "name")) (EVar "actions")))
+(DFunDef false "graphArrayCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DeleteElements") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "delete_each ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EApp (EVar "runtimeAlias") (EVar "nonce")))) (ELit (LString ".arrayFromList ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "replace_each (x => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "array_to_list "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "))"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphOptionCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphOptionCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "name") (PVar "actions")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n  None => []\n  Some x => "))) (EApp (EVar "$core.display") (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions"))))) (ELit (LString ""))))
 (DTypeSig false "graphOptionCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "graphOptionCandidateFamilies" (PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (ELit (LString "[None]")) (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions"))))
-(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map Some ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions"))))
-(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EVar "graphOptionCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "actions")))
+(DFunDef false "graphOptionCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ReplaceEarlierNullary") (PVar "actions"))) (EBinOp "::" (ELit (LString "[None]")) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map Some ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphResultCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String")))))))))
 (DFunDef false "graphResultCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "err") (PVar "ok") (PVar "name") (PVar "actions")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n  Err x => "))) (EApp (EVar "$core.display") (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "err")) (ELit (LString "Err"))) (EVar "actions"))))) (ELit (LString "\n  Ok x => "))) (EApp (EVar "$core.display") (EApp (EVar "joinCandidateFamilies") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ok")) (ELit (LString "Ok"))) (EVar "actions"))))) (ELit (LString ""))))
 (DTypeSig false "graphResultCandidateFamilies" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "GenPlan") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "graphResultCandidateFamilies" (PWild PWild PWild PWild PWild (PList)) (EListLit))
-(DFunDef false "graphResultCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "tag") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "tag")) (EVar "actions"))))
-(DFunDef false "graphResultCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "tag") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphResultCandidateFamilies") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "tag")) (EVar "actions")))
+(DFunDef false "graphResultCandidateFamilies" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plan") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "::" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map "))) (EApp (EVar "$core.display") (EVar "tag"))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (ELit (LString "x"))))) (ELit (LString ")"))) (EApp (EVar "go") (EVar "actions")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphTupleCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String"))))))))
 (DFunDef false "graphTupleCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "plans") (PVar "name") (PVar "actions")) (EBlock (DoLet false false (PVar "values") (EApp (EVar "tupleVars") (EApp (EVar "listLen") (EVar "plans")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "match ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "\n  ("))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EVar "values")))) (ELit (LString ") => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphTupleCandidatesByActions") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "plans")) (EVar "values")) (EVar "values")) (EVar "actions")))) (ELit (LString ""))))))
 (DTypeSig false "graphTupleCandidatesByActions" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String")))))))))
@@ -3805,13 +3708,9 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "graphNominalReplacement" ((PVar "nonce") (PVar "modules") (PVar "owner") (PCon "Some" (PCon "PlanCtor" (PVar "source") PWild (PList)))) (EBinOp "++" (EBinOp "++" (ELit (LString "[")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "qualifiedCtor") (EVar "nonce")) (EVar "modules")) (EVar "owner")) (EVar "source")))) (ELit (LString "]"))))
 (DFunDef false "graphNominalReplacement" (PWild PWild PWild (PCon "Some" PWild)) (ELit (LString "[]")))
 (DTypeSig false "graphNominalFieldCandidatesByActions" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ShrinkAction")) (TyCon "String")))))))))))))
-(DFunDef false "graphNominalFieldCandidatesByActions" (PWild PWild PWild PWild PWild PWild PWild PWild PWild PWild (PList)) (ELit (LString "[]")))
-(DFunDef false "graphNominalFieldCandidatesByActions" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "fields") (PVar "allValues") (PVar "values") (PVar "named") (PVar "index") (PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidates") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EDictApp "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EMethodRef "index")))) (ELit (LString " ++ "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidatesByActions") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EDictApp "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EMethodRef "index")) (EVar "actions")))) (ELit (LString ""))))
-(DFunDef false "graphNominalFieldCandidatesByActions" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "fields") (PVar "allValues") (PVar "values") (PVar "named") (PVar "index") (PCons PWild (PVar "actions"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidatesByActions") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EDictApp "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EMethodRef "index")) (EVar "actions")))
+(DFunDef false "graphNominalFieldCandidatesByActions" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "fields") (PVar "allValues") (PVar "values") (PVar "named") (PVar "index") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit (LString "[]"))) (clause ((PCons (PCon "ShrinkChildren") (PVar "actions"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidates") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EDictApp "all")) (EVar "fields")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EMethodRef "index")))) (ELit (LString " ++ "))) (EApp (EVar "$core.display") (EApp (EVar "go") (EVar "actions")))) (ELit (LString "")))) (clause ((PCons PWild (PVar "actions"))) (EApp (EVar "go") (EVar "actions"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "graphNominalFieldCandidates" (TyFun (TyCon "String") (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "GenPlan"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyCon "String"))))))))))))
-(DFunDef false "graphNominalFieldCandidates" ((PVar "_nonce") PWild PWild PWild PWild (PList) PWild PWild PWild PWild) (ELit (LString "[]")))
-(DFunDef false "graphNominalFieldCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PCons (PTuple PWild (PVar "plan")) (PVar "rest")) (PVar "allValues") (PCons (PVar "value") (PVar "values")) (PVar "named") (PVar "index")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map (candidate => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "rebuildCtor") (EVar "ref")) (EDictApp "all")) (EApp (EApp (EApp (EVar "replaceName") (EMethodRef "index")) (ELit (LString "candidate"))) (EVar "allValues"))) (EVar "named")))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "value")))) (ELit (LString ") ++ "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "graphNominalFieldCandidates") (EVar "nonce")) (EVar "graph")) (EVar "prefix")) (EVar "ref")) (EDictApp "all")) (EVar "rest")) (EVar "allValues")) (EVar "values")) (EVar "named")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))))) (ELit (LString ""))))
-(DFunDef false "graphNominalFieldCandidates" ((PVar "_nonce") PWild PWild PWild PWild PWild PWild PWild PWild PWild) (ELit (LString "[]")))
+(DFunDef false "graphNominalFieldCandidates" ((PVar "nonce") (PVar "graph") (PVar "prefix") (PVar "ref") (PVar "all") (PVar "xs0") (PVar "allValues") (PVar "xs1") (PVar "named") (PVar "index0")) (ELetGroup ((lgb "go" (clause ((PList) PWild PWild) (ELit (LString "[]"))) (clause ((PCons (PTuple PWild (PVar "plan")) (PVar "rest")) (PCons (PVar "value") (PVar "values")) (PVar "index")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "coreAlias") (EVar "nonce")))) (ELit (LString ".map (candidate => "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "rebuildCtor") (EVar "ref")) (EDictApp "all")) (EApp (EApp (EApp (EVar "replaceName") (EMethodRef "index")) (ELit (LString "candidate"))) (EVar "allValues"))) (EVar "named")))) (ELit (LString ") ("))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "graphShrinkRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "value")))) (ELit (LString ") ++ "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EVar "go") (EVar "rest")) (EVar "values")) (EBinOp "+" (EMethodRef "index") (ELit (LInt 1)))))) (ELit (LString "")))) (clause (PWild PWild PWild) (ELit (LString "[]"))))) (EApp (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "xs1")) (EVar "index0"))))
 (DTypeSig false "graphJoinDisplays" (TyFun (TyCon "NativeGraph") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "graphJoinDisplays" (PWild PWild (PList) PWild) (ELit (LString "\"\"")))
 (DFunDef false "graphJoinDisplays" ((PVar "graph") (PVar "prefix") (PCons (PVar "plan") (PVar "plans")) (PCons (PVar "value") (PVar "values"))) (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "graphDisplayRef") (EVar "graph")) (EVar "prefix")) (EVar "plan")) (EVar "value")) (EApp (EApp (EApp (EApp (EVar "graphJoinDisplaysTail") (EVar "graph")) (EVar "prefix")) (EVar "plans")) (EVar "values"))))
@@ -3843,8 +3742,7 @@ paramName (PropParam n _ _ _) = n
 (DTypeSig false "paramSlots" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "paramSlots" ((PVar "nonce") (PVar "i") (PVar "ps")) (EApp (EApp (EApp (EApp (EVar "paramSlotsGo") (EVar "nonce")) (EVar "i")) (EVar "ps")) (ELit (LInt 0))))
 (DTypeSig false "paramSlotsGo" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "paramSlotsGo" (PWild PWild (PList) PWild) (EListLit))
-(DFunDef false "paramSlotsGo" ((PVar "nonce") (PVar "i") (PCons PWild (PVar "rest")) (PVar "j")) (EBinOp "::" (EApp (EApp (EApp (EVar "slotName") (EVar "nonce")) (EVar "i")) (EVar "j")) (EApp (EApp (EApp (EApp (EVar "paramSlotsGo") (EVar "nonce")) (EVar "i")) (EVar "rest")) (EBinOp "+" (EVar "j") (ELit (LInt 1))))))
+(DFunDef false "paramSlotsGo" ((PVar "nonce") (PVar "i") (PVar "xs0") (PVar "j0")) (ELetGroup ((lgb "go" (clause ((PList) PWild) (EListLit)) (clause ((PCons PWild (PVar "rest")) (PVar "j")) (EBinOp "::" (EApp (EApp (EApp (EVar "slotName") (EVar "nonce")) (EVar "i")) (EVar "j")) (EApp (EApp (EVar "go") (EVar "rest")) (EBinOp "+" (EVar "j") (ELit (LInt 1)))))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "j0"))))
 (DTypeSig false "plannedFailureLines" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "plannedFailureLines" ((PVar "nonce") (PVar "i") (PList) PWild) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    if ok then ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "cases - 1) else (False, \"counterexample\", (_ => False))")))))
 (DFunDef false "plannedFailureLines" ((PVar "nonce") (PVar "i") (PVar "ps") (PVar "plans")) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "    if ok then ")) (EApp (EVar "$core.display") (EApp (EApp (EVar "runName") (EVar "nonce")) (EVar "i")))) (ELit (LString " ("))) (EApp (EVar "$core.display") (EApp (EVar "generatedPrefix") (EVar "nonce")))) (ELit (LString "cases - 1) else "))) (EApp (EVar "$core.display") (EApp (EApp (EApp (EApp (EVar "plannedShrinkStart") (EVar "nonce")) (EVar "i")) (EVar "ps")) (EVar "plans")))) (ELit (LString "")))))

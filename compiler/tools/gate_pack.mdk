@@ -708,34 +708,34 @@ balUncosted base (g :: gs)
 
 -- `wait` is `balWaitMs` for the rows these gates are packed onto.
 balCands : Setup -> Int -> List GateCost -> List Gate -> List Cand
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balCands _ _ _ [] = []
-balCands s wait base (g :: gs)
-  | g.shard == balOtherJob = balCands s wait base gs
-  | otherwise = match costOf g.run base
-    None => balCands s wait base gs
-    Some ms =>
-      let w = balNeedsWasm g.toolchain
-      let o = balNeedsOracleJob s g
-      let orcs = balGateOrcs s g.name
-      let p = s.price
-      Cand {
-          cname = g.name,
-          crun = g.run,
-          curRow = g.shard,
-          cms = ms,
-          needsWasm = w,
-          needsOracleJob = o,
-          corcs = orcs,
-          cwasmOrc = w || balGateReadsWasm s g.name,
-          csetupMs =
-            p.fixedMs
-              + (if w then p.wasmMs else 0)
-              + balOrcMakespan p.buildJobs orcs,
-          cwaitMs = if o then wait else 0,
-        }
-        :: balCands s wait base gs
+balCands s wait base gs0 = go gs0
+  where
+    go [] = []
+    go (g :: gs)
+      | g.shard == balOtherJob = go gs
+      | otherwise = match costOf g.run base
+        None => go gs
+        Some ms =>
+          let w = balNeedsWasm g.toolchain
+          let o = balNeedsOracleJob s g
+          let orcs = balGateOrcs s g.name
+          let p = s.price
+          Cand {
+              cname = g.name,
+              crun = g.run,
+              curRow = g.shard,
+              cms = ms,
+              needsWasm = w,
+              needsOracleJob = o,
+              corcs = orcs,
+              cwasmOrc = w || balGateReadsWasm s g.name,
+              csetupMs =
+                p.fixedMs
+                  + (if w then p.wasmMs else 0)
+                  + balOrcMakespan p.buildJobs orcs,
+              cwaitMs = if o then wait else 0,
+            }
+            :: go gs
 
 -- A `full_cores` row is CLOSED, not merely preferred.
 --
@@ -754,28 +754,28 @@ balCands s wait base (g :: gs)
 -- `wait` is `balWaitMs` for these rows: what a row with `oracle_job` starts
 -- behind one without.
 balRows : Price -> Int -> List RunRecord -> List Shard -> List Row
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balRows _ _ _ [] = []
-balRows p wait runs (s :: ss) =
-  let j = balJobsFor s.name runs
-  Row {
-      rname = s.name,
-      rwasm = s.wasmArm,
-      roracle = s.oracleJob,
-      rwaitMs = if s.oracleJob then wait else 0,
-      rclosed = s.fullCores,
-      rload = p.fixedMs,
-      rcount = 0,
-      rjobs = j,
-      rbuckets = balZeros j,
-      rgateMs = 0,
-      rorcs = [],
-      rorcMs = 0,
-      rwasmOn = False,
-      rprice = p,
-    }
-    :: balRows p wait runs ss
+balRows p wait runs shards0 = go shards0
+  where
+    go [] = []
+    go (s :: ss) =
+      let j = balJobsFor s.name runs
+      Row {
+          rname = s.name,
+          rwasm = s.wasmArm,
+          roracle = s.oracleJob,
+          rwaitMs = if s.oracleJob then wait else 0,
+          rclosed = s.fullCores,
+          rload = p.fixedMs,
+          rcount = 0,
+          rjobs = j,
+          rbuckets = balZeros j,
+          rgateMs = 0,
+          rorcs = [],
+          rorcMs = 0,
+          rwasmOn = False,
+          rprice = p,
+        }
+        :: go ss
 
 {- | The worker count to model this row's fan-out with: the `jobs` its own most
    recent recorded run actually used (S-1, #2208).
@@ -1118,12 +1118,12 @@ balRowKey c n rs0 = go rs0
 -- so the committed assignment and the derived one are scored by the same
 -- model rather than by two schedules that happen to share a function.
 balAdd : String -> Cand -> List Row -> List Row
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balAdd _ _ [] = []
-balAdd n c (r :: rs)
-  | r.rname == n = balRowAdd c r :: rs
-  | otherwise = r :: balAdd n c rs
+balAdd n c rows0 = go rows0
+  where
+    go [] = []
+    go (r :: rs)
+      | r.rname == n = balRowAdd c r :: rs
+      | otherwise = r :: go rs
 
 -- One row with one more gate on it.
 balRowAdd : Cand -> Row -> Row
@@ -1167,12 +1167,12 @@ balBucketAdd ms [] = ms :: []
 balBucketAdd ms bs = balBucketPut ms (balMinL bs) bs
 
 balBucketPut : Int -> Int -> List Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balBucketPut _ _ [] = []
-balBucketPut ms m (b :: bs)
-  | b == m = b + ms :: bs
-  | otherwise = b :: balBucketPut ms m bs
+balBucketPut ms m xs0 = go xs0
+  where
+    go [] = []
+    go (b :: bs)
+      | b == m = b + ms :: bs
+      | otherwise = b :: go bs
 
 balMinL : List Int -> Int
 balMinL [] = 0
@@ -1358,12 +1358,12 @@ balRowMembers n (g :: gs)
 -- Declared, but not there: the pinned gate has been moved off the closed row
 -- (F3(b)).  Naming where it went instead is the whole diagnosis.
 balPinMissing : String -> List Gate -> List String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balPinMissing _ _ [] _ = []
-balPinMissing n gs (p :: ps) members
-  | balElemStr p members = balPinMissing n gs ps members
-  | otherwise = balPinPlace n gs p :: balPinMissing n gs ps members
+balPinMissing n gs xs0 members = go xs0
+  where
+    go [] = []
+    go (p :: ps)
+      | balElemStr p members = go ps
+      | otherwise = balPinPlace n gs p :: go ps
 
 balPinPlace : String -> List Gate -> String -> String
 balPinPlace n gs p = match balShardOfGate p gs
@@ -1379,14 +1379,14 @@ balShardOfGate n (g :: gs)
 
 -- There, but not declared: a gate has been moved onto the closed row (F3(a)).
 balPinExtra : String -> List String -> List String -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balPinExtra _ _ [] = []
-balPinExtra n pinned (m :: ms)
-  | balElemStr m pinned = balPinExtra n pinned ms
-  | otherwise =
-    "row '\{n}': '\{m}' is committed on this closed row but is not in its pinned_gates"
-      :: balPinExtra n pinned ms
+balPinExtra n pinned xs0 = go xs0
+  where
+    go [] = []
+    go (m :: ms)
+      | balElemStr m pinned = go ms
+      | otherwise =
+        "row '\{n}': '\{m}' is committed on this closed row but is not in its pinned_gates"
+          :: go ms
 
 balElemStr : String -> List String -> Bool
 balElemStr _ [] = False
@@ -1894,11 +1894,10 @@ balDefaultTag False = ""
 
    A residual near zero or negative is the surprising one. -}
 balCalibLines : List Cand -> List Row -> List RunRecord -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balCalibLines _ [] _ = []
-balCalibLines cs (r :: rs) runs =
-  balCalibLine cs r runs :: balCalibLines cs rs runs
+balCalibLines cs rows0 runs = go rows0
+  where
+    go [] = []
+    go (r :: rs) = balCalibLine cs r runs :: go rs
 
 {- | The recorded run and the committed assignment describe the same gate set
    only as long as the row has not been rebalanced since that run.  Two
@@ -2194,15 +2193,15 @@ balOosBlock base cs runs =
       ]
 
 balOosFolds : List (List Int) -> List String -> Int -> Int -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balOosFolds vs ids i nr
-  | i >= nr = []
-  | otherwise =
-    let p = balOosPred vs i
-    let a = balOosAct vs i
-    "    run \{balPadR 13 (balNthStr i ids)} predicted \{balPadL 9 (balSecs p)}   actual \{balPadL 9 (balSecs a)}   \{balPadL 7 (balPct1 (p - a) a)}"
-      :: balOosFolds vs ids (i + 1) nr
+balOosFolds vs ids i0 nr = go i0
+  where
+    go i
+      | i >= nr = []
+      | otherwise =
+        let p = balOosPred vs i
+        let a = balOosAct vs i
+        "    run \{balPadR 13 (balNthStr i ids)} predicted \{balPadL 9 (balSecs p)}   actual \{balPadL 9 (balSecs a)}   \{balPadL 7 (balPct1 (p - a) a)}"
+          :: go (i + 1)
 
 -- The bias is the number a reader should carry away, so it says which way it
 -- points: the median is the LOW-side robust choice, and the underestimate is
@@ -2241,14 +2240,14 @@ balStatDrift (c :: cs)
 -- (`balUncosted`), so the `None` arm here is unreachable in a real run and
 -- drops rather than guesses.
 balOosVecs : List GateCost -> List Cand -> List String -> List (List Int)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-balOosVecs _ [] _ = []
-balOosVecs base (c :: cs) ids = match costRowOf c.crun base
-  None => balOosVecs base cs ids
-  Some g => match balOosVecFor g ids
-    None => balOosVecs base cs ids
-    Some v => v :: balOosVecs base cs ids
+balOosVecs base cands0 ids = go cands0
+  where
+    go [] = []
+    go (c :: cs) = match costRowOf c.crun base
+      None => go cs
+      Some g => match balOosVecFor g ids
+        None => go cs
+        Some v => v :: go cs
 
 -- `Some v` only when EVERY id resolves; one miss drops the whole gate, per
 -- the "same admitted set across every fold" rule in `balOosBlock`.
@@ -2914,29 +2913,29 @@ budgetTimeoutRemedy =
   "Re-classing a gate changes its CI kill timeout (cheap=300s / medium=900s / heavy=3600s, `timeoutFor`) — pick deliberately, not just to silence this gate."
 
 budgetOverClassLines : List GateCost -> String -> List Gate -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-budgetOverClassLines _ _ [] = []
-budgetOverClassLines base commitMessage (g :: gs) =
-  -- `ms` is always `Some` here — `budgetOverClassGates` only keeps gates
-  -- `costOf` already resolved; the 0 fallback is unreachable, not a real cost.
-  let ms = optionOr 0 (costOf g.run base)
-  let tok = "over-class:\{g.name}"
-  let ack = if budgetAcked commitMessage tok then " [ACKNOWLEDGED]" else ""
-  stringConcat [
-      "\{g.name} (\{g.cost}, measured \{balSecs ms}, tolerance-adjusted ceiling ",
-      balSecs (budgetToleratedMs g.cost),
-      " of a \{intToString (timeoutFor 0 g.cost)}s timeout)",
-      ack,
-      " — remedy: declare a higher `cost` class, split the gate into cheaper",
-      " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the",
-      " merge-required path. ",
-      budgetTimeoutRemedy,
-      " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ",
-      tok,
-      "\n",
-    ]
-    :: budgetOverClassLines base commitMessage gs
+budgetOverClassLines base commitMessage gates0 = go gates0
+  where
+    go [] = []
+    go (g :: gs) =
+      -- `ms` is always `Some` here — `budgetOverClassGates` only keeps gates
+      -- `costOf` already resolved; the 0 fallback is unreachable, not a real cost.
+      let ms = optionOr 0 (costOf g.run base)
+      let tok = "over-class:\{g.name}"
+      let ack = if budgetAcked commitMessage tok then " [ACKNOWLEDGED]" else ""
+      stringConcat [
+          "\{g.name} (\{g.cost}, measured \{balSecs ms}, tolerance-adjusted ceiling ",
+          balSecs (budgetToleratedMs g.cost),
+          " of a \{intToString (timeoutFor 0 g.cost)}s timeout)",
+          ack,
+          " — remedy: declare a higher `cost` class, split the gate into cheaper",
+          " pieces, or demote it with `tiers = [\"nightly\"]` so it leaves the",
+          " merge-required path. ",
+          budgetTimeoutRemedy,
+          " To accept the current cost on purpose, paste:\n    Gate-Budget-Override: ",
+          tok,
+          "\n",
+        ]
+        :: go gs
 
 -- ── Clause (c) ───────────────────────────────────────────────────────────────
 --

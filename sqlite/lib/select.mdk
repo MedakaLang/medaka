@@ -1493,14 +1493,14 @@ blobToText : Array Int -> String
 blobToText b = fromChars (blobToCharsGo b 0 (arrayLength b))
 
 blobToCharsGo : Array Int -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-blobToCharsGo b i n =
-  if i >= n then
-    []
-  else match charFromCode b[i]
-    Some c => c :: blobToCharsGo b (i + 1) n
-    None => blobToCharsGo b (i + 1) n
+blobToCharsGo b i0 n = go i0
+  where
+    go i =
+      if i >= n then
+        []
+      else match charFromCode b[i]
+        Some c => c :: go (i + 1)
+        None => go (i + 1)
 
 evalConcat : Cell -> Cell -> Cell
 evalConcat a b = match (cellToTextOp a, cellToTextOp b)
@@ -1579,10 +1579,9 @@ asciiFold f s =
   fromChars (asciiFoldGo f chars 0 (arrayLength chars))
 
 asciiFoldGo : (Char -> Char) -> Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-asciiFoldGo f chars i n =
-  if i >= n then [] else f chars[i] :: asciiFoldGo f chars (i + 1) n
+asciiFoldGo f chars i0 n = go i0
+  where
+    go i = if i >= n then [] else f chars[i] :: go (i + 1)
 
 -- ---------------------------------------------------------------------------
 -- Scalar string functions.  Every one of these auto-coerces a non-NULL,
@@ -3383,14 +3382,14 @@ unmatchedRightRows : Int ->
   List (List Cell) ->
   List (List Cell) ->
   List (List Cell)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-unmatchedRightRows _ _ _ [] = []
-unmatchedRightRows lw onPred lefts (r :: rights) =
-  if anyLeftMatches onPred lefts r then
-    unmatchedRightRows lw onPred lefts rights
-  else
-    nullPad lw ++ r :: unmatchedRightRows lw onPred lefts rights
+unmatchedRightRows lw onPred lefts xs0 = go xs0
+  where
+    go [] = []
+    go (r :: rights) =
+      if anyLeftMatches onPred lefts r then
+        go rights
+      else
+        nullPad lw ++ r :: go rights
 
 anyLeftMatches : (List Cell -> Bool) -> List (List Cell) -> List Cell -> Bool
 anyLeftMatches onPred xs0 r = go xs0
@@ -3402,15 +3401,12 @@ crossOneMatches : (List Cell -> Bool) ->
   List Cell ->
   List (List Cell) ->
   List (List Cell)
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-crossOneMatches _ _ [] = []
-crossOneMatches onPred l (r :: rights) =
-  let combined = l ++ r
-  if onPred combined then
-    combined :: crossOneMatches onPred l rights
-  else
-    crossOneMatches onPred l rights
+crossOneMatches onPred l xs0 = go xs0
+  where
+    go [] = []
+    go (r :: rights) =
+      let combined = l ++ r
+      if onPred combined then combined :: go rights else go rights
 
 -- `n` `CNull` cells, used to pad an unmatched LEFT JOIN right side.
 nullPad : Int -> List Cell

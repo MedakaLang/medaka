@@ -366,6 +366,25 @@ link = "production"
 # were wrong because of it. It is now `tiers` and it is DERIVED-AND-CHECKED —
 # see the `tiers` section above and test/diff_compiler_tier_drift.sh.
 
+# A gate name may not hold '-' (`medaka gate verify`), so a project directory's is
+# spelled '_' here; `test/preflight.sh`'s project arm matches either.
+[[gate]]
+name = "agent_service/test/check"
+area = "infra"
+shard = "gates_7"
+project = "agent-service"
+tiers = ["merge"]
+cost = "medium"
+kind = "native"
+migration = "done"
+run = "agent-service/test/check_test.mdk"
+oracles = []
+sources = ["agent-service/*", "scripts/make_dist.sh", "scripts/medaka-mcp-wrapper.sh", ".mcp.json", "compiler/tools/mcp.mdk", "compiler/tools/mcp_identity.mdk"]
+corpus = []
+toolchain = ["clang"]
+prepare = []
+link = "production"
+
 [[gate]]
 name = "gzip/test/deflate_oracle"
 area = "engines"
@@ -403,7 +422,7 @@ link = "production"
 [[gate]]
 name = "parsec/test/check"
 area = "engines"
-shard = "gates_4"
+shard = "gates_6"
 project = "parsec"
 tiers = ["merge"]
 cost = "cheap"
@@ -1170,7 +1189,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/inlang_test_oracle"
 area = "engines"
-shard = "gates_6"
+shard = "gates_4"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1192,7 +1211,7 @@ link = "production"
 [[gate]]
 name = "sqlite/test/oracle"
 area = "engines"
-shard = "gates_7"
+shard = "gates_6"
 project = "sqlite"
 tiers = ["merge"]
 cost = "medium"
@@ -1663,7 +1682,7 @@ link = "production"
 [[gate]]
 name = "check_syntax_examples"
 area = "docs"
-shard = "gates_6"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -1957,7 +1976,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_dict_semantics"
 area = "infra"
-shard = "gates_7"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2499,7 +2518,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_cache_soundness"
 area = "tools"
-shard = "gates_6"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2533,7 +2552,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_rule_fixtures"
 area = "tools"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2550,7 +2569,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_lint_baseline"
 area = "tooling"
-shard = "gates_2"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2567,7 +2586,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_comment_shout_diff"
 area = "docs"
-shard = "gates_7"
+shard = "gates_4"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -2605,7 +2624,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_llvm_ffi"
 area = "backend"
-shard = "gates_2"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -2732,7 +2751,7 @@ kind = "native"
 migration = "done"
 run = "test/diff_compiler_mcp_test.mdk"
 oracles = []
-sources = ["compiler/driver/diagnostics.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_diagnostics.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk"]
+sources = ["compiler/driver/diagnostics.mdk", "compiler/tools/lsp.mdk", "compiler/tools/lsp_diagnostics.mdk", "compiler/tools/lsp_publish.mdk", "compiler/tools/mcp.mdk", "compiler/tools/mcp_reply.mdk", "compiler/tools/mcp_summary.mdk"]
 corpus = ["test/mcp_fixtures"]
 toolchain = []
 prepare = []
@@ -2843,7 +2862,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_perf_stage_census"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3260,7 +3279,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_snapshot_wasm_input"
 area = "frontend"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "medium"
@@ -3365,7 +3384,7 @@ link = "production"
 [[gate]]
 name = "effect_containment"
 area = "soundness"
-shard = "gates_2"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3535,7 +3554,7 @@ link = "production"
 [[gate]]
 name = "effect_builtin_param_domain"
 area = "infra"
-shard = "gates_4"
+shard = "gates_6"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -3756,7 +3775,7 @@ link = "production"
 [[gate]]
 name = "selfcompile_build_fixpoint"
 area = "backend"
-shard = "gates_4"
+shard = "gates_2"
 project = "compiler"
 tiers = ["merge"]
 cost = "heavy"
@@ -4020,7 +4039,7 @@ link = "production"
 [[gate]]
 name = "diff_compiler_tier_drift"
 area = "infra"
-shard = "gates_4"
+shard = "gates_7"
 project = "compiler"
 tiers = ["merge"]
 cost = "cheap"
@@ -4641,7 +4660,7 @@ kind = "exec"
 migration = "shell:external-harness"
 run = "test/diff_compiler_mcp_prototypes.sh"
 oracles = []
-sources = ["scripts/mcp_bench/*"]
+sources = ["scripts/mcp_bench/*", "agent-service/test/offline.py"]
 corpus = []
 toolchain = []
 prepare = []

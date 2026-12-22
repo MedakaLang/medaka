@@ -19,7 +19,7 @@ Measured on a deliberately stale `medaka run`: stdout carries the program's valu
 and `head -1` on stdout returns that value — never the warning. This cuts both ways: don't build a
 freshness probe around stdout/exit code without `MEDAKA_STRICT=1`; do suspect staleness (not a
 regression) when an empty-stderr gate goes red (#1421) or an MCP result grows `staleBinary`
-(`sourceStalenessVerdict` threaded into `runMcpServer` / `attachStaleness`,
+(`buildSources` threaded into `runMcpServer` / `noticedResult`,
 `compiler/tools/mcp.mdk`, a second graded channel for the same warning).
 
 ## [B-STRICT-TWO-ARM] PR #1645 incident

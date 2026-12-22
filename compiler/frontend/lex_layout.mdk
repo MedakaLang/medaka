@@ -168,41 +168,31 @@ layoutWith : (Token -> Int -> Int -> a) ->
   Token ->
   Bool ->
   List a
--- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-layoutWith project [] stack _frames _prev _opener =
-  closeAllPairs project stack 0
-layoutWith project ((REnd end) :: _) stack _frames _prev _opener =
-  closeAllPairs project stack end
-layoutWith project ((RTok t s e) :: rest) stack frames prev opener
-  | bracketOpener t =
-    project t s e
-      :: layoutWith
-        project
-        rest
-        stack
-        (BracketFrame 0 (opener || isOpener t) False :: frames)
-        t
-        False
-  | bracketCloser t = flushClosePairs project t s e rest stack frames opener
-  | endsElement t frames = flushSepPairs project t s e rest stack frames opener
-  | otherwise =
-    project t s e
-      :: layoutWith
-        project
-        rest
-        stack
-        (trackGuard prev t frames)
-        t
-        (opener || isOpener t)
-layoutWith project ((RComment _ _) :: rest) stack frames prev opener =
-  layoutWith project rest stack frames prev opener
-layoutWith project ((RNewline col off) :: rest) stack frames prev opener =
-  applyNlPairs project col off rest stack frames prev opener
-layoutWith project ((RClauseNl col off) :: rest) stack frames _ opener =
-  applyNlPairs project col off rest stack frames TNewline opener
-layoutWith project ((RClauseOpen col off base) :: rest) stack frames _ opener =
-  clauseOpenPairs project col off base rest stack frames opener
+layoutWith project xs0 stack frames0 prev0 opener0 = go xs0 frames0 prev0 opener0
+  where
+    go [] _frames _prev _opener = closeAllPairs project stack 0
+    go ((REnd end) :: _) _frames _prev _opener = closeAllPairs project stack end
+    go ((RTok t s e) :: rest) frames prev opener
+      | bracketOpener t =
+        project t s e
+          :: go
+            rest
+            (BracketFrame 0 (opener || isOpener t) False :: frames)
+            t
+            False
+      | bracketCloser t = flushClosePairs project t s e rest stack frames opener
+      | endsElement t frames =
+        flushSepPairs project t s e rest stack frames opener
+      | otherwise =
+        project t s e
+          :: go rest (trackGuard prev t frames) t (opener || isOpener t)
+    go ((RComment _ _) :: rest) frames prev opener = go rest frames prev opener
+    go ((RNewline col off) :: rest) frames prev opener =
+      applyNlPairs project col off rest stack frames prev opener
+    go ((RClauseNl col off) :: rest) frames _ opener =
+      applyNlPairs project col off rest stack frames TNewline opener
+    go ((RClauseOpen col off base) :: rest) frames _ opener =
+      clauseOpenPairs project col off base rest stack frames opener
 
 clauseOpenPairs : (Token -> Int -> Int -> a) ->
   Int ->
@@ -213,7 +203,7 @@ clauseOpenPairs : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
 -- lint-disable-next-line rule-threaded-invariant
 clauseOpenPairs project col off _base rest [] frames opener =
   applyNlPairs project col off rest [] frames TNewline opener
@@ -258,7 +248,7 @@ flushSepPairsGo : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 flushSepPairsGo project t s e rest [] _ frames opener =
   project t s e :: layoutWith project rest [] frames t opener
@@ -294,7 +284,7 @@ flushClosePairsGo : (Token -> Int -> Int -> a) ->
   List BracketFrame ->
   Bool ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
+-- Bound: a where-local go over this signature is let-generalised and dictionary-passes the loop (#4921, MonoLocalBinds).
 -- lint-disable-next-line rule-threaded-invariant
 flushClosePairsGo project t s e rest [] _f fs opener =
   project t s e :: layoutWith project rest [] fs t (opener || isOpener t)
@@ -443,30 +433,26 @@ popDedentsPairs : (Token -> Int -> Int -> a) ->
   List RawTok ->
   List BracketFrame ->
   List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-popDedentsPairs project _col _off [] rest frames =
-  layoutWith project rest [] frames TNewline False
-popDedentsPairs project col off (top :: tl) rest frames
-  | top > col =
-    project TDedent off off
-      :: project TNewline off off
-      :: popDedentsPairs project col off tl rest (dropFrame frames)
-  | otherwise = layoutWith project rest (top :: tl) frames TNewline False
+popDedentsPairs project col off xs0 rest frames0 = go xs0 frames0
+  where
+    go [] frames = layoutWith project rest [] frames TNewline False
+    go (top :: tl) frames
+      | top > col =
+        project TDedent off off
+          :: project TNewline off off
+          :: go tl (dropFrame frames)
+      | otherwise = layoutWith project rest (top :: tl) frames TNewline False
 
 closeAllPairs : (Token -> Int -> Int -> a) -> List Int -> Int -> List a
 closeAllPairs project stack off =
   project TNewline off off :: closeDedentsPairs project stack off
 
 closeDedentsPairs : (Token -> Int -> Int -> a) -> List Int -> Int -> List a
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-closeDedentsPairs project [] off = [project TEof off off]
-closeDedentsPairs project [_] off = [project TEof off off]
-closeDedentsPairs project (_ :: tl) off =
-  project TDedent off off
-    :: project TNewline off off
-    :: closeDedentsPairs project tl off
+closeDedentsPairs project xs0 off = go xs0
+  where
+    go [] = [project TEof off off]
+    go [_] = [project TEof off off]
+    go (_ :: tl) = project TDedent off off :: project TNewline off off :: go tl
 
 filterWith : (a -> Token) -> List a -> List a
 filterWith tokenOf (x :: rest) = match tokenOf x

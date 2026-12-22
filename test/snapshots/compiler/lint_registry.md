@@ -1,5 +1,5 @@
 # META
-source_lines=200
+source_lines=202
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_registry.mdk — THE REGISTRY: `allRules`, the project-rule
@@ -29,6 +29,7 @@ import tools.lint_rule_when_unless as WhenUnless
 import tools.lint_rule_concat_to_interp as ConcatToInterp
 import tools.lint_rule_internal_promissory_reader as PromissoryReader
 import tools.lint_rule_clone_type as CloneType
+import tools.lint_rule_param_clump as ParamClump
 import tools.lint_rule_hand_rolled_derivable as HandRolledDerivable
 import tools.lint_rule_bind_then_destructure as BindThenDestructure
 import tools.lint_rule_bind_chain_to_do as BindChainToDo
@@ -104,6 +105,7 @@ perFileRules = [
   PromissoryReader.rule,
   OrElseStaircase.rule,
   CloneType.rule,
+  ParamClump.rule,
   ClauseMap.rule,
   DuplicateBodySameFile.rule,
   DirectiveReason.rule,
@@ -226,6 +228,7 @@ projectRuleActive only disable r =
 (DUse false (UseAlias ("tools" "lint_rule_concat_to_interp") "ConcatToInterp"))
 (DUse false (UseAlias ("tools" "lint_rule_internal_promissory_reader") "PromissoryReader"))
 (DUse false (UseAlias ("tools" "lint_rule_clone_type") "CloneType"))
+(DUse false (UseAlias ("tools" "lint_rule_param_clump") "ParamClump"))
 (DUse false (UseAlias ("tools" "lint_rule_hand_rolled_derivable") "HandRolledDerivable"))
 (DUse false (UseAlias ("tools" "lint_rule_bind_then_destructure") "BindThenDestructure"))
 (DUse false (UseAlias ("tools" "lint_rule_bind_chain_to_do") "BindChainToDo"))
@@ -259,7 +262,7 @@ projectRuleActive only disable r =
 (DTypeSig true "allRules" (TyApp (TyCon "List") (TyCon "Rule")))
 (DFunDef false "allRules" () (EBinOp "++" (EBinOp "++" (EVar "perFileRules") (EVar "CommentRegister.rules")) (EListLit (EVar "StaleBacktick.rule") (EVar "DoctestEqualsTrue.rule"))))
 (DTypeSig false "perFileRules" (TyApp (TyCon "List") (TyCon "Rule")))
-(DFunDef false "perFileRules" () (EListLit (EVar "MatchOnParam.rule") (EVar "HandRolledDerivable.rule") (EVar "StdlibReimpl.rule") (EVar "BindThenDestructure.rule") (EVar "LambdaSection.rule") (EVar "IfMaxMin.rule") (EVar "AndThenPureMap.rule") (EVar "DestructureInParam.rule") (EVar "MissingSignature.rule") (EVar "NotEq.rule") (EVar "BoolSimplify.rule") (EVar "RemParity.rule") (EVar "DoubleReverse.rule") (EVar "FuseListPipeline.rule") (EVar "WhenUnless.rule") (EVar "ComplementPredicate.rule") (EVar "MatchToMap.rule") (EVar "OptionEliminators.rule") (EVar "EagerDefault.rule") (EVar "BindChainToDo.rule") (EVar "DeadCode.rule") (EVar "UnusedImport.rule") (EVar "UnusedParam.rule") (EVar "UnusedLocal.rule") (EVar "ConcatToInterp.rule") (EVar "SelfShadowExtern.rule") (EVar "PreferAssignOp.rule") (EVar "LetUnderscoreUnit.rule") (EVar "DiscardedResult.rule") (EVar "PromissoryReader.rule") (EVar "OrElseStaircase.rule") (EVar "CloneType.rule") (EVar "ClauseMap.rule") (EVar "DuplicateBodySameFile.rule") (EVar "DirectiveReason.rule") (EVar "RegexLiteral.rule") (EVar "TestBoolLiteralEqual.rule") (EVar "TestBoolHelper.rule") (EVar "TestEqualInTrue.rule") (EVar "PreludeShadow.rule") (EVar "AccumulatorAppend.rule") (EVar "ResliceInLoop.rule") (EVar "ListAsSet.rule") (EVar "WalkerWildcard.rule") (EVar "ThreadedInvariant.rule") (EVar "PassthroughArm.rule")))
+(DFunDef false "perFileRules" () (EListLit (EVar "MatchOnParam.rule") (EVar "HandRolledDerivable.rule") (EVar "StdlibReimpl.rule") (EVar "BindThenDestructure.rule") (EVar "LambdaSection.rule") (EVar "IfMaxMin.rule") (EVar "AndThenPureMap.rule") (EVar "DestructureInParam.rule") (EVar "MissingSignature.rule") (EVar "NotEq.rule") (EVar "BoolSimplify.rule") (EVar "RemParity.rule") (EVar "DoubleReverse.rule") (EVar "FuseListPipeline.rule") (EVar "WhenUnless.rule") (EVar "ComplementPredicate.rule") (EVar "MatchToMap.rule") (EVar "OptionEliminators.rule") (EVar "EagerDefault.rule") (EVar "BindChainToDo.rule") (EVar "DeadCode.rule") (EVar "UnusedImport.rule") (EVar "UnusedParam.rule") (EVar "UnusedLocal.rule") (EVar "ConcatToInterp.rule") (EVar "SelfShadowExtern.rule") (EVar "PreferAssignOp.rule") (EVar "LetUnderscoreUnit.rule") (EVar "DiscardedResult.rule") (EVar "PromissoryReader.rule") (EVar "OrElseStaircase.rule") (EVar "CloneType.rule") (EVar "ParamClump.rule") (EVar "ClauseMap.rule") (EVar "DuplicateBodySameFile.rule") (EVar "DirectiveReason.rule") (EVar "RegexLiteral.rule") (EVar "TestBoolLiteralEqual.rule") (EVar "TestBoolHelper.rule") (EVar "TestEqualInTrue.rule") (EVar "PreludeShadow.rule") (EVar "AccumulatorAppend.rule") (EVar "ResliceInLoop.rule") (EVar "ListAsSet.rule") (EVar "WalkerWildcard.rule") (EVar "ThreadedInvariant.rule") (EVar "PassthroughArm.rule")))
 (DTypeSig true "allProjectRules" (TyApp (TyCon "List") (TyCon "ProjectRule")))
 (DFunDef false "allProjectRules" () (EListLit (EVar "DuplicateBody.rule")))
 (DTypeSig true "projectRuleMetaProblems" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -304,6 +307,7 @@ projectRuleActive only disable r =
 (DUse false (UseAlias ("tools" "lint_rule_concat_to_interp") "ConcatToInterp"))
 (DUse false (UseAlias ("tools" "lint_rule_internal_promissory_reader") "PromissoryReader"))
 (DUse false (UseAlias ("tools" "lint_rule_clone_type") "CloneType"))
+(DUse false (UseAlias ("tools" "lint_rule_param_clump") "ParamClump"))
 (DUse false (UseAlias ("tools" "lint_rule_hand_rolled_derivable") "HandRolledDerivable"))
 (DUse false (UseAlias ("tools" "lint_rule_bind_then_destructure") "BindThenDestructure"))
 (DUse false (UseAlias ("tools" "lint_rule_bind_chain_to_do") "BindChainToDo"))
@@ -337,7 +341,7 @@ projectRuleActive only disable r =
 (DTypeSig true "allRules" (TyApp (TyCon "List") (TyCon "Rule")))
 (DFunDef false "allRules" () (EBinOp "++" (EBinOp "++" (EVar "perFileRules") (EVar "CommentRegister.rules")) (EListLit (EVar "StaleBacktick.rule") (EVar "DoctestEqualsTrue.rule"))))
 (DTypeSig false "perFileRules" (TyApp (TyCon "List") (TyCon "Rule")))
-(DFunDef false "perFileRules" () (EListLit (EVar "MatchOnParam.rule") (EVar "HandRolledDerivable.rule") (EVar "StdlibReimpl.rule") (EVar "BindThenDestructure.rule") (EVar "LambdaSection.rule") (EVar "IfMaxMin.rule") (EVar "AndThenPureMap.rule") (EVar "DestructureInParam.rule") (EVar "MissingSignature.rule") (EVar "NotEq.rule") (EVar "BoolSimplify.rule") (EVar "RemParity.rule") (EVar "DoubleReverse.rule") (EVar "FuseListPipeline.rule") (EVar "WhenUnless.rule") (EVar "ComplementPredicate.rule") (EVar "MatchToMap.rule") (EVar "OptionEliminators.rule") (EVar "EagerDefault.rule") (EVar "BindChainToDo.rule") (EVar "DeadCode.rule") (EVar "UnusedImport.rule") (EVar "UnusedParam.rule") (EVar "UnusedLocal.rule") (EVar "ConcatToInterp.rule") (EVar "SelfShadowExtern.rule") (EVar "PreferAssignOp.rule") (EVar "LetUnderscoreUnit.rule") (EVar "DiscardedResult.rule") (EVar "PromissoryReader.rule") (EVar "OrElseStaircase.rule") (EVar "CloneType.rule") (EVar "ClauseMap.rule") (EVar "DuplicateBodySameFile.rule") (EVar "DirectiveReason.rule") (EVar "RegexLiteral.rule") (EVar "TestBoolLiteralEqual.rule") (EVar "TestBoolHelper.rule") (EVar "TestEqualInTrue.rule") (EVar "PreludeShadow.rule") (EVar "AccumulatorAppend.rule") (EVar "ResliceInLoop.rule") (EVar "ListAsSet.rule") (EVar "WalkerWildcard.rule") (EVar "ThreadedInvariant.rule") (EVar "PassthroughArm.rule")))
+(DFunDef false "perFileRules" () (EListLit (EVar "MatchOnParam.rule") (EVar "HandRolledDerivable.rule") (EVar "StdlibReimpl.rule") (EVar "BindThenDestructure.rule") (EVar "LambdaSection.rule") (EVar "IfMaxMin.rule") (EVar "AndThenPureMap.rule") (EVar "DestructureInParam.rule") (EVar "MissingSignature.rule") (EVar "NotEq.rule") (EVar "BoolSimplify.rule") (EVar "RemParity.rule") (EVar "DoubleReverse.rule") (EVar "FuseListPipeline.rule") (EVar "WhenUnless.rule") (EVar "ComplementPredicate.rule") (EVar "MatchToMap.rule") (EVar "OptionEliminators.rule") (EVar "EagerDefault.rule") (EVar "BindChainToDo.rule") (EVar "DeadCode.rule") (EVar "UnusedImport.rule") (EVar "UnusedParam.rule") (EVar "UnusedLocal.rule") (EVar "ConcatToInterp.rule") (EVar "SelfShadowExtern.rule") (EVar "PreferAssignOp.rule") (EVar "LetUnderscoreUnit.rule") (EVar "DiscardedResult.rule") (EVar "PromissoryReader.rule") (EVar "OrElseStaircase.rule") (EVar "CloneType.rule") (EVar "ParamClump.rule") (EVar "ClauseMap.rule") (EVar "DuplicateBodySameFile.rule") (EVar "DirectiveReason.rule") (EVar "RegexLiteral.rule") (EVar "TestBoolLiteralEqual.rule") (EVar "TestBoolHelper.rule") (EVar "TestEqualInTrue.rule") (EVar "PreludeShadow.rule") (EVar "AccumulatorAppend.rule") (EVar "ResliceInLoop.rule") (EVar "ListAsSet.rule") (EVar "WalkerWildcard.rule") (EVar "ThreadedInvariant.rule") (EVar "PassthroughArm.rule")))
 (DTypeSig true "allProjectRules" (TyApp (TyCon "List") (TyCon "ProjectRule")))
 (DFunDef false "allProjectRules" () (EListLit (EVar "DuplicateBody.rule")))
 (DTypeSig true "projectRuleMetaProblems" (TyFun (TyApp (TyCon "List") (TyCon "ProjectRule")) (TyApp (TyCon "List") (TyCon "String"))))

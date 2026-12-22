@@ -1,0 +1,807 @@
+{- | Compiler workers for any number of checkouts, and the calls made to them.
+
+   Each checkout has its own worker, started by the first call about it and
+   used by one call at a time. Calls about different checkouts run side by
+   side. A worker is replaced when the compiler on disk is, and dropped when it
+   fails, goes unused, or its place is needed. No call is ever sent twice. -}
+
+import async.{
+  Async, Semaphore, awaitAny, expired, liftIO, newSemaphore, spawn, withPermit
+}
+import crypto.sha256_fast as Sha256
+import fs.{readFileBytes, stat}
+import hex as Hex
+import json.{Json(..), jArray, jObject, get, asArray, asObject, asString}
+import list.{head, lookup}
+import map.{Map}
+import map as M
+import path.{isAbsolute, join}
+import process_async.{
+  CancelToken, Deadline, after, cancel, cancelWait, cancelled, deadlineWait,
+  newCancelToken
+}
+import string.{startsWith}
+import time.duration.{Duration, millis, seconds}
+import time.instant.{Instant, elapsed, now as clockNow}
+import worker.{
+  CallFailure(..), Launch(..), Worker, askingIdentity, call, failureText,
+  firstIdentity, identityOf, isUsable, lastIdentity, launch, launchStamp,
+  launchedProgram, processId, spokenRevision, stop
+}
+import workspace.{
+  Kind(..), Match(..), Toolchain(..), defaultToolchain, fileStamp, judge,
+  kindOf, matchName, rootOf, sourcesState
+}
+
+{- | An installed release: its directory, and what the manifest says of its
+   compiler, the file's size and the build stamp linked into it. -}
+public export data Release = Release {
+  directory : String,
+  size : Option Int,
+  build : Option String,
+}
+
+{- | What a supervisor is set up with.
+
+   `installed` is the release that came with it. `home` is the directory a call
+   that names no path is about. `environment` is what workers run in.
+   `callLimit` bounds one call, `idleLimit` how long an unused worker is kept
+   (up to twice this), and `workerLimit` how many run at once. -}
+public export data Config = Config {
+  installed : Option Release,
+  home : String,
+  environment : List (String, String),
+  callLimit : Duration,
+  idleLimit : Duration,
+  workerLimit : Int,
+}
+
+-- One checkout and one of the compilers that can answer for it. `busy` is how
+-- many calls are running or queued, `used` the supervisor's count at the last
+-- call, `swept` that count when the idle sweep last looked, and `refused` a
+-- rebuilt compiler that did not start, with the reason and the time, so it is
+-- not tried on every call.
+data Slot = Slot {
+  root : String,
+  toolchain : Toolchain,
+  lock : Semaphore,
+  worker : Ref (Option Worker),
+  busy : Ref Int,
+  used : Ref Int,
+  swept : Ref Int,
+  refused : Ref (Option ((Int, Float), String, Instant)),
+}
+
+{- | A running supervisor.
+
+   `processes` counts the compilers running, those still being stopped
+   included, and `line` holds the calls waiting for a place, first come first. -}
+export data Supervisor = Supervisor {
+  config : Config,
+  revision : Ref String,
+  slots : Ref (Map String Slot),
+  uses : Ref Int,
+  processes : Ref Int,
+  line : Ref (List Int),
+  tickets : Ref Int,
+  closing : CancelToken,
+}
+
+{- | A supervisor with no workers yet. -}
+export
+newSupervisor : Config -> Supervisor
+newSupervisor config = Supervisor {
+  config = config,
+  revision = Ref "2024-11-05",
+  slots = Ref M.empty,
+  uses = Ref 0,
+  processes = Ref 0,
+  line = Ref [],
+  tickets = Ref 0,
+  closing = newCancelToken (),
+}
+
+{- | Sets the MCP revision workers are opened with, which is the client's: a
+   result goes to it in the form that revision has. Until this is called it is
+   the oldest one. A worker opened with another revision is replaced before the
+   next call it would answer. -}
+export
+speak : Supervisor -> String -> Unit
+speak sup revision = sup.revision := revision
+
+{- | How a call ended: a tool result to hand on, a refusal of the request with
+   its JSON-RPC code, or nothing, because the caller cancelled it. -}
+public export data Outcome = Answered Json | Rejected Int String | Dropped
+
+{- | The key a result's provenance travels under in `_meta`. -}
+export
+provenanceKey : String
+provenanceKey = "medaka-lang.dev/provenance"
+
+-- # Routing
+
+{- | What a call is about: the checkout, the compiler to ask, the arguments to
+   hand on, the files it names, and whether the checkout was `assumed` because
+   the call named none. -}
+public export data Route = Route {
+  root : String,
+  kind : Kind,
+  toolchain : Toolchain,
+  arguments : List (String, Json),
+  files : List String,
+  assumed : Bool,
+} deriving (Debug)
+
+{- | Reads a call's arguments. `workspace` and `toolchain` are the
+   supervisor's own and are not handed on.
+
+   Without `workspace` the checkout is that of the files named, or of `home`
+   when none is. A relative path is read from `workspace` or `home`. Files of two checkouts, or outside
+   the workspace given, are refused: one worker cannot answer for both. -}
+export
+route : String -> Json -> <FileRead> Result String Route
+route home arguments = do
+  given <- textArgument "workspace" arguments
+  wanted <- toolchainArgument arguments
+  let base = optionOr home given
+  let named = map (inside base) (namedFiles arguments)
+  root <- match (given, named)
+    (None, first :: _) => rootOf first
+    _ => rootOf base
+  foreign <- outside root named
+  match foreign
+    Some path =>
+      Err
+        "`\{path}` is not in the workspace \{root}: ask about one checkout in each call"
+    None =>
+      let kind = kindOf root
+      -- A worker runs in the root, so a relative path is only left as it is
+      -- when that is where the caller stands.
+      let place = if base == root then identity else inside base
+      Ok Route {
+        root = root,
+        kind = kind,
+        toolchain = optionOrElse (_ => defaultToolchain kind) wanted,
+        arguments =
+          map
+            (placeFiles place)
+            (filter ((key, _) => not (isOwn key)) (members arguments)),
+        files = named,
+        assumed = isNone given && isEmpty named,
+      }
+
+isOwn : String -> Bool
+isOwn key = key == "workspace" || key == "toolchain"
+
+inside : String -> String -> String
+inside base path = if isAbsolute path then path else join base path
+
+members : Json -> List (String, Json)
+members j = match asObject j
+  Some pairs => toList pairs
+  None => []
+
+textArgument : String -> Json -> Result String (Option String)
+textArgument key arguments = match get key arguments
+  None | Some JNull => Ok None
+  Some (JString text) => Ok (Some text)
+  Some _ => Err "`\{key}` must be a string"
+
+toolchainArgument : Json -> Result String (Option Toolchain)
+toolchainArgument arguments = match textArgument "toolchain" arguments
+  Ok None => Ok None
+  Ok (Some "own") => Ok (Some Own)
+  Ok (Some "installed") => Ok (Some Installed)
+  _ => Err "`toolchain` must be \"own\" or \"installed\""
+
+-- The paths a call names, in `file` and `paths`.
+namedFiles : Json -> List String
+namedFiles arguments =
+  let one = match andThen (get "file" arguments) asString
+    Some path => [path]
+    None => []
+  match get "paths" arguments
+    Some (JArray xs) => one ++ filterMap asString (toList xs)
+    _ => one
+
+placeFiles : (String -> String) -> (String, Json) -> (String, Json)
+placeFiles place ("file", JString path) = ("file", JString (place path))
+placeFiles place ("paths", JArray xs) =
+  ("paths", JArray (map (placeText place) xs))
+placeFiles _ member = member
+
+placeText : (String -> String) -> Json -> Json
+placeText place (JString path) = JString (place path)
+placeText _ other = other
+
+-- The first of [paths] that is in another checkout than [root].
+outside : String -> List String -> <FileRead> Result String (Option String)
+outside _ [] = Ok None
+outside root (path :: rest) = match rootOf path
+  Err why => Err why
+  Ok other => if other == root then outside root rest else Ok (Some path)
+
+-- # Calls
+
+{- | Makes one tool call and says who answered it. -}
+export
+callTool : Supervisor ->
+  String ->
+  Json ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> Outcome
+callTool sup name arguments token = defer
+  found <- liftIO (_ => route sup.config.home arguments)
+  match found
+    Err why => deferPure (Answered (failed why))
+    Ok r => defer
+      slot <- slotFor sup r
+      liftIO (_ => slot.busy := !slot.busy + 1)
+      outcome <- withPermit slot.lock (callIn sup slot r name token)
+      liftIO (_ => slot.busy := !slot.busy - 1)
+      deferPure outcome
+
+slotFor : Supervisor -> Route -> Async <Clock, Exec, FileRead | e> Slot
+slotFor sup r = defer
+  let key = "\{debug r.toolchain} \{r.root}"
+  lock <- newSemaphore 1
+  liftIO (_ => match M.get key !sup.slots
+    Some slot => slot
+    None =>
+      let slot = Slot {
+        root = r.root,
+        toolchain = r.toolchain,
+        lock = lock,
+        worker = Ref None,
+        busy = Ref 0,
+        used = Ref 0,
+        swept = Ref 0,
+        refused = Ref None,
+      }
+      sup.slots := M.insert key slot !sup.slots
+      slot)
+
+callIn : Supervisor ->
+  Slot ->
+  Route ->
+  String ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> Outcome
+callIn _ _ _ _ token
+  | cancelled token = deferPure Dropped
+callIn sup slot r name token = defer
+  liftIO (_ =>
+    sup.uses := !sup.uses + 1
+    slot.used := !sup.uses)
+  ready <- readyWorker sup slot r token
+  match ready
+    Err _ if cancelled token => deferPure Dropped
+    Err why => deferPure (Answered (failed why))
+    Ok (w, trouble) => defer
+      before <- liftIO (_ => snapshot r.files)
+      let params = askingIdentity [
+        ("name", JString name),
+        ("arguments", jObject r.arguments),
+      ]
+      answer <- call w "tools/call" params sup.config.callLimit token
+      match answer
+        Ok result => defer
+          verdict <- liftIO (_ => verdictOn slot w result)
+          let native = verdict == Matching && buildsNatively name r.arguments
+          now <- liftIO (_ => snapshot r.files)
+          if outlivedItsSources w || othersNeed sup then
+            discard sup slot w
+          else
+            deferPure ()
+          let remarks =
+            remarksOn slot r verdict trouble (changedIn before now)
+              ++ (if native then [emitterRemark] else [])
+          deferPure
+            (Answered
+              (attributed
+                slot
+                (if native then Unproven else verdict)
+                remarks
+                before
+                now
+                result))
+        Err (CallRefused code message) => deferPure (Rejected code message)
+        Err why => defer
+          discard sup slot w
+          deferPure (if why == CallCancelled then
+            Dropped
+          else
+            Answered
+              (failed
+                "\{failureText (programOf sup slot) why}. The call was not repeated; the next one starts a new compiler process."))
+
+-- Whether the sources have come to match a worker's build since it started.
+-- What it read then is not what is there now, so the next call gets a new one.
+outlivedItsSources : Worker -> Bool
+outlivedItsSources w =
+  andThen (lastIdentity w) sourcesState == Some "matching"
+    && andThen (firstIdentity w) sourcesState /= Some "matching"
+
+-- Lets a worker go without making the caller wait for it to end.
+discard : Supervisor -> Slot -> Worker -> Async <Clock, Exec, FileRead | e> Unit
+discard sup slot w = defer
+  liftIO (_ => slot.worker := None)
+  spawn (leave sup w)
+
+-- Stops a worker, and frees its place once it has ended.
+leave : Supervisor -> Worker -> Async <Clock, Exec, FileRead | e> Unit
+leave sup w = defer
+  stop w
+  liftIO (_ => sup.processes := !sup.processes - 1)
+
+-- Whether a tool compiles with the checkout's `medaka_emitter`. That program
+-- does not say what it was built from, so its work is not proved to match.
+buildsNatively : String -> List (String, Json) -> Bool
+buildsNatively name arguments =
+  name == "medaka_test" && lookup "engine" arguments /= Some (JString "eval")
+
+emitterRemark : String
+emitterRemark =
+  "[medaka] The compiler matches this checkout. The tests ran through `medaka_emitter`, which does not say what it was built from."
+
+failed : String -> Json
+failed text = jObject [("content", jArray [note text]), ("isError", JBool True)]
+
+note : String -> Json
+note text = jObject [("type", JString "text"), ("text", JString text)]
+
+-- # Workers
+
+programOf : Supervisor -> Slot -> String
+programOf sup slot = join (toolchainDir sup slot) "medaka"
+
+toolchainDir : Supervisor -> Slot -> String
+toolchainDir sup slot = match slot.toolchain
+  Own => slot.root
+  Installed => optionOr "" (map (r => r.directory) sup.config.installed)
+
+-- The worker to ask, and why it is not the newest build when it is not.
+readyWorker : Supervisor ->
+  Slot ->
+  Route ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result String (Worker, Option String))
+readyWorker sup slot r token = defer
+  now <- liftIO (_ => compilerStamp sup slot)
+  usable <- liftIO (_ => any isUsable !slot.worker)
+  match (!slot.worker, now)
+    (Some w, None) if usable => deferPure (Ok (w, None))
+    (Some w, Some stamp) if usable =>
+      if stamp == launchStamp w && spokenRevision w == !sup.revision then
+        deferPure (Ok (w, None))
+      else match !slot.refused
+        Some (old, why, at) if old == stamp && elapsed at < retryAfter =>
+          deferPure (Ok (w, Some why))
+        _ => replace sup slot w stamp token
+    (old, None) => defer
+      dropOld sup slot old
+      deferPure (Err (missing sup slot r))
+    (old, Some _) => defer
+      dropOld sup slot old
+      seat <- takePlace sup token
+      if seat then defer
+        started <- start sup slot token
+        match started
+          Ok w => defer
+            liftIO (_ => slot.worker := Some w)
+            deferPure (Ok (w, None))
+          Err why => defer
+            liftIO (_ => sup.processes := !sup.processes - 1)
+            deferPure (Err why)
+      else
+        deferPure
+          (Err
+            "all \{intToString sup.config.workerLimit} compiler processes stayed busy")
+
+dropOld : Supervisor ->
+  Slot ->
+  Option Worker ->
+  Async <Clock, Exec, FileRead | e> Unit
+dropOld _ _ None = deferPure ()
+dropOld sup slot (Some w) = discard sup slot w
+
+-- How long a compiler that did not start is left alone. It may have failed for
+-- a passing reason, such as a machine too busy to start it in time.
+retryAfter : Duration
+retryAfter = seconds 30
+
+compilerStamp : Supervisor -> Slot -> <FileRead> Option (Int, Float)
+compilerStamp sup slot = match (slot.toolchain, sup.config.installed)
+  (Installed, None) => None
+  _ => fileStamp (programOf sup slot)
+
+-- [old] goes on answering until its successor has introduced itself.
+-- For that long there is one compiler more than the limit.
+replace : Supervisor ->
+  Slot ->
+  Worker ->
+  (Int, Float) ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result String (Worker, Option String))
+replace sup slot old stamp token = defer
+  liftIO (_ => sup.processes := !sup.processes + 1)
+  started <- start sup slot token
+  match started
+    Ok w => defer
+      liftIO (_ =>
+        slot.worker := Some w
+        slot.refused := None)
+      spawn (leave sup old)
+      deferPure (Ok (w, None))
+    Err why => defer
+      liftIO (_ => sup.processes := !sup.processes - 1)
+      if cancelled token then
+        deferPure (Err why)
+      else defer
+        liftIO (_ => slot.refused := Some (stamp, why, clockNow ()))
+        deferPure (Ok (old, Some why))
+
+start : Supervisor ->
+  Slot ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> (Result String Worker)
+start sup slot token = defer
+  let program = programOf sup slot
+  let how = Launch {
+    program = program,
+    workDir = slot.root,
+    environment =
+      ("MEDAKA_ROOT", toolchainDir sup slot)
+        :: filter (fst >> isHandedOn) sup.config.environment,
+    revision = !sup.revision,
+  }
+  started <- launch how token
+  match started
+    Ok w if not (isExpected sup slot w) => defer
+      stop w
+      deferPure
+        (Err
+          "\{program} is not the compiler that was installed, by its size or its build stamp; reinstall the supervisor")
+    _ => deferPure started
+
+-- Whether a worker gets a variable of the supervisor's environment. Medaka's
+-- own can put another emitter, runtime or root in place of the checkout's, so
+-- only those that cannot are handed on.
+isHandedOn : String -> Bool
+isHandedOn name =
+  not (name == "MEDAKA" || startsWith "MEDAKA_" name)
+    || startsWith "MEDAKA_MCP_" name
+    || elem name [
+      "MEDAKA_CACHE_DIR",
+      "MEDAKA_CODEGEN_JOBS",
+      "MEDAKA_GC_HEADROOM",
+      "MEDAKA_SCRATCH",
+      "MEDAKA_TEST_JOBS",
+    ]
+
+-- Whether an installed worker is the compiler the manifest describes. The
+-- stamp is the running worker's own, so a file swapped before the launch is
+-- found out by what it says. Damage that keeps the size is not looked for.
+isExpected : Supervisor -> Slot -> Worker -> Bool
+isExpected sup slot w = match (slot.toolchain, sup.config.installed)
+  (Installed, Some release) =>
+    let stamp = andThen (andThen (firstIdentity w) (get "build")) asString
+    all (== fst (launchStamp w)) release.size
+      && all (build => Some build == stamp) release.build
+  _ => True
+
+missing : Supervisor -> Slot -> Route -> String
+missing sup slot r = match (slot.toolchain, r.kind)
+  (Own, CompilerCheckout) =>
+    let other =
+      if isSome sup.config.installed then
+        ", or pass `toolchain: \"installed\"` to ask the installed release, which does not know this checkout's compiler changes"
+      else
+        ""
+    "no compiler is built in \{slot.root}. Run `make medaka` there and call again (no reconnect is needed)\{other}."
+  (Own, Application) =>
+    "\{slot.root} is not a checkout of the Medaka compiler, so it has no compiler of its own; leave `toolchain` out"
+  (Installed, _) =>
+    "this supervisor was installed without a compiler release, so it can only answer for a compiler checkout with a built `medaka`"
+
+-- What a call at the front of the line, or behind it, finds.
+data Place = Taken | GivenUp | Full | Freed Worker
+
+-- Waits in line for a place to run a compiler in, stopping the least recently
+-- used idle one when all are taken. False when the wait ran out or was
+-- cancelled.
+takePlace : Supervisor -> CancelToken -> Async <Clock, Exec, FileRead | e> Bool
+takePlace sup token = defer
+  deadline <- after sup.config.callLimit
+  mine <- liftIO (_ =>
+    sup.tickets := !sup.tickets + 1
+    sup.line := !sup.line ++ [!sup.tickets]
+    !sup.tickets)
+  taken <- waitInLine sup mine deadline token
+  liftIO (_ => sup.line := filter (/= mine) !sup.line)
+  deferPure taken
+
+waitInLine : Supervisor ->
+  Int ->
+  Deadline <Clock, Exec, FileRead | e> ->
+  CancelToken ->
+  Async <Clock, Exec, FileRead | e> Bool
+waitInLine sup mine deadline token = go ()
+  where
+    go _ = defer
+      found <- liftIO (_ => tryPlace sup mine token)
+      match found
+        Taken => deferPure True
+        GivenUp => deferPure False
+        Freed w => defer
+          leave sup w
+          go ()
+        Full => defer
+          tick <- after (millis 50)
+          awaitAny [deadlineWait deadline, deadlineWait tick, cancelWait token]
+          late <- expired (deadlineWait deadline)
+          if late then deferPure False else go ()
+
+-- One look, made without letting another task run between seeing a free place
+-- and taking it.
+tryPlace : Supervisor -> Int -> CancelToken -> Place
+tryPlace sup mine token =
+  if cancelled token then
+    GivenUp
+  else if head !sup.line /= Some mine then
+    Full
+  else if !sup.processes < sup.config.workerLimit then
+    sup.processes := !sup.processes + 1
+    Taken
+  else match leastUsed (idleSlots sup)
+    None => Full
+    Some slot => match !slot.worker
+      None => Full
+      Some w =>
+        slot.worker := None
+        Freed w
+
+idleSlots : Supervisor -> List Slot
+idleSlots sup =
+  filter (s => !s.busy == 0 && isSome !s.worker) (M.values !sup.slots)
+
+-- Whether a call is waiting that no idle compiler can make room for. A busy
+-- checkout then gives its place up between calls, so it cannot keep it.
+othersNeed : Supervisor -> Bool
+othersNeed sup = not (isEmpty !sup.line) && isEmpty (idleSlots sup)
+
+leastUsed : List Slot -> Option Slot
+leastUsed [] = None
+leastUsed (s :: rest) =
+  Some (fold (best x => if !x.used < !best.used then x else best) s rest)
+
+-- Stops the worker of a slot no call is using.
+retire : Supervisor -> Slot -> Async <Clock, Exec, FileRead | e> Unit
+retire sup slot = match !slot.worker
+  None => deferPure ()
+  Some w => discard sup slot w
+
+{- | Stops workers that go unused, until `close`. Run it as a task of its own. -}
+export
+sweepIdle : Supervisor -> Async <Clock, Exec, FileRead | e> Unit
+sweepIdle sup = defer
+  tick <- after sup.config.idleLimit
+  awaitAny [deadlineWait tick, cancelWait sup.closing]
+  if cancelled sup.closing then
+    deferPure ()
+  else defer
+    sweep sup (M.values !sup.slots)
+    sweepIdle sup
+
+sweep : Supervisor -> List Slot -> Async <Clock, Exec, FileRead | e> Unit
+sweep _ [] = deferPure ()
+sweep sup (slot :: rest) =
+  let unused = !slot.busy == 0 && !slot.used == !slot.swept
+  defer
+    liftIO (_ => slot.swept := !slot.used)
+    if unused then retire sup slot else deferPure ()
+    sweep sup rest
+
+{- | Stops every worker. No call may be running or made afterwards. -}
+export
+close : Supervisor -> Async <Clock, Exec, FileRead | e> Unit
+close sup = defer
+  liftIO (_ => cancel sup.closing)
+  retireAll sup (M.values !sup.slots)
+
+retireAll : Supervisor -> List Slot -> Async <Clock, Exec, FileRead | e> Unit
+retireAll _ [] = deferPure ()
+retireAll sup (slot :: rest) = defer
+  retire sup slot
+  retireAll sup rest
+
+-- # Provenance
+
+verdictOn : Slot -> Worker -> Json -> <FileRead> Match
+verdictOn slot w result =
+  let unchanged = fileStamp (launchedProgram w) == Some (launchStamp w)
+  match judge slot.toolchain (firstIdentity w) (identityOf result) unchanged
+    -- A compiler too old to give its identity still says when it is stale.
+    Unproven if isSome (get "staleBinary" result) => Stale
+    verdict => verdict
+
+-- A result with its provenance. The verdict is in `_meta` always and in the
+-- text only when a reader could otherwise take the answer for more than it is.
+attributed : Slot ->
+  Match ->
+  List String ->
+  List (String, Option String) ->
+  List (String, Option String) ->
+  Json ->
+  Json
+attributed slot verdict remarks before now result =
+  let changed = changedIn before now
+  let kept =
+    filter ((k, _) => not (elem k ["_meta", "staleBinary"])) (members result)
+  let provenance = jObject
+    [
+      ("workspace", JString slot.root),
+      ("answeredBy", JString (matchName verdict)),
+      ("worker", optionOr JNull (identityOf result)),
+      (
+        "files",
+        jArray
+          (map
+            ((path, digest) => jObject
+              [
+                ("path", JString path),
+                ("sha256", optionOr JNull (map JString digest)),
+                (
+                  "changedDuringCall",
+                  -- Nothing is known of a path with no digest, such as a directory.
+                  if elem path changed then
+                    JBool True
+                  else
+                    optionOr JNull (map (_ => JBool False) digest),
+                ),
+              ])
+            before),
+      ),
+    ]
+  jObject
+    (map (withRemarks remarks) kept
+      ++ [("_meta", jObject [(provenanceKey, provenance)])])
+
+-- The files whose digest is not what it was before the call.
+changedIn : List (String, Option String) ->
+  List (String, Option String) ->
+  List String
+changedIn before now =
+  map fst (filter ((path, digest) => lookup path now /= Some digest) before)
+
+withRemarks : List String -> (String, Json) -> (String, Json)
+withRemarks remarks ("content", JArray items) =
+  ("content", jArray (toList items ++ map note remarks))
+-- Some clients show their model this part alone.
+withRemarks (first :: rest) ("structuredContent", JObject fields) =
+  let isRemarks = fst >> (== "remarks")
+  let earlier = match andThen (find isRemarks (toList fields)) (snd >> asArray)
+    Some said => toList said
+    None => []
+  let said = jArray (earlier ++ map JString (first :: rest))
+  (
+    "structuredContent",
+    jObject (filter (isRemarks >> not) (toList fields) ++ [("remarks", said)]),
+  )
+withRemarks _ member = member
+
+remarksOn : Slot ->
+  Route ->
+  Match ->
+  Option String ->
+  List String ->
+  List String
+remarksOn slot r verdict trouble changed =
+  let about = match (verdict, r.kind)
+    -- The build is there already; [trouble] says why it is not answering.
+    (Stale, _) if isSome trouble => []
+    (Stale, _) => [
+      "[medaka] This is from the compiler last built in \{slot.root}, whose sources have changed since. Run `make medaka` there and call again (no reconnect is needed).",
+    ]
+    (Baseline, CompilerCheckout) => [
+      "[medaka] This is from the installed release, not from \{slot.root}'s own compiler.",
+    ]
+    (Unproven, _) => [
+      "[medaka] The compiler in \{slot.root} did not say which sources it was built from, so this may not be how those sources behave.",
+    ]
+    _ => []
+  let kept = match trouble
+    None => []
+    Some why => [
+      "[medaka] The rebuilt compiler did not start, so the build before it answered: \{why}",
+    ]
+  let place =
+    if r.assumed && r.kind == CompilerCheckout then
+      ["[medaka] The call named no workspace, so this is about \{slot.root}."]
+    else
+      []
+  about
+    ++ kept
+    ++ place
+    ++ map
+      (path => "[medaka] \{path} changed while this call ran; call again.")
+      changed
+
+fileDigest : String -> <FileRead> Option String
+fileDigest path = match readFileBytes path
+  Ok bytes => Some (Hex.encode (Sha256.digest bytes))
+  Err _ => None
+
+-- The digests of the files a call names. A file over the limit, or one that is
+-- not a regular file, is listed without a digest.
+snapshot : List String -> <FileRead> List (String, Option String)
+snapshot files = map (path => (path, sourceDigest path)) files
+
+snapshotLimit : Int
+snapshotLimit = 4 * 1024 * 1024
+
+sourceDigest : String -> <FileRead> Option String
+sourceDigest path = match stat path
+  Ok s if s.isFile && s.size <= snapshotLimit => fileDigest path
+  _ => None
+
+-- # Status
+
+{- | Where things stand for the checkout holding `home`, or `workspace` when it
+   is given, without starting or waiting for a worker. -}
+export
+status : Supervisor -> Json -> <Exec, FileRead> Result String Json
+status sup arguments = do
+  given <- textArgument "workspace" arguments
+  root <- rootOf (optionOr sup.config.home given)
+  let kind = kindOf root
+  let own = join root "medaka"
+  Ok
+    (jObject [
+      ("workspace", JString root),
+      (
+        "compilerCheckout",
+        JBool (kind == CompilerCheckout),
+      ),
+      (
+        "answersFrom",
+        JString (if defaultToolchain kind == Own then
+          own
+        else
+          "the installed release"),
+      ),
+      (
+        "ownCompiler",
+        if kind == Application then
+          JNull
+        else
+          JString (if isSome (fileStamp own) then
+            "built"
+          else
+            "not built: run `make medaka` in \{root}"),
+      ),
+      (
+        "installedRelease",
+        optionOr
+          JNull
+          (map (r => JString (join r.directory "medaka")) sup.config.installed),
+      ),
+      (
+        "workers",
+        jArray
+          (map
+            slotStatus
+            (filter
+              (s => isSome !s.worker || !s.busy > 0)
+              (M.values !sup.slots))),
+      ),
+    ])
+
+slotStatus : Slot -> <Exec> Json
+slotStatus slot = jObject [
+  ("workspace", JString slot.root),
+  ("compiler", JString (if slot.toolchain == Own then "own" else "installed")),
+  ("pid", optionOr JNull (map JInt (andThen !slot.worker processId))),
+  ("calls", JInt !slot.busy),
+  ("lastSaid", optionOr JNull (andThen !slot.worker lastIdentity)),
+]

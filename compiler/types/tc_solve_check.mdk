@@ -404,12 +404,11 @@ localAbsSlots mctx name boundIds oblN0 callN0 =
   inferredPredicateSlots mctx name (dedupI (map inferredPredLead vecs)) vecs
 
 localAbsParams : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-localAbsParams _gctx _ _ [] = []
-localAbsParams gctx lscope i (_ :: rest) =
-  renderEvidenceBinder gctx (Scopes.binderAt lscope i)
-    :: localAbsParams gctx lscope (i + 1) rest
+localAbsParams gctx lscope i0 xs0 = go i0 xs0
+  where
+    go _ [] = []
+    go i (_ :: rest) =
+      renderEvidenceBinder gctx (Scopes.binderAt lscope i) :: go (i + 1) rest
 
 -- One dict slot per distinct declared predicate (`dedupSlotVecs`'s key), in
 -- declaration order.  A superinterface of a declared predicate takes no slot of its

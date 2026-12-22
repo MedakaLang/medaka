@@ -19,7 +19,19 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse, parseLocatedResult, ParseError}
 import frontend.desugar.{desugar}
 import frontend.lexer.{collectComments}
+import driver.loader.{targetSearchRoots}
 import tools.doctest.{Example, extractExamples}
+
+-- The file under test: its path, its text, its desugared declarations and the
+-- roots its imports resolve against.  [decls] is the caller's own desugaring of
+-- [source]: `medaka mcp` builds it from an unlocated parse, so a reader that
+-- reports a position reads `targetDesugared` instead.
+public export data TestTarget = TestTarget {
+  path : String,
+  source : String,
+  decls : List Decl,
+  roots : List String,
+}
 
 targetRef : Ref (Option (String, List Decl, Option (List Decl)))
 targetRef = Ref None
@@ -57,6 +69,15 @@ targetDesugared src =
       let ds = desugar raw
       targetRef := Some (src, raw, Some ds)
       ds
+
+-- The target at [path], whose text [source] has parsed, as every verb resolves
+-- its imports (`targetSearchRoots`).
+export
+parsedTarget : String -> String -> String -> <IO> TestTarget
+parsedTarget stdlibDir path source =
+  let decls = targetDesugared source
+  let roots = targetSearchRoots stdlibDir path
+  TestTarget { path, source, decls, roots }
 
 examplesRef : Ref (Option (String, List Example))
 examplesRef = Ref None

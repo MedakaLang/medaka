@@ -969,18 +969,18 @@ chunksOf : String ->
   List String ->
   List String ->
   <IO> List Chunk
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-chunksOf _ _ _ _ [] = []
-chunksOf root outDir forceIsolate cli (f :: rest) =
-  let meta = metaOf root outDir f
-  let sel = stagesIn cli meta
-  if forceIsolate || isIsolatedIn meta then
-    (sel, [f]) :: chunksOf root outDir forceIsolate cli rest
-  else
-    let (grp, tail2) =
-      takeRun root outDir forceIsolate cli sel (chunkSize - 1) rest
-    (sel, f :: grp) :: chunksOf root outDir forceIsolate cli tail2
+chunksOf root outDir forceIsolate cli xs0 = go xs0
+  where
+    go [] = []
+    go (f :: rest) =
+      let meta = metaOf root outDir f
+      let sel = stagesIn cli meta
+      if forceIsolate || isIsolatedIn meta then
+        (sel, [f]) :: go rest
+      else
+        let (grp, tail2) =
+          takeRun root outDir forceIsolate cli sel (chunkSize - 1) rest
+        (sel, f :: grp) :: go tail2
 
 -- A worker process carries ONE `--stages`, so a run of fixtures is groupable only while
 -- their stage sets agree — mixing them would silently render the wrong stages for some.

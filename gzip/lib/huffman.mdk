@@ -730,17 +730,13 @@ symbolCodesGo lengths i0 n next codes = go i0
         None => ()
 
 usedSymbols : Array Int -> Int -> Int -> List Int
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-usedSymbols lengths i n
-  | i >= n = []
-  | otherwise = match get i lengths
-    Some len =>
-      if len == 0 then
-        usedSymbols lengths (i + 1) n
-      else
-        i :: usedSymbols lengths (i + 1) n
-    None => []
+usedSymbols lengths i0 n = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = match get i lengths
+        Some len => if len == 0 then go (i + 1) else i :: go (i + 1)
+        None => []
 
 emitUsed : Array Int -> Array Int -> Int -> Int -> BitWriter -> Unit
 emitUsed lengths codes i0 n w = go i0

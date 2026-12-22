@@ -32,11 +32,6 @@ import frontend.ast.{
   Section(..),
 }
 
--- lint-disable-file rule-duplicate-body
--- The one-level rebuilders below are structural twins of frontend.desugar's
--- mapChildren family; desugar adopts this module in #4649, where the move gets
--- its own Ir measurement (desugar maps EAsPat/EOrPat as identity).
-
 -- One constructor per `Expr` constructor, for selecting nodes by kind.
 public export data ExprKind =
   | KLit
@@ -214,11 +209,10 @@ kvExprs : (Expr, Expr) -> List Expr
 kvExprs (k, v) = [k, v]
 
 -- Rebuild a node with `g` applied to each immediate sub-expression, recursing
--- no further; every other field, `ELoc` spans included, is kept.
+-- no further; every other field, `ELoc` spans included, is kept, and a node
+-- with no sub-expressions is returned as it is.
 export
 mapChildExprs : (Expr -> Expr) -> Expr -> Expr
-mapChildExprs _ (ELit l) = ELit l
-mapChildExprs _ (EVar n) = EVar n
 mapChildExprs g (EApp a b) = EApp (g a) (g b)
 mapChildExprs g (ELam ps b) = ELam ps (g b)
 mapChildExprs g (ELet m r p e1 e2) = ELet m r p (g e1) (g e2)
@@ -254,16 +248,10 @@ mapChildExprs g (EMapLit n kvs) =
 mapChildExprs g (ESetLit n es) = ESetLit n (map g es)
 mapChildExprs g (EAsPat x e) = EAsPat x (g e)
 mapChildExprs g (EOrPat es) = EOrPat (map g es)
-mapChildExprs _ (EMethodRef n) = EMethodRef n
-mapChildExprs _ (EDictApp n) = EDictApp n
-mapChildExprs _ (EVarAt n a) = EVarAt n a
-mapChildExprs _ (ERef n i) = ERef n i
-mapChildExprs _ (EMethodAt n r ev) = EMethodAt n r ev
-mapChildExprs _ (EDictAt n r ev) = EDictAt n r ev
 mapChildExprs g (ELoc l e) = ELoc l (g e)
 mapChildExprs g (EDoOrigin l e) = EDoOrigin l (g e)
-mapChildExprs _ (ENumLit n ev lexeme) = ENumLit n ev lexeme
-mapChildExprs _ (EWideLit hi lo ev lexeme) = EWideLit hi lo ev lexeme
+mapChildExprs _ (e@(ELit _ | EVar _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _)) =
+  e
 
 mapArm : (Expr -> Expr) -> Arm -> Arm
 mapArm g (Arm p gs b) = Arm p (map (mapGuard g) gs) (g b)

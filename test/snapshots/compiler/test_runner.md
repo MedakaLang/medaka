@@ -1,5 +1,5 @@
 # META
-source_lines=227
+source_lines=226
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -185,17 +185,16 @@ externScan : List Decl ->
   HashMap String Unit ->
   HashMap String Unit ->
   List String
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-externScan [] _ _ = []
-externScan ((DAttrib _ d) :: rest) bound emitted =
-  externScan (d :: rest) bound emitted
-externScan ((DExtern (ExternDecl { edName = n, ... })) :: rest) bound emitted
-  | has n bound || has n emitted = externScan rest bound emitted
-  | otherwise =
-    insertInPlace n () emitted
-    n :: externScan rest bound emitted
-externScan (_ :: rest) bound emitted = externScan rest bound emitted
+externScan xs0 bound emitted = go xs0
+  where
+    go [] = []
+    go ((DAttrib _ d) :: rest) = go (d :: rest)
+    go ((DExtern (ExternDecl { edName = n, ... })) :: rest)
+      | has n bound || has n emitted = go rest
+      | otherwise =
+        insertInPlace n () emitted
+        n :: go rest
+    go (_ :: rest) = go rest
 
 -- The names a decl references GLOBALLY: everything its bodies mention, minus
 -- everything it binds locally (its own parameters included).  `dce.mdk` walks
@@ -274,10 +273,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "unboundExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unboundExternNames" ((PVar "corpus") (PVar "bound")) (EApp (EApp (EApp (EVar "externScan") (EVar "corpus")) (EVar "bound")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig false "externScan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "externScan" ((PList) PWild PWild) (EListLit))
-(DFunDef false "externScan" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "bound") (PVar "emitted")) (EApp (EApp (EApp (EVar "externScan") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "bound")) (EVar "emitted")))
-(DFunDef false "externScan" ((PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true)) (PVar "rest")) (PVar "bound") (PVar "emitted")) (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "emitted"))) (EApp (EApp (EApp (EVar "externScan") (EVar "rest")) (EVar "bound")) (EVar "emitted")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (ELit LUnit)) (EVar "emitted"))) (DoExpr (EBinOp "::" (EVar "n") (EApp (EApp (EApp (EVar "externScan") (EVar "rest")) (EVar "bound")) (EVar "emitted"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "externScan" ((PCons PWild (PVar "rest")) (PVar "bound") (PVar "emitted")) (EApp (EApp (EApp (EVar "externScan") (EVar "rest")) (EVar "bound")) (EVar "emitted")))
+(DFunDef false "externScan" ((PVar "xs0") (PVar "bound") (PVar "emitted")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true)) (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "emitted"))) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (ELit LUnit)) (EVar "emitted"))) (DoExpr (EBinOp "::" (EVar "n") (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "freeRefsOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "freeRefsOf" ((PVar "d")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EVar "localBoundNames") (EListLit (EVar "d")))) (EVar "bound"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "n")) (EVar "bound"))))) (EApp (EVar "declRefs") (EVar "d"))))))
 (DTypeSig false "refGraph" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -332,10 +328,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "unboundExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unboundExternNames" ((PVar "corpus") (PVar "bound")) (EApp (EApp (EApp (EVar "externScan") (EVar "corpus")) (EVar "bound")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig false "externScan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "externScan" ((PList) PWild PWild) (EListLit))
-(DFunDef false "externScan" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "bound") (PVar "emitted")) (EApp (EApp (EApp (EVar "externScan") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "bound")) (EVar "emitted")))
-(DFunDef false "externScan" ((PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true)) (PVar "rest")) (PVar "bound") (PVar "emitted")) (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "emitted"))) (EApp (EApp (EApp (EVar "externScan") (EVar "rest")) (EVar "bound")) (EVar "emitted")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (ELit LUnit)) (EVar "emitted"))) (DoExpr (EBinOp "::" (EVar "n") (EApp (EApp (EApp (EVar "externScan") (EVar "rest")) (EVar "bound")) (EVar "emitted"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DFunDef false "externScan" ((PCons PWild (PVar "rest")) (PVar "bound") (PVar "emitted")) (EApp (EApp (EApp (EVar "externScan") (EVar "rest")) (EVar "bound")) (EVar "emitted")))
+(DFunDef false "externScan" ((PVar "xs0") (PVar "bound") (PVar "emitted")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EVar "go") (EBinOp "::" (EVar "d") (EVar "rest")))) (clause ((PCons (PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true)) (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "has") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "has") (EVar "n")) (EVar "emitted"))) (EApp (EVar "go") (EVar "rest")) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EApp (EVar "insertInPlace") (EVar "n")) (ELit LUnit)) (EVar "emitted"))) (DoExpr (EBinOp "::" (EVar "n") (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "freeRefsOf" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "freeRefsOf" ((PVar "d")) (EBlock (DoLet false false (PVar "bound") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EVar "localBoundNames") (EListLit (EVar "d")))) (EVar "bound"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "has") (EVar "n")) (EVar "bound"))))) (EApp (EVar "declRefs") (EVar "d"))))))
 (DTypeSig false "refGraph" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
