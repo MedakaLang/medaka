@@ -176,6 +176,7 @@ import types.tc_solve_givens.{stateContext}
 import types.tc_solve_check.{
   callOblsWindow,
   checkWrittenContext,
+  gateRefutes,
   declaredPredicateSlots,
   finalizeNumBoundary,
   localNumGuard,
@@ -2617,6 +2618,7 @@ inferAnnot env e ty =
         wcVars = declared,
         wcRigid = declared,
         wcGivens = [],
+        wcReported = gateRefutes env.teDyn.dcModule,
       }
       (wWindow env.teDyn.dcModule.mcCells.implObls oblN0
         ++ callUOblsWindow env.teDyn.dcModule callN0)

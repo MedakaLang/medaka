@@ -2269,6 +2269,10 @@ inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
         wcRigid = bodyRigidIds,
         wcGivens =
           methodBodyGivens env.teDyn.dcModule iface kind params mty inst,
+        wcReported =
+          goal vector =>
+            gateRefutes env.teDyn.dcModule goal vector
+              || headCheckReports env.teDyn.dcModule kind goal vector,
       }
       bodyObls
   rejectUndeterminedVectors
@@ -2980,6 +2984,24 @@ checkImplHeadGoal sx subject roots givens (iface, ds, loc) =
       ()
       leaves
 
+-- `reportImplHeadResidual` reports this goal, which mentions a variable of the impl's
+-- head and one that is not.
+headCheckReports : ModuleCtx -> MethodBodyKind -> IfaceRef -> List Mono -> Bool
+headCheckReports _ DefaultBody _ _ = False
+headCheckReports mctx (ImplBody site) iface args =
+  let headIds = map snd (implHeadTypeVarRoots site.ibImplTvMap)
+  anyList (i => containsI i headIds) (flatMap monoUnboundIds args)
+    && (answeredOnlyByBindingHead
+        mctx
+        (omFromNames (map intToString headIds) omEmpty)
+        iface
+        args
+      || noInstanceUnifies mctx iface args)
+
+noInstanceUnifies : ModuleCtx -> IfaceRef -> List Mono -> Bool
+noInstanceUnifies mctx iface args =
+  isEmptyL (goalCandidates mctx omEmpty args (goalRows mctx iface args))
+
 -- What a method body is given: an impl body its head and the contexts written on the
 -- impl and the method, a default body its interface at the receiver and the method's.
 methodBodyGivens : ModuleCtx ->
@@ -3085,8 +3107,7 @@ reportImplHeadResidual mctx subject roots loc (iface, args) =
       TImplMissingRequires
       loc
       (implGoalFixesHeadMsg subject pred fixed)
-  else if isEmptyL
-    (goalCandidates mctx omEmpty args (goalRows mctx iface args)) then
+  else if noInstanceUnifies mctx iface args then
     reportUndeterminedNoImpl mctx iface args loc
 
 methodLevelConstraintMonos : List String ->

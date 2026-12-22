@@ -3235,6 +3235,8 @@ public export data WrittenContext = WrittenContext {
   wcRigid : OrdMap Unit,
   -- the givens the body's scope does not hold yet
   wcGivens : List PredicateSlot,
+  -- the goals another check of the body reports
+  wcReported : IfaceRef -> List Mono -> Bool,
 }
 
 -- A super goal a goal's construction builds, entered on the walk that reached the goal.

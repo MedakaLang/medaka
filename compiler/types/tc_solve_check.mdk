@@ -210,6 +210,7 @@ import types.tc_solve.{
   enclosingVarIds,
   goalAnsweredBy,
   goalDefersOpenWorld,
+  goalIdsClaimed,
   goalsOnVar,
   goalWindowOf,
   ifaceRefBare,
@@ -1997,9 +1998,18 @@ checkWrittenGoal mctx ctx o =
         (reqWalkStart ())
         ctx.wcRigid
         given
-        (gateRefutes mctx)
+        ctx.wcReported
         iface
         args)
+
+-- [gateRefutes] for a goal over a signature's variables.  The gate leaves such a goal
+-- to generalization while no context in scope claims them (`goalDefersOpenWorld`), and a
+-- signature that declares none never will.
+export
+gateRefutesSigned : ModuleCtx -> IfaceRef -> List Mono -> Bool
+gateRefutesSigned mctx iface args =
+  goalIdsClaimed mctx (flatMap monoUnboundIds args)
+    && gateRefutes mctx iface args
 
 -- The obligation gate reports this goal as having no instance.
 export
@@ -2397,7 +2407,7 @@ goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 arg
   where
     go walk iface args
       | given iface args = []
-      | not (anyConcreteHead args) = [(iface, args)]
+      | not (anyConcreteHead args) = unreported iface args
       | otherwise =
         match (reqWalkReported
           sx.sxModule
@@ -2414,7 +2424,7 @@ goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 arg
               univ
               iface
               (map (substMono sx.sxModule.mcGraph toRigid [] []) args))
-              None => if reported iface args then [] else [(iface, args)]
+              None => unreported iface args
               Some (subst, reqs) =>
                 let own =
                   flatMap
@@ -2442,6 +2452,7 @@ goalResiduals sx walk0 headIds given reported iface0 args0 = go walk0 iface0 arg
                       own
                       iface
                       args)))
+    unreported iface args = if reported iface args then [] else [(iface, args)]
 
 export
 survivorNameOfId : Int -> List (String, Mono) -> Option String

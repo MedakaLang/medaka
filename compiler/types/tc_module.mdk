@@ -161,7 +161,7 @@ import types.tc_state.{
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkWrittenContext,
+  callOblsWindow, checkCallObligationsU, checkWrittenContext, gateRefutesSigned,
   declaredPredicateSlots, withKnownSupers, finalizeNumBoundary, liveNumVarGo,
   funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
   registerInferredConstraints, rejectUndeterminedVectors,
@@ -1793,6 +1793,7 @@ processSCC outer sigs grouped0 members =
               env.teDyn.dcModule
               (declaredPredicateSlots reg.crIfaceMonos reg.crArgVecs))
           regs,
+      wcReported = gateRefutesSigned env.teDyn.dcModule,
     }
     groupObls
   let verdicts =

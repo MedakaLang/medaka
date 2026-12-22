@@ -212,7 +212,7 @@ main = f ()
 
 test "a negated Int is not data" =
   expectKept
-    (con "Some" ["(CUnOp \"-\" \{lit 1})"])
+    (con "Some" ["(CUnOp \"-\" \{lit 1} \"Int\")"])
     "Some (-1)"
     (passCase "f" """
 f () = Some (-1)

@@ -2492,10 +2492,8 @@ test "a linked library's unfolding folds a negative literal, which emits" =
   let cp = numProgram (numRows [fromIntUnfolding]) negativeLiteral
   expectAll [expectEqual 0 (fromIntCalls cp), expectOk (linkedEmit cp)]
 
-test "without a linked library's unfolding a negative literal has no scalar evidence" =
-  expectErrContains
-    "unary operation has no scalar representation evidence"
-    (linkedEmit (numProgram (numRows []) negativeLiteral))
+test "a negative literal emits without a linked library's unfolding, from its own scalar tag" =
+  expectOk (linkedEmit (numProgram (numRows []) negativeLiteral))
 
 test "a linked library's unfolding folds every literal of a numeric loop" =
   let cp = numProgram (numRows [fromIntUnfolding]) numericLoop
