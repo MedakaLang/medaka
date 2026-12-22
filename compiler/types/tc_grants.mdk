@@ -42,7 +42,7 @@ import types.tc_mono.{
 import types.tc_state.{currentScopeStore, wPushAll, wRestore, wWindow}
 import types.tc_env.{lookupBinding}
 import types.tc_diag.{pushTypeErrorOncePerSite}
-import types.tc_unify.{captureScope, expandIoInBound}
+import types.tc_unify.{captureScope}
 import types.tc_solve.{isLocalAbsName}
 import types.expr_loc.{isNoLoc}
 import types.effect_authority.{
@@ -404,8 +404,8 @@ fileBodyLoc : Expr -> Option Loc
 fileBodyLoc e = map fst (firstSpanAt e)
 
 -- The first located node of [e] in source order, and the number of nodes from
--- [e] down to it.  Expressions that begin at one span all lie on the one path
--- that leads to that node, so the count tells them apart.
+-- [e] down to it.  Expressions that begin at one located node all lie on the
+-- one path that leads to it, so the count tells them apart.
 firstSpanAt : Expr -> Option (Loc, Int)
 firstSpanAt e = match firstSpanBelow e
   Some (l, depth) if not (isNoLoc l) => Some (l, depth)
@@ -437,8 +437,22 @@ export
 fileValueKey : String -> Expr -> Option String
 fileValueKey mid e =
   map
-    ((loc, depth) => "\{fileBoundSite mid loc}:\{intToString depth}")
+    ((loc, depth) =>
+      "\{fileBoundSite mid loc}:\{intToString depth}:\{fileValueShape e}")
     (firstSpanAt e)
+
+-- Desugaring gives one span to several nodes it makes (a `do` bind's call and
+-- the match inside its continuation), so two expressions on different paths
+-- can begin at equal spans at equal depths.  The node's own form tells those
+-- apart.
+fileValueShape : Expr -> String
+fileValueShape (ELoc _ _) = "loc"
+fileValueShape (EApp _ _) = "app"
+fileValueShape (ELam _ _) = "lambda"
+fileValueShape (EMatch _ _) = "match"
+fileValueShape (ELet _ _ _ _ _) = "let"
+fileValueShape (EBinOp _ _ _ _) = "op"
+fileValueShape _ = "value"
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
@@ -479,8 +493,7 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
     each
       (candidate => match candidate
         FunctionInSlot e ty scope =>
-          if hasFileBoundValue mctx.mcGraph ty then
-            recordValueBoundAt mctx scope e ty
+          if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
         ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
       (reverseL candidates)
 
@@ -515,7 +528,7 @@ unsettledFileRow upper lower =
 
 checkFileValueFlow : ModuleCtx -> (Option Loc, Mono, Mono) -> Unit
 checkFileValueFlow mctx (loc, upper, lower) =
-  if changesPackedFileBound mctx.mcGraph upper lower then
+  if changesPackedFileBound False upper lower then
     pushTypeErrorOncePerSite
       mctx
       TFileBoundValue
@@ -528,52 +541,47 @@ checkFileValueFlow mctx (loc, upper, lower) =
 -- function's parameter, whose argument is supplied later by other code.  A
 -- function's own arrow and its result are wrapped where it flows
 -- (`recordValueFileBound`).
-changesPackedFileBound : GraphCtx -> Mono -> Mono -> Bool
-changesPackedFileBound gctx upper0 lower0 = go False upper0 lower0
-  where
-    go packed upper lower = match (normalize upper, normalize lower)
-      (TQual u _, l) => go packed u l
-      (u, TQual l _) => go packed u l
-      (TApp uf ux, TApp lf lx) => go True uf lf || go True ux lx
-      (TFun ud ur ux, TFun ld lr lx) =>
-        packed && changesFileRow gctx ur lr || go True ld ud || go packed ux lx
-      _ => False
+changesPackedFileBound : Bool -> Mono -> Mono -> Bool
+changesPackedFileBound packed upper lower = match (
+  normalize upper,
+  normalize lower,
+)
+  (TQual u _, l) => changesPackedFileBound packed u l
+  (u, TQual l _) => changesPackedFileBound packed u l
+  (TApp uf ux, TApp lf lx) =>
+    changesPackedFileBound True uf lf || changesPackedFileBound True ux lx
+  (TFun ud ur ux, TFun ld lr lx) =>
+    packed && changesFileRow ur lr
+      || changesPackedFileBound True ld ud
+      || changesPackedFileBound packed ux lx
+  _ => False
 
-changesFileRow : GraphCtx -> EffRow -> EffRow -> Bool
-changesFileRow gctx upper lower =
+changesFileRow : EffRow -> EffRow -> Bool
+changesFileRow upper lower =
+  let (ua, ut) = rowFlat upper
   let (la, lt) = rowFlat lower
-  anyList
-    (u =>
-      isNonEmptyL lt
-        || anyList
-          (l =>
-            atomKey l == atomKey u
-              && not
-                (authSub (atomAuth l) (atomAuth u)
-                  && authSub (atomAuth u) (atomAuth l)))
-          la)
-    (fileBoundAtoms gctx upper)
-
--- The file atoms a body whose row is [row] is bounded by when it runs: the
--- narrow ones of a closed row, read as the escape check reads a declared row
--- (`expandIoInBound`).  `IO` joins the file labels the target grants, so beside
--- it `FileRead "cfg/*"` is the whole domain and bounds nothing
--- (EFFECTS-SEMANTICS §7).
-export
-fileBoundAtoms : GraphCtx -> EffRow -> List Atom
-fileBoundAtoms gctx row = match rowFlat row
-  (atoms, []) if anyList narrowFileAtom atoms =>
-    filterList narrowFileAtom (expandIoInBound gctx atoms)
-  _ => []
+  isEmptyL ut
+    && anyList
+      (u =>
+        narrowFileAtom u
+          && (isNonEmptyL lt
+            || anyList
+              (l =>
+                atomKey l == atomKey u
+                  && not
+                    (authSub (atomAuth l) (atomAuth u)
+                      && authSub (atomAuth u) (atomAuth l)))
+              la))
+      ua
 
 export
-hasFileBoundValue : GraphCtx -> Mono -> Bool
-hasFileBoundValue gctx t0 = go t0
-  where
-    go t = match normalize t
-      TFun _ row result => isNonEmptyL (fileBoundAtoms gctx row) || go result
-      TQual inner _ => go inner
-      _ => False
+hasFileBoundValue : Mono -> Bool
+hasFileBoundValue t = match normalize t
+  TFun _ row result =>
+    let (atoms, tails) = rowFlat row
+    isEmptyL tails && anyList narrowFileAtom atoms || hasFileBoundValue result
+  TQual inner _ => hasFileBoundValue inner
+  _ => False
 
 -- The expression [e], of type [actual], flows into a slot of type [ty].  A
 -- function is bound by the arrow its slot ends with, so inside an effect scope
@@ -586,7 +594,7 @@ recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
 recordValueFileBound mctx e ty actual =
   match mctx.mcCells.openEffectScopes.value
     [] =>
-      if hasFileBoundValue mctx.mcGraph ty then
+      if hasFileBoundValue ty then
         recordValueBoundAt mctx (captureScope mctx ()) e ty
     _ =>
       if mayBeFunction ty && mayBeFunction actual then
@@ -609,19 +617,40 @@ recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueBoundAt mctx scope e ty =
   let mid =
     (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
-  match fileValueKey mid e
-    Some key =>
-      let st = mctx.mcGraph.graphRun.grants
-      st.gsValueBounds :=
-        omInsert
-          key
-          ((ty, grantChainAt mctx.mcGraph scope)
-            :: optionOr [] (omLookup key st.gsValueBounds.value))
-          st.gsValueBounds.value
-    None => unplacedFileBound mctx (ppMonosShared [ty])
+  let key = optionOrElse (_ => fileUnplacedKey mid) (fileValueKey mid e)
+  let st = mctx.mcGraph.graphRun.grants
+  st.gsValueBounds :=
+    omInsert
+      key
+      ((ty, grantChainAt mctx.mcGraph scope)
+        :: optionOr [] (omLookup key st.gsValueBounds.value))
+      st.gsValueBounds.value
 
--- A bound is placed by the source span of what it bounds.  An expression with
--- no span would run unbound, so it is refused.
+-- A bound is placed by the source span of what it bounds, so one whose
+-- expression has no span cannot be placed.  It is recorded under this key of
+-- its module, which no span spells, and the pass that places bounds refuses
+-- the module (`refuseUnplacedFileBounds`).  A tree that is only checked is
+-- never passed, and has nothing to refuse.
+fileUnplacedKey : String -> String
+fileUnplacedKey mid = "\{intToString (stringLength mid)}:\{mid}:unplaced"
+
+-- Module [mid] is about to have its bounds placed.  Each bound recorded with
+-- no span would leave its expression running unbound, so each is an error,
+-- reported once: the refused bounds are dropped.
+export
+refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
+refuseUnplacedFileBounds mctx mid =
+  let st = mctx.mcGraph.graphRun.grants
+  let key = fileUnplacedKey mid
+  each
+    (bound => unplacedFileBound mctx (ppMonosShared [TEff (fst bound)]))
+    (optionOr [] (omLookup key st.gsBounds.value))
+  each
+    (bound => unplacedFileBound mctx (ppMonosShared [fst bound]))
+    (optionOr [] (omLookup key st.gsValueBounds.value))
+  st.gsBounds := omDelete key st.gsBounds.value
+  st.gsValueBounds := omDelete key st.gsValueBounds.value
+
 unplacedFileBound : ModuleCtx -> String -> Unit
 unplacedFileBound mctx bound =
   pushTypeErrorOncePerSite
@@ -639,19 +668,21 @@ recordFileBound mctx body row =
 
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordFileBoundAt mctx scope body row =
-  if isNonEmptyL (fileBoundAtoms mctx.mcGraph row) then match fileBodyLoc body
-    None => unplacedFileBound mctx (ppMonosShared [TEff row])
-    Some loc =>
-      let st = mctx.mcGraph.graphRun.grants
-      let mid =
-        (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
-      let key = fileBoundSite mid loc
-      st.gsBounds :=
-        omInsert
-          key
-          ((row, grantChainAt mctx.mcGraph scope)
-            :: optionOr [] (omLookup key st.gsBounds.value))
-          st.gsBounds.value
+  let (atoms, tails) = rowFlat row
+  if isEmptyL tails && anyList narrowFileAtom atoms then
+    let st = mctx.mcGraph.graphRun.grants
+    let mid =
+      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
+    let key =
+      optionOrElse
+        (_ => fileUnplacedKey mid)
+        (map (fileBoundSite mid) (fileBodyLoc body))
+    st.gsBounds :=
+      omInsert
+        key
+        ((row, grantChainAt mctx.mcGraph scope)
+          :: optionOr [] (omLookup key st.gsBounds.value))
+        st.gsBounds.value
 
 -- The row forcing a top-level value performs bounds its body whether the row
 -- is declared or inferred: the published row is what a manifest reports, and

@@ -81,8 +81,8 @@ import types.tc_shadow.{
 }
 import types.tc_grants.{
   evOrdinal,
+  refuseUnplacedFileBounds,
   fileBodyLoc,
-  fileBoundAtoms,
   fileBoundSite,
   fileValueKey,
   grantOccOf,
@@ -138,7 +138,9 @@ import types.effect_authority.{
   authvarId,
 }
 import types.solver_contract.{ClassPredicate(..)}
-import types.effect_rows.{EffRow(..), atomAuth, atomLabel}
+import types.effect_rows.{
+  EffRow(..), atomAuth, atomLabel, narrowFileAtom, rowFlat
+}
 import types.route_key.{
   evDictRoutesIn,
   evidenceLookup,
@@ -171,6 +173,7 @@ import support.util.{
   filterList,
   int64Halves,
   isEmptyL,
+  isNonEmptyL,
   listLen,
   splitOnChar,
 }
@@ -645,6 +648,7 @@ dictPass : ModuleCtx ->
 dictPass mctx0 idx mid names prog =
   let mctx = ownedBy mid mctx0
   let pe = PassEvidence idx (Ref omEmpty)
+  refuseUnplacedFileBounds mctx mid
   map
     (dictPassDecl mctx pe (omFromNames names omEmpty))
     (mapProg
@@ -1048,7 +1052,7 @@ fileBoundValue : GraphCtx -> List GrantBinder -> Mono -> Expr -> Expr
 fileBoundValue gctx chain ty0 expr0 = go ty0 expr0
   where
     go ty e =
-      if hasFileBoundValue gctx ty then match normalize ty
+      if hasFileBoundValue ty then match normalize ty
         TFun _ row result =>
           let fn = freshGrantName gctx.graphRun.grants ()
           let arg = freshGrantName gctx.graphRun.grants ()
@@ -1091,13 +1095,22 @@ grantBody gctx pe body =
 
 fileBoundExpr : GraphCtx -> List GrantBinder -> EffRow -> Expr -> Expr
 fileBoundExpr gctx chain row body =
-  fold
-    (result atom => applyExprs (EVar "$with\{atomLabel atom}Bound") [
-      grantTerm gctx chain (atomAuth atom),
-      ELam [PWild] result,
-    ])
+  let (atoms, tails) = rowFlat row
+  if isNonEmptyL tails then
     body
-    (fileBoundAtoms gctx row)
+  else
+    fold
+      (result atom =>
+        let label = atomLabel atom
+        if narrowFileAtom atom then
+          applyExprs (EVar ("$with" ++ label ++ "Bound")) [
+            grantTerm gctx chain (atomAuth atom),
+            ELam [PWild] result,
+          ]
+        else
+          result)
+      body
+      atoms
 
 -- The grant terms of one use, one per authority the callee quantifies.
 grantTerms : GraphCtx -> GrantOcc -> List Expr

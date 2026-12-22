@@ -138,14 +138,12 @@ test "the start-up probe leaves an input that declares `main` out and keeps the 
     ])
 
 -- The probe is a child `medaka run` of the session's text, and a program runs
--- its `main`.  The marker's path is computed, so `main`'s row is the whole
--- `FileWrite` domain and needs no bound: this prompt's input has no source
--- positions to place one at.
+-- its `main`.
 test "a session's `main` is not run when a later binding is declared" = withScratchDir
   (dir =>
     let marker = "\{dir}/ran"
     let source =
-      "main = writeFile (fst (\"\{marker}\", 1)) \"ran\"\na = 1\nboom = (panic \"late\" : Int)\nb = 2\n:q\n"
+      "main = writeFile \"\{marker}\" \"ran\"\na = 1\nboom = (panic \"late\" : Int)\nb = 2\n:q\n"
     match promptOnTreeEvaluator source
       Ok (code, out, err) => expectAll [
         expectEqual 0 code,
@@ -156,17 +154,6 @@ test "a session's `main` is not run when a later binding is declared" = withScra
         expectFalse (fileExists marker),
       ]
       Err e => fail e)
-
-test "the tree evaluator's prompt refuses a value whose file bound it cannot place" =
-  match promptOnTreeEvaluator "cfg = readFile \"cfg/a\"\n1 + 1\n:q\n"
-    Ok (code, out, err) => expectAll [
-      expectEqual 0 code,
-      expectTextContainsAll ["2 : Int"] out,
-      expectTextContainsAll
-        ["has no source position to place its file bound at"]
-        err,
-    ]
-    Err e => fail e
 
 test "a runtime error is the error of its input, binds nothing, and the session goes on" =
   let source =

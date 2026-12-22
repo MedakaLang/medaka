@@ -22,12 +22,12 @@ import support.ordmap.{omEmpty, omInsert, omKeys, omLookup}
 import list.{reverse}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
-import types.effect_rows.{
-  Atom(..), EffLabel(..), EffRow(..), Effvar(..), atomBuiltin, renderAtoms
-}
+import types.effect_rows.{Atom(..), EffLabel(..), EffRow(..), Effvar(..)}
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
 import types.tc_state.{probeGraphCtx}
-import types.tc_test_support.{ifaceOf, intM, placeholderMarkSets, scoped}
+import types.tc_test_support.{
+  codesOf, ifaceOf, intM, placeholderMarkSets, scoped
+}
 import types.tc_types.{
   GrantOcc(..),
   GraphCtx,
@@ -36,7 +36,6 @@ import types.tc_types.{
   MethodPredicateTemplate(..),
   MethodSchemeRow(..),
   ModuleCtx(..),
-  TcConfig(..),
 }
 import types.tc_effects.{beginEffectSummaryScope}
 import types.tc_unify.{freshVar, unify}
@@ -46,7 +45,6 @@ import types.tc_grants.{
   clausesOf,
   evOrdinal,
   fileBodyLoc,
-  fileBoundAtoms,
   fileBoundSite,
   fileValueKey,
   finishFileValueScope,
@@ -61,6 +59,7 @@ import types.tc_grants.{
   recordMethodGrants,
   recordTopGrants,
   recordValueFileBound,
+  refuseUnplacedFileBounds,
   registerLocalGrants,
 }
 import types.tc_effects_test.{
@@ -160,44 +159,17 @@ test "an authority variable marked sourceless is in the graph's sourceless table
 
 -- ── file-bound values ─────────────────────────────────────────────────────
 
-test "a function value is file-bound when a closed row of it, or of its result, is narrowed" =
-  let bound = hasFileBoundValue (probeGraphCtx ())
-  expectAll [
-    expectTrue (bound (arrowOver (EffRow [narrowRead] None))),
+test "a function value is file-bound when a closed row of it, or of its result, is narrowed" = expectAll
+  [
+    expectTrue (hasFileBoundValue (arrowOver (EffRow [narrowRead] None))),
     expectTrue
-      (bound
+      (hasFileBoundValue
         (TFun intM (EffRow [] None) (arrowOver (EffRow [narrowRead] None)))),
-    expectFalse (bound (arrowOver (EffRow [topRead] None))),
+    expectFalse (hasFileBoundValue (arrowOver (EffRow [topRead] None))),
     expectFalse
-      (bound (arrowOver (EffRow [narrowRead] (Some (Ref (EUnbound 820 0)))))),
-    expectFalse (bound intM),
-  ]
-
-ioAtom : Atom
-ioAtom = atomBuiltin "IO" PUnit
-
-narrowWrite : Atom
-narrowWrite = atomBuiltin "FileWrite" (PPrefix (Some "out/"))
-
--- [gctx] under a target whose `IO` joins the atoms [join].
-joining : GraphCtx -> List Atom -> GraphCtx
-joining gctx join =
-  gctx.config := { gctx.config.value | tcIoJoin = join }
-  gctx
-
-test "`IO` beside a narrow file atom widens the labels the target's `IO` joins, and no other" =
-  let bounds =
-    join atoms =>
-      renderAtoms
-        (fileBoundAtoms (joining (probeGraphCtx ()) join) (EffRow atoms None))
-  let topWrite = atomBuiltin "FileWrite" (PPrefix (Some ""))
-  let both = [narrowRead, narrowWrite]
-  expectAll [
-    expectEqual (renderAtoms both) (bounds [topRead, topWrite] both),
-    expectEqual "" (bounds [topRead, topWrite] (ioAtom :: both)),
-    expectEqual (renderAtoms [narrowWrite]) (bounds [topRead] (ioAtom :: both)),
-    expectEqual (renderAtoms both) (bounds [] (ioAtom :: both)),
-    expectEqual "" (bounds [topRead, topWrite] [ioAtom]),
+      (hasFileBoundValue
+        (arrowOver (EffRow [narrowRead] (Some (Ref (EUnbound 820 0)))))),
+    expectFalse (hasFileBoundValue intM),
   ]
 
 -- The line and column a location starts at.
@@ -243,36 +215,49 @@ test "a file-bound site names its module's length and id, then the span" = expec
     expectEqual "1:a:m.mdk:3:1:3:10" (fileBoundSite "a" (Loc "m.mdk" 3 1 3 10)),
   ]
 
-test "a value's key names its module, its first span and the depth of that span" =
+test "a value's key names its module, its first span, the depth of that span and its own form" =
   let located = ELoc here (EVar "f")
   let call = EApp located (EVar "x")
   let piped = EBinOp "|>" located (EVar "f") (EvId "m" 1)
   expectAll [
     expectEqual None (fileValueKey "m" (EVar "x")),
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:0") (fileValueKey "m" located),
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:1") (fileValueKey "m" call),
-    expectEqual (Some "1:n:m.mdk:3:1:3:9:1") (fileValueKey "n" call),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:0:loc") (fileValueKey "m" located),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1:app") (fileValueKey "m" call),
+    expectEqual (Some "1:n:m.mdk:3:1:3:9:1:app") (fileValueKey "n" call),
     expectEqual
-      (Some "1:m:m.mdk:3:1:3:9:2")
+      (Some "1:m:m.mdk:3:1:3:9:2:app")
       (fileValueKey "m" (EApp call (EVar "y"))),
     expectEqual
-      (Some "1:m:m.mdk:3:1:3:9:1")
+      (Some "1:m:m.mdk:3:1:3:9:1:lambda")
       (fileValueKey "m" (ELam [] located)),
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:1") (fileValueKey "m" piped),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1:op") (fileValueKey "m" piped),
     expectEqual
-      (Some "1:m:m.mdk:3:1:3:9:2")
+      (Some "1:m:m.mdk:3:1:3:9:2:op")
       (fileValueKey "m" (EBinOp "|>" piped (EVar "g") (EvId "m" 2))),
+  ]
+
+-- A `do` bind with a pattern lowers to a call and, inside its continuation, a
+-- match, and both carry the bound expression's span: the continuation and the
+-- node around the call then begin at equal spans at equal depths.
+test "a continuation and a node around its call, at one span and one depth, have different keys" =
+  let continuation = ELam [PWild] (ELoc here (EMatch (EVar "x") []))
+  let around = EMatch (ELoc here (EVar "call")) []
+  expectAll [
+    expectEqual
+      (Some "1:m:m.mdk:3:1:3:9:1:lambda")
+      (fileValueKey "m" continuation),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1:match") (fileValueKey "m" around),
   ]
 
 test "a record and the field value it begins with have different keys" =
   let read = EFieldAccess (ELoc here (EVar "r")) "run" (EvId "m" 1)
-  let record = ERecordCreate "B" OriginUnresolved [
+  let record = ERecordCreate "B" (OriginModule "m") [
     FieldAssign "run" read,
     FieldAssign "name" (ELit (LString "copy")),
   ]
   expectAll [
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:1") (fileValueKey "m" read),
-    expectEqual (Some "1:m:m.mdk:3:1:3:9:2") (fileValueKey "m" record),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:1:value") (fileValueKey "m" read),
+    expectEqual (Some "1:m:m.mdk:3:1:3:9:2:value") (fileValueKey "m" record),
   ]
 
 -- The keys the module has recorded closed-row bounds under.
@@ -284,26 +269,41 @@ test "a located body under a closed narrow file row has its bound recorded" =
   recordFileBound m (ELoc here (EVar "x")) (EffRow [narrowRead] None)
   expectEqual [fileBoundSite "probe" here] (boundKeys m)
 
-test "an open row, an unlocated body and a wide row record no bound" =
+test "an open row and a wide row record no bound" =
   let m = scoped ()
   recordFileBound
     m
     (ELoc here (EVar "x"))
     (EffRow [narrowRead] (Some (Ref (EUnbound 830 0))))
-  recordFileBound m (EVar "x") (EffRow [narrowRead] None)
   recordFileBound m (ELoc here (EVar "x")) (EffRow [topRead] None)
   expectEqual [] (boundKeys m)
 
-test "a body whose narrow file row also performs `IO` records no bound, declared or forced" =
+-- A span places a bound.  A body with none, or with only the span a parse
+-- without locations gives every node, is kept apart under its module's own
+-- key: checking it reports nothing, and placing its module's bounds refuses
+-- it, once.
+test "a bound whose body has no span is refused when its module's bounds are placed" =
   let m = scoped ()
-  let _ = joining m.mcGraph [topRead]
-  let body = ELoc here (EVar "x")
-  recordFileBound m body (EffRow [narrowRead, ioAtom] None)
-  recordForcedBound
+  recordFileBound m (EVar "x") (EffRow [narrowRead] None)
+  recordFileBound
     m
-    body
-    (EffRow [narrowRead, ioAtom] (Some (Ref (EUnbound 832 0))))
-  expectEqual [] (boundKeys m)
+    (ELoc (Loc "" 1 0 1 0) (EVar "y"))
+    (EffRow [narrowRead] None)
+  let arrow = arrowOver (EffRow [narrowRead] None)
+  recordValueFileBound m (EVar "f") arrow arrow
+  let recorded = (boundKeys m, valueBoundKeys m, codesOf m)
+  refuseUnplacedFileBounds m "probe"
+  let refused = codesOf m
+  refuseUnplacedFileBounds m "probe"
+  expectAll
+    [
+      expectEqual
+        (["5:probe:unplaced"], [Some "5:probe:unplaced"], [])
+        recorded,
+      -- the two bodies share one bound, and the value has another
+      expectEqual ["T-FILE-BOUND-VALUE", "T-FILE-BOUND-VALUE"] refused,
+      expectEqual ([], [], refused) (boundKeys m, valueBoundKeys m, codesOf m),
+    ]
 
 test "a top-level value is bound by its row's atoms, an open tail dropped" =
   let m = scoped ()
@@ -312,14 +312,6 @@ test "a top-level value is bound by its row's atoms, an open tail dropped" =
     (ELoc here (EVar "x"))
     (EffRow [narrowRead] (Some (Ref (EUnbound 831 0))))
   expectEqual [fileBoundSite "probe" here] (boundKeys m)
-
-test "a body carrying only the placeholder span records no bound" =
-  let m = scoped ()
-  recordFileBound
-    m
-    (ELoc (Loc "" 1 0 1 0) (EVar "x"))
-    (EffRow [narrowRead] None)
-  expectEqual [] (boundKeys m)
 
 test "a clause's bound is recorded at the arrow its arity reaches" =
   let m = scoped ()

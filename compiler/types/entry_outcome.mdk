@@ -8,8 +8,7 @@ import types.tc_types.{
   GraphCtx(..), ModuleCtx(..), DriveOutputs(..), InvocationView(..)
 }
 import types.publish.{EntryOutcome(..)}
-import types.effect_rows.{EffRow(..), rowFileBounds, rowFlat}
-import types.tc_unify.{expandIoInBound}
+import types.effect_rows.{rowFileBounds}
 
 -- The head node of a left-spine type application.
 mainHead : Mono -> Mono
@@ -61,9 +60,7 @@ mainIsFloatNow gctx _ = match gctx.mainSchemeRef.value
     _ => False
   None => False
 
--- The file bounds an `Async` main's index names, with `IO` widened to the labels
--- it joins (`fileBoundAtoms`, `compiler/types/tc_grants.mdk`) and a tail left out,
--- since nothing instantiates one.  Its driver runs the program
+-- The file bounds an `Async` main's index names.  Its driver runs the program
 -- after `main` is forced, so the bound that holds the run is placed around the
 -- driver's call (`asyncWrapModules`, `compiler/driver/main_autoprint.mdk`).
 mainRunBoundsNow : GraphCtx -> Unit -> List (String, List String)
@@ -74,9 +71,7 @@ mainRunBoundsNow gctx _ =
     Some (Forall _ _ _ _ _ t) => match normalize t
       TApp applied _ => match normalize applied
         TApp _ index => match normalize index
-          TEff row =>
-            rowFileBounds
-              (EffRow (expandIoInBound gctx (fst (rowFlat row))) None)
+          TEff row => rowFileBounds row
           _ => []
         _ => []
       _ => []
