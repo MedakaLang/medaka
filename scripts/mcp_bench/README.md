@@ -239,3 +239,9 @@ Method and results are in the
   `*.md` and `*.golden`.
 - `run` skips trials that have a result, so an interrupted series goes on where it
   stopped, and starts none that could take the spending past `--budget`.
+
+Fixed before the first counted run, after a pilot of two tasks in the shell and old arms:
+six repetitions of each task and arm; repetitions 1 to 3 of the shell and old arms first,
+and 4 to 6 of them interleaved with all six of the service arm, whose build comes later.
+Pilot runs are not counted. Of the M0 tasks, text search was expected to do as well on
+all but `worktree-validation`, which is about neither.
