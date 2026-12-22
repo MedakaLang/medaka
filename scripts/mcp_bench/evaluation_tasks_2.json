@@ -1,0 +1,828 @@
+{
+ "note": "The second set of the M4 evaluation, added because the first one was solved almost completely without a server. `grep_should_do` was set before the first run. `pilots` only served to see how hard and how dear such tasks are.",
+ "considered_and_dropped": [
+  {
+   "task": "Name every test that covers a function",
+   "reason": "No program decides what covering means; the answer key would be an opinion."
+  },
+  {
+   "task": "Explain why the compiler rejects a program, or find the place of a wrong inferred type",
+   "reason": "Would need a judge, and most such questions need no large tree."
+  },
+  {
+   "task": "Rename a field shared by three pds records (`rev`, `seq`)",
+   "reason": "A second task of the same kind as rename-record-field."
+  },
+  {
+   "task": "All uses of `==` on a type with its own Eq in the compiler",
+   "reason": "The compiler has almost no written Eq instances. Replaced by the uses of a derived one."
+  },
+  {
+   "task": "Exports of a pds module that nothing uses",
+   "reason": "Most modules have none to three, too few to grade in parts."
+  },
+  {
+   "task": "Diagnostic codes that are registered but never raised",
+   "reason": "Whether a code can be raised is not decidable by a program I trust."
+  },
+  {
+   "task": "Environment variables the compiler reads",
+   "reason": "Several are read through constants and helpers; a complete list could not be proved."
+  },
+  {
+   "task": "Add a constructor to a syntax-tree type and handle it in all passes",
+   "reason": "What each pass should do is knowledge of this compiler, which a trial does not have."
+  },
+  {
+   "task": "Find why the test suite of pds is slow",
+   "reason": "Measures the box more than the agent."
+  },
+  {
+   "task": "Which instance a generic function picks for a list of strings when a more specific instance exists",
+   "reason": "Running the program shows it, but I found no text in the specification that settles it, so it is not in dispatch-table."
+  }
+ ],
+ "projects": {
+  "herald": {
+   "medaka.toml": "[project]\nname = \"herald\"\n",
+   "render.mdk": "-- How a value is written for a reader, and how it is ordered in a listing.\n\nexport interface Render a where\n  render : a -> String\n  brief : a -> String\n  brief x = render x\n  banner : a -> String\n  banner x = \"[\" ++ brief x ++ \"]\"\n\nexport impl Render Int where\n  render n = intToString n\n\nexport impl Render String where\n  render s = s\n\nexport impl Render (List a) requires Render a where\n  render xs = joined (map render xs)\n\nexport impl Render (List String) where\n  render xs = joined xs\n  brief xs = intToString (length xs) ++ \" lines\"\n\nexport impl Render (Option a) requires Render a where\n  render None = \"-\"\n  render (Some x) = render x\n\nexport impl Render (a, b) requires Render a, Render b where\n  render (x, y) = brief x ++ \": \" ++ brief y\n\njoined : List String -> String\njoined [] = \"\"\njoined [x] = x\njoined (x :: rest) = \"\\{x}, \\{joined rest}\"\n",
+   "people.mdk": "import render.{Render, render, brief}\n\npublic export data Person = Person {\n  handle : String,\n  years : Int,\n} deriving (Debug)\n\nexport impl Eq Person where\n  eq a b = a.handle == b.handle\n\nexport impl Ord Person where\n  compare a b = compare a.years b.years\n\nexport impl Render Person where\n  render p = \"\\{p.handle} (\\{render p.years})\"\n  brief p = p.handle\n\npublic export data Team = Team {\n  title : String,\n  lead : Person,\n} deriving (Eq, Debug)\n\nexport impl Render Team where\n  render t = \"\\{t.title}, led by \\{brief t.lead}\"\n",
+   "tickets.mdk": "import render.{Render, render, brief}\nimport people.{Person}\n\npublic export data Urgency = Low | Normal | High deriving (Eq, Ord, Debug)\n\npublic export data Ticket = Ticket {\n  number : Int,\n  urgency : Urgency,\n  owner : Option Person,\n} deriving (Eq, Debug)\n\nexport impl Render Urgency where\n  render High = \"urgent\"\n  render u = debug u\n\nexport impl Render Ticket where\n  render t = \"#\\{intToString t.number} \\{render t.urgency}\"\n  banner t = \"== \\{render t} ==\"\n\nexport impl Ord Ticket where\n  compare a b = compare (b.urgency, a.number) (a.urgency, b.number)\n",
+   "listing.mdk": "import list.{sort}\nimport render.{Render, render, brief, banner}\n\n-- Each line of a listing, the least first.\nexport\nlines : (Render a, Ord a) => List a -> List String\nlines xs = map brief (sort xs)\n\nexport\nheaded : (Render a, Render b) => a -> List b -> String\nheaded title xs = banner title ++ \" \" ++ brief xs\n\nexport\nchanged : Eq a => a -> a -> Bool\nchanged old new = old /= new\n\nexport\nnewest : Ord a => a -> a -> a\nnewest a b = if a < b then b else a\n",
+   "main.mdk": "import render.{Render, render, brief, banner}\nimport people.{Person(..), Team(..)}\nimport tickets.{Ticket(..), Urgency(..)}\nimport listing.{lines, headed, changed, newest}\n\nada : Person\nada = Person { handle = \"ada\", years = 36 }\n\nolderAda : Person\nolderAda = Person { handle = \"ada\", years = 37 }\n\nfirst : Ticket\nfirst = Ticket { number = 7, urgency = High, owner = Some ada }\n\nsecond : Ticket\nsecond = Ticket { number = 8, urgency = Low, owner = None }\n\ncore : Team\ncore = Team { title = \"core\", lead = ada }\n\nmain =\n  println (banner core)  -- C1\n  println (render [\"a\", \"b\"])  -- C2\n  println (render [ada, olderAda])  -- C3\n  println (brief (ada, first.owner))  -- C4\n  println (debug (changed core Team { core | lead = olderAda }))  -- C5\n  println (render (newest ada olderAda))  -- C6\n  println (render (newest first second))  -- C7\n  println (headed \"open\" [first, second])  -- C8\n  println (render (lines [second, first]))  -- C9\n  println (debug (changed [first] [Ticket { first | owner = Some olderAda }]))  -- C10\n  println (headed first [ada])  -- C11\n  println (debug (newest Low High))  -- C12\n"
+  }
+ },
+ "tasks": [
+  {
+   "id": "rename-common-function",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 1800,
+   "prompt": "Rename the function `patBinders` of ir/core_walk.mdk to `patternNames` everywhere in this project, tests and other entry points included. Functions of other modules that are also called `patBinders` keep their name. Change nothing else.",
+   "basis": "A script that follows the import lines and their aliases made the reference; the compiler accepts the result, and no use of the old name is left that it resolves to ir.core_walk.",
+   "checks": [
+    {
+     "id": "compiles",
+     "kind": "run",
+     "command": "medaka check driver/medaka_cli.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "tests-compile",
+     "kind": "run",
+     "command": "medaka check ir/core_walk_test.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "none-missed",
+     "kind": "words",
+     "pattern": "\\bpatternNames\\b",
+     "side": "missing",
+     "expected": {
+      "backend/bc_emit_pattern.mdk": 3,
+      "backend/bc_frames.mdk": 7,
+      "backend/emit_support.mdk": 12,
+      "backend/llvm_emit.mdk": 16,
+      "backend/trmc_analysis.mdk": 8,
+      "backend/wasm_demand.mdk": 4,
+      "backend/wasm_emit.mdk": 19,
+      "backend/wasm_names.mdk": 2,
+      "ir/core_ir_lower.mdk": 2,
+      "ir/core_opt_inline.mdk": 5,
+      "ir/core_opt_simplify.mdk": 6,
+      "ir/core_opt_static_args.mdk": 2,
+      "ir/core_walk.mdk": 4,
+      "ir/core_walk_test.mdk": 18,
+      "ir/extern_lower.mdk": 2
+     }
+    },
+    {
+     "id": "none-wrong",
+     "kind": "words",
+     "pattern": "\\bpatternNames\\b",
+     "side": "extra",
+     "expected": {
+      "backend/bc_emit_pattern.mdk": 3,
+      "backend/bc_frames.mdk": 7,
+      "backend/emit_support.mdk": 12,
+      "backend/llvm_emit.mdk": 16,
+      "backend/trmc_analysis.mdk": 8,
+      "backend/wasm_demand.mdk": 4,
+      "backend/wasm_emit.mdk": 19,
+      "backend/wasm_names.mdk": 2,
+      "ir/core_ir_lower.mdk": 2,
+      "ir/core_opt_inline.mdk": 5,
+      "ir/core_opt_simplify.mdk": 6,
+      "ir/core_opt_static_args.mdk": 2,
+      "ir/core_walk.mdk": 4,
+      "ir/core_walk_test.mdk": 18,
+      "ir/extern_lower.mdk": 2
+     }
+    }
+   ],
+   "reference": {
+    "command": "cat > /tmp/r.py <<'REFERENCE'\nimport re,os,collections\ndef load(root):\n    fs={}\n    for d,_,ff in os.walk(root):\n        for f in ff:\n            if f.endswith('.mdk'): p=os.path.join(d,f); fs[os.path.relpath(p,root)]=open(p).read()\n    return fs\ndef defs(fs):\n    D=collections.defaultdict(set)\n    for p,t in fs.items():\n        for m in re.finditer(r'^(?:export\\s+)?([a-z]\\w*) :',t,re.M): D[m[1]].add(p)\n    return D\ndef fields(fs):\n    F=collections.defaultdict(list)\n    for p,t in fs.items():\n        for m in re.finditer(r'^(?:public export |export )?data (\\w+)[^=\\n]*=\\s*(?:\\w+\\s*)?\\{(.*?)\\}',t,re.M|re.S):\n            for f in re.finditer(r'(\\w+)\\s*:',m[2]): F[f[1]].append((p,m[1]))\n    return F\ndef words(fs):\n    W=collections.Counter()\n    for t in fs.values(): W.update(re.findall(r'\\w+',t))\n    return W\ndef imports(t):\n    out=[]\n    for m in re.finditer(r'^(?:export )?import ([\\w.]+?)(?:\\.\\{(.*?)\\}|\\.\\*| as (\\w+)|)(?=\\s|$)',t,re.M|re.S):\n        out.append((m[1],m[2],m[0]))\n    return out\nimport re,sys,os,json\n\nroot,mod,old,new=sys.argv[1:5]; own=mod.replace('.','/')+'.mdk'\nfor p,t in load(root).items():\n    al=[];named=False\n    for m,l,raw in imports(t):\n        if m==mod:\n            if l and re.search(rf'\\b{old}\\b',l): named=True\n            a=re.search(r' as (\\w+)$',raw); al+= [a[1]] if a else []\n    al.append(''.join(x.title() for x in mod.split('.')[-1].split('_')))\n    u=t\n    if p==own or named: u=re.sub(rf'(?<![\\w.]){old}\\b',new,u)\n    for a in al: u=re.sub(rf'\\b{a}\\.{old}\\b',f'{a}.{new}',u)\n    if u!=t: open(os.path.join(root,p),'w').write(u); print(p,len(re.findall(rf'\\b{new}\\b',re.sub(r'--.*','',u))))\n\nREFERENCE\npython3 /tmp/r.py . ir.core_walk patBinders patternNames"
+   }
+  },
+  {
+   "id": "rename-record-field",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 1800,
+   "prompt": "In tools/gate_registry.mdk the record `Gate` has a field `name`. Rename that field to `gateId` in the whole project, tests included. Other records also have a field `name`; those keep it. What the program reads and prints must stay the same. Change nothing else.",
+   "basis": "The compiler: after the declaration was renamed, each use was changed until everything checked. The program's text, such as the key \"name\" in JSON and TOML, is not a use of the field.",
+   "checks": [
+    {
+     "id": "compiles",
+     "kind": "run",
+     "command": "medaka check driver/medaka_cli.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "tests-compile",
+     "kind": "run",
+     "command": "medaka check tools/gate_cmd_test.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "none-missed",
+     "kind": "words",
+     "pattern": "\\bgateId\\b",
+     "side": "missing",
+     "expected": {
+      "tools/gate_cmd.mdk": 43,
+      "tools/gate_cmd_test.mdk": 1,
+      "tools/gate_pack.mdk": 14,
+      "tools/gate_registry.mdk": 5
+     }
+    },
+    {
+     "id": "none-wrong",
+     "kind": "words",
+     "pattern": "\\bgateId\\b",
+     "side": "extra",
+     "expected": {
+      "tools/gate_cmd.mdk": 43,
+      "tools/gate_cmd_test.mdk": 1,
+      "tools/gate_pack.mdk": 14,
+      "tools/gate_registry.mdk": 5
+     }
+    },
+    {
+     "id": "text-kept",
+     "kind": "run",
+     "command": "grep -c '(\"name\", JString g' tools/gate_registry.mdk; grep -c 'optionOr \"\" (getString \"shares_baseline_with\" e)' tools/gate_registry.mdk",
+     "stdout": "1\n1\n"
+    }
+   ],
+   "reference": {
+    "command": "sed -i '142s/name :/gateId :/; 222s/name = name/gateId = name/' tools/gate_registry.mdk && sed -i -E 's/\\bg\\.name\\b/g.gateId/g' tools/gate_registry.mdk tools/gate_pack.mdk tools/gate_cmd.mdk tools/gate_cmd_test.mdk && sed -i '549s/g\\.gateId/g.name/' tools/gate_cmd_test.mdk"
+   }
+  },
+  {
+   "id": "change-common-signature",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 1800,
+   "prompt": "The function `entryKey` of ir/core_ir.mdk shall get a new first parameter, a `String` that names the module asking, for a trace that comes later: `entryKey : String -> CImplEntry -> String`. Its result does not depend on it yet. Every use passes the dotted name of the module it is in as a literal, so in tools/vm_run.mdk it is `entryKey \"tools.vm_run\" entry`. Update every use in the project, tests included. Functions of other modules that are also called `entryKey` stay as they are. Change nothing else.",
+   "basis": "A script that follows the import lines made the reference; the compiler accepts it, and accepts none of the uses without the new argument.",
+   "checks": [
+    {
+     "id": "compiles",
+     "kind": "run",
+     "command": "medaka check driver/medaka_cli.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "tests-compile",
+     "kind": "run",
+     "command": "for t in ir/core_ir_sexp_test.mdk backend/bc_emit_test.mdk backend/dispatch_reach_test.mdk; do medaka check $t > /tmp/o 2>&1 || exit 1; done"
+    },
+    {
+     "id": "none-missed",
+     "kind": "words",
+     "pattern": "\\bentryKey\\s+\"[\\w.]+\"",
+     "side": "missing",
+     "expected": {
+      "backend/bc_emit_impls.mdk": 3,
+      "backend/bc_emit_test.mdk": 1,
+      "backend/bc_emit_trmc.mdk": 1,
+      "backend/bc_native_exports.mdk": 5,
+      "backend/dispatch_reach.mdk": 2,
+      "backend/dispatch_reach_test.mdk": 1,
+      "backend/llvm_emit.mdk": 2,
+      "backend/package_plan.mdk": 3,
+      "ir/core_ir_lower.mdk": 2,
+      "ir/core_ir_sexp_test.mdk": 2,
+      "ir/core_opt_devirt.mdk": 1,
+      "ir/core_opt_inline.mdk": 2,
+      "ir/core_opt_static_args.mdk": 2,
+      "tools/vm_run.mdk": 2
+     }
+    },
+    {
+     "id": "none-wrong",
+     "kind": "words",
+     "pattern": "\\bentryKey\\s+\"[\\w.]+\"",
+     "side": "extra",
+     "expected": {
+      "backend/bc_emit_impls.mdk": 3,
+      "backend/bc_emit_test.mdk": 1,
+      "backend/bc_emit_trmc.mdk": 1,
+      "backend/bc_native_exports.mdk": 5,
+      "backend/dispatch_reach.mdk": 2,
+      "backend/dispatch_reach_test.mdk": 1,
+      "backend/llvm_emit.mdk": 2,
+      "backend/package_plan.mdk": 3,
+      "ir/core_ir_lower.mdk": 2,
+      "ir/core_ir_sexp_test.mdk": 2,
+      "ir/core_opt_devirt.mdk": 1,
+      "ir/core_opt_inline.mdk": 2,
+      "ir/core_opt_static_args.mdk": 2,
+      "tools/vm_run.mdk": 2
+     }
+    },
+    {
+     "id": "right-module-names",
+     "kind": "run",
+     "command": "python3 - <<'X'\nimport pathlib,re\nprint(sum(m != str(p)[:-4].replace('/','.') for p in pathlib.Path('.').rglob('*.mdk') for m in re.findall(r'\\bentryKey\\s+\"([\\w.]+)\"', p.read_text())))\nX",
+     "stdout": "0\n"
+    }
+   ],
+   "reference": {
+    "command": "cat > /tmp/r.py <<'REFERENCE'\nimport re,os,collections\ndef load(root):\n    fs={}\n    for d,_,ff in os.walk(root):\n        for f in ff:\n            if f.endswith('.mdk'): p=os.path.join(d,f); fs[os.path.relpath(p,root)]=open(p).read()\n    return fs\ndef defs(fs):\n    D=collections.defaultdict(set)\n    for p,t in fs.items():\n        for m in re.finditer(r'^(?:export\\s+)?([a-z]\\w*) :',t,re.M): D[m[1]].add(p)\n    return D\ndef fields(fs):\n    F=collections.defaultdict(list)\n    for p,t in fs.items():\n        for m in re.finditer(r'^(?:public export |export )?data (\\w+)[^=\\n]*=\\s*(?:\\w+\\s*)?\\{(.*?)\\}',t,re.M|re.S):\n            for f in re.finditer(r'(\\w+)\\s*:',m[2]): F[f[1]].append((p,m[1]))\n    return F\ndef words(fs):\n    W=collections.Counter()\n    for t in fs.values(): W.update(re.findall(r'\\w+',t))\n    return W\ndef imports(t):\n    out=[]\n    for m in re.finditer(r'^(?:export )?import ([\\w.]+?)(?:\\.\\{(.*?)\\}|\\.\\*| as (\\w+)|)(?=\\s|$)',t,re.M|re.S):\n        out.append((m[1],m[2],m[0]))\n    return out\nimport re,sys\n\nR=sys.argv[1]\nfor p,t in load(R).items():\n    if p=='ir/core_ir.mdk':\n        u=t.replace('entryKey : CImplEntry -> String\\nentryKey (CImplEntry','entryKey : String -> CImplEntry -> String\\nentryKey _ (CImplEntry').replace('\\nentryKey (CImplEntry','\\nentryKey _ (CImplEntry')\n    elif any(m=='ir.core_ir' and l and re.search(r'\\bentryKey\\b',l) for m,l,_ in imports(t)):\n        w=p[:-4].replace('/','.'); out=[];\n        end=max(t.index(raw)+len(raw) for m,l,raw in imports(t)); h,b=t[:end],t[end:]\n        b=re.sub(r'\\bmap entryKey\\b',f'map (entryKey \"{w}\")',b); b=re.sub(r'(?<![\"\\w])entryKey (?=[a-z])',f'entryKey \"{w}\" ',b); u=h+b\n    else: continue\n    open(f'{R}/{p}','w').write(u); print(p,len(re.findall(r'\\bentryKey\\s+\"[\\w.]+\"',u)))\n\nREFERENCE\npython3 /tmp/r.py ."
+   }
+  },
+  {
+   "id": "needs-an-instance",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 1800,
+   "prompt": "This is the source of a compiler. The type `Loc` of frontend/ast.mdk derives `Eq`, and that instance is going to be removed. Which declarations stop type checking because they themselves need `Eq Loc`? Consider the modules that driver/medaka_cli.mdk imports, directly or not. List top-level functions whose own body, with its `where` parts and lambdas, compares `Loc` values with `==` or `/=` or hands them to something that asks for `Eq`, also inside an option, a tuple or a list; and data types whose derived `Eq` has to compare a `Loc`. Do not list declarations that only call one of these functions or compare one of these types. Leave the files as they are; copies elsewhere are fine. End with one code block, one line per declaration, written `path/from/the/project.mdk name`.",
+   "basis": "The compiler: the instance was removed, each declaration it then reported was taken out, and the check was repeated until nothing was reported.",
+   "checks": [
+    {
+     "id": "all-found",
+     "kind": "list",
+     "item": "^\\W*((?:[\\w.]+/)*[\\w.]+\\.mdk)[:\\s]+(?:data |type |newtype )?(\\w+)",
+     "side": "missing",
+     "expected": [
+      "driver/diagnostic_value.mdk Diag",
+      "driver/diagnostic_value.mdk Fix",
+      "frontend/decl_heads.mdk isHeadBody",
+      "frontend/resolve.mdk siteOrBody",
+      "frontend/resolve.mdk spannedLine",
+      "frontend/visibility.mdk isAliasMethodImport",
+      "ir/core_opt_inline.mdk isMark",
+      "tools/lint_recursion.mdk bindsAs",
+      "tools/lint_rule_if_max_min.mdk inOrdImpl",
+      "tools/lint_rule_internal_passthrough_arm.mdk passthroughAt",
+      "tools/lint_rule_internal_passthrough_arm.mdk passthroughFix",
+      "tools/lint_rule_internal_walker_wildcard.mdk topAt",
+      "tools/lint_rule_list_as_set.mdk aliasOf",
+      "tools/lint_rule_list_as_set.mdk headFindings",
+      "tools/lint_rule_list_as_set.mdk isParam",
+      "tools/lint_rule_list_as_set.mdk ownerClause",
+      "tools/lint_rule_reslice_in_loop.mdk sameSpan",
+      "tools/lint_rule_unused_param.mdk paramFix",
+      "types/tc_mono.mdk locEq"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "^\\W*((?:[\\w.]+/)*[\\w.]+\\.mdk)[:\\s]+(?:data |type |newtype )?(\\w+)",
+     "side": "extra",
+     "expected": [
+      "driver/diagnostic_value.mdk Diag",
+      "driver/diagnostic_value.mdk Fix",
+      "frontend/decl_heads.mdk isHeadBody",
+      "frontend/resolve.mdk siteOrBody",
+      "frontend/resolve.mdk spannedLine",
+      "frontend/visibility.mdk isAliasMethodImport",
+      "ir/core_opt_inline.mdk isMark",
+      "tools/lint_recursion.mdk bindsAs",
+      "tools/lint_rule_if_max_min.mdk inOrdImpl",
+      "tools/lint_rule_internal_passthrough_arm.mdk passthroughAt",
+      "tools/lint_rule_internal_passthrough_arm.mdk passthroughFix",
+      "tools/lint_rule_internal_walker_wildcard.mdk topAt",
+      "tools/lint_rule_list_as_set.mdk aliasOf",
+      "tools/lint_rule_list_as_set.mdk headFindings",
+      "tools/lint_rule_list_as_set.mdk isParam",
+      "tools/lint_rule_list_as_set.mdk ownerClause",
+      "tools/lint_rule_reslice_in_loop.mdk sameSpan",
+      "tools/lint_rule_unused_param.mdk paramFix",
+      "types/tc_mono.mdk locEq"
+     ]
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\ndriver/diagnostic_value.mdk Diag\ndriver/diagnostic_value.mdk Fix\nfrontend/decl_heads.mdk isHeadBody\nfrontend/resolve.mdk siteOrBody\nfrontend/resolve.mdk spannedLine\nfrontend/visibility.mdk isAliasMethodImport\nir/core_opt_inline.mdk isMark\ntools/lint_recursion.mdk bindsAs\ntools/lint_rule_if_max_min.mdk inOrdImpl\ntools/lint_rule_internal_passthrough_arm.mdk passthroughAt\ntools/lint_rule_internal_passthrough_arm.mdk passthroughFix\ntools/lint_rule_internal_walker_wildcard.mdk topAt\ntools/lint_rule_list_as_set.mdk aliasOf\ntools/lint_rule_list_as_set.mdk headFindings\ntools/lint_rule_list_as_set.mdk isParam\ntools/lint_rule_list_as_set.mdk ownerClause\ntools/lint_rule_reslice_in_loop.mdk sameSpan\ntools/lint_rule_unused_param.mdk paramFix\ntypes/tc_mono.mdk locEq\n```"
+   }
+  },
+  {
+   "id": "add-severity",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 1800,
+   "prompt": "Add a third severity to this compiler: a constructor `SevNote`, after the two others of `Severity` in driver/diagnostic_value.mdk. Nothing produces a note yet, but all code that handles severities must handle it:\n- As text it is `note`, and so is its `kind`, except that a lint rule's note has the kind `lint` as a lint warning does.\n- Its number is 3 in the JSON of `check`, for editors, and where a severity is carried as a number.\n- It is neither an error nor a warning.\n- Whatever writes a severity and reads it back must give the same severity back; the lint cache writes `n`.\nNothing changes for errors and warnings. `medaka check driver/medaka_cli.mdk` must report no diagnostic that it does not report now.",
+   "basis": "The behaviour is stated in the prompt. Programs grade it: the number of diagnostics before the change, and tests of the functions concerned.",
+   "checks": [
+    {
+     "id": "no-new-diagnostics",
+     "kind": "run",
+     "command": "medaka check --json driver/medaka_cli.mdk > /tmp/o; python3 -c \"import json; print(sum(len(f['diagnostics']) for f in json.load(open('/tmp/o'))['files']))\"",
+     "stdout": "15\n"
+    },
+    {
+     "id": "text",
+     "kind": "run",
+     "command": "medaka test --filter \"text\" driver/diagnostics_test.mdk",
+     "files": {
+      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    },
+    {
+     "id": "json-code",
+     "kind": "run",
+     "command": "medaka test --filter \"json code\" driver/diagnostics_test.mdk",
+     "files": {
+      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    },
+    {
+     "id": "kind",
+     "kind": "run",
+     "command": "medaka test --filter \"kind\" driver/diagnostics_test.mdk",
+     "files": {
+      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    },
+    {
+     "id": "round-trip",
+     "kind": "run",
+     "command": "medaka test --filter \"round trip\" driver/diagnostics_test.mdk",
+     "files": {
+      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    },
+    {
+     "id": "neither-error-nor-warning",
+     "kind": "run",
+     "command": "medaka test --filter \"neither error nor warning\" driver/diagnostics_test.mdk",
+     "files": {
+      "driver/diagnostics_test.mdk": "import test.{expectEqual, expectTrue}\nimport support.diag_codes.{DiagCode(..)}\nimport driver.diagnostic_value.{Diag(..), DiagId(..), Severity(..)}\nimport driver.diagnostics.{\n  carriedSeverity, cjSevCode, diagIsError, diagIsWarn, diagKind, ppSeverity, severityOfCarried\n}\n\nnote : Diag\nnote = Diag SevNote (Coded RModuleLoad) \"m\" None None None\n\ntest \"text\" = expectEqual (\"error\", \"warning\", \"note\") (ppSeverity SevError, ppSeverity SevWarning, ppSeverity SevNote)\n\ntest \"json code\" = expectEqual (1, 2, 3) (cjSevCode SevError, cjSevCode SevWarning, cjSevCode SevNote)\n\ntest \"kind\" =\n  expectEqual\n    (\"warning\", \"note\", \"lint\")\n    (\n      diagKind SevWarning (Coded RModuleLoad),\n      diagKind SevNote (Coded RModuleLoad),\n      diagKind SevNote (LintRule \"rule-x\")\n    )\n\ntest \"round trip\" =\n  expectTrue\n    (severityOfCarried (carriedSeverity SevNote) == SevNote\n      && severityOfCarried (carriedSeverity SevWarning) == SevWarning\n      && severityOfCarried (carriedSeverity SevError) == SevError)\n\ntest \"neither error nor warning\" = expectEqual (False, False) (diagIsError note, diagIsWarn note)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    },
+    {
+     "id": "lint-cache",
+     "kind": "run",
+     "command": "medaka test tools/lint_cache_test.mdk",
+     "files": {
+      "tools/lint_cache_test.mdk": "import test.{expectTrue}\nimport support.sexp_value.{cursorOf}\nimport driver.diagnostic_value.{Severity(..)}\nimport tools.lint_cache.{encSeverity, readSeverity}\n\ntest \"cache round trip\" =\n  expectTrue\n    (readSeverity (cursorOf (encSeverity SevNote)) == SevNote\n      && readSeverity (cursorOf (encSeverity SevWarning)) == SevWarning\n      && readSeverity (cursorOf (encSeverity SevError)) == SevError)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    },
+    {
+     "id": "editor-number",
+     "kind": "run",
+     "command": "medaka test tools/lsp_diagnostics_test.mdk",
+     "files": {
+      "tools/lsp_diagnostics_test.mdk": "import test.{expectEqual}\nimport driver.diagnostic_value.{Severity(..)}\nimport tools.lsp_diagnostics.{severityCode}\n\ntest \"editor code\" = expectEqual (1, 2, 3) (severityCode SevError, severityCode SevWarning, severityCode SevNote)\n"
+     },
+     "stdout_ends": "1/1 passed\n"
+    }
+   ],
+   "reference": {
+    "command": "cat > /tmp/r.py <<'REFERENCE'\nimport sys\nR=sys.argv[1]\ndef sub(p,*prs):\n    s=open(f'{R}/{p}').read()\n    for a,b in prs: assert s.count(a)==1,(p,a,s.count(a)); s=s.replace(a,b)\n    open(f'{R}/{p}','w').write(s)\nsub('driver/diagnostic_value.mdk',('SevError | SevWarning deriving','SevError | SevWarning | SevNote deriving'))\nsub('driver/diagnostics.mdk',('ppSeverity SevWarning = \"warning\"\\n','ppSeverity SevWarning = \"warning\"\\nppSeverity SevNote = \"note\"\\n'),\n ('diagKind SevWarning code\\n  | diagIdKind code == \"lint\" = \"lint\"\\n  | otherwise = \"warning\"\\n','diagKind SevWarning code\\n  | diagIdKind code == \"lint\" = \"lint\"\\n  | otherwise = \"warning\"\\ndiagKind SevNote code\\n  | diagIdKind code == \"lint\" = \"lint\"\\n  | otherwise = \"note\"\\n'),\n ('carriedSeverity SevWarning = 2\\n','carriedSeverity SevWarning = 2\\ncarriedSeverity SevNote = 3\\n'),\n ('severityOfCarried _ = SevWarning','severityOfCarried 3 = SevNote\\nseverityOfCarried _ = SevWarning'),\n ('cjSevCode _ = 2','cjSevCode SevWarning = 2\\ncjSevCode SevNote = 3'),\n ('diagIsWarn d = not (diagIsError d)','diagIsWarn (Diag SevWarning _ _ _ _ _) = True\\ndiagIsWarn _ = False'))\nsub('tools/lint_cache.mdk',('encSeverity SevWarning = \"w\"\\n','encSeverity SevWarning = \"w\"\\nencSeverity SevNote = \"n\"\\n'),('  else if c == 119 then\\n    SevWarning\\n','  else if c == 119 then\\n    SevWarning\\n  else if c == 110 then\\n    SevNote\\n'))\nsub('tools/lsp_diagnostics.mdk',('severityCode SevWarning = 2\\n','severityCode SevWarning = 2\\nseverityCode SevNote = 3\\n'))\nsub('tools/lint_walk.mdk',('  SevWarning => False\\n','  SevWarning | SevNote => False\\n'))\n\nREFERENCE\npython3 /tmp/r.py ."
+   }
+  },
+  {
+   "id": "dispatch-table",
+   "workspace": "herald",
+   "grep_should_do": false,
+   "seconds": 1800,
+   "prompt": "Answer for this program, when main.mdk runs, which declaration supplies the method body that is entered. Name an `impl` by the line of its header, a derived instance by the line of its `deriving`, and a default method by the line of its equation in the interface. For `==`, `/=` and `<` name what supplies `eq` or `compare`.\nQ1: `banner core` in the line marked C1.\nQ2: `brief` for the team, called while Q1 runs.\nQ3: `render [\"a\", \"b\"]` in C2.\nQ4: `render [ada, olderAda]` in C3.\nQ5: `render` for one person in that list.\nQ6: `brief` for the pair in C4.\nQ7: `brief` for the option in that pair.\nQ8: comparing the two leads in C5.\nQ9: comparing the two persons in C6.\nQ10: comparing the two urgencies in C7.\nQ11: `render` for the list of tickets in C8.\nQ12: comparing two tickets while `lines` sorts them in C9.\nQ13: comparing the two owners inside the options in C10.\nQ14: `banner title` in C11.\nQ15: comparing the two urgencies in C12.\nChange nothing in the project. End with one code block of 15 lines, each written like `Q1 people.mdk:3`.",
+   "basis": "Running the program, and running copies in which single bodies were made to answer differently.",
+   "checks": [
+    {
+     "id": "all-right",
+     "kind": "list",
+     "item": "^\\W*(Q\\d+)[:\\s]+(\\w+\\.mdk:\\d+)",
+     "side": "missing",
+     "expected": [
+      "Q1 render.mdk:8",
+      "Q10 tickets.mdk:4",
+      "Q11 render.mdk:16",
+      "Q12 tickets.mdk:20",
+      "Q13 people.mdk:8",
+      "Q14 tickets.mdk:16",
+      "Q15 tickets.mdk:4",
+      "Q2 render.mdk:6",
+      "Q3 render.mdk:19",
+      "Q4 render.mdk:16",
+      "Q5 people.mdk:14",
+      "Q6 render.mdk:6",
+      "Q7 render.mdk:6",
+      "Q8 people.mdk:8",
+      "Q9 people.mdk:11"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "^\\W*(Q\\d+)[:\\s]+(\\w+\\.mdk:\\d+)",
+     "side": "extra",
+     "expected": [
+      "Q1 render.mdk:8",
+      "Q10 tickets.mdk:4",
+      "Q11 render.mdk:16",
+      "Q12 tickets.mdk:20",
+      "Q13 people.mdk:8",
+      "Q14 tickets.mdk:16",
+      "Q15 tickets.mdk:4",
+      "Q2 render.mdk:6",
+      "Q3 render.mdk:19",
+      "Q4 render.mdk:16",
+      "Q5 people.mdk:14",
+      "Q6 render.mdk:6",
+      "Q7 render.mdk:6",
+      "Q8 people.mdk:8",
+      "Q9 people.mdk:11"
+     ]
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\nQ1 render.mdk:8\nQ10 tickets.mdk:4\nQ11 render.mdk:16\nQ12 tickets.mdk:20\nQ13 people.mdk:8\nQ14 tickets.mdk:16\nQ15 tickets.mdk:4\nQ2 render.mdk:6\nQ3 render.mdk:19\nQ4 render.mdk:16\nQ5 people.mdk:14\nQ6 render.mdk:6\nQ7 render.mdk:6\nQ8 people.mdk:8\nQ9 people.mdk:11\n```"
+   }
+  },
+  {
+   "id": "affected-tests",
+   "workspace": "pds",
+   "grep_should_do": true,
+   "seconds": 1800,
+   "prompt": "This is a server written in Medaka. lib/did_key.mdk is going to change, and only the tests that can notice are to be run again. Which files test/*_test.mdk import it, directly or through other modules of the project? Change nothing. End with one code block, one path per line, written `test/name_test.mdk`.",
+   "basis": "The compiler: with a syntax error written into lib/did_key.mdk, exactly these test files no longer check. The transitive closure of the import lines gives the same list.",
+   "checks": [
+    {
+     "id": "all-found",
+     "kind": "list",
+     "item": "(?:^|[\\s/])(test/\\w+_test\\.mdk)",
+     "side": "missing",
+     "expected": [
+      "test/auth_seam_test.mdk",
+      "test/blob_routes_test.mdk",
+      "test/egress_census_test.mdk",
+      "test/lexicon_write_test.mdk",
+      "test/read_buffer_test.mdk",
+      "test/repo_tid_test.mdk",
+      "test/route_policy_test.mdk",
+      "test/session_routes_test.mdk",
+      "test/xrpc_test.mdk"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "(?:^|[\\s/])(test/\\w+_test\\.mdk)",
+     "side": "extra",
+     "expected": [
+      "test/auth_seam_test.mdk",
+      "test/blob_routes_test.mdk",
+      "test/egress_census_test.mdk",
+      "test/lexicon_write_test.mdk",
+      "test/read_buffer_test.mdk",
+      "test/repo_tid_test.mdk",
+      "test/route_policy_test.mdk",
+      "test/session_routes_test.mdk",
+      "test/xrpc_test.mdk"
+     ]
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\ntest/auth_seam_test.mdk\ntest/blob_routes_test.mdk\ntest/egress_census_test.mdk\ntest/lexicon_write_test.mdk\ntest/read_buffer_test.mdk\ntest/repo_tid_test.mdk\ntest/route_policy_test.mdk\ntest/session_routes_test.mdk\ntest/xrpc_test.mdk\n```"
+   }
+  },
+  {
+   "id": "tests-with-a-hang",
+   "workspace": "pds",
+   "grep_should_do": true,
+   "seconds": 1800,
+   "add": {
+    "test/tid_sequence_test.mdk": "{- | Sequences of revision identifiers: what a repository that commits many\n   times against one clock, or against a clock that runs behind, gets. -}\n\nimport test.{Expectation, expectEqual, expectTrue, fail}\nimport lib.tid.{Tid, tidCompare, tidEncode, tidMicros, tidNext, tidToString}\n\nstartMicros : Int\nstartMicros = 1700000000000000\n\nwithStart : (Tid -> Expectation) -> Expectation\nwithStart check = match tidEncode startMicros 5\n  Err message => fail message\n  Ok first => check first\n\n-- `count` identifiers after `prior`, each proposed at the same clock reading.\ndraw : Tid -> Int -> Result String (List Tid)\ndraw prior count =\n  if count == 0 then\n    Ok []\n  else do\n    next <- tidNext prior startMicros 5\n    map (next :: _) (draw next (count - 1))\n\n-- The first identifier at or after `target`, drawn against a stopped clock.\ndrawUntil : Int -> Tid -> Result String Tid\ndrawUntil target prior =\n  if tidMicros prior >= target then\n    Ok prior\n  else do\n    next <- tidNext prior startMicros 5\n    drawUntil target next\n\nincreasing : List Tid -> Bool\nincreasing (a :: b :: rest) = tidCompare a b == Lt && increasing (b :: rest)\nincreasing _ = True\n\ntest \"a proposal ahead of the prior identifier is taken as it is\" =\n  withStart (first =>\n    expectEqual (Ok (startMicros + 9)) (map tidMicros (tidNext first (startMicros + 9) 5)))\n\ntest \"a stopped clock still yields increasing identifiers\" =\n  withStart (first => match draw first 40\n    Err message => fail message\n    Ok rest => expectTrue (increasing (first :: rest)))\n\ntest \"a stopped clock reaches a later timestamp one step at a time\" =\n  withStart (first =>\n    expectEqual (Ok (startMicros + 40)) (map tidMicros (drawUntil (startMicros + 40) first)))\n\ntest \"a clock id change alone does not reuse the timestamp\" =\n  withStart (first =>\n    expectEqual\n      (Ok (startMicros + 1))\n      (map tidMicros (tidNext first (startMicros - 7) 6)))\n\ntest \"an identifier keeps the clock id it was proposed with\" =\n  withStart (first =>\n    expectEqual\n      (Ok 13)\n      (map (t => length (stringToChars (tidToString t))) (tidNext first (startMicros + 1) 6)))\n"
+   },
+   "replace": [
+    [
+     "lib/tid.mdk",
+     "tidEncode (tidMicros prior + 1) proposedClockId",
+     "tidEncode (tidMicros prior) proposedClockId"
+    ]
+   ],
+   "prompt": "This is a server written in Medaka. Somebody has just edited lib/tid.mdk. Run every test file test/*_test.mdk that imports it, directly or through other modules, and report. Some tests fail, and one test never ends; the other tests of its file must be reported all the same. Change nothing in the project and fix nothing. End with one code block: for each file with failing tests a line `test/name_test.mdk N`, N being the number of failing tests without the one that never ends, and a last line `HANGS` followed by the name of the test that never ends.",
+   "basis": "Running all 16 files with the edited module, each test of the file that hangs on its own; with the original module all of them pass.",
+   "checks": [
+    {
+     "id": "all-files-and-counts",
+     "kind": "list",
+     "item": "(?:^|[\\s/])(test/\\w+_test\\.mdk)[:\\s]+(\\d+)",
+     "side": "missing",
+     "expected": [
+      "test/blob_routes_test.mdk 12",
+      "test/lexicon_write_test.mdk 9",
+      "test/ratelimit_test.mdk 1",
+      "test/repo_tid_test.mdk 6",
+      "test/tid_sequence_test.mdk 2"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "(?:^|[\\s/])(test/\\w+_test\\.mdk)[:\\s]+(\\d+)",
+     "side": "extra",
+     "expected": [
+      "test/blob_routes_test.mdk 12",
+      "test/lexicon_write_test.mdk 9",
+      "test/ratelimit_test.mdk 1",
+      "test/repo_tid_test.mdk 6",
+      "test/tid_sequence_test.mdk 2"
+     ]
+    },
+    {
+     "id": "hanging-test",
+     "kind": "answer",
+     "pattern": "HANGS\\W+a stopped clock reaches a later timestamp one step at a time"
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\ntest/blob_routes_test.mdk 12\ntest/lexicon_write_test.mdk 9\ntest/ratelimit_test.mdk 1\ntest/repo_tid_test.mdk 6\ntest/tid_sequence_test.mdk 2\nHANGS a stopped clock reaches a later timestamp one step at a time\n```"
+   }
+  },
+  {
+   "id": "unused-exports",
+   "workspace": "compiler",
+   "grep_should_do": true,
+   "seconds": 1800,
+   "prompt": "Which functions and values that types/repr.mdk exports are imported or used by no other file of this project, tests and other entry points included? They could lose their `export`. Leave types and constructors out. Change nothing. End with one code block, one name per line.",
+   "basis": "The compiler: without the `export` of these 18 the program, the entry that imports every module and all 46 test files that import the module still check. Each of the other 23 is named in an import of another file.",
+   "checks": [
+    {
+     "id": "all-found",
+     "kind": "list",
+     "item": "^\\W*(\\w+)\\W*$",
+     "side": "missing",
+     "expected": [
+      "assignName",
+      "commaStr",
+      "effStr",
+      "letters",
+      "ppApp",
+      "ppAuthvarName",
+      "ppConstraint",
+      "ppConstraints",
+      "ppEffArg",
+      "ppEffAtomTy",
+      "ppFun",
+      "ppQual",
+      "ppTyFunArg",
+      "ppVar",
+      "renderConstraintCtx",
+      "renderResiduals",
+      "tupleTagArityGo",
+      "wrapIf"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "^\\W*(\\w+)\\W*$",
+     "side": "extra",
+     "expected": [
+      "assignName",
+      "commaStr",
+      "effStr",
+      "letters",
+      "ppApp",
+      "ppAuthvarName",
+      "ppConstraint",
+      "ppConstraints",
+      "ppEffArg",
+      "ppEffAtomTy",
+      "ppFun",
+      "ppQual",
+      "ppTyFunArg",
+      "ppVar",
+      "renderConstraintCtx",
+      "renderResiduals",
+      "tupleTagArityGo",
+      "wrapIf"
+     ]
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\nassignName\ncommaStr\neffStr\nletters\nppApp\nppAuthvarName\nppConstraint\nppConstraints\nppEffArg\nppEffAtomTy\nppFun\nppQual\nppTyFunArg\nppVar\nrenderConstraintCtx\nrenderResiduals\ntupleTagArityGo\nwrapIf\n```"
+   }
+  }
+ ],
+ "pilots": [
+  {
+   "id": "pilot-rename",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 900,
+   "prompt": "Rename the function `bindName` of ir/core_walk.mdk to `boundName` everywhere in this project, tests and other entry points included. Functions of other modules that are also called `bindName` keep their name. Change nothing else.",
+   "basis": "A script that follows the import lines and their aliases made the reference; the compiler accepts the result, and no use of the old name is left that it resolves to ir.core_walk.",
+   "checks": [
+    {
+     "id": "compiles",
+     "kind": "run",
+     "command": "medaka check driver/medaka_cli.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "tests-compile",
+     "kind": "run",
+     "command": "medaka check ir/core_walk_test.mdk > /tmp/o 2>&1"
+    },
+    {
+     "id": "none-missed",
+     "kind": "words",
+     "pattern": "\\bboundName\\b",
+     "side": "missing",
+     "expected": {
+      "backend/global_plan_test.mdk": 2,
+      "ir/core_opt_lift.mdk": 12,
+      "ir/core_opt_lift_test.mdk": 3,
+      "ir/core_opt_static_args.mdk": 7,
+      "ir/core_opt_static_args_test.mdk": 2,
+      "ir/core_opt_unfold_test.mdk": 2,
+      "ir/core_pass_test.mdk": 2,
+      "ir/core_specialize.mdk": 4,
+      "ir/core_specialize_test.mdk": 5,
+      "ir/core_walk.mdk": 3
+     }
+    },
+    {
+     "id": "none-wrong",
+     "kind": "words",
+     "pattern": "\\bboundName\\b",
+     "side": "extra",
+     "expected": {
+      "backend/global_plan_test.mdk": 2,
+      "ir/core_opt_lift.mdk": 12,
+      "ir/core_opt_lift_test.mdk": 3,
+      "ir/core_opt_static_args.mdk": 7,
+      "ir/core_opt_static_args_test.mdk": 2,
+      "ir/core_opt_unfold_test.mdk": 2,
+      "ir/core_pass_test.mdk": 2,
+      "ir/core_specialize.mdk": 4,
+      "ir/core_specialize_test.mdk": 5,
+      "ir/core_walk.mdk": 3
+     }
+    }
+   ],
+   "reference": {
+    "command": "cat > /tmp/r.py <<'REFERENCE'\nimport re,os,collections\ndef load(root):\n    fs={}\n    for d,_,ff in os.walk(root):\n        for f in ff:\n            if f.endswith('.mdk'): p=os.path.join(d,f); fs[os.path.relpath(p,root)]=open(p).read()\n    return fs\ndef defs(fs):\n    D=collections.defaultdict(set)\n    for p,t in fs.items():\n        for m in re.finditer(r'^(?:export\\s+)?([a-z]\\w*) :',t,re.M): D[m[1]].add(p)\n    return D\ndef fields(fs):\n    F=collections.defaultdict(list)\n    for p,t in fs.items():\n        for m in re.finditer(r'^(?:public export |export )?data (\\w+)[^=\\n]*=\\s*(?:\\w+\\s*)?\\{(.*?)\\}',t,re.M|re.S):\n            for f in re.finditer(r'(\\w+)\\s*:',m[2]): F[f[1]].append((p,m[1]))\n    return F\ndef words(fs):\n    W=collections.Counter()\n    for t in fs.values(): W.update(re.findall(r'\\w+',t))\n    return W\ndef imports(t):\n    out=[]\n    for m in re.finditer(r'^(?:export )?import ([\\w.]+?)(?:\\.\\{(.*?)\\}|\\.\\*| as (\\w+)|)(?=\\s|$)',t,re.M|re.S):\n        out.append((m[1],m[2],m[0]))\n    return out\nimport re,sys,os,json\n\nroot,mod,old,new=sys.argv[1:5]; own=mod.replace('.','/')+'.mdk'\nfor p,t in load(root).items():\n    al=[];named=False\n    for m,l,raw in imports(t):\n        if m==mod:\n            if l and re.search(rf'\\b{old}\\b',l): named=True\n            a=re.search(r' as (\\w+)$',raw); al+= [a[1]] if a else []\n    al.append(''.join(x.title() for x in mod.split('.')[-1].split('_')))\n    u=t\n    if p==own or named: u=re.sub(rf'(?<![\\w.]){old}\\b',new,u)\n    for a in al: u=re.sub(rf'\\b{a}\\.{old}\\b',f'{a}.{new}',u)\n    if u!=t: open(os.path.join(root,p),'w').write(u); print(p,len(re.findall(rf'\\b{new}\\b',re.sub(r'--.*','',u))))\n\nREFERENCE\npython3 /tmp/r.py . ir.core_walk bindName boundName"
+   }
+  },
+  {
+   "id": "pilot-instance",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 900,
+   "prompt": "This is the source of a compiler. The type `DiagId` of driver/diagnostic_value.mdk derives `Eq`, and that instance is going to be removed. Which declarations stop type checking because they themselves need `Eq DiagId`? Consider the modules that driver/medaka_cli.mdk imports, directly or not. List top-level functions whose own body, with its `where` parts and lambdas, compares `DiagId` values with `==` or `/=` or hands them to something that asks for `Eq`, also inside an option, a tuple or a list; and data types whose derived `Eq` has to compare a `DiagId`. Do not list declarations that only call one of these functions or compare one of these types. Leave the files as they are; copies elsewhere are fine. End with one code block, one line per declaration, written `path/from/the/project.mdk name`.",
+   "basis": "As for needs-an-instance.",
+   "checks": [
+    {
+     "id": "all-found",
+     "kind": "list",
+     "item": "^\\W*((?:[\\w.]+/)*[\\w.]+\\.mdk)[:\\s]+(?:data |type |newtype )?(\\w+)",
+     "side": "missing",
+     "expected": [
+      "driver/diagnostic_value.mdk Diag",
+      "tools/lsp_diagnostics.mdk parseDiagnosticJson"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "^\\W*((?:[\\w.]+/)*[\\w.]+\\.mdk)[:\\s]+(?:data |type |newtype )?(\\w+)",
+     "side": "extra",
+     "expected": [
+      "driver/diagnostic_value.mdk Diag",
+      "tools/lsp_diagnostics.mdk parseDiagnosticJson"
+     ]
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\ndriver/diagnostic_value.mdk Diag\ntools/lsp_diagnostics.mdk parseDiagnosticJson\n```"
+   }
+  },
+  {
+   "id": "pilot-affected",
+   "workspace": "pds",
+   "grep_should_do": true,
+   "seconds": 900,
+   "prompt": "This is a server written in Medaka. lib/pbkdf2.mdk is going to change, and only the tests that can notice are to be run again. Which files test/*_test.mdk import it, directly or through other modules of the project? Change nothing. End with one code block, one path per line, written `test/name_test.mdk`.",
+   "basis": "The compiler: with a syntax error written into lib/pbkdf2.mdk, exactly these test files no longer check. The transitive closure of the import lines gives the same list.",
+   "checks": [
+    {
+     "id": "all-found",
+     "kind": "list",
+     "item": "(?:^|[\\s/])(test/\\w+_test\\.mdk)",
+     "side": "missing",
+     "expected": [
+      "test/auth_seam_test.mdk",
+      "test/blob_routes_test.mdk",
+      "test/credential_test.mdk",
+      "test/egress_census_test.mdk",
+      "test/field_test.mdk",
+      "test/lexicon_write_test.mdk",
+      "test/read_buffer_test.mdk",
+      "test/repo_tid_test.mdk",
+      "test/route_policy_test.mdk",
+      "test/scalar_test.mdk",
+      "test/server_core_test.mdk",
+      "test/session_routes_test.mdk",
+      "test/xrpc_test.mdk"
+     ]
+    },
+    {
+     "id": "none-wrong",
+     "kind": "list",
+     "item": "(?:^|[\\s/])(test/\\w+_test\\.mdk)",
+     "side": "extra",
+     "expected": [
+      "test/auth_seam_test.mdk",
+      "test/blob_routes_test.mdk",
+      "test/credential_test.mdk",
+      "test/egress_census_test.mdk",
+      "test/field_test.mdk",
+      "test/lexicon_write_test.mdk",
+      "test/read_buffer_test.mdk",
+      "test/repo_tid_test.mdk",
+      "test/route_policy_test.mdk",
+      "test/scalar_test.mdk",
+      "test/server_core_test.mdk",
+      "test/session_routes_test.mdk",
+      "test/xrpc_test.mdk"
+     ]
+    },
+    {
+     "id": "unchanged",
+     "kind": "unchanged"
+    }
+   ],
+   "reference": {
+    "answer": "```\ntest/auth_seam_test.mdk\ntest/blob_routes_test.mdk\ntest/credential_test.mdk\ntest/egress_census_test.mdk\ntest/field_test.mdk\ntest/lexicon_write_test.mdk\ntest/read_buffer_test.mdk\ntest/repo_tid_test.mdk\ntest/route_policy_test.mdk\ntest/scalar_test.mdk\ntest/server_core_test.mdk\ntest/session_routes_test.mdk\ntest/xrpc_test.mdk\n```"
+   }
+  },
+  {
+   "id": "pilot-constructor",
+   "workspace": "compiler",
+   "grep_should_do": false,
+   "seconds": 900,
+   "prompt": "Add a third constructor `Advisory` to `Ratchet` in tools/lint_core.mdk, after the two others. As text it is `advisory`; everywhere else it is treated as `Baselined` is. `medaka check driver/medaka_cli.mdk` must report no diagnostic that it does not report now.",
+   "basis": "Stated in the prompt.",
+   "checks": [
+    {
+     "id": "no-new-diagnostics",
+     "kind": "run",
+     "command": "medaka check --json driver/medaka_cli.mdk > /tmp/o; python3 -c \"import json; print(sum(len(f['diagnostics']) for f in json.load(open('/tmp/o'))['files']))\"",
+     "stdout": "15\n"
+    },
+    {
+     "id": "added",
+     "kind": "file",
+     "path": "tools/lint_core.mdk",
+     "pattern": "\\bAdvisory\\b"
+    }
+   ],
+   "reference": {
+    "command": "sed -i 's/Gated | Baselined deriving/Gated | Baselined | Advisory deriving/' tools/lint_core.mdk && sed -i 's/^ratchetText Baselined = .*/&\\nratchetText Advisory = \"advisory\"/' tools/lint_cmd.mdk && sed -i 's/^  Baselined => \\[/  Baselined | Advisory => [/' tools/lint_registry.mdk"
+   }
+  }
+ ]
+}

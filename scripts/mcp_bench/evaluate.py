@@ -10,7 +10,7 @@
 Everything it reads and writes besides the task files is under --root:
 
     install/old, install/service    the toolchain on PATH; the installed agent service
-    compiler/                       the compiler sources that some tasks work on
+    compiler/, pds/                 the source trees that some tasks work on
     results/<label>/<run>/          transcript.jsonl, result.json, the final workspace's changes
 
 It needs root and systemd, because a trial is a transient systemd unit. The unit has an
@@ -39,6 +39,7 @@ SECONDS, DOLLARS, MEMORY = 900, 1.25, "6G"
 BUILTIN = "Bash,Read,Grep,Glob,Edit,Write"
 API_HOSTS = {"api.anthropic.com"}
 PROJECT = "/home/dev/project"
+TREES = ("compiler", "pds")
 SYSTEM_DIRS = {"bin", "boot", "dev", "etc", "home", "lib", "lib64", "media", "mnt", "opt", "proc",
                "root", "run", "sbin", "srv", "sys", "tmp", "usr", "var"}
 # The same in every arm. It says where things are and does not mention MCP.
@@ -83,20 +84,31 @@ def load_tasks():
                    for c in t["controls"]]
         tasks.append({"id": t["id"], "suite": "m0", "workspace": t["files"], "checks": [], "rubric": rubric,
                       "prompt": f"{t['prompt']}\n\nAlso answer:\n{questions}"})
+    harder = json.loads((HERE / "evaluation_tasks_2.json").read_text())
     for t in realistic["tasks"]:
         tasks.append({"suite": "realistic", "rubric": [], **t})
-    return tasks, realistic["projects"]
+    for t in harder["tasks"]:
+        tasks.append({"suite": "harder", "rubric": [], **t})
+    for t in harder["pilots"]:
+        tasks.append({"suite": "pilot", "rubric": [], **t})
+    return tasks, realistic["projects"] | harder["projects"]
 
 
 def materialize(task, projects, root, work):
     space = task["workspace"]
-    if space == "compiler":
-        shutil.copytree(root / "compiler", work)
-        return
-    work.mkdir(parents=True)
-    for name, text in (projects[space] if isinstance(space, str) else space).items():
+    if space in TREES:
+        shutil.copytree(root / space, work)
+        files = {}
+    else:
+        work.mkdir(parents=True)
+        files = projects[space] if isinstance(space, str) else space
+    for name, text in (files | task.get("add", {})).items():
         (work / name).parent.mkdir(parents=True, exist_ok=True)
         (work / name).write_text(text)
+    for name, old, new in task.get("replace", []):
+        text = (work / name).read_text()
+        assert text.count(old) == 1, (name, old)
+        (work / name).write_text(text.replace(old, new))
 
 
 def relay(path):
@@ -182,11 +194,16 @@ def snapshot(work):
             if p.is_file() and not p.is_symlink() and ".medaka" not in p.parts}
 
 
+def code_of(text):
+    """Medaka source without its comments."""
+    return re.sub(r"\{-.*?-\}", "", re.sub(r"--.*", "", text), flags=re.S)
+
+
 def grade(args, task, before, after, answer, name):
-    """The criteria a program can decide: a list of (id, passed, detail)."""
+    """The criteria a program can decide. `count` says how many places a failed one is about."""
     verdicts = []
     for number, check in enumerate(task["checks"]):
-        kind, detail = check["kind"], ""
+        kind, detail, count = check["kind"], "", {}
         if kind == "answer":
             passed = bool(re.search(check["pattern"], answer.replace("`", "").replace("*", "").strip(), re.M | re.I))
         elif kind == "unchanged":
@@ -200,6 +217,22 @@ def grade(args, task, before, after, answer, name):
             given = {f"{path.removeprefix(PROJECT + '/')}:{line}" for path, line in given}
             wrong = set(check["expected"]) - given if check["side"] == "missing" else given - set(check["expected"])
             passed, detail = bool(given) and not wrong, " ".join(sorted(wrong))
+        elif kind == "list":
+            blocks = re.findall(r"```\w*\n(.*?)```", answer, re.S)
+            given = {" ".join(m.groups()).removeprefix(PROJECT + "/")
+                     for m in re.finditer(check["item"], blocks[-1] if blocks else answer, re.M)}
+            expected = set(check["expected"])
+            wrong = expected - given if check["side"] == "missing" else given - expected
+            passed, detail = bool(given) and not wrong, "\n".join(sorted(wrong))
+            count = {"count": len(wrong), "of": len(expected)}
+        elif kind == "words":
+            found = {path: len(re.findall(check["pattern"], code_of(data.decode(errors="replace"))))
+                     for path, data in after.items() if path.endswith(".mdk")}
+            sign = 1 if check["side"] == "missing" else -1
+            wrong = {path: n for path in found.keys() | check["expected"].keys()
+                     if (n := sign * (check["expected"].get(path, 0) - found.get(path, 0))) > 0}
+            passed, detail = not wrong, " ".join(f"{path}:{n}" for path, n in sorted(wrong.items()))
+            count = {"count": sum(wrong.values()), "of": sum(check["expected"].values())}
         elif kind == "run":
             with tempfile.TemporaryDirectory(dir=args.root / "run") as scratch:
                 work = pathlib.Path(scratch) / "work"
@@ -215,13 +248,38 @@ def grade(args, task, before, after, answer, name):
             if "stdout_ends" in check:
                 passed = passed and done.stdout.endswith(check["stdout_ends"])
             detail = "" if passed else (f"exit {done.returncode}\n" + done.stdout[-1500:] + done.stderr[-1500:])
-        verdicts.append({"id": check["id"], "by": "program", "passed": passed, "detail": detail})
+        verdicts.append({"id": check["id"], "by": "program", "passed": passed, "detail": detail, **count})
     return verdicts
+
+
+def secrets():
+    """The strings of the CLI's credentials file, whole and in pieces."""
+    found = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            for one in value.values():
+                walk(one)
+        elif isinstance(value, str) and len(value) >= 20:
+            found.extend([value, *(value[i:i + 24] for i in range(0, len(value) - 23, 24))])
+
+    walk(json.loads(CREDENTIALS.read_text()))
+    return found
+
+
+def without_secrets(path):
+    """Removes the credentials' strings from a file; says whether there were any."""
+    text = clean = path.read_text(errors="replace")
+    for secret in secrets():
+        clean = clean.replace(secret, "[credential removed]")
+    if clean != text:
+        path.write_text(clean)
+    return clean != text
 
 
 def read_transcript(path):
     """What the CLI's stream says about a run."""
-    calls, errors, tools, server, final = {}, 0, [], [], {}
+    calls, errors, tools, server, final, used = {}, 0, [], [], {}, {}
     pending, denied = {}, 0
     for line in path.read_text(errors="replace").splitlines():
         try:
@@ -232,6 +290,8 @@ def read_transcript(path):
             tools, server = event.get("tools", []), event.get("mcp_servers", [])
         elif event.get("type") == "result":
             final = event
+        elif event.get("type") == "assistant":
+            used[event["message"]["id"]] = event["message"].get("usage", {})
         for block in (event.get("message") or {}).get("content") or []:
             if not isinstance(block, dict):
                 continue
@@ -240,7 +300,9 @@ def read_transcript(path):
                 pending[block["id"]] = block["name"]
             elif block.get("type") == "tool_result" and block.get("is_error"):
                 errors += 1
-    usage = final.get("usage", {})
+    # A run that was stopped has no result event; its messages still say what it used up to then.
+    usage = final.get("usage") or {key: sum(u.get(key) or 0 for u in used.values()) for key in (
+        "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
     return {
         "answer": final.get("result") or "", "ended": final.get("subtype", "no result"),
         "turns": final.get("num_turns"), "cost_usd": final.get("total_cost_usd"),
@@ -268,16 +330,20 @@ def spent(root):
     return total
 
 
-def wait_for_room(args):
+def wait_for_room(args, seconds):
     """Waits until the box is quiet enough and the CLI's sign-in outlasts a trial."""
     while True:
         left = json.loads(CREDENTIALS.read_text())["claudeAiOauth"]["expiresAt"] / 1000 - time.time()
-        if left < SECONDS + 900:
+        if left < seconds + 120:
             # A call outside the sandbox lets the CLI renew its own sign-in; a trial cannot write it.
             print(f"sign-in ends in {left:.0f}s, waiting for the CLI to renew it", flush=True)
         elif os.getloadavg()[0] < args.max_load:
             return
         time.sleep(20)
+
+
+def mark(verdict):
+    return ("+" if verdict["passed"] else "-") + verdict["id"] + (f"({verdict['count']})" if verdict.get("count") else "")
 
 
 def trial(args, task, projects, arm, repetition):
@@ -294,7 +360,7 @@ def trial(args, task, projects, arm, repetition):
         print(f"not started, budget: {name}", flush=True)
         return
     try:
-        wait_for_room(args)
+        wait_for_room(args, task.get("seconds", SECONDS))
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
         with tempfile.TemporaryDirectory(dir=args.root / "run") as scratch:
@@ -304,18 +370,22 @@ def trial(args, task, projects, arm, repetition):
             with open(out / "transcript.jsonl", "w") as transcript:
                 done = sandbox(args.root, f"{args.label}-{name}", work,
                                claude(task["prompt"], ["--append-system-prompt", PREAMBLE], arm),
-                               seconds=SECONDS, model=True, service=arm == "service", stdout=transcript)
+                               seconds=task.get("seconds", SECONDS), model=True, service=arm == "service", stdout=transcript)
             wall = time.time() - begun
             after = snapshot(work)
+        leaked = without_secrets(out / "transcript.jsonl")
         seen = read_transcript(out / "transcript.jsonl")
         changed = {k: after[k].decode(errors="replace") for k in after if before.get(k) != after[k]}
         verdicts = grade(args, task, before, after, seen["answer"], f"{args.label}-{name}")
         result = {"run": name, "task": task["id"], "suite": task["suite"], "arm": arm, "repetition": repetition,
                   "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(begun)), "wall_seconds": round(wall, 1),
-                  "load": round(load, 1), "exit": done.returncode, "stderr": done.stderr[-2000:], **seen,
+                  "load": round(load, 1), "exit": done.returncode, "stderr": done.stderr[-2000:], "credentials_seen": leaked, **seen,
                   "deleted": sorted(before.keys() - after.keys()), "changed": changed, "verdicts": verdicts}
-        (out / "result.json").write_text(json.dumps(result, indent=1))
-        marks = " ".join(("+" if v["passed"] else "-") + v["id"] for v in verdicts)
+        (out / "result.part").write_text(json.dumps(result, indent=1))
+        if without_secrets(out / "result.part") or leaked:
+            print(f"credentials seen and removed: {name}", flush=True)
+        (out / "result.part").rename(out / "result.json")
+        marks = " ".join(mark(v) for v in verdicts)
         print(f"{name}: {seen['ended']} {wall:.0f}s {seen['turns']} turns ${seen['cost_usd'] or 0:.3f} {marks}", flush=True)
     finally:
         with args.lock:
@@ -332,6 +402,9 @@ def run(args, tasks, projects):
             arms = list(args.arms)
             order.shuffle(arms)
             queue += [(task, arm, repetition) for arm in arms]
+    if args.mix:
+        queue = [(task, arm, repetition) for task in tasks for arm, repetitions in args.mix for repetition in repetitions]
+        order.shuffle(queue)
     args.lock, args.running = threading.Lock(), 0
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         waiting = [pool.submit(trial, args, task, projects, arm, repetition) for task, arm, repetition in queue]
@@ -401,7 +474,9 @@ def report(args, tasks, _projects):
         if judged.exists():
             row["verdicts"] += json.loads(judged.read_text())["verdicts"]
         wanted = next(len(t["checks"]) + len(t["rubric"]) for t in tasks if t["id"] == row["task"])
-        row["correct"] = all(v["passed"] for v in row["verdicts"]) if len(row["verdicts"]) == wanted else None
+        # A run that was stopped by a limit has not delivered, whatever its files say.
+        row["correct"] = (row["ended"] == "success" and all(v["passed"] for v in row["verdicts"])
+                          if len(row["verdicts"]) == wanted else None)
         row["changed"] = sorted(row["changed"])
         for key in ("stderr", "servers", "tools_offered"):
             row.pop(key)
@@ -414,11 +489,18 @@ def report(args, tasks, _projects):
         def mean(key):
             values = [r[key] for r in some if r[key] is not None]
             return sum(values) / len(values) if values else 0
-        tokens = sum(mean(k) for k in ("input_tokens", "cache_write_tokens", "cache_read_tokens"))
+
+        def ranged(values, scale, digits):
+            values = [v / scale for v in values]
+            text = f"{sum(values) / len(values):.{digits}f}"
+            return text if len(some) == 1 or label.startswith("all ") else (
+                f"{text} ({min(values):.{digits}f}–{max(values):.{digits}f})")
+        tokens = [sum(r[k] or 0 for k in ("input_tokens", "cache_write_tokens", "cache_read_tokens")) for r in some]
+        wall, output = [r["wall_seconds"] for r in some], [r["output_tokens"] or 0 for r in some]
         mcp = sum(n for r in some for tool, n in r["calls"].items() if tool.startswith("mcp__")) / len(some)
         calls = sum(sum(r["calls"].values()) for r in some) / len(some)
-        print(f"| {label} | {sum(r['correct'] is True for r in some)}/{len(some)} | {mean('wall_seconds'):.0f} | "
-              f"{mean('turns'):.1f} | {tokens / 1000:.0f} | {mean('output_tokens') / 1000:.1f} | "
+        print(f"| {label} | {sum(r['correct'] is True for r in some)}/{len(some)} | {ranged(wall, 1, 0)} | "
+              f"{mean('turns'):.1f} | {ranged(tokens, 1000, 0)} | {ranged(output, 1000, 1)} | "
               f"{mean('cost_usd'):.3f} | {calls:.1f} | {mcp:.1f} | {sum(r['tool_errors'] for r in some)} |")
 
     print("| task, arm | correct | wall s | turns | input k | output k | $ | calls | MCP calls | tool errors |")
@@ -428,7 +510,7 @@ def report(args, tasks, _projects):
             some = [r for r in rows if r["task"] == task["id"] and r["arm"] == arm]
             if some:
                 line(f"{task['id']}, {arm}", some)
-    for suite in ("m0", "realistic"):
+    for suite in ("m0", "realistic", "harder"):
         for arm in SERVERS:
             some = [r for r in rows if r["suite"] == suite and r["arm"] == arm]
             if some:
@@ -450,7 +532,7 @@ def check(args, tasks, projects):
                     done = sandbox(args.root, "reference", work, ["/bin/sh", "-c", solution["command"]], seconds=120)
                     assert done.returncode == 0, done.stderr
                 verdicts = grade(args, task, before, snapshot(work), solution.get("answer", ""), f"check-{task['id']}")
-                print(label, task["id"], " ".join(("+" if v["passed"] else "-") + v["id"] for v in verdicts))
+                print(label, task["id"], " ".join(mark(v) for v in verdicts))
                 for v in verdicts:
                     if label == "reference" and not v["passed"]:
                         print(v["detail"])
@@ -486,6 +568,9 @@ def main():
     parser.add_argument("--label", default="main", help="the directory of these results")
     parser.add_argument("--arms", type=lambda s: s.split(","), default=["shell", "old"])
     parser.add_argument("--reps", type=lambda s: [int(n) for n in s.split(",")], default=[1])
+    parser.add_argument("--mix", type=lambda s: [(arm, [int(n) for n in reps.split(",")]) for arm, reps in (
+        part.split(":") for part in s.split("/"))],
+        help="instead of --arms and --reps: repetitions by arm, shuffled together, as shell:4,5,6/service:1,2,3")
     parser.add_argument("--tasks", type=lambda s: s.split(","))
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--seed", type=int, default=4777)
@@ -495,7 +580,9 @@ def main():
     args = parser.parse_args()
     tasks, projects = load_tasks()
     if args.tasks:
-        tasks = [t for t in tasks if t["id"] in args.tasks]
+        tasks = [t for t in tasks if t["id"] in args.tasks or t["suite"] in args.tasks]
+    else:
+        tasks = [t for t in tasks if t["suite"] != "pilot"]
     (args.root / "run").mkdir(parents=True, exist_ok=True)
     if args.verb in ("run", "judge", "isolation"):
         (args.root / "relay.sock").unlink(missing_ok=True)

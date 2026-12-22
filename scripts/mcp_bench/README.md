@@ -245,3 +245,26 @@ six repetitions of each task and arm; repetitions 1 to 3 of the shell and old ar
 and 4 to 6 of them interleaved with all six of the service arm, whose build comes later.
 Pilot runs are not counted. Of the M0 tasks, text search was expected to do as well on
 all but `worktree-validation`, which is about neither.
+
+`evaluation_tasks_2.json` is a second set of nine tasks. It was written after the shell
+and old arms had solved almost all of the first set, which left nothing to tell the arms
+apart, and before the service arm ran on anything. The first set was not changed. Eight
+of the nine tasks work on whole source trees: `compiler/`, and `pds/`, the server of this
+repository without its scripts and without the tests that need them.
+
+- Every criterion of this set is graded by a program. A failed one records how many places
+  were missed or wrong, so a run that found 17 of 19 differs from one that found none.
+- Four pilot tasks of the same kinds on other names (`pilots` in the file) were run once,
+  in the shell arm only, to see how hard and how dear such tasks are.
+- `considered_and_dropped` lists the tasks that were not used, with the reason.
+- A trial of this set may take 1800 seconds instead of 900. The two pilots that edit the
+  compiler had the right files but were still checking them when their 900 seconds ended.
+- A run that a limit stopped counts as not solved in every set, even if its files are
+  right; its criteria are still recorded. No run of the first set was stopped.
+- Repetitions are planned as for the first set. `run --mix
+  shell:4,5,6/old:4,5,6/service:1,2,3,4,5,6` shuffles repetitions that differ by arm
+  into one queue.
+
+The CLI's credentials file is readable in a trial. After each trial `run` compares the
+transcript and the result with the strings in that file, replaces any it finds, and says
+so in the result (`credentials_seen`).
