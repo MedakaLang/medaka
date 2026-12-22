@@ -7,7 +7,7 @@ import json.{Json(..), asArray, asString, get}
 import map.{Map}
 import map as M
 import string as Str
-import supervisor.{Route(..), Slot, sourceDigest}
+import supervisor.{Route(..), Slot, wholeDigest}
 import test_report.{Failure(..), FileResult(..), Verdict(..), withFailuresUpTo}
 import test_report as Report
 import time.duration.{Duration, seconds}
@@ -203,7 +203,7 @@ seenNow job path seen =
   let stamp = fileStamp path
   if isSome stamp && stamp == seen.stamp then
     seen
-  else if sourceDigest path == Some seen.digest then
+  else if wholeDigest path == Some seen.digest then
     { seen | stamp = stamp }
   else
     noteChanged job path

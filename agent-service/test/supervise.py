@@ -45,8 +45,11 @@ if sys.argv[1] == 'test':
     with open(os.path.join(HERE, 'tests'), 'a') as log:
         log.write(json.dumps({'pid': os.getpid(), 'args': sys.argv[1:-1], 'file': path, 'at': time.monotonic(),
                               'tmp': os.environ['TMPDIR'], 'seed': os.environ['MEDAKA_SEED']}) + '\n')
+    if word == 'idle':
+        # Needs nothing, so it goes on when its directory is gone.
+        time.sleep(300)
     open(os.path.join(os.environ['TMPDIR'], 'left-behind'), 'w').close()
-    if word != 'silent':
+    if word not in ('silent', 'mute'):
         # As the real one: a run that has not finished cannot speak for its emitter.
         done = word not in ('hang', 'stubborn', 'crash')
         with open(os.environ['MEDAKA_TEST_RECORD'], 'w') as record:
@@ -54,7 +57,7 @@ if sys.argv[1] == 'test':
                        'selected': {'doctests': 0, 'properties': 0, 'tests': number},
                        'read': [{'path': path, 'sha256': hashlib.sha256(text.encode()).hexdigest()}],
                        'identity': {'build': NAME, 'sources': {'state': %(state)r}, 'emitter': {'state': (%(emitter)r or 'matching') if done else 'unknown'}}}, record)
-    if word in ('hang', 'stubborn', 'crash'):
+    if word in ('hang', 'stubborn', 'crash', 'mute'):
         child = subprocess.Popen(['sleep', '300'])
         with open(os.path.join(HERE, 'child'), 'w') as log:
             log.write(str(child.pid))
@@ -1096,7 +1099,7 @@ def test_jobs(bench):
     assert done['tests'] == dict(selected=2, executed=2, passed=2, failed=0, knownRed=0, skipped=0, unreported=0), done
     assert done['compiler'] == 'matching' and 'remarks' not in done, done
     run, = runs(root)
-    assert run['args'] == ['test', '--json', '--engines=native', '--filter=test'] and run['seed'] == '7', run
+    assert run['args'] == ['test', '--json', '--engines=native', '--seed=7', '--filter=test'] and run['seed'] == '7', run
     assert run['pid'] not in pids(root), run
 
     def outcome(*paths, **more):
@@ -1144,6 +1147,12 @@ def edited_sources(bench):
     assert later['verdict'] == 'passed' and 'changedSince' not in later, later
     Path(quick).write_text('ok 2')
     assert client.job('status', job=later['job'])['changedSince'] == [quick]
+    # One too long for the digests a call's answer lists.
+    Path(quick).write_text('ok 1\n' + '-' * 5000000)
+    large = client.job('start', paths=[quick], wait=20)
+    assert large['verdict'] == 'passed' and 'changedSince' not in large, large
+    Path(quick).write_text('ok 1\n' + '+' * 5000000)
+    assert client.job('status', job=large['job'])['changedSince'] == [quick]
     client.finish()
 
 
@@ -1166,6 +1175,14 @@ def cancelled_job(bench):
         assert gone['compiler'] == 'matching', gone
         assert client.job('cancel', job=begun['job'])['verdict'] == 'cancelled'
         (root / 'child').unlink()
+    # Stopped before it could say what it selected.
+    mute, = suite(root, 'mute 1')
+    begun = client.job('start', paths=[mute])
+    await_file(root / 'child')
+    gone = client.job('cancel', job=begun['job'])
+    assert gone['partial'] and gone['files'][0]['selected'] is None and gone['files'][0]['executed'] is None, gone
+    assert any('did not say how many tests' in remark for remark in gone['remarks']), gone
+    (root / 'child').unlink()
     # A client that gives up the call that starts a job never learns the job's name.
     call = client.start('medaka_test_job', action='start', paths=[hang], wait=60)
     child = int(await_file(root / 'child'))
@@ -1173,6 +1190,67 @@ def cancelled_job(bench):
     await_dead([child], timeout=3)
     # The calls of the same checkout went on in the same compiler.
     assert text(client.check(root, 'x')) == 'cancel-job:x' and len(pids(root)) == 1
+    client.finish()
+
+
+# Holds a launch back just before its process is made, when giving it up has missed its chance to prevent that.
+SLOW_LAUNCH = r'''
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <signal.h>
+#include <time.h>
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
+  int (*real)(int, const sigset_t *, sigset_t *) = dlsym(RTLD_NEXT, "pthread_sigmask");
+  if (how == SIG_BLOCK && set && sigismember(set, SIGTERM) == 1 && sigismember(set, SIGSEGV) == 1) {
+    struct timespec pause = {0, 300000000};
+    nanosleep(&pause, NULL);
+  }
+  return real(how, set, old);
+}
+'''
+
+
+def running_from(root):
+    """The processes of a checkout's compiler, whether or not they have said anything."""
+    found = []
+    for entry in Path('/proc').iterdir():
+        try:
+            if entry.name.isdigit() and str(root / 'medaka').encode() in (entry / 'cmdline').read_bytes().split(b'\0'):
+                found.append(int(entry.name))
+        except OSError:
+            pass
+    return found
+
+
+def slow_launch(bench):
+    """A launch that is given up before its process exists leaves none, be it a job's or a worker's."""
+    root = bench.fake('slow-launch')
+    idle, = suite(root, 'idle 1')
+    shim = bench.tmp / 'slow-launch.so'
+    shim.with_suffix('.c').write_text(SLOW_LAUNCH)
+    subprocess.run(['clang', '-shared', '-fPIC', str(shim.with_suffix('.c')), '-ldl', '-o', str(shim)], check=True)
+    client = Client(bench.install(), root, environment={'TMPDIR': str(bench.tmp / 'scratch'), 'LD_PRELOAD': str(shim)})
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+
+    def cancel_job():
+        begun = client.job('start', paths=[idle])
+        time.sleep(0.1)
+        gone = client.job('cancel', job=begun['job'])
+        assert gone['verdict'] == 'cancelled' and job_scratch(bench) == [], gone
+
+    def cancel_call():
+        call = client.start('medaka_check', workspace=str(root), source='x')
+        time.sleep(0.1)
+        client.write({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': call}})
+
+    for give_up in (cancel_job, cancel_call):
+        give_up()
+        time.sleep(0.7)
+        left = running_from(root)
+        for pid in left:
+            os.killpg(pid, signal.SIGKILL)
+        assert left == [] and job_scratch(bench) == [], f'{give_up.__name__} left {left} {job_scratch(bench)}'
+    assert text(client.check(root, 'x')) == 'slow-launch:x'
     client.finish()
 
 
@@ -1209,9 +1287,20 @@ def bounded_jobs(bench):
     for arguments, says in (({'action': 'status', 'job': 'x'}, 'there is no job `x`'),
                             ({'action': 'start', 'paths': [good] * 2 + [str(root / 'absent.mdk')]}, 'absent.mdk'),
                             ({'action': 'start'}, '`paths` is missing'),
+                            ({'action': 'start', 'paths': good}, '`paths` must be an array'),
+                            ({'action': 'start', 'paths': [good, 5]}, '`paths` holds 5'),
                             ({'action': 'start', 'paths': [str(root / f'{n}.mdk') for n in range(51)]}, 'at most 50 files')):
         refused = client.tool('medaka_test_job', **arguments)
         assert refused['isError'] and says in text(refused), refused
+    # Calls that wait for a job cannot keep out the one that ends it.
+    held = client.job('start', paths=[hang])
+    waits = [client.start('medaka_test_job', action='status', job=held['job'], wait=100) for _ in range(64)]
+    full = client.wait(client.start('medaka_test_job', action='status', job=held['job'], wait=1))
+    assert '64 calls are already waiting' in full['error']['message'], full
+    assert client.job('status', job=held['job'])['state'] != 'finished'
+    assert client.job('cancel', job=held['job'])['verdict'] == 'cancelled'
+    for wait in waits:
+        assert client.wait(wait)['result']['structuredContent']['verdict'] == 'cancelled'
     for _ in range(21):
         newest = client.job('start', paths=[good], wait=20)
     assert len(client.status(root)['jobs']) == 20
@@ -1279,6 +1368,20 @@ def real_jobs(bench):
     helper.write_text('export\nfour : Int\nfour = 5\n')
     assert client.job('status', job=begun['job'])['changedSince'] == [str(helper)]
     helper.write_text('export\nfour : Int\nfour = 4\n')
+    core = root / 'stdlib/core.mdk'
+    prelude = core.read_text()
+    core.write_text(prelude + '\n-- edited\n')
+    assert str(core) in client.job('status', job=begun['job'])['changedSince']
+    core.write_text(prelude)
+    # A failure of a property comes back with the seed it had.
+    small = root / 'small.mdk'
+    small.write_text('prop "small" (n : Int) = n < 40\n')
+    seven, again, eight = [client.job('start', paths=[str(small)], engine='eval', seed=seed, wait=100)['failures'][0] for seed in (7, 7, 8)]
+    assert seven == again and seven['seed'] == 7 and seven['detail'] != eight['detail'], (seven, again, eight)
+    spawning = root / 'spawning.mdk'
+    spawning.write_text('import test.{expectEqual}\n\ntest "spawns" = expectEqual True (isOk (runCommand "true" []))\n')
+    refused = client.job('start', paths=[str(spawning)], engine='eval', wait=100)
+    assert refused['verdict'] == 'error' and refused['tests']['executed'] == 0 and refused['tests']['skipped'] == 1, refused
     one = client.job('start', paths=[str(passing), str(crashing)], filter='five', wait=100)
     assert one['verdict'] == 'passed' and one['tests']['executed'] == 1, one
     assert [f['outcome'] for f in one['files']] == ['passed', 'nothing ran'], one
@@ -1297,7 +1400,7 @@ def real_jobs(bench):
 SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, proposed_edits, older_compiler, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
              native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down,
-             test_jobs, edited_sources, cancelled_job, bounded_jobs, abandoned_jobs, real_jobs]
+             test_jobs, edited_sources, cancelled_job, slow_launch, bounded_jobs, abandoned_jobs, real_jobs]
 
 
 def main(argv):

@@ -25,7 +25,8 @@ import supervisor.{
   Outcome(..), Supervisor, callTool, close, speak, status, structured, sweepIdle
 }
 import test_jobs.{
-  JobSettings, Jobs, callJob, closeJobs, jobsStatus, newJobs, testJobTool
+  JobSettings, Jobs, callJob, closeJobs, isPrompt, jobsStatus, newJobs,
+  testJobTool
 }
 import time.duration.{millis, seconds}
 
@@ -54,6 +55,12 @@ requestLimit = 16 * 1024 * 1024
 -- The most calls that may be unanswered at once.
 callsAtOnce : Int
 callsAtOnce = 64
+
+-- The same with those counted that can end other calls' waits. Were they held to
+-- `callsAtOnce`, that many calls waiting for a job would keep out the one that
+-- cancels it.
+promptCallsAtOnce : Int
+promptCallsAtOnce = 128
 
 {- | Serves until the client closes standard input, then stops every worker and
    every job. -}
@@ -229,13 +236,18 @@ toolCall server id "medaka_search" arguments =
 toolCall server id "medaka_docs" arguments =
   documented server id showDocs arguments
 toolCall server id name arguments =
-  if length !server.running >= callsAtOnce then
+  let limit =
+    if name == "medaka_test_job" && isPrompt arguments then
+      promptCallsAtOnce
+    else
+      callsAtOnce
+  if length !server.running >= limit then
     reply
       server
       (errorMessage
         id
         (-32000)
-        "\{intToString callsAtOnce} calls are already waiting for an answer")
+        "\{intToString limit} calls are already waiting for an answer")
   else if any (call => fst call == id) !server.running then
     reply
       server

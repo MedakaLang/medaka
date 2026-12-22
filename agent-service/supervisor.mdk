@@ -13,7 +13,9 @@ import async.deadline.{Deadline}
 import crypto.sha256_fast as Sha256
 import fs.{readFileBytes, stat}
 import hex as Hex
-import json.{Json(..), jArray, jObject, get, asArray, asObject, asString}
+import json.{
+  Json(..), jArray, jObject, get, asArray, asObject, asString, render
+}
 import list.{head, lookup}
 import map.{Map}
 import map as M
@@ -153,7 +155,8 @@ route home arguments = do
   given <- textArgument "workspace" arguments
   wanted <- toolchainArgument arguments
   let base = optionOr home given
-  let named = map (inside base) (namedFiles arguments)
+  written <- namedFiles arguments
+  let named = map (inside base) written
   root <- match (given, named)
     (None, first :: _) => rootOf first
     _ => rootOf base
@@ -206,14 +209,17 @@ toolchainArgument arguments = match textArgument "toolchain" arguments
   _ => Err "`toolchain` must be \"own\" or \"installed\""
 
 -- The paths a call names, in `file` and `paths`.
-namedFiles : Json -> List String
+namedFiles : Json -> Result String (List String)
 namedFiles arguments =
-  let one = match andThen (get "file" arguments) asString
-    Some path => [path]
-    None => []
+  let one = toList (andThen (get "file" arguments) asString)
   match get "paths" arguments
-    Some (JArray xs) => one ++ filterMap asString (toList xs)
-    _ => one
+    None | Some JNull => Ok one
+    Some (JArray xs) => map (one ++ _) (traverse pathText (toList xs))
+    Some _ => Err "`paths` must be an array of paths"
+
+pathText : Json -> Result String String
+pathText (JString path) = Ok path
+pathText other = Err "`paths` holds \{render other}, which is not a path"
 
 placeFiles : (String -> String) -> (String, Json) -> (String, Json)
 placeFiles place ("file", JString path) = ("file", JString (place path))
@@ -834,7 +840,7 @@ export
 compilerRemarks : String -> Kind -> Match -> List String
 compilerRemarks root kind verdict = match (verdict, kind)
   (Stale, _) => [
-    "[medaka] This is from the compiler last built in \{root}, whose sources have changed since. Run `make medaka` there and call again (no reconnect is needed).",
+    "[medaka] This is from a compiler built in \{root} earlier: its sources, or its `medaka` itself, have changed since. If the sources are the newer, run `make medaka` there. Then call again (no reconnect is needed).",
   ]
   (Baseline, CompilerCheckout) => [
     "[medaka] This is from the installed release, not from \{root}'s own compiler.",
@@ -863,6 +869,13 @@ export
 sourceDigest : String -> <FileRead> Option String
 sourceDigest path = match stat path
   Ok s if s.isFile && s.size <= snapshotLimit => fileDigest path
+  _ => None
+
+{- | The SHA-256 digest of a file of any length, when it is a regular one. -}
+export
+wholeDigest : String -> <FileRead> Option String
+wholeDigest path = match stat path
+  Ok s if s.isFile => fileDigest path
   _ => None
 
 -- # Status

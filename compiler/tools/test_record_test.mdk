@@ -4,6 +4,7 @@
 -- and reads what the run wrote.
 import bytes.{encodeUtf8}
 import crypto.sha256 as Sha256
+import env as Env
 import fs.{canonicalizePath, writeFile}
 import hex as Hex
 import json.{Json(..), asArray, asInt, get, parse}
@@ -56,7 +57,7 @@ digestFor path told =
 -- module nothing imports, and hands its record and the directory to [check].
 recording : String ->
   List String ->
-  (String -> Told -> Expectation) ->
+  (String -> Told -> <Env, FileRead> Expectation) ->
   <IO> Expectation
 recording text flags check = withScratchDir
   (given => match recordOf given text flags
@@ -127,6 +128,42 @@ test "the sources are the test file and what it imports, as they were read" = re
       (digestFor "\{dir}/helper.mdk" told),
     expectEqual None (digestFor "\{dir}/unrelated.mdk" told),
   ])
+
+test "the prelude is among the sources" = recording subjectText [] (_ told =>
+  let library = "\{Env.getOr "MEDAKA_ROOT" ""}/stdlib"
+  expectAll
+    (map
+      (name =>
+        let path = "\{library}/\{name}.mdk"
+        expectEqual
+          (map (digestOf >> JString) (toOption (readFile path)))
+          (digestFor path told))
+      ["core", "runtime"]))
+
+-- A `medaka test` that a test starts would otherwise write over the record.
+test "a compiled test does not see where the record goes" = withScratchDir
+  (dir =>
+    let subject = "\{dir}/subject.mdk"
+    let text =
+      "import env as Env\nimport test.{expectEqual}\n\ntest \"none\" = expectEqual \"\" (Env.getOr \"MEDAKA_TEST_RECORD\" \"\")\n"
+    match writeFile subject text
+      Err why => fail (display why)
+      Ok () =>
+        expectEqual
+          (Ok 0)
+          (map
+            fst3
+            (boundedVerbSeconds 300 "env" [
+              "MEDAKA_TEST_RECORD=\{dir}/record",
+              medakaBin (),
+              "test",
+              "--json",
+              "--engines=native",
+              subject,
+            ])))
+
+fst3 : (a, b, c) -> a
+fst3 (x, _, _) = x
 
 test "a run that a panic ends has said what it selected, and not that it finished" = recording
   "-- > boom 1\n-- 1\nboom : Int -> Int\nboom n = panic \"scripted\"\n"
