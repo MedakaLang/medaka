@@ -1,0 +1,153 @@
+-- What `term` answers for a stream that is a terminal and for one that is not,
+-- in a compiled program and under `medaka run`. The program script gives its
+-- command a pseudo-terminal, so the test needs no terminal of its own.
+
+import test.{Expectation, expectEach, expectTextContainsAll, fail}
+import test_process.{boundedVerb, medakaBin, withScratchDir}
+
+-- Writes one line for each stream. The lines for `stdout` and `stderr` hold
+-- `connected`, `size` and `colorEnabled`, in that order.
+probeSource : String
+probeSource =
+  """
+import term as Term
+
+main =
+  println "stdin \\{debug (Term.connected Term.stdin)}"
+  println
+    "stdout \\{debug (Term.connected Term.stdout)} \\{debug (Term.size Term.stdout)} \\{debug (Term.colorEnabled Term.stdout)}"
+  println
+    "stderr \\{debug (Term.connected Term.stderr)} \\{debug (Term.size Term.stderr)} \\{debug (Term.colorEnabled Term.stderr)}"
+"""
+
+-- The Linux and macOS forms of script take the command differently. Its input
+-- is a pipe because a form may refuse an input such as /dev/null, whose
+-- terminal settings it cannot read. It may also echo an end-of-input mark into
+-- the output, so the output is searched rather than compared.
+terminalScript : String
+terminalScript =
+  """
+if [ "$(uname)" = Linux ]; then
+  : | env SHELL=/bin/sh script -qec "$1" /dev/null
+else
+  : | script -q /dev/null sh -c "$1"
+fi
+"""
+
+-- Where the program's streams go: all three to a terminal of 100 columns and
+-- 30 rows, only `stdout` to that terminal, or none of them.
+data Streams = OnTerminal | OnlyStdoutOnTerminal | Redirected
+
+runShell : Streams -> String -> <Exec> Result String (Int, String, String)
+runShell OnTerminal command = boundedVerb "sh" [
+  "-c",
+  terminalScript,
+  "terminal",
+  "stty cols 100 rows 30; \{command}",
+]
+runShell OnlyStdoutOnTerminal command =
+  runShell OnTerminal "\{command} </dev/null 2>/dev/null"
+runShell Redirected command = boundedVerb "sh" ["-c", "\{command} </dev/null"]
+
+-- Runs `program`, a shell command, with only the given color variables set,
+-- and passes when its output has every needle.
+answers : String -> Streams -> List String -> List String -> <Exec> Expectation
+answers program streams variables needles =
+  let unset = "env -u NO_COLOR -u FORCE_COLOR -u TERM"
+  let command = "\{unset} \{stringJoin " " variables} \{program}"
+  match runShell streams command
+    Err e => fail "could not run the probe: \{e}"
+    Ok (0, out, _) => expectTextContainsAll needles out
+    Ok (code, out, err) =>
+      fail "the probe exited \{intToString code}: \{debug (out ++ err)}"
+
+terminalSize : String
+terminalSize = "Some (Size { width = 100, height = 30 })"
+
+expectAnswers : String -> <Exec> Expectation
+expectAnswers program = expectEach [
+  (
+    "every stream on a terminal",
+    answers
+      program
+      OnTerminal
+      ["TERM=xterm"]
+      [
+        "stdin True",
+        "stdout True \{terminalSize} True",
+        "stderr True \{terminalSize} True",
+      ],
+  ),
+  (
+    "only stdout on a terminal",
+    answers
+      program
+      OnlyStdoutOnTerminal
+      ["TERM=xterm"]
+      [
+        "stdin False",
+        "stdout True \{terminalSize} True",
+        "stderr False None False",
+      ],
+  ),
+  (
+    "NO_COLOR on a terminal",
+    answers
+      program
+      OnTerminal
+      ["TERM=xterm", "NO_COLOR=1"]
+      [
+        "stdout True \{terminalSize} False",
+        "stderr True \{terminalSize} False",
+      ],
+  ),
+  (
+    "a dumb terminal",
+    answers
+      program
+      OnTerminal
+      ["TERM=dumb"]
+      ["stdout True \{terminalSize} False"],
+  ),
+  (
+    "no terminal",
+    answers
+      program
+      Redirected
+      ["TERM=xterm"]
+      [
+        "stdin False",
+        "stdout False None False",
+        "stderr False None False",
+      ],
+  ),
+  (
+    "FORCE_COLOR without a terminal",
+    answers
+      program
+      Redirected
+      ["TERM=xterm", "FORCE_COLOR=1"]
+      [
+        "stdout False None True",
+        "stderr False None True",
+      ],
+  ),
+]
+
+withProbe : (String -> <e> Expectation) -> <FileRead, FileWrite | e> Expectation
+withProbe body = withScratchDir (dir =>
+  let source = "\{dir}/probe.mdk"
+  match writeFile source probeSource
+    Err e => fail "could not write \{source}: \{e}"
+    Ok _ => body source)
+
+test "a program under `medaka run` sees which of its streams are a terminal" = withProbe
+  (source => expectAnswers "'\{medakaBin ()}' run --engine vm '\{source}'")
+
+test "a compiled program sees which of its streams are a terminal" = withProbe
+  (source =>
+    let binary = "\{source}.out"
+    match boundedVerb (medakaBin ()) ["build", source, "-o", binary]
+      Ok (0, _, _) => expectAnswers "'\{binary}'"
+      Ok (_, out, err) => fail "could not build the probe: \{out}\{err}"
+      Err e => fail "could not start the build: \{e}")
