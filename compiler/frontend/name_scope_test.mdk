@@ -2059,7 +2059,7 @@ main = 0
     ),
   ]
 
-test "an attributed import binds no constructor, type, interface or label" =
+test "an attributed import binds what the bare import does" =
   let scope =
     scopeOf
       [("a", spacesA), ("b", spacesB)]
@@ -2069,7 +2069,7 @@ import a.*
 import b.*
 main = 0
 """
-  expectEqual (eachSpace wildRung ["a"]) (spaceAnswers scope)
+  expectEqual (eachSpace wildRung ["a", "b"]) (spaceAnswers scope)
 
 -- ── declared names ────────────────────────────────────────────────────────
 

@@ -1,5 +1,5 @@
 # META
-source_lines=2009
+source_lines=2010
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
@@ -1253,7 +1253,8 @@ anyUsePathBinds gctx me xs0 reach n c = go xs0
 --
 -- `core` is the implicit prelude, never an explicit provenance in this table (the
 -- `dep /= "core"` test in `usePathWitnesses`); an explicit `import core.{..}` makes definer
--- rows with definer `core`, like any other module, in `importDefinersOf`.  The ladder's
+-- rows with definer `core`, like any other module, in `importDefinersOf`, and so does the
+-- implicit prelude for its constrained functions.  The ladder's
 -- last rung (`methodUndecided`) reads it.
 --
 -- CONVERGENCE UNDER #1280 (identity SUPPLY), stated because the direction is not

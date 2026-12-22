@@ -1,5 +1,5 @@
 # META
-source_lines=4188
+source_lines=4191
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -587,6 +587,9 @@ compileArms site arms =
 armHasGuard : Arm -> Bool
 armHasGuard (Arm pat gs _) = isNonEmptyL gs || patNeedsGuard pat
 
+-- Whether a leaf that selects this pattern must test it again: the matrix saw a
+-- wildcard where the pattern can still miss.
+export
 patNeedsGuard : Pat -> Bool
 patNeedsGuard (PRng _ _ _) = True
 patNeedsGuard (PRec _ _ _ _) = True
@@ -4360,7 +4363,7 @@ nodeTag _ = "?"
 (DFunDef false "compileArms" ((PVar "site") (PVar "arms")) (EApp (EApp (EApp (EVar "compileTree") (EVar "site")) (EApp (EApp (EVar "map") (EVar "armHasGuard")) (EVar "arms"))) (EApp (EApp (EVar "initialRows") (EVar "arms")) (ELit (LInt 0)))))
 (DTypeSig false "armHasGuard" (TyFun (TyCon "Arm") (TyCon "Bool")))
 (DFunDef false "armHasGuard" ((PCon "Arm" (PVar "pat") (PVar "gs") PWild)) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "gs")) (EApp (EVar "patNeedsGuard") (EVar "pat"))))
-(DTypeSig false "patNeedsGuard" (TyFun (TyCon "Pat") (TyCon "Bool")))
+(DTypeSig true "patNeedsGuard" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patNeedsGuard" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patNeedsGuard")) (EVar "args")))
@@ -5634,7 +5637,7 @@ nodeTag _ = "?"
 (DFunDef false "compileArms" ((PVar "site") (PVar "arms")) (EApp (EApp (EApp (EVar "compileTree") (EVar "site")) (EApp (EApp (EMethodRef "map") (EVar "armHasGuard")) (EVar "arms"))) (EApp (EApp (EVar "initialRows") (EVar "arms")) (ELit (LInt 0)))))
 (DTypeSig false "armHasGuard" (TyFun (TyCon "Arm") (TyCon "Bool")))
 (DFunDef false "armHasGuard" ((PCon "Arm" (PVar "pat") (PVar "gs") PWild)) (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "gs")) (EApp (EVar "patNeedsGuard") (EVar "pat"))))
-(DTypeSig false "patNeedsGuard" (TyFun (TyCon "Pat") (TyCon "Bool")))
+(DTypeSig true "patNeedsGuard" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "patNeedsGuard" ((PCon "PRng" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((PCon "PRec" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "patNeedsGuard" ((PCon "PCon" PWild PWild (PVar "args"))) (EApp (EApp (EVar "anyList") (EVar "patNeedsGuard")) (EVar "args")))

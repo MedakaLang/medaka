@@ -47,6 +47,7 @@ import frontend.ast.{
   ConPayload(..),
   Variant(..),
   Decl(..),
+  bareDecl,
   Ns(..),
   TyConOrigin(..),
   TabKey(..),
@@ -207,7 +208,7 @@ export
 buildOracle : List Decl -> Oracle
 buildOracle decls =
   stageBump "exhaust.oracle"
-  let prog = filter hasConstructors decls
+  let prog = filter hasConstructors (map bareDecl decls)
   Oracle {
     -- No `reverseL`/`oracleMap` here: `lookupTab` is FIRST-match-wins, so the
     -- natural order (user data ahead of the builtins, an earlier `data` decl
@@ -1380,6 +1381,7 @@ topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
 topFunDefClauses [] = []
 topFunDefClauses ((DFunDef _ n pats body _ _) :: rest) =
   (n, (pats, body)) :: topFunDefClauses rest
+topFunDefClauses ((DAttrib _ d) :: rest) = topFunDefClauses (d :: rest)
 topFunDefClauses (_ :: rest) = topFunDefClauses rest
 
 declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
@@ -1392,6 +1394,7 @@ declBodyWarnings oracle (DInterface { methods, ... }) =
     ++ flatMap (ifaceMethodWarnings oracle) methods
 declBodyWarnings oracle (DProp _ _ _ body) = letGroupWarnings oracle body
 declBodyWarnings oracle (DTest _ _ body) = letGroupWarnings oracle body
+declBodyWarnings oracle (DAttrib _ d) = declBodyWarnings oracle d
 declBodyWarnings _ _ = []
 
 implClauses : List ImplMethod -> List (String, (List Pat, Expr))

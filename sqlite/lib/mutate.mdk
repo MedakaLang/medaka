@@ -79,7 +79,6 @@ import lib.sqlite.{
   SchemaEntry,
   pkColumnIndex,
   rowCellsWithIpk,
-  columnIndex,
 }
 import lib.btree.{rowRowid}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
@@ -103,6 +102,9 @@ import lib.schemadef.{
 import lib.select.{
   Expr,
   SqlExpr,
+  ColRef(..),
+  Resolver,
+  columnRef,
   unExpr,
   compilePred,
   compileValue,
@@ -354,7 +356,7 @@ deleteRows : String ->
   Result String (List (Int, List Cell), Int)
 deleteRows sql rows whereExpr = do
   _ <- refuseSubquery whereExpr
-  pred <- compilePred (columnIndex sql) whereExpr
+  pred <- compilePred (columnRef sql) whereExpr
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -433,7 +435,7 @@ updateRows : String ->
 updateRows sql rows assigns whereExpr = do
   _ <- refuseSubquery whereExpr
   ct <- targetSchema sql
-  let lookup = columnIndex sql
+  let lookup = columnRef sql
   _ <- refuseIpkAssign (ctIpkIndex ct) ct assigns
   idxedAssign <- resolveAssigns lookup assigns []
   pred <- compilePred lookup whereExpr
@@ -455,14 +457,14 @@ refuseIpkAssign (Some idx) ct ((Assign col _) :: rest) = match ctColIndex ct col
 -- Resolve each Assign's column name to an index AND compile its RHS `SqlExpr`
 -- to a per-row `List Cell -> Cell` accessor (via the exported `compileValue`).
 -- Unknown SET column → Err; a bad column INSIDE the RHS expression → Err too.
-resolveAssigns : (String -> Option Int) ->
+resolveAssigns : Resolver ->
   List Assign ->
   List (Int, List Cell -> Cell) ->
   Result String (List (Int, List Cell -> Cell))
 resolveAssigns _ [] acc = Ok (reverse acc)
 resolveAssigns lookup ((Assign col rhs) :: rest) acc = match lookup col
   None => Err "update: unknown column: \{col}"
-  Some idx => match compileValue lookup rhs
+  Some (ColRef idx _) => match compileValue lookup rhs
     Err e => Err e
     Ok g => resolveAssigns lookup rest ((idx, g) :: acc)
 

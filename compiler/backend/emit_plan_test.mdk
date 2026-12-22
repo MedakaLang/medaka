@@ -72,7 +72,8 @@ import ir.core_ir.{
   synthBind,
 }
 import support.ordmap.{
-  OrdMap, omLookup, omEmpty, omInsert, omKeys, omFromNames, omFromPairs
+  OrdMap, omLookup, omEmpty, omHasKey, omInsert, omKeys, omSize, omFromNames,
+  omFromPairs
 }
 import backend.emit_plan.{
   EmitPlan(..),
@@ -433,10 +434,15 @@ retirementShape ds =
 
 -- Canonicalize before the final print: identifier width can change the printer's
 -- optional parentheses and trailing commas, even when the AST shape is unchanged.
+-- The names have one width and stay distinct, since a record update that assigns
+-- one field twice does not parse; `retirementTokens` erases them afterwards.
 canonicalRetirementNames : List Token -> OrdMap String -> OrdMap String
 canonicalRetirementNames [] names = names
-canonicalRetirementNames ((TIdent n) :: rest) names =
-  canonicalRetirementNames rest (omInsert n "identifier" names)
+canonicalRetirementNames ((TIdent n) :: rest) names
+  | omHasKey n names = canonicalRetirementNames rest names
+  | otherwise =
+    let name = "identifier_\{100000 + omSize names}"
+    canonicalRetirementNames rest (omInsert n name names)
 canonicalRetirementNames (_ :: rest) names = canonicalRetirementNames rest names
 
 -- Parse failure and an empty historical family require different test verdicts.

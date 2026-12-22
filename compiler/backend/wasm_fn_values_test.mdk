@@ -336,7 +336,7 @@ test "bare sentinel precedence" =
       expectEqual [] (uses [] [labeled] (var (ftPrefix ++ "clause"))),
     ),
     (
-      "raw local preserves #4697 trap",
+      "raw local of the sentinel spelling",
       expectEqual
         []
         (uses [] [sentinel] (CLam [pat fallthroughName] (var fallthroughName))),

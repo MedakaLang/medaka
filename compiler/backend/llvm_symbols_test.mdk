@@ -619,6 +619,11 @@ test "gap census rejects an injected raw call in a compiled child" = withScratch
       Ok (code, _, err) =>
         fail "copying compiler exited \{intToString code}: \{err}")
 
+-- The mutated emitter is its own control: the injected call fires only for a
+-- function named `publicationprobe`, so that emitter must build and run the same
+-- program under the name `controlprobe`.  A copy, a build route or a mutation
+-- that broke the emitter generally fails the control, and what is left for the
+-- refusal to answer is the injected call.
 test "llvm concatenated raw call refuses complete publication" = withScratchDir
   (dir => match boundedVerbSeconds 30 "cp" [
     "-R",
@@ -629,8 +634,8 @@ test "llvm concatenated raw call refuses complete publication" = withScratchDir
     Ok (0, _, _) =>
       let emitter = dir ++ "/compiler/backend/llvm_emit.mdk"
       let entry = dir ++ "/compiler/entries/llvm_emit_modules_main.mdk"
+      let controlPath = dir ++ "/control.mdk"
       let sourcePath = dir ++ "/program.mdk"
-      let clean = dir ++ "/clean-emitter"
       let mutant = dir ++ "/mutant-emitter"
       let good = dir ++ "/good.native"
       let bad = dir ++ "/bad.native"
@@ -640,96 +645,82 @@ test "llvm concatenated raw call refuses complete publication" = withScratchDir
       match (
         readFile emitter,
         writeFile
+          controlPath
+          "controlprobe x = if x == 0 then 41 else 1 + controlprobe (x - 1)\nmain = controlprobe 1\n",
+        writeFile
           sourcePath
           "publicationprobe x = if x == 0 then 41 else 1 + publicationprobe (x - 1)\nmain = publicationprobe 1\n",
       )
-        (Ok source, Ok _) =>
+        (Ok source, Ok _, Ok _) =>
           if not (contains hole source) then
             fail "llvm mutation point missing"
-          else match (boundedVerbSeconds
-            240
-            "env"
-            (emitterBuildEnv
-              ++ [
-                medakaBin (),
-                "build",
-                "--allow-internal",
-                entry,
-                "-o",
-                clean,
-              ]))
-            Ok (0, _, _) =>
-              match writeFile emitter (replaceFirst hole insert source)
-                Err e => fail e
-                Ok _ => match (boundedVerbSeconds
-                  240
-                  "env"
-                  (emitterBuildEnv
-                    ++ [
-                      medakaBin (),
-                      "build",
-                      "--allow-internal",
-                      entry,
-                      "-o",
-                      mutant,
-                    ]))
+          else match writeFile emitter (replaceFirst hole insert source)
+            Err e => fail e
+            Ok _ => match (boundedVerbSeconds
+              240
+              "env"
+              (emitterBuildEnv
+                ++ [
+                  medakaBin (),
+                  "build",
+                  "--allow-internal",
+                  entry,
+                  "-o",
+                  mutant,
+                ]))
+              Ok (0, _, _) =>
+                let goodArgs = [
+                  "MEDAKA_EMITTER=" ++ mutant,
+                  medakaBin (),
+                  "build",
+                  controlPath,
+                  "-o",
+                  good,
+                ]
+                let badArgs = [
+                  "MEDAKA_EMITTER=" ++ mutant,
+                  medakaBin (),
+                  "build",
+                  sourcePath,
+                  "-o",
+                  bad,
+                ]
+                match boundedVerbSeconds 240 "env" goodArgs
                   Ok (0, _, _) =>
-                    let goodArgs = [
-                      "MEDAKA_EMITTER=" ++ clean,
-                      medakaBin (),
-                      "build",
-                      sourcePath,
-                      "-o",
-                      good,
+                    let rejection = expectSpawnFailsAll "perl" ([
+                        "-e", "alarm 240; exec @ARGV or die qq(exec: $!)", "env"
+                      ]
+                      ++ badArgs) [
+                      "E-PHYS-UNCHECKED",
                     ]
-                    let badArgs = [
-                      "MEDAKA_EMITTER=" ++ mutant,
-                      medakaBin (),
-                      "build",
-                      sourcePath,
-                      "-o",
-                      bad,
-                    ]
-                    match boundedVerbSeconds 240 "env" goodArgs
-                      Ok (0, _, _) =>
-                        let rejection = expectSpawnFailsAll "perl" ([
-                            "-e", "alarm 240; exec @ARGV or die qq(exec: $!)",
-                            "env"
-                          ]
-                          ++ badArgs) [
-                          "E-PHYS-UNCHECKED",
-                        ]
-                        match boundedVerbSeconds 240 "env" badArgs
-                          Err e => fail e
-                          Ok (_, out, err) =>
-                            if fileExists bad then
-                              fail "refused publication left an artifact"
-                            else
-                              expectAll [
-                                expectTrue (fileExists good),
-                                expectSpawnOkLine good [] "42",
-                                rejection,
-                                expectEqual
-                                  None
-                                  (stringIndexOf "\u{1e}" (out ++ err)),
-                                expectEqual
-                                  None
-                                  (stringIndexOf "\u{1f}" (out ++ err)),
-                              ]
-                      Ok (code, out, err) =>
-                        fail
-                          "control build exited \{intToString code}: \{out} \{err}"
+                    match boundedVerbSeconds 240 "env" badArgs
                       Err e => fail e
+                      Ok (_, out, err) =>
+                        if fileExists bad then
+                          fail "refused publication left an artifact"
+                        else
+                          expectAll [
+                            expectTrue (fileExists good),
+                            expectSpawnOkLine good [] "42",
+                            rejection,
+                            expectEqual
+                              None
+                              (stringIndexOf "\u{1e}" (out ++ err)),
+                            expectEqual
+                              None
+                              (stringIndexOf "\u{1f}" (out ++ err)),
+                          ]
                   Ok (code, out, err) =>
                     fail
-                      "mutant emitter build exited \{intToString code}: \{out} \{err}"
+                      "control build exited \{intToString code}: \{out} \{err}"
                   Err e => fail e
-            Ok (code, out, err) =>
-              fail
-                "control emitter build exited \{intToString code}: \{out} \{err}"
-            Err e => fail e
-        (Err e, _) => fail e
-        (_, Err e) => fail e
+              Ok (code, out, err) =>
+                fail
+                  "mutant emitter build exited \{intToString code}: \{out} \{err}"
+              Err e => fail e
+        (Err e, _, _) => fail e
+        (_, Err e, _) => fail e
+        (_, _, Err e) => fail e
     Ok (code, _, err) =>
       fail "copying compiler exited \{intToString code}: \{err}")
 

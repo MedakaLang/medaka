@@ -89,10 +89,8 @@ instead.
    - **Land time, or `mergeable` says `CONFLICTING`.**
 
    Whichever the trigger, resync with `sh scripts/sprint-resync.sh
-   <sprint-branch>` — never by hand. While the org is flagged, the script
-   merges GitHub's stale `main`: merge `gitlab/main` by hand in the script's
-   steps and re-run the sprint's `raw/census_*.sh` on the result
-   (MedakaLang/medaka#5354, MedakaLang/medaka#5397).
+   <sprint-branch>` — never by hand. Then re-run the sprint's
+   `raw/census_*.sh` on the result (MedakaLang/medaka#5397).
 3. **Dispatch** one `sprint-implementer` with `isolation: "worktree"` and the
    contract's model tier for the slice. The brief is one line: the packet
    path. (The harness mints the worktree from `main`'s tip; the packet's §2
@@ -144,14 +142,9 @@ in doubt, serial.
       one of the four merge triggers in the per-slice loop's step 2 has
       fired. The contract says resync happens at land.
 
-   b. **The full-suite run before the queue.** On GitLab the MR pipeline and
-      the merge train are the full-suite run: read the MR pipeline's reds and
-      fold them into step 2's triage. The train runs gates no local preflight
-      derives, so until MedakaLang/medaka#5529 lands run
-      `sh test/run_gates.sh arch_boundaries diff_compiler_test_native` and
-      `make preflight` on the sprint head before `mr.sh land`. On GitHub, where PR runs are narrowed,
-      trigger the unnarrowed run instead (`.claude/dossier/sprint.md`,
-      "The unnarrowed CI run on GitHub").
+   b. **The full-suite run before the queue.** PR runs are narrowed, so
+      trigger the unnarrowed run (`.claude/dossier/sprint.md`, "The
+      unnarrowed CI run on GitHub") and fold its reds into step 2's triage.
 
    c. **Dispatch ONE `sprint-reviewer`** (opus, `isolation: "worktree"`) with the
       resynced head SHA, the merge-base with main, the contract path, and NOTES.md.
@@ -226,27 +219,14 @@ in doubt, serial.
 4. **Land.** `medaka fmt --write` + `medaka lint` clean on touched files;
    `make preflight` if the diff touches blast-radius paths, else let CI
    answer. A local red read at box load above twice `nproc` is unattributed until the
-   gate is re-run alone (MedakaLang/medaka#5536); the merge train is the authority. Mark the PR ready (`gh pr ready N`), then start
+   gate is re-run alone (MedakaLang/medaka#5536); the merge queue is the authority. Mark the PR ready (`gh pr ready N`), then start
    `sh scripts/pr.sh land --number N` as one background Bash call. Do not
    write your own poll. The merge queue runs the full gate suite. It is the
    correctness authority, not your local runs. `land` arms auto-merge and
    re-arms a lapse. It exits on the first RED / CONFLICT / QUEUE_FAILED /
    HEAD_MOVED, and on MERGED only once the head is proven on `main`. Act on its
    `verdict:` line. On QUEUE_FAILED, check `known-red` / open flake issues
-   before touching code. A failed train pipeline cannot be retried, and `land`
-   keeps reporting QUEUE_FAILED while it is the newest pipeline: start a new
-   merge-request pipeline with `POST /merge_requests/N/pipelines` (owner token),
-   then re-run `land` (stopgap for MedakaLang/medaka#5603 (mr.sh land loops on a
-   failed train pipeline); delete it when that closes). An armed MR that never becomes a car, or whose car keeps
-   leaving, is explained by `GET /merge_requests/N/notes?sort=desc`: a removal
-   for "conflicting files" means resync and re-arm (`mr.sh` does not read the
-   notes or say it was refused: MedakaLang/medaka#5506).
-   On GitLab, wait about 45 seconds after a `git push` before
-   `sh scripts/mr.sh land --iid N`: a call within a second of the push arms the
-   old head, and GitLab drops the request after a green train pipeline ("Branch
-   has been updated since the merge was requested"), which `land` reports as
-   STUCK with no reason. On STUCK, read the MR's system notes. Stopgap for
-   MedakaLang/medaka#5517 (`land` binds to the pushed head); delete this when it closes.
+   before touching code.
    Before a land-time resync, wait until no OPEN MR (armed or not) changes a path
    the sprint also changes, counting each compiler source's snapshot, the LEG A
    goldens and `test/arch_goldens` as shared paths: a landing attempt takes about

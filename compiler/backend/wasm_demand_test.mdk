@@ -405,6 +405,10 @@ main =
     expectEqual ["intMaxBound"] (map fst bound.catalogFamilies),
     expectEqual [fallthroughName] (map fst fallthrough.catalogFamilies),
     expectPrerequisites "main = (Ref 42).value" [] ["refbox"],
+    expectPrerequisites
+      "peek : Ref Int -> Int\npeek r = r.value\nmain = [1]"
+      []
+      ["refbox"],
     expectEqual ["env:mdk_write_byte"] (importFields ref),
   ]
 

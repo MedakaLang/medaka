@@ -559,7 +559,11 @@ A `where` block's bindings may refer to each other in any order, recursively
 or not. They are typed in dependency order, as top-level definitions are: a
 binding its siblings only use is generalized first, so two siblings may use it
 at two types (`a = g 1` beside `b = g True`); only bindings that reach each
-other share one group. A `where` function whose type mentions a numeric
+other share one group. A `where` value is computed after every sibling value it
+reaches, ties in source order, and one that evaluates itself is rejected
+(`T-NONREC-VALUE-LET`), as a top-level value is (`docs/spec/language-design.md`,
+I1 and I3); it may mention itself where the mention is read only when called, as
+in a stored lambda or the continuation of a `defer` block. A `where` function whose type mentions a numeric
 literal's type generalizes it (`two _ = 2` may be used at `Int` and `Float`); a
 `where` value stays one shared type, so a sibling or the body fixes it
 (`scale = 100` beside `go y = y / scale` makes `scale` a `Float`), and the
@@ -899,7 +903,7 @@ p2 = let f x = x + 1 in f 5  -- let-bound function
 p3 = let g x y = x + y in g 1 2
 p4 = f 0
   where
-    f = x => f x  -- recursive value (RHS must be a lambda)
+    f = x => f x  -- recursive value (read only when called)
 ```
 
 There is no `let-else` (`let PAT = EXPR else DEFAULT`) — see "Removed — do not use".
@@ -1667,6 +1671,10 @@ bar x = x
 baz : Int -> Int
 baz x = x
 ```
+
+An attribute may stand above any declaration, an `extern`, a type, an interface, an
+`impl` or an `import` included. It is metadata: the declaration under it declares, and
+exports, exactly what it would without the attribute.
 
 The names are `deprecated`, `inline`, `must_use` and `noinline`. Any other name is
 a parse error. `@deprecated` takes its message optionally, and the others take none.
