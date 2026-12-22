@@ -1,0 +1,795 @@
+-- Sibling test module for `compiler/tools/agent_rename.mdk` ([P-TEST-SIBLING]), and for
+-- medaka_rename over it.
+--
+-- What each rename must change is read off the language's rules: which declarations and
+-- uses are one binder (docs/spec/SYNTAX.md § Modules, § Records), and which declaration
+-- answers a name (docs/spec/SHADOW-SEMANTICS.md L1-L5, NS1-NS5).  A renamed program is
+-- then run, and must print what it printed.
+--
+-- A place is written as `file: a line of it`, with `^` before the first character of the
+-- name.  A file here holds no two equal lines, so a place names one token.
+
+import fs.{makeDirAll, withTempDir, writeFile as writeText}
+import io_error.{IoError}
+import json.{Json(..), get as member, jArray, jObject}
+import list.{get, sort, zip}
+import string.{join, lines as textLines}
+import support.path.{baseName, canonicalOrSelf, dirOf}
+import test.{
+  Expectation(..), expectAll, expectEqual, expectNoFindings,
+  expectTextContainsAll, fail
+}
+import test_process.{boundedVerb, medakaBin}
+import frontend.ast.{Loc(..)}
+import tools.agent_rename.{Refusal(..), Rename(..), planRename}
+import tools.agent_symbols.{
+  Answer(..), Site(..), Snapshot, Target, identifierTokens, newSession,
+  openSnapshot, sourceText, targetAt, tokenAt
+}
+import tools.agent_symbols_test.{placeOf, shown, utf16Column}
+import tools.change_check.{Toolchain(..)}
+import tools.mcp_edits.{renameReply}
+import tools.mcp_reply.{ReplyStyle(..), ToolReply(..), toolResult}
+import tools.text_edits.{FileEdit(..)}
+
+-- ── the project ──────────────────────────────────────────────────────────────
+
+libSource : String
+libSource =
+  """
+-- | Adds up to `scale`.
+export scale : Int -> Int
+scale 0 = 0
+scale n = n + scale (n - 1)
+
+public export data Shape = Dot | Disk { radius : Int } | Slab Int Int
+  deriving (Eq)
+
+public export data Tagged = Tagged { tag : String }
+  deriving (Debug)
+
+public export data Point = { px : Int, py : Int }
+
+public export data Ride = Car { speed : Int } | Van { speed : Int, load : Int }
+
+export interface Sized a where
+  size : a -> Int
+  size _ = 1
+
+impl Sized Shape where
+  size Dot = 0
+  size (Disk { radius }) = radius
+  size (Slab w h) = w * h
+
+impl Sized Int where
+  size n = scale n
+
+export total : Sized a => List a -> Int
+total xs = sum (map size xs)
+
+export effect Audit
+
+export quiet : Int -> <Audit> Int
+quiet amount = amount
+
+export helper : Int -> Int
+helper n =
+  let rec down k = if k <= 0 then 0 else down (k - 1)
+  down n + limit
+
+limit : Int
+limit = 3
+
+export pace : Ride -> Int
+pace (Car { speed = s }) = s
+pace (Van { speed, load }) = speed - load
+
+export origin : Point
+origin = Point { px = 0, py = 0 }
+"""
+
+mainSource : String
+mainSource =
+  """
+import lib.{Shape(..), Sized, size, scale as grow, total, Point(..)}
+import lib as L
+import relay.{scale}
+
+area : Shape -> Int
+area (Slab w h) = w * h
+area shape = size shape
+
+both : Int -> Int -> Point
+both px py = Point { px, py }
+
+main =
+  println "😀 \\{scale 4} \\{L.scale 3} \\{grow 2}"
+  println (area (Disk { radius = 5 }) + area (Slab 2 3))
+  let px = 7
+  println (px + (Point { px, py = 1 }).px)
+  println (total [1, 2])
+  println (map (each' => each' + 1) [1, 2])
+  println (both 1 2).py
+"""
+
+project : List (String, String)
+project = [
+  ("medaka.toml", "[project]\nname = \"rename\"\n"),
+  ("lib.mdk", libSource),
+  ("main.mdk", mainSource),
+  ("relay.mdk", "export import lib.{scale}\n"),
+  (
+    "member.mdk",
+    "import lib.scale\n\nexport more : Int\nmore = scale 2\n",
+  ),
+  (
+    "wild.mdk",
+    "import lib.*\n\nlimitless : Int\nlimitless = scale 1\n\nexport heard : Int -> <Audit> Int\nheard n = quiet n + limitless\n",
+  ),
+  (
+    "label.mdk",
+    "import lib.{quiet}\n\nexport spoken : Int -> <Audit> Int\nspoken n = quiet n\n",
+  ),
+  (
+    "idle.mdk",
+    "import lib.{helper}\n\nexport useless : Int\nuseless = 1\n",
+  ),
+  (
+    "steps.mdk",
+    "export firstStep : Option Int -> Option Int\nfirstStep start = do\n  got <- start\n  Some (got + 1)\n",
+  ),
+  (
+    "lib_test.mdk",
+    "import lib.{helper, limit}\nimport test.{expectEqual}\n\ntest \"helper\" = expectEqual limit (helper 0)\n",
+  ),
+  (
+    "extra.mdk",
+    "import lib.{Point}\n\npublic export data Hue = Red | Green\n\nimpl Eq Hue where\n  eq Red Red = True\n  eq Green Green = True\n  eq _ _ = False\n\nshadowed : Int -> Int\nshadowed k =\n  let f = k => k + 1\n  f k\n\nexport moved : Point -> Point\nmoved p = { p | px = shadowed 3 }\n",
+  ),
+  ("ffi.mdk", "extern cube : Int -> <FFI> Int\n"),
+]
+
+library : Unit -> <IO> String
+library () = canonicalOrSelf "stdlib"
+
+inProject : List (String, String) ->
+  (String -> <IO> List (String, Expectation)) ->
+  <IO> Expectation
+inProject more body =
+  let result = withTempDir "medaka-rename-" (dir =>
+    if all isOk (map (writeIn dir) (project ++ more)) then
+      body dir
+    else
+      [("setup", fail "cannot write the project")])
+  match result
+    Ok cases => expectNoFindings "cases" (Ok (filterMap failing cases))
+    Err _ => fail "cannot make the project's directory"
+
+-- A table shows every row that fails, not the first.
+failing : (String, Expectation) -> Option String
+failing (_, Pass _ _) = None
+failing (about, Fail why _ _) = Some "\{about}: \{why}"
+
+writeIn : String ->
+  (String, String) ->
+  <FileRead, FileWrite> Result IoError Unit
+writeIn dir (name, text) = do
+  makeDirAll (dirOf "\{dir}/\{name}")
+  writeText "\{dir}/\{name}" text
+
+targetIn : Snapshot -> String -> String -> <IO> Option Target
+targetIn snap dir place = do
+  (path, line, col) <- placeOf snap dir place
+  text <- sourceText snap path
+  lineText <- get line (textLines text)
+  let tokens = identifierTokens text
+  tok <- tokenAt text tokens line (utf16Column lineText col)
+  match targetAt snap path tokens tok
+    Names target => Some target
+    _ => None
+
+snapshotOf : String -> <IO> Snapshot
+snapshotOf dir = openSnapshot (newSession ()) (library ()) "\{dir}/main.mdk"
+
+planAt : Snapshot -> String -> String -> String -> <IO> Result Refusal Rename
+planAt snap dir place new = match targetIn snap dir place
+  Some target => planRename (library ()) snap target new
+  None => Err Refusal {
+    rfCode = "no target",
+    rfWhy = "the test's place names nothing: \{place}",
+    rfPlaces = [],
+  }
+
+-- ── renames ──────────────────────────────────────────────────────────────────
+
+-- (what the case is about, the place asked about, the new name, every line that
+-- differs afterwards)
+renames : List (String, String, String, List String)
+renames = [
+  (
+    "a value: signature, clauses, recursion, aliases, re-export, qualifier, holes",
+    "main.mdk:   println \"😀 \\{^scale 4} \\{L.scale 3} \\{grow 2}\"",
+    "grown",
+    [
+      "lib.mdk: export grown : Int -> Int",
+      "lib.mdk: grown 0 = 0",
+      "lib.mdk: grown n = n + grown (n - 1)",
+      "lib.mdk:   size n = grown n",
+      "main.mdk: import lib.{Shape(..), Sized, size, grown as grow, total, Point(..)}",
+      "main.mdk: import relay.{grown}",
+      "main.mdk:   println \"😀 \\{grown 4} \\{L.grown 3} \\{grow 2}\"",
+      "member.mdk: import lib.grown",
+      "member.mdk: more = grown 2",
+      "relay.mdk: export import lib.{grown}",
+      "wild.mdk: limitless = grown 1",
+    ],
+  ),
+  (
+    "a method, with its default and every impl's clauses",
+    "lib.mdk:   ^size (Slab w h) = w * h",
+    "extent",
+    [
+      "lib.mdk:   extent : a -> Int",
+      "lib.mdk:   extent _ = 1",
+      "lib.mdk:   extent Dot = 0",
+      "lib.mdk:   extent (Disk { radius }) = radius",
+      "lib.mdk:   extent (Slab w h) = w * h",
+      "lib.mdk:   extent n = scale n",
+      "lib.mdk: total xs = sum (map extent xs)",
+      "main.mdk: import lib.{Shape(..), Sized, extent, scale as grow, total, Point(..)}",
+      "main.mdk: area shape = extent shape",
+    ],
+  ),
+  (
+    "an interface, in its impls and a constraint",
+    "lib.mdk: export total : ^Sized a => List a -> Int",
+    "Measured",
+    [
+      "lib.mdk: export interface Measured a where",
+      "lib.mdk: impl Measured Shape where",
+      "lib.mdk: impl Measured Int where",
+      "lib.mdk: export total : Measured a => List a -> Int",
+      "main.mdk: import lib.{Shape(..), Measured, size, scale as grow, total, Point(..)}",
+    ],
+  ),
+  (
+    "a type",
+    "main.mdk: area : ^Shape -> Int",
+    "Figure",
+    [
+      "lib.mdk: public export data Figure = Dot | Disk { radius : Int } | Slab Int Int",
+      "lib.mdk: impl Sized Figure where",
+      "main.mdk: import lib.{Figure(..), Sized, size, scale as grow, total, Point(..)}",
+      "main.mdk: area : Figure -> Int",
+    ],
+  ),
+  (
+    "a constructor, in patterns",
+    "main.mdk: area (^Slab w h) = w * h",
+    "Board",
+    [
+      "lib.mdk: public export data Shape = Dot | Disk { radius : Int } | Board Int Int",
+      "lib.mdk:   size (Board w h) = w * h",
+      "main.mdk: area (Board w h) = w * h",
+      "main.mdk:   println (area (Disk { radius = 5 }) + area (Board 2 3))",
+    ],
+  ),
+  (
+    "a field, whose pun in a pattern keeps the local",
+    "lib.mdk: public export data Shape = Dot | Disk { ^radius : Int } | Slab Int Int",
+    "reach",
+    [
+      "lib.mdk: public export data Shape = Dot | Disk { reach : Int } | Slab Int Int",
+      "lib.mdk:   size (Disk { reach = radius }) = radius",
+      "main.mdk:   println (area (Disk { reach = 5 }) + area (Slab 2 3))",
+    ],
+  ),
+  (
+    "the local of a pun, which keeps the field",
+    "lib.mdk:   size (Disk { radius }) = ^radius",
+    "r",
+    ["lib.mdk:   size (Disk { radius = r }) = r"],
+  ),
+  (
+    "a short record, whose type and constructor are one word",
+    "main.mdk: both : Int -> Int -> ^Point",
+    "Spot",
+    [
+      "extra.mdk: import lib.{Spot}",
+      "extra.mdk: export moved : Spot -> Spot",
+      "lib.mdk: public export data Spot = { px : Int, py : Int }",
+      "lib.mdk: export origin : Spot",
+      "lib.mdk: origin = Spot { px = 0, py = 0 }",
+      "main.mdk: import lib.{Shape(..), Sized, size, scale as grow, total, Spot(..)}",
+      "main.mdk: both : Int -> Int -> Spot",
+      "main.mdk: both px py = Spot { px, py }",
+      "main.mdk:   println (px + (Spot { px, py = 1 }).px)",
+    ],
+  ),
+  (
+    "a field in puns that build a record, and in an access",
+    "lib.mdk: public export data Point = { ^px : Int, py : Int }",
+    "x",
+    [
+      "extra.mdk: moved p = { p | x = shadowed 3 }",
+      "lib.mdk: public export data Point = { x : Int, py : Int }",
+      "lib.mdk: origin = Point { x = 0, py = 0 }",
+      "main.mdk: both px py = Point { x = px, py }",
+      "main.mdk:   println (px + (Point { x = px, py = 1 }).x)",
+    ],
+  ),
+  (
+    "a parameter whose name an inner lambda takes again",
+    "extra.mdk:   f ^k",
+    "outer",
+    ["extra.mdk: shadowed outer =", "extra.mdk:   f outer"],
+  ),
+  (
+    "the inner one",
+    "extra.mdk:   let f = k => ^k + 1",
+    "inner",
+    ["extra.mdk:   let f = inner => inner + 1"],
+  ),
+  (
+    "a parameter in a record built of puns alone",
+    "main.mdk: both ^px py = Point { px, py }",
+    "left",
+    ["main.mdk: both left py = Point { px = left, py }"],
+  ),
+  (
+    "a let, used beside a field of its name",
+    "main.mdk:   let ^px = 7",
+    "p",
+    [
+      "main.mdk:   let p = 7",
+      "main.mdk:   println (p + (Point { px = p, py = 1 }).px)",
+    ],
+  ),
+  (
+    "a field of two variants",
+    "lib.mdk: pace (Car { ^speed = s }) = s",
+    "rate",
+    [
+      "lib.mdk: public export data Ride = Car { rate : Int } | Van { rate : Int, load : Int }",
+      "lib.mdk: pace (Car { rate = s }) = s",
+      "lib.mdk: pace (Van { rate = speed, load }) = speed - load",
+    ],
+  ),
+  (
+    "a recursive local",
+    "lib.mdk:   ^down n + limit",
+    "sink",
+    [
+      "lib.mdk:   let rec sink k = if k <= 0 then 0 else sink (k - 1)",
+      "lib.mdk:   sink n + limit",
+    ],
+  ),
+  (
+    "a parameter of one clause",
+    "lib.mdk: scale n = ^n + scale (n - 1)",
+    "m",
+    ["lib.mdk: scale m = m + scale (m - 1)"],
+  ),
+  (
+    "a lambda's parameter",
+    "main.mdk:   println (map (each' => ^each' + 1) [1, 2])",
+    "one",
+    ["main.mdk:   println (map (one => one + 1) [1, 2])"],
+  ),
+  (
+    "a name a `do` binds",
+    "steps.mdk:   Some (^got + 1)",
+    "held",
+    ["steps.mdk:   held <- start", "steps.mdk:   Some (held + 1)"],
+  ),
+  (
+    "an effect label, also where no import names it",
+    "lib.mdk: export effect ^Audit",
+    "Trail",
+    [
+      "label.mdk: export spoken : Int -> <Trail> Int",
+      "lib.mdk: export effect Trail",
+      "lib.mdk: export quiet : Int -> <Trail> Int",
+      "wild.mdk: export heard : Int -> <Trail> Int",
+    ],
+  ),
+  (
+    "a private value, which the test sibling sees",
+    "lib.mdk:   down n + ^limit",
+    "cap",
+    [
+      "lib.mdk:   down n + cap",
+      "lib.mdk: cap : Int",
+      "lib.mdk: cap = 3",
+      "lib_test.mdk: import lib.{helper, cap}",
+      "lib_test.mdk: test \"helper\" = expectEqual cap (helper 0)",
+    ],
+  ),
+  (
+    "onto a name the prelude has, where nothing there uses the prelude's",
+    "lib.mdk:   down n + ^limit",
+    "min",
+    [
+      "lib.mdk:   down n + min",
+      "lib.mdk: min : Int",
+      "lib.mdk: min = 3",
+      "lib_test.mdk: import lib.{helper, min}",
+      "lib_test.mdk: test \"helper\" = expectEqual min (helper 0)",
+    ],
+  ),
+]
+
+changedLines : FileEdit -> List String
+changedLines e =
+  filterMap
+    ((a, b) => if a == b then None else Some "\{baseName e.fePath}: \{b}")
+    (zip (textLines e.feBefore) (textLines e.feAfter))
+
+test "a rename changes the binder's words and nothing else" =
+  inProject [] (dir => map (renameCase (snapshotOf dir) dir) renames)
+
+renameCase : Snapshot ->
+  String ->
+  (String, String, String, List String) ->
+  <IO> (String, Expectation)
+renameCase snap dir (about, place, new, want) = match planAt snap dir place new
+  Ok r => (
+    about,
+    expectEqual (sort want) (sort (flatMap changedLines r.rnEdits)),
+  )
+  Err r => (
+    about,
+    fail
+      "refused: \{r.rfCode}: \{r.rfWhy} at \{join " | " (map (shown snap) r.rfPlaces)}",
+  )
+
+test "a renamed program prints what it printed" = inProject [] (dir =>
+  let before = runMain dir
+  ("the program", expectTextContainsAll ["😀 10 6 3"] before)
+    :: map (runCase (snapshotOf dir) dir before) renames)
+
+runMain : String -> <IO> String
+runMain dir = match boundedVerb (medakaBin ()) ["run", "\{dir}/main.mdk"]
+  Ok (0, out, _) => out
+  Ok (code, out, err) => "exit \{code}: \{out}\{err}"
+  Err why => why
+
+-- The files are put back after each program.
+runCase : Snapshot ->
+  String ->
+  String ->
+  (String, String, String, List String) ->
+  <IO> (String, Expectation)
+runCase snap dir before (about, place, new, _) = match planAt snap dir place new
+  Err r => (about, fail "refused: \{r.rfCode}")
+  Ok r =>
+    each (e => ignored (writeText e.fePath e.feAfter)) r.rnEdits
+    let after = runMain dir
+    each (e => ignored (writeText e.fePath e.feBefore)) r.rnEdits
+    (about, expectEqual before after)
+
+ignored : a -> Unit
+ignored _ = ()
+
+-- ── refusals ─────────────────────────────────────────────────────────────────
+
+-- (what the case is about, the place asked about, the new name, the reason's code, the
+-- first place it gives)
+refusals : List (String, String, String, String, List String)
+refusals = [
+  (
+    "a use would mean a parameter",
+    "lib.mdk: ^limit = 3",
+    "n",
+    "capture",
+    ["lib.mdk:   down n + ^limit"],
+  ),
+  (
+    "a parameter would take another name's use",
+    "lib.mdk: helper ^n =",
+    "limit",
+    "capture",
+    ["lib.mdk:   down n + ^limit"],
+  ),
+  (
+    "a file that imports everything declares the name",
+    "relay.mdk: export import lib.{^scale}",
+    "limitless",
+    "capture",
+    ["wild.mdk: limitless = ^scale 1"],
+  ),
+  (
+    "a file that imports the name declares the new one",
+    "lib.mdk: export ^total : Sized a => List a -> Int",
+    "area",
+    "capture",
+    ["main.mdk:   println (^total [1, 2])"],
+  ),
+  (
+    "a use of the prelude's function would mean the renamed value",
+    "lib.mdk: ^limit = 3",
+    "map",
+    "capture",
+    ["lib.mdk: total xs = sum (^map size xs)"],
+  ),
+  (
+    "another value of the module",
+    "lib.mdk: ^limit = 3",
+    "helper",
+    "clash",
+    ["lib.mdk: export ^helper : Int -> Int"],
+  ),
+  (
+    "a method and a value share a namespace",
+    "lib.mdk:   ^size _ = 1",
+    "scale",
+    "clash",
+    ["lib.mdk: export ^scale : Int -> Int"],
+  ),
+  (
+    "a type and an interface share a namespace",
+    "main.mdk: area : ^Shape -> Int",
+    "Sized",
+    "clash",
+    ["lib.mdk: export interface ^Sized a where"],
+  ),
+  (
+    "another constructor of the module",
+    "main.mdk: area (^Slab w h) = w * h",
+    "Dot",
+    "clash",
+    [
+      "lib.mdk: public export data Shape = ^Dot | Disk { radius : Int } | Slab Int Int",
+    ],
+  ),
+  (
+    "a constructor of the prelude",
+    "main.mdk: area (^Slab w h) = w * h",
+    "Some",
+    "clash",
+    [],
+  ),
+  (
+    "an interface of the prelude",
+    "lib.mdk: impl ^Sized Int where",
+    "Eq",
+    "clash",
+    [],
+  ),
+  (
+    "another field of the record",
+    "lib.mdk: public export data Point = { ^px : Int, py : Int }",
+    "py",
+    "clash",
+    ["lib.mdk: public export data Point = { px : Int, ^py : Int }"],
+  ),
+  ("a reserved word", "lib.mdk: ^limit = 3", "match", "invalidName", []),
+  ("two words", "lib.mdk: ^limit = 3", "a b", "invalidName", []),
+  ("no name at all", "lib.mdk: ^limit = 3", "_", "invalidName", []),
+  ("an upper-case value", "lib.mdk: ^limit = 3", "Limit", "invalidName", []),
+  (
+    "a lower-case type",
+    "main.mdk: area : ^Shape -> Int",
+    "shape",
+    "invalidName",
+    [],
+  ),
+  ("its own name", "lib.mdk: ^limit = 3", "limit", "sameName", []),
+  (
+    "a name of the standard library",
+    "main.mdk:   ^println (total [1, 2])",
+    "say",
+    "notInProject",
+    [],
+  ),
+  (
+    "a method of the library, though an operator is the only use",
+    "extra.mdk:   ^eq Red Red = True",
+    "same",
+    "notInProject",
+    [],
+  ),
+  (
+    "a parameter onto the local that a later line uses",
+    "extra.mdk: shadowed ^k =",
+    "f",
+    "capture",
+    ["extra.mdk:   f ^k"],
+  ),
+  ("the program's start", "main.mdk: ^main =", "start", "fixedName", []),
+  (
+    "a second start",
+    "relay.mdk: export import lib.{^scale}",
+    "main",
+    "fixedName",
+    [],
+  ),
+  (
+    "a foreign function",
+    "ffi.mdk: extern ^cube : Int -> <FFI> Int",
+    "third",
+    "foreignName",
+    ["ffi.mdk: extern ^cube : Int -> <FFI> Int"],
+  ),
+  (
+    "a field that `debug` prints",
+    "lib.mdk: public export data Tagged = Tagged { ^tag : String }",
+    "name",
+    "derivedText",
+    ["lib.mdk:   deriving (^Debug)"],
+  ),
+  (
+    "a constructor that `debug` prints",
+    "lib.mdk: public export data Tagged = ^Tagged { tag : String }",
+    "Labelled",
+    "derivedText",
+    ["lib.mdk:   deriving (^Debug)"],
+  ),
+]
+
+refusalCase : Snapshot ->
+  String ->
+  (String, String, String, String, List String) ->
+  <IO> (String, Expectation)
+refusalCase snap dir (about, place, new, code, at) =
+  match planAt snap dir place new
+    Ok r => (
+      about,
+      fail "renamed: \{join " | " (flatMap changedLines r.rnEdits)}",
+    )
+    Err r =>
+      let places = map (shown snap) r.rfPlaces
+      (
+        about,
+        expectAll [
+          expectEqual code r.rfCode,
+          match (at, places)
+            ([], _) => expectEqual "" ""
+            (first :: _, here :: _) => expectEqual first here
+            (first :: _, []) => expectEqual first "no place given",
+        ],
+      )
+
+test "a rename that would change a meaning is refused, with the place" =
+  inProject [] (dir => map (refusalCase (snapshotOf dir) dir) refusals)
+
+test "a rename whose uses are not all known is refused" = expectAll [
+  inProject
+    [("broken.mdk", "broken = scale (\n")]
+    (dir =>
+      let snap = snapshotOf dir
+      [
+        refusalCase snap dir (
+          "the name stands in a file that does not parse",
+          "lib.mdk: export ^scale : Int -> Int",
+          "grown",
+          "unparsedFile",
+          [],
+        ),
+        refusalCase snap dir (
+          "so does the new one",
+          "lib.mdk: ^limit = 3",
+          "broken",
+          "unparsedFile",
+          [],
+        ),
+        renameCase snap dir (
+          "neither does",
+          "lib.mdk: helper ^n =",
+          "m",
+          ["lib.mdk: helper m =", "lib.mdk:   down m + limit"],
+        ),
+      ]),
+  inProject
+    [("lost.mdk", "export lost : Int\nlost = scale 1 + missing 2\n")]
+    (dir =>
+      let snap = snapshotOf dir
+      [
+        refusalCase snap dir (
+          "a file writes the name without an import that binds it",
+          "lib.mdk: export ^scale : Int -> Int",
+          "grown",
+          "unknownUse",
+          ["lost.mdk: lost = ^scale 1 + missing 2"],
+        ),
+        refusalCase snap dir (
+          "a file writes the new name, which nothing declares",
+          "lib.mdk: ^limit = 3",
+          "missing",
+          "unknownUse",
+          ["lost.mdk: lost = scale 1 + ^missing 2"],
+        ),
+      ]),
+  inProject
+    [
+      (
+        "below/medaka.toml",
+        "[project]\nname = \"below\"\n\n[dependencies]\nrename = \"..\"\n",
+      ),
+      (
+        "below/user.mdk",
+        "import rename.lib.{scale}\n\nmain = println (scale 1)\n",
+      ),
+    ]
+    (dir =>
+      let snap = snapshotOf dir
+      [
+        refusalCase snap dir (
+          "a project below depends on this one",
+          "lib.mdk: export ^scale : Int -> Int",
+          "grown",
+          "usedByOtherProject",
+          [],
+        ),
+      ]),
+  inProject
+    [
+      (
+        "second.mdk",
+        "import lib.{Point(..)}\n\npublic export data Pin = Pin { px : Int }\n\nexport across : Point -> Pin -> Int\nacross a b = a.px + b.px\n",
+      ),
+    ]
+    (dir =>
+      let snap = snapshotOf dir
+      [
+        refusalCase snap dir (
+          "a file reads two fields of the name",
+          "lib.mdk: public export data Point = { ^px : Int, py : Int }",
+          "x",
+          "undecidedField",
+          [],
+        ),
+        refusalCase snap dir (
+          "another record has a field of the new name",
+          "lib.mdk: public export data Point = { px : Int, ^py : Int }",
+          "px",
+          "clash",
+          [],
+        ),
+      ]),
+]
+
+-- ── the tool ─────────────────────────────────────────────────────────────────
+
+askTool : String -> String -> String -> String -> Int -> <IO> Json
+askTool dir file symbol new line =
+  let stdlibDir = library ()
+  let toolchain = Toolchain {
+    tcStdlibDir = stdlibDir,
+    tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
+    tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
+  }
+  let args = jObject [
+    ("file", JString "\{dir}/\{file}"),
+    ("line", JInt line),
+    ("symbol", JString symbol),
+    ("newName", JString new),
+  ]
+  toolResult Structured (renameReply (newSession ()) toolchain args)
+
+field : String -> Json -> Json
+field key j = optionOr JNull (member key j)
+
+test "medaka_rename answers with the edits, their digests and the delta, or refuses" = inProject
+  []
+  (dir =>
+    let done = askTool dir "lib.mdk" "scale" "grown" 1
+    let doc = field "structuredContent" done
+    -- `idle` imports `helper` without using it, so only a check of it finds the clash.
+    let broken = askTool dir "idle.mdk" "helper" "useless" 0
+    [
+      ("no error", expectEqual (JBool False) (field "isError" done)),
+      ("nothing new", expectEqual (jArray []) (field "new" doc)),
+      ("complete", expectEqual JNull (field "incomplete" doc)),
+      (
+        "the comment's word is told, not changed",
+        expectEqual (JInt 1) (field "mentionCount" doc),
+      ),
+      (
+        "a clash only a check sees",
+        expectEqual
+          (JString "newErrors")
+          (field "code" (field "structuredContent" broken)),
+      ),
+      ("is an error", expectEqual (JBool True) (field "isError" broken)),
+    ])

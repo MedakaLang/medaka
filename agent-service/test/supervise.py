@@ -8,6 +8,7 @@ request; the ones about semantics and staleness hold the real one. Verdicts on
 processes read /proc, never the supervisor's word.
 """
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -475,6 +476,59 @@ def navigation(bench):
     await_dead([worker['pid'] for worker in idle.status(a)['workers']], timeout=8)
     refused(idle.tool('medaka_definition', handle=handle))
     idle.finish()
+
+
+def proposed_edits(bench):
+    """A rename and a preview: routed to their checkout, written nowhere, applied by the client, refused once stale."""
+    def app(name):
+        root = bench.tmp / name
+        root.mkdir()
+        (root / 'medaka.toml').write_text(f'[project]\nname = "{name}"\n')
+        (root / 'shapes.mdk').write_text('export twice : Int -> Int\ntwice n = n + n\n')
+        (root / 'main.mdk').write_text('import shapes.{twice}\n\nmain = println "\U0001F600 \\{twice 2}"\n')
+        return root
+
+    def apply(answer):
+        for entry in answer['structuredContent']['files']:
+            path = Path(entry['file'])
+            assert hashlib.sha256(path.read_bytes()).hexdigest() == entry['digest'], entry
+            rows = path.read_text().split('\n')
+            for edit in reversed(entry['edits']):
+                start, end = edit['range']['start'], edit['range']['end']
+                assert start['line'] == end['line'], edit
+                # Columns count UTF-16 code units, two bytes each.
+                row = rows[start['line']].encode('utf-16-le')
+                rows[start['line']] = (row[:2 * start['character']] + edit['replacement'].encode('utf-16-le')
+                                       + row[2 * end['character']:]).decode('utf-16-le')
+            path.write_text('\n'.join(rows))
+
+    a, b = app('edits-a'), app('edits-b')
+    client = Client(bench.install(), a)
+    client.request('initialize', {'protocolVersion': '2025-11-25'})
+    handle = client.tool('medaka_symbols', workspace=str(b), query='twice')['structuredContent']['symbols'][0]['handle']
+    before = {path: path.read_text() for root in (a, b) for path in root.iterdir()}
+    # A handle alone is about the client's own checkout, which is not where this one is from.
+    lost = client.tool('medaka_rename', handle=handle, newName='double')
+    assert lost['isError'] and 'belongs to other sources' in text(lost), lost
+    broken = client.tool('medaka_preview_edit', workspace=str(b), handle=handle, action='remove')
+    errors = [Path(entry['file']).name for entry in broken['structuredContent']['new']]
+    assert errors == ['main.mdk'] and 'NEW ERROR' in text(broken), broken
+    clash = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='println')
+    assert clash['isError'] and clash['structuredContent']['code'] == 'capture' and 'REFUSED' in text(clash), clash
+    # A file under b is enough to say which checkout is meant.
+    renamed = client.tool('medaka_rename', file=str(b / 'shapes.mdk'), line=1, symbol='twice', newName='double')
+    assert not renamed.get('isError') and renamed['structuredContent']['new'] == [], renamed
+    assert 'incomplete' not in renamed['structuredContent'], renamed
+    assert before == {path: path.read_text() for path in before}, 'a proposal was written to disk'
+    apply(renamed)
+    assert (b / 'main.mdk').read_text() == 'import shapes.{double}\n\nmain = println "\U0001F600 \\{double 2}"\n'
+    checked = client.tool('medaka_check', workspace=str(b), paths=[str(b / 'main.mdk'), str(b / 'shapes.mdk')])
+    entries = checked['structuredContent']['files']
+    assert sorted(Path(entry['file']).name for entry in entries) == ['main.mdk', 'shapes.mdk'], checked
+    assert all(entry['diagnostics'] == [] for entry in entries), checked
+    stale = client.tool('medaka_rename', workspace=str(b), handle=handle, newName='triple')
+    assert stale['isError'] and 'belongs to other sources' in text(stale), stale
+    client.finish()
 
 
 def older_compiler(bench):
@@ -947,7 +1001,7 @@ def closing_down(bench):
     await_dead(pids(root))
 
 
-SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, older_compiler, edited_manifest, real_crash, routing,
+SCENARIOS = [unbuilt_checkout, documentation, real_semantics, result_forms, navigation, proposed_edits, older_compiler, edited_manifest, real_crash, routing,
              stuck_call, escaped_child, cancelled_call, failing_worker, rebuilt_compiler, bounded_workers, shared_places, queued_calls, foreign_environment,
              native_verdicts, real_emitter, deaf_client, damaged_install, signalled, closing_down]
 

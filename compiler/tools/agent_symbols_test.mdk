@@ -260,6 +260,7 @@ library () = canonicalOrSelf "stdlib"
 -- ── places ───────────────────────────────────────────────────────────────────
 
 -- The file, zero-based line, and column in characters a place names.
+export
 placeOf : Snapshot -> String -> String -> <IO> Option (String, Int, Int)
 placeOf snap dir place = do
   (file, marked) <- splitOnce ": " place
@@ -273,6 +274,7 @@ placeOf snap dir place = do
 okOr : a -> Result e a -> a
 okOr fallback r = resultOr fallback r
 
+export
 shown : Snapshot -> Site -> String
 shown snap (Site path (Loc _ line col _ _)) =
   let text = optionOr "" (do
@@ -281,6 +283,7 @@ shown snap (Site path (Loc _ line col _ _)) =
   "\{baseName path}: \{stringSlice 0 col text}^\{stringSlice col (stringLength text) text}"
 
 -- The UTF-16 column of a character column: one more per character past U+FFFF.
+export
 utf16Column : String -> Int -> Int
 utf16Column text col =
   col + count astral (toList (stringToChars (stringSlice 0 col text)))

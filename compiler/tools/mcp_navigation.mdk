@@ -62,6 +62,7 @@ import tools.mcp_schema.{objectSchema, property}
 
 -- ── schemas ──────────────────────────────────────────────────────────────────
 
+export
 placeProperties : List (String, Json)
 placeProperties = [
   property "file" "string" "Path to the .mdk file to query.",
@@ -145,6 +146,7 @@ symbolsSchema =
 
 -- ── arguments ────────────────────────────────────────────────────────────────
 
+export
 intField : String -> Json -> Option Int
 intField key args = do
   v <- get key args
@@ -156,6 +158,7 @@ boolField key fallback args = match get key args
   _ => fallback
 
 -- An empty string reads as an argument not given.
+export
 textField : String -> Json -> Option String
 textField key args = match fieldStr key args
   Some "" => None
@@ -237,16 +240,73 @@ atOf tool args = match (intField "col" args, textField "symbol" args)
   (Some col, None) => Ok (AtColumn col)
   (None, Some name) => Ok (AtName name)
 
+-- The one binder a call is about, or a sentence saying why there is not one.
+export
+targetOfCall : String ->
+  Session ->
+  String ->
+  Json ->
+  <IO> Result String (Snapshot, Target)
+targetOfCall tool session stdlibDir args = do
+  subject <- subjectOf tool session stdlibDir args
+  match subject
+    BySymbol snap symbol => Ok (snap, OfSymbol symbol)
+    ByPlace place =>
+      let answers = map (answerAt place) (columnsAsked place)
+      let line = "line \{intToString place.plLine} of '\{place.plFile}'"
+      match uniqueAnswers answers
+        [Names target] => Ok (place.plSnap, target)
+        [OneOf why _] => Err "\{tool}: \{why}"
+        [Unbound name] =>
+          Err
+            "\{tool}: `\{name}` has no declaration in the project, its dependencies or the standard library"
+        _ :: _ :: _ =>
+          Err
+            "\{tool}: that name stands for more than one thing on \{line}; give `col`"
+        _ =>
+          let names =
+            map
+              fst
+              (columnsOf
+                place.plText
+                (tokensOnLine place.plTokens place.plLine))
+          Err
+            "\{tool}: no symbol there on \{line}; the names on it are \{join ", " names}"
+
+columnsAsked : Place -> List Int
+columnsAsked place = match place.plAt
+  AtColumn col => [col]
+  AtName name =>
+    tokensOnLine place.plTokens place.plLine
+      |> filter (t => t.tkText == name)
+      |> columnsOf place.plText
+      |> map snd
+
+-- Answers naming one binder are one answer.
+uniqueAnswers : List Answer -> List Answer
+uniqueAnswers [] = []
+uniqueAnswers (a :: rest) =
+  let same b = match (a, b)
+    (Names x, Names y) => targetKey x == targetKey y
+    _ => False
+  a :: uniqueAnswers (filter (b => not (same b)) rest)
+
+targetKey : Target -> String
+targetKey (OfSymbol s) = intToString s.syOrdinal
+targetKey (OfLocal key _) = key
+
 -- ── places in JSON ───────────────────────────────────────────────────────────
 
 rangeOf : Snapshot -> Site -> Json
 rangeOf snap (Site path loc) =
   jRangeOfLoc (indexSource (optionOr "" (sourceText snap path))) loc
 
+export
 location : Snapshot -> (String -> String) -> Site -> Json
 location snap uri (site@(Site path _)) =
   jObject [("uri", JString (uri path)), ("range", rangeOf snap site)]
 
+export
 documentUri : String -> String
 documentUri path = uriOfPath (mcpDocumentKey path)
 
