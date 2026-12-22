@@ -28,7 +28,7 @@ RAW = [
     ('transportReadDescriptorRaw', 'read_descriptor', ['token'], 'Int -> <Stdin> Result Int Int'),
     ('transportWriteDescriptorRaw', 'write_descriptor', ['token'], 'Int -> <Stdout> Result Int Int'),
     ('transportReleaseRaw', 'release', ['token'], 'Int -> <Stdin, Stdout> Result Int Unit'),
-    ('transportStageRaw', 'stage', ['number'], 'Int -> <IO> Unit'),
+    ('transportStageRaw', 'stage', ['number'], 'Int -> <Env, Stdin, Stdout> Unit'),
 ]
 FIRST, SECOND, REPLACEMENT = b'\0\xffA', b'\xc3(\x80Z', b'EVIL'
 

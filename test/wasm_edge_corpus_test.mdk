@@ -14,7 +14,9 @@
    of `check --types --target wasmgc/node`. The refusal assertion runs both
    ways, so every program whose row carries `FileRead`, `FileWrite`,
    `FileLink`, `Stdin` or `Env` is refused on the edge, and every refusal
-   carries one of them.
+   carries one of them. A row that carries all five is a written `<IO>`, which
+   stands for every label node grants and states no need; such a program may be
+   admitted, and the edge run then shows whether it reached a withheld call.
    The expected output is the program's run under the VM (`medaka run
    --engine vm`, as the engines gate's vmlink arm runs it), which the engines
    gate holds to the native build over this same corpus on every merge. A
@@ -176,6 +178,10 @@ gatedLabels = ["FileRead", "FileWrite", "FileLink", "Stdin", "Env"]
 
 needsGated : String -> Bool
 needsGated row = any (l => contains l row) gatedLabels
+
+-- A row with every gated label is `IO` written out for node.
+fromShorthand : String -> Bool
+fromShorthand row = all (l => contains l row) gatedLabels
 
 refusesGated : String -> Bool
 refusesGated text = any (l => contains "does not grant \{l}" text) gatedLabels
@@ -581,7 +587,11 @@ test "wasm edge corpus: the admitted set and the refused set are both non-empty,
 test "wasm edge corpus: a program needing FileRead, FileWrite, FileLink, Stdin or Env is refused at check, and only such a program" = withSweep
   (sweep =>
     let leaked =
-      map (p => p.key) (filter (p => needsGated p.nodeMain) (admittedOf sweep))
+      map
+        (p => p.key)
+        (filter
+          (p => needsGated p.nodeMain && not (fromShorthand p.nodeMain))
+          (admittedOf sweep))
     let unexplained =
       map
         (p => p.key)
