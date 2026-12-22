@@ -12,9 +12,11 @@ Every name here is an `extern`: a function the runtime implements, where
 the rest of the library is written in Medaka. A name that ends in Raw is
 the plumbing under a library module, and the module is the form to call.
 
-An effect on a return type (`<Stdout>`, `<FileRead>`, `<Net>`,
-`<IO>`) names what the primitive touches. A primitive with no effect is
-pure. Mutation of a `Ref` or an array carries no effect.
+An effect on a return type (`<Stdout>`, `<FileRead>`, `<Net>`) names what
+the primitive touches. A primitive with no effect is pure. Mutation of a
+`Ref` or an array carries no effect. No primitive writes `IO`: that is
+shorthand for the labels a target grants, and a primitive that can do
+anything the host allows names every label.
 
 ## Output
 
@@ -796,7 +798,7 @@ at check time.
 ### `allocBytes`
 
 ```
-allocBytes : Unit -> <IO> Float
+allocBytes : Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 ```
 
 The total number of bytes the program has allocated.

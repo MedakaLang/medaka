@@ -31,11 +31,13 @@ import types.tc_solve_givens.{
   givenVectorAt,
   goalGivenAt,
   goalMatchesGiven,
+  implReqDictVarOf,
   predicateRequestMatchesSlot,
   predicateSlotIds,
   predicateSlotIdsAt,
   projectedGivenOf,
   pushGiven,
+  assumAnswerBinder,
   assumAnswerEvidence,
 }
 import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
@@ -314,6 +316,57 @@ test "a given witnessed only by tyvar id does not answer a goal by predicate alo
   let (Scopes3 outer _ _) = threeScopes gctx
   givenIn gctx outer 0 GMIdWitnessed (slotOf "A" [varM 5] [5])
   expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [varM 5])
+
+test "an impl's requires answers a stated goal wherever its variable sits in the occurrence" =
+  let gctx = probeGraphCtx ()
+  let (Scopes3 outer inner other) = threeScopes gctx
+  givenIn gctx outer 0 GMIdWitnessed (slotOf "A" [varM 5] [5])
+  givenIn gctx outer 1 GMIdWitnessed (slotOf "A" [varM 6] [6])
+  let slotAt request m scope =
+    map assumAnswerBinder (implReqDictVarOf gctx (Some request) m scope)
+  let nested id = TApp (tconFrom (OriginModule "probe") "Opt") (varM id)
+  let noVector =
+    PredicateRequest { prIface = ifaceOf "A", prArgs = PSArgsUnknown }
+  expectEach [
+    (
+      "result `a`",
+      expectEqual
+        (Some (binderAt outer 0))
+        (slotAt (requestOf "A" [varM 5]) (varM 5) inner),
+    ),
+    (
+      "result `Opt a`",
+      expectEqual
+        (Some (binderAt outer 0))
+        (slotAt (requestOf "A" [varM 5]) (nested 5) inner),
+    ),
+    (
+      "result `Opt b`",
+      expectEqual
+        (Some (binderAt outer 1))
+        (slotAt (requestOf "A" [varM 6]) (nested 6) inner),
+    ),
+    (
+      "a variable no slot binds",
+      expectEqual None (slotAt (requestOf "A" [varM 7]) (nested 7) inner),
+    ),
+    (
+      "another interface",
+      expectEqual None (slotAt (requestOf "B" [varM 5]) (nested 5) inner),
+    ),
+    (
+      "a sibling scope",
+      expectEqual None (slotAt (requestOf "A" [varM 5]) (nested 5) other),
+    ),
+    (
+      "no vector, the variable heads the occurrence",
+      expectEqual (Some (binderAt outer 0)) (slotAt noVector (varM 5) inner),
+    ),
+    (
+      "no vector, the variable is nested",
+      expectEqual None (slotAt noVector (nested 5) inner),
+    ),
+  ]
 
 test "anyGivenMatches reads only the givens it is handed" =
   let gctx = probeGraphCtx ()

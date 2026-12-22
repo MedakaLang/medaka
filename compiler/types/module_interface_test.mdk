@@ -43,7 +43,8 @@ import support.sexp_value.{SExp(..), renderSExp}
 import types.invocation_basis.{readInvocationView}
 import types.repr.{Mono(..), Tyvar(..)}
 import frontend.ast.{TyConOrigin(..)}
-extern allocBytes : Unit -> <IO> Float
+extern allocBytes : Unit ->
+  <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float
 import string as S
 import map as M
 import types.repr.{ppSchemeCon, Scheme(..)}

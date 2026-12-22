@@ -1,0 +1,21 @@
+-- A method whose argument names an authority, spelled through an import's
+-- alias: called directly, through its default body, through a given, and for
+-- an impl this module writes.
+import source_lib as S
+
+data Echo = Echo
+
+impl S.Source Echo where
+  load _ = p => Ok ("echo " ++ p)
+
+viaGiven : S.Source s =>
+  s ->
+  (path : String) ->
+  <FileRead path> Result String String
+viaGiven src path = S.load src path
+
+main =
+  println (S.load S.Disk "cfg/a.txt")
+  println (S.loadTwice S.Disk "cfg/a.txt")
+  println (viaGiven S.Disk "cfg/a.txt")
+  println (S.load Echo "cfg/a.txt")

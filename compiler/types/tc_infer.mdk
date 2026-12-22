@@ -157,6 +157,8 @@ import types.tc_unify.{
 }
 import types.tc_decls.{
   astTypeFreshTbl,
+  declaredVarMonos,
+  sigVarsIn,
   instantiateSigTracked,
   sigToSchemeTvs,
   headAnnotTy,
@@ -206,7 +208,6 @@ import types.tc_occurrence.{
   inferNumLit,
   inferWideLit,
   noteDeclaration,
-  instantiateVarTrackedId,
   instantiateVarTrackedWithSubst,
   isGrantOnlyEv,
   markNumlitOpTaint,
@@ -1619,12 +1620,13 @@ inferVarSchemeId env x id s = match lookupMethodRow env x
     let inst = instantiateVarTrackedWithSubst env x id s
     recordMethodObligationOwned env x s inst.mtiBody inst.mtiSubstitution None
   None =>
-    let mono = instantiateVarTrackedId env x id s
+    let inst = instantiateVarTrackedWithSubst env x id s
     recordMethodObligationGuarded
       env
       x
       s
-      mono
+      inst.mtiBody
+      inst.mtiSubstitution
       (methodOmittedVars env.teDyn.dcModule x)
 
 -- The span of an application's outermost argument (Bite 3): peel any ELoc
@@ -2326,7 +2328,9 @@ registerLocalScheme mctx x sch oblN0 callN0 _dictN0 =
   -- mirroring PCallSlot obligation recorded at inferDictAtFound (recordCallObligations,
   -- beside pushDictApp), reaching schemeOblsForMember via forwardedVecObls; re-deriving it
   -- would be a redundant second source.
-  registerSchemeObligations mctx omEmpty [] callOblsDelta addedObls [(x, sch)]
+  registerSchemeObligations mctx omEmpty [] [] callOblsDelta addedObls [
+    (x, sch),
+  ]
 
 -- A generalized local's quantified variables are its uses' to choose, as a
 -- signature's are its callers' (DICT-SEMANTICS §3), so they are declared before
@@ -3009,6 +3013,7 @@ processLetGroup env binds =
     env.teDyn.dcModule
     omEmpty
     []
+    []
     callOblsDelta
     addedObls
     schemes
@@ -3075,18 +3080,20 @@ preunifySigsEx mctx xs0 = go xs0
       match omLookup m mctx.mcCells.sigTyMapRef.value
         Some ty =>
           member.smSigned := True
-          let (signedMono, tvs, forceBound) = instantiateSigTracked mctx ty
+          let (signedMono, tvs, sigVars, forceBound) =
+            instantiateSigTracked mctx ty
           noteDeclaration mctx member.smScope tvs None
+          let valueRows = effectRoots signedMono Map.empty
+          let valueAuths = authRoots signedMono Map.empty
+          member.smDeclaredVars :=
+            declaredVarMonos tvs (sigVarsIn valueRows valueAuths sigVars)
           member.smDeclaredRoots :=
-            effectRowRoots
-              (optionOr pureRow forceBound)
-              (effectRoots signedMono Map.empty)
+            effectRowRoots (optionOr pureRow forceBound) valueRows
           member.smDeclaredAuths :=
-            authRowRoots
-              (optionOr pureRow forceBound)
-              (authRoots signedMono Map.empty)
+            authRowRoots (optionOr pureRow forceBound) valueAuths
           member.smForceBound := forceBound
-          let (declaredScheme, declaredTvs) = sigToSchemeTvs mctx ty
+          let (declaredScheme, declaredTvs, declaredSigVars) =
+            sigToSchemeTvs mctx ty
           let (Forall ids eids aids _ declaredForce declaredValue) =
             declaredScheme
           let slots =
@@ -3096,6 +3103,7 @@ preunifySigsEx mctx xs0 = go xs0
                 mctx
                 (sigConstraints ty)
                 (sigConstraintArgTys ty)
+                declaredSigVars
                 declaredTvs)
           member.smRecursive := Some EnvBinding {
             ebValue = ValueScheme {
@@ -3125,12 +3133,14 @@ preunifySigsEx mctx xs0 = go xs0
             ConstraintReg {
               crName = m,
               crScope = member.smScope,
+              crSigVars = sigVars,
               crIfaceMonos = constraintVarIfaceMonos (sigConstraints ty) tvs,
               crArgVecs =
                 constraintVarArgMonos
                   mctx
                   (sigConstraints ty)
                   (sigConstraintArgTys ty)
+                  sigVars
                   tvs,
             },
           ]

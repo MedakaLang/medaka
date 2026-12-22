@@ -79,7 +79,7 @@
 --   (record (<id> ...) (<id> ...) <mono> ((<name> <mono>) ...) <map>)
 --   (slot <iface> <args> (<id> ...))          `PredicateSlot`
 --   psunknown | (psknown (<mono> ...))        its arguments
---   (mslot <slot> (<int> ...))                `MethodPredicateSlot`
+--   (mslot <slot> (<int> ...) (<int> ...) (<int> ...))   `MethodPredicateSlot`
 --   cdpunknown | (cdplen <int>)               `CDeclaredPrefix`
 --   (classes <origin> x4 <bool> x5)           `BuiltinClasses`, field order
 --   (pop <map> <map> (<name> ...))            rows, floor, collided spellings
@@ -444,8 +444,12 @@ slotArgsNode PSArgsUnknown = SAtom "psunknown"
 slotArgsNode (PSArgsKnown args) = tagged "psknown" [listSExp monoNode args]
 
 methodSlotNode : MethodPredicateSlot -> SExp
-methodSlotNode m =
-  tagged "mslot" [slotNode m.mpsPredicate, idsNode m.mpsPositions]
+methodSlotNode m = tagged "mslot" [
+  slotNode m.mpsPredicate,
+  idsNode m.mpsPositions,
+  idsNode m.mpsRowIds,
+  idsNode m.mpsAuthIds,
+]
 
 prefixNode : CDeclaredPrefix -> SExp
 prefixNode CDPUnknown = SAtom "cdpunknown"
@@ -1277,11 +1281,21 @@ decSlot z path (SList [SAtom "slot", i, a, ids]) = do
 decSlot _ path node = misfit path [("slot", 3)] node
 
 decMethodSlot : ZState -> String -> SExp -> Dec MethodPredicateSlot
-decMethodSlot z path (SList [SAtom "mslot", s, ps]) = do
+decMethodSlot z path (SList [SAtom "mslot", s, ps, rs, qs]) = do
   (z1, slot) <- decSlot z (at path "mslot" 1) s
   positions <- decList atomInt (at path "mslot" 2) ps
-  Ok (z1, MethodPredicateSlot { mpsPredicate = slot, mpsPositions = positions })
-decMethodSlot _ path node = misfit path [("mslot", 2)] node
+  rowIds <- decList atomInt (at path "mslot" 3) rs
+  authIds <- decList atomInt (at path "mslot" 4) qs
+  Ok (
+    z1,
+    MethodPredicateSlot {
+      mpsPredicate = slot,
+      mpsPositions = positions,
+      mpsRowIds = rowIds,
+      mpsAuthIds = authIds,
+    },
+  )
+decMethodSlot _ path node = misfit path [("mslot", 4)] node
 
 decPrefix : Reader CDeclaredPrefix
 decPrefix _ (SAtom "cdpunknown") = Ok CDPUnknown
@@ -1442,7 +1456,7 @@ public export data PreludeInterfaceFile = PreludeInterfaceFile {
 
 export
 interfaceFormatVersion : Int
-interfaceFormatVersion = 6
+interfaceFormatVersion = 7
 
 export
 cacheOfSections : List InterfaceSection ->

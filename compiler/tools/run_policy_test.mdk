@@ -63,6 +63,9 @@ test "a policy file that states what this reader does not apply is refused" = ex
       "the axis `Port` of `Net` is not `true`, a string or an array of strings"
       (grantsIn "[agent.capabilities.Net]\nPort = 443\n"),
     expectErrContains "p.toml: " (grantsIn "[agent.capabilities\n"),
+    expectErrContains
+      "`IO` is shorthand for a row in source and no label a policy grants"
+      (grantsIn "[agent.capabilities]\nIO = true\n"),
   ]
 
 test "a policy key that puts a module before its label is refused, as a key and as a table" = expectAll

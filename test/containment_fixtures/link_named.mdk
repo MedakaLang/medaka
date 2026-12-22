@@ -1,0 +1,7 @@
+-- A file named through `cfg/link`, a link that leads out of `cfg/`.  The name is
+-- constant, so the manifest holds it and the runtime admits the read.
+import fs.{errCode}
+
+main = match readFile "cfg/link/a.txt"
+  Ok text => println text
+  Err e => println (errCode e)

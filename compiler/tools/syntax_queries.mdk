@@ -12,11 +12,13 @@ import frontend.recovery_result.{
   recoveredDecls, recoveredPositions, invalidRegions, invalidExtent,
   SourceExtent(..), InvalidRegion
 }
+import frontend.lexer.{tokenizeWithOffsetPairs}
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
 }
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.source_snapshot.{SourceRevision, SourceSnapshot(..), revisionId}
+import tools.source_tokens.{lastLineOf}
 import tools.snapshot_syntax.{
   SnapshotMismatch(..), PreparedSyntax, snapshotSyntaxId, snapshotSyntaxMatches,
   snapshotSyntaxResult, snapshotSyntaxSnapshot
@@ -197,12 +199,16 @@ data SymRow = SymRow String Int Int Int Bool (List Json) (Option Loc)
 
 -- Zip decls with positions (1:1; defensive truncation to the shorter list) into
 -- SymRow rows, dropping non-outline decls.
-symbolParts : SourceIndex -> Int -> List Decl -> List DeclPos -> List SymRow
-symbolParts index len decls positions = go decls positions
+symbolParts : SourceIndex -> String -> List Decl -> List DeclPos -> List SymRow
+symbolParts index src decls positions = go decls positions
   where
+    len = stringLength src
+    lastLine =
+      let (tokens, offsets) = tokenizeWithOffsetPairs src
+      lastLineOf src tokens offsets
     go (d :: ds) (p :: ps) =
       let sl = declPosLine p - 1
-      let el = declPosEndLine p
+      let el = lastLine (declPosEndLine p)
       match (symbolPartsOfDecl
         index
         d
@@ -252,7 +258,7 @@ strictDocumentSymbols src = match parseWithPositionsOpt src
     let index = indexSource src
     let len = stringLength src
     positionsDecls positions
-      |> symbolParts index len decls
+      |> symbolParts index src decls
       |> collapseSymbols
       |> map (renderSymbol index len)
 
@@ -289,7 +295,7 @@ symbolsFromRecovered revision syntax =
       let len = stringLength src
       let rows =
         positionsDecls (recoveredPositions result)
-          |> symbolParts index len (recoveredDecls result)
+          |> symbolParts index src (recoveredDecls result)
       let collapsed = match barrierLines index (invalidRegions result)
         Some barriers => collapseRecovered barriers rows
         None => rows

@@ -383,7 +383,14 @@ atomsOfWritten gctx ls = atomsOfWrittenIn gctx emptySigVars ls
 
 export
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
-atomsOfWrittenIn gctx sv ls = atomsNorm (map (atomOfWrittenIn gctx sv) ls)
+atomsOfWrittenIn gctx sv ls = atomsNorm (flatMap (writtenAtoms gctx sv) ls)
+
+-- `IO` is shorthand: written in a row it stands for the host labels the drive's
+-- target grants, each over its whole domain (`tcIoJoin`), so no row the checker
+-- holds has an atom named `IO` (EFFECTS-SEMANTICS §7).
+writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
+writtenAtoms gctx sv a =
+  if writesIo a then gctx.config.value.tcIoJoin else [atomOfWrittenIn gctx sv a]
 
 -- validate every written effect param in a program's type annotations against
 -- the registry: a Prefix label's pattern must pass prefixPatternOk; an atomic
@@ -400,6 +407,7 @@ checkEffectParamsDecl : ModuleCtx -> Decl -> Unit
 checkEffectParamsDecl mctx (DTypeSig _ _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsDecl mctx (DExtern (ExternDecl { edTy = t, ... })) =
   checkEffectParamsTy mctx t
+  each (checkExternAtom mctx) (writtenAtomsOf t)
 checkEffectParamsDecl mctx (DAttrib _ d) = checkEffectParamsDecl mctx d
 checkEffectParamsDecl mctx (DData { dataCtors = ctors }) =
   fold
@@ -969,6 +977,35 @@ checkEffectParamsTy mctx (TyConstrained _ t) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyNamed _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyQual t _ _) = checkEffectParamsTy mctx t
 checkEffectParamsTy _mctx (TyCon {} | TyVar _) = ()
+
+-- An extern's row states what its host function performs, on every target.
+-- `IO` is shorthand for the labels a target grants, so it would state a
+-- different row per target, and none where a target grants no host label.
+checkExternAtom : ModuleCtx -> EffAtomTy -> Unit
+checkExternAtom mctx a =
+  if writesIo a then
+    pushTypeErrorOnceAt
+      mctx
+      TFfiIoRow
+      (orElseLoc a.eatLoc mctx.mcLoc)
+      "an `extern` may not write `IO` in its type: `IO` is shorthand for the labels the target grants, and an extern's row states what its host function performs; write those labels"
+
+-- Is this written atom the shorthand `IO`, and not a label a module declares
+-- under that name?
+writesIo : EffAtomTy -> Bool
+writesIo a = labelKey (EffLabel a.eatLabel a.eatOrigin) == "IO"
+
+-- Every effect atom a type writes, in any row of it.
+writtenAtomsOf : Ty -> List EffAtomTy
+writtenAtomsOf (TyFun a b) = writtenAtomsOf a ++ writtenAtomsOf b
+writtenAtomsOf (TyApp a b) = writtenAtomsOf a ++ writtenAtomsOf b
+writtenAtomsOf (TyTuple ts) = flatMap writtenAtomsOf ts
+writtenAtomsOf (TyEffect atoms _ t) = atoms ++ writtenAtomsOf t
+writtenAtomsOf (TyRow atoms _ _) = atoms
+writtenAtomsOf (TyConstrained _ t) = writtenAtomsOf t
+writtenAtomsOf (TyNamed _ t _) = writtenAtomsOf t
+writtenAtomsOf (TyQual t _ _) = writtenAtomsOf t
+writtenAtomsOf (TyAuth _ _ | TyCon {} | TyVar _) = []
 
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkEffectParamsTys _mctx [] = ()

@@ -1,5 +1,5 @@
 import tools.snapshot_syntax.{PreparedSyntax, parseSnapshotSyntax}
-import json.{Json, get, asString}
+import json.{Json, asInt, asString, get}
 import tools.source_snapshot.{SourceRevision(..)}
 import tools.syntax_queries.{
   symbolsFromRecovered, strictDocumentSymbols, jRange
@@ -24,6 +24,17 @@ after = 2
     (symbols =>
       expectEqual [Some "before", Some "after"] (map symbolName symbols))
     (querySymbols snapshot (parseSnapshotSyntax snapshot))
+
+test "a symbol goes to the end of a string or comment on its last line" =
+  let endLine symbol = do
+    range <- get "range" symbol
+    end <- get "end" range
+    line <- get "line" end
+    asInt line
+  let source = "a = 1 {- one\n two -}\nb = \"\"\"\nhello\n\"\"\"\nc = 3\n"
+  expectEqual
+    [Some 2, Some 5, Some 6]
+    (map endLine (strictDocumentSymbols source))
 
 test "projection rejects stale identity or version" =
   let snapshot = SourceRevision "file:///a" (Some 1) 1 """before = 1

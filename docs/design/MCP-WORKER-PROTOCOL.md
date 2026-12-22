@@ -37,6 +37,25 @@ owns the answer and `agent-service/workspace.mdk` decides what may
 be concluded from it. The supervisor tells its own client who answered under
 `_meta["medaka-lang.dev/provenance"]`.
 
+### Test runs
+
+A test job is no worker. The supervisor runs `medaka test --json` on one file at a time
+and reads the report. The report does not say whose it is, what it read, or how many
+tests were selected when it ends early, so `medaka test --json` writes a record to the
+file that `MEDAKA_TEST_RECORD` names (`compiler/tools/test_record.mdk`):
+
+| Field | Meaning |
+| --- | --- |
+| `recordVersion` | 1 |
+| `file` | the test file. The variable is withheld from the tests, so no run that one of them starts writes here |
+| `finished` | false in the record written before the first test runs, true in the one written at the end |
+| `selected` | numbers of `doctests`, `properties` and `tests`, after the filter; null when the file does not parse |
+| `read` | the `path` and `sha256` of each source, the prelude included, taken from the text that was compiled |
+| `identity` | the table above. `emitter.state` is `unknown` until the run has finished |
+
+It is written twice because a run can crash or be killed. A compiler that does not know
+the variable leaves no record, and its results are `unproven`.
+
 After the handshake the supervisor asks a worker for its `tools/list`. A client sees
 the installed release's tools, and a checkout's own compiler may be older: it would
 ignore an argument it does not know and answer another question. So a call with a tool

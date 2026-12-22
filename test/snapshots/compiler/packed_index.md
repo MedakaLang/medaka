@@ -1,5 +1,5 @@
 # META
-source_lines=363
+source_lines=384
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/packed_index.mdk — a `RefIndex` as a few flat arrays, to be kept
@@ -324,6 +324,22 @@ tokenRows px path read = match hmGet path px.pxFiles
         (arrayGetUnsafe (at + 1) px.pxTokens)
         (arrayGetUnsafe (at + 2) px.pxTokens))
 
+-- One located occurrence: its token, and the number of its binder's key in
+-- `packedTexts`.
+public export data TokenRow = TokenRow Loc Int deriving (Eq)
+
+-- The located occurrences of a file, in the order the index recorded them.
+export
+tokenRowsIn : PackedIndex -> String -> List TokenRow
+tokenRowsIn px path =
+  tokenRows px path (s e key => Some (TokenRow (locOf s e) key))
+
+-- The texts the index numbers.
+export
+packedTexts : PackedIndex -> Array String
+packedTexts px =
+  arrayFromList (flatMap (split "\n") (toList px.pxTexts.txChunks))
+
 export
 bindersAtToken : PackedIndex -> String -> Loc -> List String
 bindersAtToken px path loc =
@@ -365,7 +381,13 @@ looseUsesOf : PackedIndex -> String -> List LooseUse
 looseUsesOf px key = match numberOf px.pxTexts key
   Some k => looseWhere px (keyed _ _ => keyed == k)
   None => []
+
+-- Every use that has no position, or has another binder's.
+export
+allLooseUses : PackedIndex -> List LooseUse
+allLooseUses px = looseWhere px (_ _ _ => True)
 # DESUGAR
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
@@ -443,6 +465,12 @@ looseUsesOf px key = match numberOf px.pxTexts key
 (DFunDef false "importSitesOf" () (EApp (EVar "sitesOf") (EVar "siteImport")))
 (DTypeSig false "tokenRows" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyVar "a"))))) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "tokenRows" ((PVar "px") (PVar "path") (PVar "read")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "px") "pxFiles")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "f")) () (EBlock (DoLet false false (PTuple (PVar "first") (PVar "end")) (EApp (EApp (EVar "bounds") (EFieldAccess (EVar "px") "pxTokenStart")) (EVar "f"))) (DoExpr (EApp (EApp (EApp (EVar "collect") (EVar "first")) (EVar "end")) (ELam ((PVar "row")) (EBlock (DoLet false false (PVar "at") (EBinOp "*" (EVar "row") (EVar "tokenWidth"))) (DoExpr (EApp (EApp (EApp (EVar "read") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "at")) (EFieldAccess (EVar "px") "pxTokens"))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "at") (ELit (LInt 1)))) (EFieldAccess (EVar "px") "pxTokens"))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "at") (ELit (LInt 2)))) (EFieldAccess (EVar "px") "pxTokens"))))))))))))
+(DData Public "TokenRow" () ((variant "TokenRow" (ConPos (TyCon "Loc") (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "TokenRow")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TokenRow" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TokenRow" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DTypeSig true "tokenRowsIn" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "TokenRow")))))
+(DFunDef false "tokenRowsIn" ((PVar "px") (PVar "path")) (EApp (EApp (EApp (EVar "tokenRows") (EVar "px")) (EVar "path")) (ELam ((PVar "s") (PVar "e") (PVar "key")) (EApp (EVar "Some") (EApp (EApp (EVar "TokenRow") (EApp (EApp (EVar "locOf") (EVar "s")) (EVar "e"))) (EVar "key"))))))
+(DTypeSig true "packedTexts" (TyFun (TyCon "PackedIndex") (TyApp (TyCon "Array") (TyCon "String"))))
+(DFunDef false "packedTexts" ((PVar "px")) (EApp (EVar "arrayFromList") (EApp (EApp (EVar "flatMap") (EApp (EVar "split") (ELit (LString "\n")))) (EApp (EVar "toList") (EFieldAccess (EFieldAccess (EVar "px") "pxTexts") "txChunks")))))
 (DTypeSig true "bindersAtToken" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "bindersAtToken" ((PVar "px") (PVar "path") (PVar "loc")) (EBlock (DoLet false false (PVar "start") (EApp (EVar "startOf") (EVar "loc"))) (DoLet false false (PVar "end") (EApp (EVar "endOf") (EVar "loc"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "tokenRows") (EVar "px")) (EVar "path")) (ELam ((PVar "s") (PVar "e") (PVar "key")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "s") (EVar "start")) (EBinOp "==" (EVar "e") (EVar "end"))) (EApp (EVar "Some") (EVar "key")) (EVar "None")))) (EVar "unique")) (EApp (EVar "map") (EApp (EVar "textAt") (EFieldAccess (EVar "px") "pxTexts")))))))
 (DTypeSig false "looseWhere" (TyFun (TyCon "PackedIndex") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))) (TyApp (TyCon "List") (TyCon "LooseUse")))))
@@ -451,7 +479,10 @@ looseUsesOf px key = match numberOf px.pxTexts key
 (DFunDef false "looseUsesNamed" ((PVar "px") (PVar "path") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "px") "pxFiles")) (EApp (EApp (EVar "numberOf") (EFieldAccess (EVar "px") "pxTexts")) (EVar "name"))) (arm (PTuple (PCon "Some" (PVar "f")) (PCon "Some" (PVar "n"))) () (EApp (EApp (EVar "looseWhere") (EVar "px")) (ELam (PWild (PVar "named") (PVar "file")) (EBinOp "&&" (EBinOp "==" (EVar "named") (EVar "n")) (EBinOp "==" (EVar "file") (EVar "f")))))) (arm PWild () (EListLit))))
 (DTypeSig true "looseUsesOf" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "LooseUse")))))
 (DFunDef false "looseUsesOf" ((PVar "px") (PVar "key")) (EMatch (EApp (EApp (EVar "numberOf") (EFieldAccess (EVar "px") "pxTexts")) (EVar "key")) (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "looseWhere") (EVar "px")) (ELam ((PVar "keyed") PWild PWild) (EBinOp "==" (EVar "keyed") (EVar "k"))))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "allLooseUses" (TyFun (TyCon "PackedIndex") (TyApp (TyCon "List") (TyCon "LooseUse"))))
+(DFunDef false "allLooseUses" ((PVar "px")) (EApp (EApp (EVar "looseWhere") (EVar "px")) (ELam (PWild PWild PWild) (EVar "True"))))
 # MARK
+(DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "get" false "arrayAt"))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
@@ -529,6 +560,12 @@ looseUsesOf px key = match numberOf px.pxTexts key
 (DFunDef false "importSitesOf" () (EApp (EVar "sitesOf") (EVar "siteImport")))
 (DTypeSig false "tokenRows" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyVar "a"))))) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "tokenRows" ((PVar "px") (PVar "path") (PVar "read")) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "px") "pxFiles")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "f")) () (EBlock (DoLet false false (PTuple (PVar "first") (PVar "end")) (EApp (EApp (EVar "bounds") (EFieldAccess (EVar "px") "pxTokenStart")) (EVar "f"))) (DoExpr (EApp (EApp (EApp (EVar "collect") (EVar "first")) (EVar "end")) (ELam ((PVar "row")) (EBlock (DoLet false false (PVar "at") (EBinOp "*" (EVar "row") (EVar "tokenWidth"))) (DoExpr (EApp (EApp (EApp (EVar "read") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "at")) (EFieldAccess (EVar "px") "pxTokens"))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "at") (ELit (LInt 1)))) (EFieldAccess (EVar "px") "pxTokens"))) (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "at") (ELit (LInt 2)))) (EFieldAccess (EVar "px") "pxTokens"))))))))))))
+(DData Public "TokenRow" () ((variant "TokenRow" (ConPos (TyCon "Loc") (TyCon "Int")))) ())
+(DImpl true "Eq" ((TyCon "TokenRow")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "TokenRow" (PVar "$der$a0") (PVar "$der$a1")) (PCon "TokenRow" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
+(DTypeSig true "tokenRowsIn" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "TokenRow")))))
+(DFunDef false "tokenRowsIn" ((PVar "px") (PVar "path")) (EApp (EApp (EApp (EVar "tokenRows") (EVar "px")) (EVar "path")) (ELam ((PVar "s") (PVar "e") (PVar "key")) (EApp (EVar "Some") (EApp (EApp (EVar "TokenRow") (EApp (EApp (EVar "locOf") (EVar "s")) (EVar "e"))) (EVar "key"))))))
+(DTypeSig true "packedTexts" (TyFun (TyCon "PackedIndex") (TyApp (TyCon "Array") (TyCon "String"))))
+(DFunDef false "packedTexts" ((PVar "px")) (EApp (EVar "arrayFromList") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "split") (ELit (LString "\n")))) (EApp (EMethodRef "toList") (EFieldAccess (EFieldAccess (EVar "px") "pxTexts") "txChunks")))))
 (DTypeSig true "bindersAtToken" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "bindersAtToken" ((PVar "px") (PVar "path") (PVar "loc")) (EBlock (DoLet false false (PVar "start") (EApp (EVar "startOf") (EVar "loc"))) (DoLet false false (PVar "end") (EApp (EVar "endOf") (EVar "loc"))) (DoExpr (EBinOp "|>" (EBinOp "|>" (EApp (EApp (EApp (EVar "tokenRows") (EVar "px")) (EVar "path")) (ELam ((PVar "s") (PVar "e") (PVar "key")) (EIf (EBinOp "&&" (EBinOp "==" (EVar "s") (EVar "start")) (EBinOp "==" (EVar "e") (EVar "end"))) (EApp (EVar "Some") (EVar "key")) (EVar "None")))) (EVar "unique")) (EApp (EMethodRef "map") (EApp (EVar "textAt") (EFieldAccess (EVar "px") "pxTexts")))))))
 (DTypeSig false "looseWhere" (TyFun (TyCon "PackedIndex") (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))) (TyApp (TyCon "List") (TyCon "LooseUse")))))
@@ -537,3 +574,5 @@ looseUsesOf px key = match numberOf px.pxTexts key
 (DFunDef false "looseUsesNamed" ((PVar "px") (PVar "path") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "hmGet") (EVar "path")) (EFieldAccess (EVar "px") "pxFiles")) (EApp (EApp (EVar "numberOf") (EFieldAccess (EVar "px") "pxTexts")) (EVar "name"))) (arm (PTuple (PCon "Some" (PVar "f")) (PCon "Some" (PVar "n"))) () (EApp (EApp (EVar "looseWhere") (EVar "px")) (ELam (PWild (PVar "named") (PVar "file")) (EBinOp "&&" (EBinOp "==" (EVar "named") (EVar "n")) (EBinOp "==" (EVar "file") (EVar "f")))))) (arm PWild () (EListLit))))
 (DTypeSig true "looseUsesOf" (TyFun (TyCon "PackedIndex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "LooseUse")))))
 (DFunDef false "looseUsesOf" ((PVar "px") (PVar "key")) (EMatch (EApp (EApp (EVar "numberOf") (EFieldAccess (EVar "px") "pxTexts")) (EVar "key")) (arm (PCon "Some" (PVar "k")) () (EApp (EApp (EVar "looseWhere") (EVar "px")) (ELam ((PVar "keyed") PWild PWild) (EBinOp "==" (EVar "keyed") (EVar "k"))))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "allLooseUses" (TyFun (TyCon "PackedIndex") (TyApp (TyCon "List") (TyCon "LooseUse"))))
+(DFunDef false "allLooseUses" ((PVar "px")) (EApp (EApp (EVar "looseWhere") (EVar "px")) (ELam (PWild PWild PWild) (EVar "True"))))

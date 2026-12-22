@@ -1,2 +1,2 @@
-accepted. transform requires only <IO>
+accepted. transform requires only <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>
    transform "X-Forwarded-For: 192.168.1.1" = X-Forwarded-For: 192.168.1.1!

@@ -1,5 +1,5 @@
 # META
-source_lines=1726
+source_lines=1725
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -741,7 +741,7 @@ checkArgEffVars mctx iface mname mty argOccs retOccs xs0 = go xs0
       go rest
 
 -- first non-empty escape of the argument-side atoms against a non-argument
--- occurrence's declared atoms (IO-expanded via atomsEscape)
+-- occurrence's declared atoms
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 retOccsEscape gctx vatoms xs0 = go xs0
   where
@@ -1231,8 +1231,7 @@ isPreludeDisplayIface iface =
 -- body performs by USING an argument (applying a callback, running a row-kinded `Async e`
 -- arg) appears as that VARIABLE — never a concrete atom — at every arrow.  Hence the
 -- body's *concrete atoms* on any arrow are exactly the INTRINSIC effects, and per-arrow
--- `atomsEscape` against the declared row (IO-expanded via the same expandIoInBound the
--- binding-boundary check uses) is precisely the laundered set — a variable is
+-- `atomsEscape` against the declared row is precisely the laundered set — a variable is
 -- caller-visible and cannot lie, so only a concrete atom can launder.
 --
 -- #839 2b: sourced from the absorption event trail (increment 2a), POST-unify, rather

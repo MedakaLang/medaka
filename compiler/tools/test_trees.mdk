@@ -51,6 +51,7 @@ import tools.doctest.{
   exampleLine
 }
 import tools.native_test_decls.{testsHeldByGroup}
+import tools.test_record.{noteTestSources}
 import tools.native_probe.{NativeArmResults}
 import tools.probe_backend.{probeBackendOf}
 import tools.prop_runner.{hasProps}
@@ -411,6 +412,7 @@ prepareMulti request =
       (_ => None)
       path
       roots)
+  noteTestSources sources
   match loaded
     Err le => Err (loadFailure stdlibDir path le)
     Ok (mods, _) =>

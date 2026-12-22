@@ -1,5 +1,5 @@
 # META
-source_lines=296
+source_lines=295
 stages=DESUGAR,MARK
 # SOURCE
 import types.invocation_basis.{publishInvocationView}
@@ -92,8 +92,7 @@ zonkSlot slot = slot
 
 export
 zonkMethodSlot : MethodPredicateSlot -> MethodPredicateSlot
-zonkMethodSlot (MethodPredicateSlot { mpsPredicate = p, mpsPositions = ps }) =
-  MethodPredicateSlot { mpsPredicate = zonkSlot p, mpsPositions = ps }
+zonkMethodSlot slot = { slot | mpsPredicate = zonkSlot slot.mpsPredicate }
 
 export
 zonkRecord : RecordInfo -> RecordInfo
@@ -320,7 +319,7 @@ keysMatch a b
 (DFunDef false "zonkSlot" ((PRec "PredicateSlot" ((rf "psIface" (PVar "iface")) (rf "psArgs" (PCon "PSArgsKnown" (PVar "args"))) (rf "psBoundIds" (PVar "ids"))) false)) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMonoList") (EVar "emptyZonk")) (EVar "args"))))) (fa "psBoundIds" (EVar "ids")))))
 (DFunDef false "zonkSlot" ((PVar "slot")) (EVar "slot"))
 (DTypeSig true "zonkMethodSlot" (TyFun (TyCon "MethodPredicateSlot") (TyCon "MethodPredicateSlot")))
-(DFunDef false "zonkMethodSlot" ((PRec "MethodPredicateSlot" ((rf "mpsPredicate" (PVar "p")) (rf "mpsPositions" (PVar "ps"))) false)) (ERecordCreate "MethodPredicateSlot" ((fa "mpsPredicate" (EApp (EVar "zonkSlot") (EVar "p"))) (fa "mpsPositions" (EVar "ps")))))
+(DFunDef false "zonkMethodSlot" ((PVar "slot")) (ERecordUpdate (EVar "slot") ((fa "mpsPredicate" (EApp (EVar "zonkSlot") (EFieldAccess (EVar "slot") "mpsPredicate"))))))
 (DTypeSig true "zonkRecord" (TyFun (TyCon "RecordInfo") (TyCon "RecordInfo")))
 (DFunDef false "zonkRecord" ((PCon "RecordInfo" (PVar "ids") (PVar "authIds") (PVar "result") (PVar "fields") (PVar "index"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "result1")) (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "result"))) (DoLet false false (PTuple (PVar "z2") (PVar "fieldMonos")) (EApp (EApp (EVar "zonkMonoList") (EVar "z1")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "fields")))) (DoLet false false (PTuple PWild (PVar "indexMonos")) (EApp (EApp (EVar "zonkMonoList") (EVar "z2")) (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EVar "entries") (EVar "index"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RecordInfo") (EVar "ids")) (EVar "authIds")) (EVar "result1")) (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "fields"))) (EVar "fieldMonos"))) (EApp (EVar "M.fromList") (EApp (EApp (EVar "zip") (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "entries") (EVar "index")))) (EVar "indexMonos")))))))
 (DTypeSig true "freezeScheme" (TyFun (TyCon "Scheme") (TyCon "PubScheme")))
@@ -377,7 +376,7 @@ keysMatch a b
 (DFunDef false "zonkSlot" ((PRec "PredicateSlot" ((rf "psIface" (PVar "iface")) (rf "psArgs" (PCon "PSArgsKnown" (PVar "args"))) (rf "psBoundIds" (PVar "ids"))) false)) (ERecordCreate "PredicateSlot" ((fa "psIface" (EVar "iface")) (fa "psArgs" (EApp (EVar "PSArgsKnown") (EApp (EVar "snd") (EApp (EApp (EVar "zonkMonoList") (EVar "emptyZonk")) (EVar "args"))))) (fa "psBoundIds" (EVar "ids")))))
 (DFunDef false "zonkSlot" ((PVar "slot")) (EVar "slot"))
 (DTypeSig true "zonkMethodSlot" (TyFun (TyCon "MethodPredicateSlot") (TyCon "MethodPredicateSlot")))
-(DFunDef false "zonkMethodSlot" ((PRec "MethodPredicateSlot" ((rf "mpsPredicate" (PVar "p")) (rf "mpsPositions" (PVar "ps"))) false)) (ERecordCreate "MethodPredicateSlot" ((fa "mpsPredicate" (EApp (EVar "zonkSlot") (EVar "p"))) (fa "mpsPositions" (EVar "ps")))))
+(DFunDef false "zonkMethodSlot" ((PVar "slot")) (ERecordUpdate (EVar "slot") ((fa "mpsPredicate" (EApp (EVar "zonkSlot") (EFieldAccess (EVar "slot") "mpsPredicate"))))))
 (DTypeSig true "zonkRecord" (TyFun (TyCon "RecordInfo") (TyCon "RecordInfo")))
 (DFunDef false "zonkRecord" ((PCon "RecordInfo" (PVar "ids") (PVar "authIds") (PVar "result") (PVar "fields") (PVar "index"))) (EBlock (DoLet false false (PTuple (PVar "z1") (PVar "result1")) (EApp (EApp (EVar "zonkMono") (EVar "emptyZonk")) (EVar "result"))) (DoLet false false (PTuple (PVar "z2") (PVar "fieldMonos")) (EApp (EApp (EVar "zonkMonoList") (EVar "z1")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "fields")))) (DoLet false false (PTuple PWild (PVar "indexMonos")) (EApp (EApp (EVar "zonkMonoList") (EVar "z2")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EVar "entries") (EMethodRef "index"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RecordInfo") (EVar "ids")) (EVar "authIds")) (EVar "result1")) (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "fields"))) (EVar "fieldMonos"))) (EApp (EVar "M.fromList") (EApp (EApp (EVar "zip") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "entries") (EMethodRef "index")))) (EVar "indexMonos")))))))
 (DTypeSig true "freezeScheme" (TyFun (TyCon "Scheme") (TyCon "PubScheme")))
