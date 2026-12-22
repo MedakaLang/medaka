@@ -130,7 +130,12 @@ cell2 w combined = graded (writeFile
 
 builtinNameSrc : String
 builtinNameSrc =
-  "extern bitAnd : Int -> Int -> <> Int\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (bitAnd 255 240)\n"
+  """
+extern bitAnd : Int -> Int -> <> Int
+
+main : <IO, FFI "c*"> Unit
+main = println (bitAnd 255 240)
+"""
 
 -- # Cell 3: real library linkage via medaka.toml [foreign-libraries]. The
 -- library is a genuine static archive named only by the manifest; the search
@@ -138,7 +143,16 @@ builtinNameSrc =
 
 manifestWithLibrary : String
 manifestWithLibrary =
-  "[package]\nname = \"ffi_link_probe\"\n\n[foreign-libraries]\n\n# nonexistent_ffi_commented_out = \"missing\"\n  # another_commented_out = \"\"\nffiprobe = \"vendor\"\n"
+  """
+[package]
+name = "ffi_link_probe"
+
+[foreign-libraries]
+
+# nonexistent_ffi_commented_out = "missing"
+  # another_commented_out = ""
+ffiprobe = "vendor"
+"""
 
 linkProject : String -> <Exec, IO, FileRead, FileWrite> Result String String
 linkProject p = do
@@ -173,7 +187,13 @@ cell3 w = graded (linkProject "\{w}/proj") (mainPath => graded (compileProbe
 
 absentManifest : String
 absentManifest =
-  "[package]\nname = \"ffi_absent_lib\"\n\n[foreign-libraries]\nnonexistent_ffi_test_lib_xyz = \"\"\n"
+  """
+[package]
+name = "ffi_absent_lib"
+
+[foreign-libraries]
+nonexistent_ffi_test_lib_xyz = ""
+"""
 
 absentProject : String -> <Exec, IO, FileRead, FileWrite> Result String String
 absentProject b = do
@@ -258,18 +278,41 @@ ffiCollisionDiagnostic code log =
 
 dupFiles : List (String, String)
 dupFiles = [
-  ("medaka.toml", "[package]\nname = \"ffi_dup_extern\"\n"),
+  ("medaka.toml", """
+[package]
+name = "ffi_dup_extern"
+"""),
   (
     "libx.mdk",
-    "export\nextern cDouble : Int -> <FFI \"c\"> Int\nexport\nuseX : Int -> <FFI \"c*\"> Int\nuseX x = cDouble x\n",
+    """
+export
+extern cDouble : Int -> <FFI "c"> Int
+export
+useX : Int -> <FFI "c*"> Int
+useX x = cDouble x
+""",
   ),
   (
     "liby.mdk",
-    "export\nextern cDouble : Float -> <FFI \"c\"> Int\nexport\nuseY : Float -> <FFI \"c*\"> Int\nuseY x = cDouble x\n",
+    """
+export
+extern cDouble : Float -> <FFI "c"> Int
+export
+useY : Float -> <FFI "c*"> Int
+useY x = cDouble x
+""",
   ),
   (
     "main.mdk",
-    "import libx.{useX}\nimport liby.{useY}\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (useX 21)\n  println (useY 4.0)\n",
+    """
+import libx.{useX}
+import liby.{useY}
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (useX 21)
+  println (useY 4.0)
+""",
   ),
 ]
 
@@ -293,18 +336,41 @@ cell5 w combined = graded (ffiWriteProject "\{w}/dupproj" dupFiles) (_ =>
 
 shareFiles : List (String, String)
 shareFiles = [
-  ("medaka.toml", "[package]\nname = \"ffi_share_extern\"\n"),
+  ("medaka.toml", """
+[package]
+name = "ffi_share_extern"
+"""),
   (
     "libp.mdk",
-    "export\nextern ffiCharNext : Int -> <FFI \"c\"> Int\nexport\nuseP : Int -> <FFI \"c*\"> Int\nuseP x = ffiCharNext x\n",
+    """
+export
+extern ffiCharNext : Int -> <FFI "c"> Int
+export
+useP : Int -> <FFI "c*"> Int
+useP x = ffiCharNext x
+""",
   ),
   (
     "libq.mdk",
-    "export\nextern ffiCharNext : Int -> <FFI \"c\"> Int\nexport\nuseQ : Int -> <FFI \"c*\"> Int\nuseQ x = ffiCharNext x\n",
+    """
+export
+extern ffiCharNext : Int -> <FFI "c"> Int
+export
+useQ : Int -> <FFI "c*"> Int
+useQ x = ffiCharNext x
+""",
   ),
   (
     "main.mdk",
-    "import libp.{useP}\nimport libq.{useQ}\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (useP 21)\n  println (useQ 5)\n",
+    """
+import libp.{useP}
+import libq.{useQ}
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (useP 21)
+  println (useQ 5)
+""",
   ),
 ]
 
@@ -347,7 +413,26 @@ ffiBuildRun dir name src combined = do
 
 boolInSrc : String
 boolInSrc =
-  "extern cTruthy : Unit -> <FFI \"c\"> Bool\nextern cFalsy : Unit -> <FFI \"c\"> Bool\nextern cOne : Unit -> <FFI \"c\"> Bool\n\nviaMatch : Bool -> String\nviaMatch b = match b\n  True => \"match:True\"\n  False => \"match:False\"\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (if cTruthy () then \"if:True\" else \"if:False\")\n  let _ = println (viaMatch (cTruthy ()))\n  let _ = println (cTruthy ())\n  let _ = println (if cFalsy () then \"if:True\" else \"if:False\")\n  let _ = println (viaMatch (cFalsy ()))\n  let _ = println (if cOne () then \"if:True\" else \"if:False\")\n  println (viaMatch (cOne ()))\n"
+  """
+extern cTruthy : Unit -> <FFI "c"> Bool
+extern cFalsy : Unit -> <FFI "c"> Bool
+extern cOne : Unit -> <FFI "c"> Bool
+
+viaMatch : Bool -> String
+viaMatch b = match b
+  True => "match:True"
+  False => "match:False"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (if cTruthy () then "if:True" else "if:False")
+  let _ = println (viaMatch (cTruthy ()))
+  let _ = println (cTruthy ())
+  let _ = println (if cFalsy () then "if:True" else "if:False")
+  let _ = println (viaMatch (cFalsy ()))
+  let _ = println (if cOne () then "if:True" else "if:False")
+  println (viaMatch (cOne ()))
+"""
 
 cell7 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell7 w combined = graded (ffiBuildRun
@@ -364,7 +449,20 @@ cell7 w combined = graded (ffiBuildRun
 
 charInSrc : String
 charInSrc =
-  "extern cCharA : Unit -> <FFI \"c\"> Char\n\nviaMatch : Char -> String\nviaMatch c = match c\n  'A' => \"match:A\"\n  _ => \"match:other\"\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (if cCharA () == 'A' then \"if:A\" else \"if:other\")\n  let _ = println (viaMatch (cCharA ()))\n  println (cCharA ())\n"
+  """
+extern cCharA : Unit -> <FFI "c"> Char
+
+viaMatch : Char -> String
+viaMatch c = match c
+  'A' => "match:A"
+  _ => "match:other"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (if cCharA () == 'A' then "if:A" else "if:other")
+  let _ = println (viaMatch (cCharA ()))
+  println (cCharA ())
+"""
 
 cell8 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell8 w combined = graded (ffiBuildRun
@@ -392,7 +490,12 @@ test "diff_compiler_llvm_ffi cells 5-8: one C symbol one signature, identical sh
 
 charOobSrc : String -> String
 charOobSrc cfn =
-  "extern \{cfn} : Unit -> <FFI \"c\"> Char\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (\{cfn} ())\n"
+  """
+extern \{cfn} : Unit -> <FFI "c"> Char
+
+main : <IO, FFI "c*"> Unit
+main = println (\{cfn} ())
+"""
 
 charOobExpect : String -> Int -> String -> String -> Expectation
 charOobExpect cfn code out err =
@@ -438,7 +541,27 @@ charOobCheck w combined cfn = graded (writeFile
 
 copybackSrc : String
 copybackSrc =
-  "import array.{get}\n\nextern ffiFill99 : Array Int -> Int -> <FFI \"c\"> Unit\nextern ffiSumInts : Array Int -> Int -> <FFI \"c\"> Int\n\nshow0 : Array Int -> String\nshow0 a = match get 0 a\n  Some v => intToString v\n  None => \"none\"\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let a = [|1, 2, 3|]\n  let _ = println (ffiSumInts a 3)\n  let _ = println (show0 a)\n  let _ = println (ffiSumInts a 3)\n  let _ = ffiFill99 a 3\n  let _ = println (show0 a)\n  println (ffiSumInts a 3)\n"
+  """
+import array.{get}
+
+extern ffiFill99 : Array Int -> Int -> <FFI "c"> Unit
+extern ffiSumInts : Array Int -> Int -> <FFI "c"> Int
+
+show0 : Array Int -> String
+show0 a = match get 0 a
+  Some v => intToString v
+  None => "none"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let a = [|1, 2, 3|]
+  let _ = println (ffiSumInts a 3)
+  let _ = println (show0 a)
+  let _ = println (ffiSumInts a 3)
+  let _ = ffiFill99 a 3
+  let _ = println (show0 a)
+  println (ffiSumInts a 3)
+"""
 
 copybackExpect : String
 copybackExpect = "6\n1\n6\n99\n297"
@@ -466,15 +589,36 @@ copybackCheck w combined = graded (writeFile
 
 aliasParamSrc : String
 aliasParamSrc =
-  "type FfiCharArg = Char\n\nextern ffiCharNext : FfiCharArg -> <FFI \"c\"> Char\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (ffiCharNext 'a')\n"
+  """
+type FfiCharArg = Char
+
+extern ffiCharNext : FfiCharArg -> <FFI "c"> Char
+
+main : <IO, FFI "c*"> Unit
+main = println (ffiCharNext 'a')
+"""
 
 aliasReturnSrc : String
 aliasReturnSrc =
-  "type FfiCharRet = Char\n\nextern ffiCharNext : Char -> <FFI \"c\"> FfiCharRet\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (ffiCharNext 'a')\n"
+  """
+type FfiCharRet = Char
+
+extern ffiCharNext : Char -> <FFI "c"> FfiCharRet
+
+main : <IO, FFI "c*"> Unit
+main = println (ffiCharNext 'a')
+"""
 
 aliasWholeSrc : String
 aliasWholeSrc =
-  "type FfiCharCall = Char -> <FFI \"c\"> Char\n\nextern ffiCharNext : FfiCharCall\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (ffiCharNext 'a')\n"
+  """
+type FfiCharCall = Char -> <FFI "c"> Char
+
+extern ffiCharNext : FfiCharCall
+
+main : <IO, FFI "c*"> Unit
+main = println (ffiCharNext 'a')
+"""
 
 aliasCase : String ->
   String ->
@@ -504,7 +648,14 @@ aliasCase w combined kind src = graded (writeFile
 
 catalogSrc : String
 catalogSrc =
-  "type FfiWord = Int\n\nextern bitAnd : FfiWord -> FfiWord -> <> FfiWord\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (bitAnd 255 240)\n"
+  """
+type FfiWord = Int
+
+extern bitAnd : FfiWord -> FfiWord -> <> FfiWord
+
+main : <IO, FFI "c*"> Unit
+main = println (bitAnd 255 240)
+"""
 
 ffiDeclares : String -> String -> Bool
 ffiDeclares ir sym =
@@ -584,7 +735,21 @@ ffiBuildBin w combined name src = do
 
 stringValidSrc : String
 stringValidSrc =
-  "extern ffiStringNull : Unit -> <FFI \"c\"> String\nextern ffiStringAscii : Unit -> <FFI \"c\"> String\nextern ffiStringTwo : Unit -> <FFI \"c\"> String\nextern ffiStringThree : Unit -> <FFI \"c\"> String\nextern ffiStringFour : Unit -> <FFI \"c\"> String\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (\"null:\" ++ ffiStringNull ())\n  let _ = println (ffiStringAscii ())\n  let _ = println (ffiStringTwo ())\n  let _ = println (ffiStringThree ())\n  println (ffiStringFour ())\n"
+  """
+extern ffiStringNull : Unit -> <FFI "c"> String
+extern ffiStringAscii : Unit -> <FFI "c"> String
+extern ffiStringTwo : Unit -> <FFI "c"> String
+extern ffiStringThree : Unit -> <FFI "c"> String
+extern ffiStringFour : Unit -> <FFI "c"> String
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println ("null:" ++ ffiStringNull ())
+  let _ = println (ffiStringAscii ())
+  let _ = println (ffiStringTwo ())
+  let _ = println (ffiStringThree ())
+  println (ffiStringFour ())
+"""
 
 stringValidExpect : String
 stringValidExpect = "null:\nASCII\n¢\n€\n😀"
@@ -601,7 +766,12 @@ cell13Valid w combined = graded (ffiBuildBin
 
 stringBadSrc : String -> String
 stringBadSrc sfn =
-  "extern \{sfn} : Unit -> <FFI \"c\"> String\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (\{sfn} ())\n"
+  """
+extern \{sfn} : Unit -> <FFI "c"> String
+
+main : <IO, FFI "c*"> Unit
+main = println (\{sfn} ())
+"""
 
 stringBadNeedles : List String
 stringBadNeedles = [
@@ -638,7 +808,42 @@ cell13Bad w combined sfn = graded (ffiBuildBin
 
 fixedWidthSrc : String
 fixedWidthSrc =
-  "import u8\nimport u16\nimport u32\nimport u64\nimport i32\nimport i64\n\nextern ffiFwU8 : U8 -> <FFI \"c\"> U8\nextern ffiFwU16 : U16 -> <FFI \"c\"> U16\nextern ffiFwU32 : U32 -> <FFI \"c\"> U32\nextern ffiFwI32 : I32 -> <FFI \"c\"> I32\nextern ffiFwU64 : U64 -> <FFI \"c\"> U64\nextern ffiFwI64 : I64 -> <FFI \"c\"> I64\nextern ffiFwU32Max : Unit -> <FFI \"c\"> U32\nextern ffiFwI32Min : Unit -> <FFI \"c\"> I32\nextern ffiFwU64Max : Unit -> <FFI \"c\"> U64\nextern ffiFwI64Min : Unit -> <FFI \"c\"> I64\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (ffiFwU8 255)\n  let _ = println (ffiFwU16 65535)\n  let _ = println (ffiFwU32 4294967295)\n  let _ = println (ffiFwI32 (-2147483648))\n  let _ = println (ffiFwI32 2147483647)\n  let _ = println (ffiFwI32 (-1))\n  let _ = println (ffiFwU64 18446744073709551615)\n  let _ = println (ffiFwI64 (-9223372036854775808))\n  let _ = println (ffiFwI64 9223372036854775807)\n  let _ = println (ffiFwU32Max ())\n  let _ = println (ffiFwI32Min ())\n  let _ = println (ffiFwU64Max ())\n  let _ = println (ffiFwI64Min ())\n  println (ffiFwI64Min () < 0)\n"
+  """
+import u8
+import u16
+import u32
+import u64
+import i32
+import i64
+
+extern ffiFwU8 : U8 -> <FFI "c"> U8
+extern ffiFwU16 : U16 -> <FFI "c"> U16
+extern ffiFwU32 : U32 -> <FFI "c"> U32
+extern ffiFwI32 : I32 -> <FFI "c"> I32
+extern ffiFwU64 : U64 -> <FFI "c"> U64
+extern ffiFwI64 : I64 -> <FFI "c"> I64
+extern ffiFwU32Max : Unit -> <FFI "c"> U32
+extern ffiFwI32Min : Unit -> <FFI "c"> I32
+extern ffiFwU64Max : Unit -> <FFI "c"> U64
+extern ffiFwI64Min : Unit -> <FFI "c"> I64
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (ffiFwU8 255)
+  let _ = println (ffiFwU16 65535)
+  let _ = println (ffiFwU32 4294967295)
+  let _ = println (ffiFwI32 (-2147483648))
+  let _ = println (ffiFwI32 2147483647)
+  let _ = println (ffiFwI32 (-1))
+  let _ = println (ffiFwU64 18446744073709551615)
+  let _ = println (ffiFwI64 (-9223372036854775808))
+  let _ = println (ffiFwI64 9223372036854775807)
+  let _ = println (ffiFwU32Max ())
+  let _ = println (ffiFwI32Min ())
+  let _ = println (ffiFwU64Max ())
+  let _ = println (ffiFwI64Min ())
+  println (ffiFwI64Min () < 0)
+"""
 
 fixedWidthExpect : String
 fixedWidthExpect =
@@ -689,7 +894,15 @@ test "diff_compiler_llvm_ffi cells 13-14: inbound String valid and malformed UTF
 
 intRangeSrc : String
 intRangeSrc =
-  "extern ffiIntLowest : Unit -> <FFI \"c\"> Int\nextern ffiIntTooBig : Unit -> <FFI \"c\"> Int\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (ffiIntLowest ())\n  println (ffiIntTooBig ())\n"
+  """
+extern ffiIntLowest : Unit -> <FFI "c"> Int
+extern ffiIntTooBig : Unit -> <FFI "c"> Int
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (ffiIntLowest ())
+  println (ffiIntTooBig ())
+"""
 
 intRangeNeedles : List String
 intRangeNeedles = [
@@ -721,7 +934,15 @@ cell15 w combined = graded (ffiBuildBin
 
 arrayRangeSrc : String
 arrayRangeSrc =
-  "extern ffiFillBig : Array Int -> Int -> <FFI \"c\"> Unit\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let xs = [|1, 2, 3|]\n  let _ = ffiFillBig xs 3\n  println xs\n"
+  """
+extern ffiFillBig : Array Int -> Int -> <FFI "c"> Unit
+
+main : <IO, FFI "c*"> Unit
+main =
+  let xs = [|1, 2, 3|]
+  let _ = ffiFillBig xs 3
+  println xs
+"""
 
 arrayRangeNeedles : List String
 arrayRangeNeedles = [
@@ -813,7 +1034,16 @@ bindCountLines ir part = length (filter (l => contains part l) (lines ir))
 
 bindSrc : String
 bindSrc =
-  "extern cAdd : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n\nextern jsOnly : Int -> <FFI \"js\"> Int\n  bind js \"jsOnly\"\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (cAdd 40 2)\n"
+  """
+extern cAdd : Int -> Int -> <FFI "c"> Int
+  bind c "stub_add"
+
+extern jsOnly : Int -> <FFI "js"> Int
+  bind js "jsOnly"
+
+main : <IO, FFI "c*"> Unit
+main = println (cAdd 40 2)
+"""
 
 cell17 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell17 w obj = graded (bindBuildIr
@@ -833,7 +1063,18 @@ cell17 w obj = graded (bindBuildIr
 
 sharedSymSrc : String -> String -> String
 sharedSymSrc second call =
-  "extern cAdd : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n\nextern \{second}\n  bind c \"stub_add\"\n\nmain : <IO, FFI \"c*\"> Unit\nmain =\n  let _ = println (cAdd 40 2)\n  println (\{call})\n"
+  """
+extern cAdd : Int -> Int -> <FFI "c"> Int
+  bind c "stub_add"
+
+extern \{second}
+  bind c "stub_add"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let _ = println (cAdd 40 2)
+  println (\{call})
+"""
 
 cell18Same : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell18Same w obj = graded (bindBuildIr
@@ -872,7 +1113,13 @@ bindCollisionExpect (Ok (code, out, err)) =
 
 ownExternSrc : String
 ownExternSrc =
-  "extern maximum : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (maximum 40 2)\n"
+  """
+extern maximum : Int -> Int -> <FFI "c"> Int
+  bind c "stub_add"
+
+main : <IO, FFI "c*"> Unit
+main = println (maximum 40 2)
+"""
 
 cell19 : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 cell19 w obj = graded (bindBuildIr
@@ -884,6 +1131,21 @@ cell19 w obj = graded (bindBuildIr
   (boundedVerb "\{w}/ffi_prelude_name.bin" [])) (got =>
   expectEqualText "42" (trimRight got)))
 
+-- Imported by name, the same extern still hides the prelude function.
+cell19Imported : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+cell19Imported w obj = graded (writeFile
+  "\{w}/ffi_prelude_lib.mdk"
+  "export\nextern maximum : Int -> Int -> <FFI \"c\"> Int\n  bind c \"stub_add\"\n") (_ => graded
+  (bindBuildIr
+    w
+    "ffi_prelude_import"
+    "import ffi_prelude_lib.{maximum}\n\nmain : <IO, FFI \"c*\"> Unit\nmain = println (maximum 40 2)\n"
+    obj)
+  (_ => graded (okOutput
+    "run ffi_prelude_import.bin"
+    (boundedVerb "\{w}/ffi_prelude_import.bin" [])) (got =>
+    expectEqualText "42" (trimRight got))))
+
 test "diff_compiler_llvm_ffi cells 17-19: a bind clause names the linked symbol, shared symbols agree, an extern takes a prelude function's name" = withScratchDir
   (w => graded (buildCombined w) (combined => graded (buildBindStub
     w
@@ -892,6 +1154,7 @@ test "diff_compiler_llvm_ffi cells 17-19: a bind clause names the linked symbol,
     ("cell 18 ffi_bind_same_symbol", cell18Same w obj),
     ("cell 18 ffi_bind_symbol_collision", cell18Diff w obj),
     ("cell 19 ffi_prelude_name", cell19 w obj),
+    ("cell 19 ffi_prelude_import", cell19Imported w obj),
   ])))
 
 constantControls : List (String, String, String)
@@ -914,13 +1177,22 @@ rawConstantRows =
         (name ++ "-scalar", "\{name} = 42\nmain = \{name}\n", "42\n"),
         (
           name ++ "-ref",
-          "\{name} = 42\nmain =\n  let _ = 0.0\n  \{name}\n",
+          """
+\{name} = 42
+main =
+  let _ = 0.0
+  \{name}
+""",
           "42\n",
         ),
         (name ++ "-lexical", "main = let \{name} = 42 in \{name}\n", "42\n"),
         (
           name ++ "-builtin",
-          "main =\n  let _ = \{seed}\n  \{value}\n",
+          """
+main =
+  let _ = \{seed}
+  \{value}
+""",
           expected,
         ),
       ])

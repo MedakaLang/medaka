@@ -739,7 +739,7 @@ runtimeAbiRows = [
       parameterHeads = ["ByteBlock", "List"],
       resultHead = "Result",
       canonicalSignature =
-        "v1:ByteBlock -> List String -> <IO> Result String VmProgram",
+        "v1:ByteBlock -> List String -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmProgram",
     },
   ),
   (
@@ -749,7 +749,8 @@ runtimeAbiRows = [
       loweredCoreArity = 1,
       parameterHeads = ["Unit"],
       resultHead = "Option",
-      canonicalSignature = "v1:Unit -> <IO> Option String",
+      canonicalSignature =
+        "v1:Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Option String",
     },
   ),
   (
@@ -759,7 +760,8 @@ runtimeAbiRows = [
       loweredCoreArity = 2,
       parameterHeads = ["VmProgram", "Int"],
       resultHead = "Result",
-      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String Int",
+      canonicalSignature =
+        "v1:VmProgram -> Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String Int",
     },
   ),
   (
@@ -770,7 +772,7 @@ runtimeAbiRows = [
       parameterHeads = ["VmProgram", "Int", "Int"],
       resultHead = "Result",
       canonicalSignature =
-        "v1:VmProgram -> Int -> Int -> <IO> Result String String",
+        "v1:VmProgram -> Int -> Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String String",
     },
   ),
   (
@@ -780,7 +782,8 @@ runtimeAbiRows = [
       loweredCoreArity = 1,
       parameterHeads = ["List"],
       resultHead = "Result",
-      canonicalSignature = "v1:List String -> <IO> Result String VmSession",
+      canonicalSignature =
+        "v1:List String -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmSession",
     },
   ),
   (
@@ -791,7 +794,7 @@ runtimeAbiRows = [
       parameterHeads = ["VmSession", "ByteBlock", "Array"],
       resultHead = "Result",
       canonicalSignature =
-        "v1:VmSession -> ByteBlock -> Array (String, String, VmValue) -> <IO> Result String VmProgram",
+        "v1:VmSession -> ByteBlock -> Array (String, String, VmValue) -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmProgram",
     },
   ),
   (
@@ -801,7 +804,8 @@ runtimeAbiRows = [
       loweredCoreArity = 2,
       parameterHeads = ["VmProgram", "Int"],
       resultHead = "Result",
-      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String VmValue",
+      canonicalSignature =
+        "v1:VmProgram -> Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmValue",
     },
   ),
   (
@@ -811,7 +815,8 @@ runtimeAbiRows = [
       loweredCoreArity = 2,
       parameterHeads = ["VmProgram", "Int"],
       resultHead = "Result",
-      canonicalSignature = "v1:VmProgram -> Int -> <IO> Result String VmValue",
+      canonicalSignature =
+        "v1:VmProgram -> Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String VmValue",
     },
   ),
   (
@@ -821,7 +826,8 @@ runtimeAbiRows = [
       loweredCoreArity = 2,
       parameterHeads = ["VmValue", "Int"],
       resultHead = "Result",
-      canonicalSignature = "v1:VmValue -> Int -> <IO> Result String String",
+      canonicalSignature =
+        "v1:VmValue -> Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String String",
     },
   ),
   (
@@ -833,7 +839,7 @@ runtimeAbiRows = [
         ["ByteBlock", "List", "Int", "Array", "String", "String", "String"],
       resultHead = "Result",
       canonicalSignature =
-        "v1:ByteBlock -> List String -> Int -> Array String -> String -> String -> String -> <IO> Result String Unit",
+        "v1:ByteBlock -> List String -> Int -> Array String -> String -> String -> String -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Result String Unit",
     },
   ),
   (
@@ -864,7 +870,8 @@ runtimeAbiRows = [
       loweredCoreArity = 2,
       parameterHeads = ["String", "String"],
       resultHead = "Unit",
-      canonicalSignature = "v1:String -> String -> <IO> Unit",
+      canonicalSignature =
+        "v1:String -> String -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit",
     },
   ),
   (
@@ -1211,7 +1218,8 @@ runtimeAbiRows = [
       loweredCoreArity = 1,
       parameterHeads = ["Unit"],
       resultHead = "Float",
-      canonicalSignature = "v1:Unit -> <IO> Float",
+      canonicalSignature =
+        "v1:Unit -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Float",
     },
   ),
   (

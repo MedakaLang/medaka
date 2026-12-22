@@ -87,7 +87,11 @@ main = x
 """)),
     (
       "CRLF comment",
-      expectEqual [1, 3] (declLines "x = 1\r\n-- c\r\nmain = x\n"),
+      expectEqual [1, 3] (declLines """
+x = 1\r
+-- c\r
+main = x
+"""),
     ),
   ]
 

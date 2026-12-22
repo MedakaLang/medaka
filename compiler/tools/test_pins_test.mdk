@@ -12,11 +12,34 @@ import string.{replaceFirst}
 
 propRow : String
 propRow =
-  "version = 1\n\n[[pin]]\nfile = \"compiler/types/example.mdk\"\nkind = \"prop\"\nname = \"a law\"\nengine = \"native\"\nissue = 42\nseed = -7\ncases = 30\nfailure = \"false\"\n"
+  """
+version = 1
+
+[[pin]]
+file = "compiler/types/example.mdk"
+kind = "prop"
+name = "a law"
+engine = "native"
+issue = 42
+seed = -7
+cases = 30
+failure = "false"
+"""
 
 testRow : String
 testRow =
-  "version = 1\n\n[[pin]]\nfile = \"compiler/tools/example.mdk\"\nkind = \"test\"\nname = \"a check\"\nengine = \"eval\"\nissue = 99\ndetail_lines = [\"first line\", \"second line\"]\nfailure = \"assertion\"\n"
+  """
+version = 1
+
+[[pin]]
+file = "compiler/tools/example.mdk"
+kind = "test"
+name = "a check"
+engine = "eval"
+issue = 99
+detail_lines = ["first line", "second line"]
+failure = "assertion"
+"""
 
 errorTestRow : String
 errorTestRow =
@@ -205,7 +228,11 @@ test "schema errors fail closed for unknown duplicate and mismatched fields" = e
     ),
     (
       "an unknown table is rejected",
-      expectTrue (match parsePins "version = 1\n[other]\nx = 1\n"
+      expectTrue (match parsePins """
+version = 1
+[other]
+x = 1
+"""
         Err _ => True
         Ok _ => False),
     ),

@@ -1097,7 +1097,7 @@ require_signature_scope() {
 }
 require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit'
 require_signature_flat 'recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit'
-require_signature_flat 'dedupPredicateSlotEntry : (String, List PredicateSlot) -> (String, List PredicateSlot)'
+require_signature_flat 'dedupPredicateSlots : List PredicateSlot -> List PredicateSlot'
 require_signature_flat 'pushGiven : GraphCtx -> GivenMatch -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'
 require_signature_flat 'activeDictVarOfEncl : ModuleCtx -> Option PredicateRequest -> Mono -> String -> ScopeId -> Option AssumAnswer'
 require_signature_flat 'enclSlotIndex : ModuleCtx -> Option PredicateRequest -> Int -> String -> Option Int'
@@ -1415,9 +1415,7 @@ require_typecheck_arm checkCallObligationsU noteNumericObligationChecked 'let oc
 require_typecheck_arm recordSite recordNumLitSite 'Some request => SKExactReturn implRef request'
 require_typecheck_arm recordSite recordNumLitSite 'Some request => optionOr ev request.mrrGoalEv'
 require_typecheck_arm recordSite recordNumLitSite '      siteEv)'
-require_typecheck_arm recordSite recordNumLitSite '        recordMethodDictsFromSlots'
-require_typecheck_arm recordSite recordNumLitSite '          row.msrMethodSlots'
-require_typecheck_arm recordSite recordNumLitSite '          subst.misTypeSubst'
+require_typecheck_arm_flat recordSite recordNumLitSite 'recordMethodDictsFromSlots env.teDyn.dcModule node row.msrMethodSlots methodRef innerRef subst _ =>'
 require_typecheck_arm recordMethodLevelSlotsOwned recordInstantiatedMethodLevelSlots 'instantiateMethodPredicateSlots mctx.mcGraph row.msrMethodSlots subst'
 
 # The other projection readers retain their own policies; presence in one reader
@@ -1717,17 +1715,15 @@ printf '%s\n' "$op_dict_block" | grep -Fq '| inImpl = map LegacyScalar (activeDi
   exit 1
 }
 
-# The four consumers are `indexOfPredGo` (the declared-slot index), `firstPredForEncl`
+# The six consumers are `indexOfPredGo` (the declared-slot index), `firstPredForEncl`
 # (the predicate-only scan), `firstPredForEnclAt` (the id-witnessed scan, serving BOTH
-# rungs through `GivenScope`) and `anyGivenMatches`. It was five while `implReqPick`
-# scanned `implReqPredicateSlots` with a test term-for-term identical to
-# `firstPredForEnclAt`'s; merging the two tables into `gGiven` merged the two scans, so
-# the drop from six to five is the split authority going away, not a consumer losing the
-# relation.
+# rungs through `GivenScope`), `anyGivenMatches`, and the two that read the vector a
+# goal is held to: `bestGivenVector` (the registered givens) and `contextVectorAt` (a
+# declaration's stated context).
 predicate_relation_uses=$(grep -F 'predicateRequestMatchesSlot request' "$tc_union_src" \
   | grep -cvE '^[[:space:]]*--')
-if [ "$predicate_relation_uses" -ne 5 ]; then
-  echo "FAIL: #1318 shared request/slot relation must serve all four identity consumers plus its definition (got $predicate_relation_uses)"
+if [ "$predicate_relation_uses" -ne 7 ]; then
+  echo "FAIL: #1318 shared request/slot relation must serve all six consumers plus its definition (got $predicate_relation_uses)"
   exit 1
 fi
 

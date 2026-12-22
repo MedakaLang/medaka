@@ -4,7 +4,7 @@
 -- Builds TWO tables (`users`, `orders`) entirely in memory (`buildDatabaseMulti`
 -- → `fromBytes`, no file I/O) and then drives the engine from SQL TEXT: every
 -- query below is a `String` that goes through `parseSelect` → `query`, exactly as
--- a user would type it.  That is the whole front end — lexing, the parsec
+-- a user would type it.  That is the whole front end — lexing, the parser
 -- combinators, the expression grammar, the statement grammar, the ADT assembly —
 -- exercised on both backends.
 --

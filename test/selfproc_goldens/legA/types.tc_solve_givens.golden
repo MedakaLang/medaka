@@ -10,6 +10,8 @@ assumAnswerBinder : AssumAnswer -> EvidenceBinderId
 assumAnswerEvidence : AssumAnswer -> SolverEvidence
 assumAnswerKind : AssumAnswer -> AssumptionTraceKind
 assumAnswerRoute : GraphCtx -> AssumAnswer -> Option IfaceRef -> ScopeId -> (String -> Route) -> Route
+bestGivenVector : IfaceRef -> List Mono -> List Int -> List GivenEntry -> Option (List Mono)
+contextVectorsAt : ModuleCtx -> IfaceRef -> List Mono -> ScopeId -> List (List Mono)
 directGivenIfaceOf : EvidenceBinderId -> List GivenEntry -> Option IfaceRef
 enclDictVarOf : ModuleCtx -> Option PredicateRequest -> Mono -> String -> ScopeId -> Option EvidenceBinderId
 enclPreds : ModuleCtx -> String -> List PredicateSlot
@@ -17,16 +19,16 @@ enclSlot : ModuleCtx -> String -> Mono -> Option Int
 enclSlotIds : ModuleCtx -> String -> List Int
 enclSlotIndex : ModuleCtx -> Option PredicateRequest -> Int -> String -> Option Int
 firstDictForEncl : GraphCtx -> Int -> ScopeId -> List (Int, EvidenceBinderId) -> Option EvidenceBinderId
-firstGivenVector : PredicateRequest -> List Int -> List GivenEntry -> Option (List Mono)
 firstPredAtOnChain : GivenScope -> Int -> PredicateRequest -> List Int -> List GivenEntry -> Option AssumAnswer
-firstPredForEncl : GraphCtx -> PredicateRequest -> ScopeId -> List GivenEntry -> Option AssumAnswer
+firstPredForEncl : GraphCtx -> GivenScope -> PredicateRequest -> ScopeId -> List GivenEntry -> Option AssumAnswer
 firstPredForEnclAt : GraphCtx -> GivenScope -> Int -> PredicateRequest -> ScopeId -> List GivenEntry -> Option AssumAnswer
 firstPredForEnclResidual : GraphCtx -> String -> List Mono -> ScopeId -> List GivenEntry -> Option AssumAnswer
-firstPredOnChain : PredicateRequest -> List Int -> List GivenEntry -> Option AssumAnswer
+firstPredOnChain : GivenScope -> PredicateRequest -> List Int -> List GivenEntry -> Option AssumAnswer
 givenAnswerExact : GivenEntry -> AssumAnswer
 givenAnswerForRequest : PredicateRequest -> GivenEntry -> AssumAnswer
 givenAnswerResidual : GivenEntry -> AssumAnswer
 givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
+givenEntryVector : PredicateRequest -> List Int -> GivenEntry -> Option (List Mono)
 givenEvidenceBinder : SolverEvidence -> EvidenceBinderId
 givenInScope : GivenScope -> GivenEntry -> Bool
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
@@ -38,14 +40,15 @@ implReqDictVarOf : GraphCtx -> Option PredicateRequest -> Mono -> ScopeId -> Opt
 indexOfPred : Int -> PredicateRequest -> List PredicateSlot -> Option Int
 indexOfPredGo : Int -> Int -> PredicateRequest -> List PredicateSlot -> Option Int
 lookupPredicateSlots : String -> PredicateSlotIndex -> Option (List PredicateSlot)
-methodLevelPredicateSlot : ModuleCtx -> List String -> List (String, Mono) -> Constraint -> List PredicateSlot
-methodLevelPredicateSlots : ModuleCtx -> List String -> Ty -> List (String, Mono) -> List PredicateSlot
+methodLevelPredicateSlot : ModuleCtx -> List String -> SigVars -> List (String, Mono) -> Constraint -> List PredicateSlot
+methodLevelPredicateSlots : ModuleCtx -> List String -> Ty -> SigVars -> List (String, Mono) -> List PredicateSlot
 noteAssumption : GraphCtx -> ScopeId -> AssumAnswer -> Unit
 predicateNodeKey : IfaceRef -> List Mono -> String
 predicateRequestArgsMatch : PredicateSlotArgs -> PredicateSlotArgs -> Bool
 predicateRequestMatchesSlot : PredicateRequest -> PredicateSlot -> Bool
 predicateSlotIds : List PredicateSlot -> List Int
 predicateSlotIdsAt : String -> PredicateSlotIndex -> List Int
+predicateSlotKnownArgs : PredicateSlotArgs -> List Mono
 predicateSlotKnownSupers : GraphCtx -> PredicateSlot -> List (PredicateSlot, List Int)
 predicateSlotOfNode : SuperNode (List Mono) -> PredicateSlot
 predicateSuperStep : List String -> List Mono -> Super -> Option (List Mono)
@@ -64,7 +67,9 @@ registerMethodDictSlots : GraphCtx -> ScopeId -> Int -> List Int -> List (Int, M
 registerOneMethodDict : GraphCtx -> ScopeId -> Int -> Int -> List (Int, Mono) -> Unit
 registerPredGiven : GraphCtx -> IfaceRef -> List Mono -> EvidenceBinderId -> Unit
 registerSlotPredGivens : GraphCtx -> ScopeId -> Int -> List PredicateSlot -> Unit
+requestGivenOf : GraphCtx -> GivenScope -> PredicateRequest -> Mono -> ScopeId -> Option AssumAnswer
 sameIfaceOrUnresolved : IfaceRef -> IfaceRef -> Bool
 scalarGivenAnswers : GraphCtx -> EvidenceBinderId -> IfaceRef -> ScopeId -> Bool
 scalarGivenProjection : GraphCtx -> EvidenceBinderId -> IfaceRef -> ScopeId -> Option (List Int)
+stateContext : ModuleCtx -> ScopeId -> List PredicateSlot -> Unit
 visibleDictsFor : GraphCtx -> Int -> ScopeId -> List (Int, EvidenceBinderId) -> List EvidenceBinderId

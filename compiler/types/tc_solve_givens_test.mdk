@@ -6,7 +6,7 @@
 -- mints its own graph record.  The rejections and acceptances a signature's givens
 -- produce through one whole check are in `typecheck_test`.
 
-import types.tc_mono.{tconFrom}
+import types.tc_mono.{tconBuiltin, tconFrom}
 import list.{reverse}
 import test.{
   expectAll,
@@ -18,9 +18,10 @@ import test.{
 import frontend.ast.{Route(..), TyConOrigin(..)}
 import types.effect_rows.{pureRow}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..), SolverEvidence(..)}
-import types.repr.{IfaceRef(..), Mono(..), Tyvar(..)}
+import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.scopes.{ScopeOwner(..), binderAt, freshScope}
 import types.tc_mono_test.{MTy(..), genClosed}
+import types.tc_unify_test.{boundedString}
 import types.tc_solve_givens.{
   anyGivenMatches,
   enclSlot,
@@ -31,19 +32,23 @@ import types.tc_solve_givens.{
   givenVectorAt,
   goalGivenAt,
   goalMatchesGiven,
+  implReqDictVarOf,
   predicateRequestMatchesSlot,
   predicateSlotIds,
   predicateSlotIdsAt,
   projectedGivenOf,
   pushGiven,
+  assumAnswerBinder,
   assumAnswerEvidence,
+  contextVectorsAt,
+  stateContext,
 }
 import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
 import types.tc_test_support.{boolM, fresh, ifaceOf, intM, varM}
 import types.tc_types.{
   predicateSlotIndexOf, AssumAnswer(..), GivenEntry(..), GivenMatch(..),
-  GivenProvenance(..), GivenScope(..), GraphCtx, PredicateRequest(..),
-  PredicateSlot(..), PredicateSlotArgs(..)
+  GivenProvenance(..), GivenScope(..), GraphCtx, ModuleCtx(..),
+  PredicateRequest(..), PredicateSlot(..), PredicateSlotArgs(..)
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -309,11 +314,98 @@ test "givenVectorAt hands back the vector the answering given was built at" =
     ),
   ]
 
+-- The printed vector a goal `A String @[p]` is held to under [vectors], given in order.
+heldTo : List (List Mono) -> List Mono -> Option (List String)
+heldTo vectors goal =
+  let gctx = probeGraphCtx ()
+  let (Scopes3 outer _ _) = threeScopes gctx
+  each (v => givenIn gctx outer 0 GMPredicate (slotOf "A" v [])) vectors
+  map (map ppMono) (givenVectorAt gctx (ifaceOf "A") goal outer)
+
+test "of two givens at two authorities the goal's own answers it, whichever came first" =
+  let plain = [tconBuiltin "String"]
+  let bounded = [boundedString "a.com/*"]
+  expectAll
+    [
+      expectEqual (Some (map ppMono bounded)) (heldTo [plain, bounded] bounded),
+      expectEqual (Some (map ppMono bounded)) (heldTo [bounded, plain] bounded),
+      expectEqual (Some (map ppMono plain)) (heldTo [plain, bounded] plain),
+      expectEqual (Some (map ppMono plain)) (heldTo [bounded, plain] plain),
+      -- with neither, one of them is still what the goal is held to
+      expectEqual
+        (Some (map ppMono plain))
+        (heldTo [plain] [boundedString "b.com/*"]),
+    ]
+
+test "a stated context is read inside its scope before its givens are registered" =
+  let m = fresh ()
+  let (Scopes3 outer inner other) = threeScopes m.mcGraph
+  stateContext m outer [slotOf "A" [intM] []]
+  let at scope =
+    map (map ppMono) (contextVectorsAt m (ifaceOf "A") [intM] scope)
+  expectAll [
+    expectEqual [["Int"]] (at outer),
+    expectEqual [["Int"]] (at inner),
+    expectEqual [] (at other),
+    expectFalse (goalGivenAt m.mcGraph (ifaceOf "A") [intM] outer),
+  ]
+
 test "a given witnessed only by tyvar id does not answer a goal by predicate alone" =
   let gctx = probeGraphCtx ()
   let (Scopes3 outer _ _) = threeScopes gctx
   givenIn gctx outer 0 GMIdWitnessed (slotOf "A" [varM 5] [5])
   expectFalse (goalMatchesGiven gctx outer (ifaceOf "A") [varM 5])
+
+test "an impl's requires answers a stated goal wherever its variable sits in the occurrence" =
+  let gctx = probeGraphCtx ()
+  let (Scopes3 outer inner other) = threeScopes gctx
+  givenIn gctx outer 0 GMIdWitnessed (slotOf "A" [varM 5] [5])
+  givenIn gctx outer 1 GMIdWitnessed (slotOf "A" [varM 6] [6])
+  let slotAt request m scope =
+    map assumAnswerBinder (implReqDictVarOf gctx (Some request) m scope)
+  let nested id = TApp (tconFrom (OriginModule "probe") "Opt") (varM id)
+  let noVector =
+    PredicateRequest { prIface = ifaceOf "A", prArgs = PSArgsUnknown }
+  expectEach [
+    (
+      "result `a`",
+      expectEqual
+        (Some (binderAt outer 0))
+        (slotAt (requestOf "A" [varM 5]) (varM 5) inner),
+    ),
+    (
+      "result `Opt a`",
+      expectEqual
+        (Some (binderAt outer 0))
+        (slotAt (requestOf "A" [varM 5]) (nested 5) inner),
+    ),
+    (
+      "result `Opt b`",
+      expectEqual
+        (Some (binderAt outer 1))
+        (slotAt (requestOf "A" [varM 6]) (nested 6) inner),
+    ),
+    (
+      "a variable no slot binds",
+      expectEqual None (slotAt (requestOf "A" [varM 7]) (nested 7) inner),
+    ),
+    (
+      "another interface",
+      expectEqual None (slotAt (requestOf "B" [varM 5]) (nested 5) inner),
+    ),
+    (
+      "a sibling scope",
+      expectEqual None (slotAt (requestOf "A" [varM 5]) (nested 5) other),
+    ),
+    (
+      "no vector, the variable heads the occurrence",
+      expectEqual (Some (binderAt outer 0)) (slotAt noVector (varM 5) inner),
+    ),
+    (
+      "no vector, the variable is nested",
+      expectEqual None (slotAt noVector (nested 5) inner),
+    ),
+  ]
 
 test "anyGivenMatches reads only the givens it is handed" =
   let gctx = probeGraphCtx ()

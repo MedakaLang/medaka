@@ -1,0 +1,36 @@
+-- A bound changes no value: an over-application evaluates every argument before its
+-- head is applied, whether or not what the head returns is bounded.
+bounded : Ref Int -> (Int -> <FileRead "cfg/*"> Int)
+bounded r =
+  let k = r.value
+  n => n + k
+
+plain : Ref Int -> (Int -> Int)
+plain r =
+  let k = r.value
+  n => n + k
+
+both : Ref Int -> (Int -> <FileRead "cfg/*"> (Int -> <FileRead "cfg/*"> Int))
+both r =
+  let k = r.value
+  a =>
+    let j = r.value
+    b => a + b + k + j
+
+bump : Ref Int -> Int
+bump r =
+  r := r.value + 100
+  1
+
+main =
+  println "bounded: \{bounded (Ref 0) 1}"
+  let r = Ref 0
+  println "bounded: \{bounded r (bump r)}"
+  let s = Ref 0
+  println "plain: \{plain s (bump s)}"
+  let t = Ref 0
+  println "both: \{both t (bump t) (bump t)}"
+  let u = Ref 0
+  println "piped: \{bump u |> bounded u}"
+  let v = Ref 0
+  println "head: \{(if v.value == 0 then bounded else both v |> (_ => bounded)) v (bump v)}"

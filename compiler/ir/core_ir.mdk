@@ -235,6 +235,7 @@ mkApp (CApp f args (CallSite _ _ loc)) more =
   CApp f (args ++ more) (CallSite CallDynamic False loc)
 mkApp f args = CApp f args undecidedCall
 
+export
 undecidedCall : CallSite
 undecidedCall = CallSite CallDynamic False noDeclLoc
 

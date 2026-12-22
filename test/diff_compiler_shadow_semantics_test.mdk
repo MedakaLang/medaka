@@ -1401,7 +1401,12 @@ table = [
   accepts
     "x41_prelude_standalone_and_method_member_alias_one_module/main.mdk"
     "L2: in one module the alias `pf` is the method (555, [555]) and the bare `fst` the prelude standalone (1, [1]), applied and as a value"
-    "555\n1\n[1]\n[555]\n",
+    """
+555
+1
+[1]
+[555]
+""",
   accepts
     "x42_prelude_standalone_method_member_alias_other_module/main.mdk"
     "L2: a member alias in another module binds nothing in the entry; the method answers through it (555), the bare `fst` is the prelude's (1)"

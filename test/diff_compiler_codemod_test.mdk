@@ -89,10 +89,16 @@ test "diff_compiler_codemod: effect-labels goldens, idempotence and dry-run exit
 -- `test/pinned_paths.txt`; free.mdk is unlisted. pinned.mdk and free.mdk
 -- carry a `Panic` label the rename rewrites; clean.mdk has nothing to rewrite.
 renameSrc : String
-renameSrc = "bail : Int -> <Panic> Int\nbail x = x\n"
+renameSrc = """
+bail : Int -> <Panic> Int
+bail x = x
+"""
 
 cleanSrc : String
-cleanSrc = "id1 : Int -> Int\nid1 x = x\n"
+cleanSrc = """
+id1 : Int -> Int
+id1 x = x
+"""
 
 setupPinned : String -> Bool -> <Exec> Result String PinFiles
 setupPinned dir withList = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
@@ -162,7 +168,10 @@ test "diff_compiler_codemod: --write with no pinned list rewrites everything (C4
 -- A listed file whose rewrite is byte-identical to the source needs no change,
 -- so it is not refused: `--rename IO=IO` reports a rewrite that changes nothing.
 identitySrc : String
-identitySrc = "g : Unit -> <IO> Unit\ng _ = println \"hi\"\n"
+identitySrc = """
+g : Unit -> <IO> Unit
+g _ = println "hi"
+"""
 
 identityWrite : String -> <Exec, IO> Expectation
 identityWrite dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
@@ -172,15 +181,16 @@ identityWrite dir = match boundedVerb "mkdir" ["-p", "\{dir}/test"]
     ("\{dir}/ident.mdk", identitySrc),
   ]
     Err e => fail "setup: \{e}"
-    Ok _ => match runCodemod ["--rename", "IO=IO", "--write", "\{dir}/ident.mdk"]
-      Err e => fail "could not spawn codemod --write: \{e}"
-      Ok (code, _, err) => match readText "\{dir}/ident.mdk"
-        Err e => fail "read after: \{e}"
-        Ok after => expectAll [
-          expectEqual 0 code,
-          expectEqual "" err,
-          expectEqual identitySrc after,
-        ]
+    Ok _ =>
+      match runCodemod ["--rename", "IO=IO", "--write", "\{dir}/ident.mdk"]
+        Err e => fail "could not spawn codemod --write: \{e}"
+        Ok (code, _, err) => match readText "\{dir}/ident.mdk"
+          Err e => fail "read after: \{e}"
+          Ok after => expectAll [
+            expectEqual 0 code,
+            expectEqual "" err,
+            expectEqual identitySrc after,
+          ]
 
 test "diff_compiler_codemod: --write on a listed file with an identity rewrite is not refused" =
   withScratchDir identityWrite

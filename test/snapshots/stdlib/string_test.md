@@ -1,5 +1,5 @@
 # META
-source_lines=1922
+source_lines=1925
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -1306,7 +1306,10 @@ test "dedent reads a raw block indented under its opening quotes" =
         foo = 1
         bar = 2
         """
-  expectEqual "foo = 1\nbar = 2\n" (dedent block)
+  expectEqual """
+foo = 1
+bar = 2
+""" (dedent block)
 
 -- Python: textwrap.dedent("\nx") gives "\nx" after the one newline is dropped.
 test "dedent drops one leading newline and no more" =

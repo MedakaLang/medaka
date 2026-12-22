@@ -1,0 +1,53 @@
+-- References resolved at an instance that stay values, each used at two types: a method
+-- with parameters, the default an instance inherits, an instance body that is a
+-- constructor application, a constrained name with parameters, and a binding that keeps
+-- its constraint and so is a function of it.  DICT-SEMANTICS section 4.1 G2.
+data Counter a = Counter Int (List a)
+
+impl Semigroup (Counter a) where
+  append (Counter m xs) (Counter n ys) = Counter (m + n) (xs ++ ys)
+
+impl Monoid (Counter a) where
+  empty = Counter 0 []
+
+count : Counter a -> Int
+count (Counter n _) = n
+
+interface Shape f where
+  build : a -> f a
+  grow : a -> f a
+  grow x = build x
+
+impl Shape List where
+  build x = [x]
+
+twice : Thenable m => (a -> m a) -> a -> m a
+twice f x = andThen (f x) f
+
+mapList : (a -> b) -> List a -> List b
+mapList = map
+
+size : List a -> Int
+size = length
+
+none : Counter a
+none = empty
+
+one : a -> List a
+one = grow
+
+twiceList : (a -> List a) -> a -> List a
+twiceList = twice
+
+smaller : Ord a => a -> a -> a
+smaller = min
+
+main =
+  let mapHere = map
+  println (mapList (+ 1) [1, 2], mapList (x => x ++ "!") ["a"])
+  println (size [1, 2], size ["a"])
+  println (count (none ++ Counter 1 [True]), count (none ++ Counter 2 ["a"]))
+  println (one 1, one "a")
+  println (twiceList (x => [x, x]) 1, twiceList (x => [x, x]) "a")
+  println (smaller 1 2, smaller "a" "b")
+  println (mapHere (+ 1) [1], mapHere (+ 1) (Some 1))

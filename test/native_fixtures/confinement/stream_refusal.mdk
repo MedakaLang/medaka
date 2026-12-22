@@ -1,0 +1,17 @@
+-- A stream a grant refuses reports the kind and code every other file
+-- operation reports.
+import file
+import fs
+import io_error.{IoError(..)}
+
+under : Unit -> <FileRead "cfg/*"> (String, String)
+under () = (
+  match Fs.readFile "cfg/link/a.txt"
+    Ok _ => "Ok"
+    Err e => e.code,
+  match File.withReader "cfg/link/a.txt" (_ => Ok ())
+    Ok _ => "Ok"
+    Err e => e.code,
+)
+
+main = println (debug (under ()))

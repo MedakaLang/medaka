@@ -33,13 +33,17 @@ import types.publish.{TcDiag, tcLoc}
 import frontend.ast.{Decl(..), Loc(..), Ty(..), TyConOrigin(..)}
 import support.util.{listLen}
 import types.repr.{Mono(..), ppMono, ppTy}
-import types.effect_rows.{pureRow}
+import types.effect_authority.{Authority(..)}
+import types.effect_domain.{Param(..)}
+import types.effect_rows.{atomWith, builtinLabel, hostLabels, pureRow}
+import types.tc_env.{dtopFor}
 import types.tc_mono.{monoUnboundIds, tconBuiltin, tconFrom}
 import types.tc_mono_test.{MTy(..), Closed(..), closedTy}
 import types.tc_state.{blankModuleCtx, probeGraphCtx}
 import types.tc_test_support.{
   aliasTableOf,
   codesOf,
+  fresh,
   intTy,
   recordKindsOf,
   sigsOf,
@@ -55,6 +59,7 @@ import types.tc_decls_types.{
   kindScopeOf,
   checkEffectParams,
   fromAstType,
+  reqTyToMono,
   kindsEq,
   namedArgTypes,
   patternSlotNamesIn,
@@ -88,6 +93,21 @@ analyse src =
 
 rendered : String -> List String
 rendered src = fst (analyse src)
+
+-- The signatures of [src] rendered under the join of a target that grants
+-- every host label, each over its whole domain: what `IO` stands for with no
+-- target selected.
+renderedOnNative : String -> List String
+renderedOnNative src =
+  let ds = parse src
+  let m = ctxFor ds
+  m.mcGraph.config := { m.mcGraph.config.value |
+    tcIoJoin =
+      map
+        (l => atomWith (builtinLabel l) (dtopFor m.mcGraph (builtinLabel l)))
+        hostLabels,
+  }
+  map (t => ppMono (fromAstType m [] t)) (sigsOf ds)
 
 srcCodes : String -> List String
 srcCodes src = snd (analyse src)
@@ -237,6 +257,66 @@ test "an arrow keeps the written effect row of its result" = expectAll [
   expectEqual ["Int -> <Stdout> Unit"] (rendered "f : Int -> <Stdout> Unit\n"),
   expectEqual ["Int -> Int"] (rendered "f : Int -> Int\n"),
 ]
+
+-- `IO` is shorthand for the host labels the target grants, all twelve with no
+-- target selected (EFFECTS-SEMANTICS §7): the row holds those labels, and a row
+-- that holds all twelve whole prints as `IO`.
+test "a written IO is the twelve host labels, and prints as IO only when all twelve are whole" = expectEach
+  [
+    (
+      "alone",
+      expectEqual
+        ["Int -> <IO> Unit"]
+        (renderedOnNative "f : Int -> <IO> Unit\n"),
+    ),
+    (
+      "beside a host label",
+      expectEqual
+        ["Int -> <IO> Unit"]
+        (renderedOnNative "f : Int -> <IO, Stdout> Unit\n"),
+    ),
+    (
+      "eleven labels",
+      expectEqual
+        [
+          "Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Stderr, Stdin, Stdout> Unit",
+        ]
+        (renderedOnNative
+          "f : Int -> <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Stderr, Stdin, Stdout> Unit\n"),
+    ),
+    (
+      "under a target that grants no host label",
+      expectEqual ["Int -> Unit"] (rendered "f : Int -> <IO> Unit\n"),
+    ),
+    (
+      "one label narrowed",
+      expectEqual
+        [
+          "Int -> <Clock, Env, Exec, FileLink, FileRead \"cfg/*\", FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit",
+        ]
+        (renderedOnNative
+          "f : Int -> <Clock, Env, Exec, FileLink, FileRead \"cfg/*\", FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout> Unit\n"),
+    ),
+  ]
+
+test "an extern that writes IO anywhere in its type is T-FFI-IO-ROW, and a signature is not" = expectEach
+  [
+    (
+      "result row",
+      expectEqual ["T-FFI-IO-ROW"] (srcCodes "extern f : Int -> <IO> Unit\n"),
+    ),
+    (
+      "callback row",
+      expectEqual
+        ["T-FFI-IO-ROW"]
+        (srcCodes "extern g : (Int -> <IO> Unit) -> <Stdout> Unit\n"),
+    ),
+    (
+      "labels spelled out",
+      expectEqual [] (srcCodes "extern h : Int -> <Stdout, Stderr> Unit\n"),
+    ),
+    ("a signature", expectEqual [] (srcCodes "f : Int -> <IO> Unit\n")),
+  ]
 
 test "a tuple type reads as the tuple of its components" =
   expectEqual ["(Int, Bool, String)"] (rendered "x : (Int, Bool, String)\n")
@@ -1191,3 +1271,40 @@ test "a kind error does not hide an independent type error" =
           g n = n
           main = f (Some 3)
           """))
+
+-- ── a type an instance writes, read at a match of its head ────────────────
+
+-- The type of [src]'s signature read at [sub], printed, and the errors that raised.
+instanceTypeAt : List (String, Mono) -> String -> (String, List String)
+instanceTypeAt sub src =
+  let m = fresh ()
+  match sigsOf (parse src)
+    ty :: _ =>
+      let mono = reqTyToMono m sub ty
+      (ppMono mono, codesOf m)
+    [] => ("no signature", [])
+
+test "a requires type keeps the qualifier it writes, by literal or by a name the match bound" =
+  let q = AConst (PPrefix (Some "a.com/*"))
+  expectEach [
+    (
+      "a literal",
+      expectEqual
+        ("String @\"a.com/*\"", [])
+        (instanceTypeAt [] "f : String @\"a.com/*\"\n"),
+    ),
+    (
+      "a name the match bound",
+      expectEqual
+        ("String @\"a.com/*\"", [])
+        (instanceTypeAt [("p", TAuth q)] "f : String @p\n"),
+    ),
+    (
+      "under a constructor and a variable",
+      expectEqual
+        ("List (Int, String @\"a.com/*\")", [])
+        (instanceTypeAt
+          [("a", tconBuiltin "Int")]
+          "f : List (a, String @\"a.com/*\")\n"),
+    ),
+  ]

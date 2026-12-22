@@ -38,7 +38,10 @@ renameCtor owner (Variant name payload) =
 rawNumbers : List Decl
 rawNumbers =
   parse
-    "public export data Box = Box Int\npublic export data Tail = Tail Bool\n"
+    """
+public export data Box = Box Int
+public export data Tail = Tail Bool
+"""
 
 rawFlags : List Decl
 rawFlags = parse "public export data Box = Box Bool\n"
@@ -143,7 +146,12 @@ mutualBoundWeights : Result String (List Int)
 mutualBoundWeights =
   let raw =
     parse
-      "public export data A = AB B | AL Int\npublic export data B = BA A | BC C\npublic export data C = Next D\npublic export data D = End Int\n"
+      """
+public export data A = AB B | AL Int
+public export data B = BA A | BC C
+public export data C = Next D
+public export data D = End Int
+"""
   match (buildPlanEnvModules "numbers" [
     PlanModule "numbers" raw (map (runtimeDecl "numbers") raw),
   ])

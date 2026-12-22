@@ -61,6 +61,7 @@ isFixedIntHead : String -> Bool
 isFixedWidthHead : String -> Bool
 isI32Head : String -> Bool
 isI64Head : String -> Bool
+isPathThrough : Expr -> FieldAssign -> Bool
 isPreludeSpelling : String -> String -> Bool
 isTaggedFixedHead : String -> Bool
 isU64Head : String -> Bool
@@ -144,6 +145,7 @@ recFieldProduct : List RecPatField -> List (List RecPatField)
 recPatFieldNames : RecPatField -> List String
 recPatNamesOnto : List RecPatField -> List String -> List String
 requireUnresolved : String -> List Ty -> Require
+sameSource : Expr -> Expr -> Bool
 sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 satAdd : Int -> Int -> Int
 satMul : Int -> Int -> Int

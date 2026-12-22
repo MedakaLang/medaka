@@ -3315,7 +3315,9 @@ duplicateErrors preludeDecls prog =
   let types = namedLocs dataRecordNames prog
   let ctors = namedLocs ctorNames prog
   let ifaces = namedLocs (ds => map fst (interfaceList ds)) prog
-  reservedClashes "built-in type" primitiveTypes types
+  -- `IO` in a row is shorthand for the host's labels, never one label
+  reservedClashes "built-in effect label" ["IO"] (namedLocs effectNames prog)
+    ++ reservedClashes "built-in type" primitiveTypes types
     ++ ownDups "type" types omEmpty
     ++ reservedClashes "built-in constructor" primitiveConstructors ctors
     ++ reservedClashes

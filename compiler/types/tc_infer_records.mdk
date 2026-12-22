@@ -43,6 +43,7 @@ import types.tc_diag_text.{
   fieldPositionDiffersMsg,
   fieldTypeDiffersMsg,
   missingFieldMsg,
+  repeatedFieldMsg,
   partialExistentialUpdateMsg,
   undeclaredFieldMsg,
   fieldOfFunctionMsg,
@@ -51,15 +52,16 @@ import types.tc_diag_text.{
   updateMultiCtorMsg,
 }
 import types.tc_env.{lookupRecordByName, recordCandInfo}
-import types.tc_diag.{pushTypeError, pushTypeErrorHelpFixAt}
+import types.tc_diag.{pushTypeError, pushTypeErrorAt, pushTypeErrorHelpFixAt}
 import types.tc_unify.{
-  freshInferenceAuthvar, freshSubst, freshVar, poisonMismatchVars, unifyIn
+  freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
+  poisonMismatchVars, unifyIn
 }
 import types.effect_authority.{
-  Authority(..), Authvar(..), authTop, authvarDomain, authvarId
+  Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
 }
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId}
-import frontend.ast.{FieldAssign(..), Ident(..), TabKey(..)}
+import frontend.ast.{Expr(..), FieldAssign(..), Ident(..), TabKey(..)}
 import types.registry.{
   HeadKey(..),
   headKeyTag,
@@ -76,7 +78,7 @@ import types.registry.{
   spRows,
 }
 import types.repr.{Mono(..), normalize, ppMono}
-import support.ordmap.{omHasKey, omLookup, omSize, OrdMap}
+import support.ordmap.{omEmpty, omHasKey, omInsert, omLookup, omSize, OrdMap}
 import types.effect_domain.{Param(..)}
 import map.{Map}
 import support.util.{
@@ -119,6 +121,22 @@ checkMissingFields mctx rname xs0 supplied = go xs0
       | otherwise =
         pushTypeError mctx TMissingField (missingFieldMsg fname rname)
         go rest
+
+-- A field given two values has no one value to store; each assignment after the
+-- first is an error at its value.
+export
+checkRepeatedFields : ModuleCtx -> String -> List FieldAssign -> Unit
+checkRepeatedFields mctx rname fields0 = go omEmpty fields0
+  where
+    go _ [] = ()
+    go seen ((FieldAssign fname value) :: rest)
+      | omHasKey fname seen =
+        let loc = match value
+          ELoc l _ => Some l
+          _ => None
+        pushTypeErrorAt mctx TRepeatedField loc (repeatedFieldMsg fname rname)
+        go seen rest
+      | otherwise = go (omInsert fname () seen) rest
 
 -- ── #2839: the stamp names the record by IDENTITY, not by a spelling ─────────
 -- The head this node carries downstream is the selected record's
@@ -372,9 +390,9 @@ renameParam _ _ acc = acc
 -- One declared type, read the way a field's value is used: the same shape,
 -- the same declarations and variables (`monoSameGiven` at the leaves), and the
 -- same effect rows and authorities, since a function field read at another
--- constructor's row performs effects its type does not show.  A qualifier on
--- one side only is peeled here rather than in `monoSameGiven`, which erases
--- rows and so is reached only once the left side is a leaf.
+-- constructor's row performs effects its type does not show.  A type with no
+-- qualifier is the type at its domain's top, so a qualifier on one side only is
+-- the same type when it is that top.
 fieldTypeSame : Mono -> Mono -> Bool
 fieldTypeSame x y = match (normalize x, normalize y)
   (TFun a1 r1 b1, TFun a2 r2 b2) =>
@@ -387,8 +405,8 @@ fieldTypeSame x y = match (normalize x, normalize y)
   (TApp _ _, _) => False
   (TEff _, _) => False
   (TAuth _, _) => False
-  (TQual t1 _, b) => fieldTypeSame t1 b
-  (a, TQual t2 _) => fieldTypeSame a t2
+  (TQual t1 q1, b) => authIsTop q1 && fieldTypeSame t1 b
+  (a, TQual t2 q2) => authIsTop q2 && fieldTypeSame a t2
   (a, b) => monoSameGiven a b
 
 pushCtorFieldConflict : ModuleCtx ->
@@ -1240,10 +1258,11 @@ export
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared mctx (RecordInfo paramIds authIds result fields _) =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
   let asub =
     map (id => (id, sharedAuthority mctx id (IdMap.get id cells))) authIds
-  (RecordSubst subst asub, substMono mctx.mcGraph subst [] asub result)
+  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 -- An update repacks a field under an existential binder only where it
 -- replaces every field that mentions the binder: the value's index is then
@@ -1259,6 +1278,7 @@ instantiateRecordUpdate : ModuleCtx ->
   (RecordSubst, Mono)
 instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _) assigned =
   let subst = freshSubst mctx paramIds
+  let esub = freshRecordRows mctx result
   let cells = recordAuthCells authIds result fields
   let asub =
     map
@@ -1267,7 +1287,7 @@ instantiateRecordUpdate mctx rname (RecordInfo paramIds authIds result fields _)
         updateAuthority mctx rname fields assigned id (IdMap.get id cells),
       ))
       authIds
-  (RecordSubst subst asub, substMono mctx.mcGraph subst [] asub result)
+  (RecordSubst subst esub asub, substMono mctx.mcGraph subst esub asub result)
 
 updateAuthority : ModuleCtx ->
   String ->
@@ -1308,8 +1328,8 @@ sharedAuthority mctx id source
 
 export
 substRecordField : GraphCtx -> RecordSubst -> Mono -> Mono
-substRecordField gctx (RecordSubst subst asub) fm =
-  substMono gctx subst [] asub fm
+substRecordField gctx (RecordSubst subst esub asub) fm =
+  substMono gctx subst esub asub fm
 
 export
 recordFieldMap : RecordInfo -> OrdMap Mono

@@ -1,16 +1,21 @@
--- A module's declarations as an importer sees them: every body replaced.
+-- A module's declarations as an importer sees them: every body it does not read
+-- replaced.
 --
 -- A `check` hands a stdlib module it serves from its interface file to desugar,
 -- resolve and the drive as its heads (`driver/interface_files.servedHeads`).  An
--- importer reads a declaration's name, patterns, signature, type and location,
--- never its body, so a head keeps those and holds one replacement body that
--- `isHeadBody` recognises, which lets the drive refuse to check a module it was
--- handed as heads (`types/serve_policy.mdk`).
+-- importer reads a declaration's name, patterns, signature, type and location, so a
+-- head keeps those and holds one replacement body that `isHeadBody` recognises, which
+-- lets the drive refuse to check a module it was handed as heads
+-- (`types/serve_policy.mdk`).  One body an importer does read: whether a definition
+-- with no parameters that takes a dictionary is a value decides what a name bound to it
+-- generalizes over (`types/tc_groups.clausesDenoteValue`), so an impl method and a
+-- constrained function written without parameters keep theirs.
 
 import frontend.ast.{
   Decl(..), Expr(..), FunClause(..), ImplMethod(..), LetBind(..), Lit(..),
-  Loc(..)
+  Loc(..), Ty(..)
 }
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
 -- [decls] with every function clause, impl method, `test`, `prop` and top-level
 -- `let rec` clause keeping its name, patterns, signature and location and losing
@@ -18,22 +23,34 @@ import frontend.ast.{
 -- interface's default method: an impl that omits the method takes the default.
 export
 declHeads : (String -> Bool) -> List Decl -> List Decl
-declHeads kept = map (declHead kept)
+declHeads kept decls =
+  map
+    (declHead kept (omFromNames (flatMap constrainedName decls) omEmpty))
+    decls
 
-declHead : (String -> Bool) -> Decl -> Decl
-declHead kept (DAttrib attrs inner) = DAttrib attrs (declHead kept inner)
-declHead kept (d@(DFunDef pub name pats _ site binder))
-  | kept name = d
-  | otherwise = DFunDef pub name pats headBody site binder
-declHead _ (d@(DImpl { methods, ... })) =
-  DImpl { d | methods = map implMethodHead methods }
-declHead _ (DTest pub name _) = DTest pub name headBody
-declHead _ (DProp pub name params _) = DProp pub name params headBody
-declHead _ (DLetGroup pub binds) = DLetGroup pub (map letBindHead binds)
-declHead _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {})) =
-  d
+-- The name a signature with a written context declares.
+constrainedName : Decl -> List String
+constrainedName (DAttrib _ inner) = constrainedName inner
+constrainedName (DTypeSig _ name (TyConstrained _ _) _) = [name]
+constrainedName _ = []
+
+declHead : (String -> Bool) -> OrdMap Unit -> Decl -> Decl
+declHead kept constrained decl = go decl
+  where
+    go (DAttrib attrs inner) = DAttrib attrs (go inner)
+    go (d@(DFunDef pub name pats _ site binder))
+      | kept name || isEmpty pats && omHasKey name constrained = d
+      | otherwise = DFunDef pub name pats headBody site binder
+    go (d@(DImpl { methods, ... })) =
+      DImpl { d | methods = map implMethodHead methods }
+    go (DTest pub name _) = DTest pub name headBody
+    go (DProp pub name params _) = DProp pub name params headBody
+    go (DLetGroup pub binds) = DLetGroup pub (map letBindHead binds)
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {})) =
+      d
 
 implMethodHead : ImplMethod -> ImplMethod
+implMethodHead (m@(ImplMethod _ [] _)) = m
 implMethodHead (ImplMethod name pats _) = ImplMethod name pats headBody
 
 letBindHead : LetBind -> LetBind

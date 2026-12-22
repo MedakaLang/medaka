@@ -105,12 +105,18 @@ safe needle text = Probe { needle = needle, text = text, applicability = Safe }
 -- four-byte (surrogate pair) codepoint, at hand-counted columns 12..15 of line
 -- 2.  A byte or UTF-16 column would land inside or beyond the string.
 test "a column after non-ASCII text is a codepoint offset" =
-  let src = "a = \"é→😀\"\nb = (\"é→😀\", old)\n"
+  let src = """
+a = "é→😀"
+b = ("é→😀", old)
+"""
   let loc = Loc "probe.mdk" 2 12 2 15
   let linter =
     _ s => Ok (if s == src then [probeFinding Safe loc "new"] else [])
   expectEqual
-    (Ok ("a = \"é→😀\"\nb = (\"é→😀\", new)\n", 1))
+    (Ok ("""
+a = "é→😀"
+b = ("é→😀", new)
+""", 1))
     (outcome (applyFixes linter Safe "probe.mdk" src))
 
 -- The second fix overlaps the first inside its span, so it waits for the second

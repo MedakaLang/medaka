@@ -178,7 +178,10 @@ test "(b) the manifest's [target] profile is what the accessor reads" =
     (nameOf
       (andThen
         (targetProfile
-          (readManifestText "[target]\nprofile = \"wasmgc/edge\"\n"))
+          (readManifestText """
+[target]
+profile = "wasmgc/edge"
+"""))
         (selectProfile None)))
 
 -- The profile `run` checks against, as (name, granted labels).

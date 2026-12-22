@@ -145,9 +145,10 @@ if [ -x "$MODULES" ] && "$MODULES" "$RUNTIME" "$CORE" "$WORK/input.mdk" "$WORK" 
 if [ -f "$PLAYGROUND" ] && node "$ROOT/playground/dev_compile_node.mjs" "$PLAYGROUND" "$RUNTIME" "$CORE" "$WORK/input.mdk" >"$WORK/playground.wat" 2>"$WORK/playground.emit.err"; then check_wat playground "$WORK/playground.wat"; else bad "playground compiler failed"; cat "$WORK/playground.emit.err"; fi
 if MEDAKA_STRICT=1 MEDAKA_WASM_EMITTER="$MODULES" "$ROOT/medaka" build --target wasm --keep-ir "$WORK/input.mdk" -o "$WORK/cli.wasm" >"$WORK/cli.build.out" 2>"$WORK/cli.build.err"; then check_wat cli-text "$WORK/cli.wasm.wat"; check_cli cli; else bad "CLI Float compiler failed"; cat "$WORK/cli.build.err"; fi
 check_product_imports "$WORK/modules.wasm" "$WORK/playground.wasm" "$WORK/cli.wasm"
-# #4684: the same successful compilation loses bytes when stdout is backpressured.
+# The same compilation arrives whole through a pipe, whose writes are asynchronous:
+# a helper that exits before its write ends would cut it off at the pipe's buffer.
 checks=$((checks + 1))
-python3 - "$ROOT" "$PLAYGROUND" "$WORK/input.mdk" "$WORK" <<'PY' || bad "#4684 playground pipe witness changed or failed"
+python3 - "$ROOT" "$PLAYGROUND" "$WORK/input.mdk" "$WORK" <<'PY' || bad "playground output through a pipe is not the whole WAT"
 import pathlib
 import subprocess
 import sys
@@ -159,16 +160,10 @@ with (work / "pipe-control.wat").open("wb") as output:
     control = subprocess.run(cmd, stdout=output, stderr=subprocess.PIPE, timeout=120)
 full = (work / "pipe-control.wat").read_bytes()
 assert control.returncode == 0 and not control.stderr and b"(module" in full
-for attempt in range(3):
-    child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        child.wait(timeout=30)
-    except subprocess.TimeoutExpired:
-        pass  # Drain a writer that correctly waits for the pipe to become writable.
-    output, error = child.communicate(timeout=120)
-    assert child.returncode == 0 and not error, (attempt, child.returncode, error)
-    assert output and full.startswith(output) and len(output) < len(full), (attempt, len(output), len(full))
-    print(f"#4684 attempt {attempt}: pipe {len(output)} bytes; file {len(full)} bytes")
+piped = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+assert piped.returncode == 0 and not piped.stderr, (piped.returncode, piped.stderr)
+assert len(full) > 65536 and piped.stdout == full, (len(piped.stdout), len(full))
+print(f"pipe {len(piped.stdout)} bytes; file {len(full)} bytes")
 PY
 check_observed float modules playground cli
 cat > "$WORK/input.mdk" <<'EOF'
@@ -334,17 +329,18 @@ if [ -f "$PLAYGROUND" ]; then
   check_ffi_wall playground-ffi "$WORK/playground-ffi.out" "$WORK/playground-ffi.err" 'via `main → cNegate`, and has no binding for the host `js`, which the target `wasmgc/browser-worker`'
 else bad "playground compiler missing for the FFI-wall case"; fi
 # A declared bound builds in both products and is enforced when the program
-# runs: the host refuses the callback's read outside `cfg/*`, with the native
-# runtime's text.  The formal callback shadows a live pure global.
+# runs: the host refuses the callback's read of a path that leaves `cfg/*`,
+# with the native runtime's text for a path through a directory that is not
+# there.  The formal callback shadows a live pure global.
 cat > "$WORK/input.mdk" <<'EOF2'
 cb _ = "pure"
-readCfg : (Unit -> <IO> Result String String) -> <FileRead "cfg/*", IO> Result String String
-readCfg cb = cb ()
+readCfg : (String -> <FileRead "cfg/*"> Result String String) -> <FileRead "cfg/*"> Result String String
+readCfg cb = cb "../data.txt"
 main =
   println (cb ())
-  println (readCfg (_ => readFile "data.txt"))
+  println (readCfg (name => readFile ("cfg/" ++ name)))
 EOF2
-printf '%s\n' pure 'Err (ENOTCAPABLE: data.txt is outside the granted authority ["cfg/*"])' > "$WORK/expected"
+printf '%s\n' pure 'Err (ENOTCAPABLE: cfg/../data.txt cannot be resolved to a real path, so the granted authority ["cfg/*"] cannot admit it)' > "$WORK/expected"
 if "$MODULES" "$RUNTIME" "$CORE" "$WORK/input.mdk" "$WORK" >"$WORK/modules-file.wat" 2>"$WORK/modules-file.err"; then check_wat modules-file "$WORK/modules-file.wat"; else bad "modules refused a declared bound"; cat "$WORK/modules-file.err"; fi
 if node "$ROOT/playground/dev_compile_node.mjs" "$PLAYGROUND" "$RUNTIME" "$CORE" "$WORK/input.mdk" >"$WORK/playground-file.wat" 2>"$WORK/playground-file.err"; then check_wat playground-file "$WORK/playground-file.wat"; else bad "playground refused a declared bound"; cat "$WORK/playground-file.err"; fi
 # A pure function using a point-free prelude helper needs no host confinement.
@@ -512,7 +508,7 @@ main = match runCommand "ls" []
   Ok _ => println "ran"
   Err e => println e
 EOF2
-check_target_refusal io-exec 'T-EFFECT-LEAK main.mdk 1:29 performs <Exec "ls"> where only <IO> is allowed'
+check_target_refusal io-exec 'T-EFFECT-LEAK main.mdk 1:29 performs <Exec "ls"> where only <Clock, FileLink, FileRead, FileWrite, Rand, Stderr, Stdout> is allowed; `IO` on `wasmgc/browser-worker` is <Clock, FileLink, FileRead, FileWrite, Rand, Stderr, Stdout>'
 cat > "$WORK/target-exec/main.mdk" <<'EOF2'
 main : <Exec, Stdout> Unit
 main = match runCommand "ls" []

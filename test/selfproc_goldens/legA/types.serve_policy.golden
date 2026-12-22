@@ -4,13 +4,13 @@ fileEligible : ServeState -> ModuleCtx -> String -> Bool
 fileServable : List SiblingPair -> Map String Unit -> String -> Bool
 fileServed : ServeState -> ModuleInterface -> ModuleInterface
 generationLine : String -> String
-graphPart : ServeState -> ModuleCtx -> String
+graphPart : ServeState -> ModuleCtx -> String -> String
 headedModules : (String -> Bool) -> List (String, List String) -> Map String Unit
 importIdentities : ServeState -> List String -> List (String, String)
 isSubject : ModuleCtx -> String -> Bool
 lookupStep : ServeState -> ModuleCtx -> String -> String -> List String -> (ModuleKey, Option ModuleInterface)
 noServedLibraries : ServedLibraries
-ownRootsOpen : ServeOps -> GraphCtx -> QueueMark -> Bool
+ownRootsOpen : ServeOps -> GraphCtx -> String -> QueueMark -> Bool
 payloadRow : (String, DiagsPayload) -> (String, (List (String, PubScheme), List TcDiag, List TcDiag))
 queueMarkOf : GraphCtx -> QueueMark
 queueNewer : Int -> List a -> List a

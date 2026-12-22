@@ -208,8 +208,8 @@ What may be written in source is capped: at most 16 elements of one label, as
 written, and at most 16 members in one Set. A written bound past either cap
 is refused (`T-EFFECT-PARAM`). That covers:
 
-- a row in a signature (a top-level or interface method signature), a data
-  field or a type alias;
+- a row in a signature (a top-level or interface method signature), an
+  expression's annotation, a data field or a type alias;
 - a qualifier or index join;
 - a Set literal;
 - Set members written across atoms that merge into one set.
@@ -263,6 +263,15 @@ refuses a path unless some granted element admits the path's canonical form:
   links included, so such a path is judged by its followed form by every
   extern: `setFileMode "cfg/link/"` is refused when `cfg/link` leads outside
   the bound.
+- A path has no canonical form, and is refused, when the file it reaches is
+  not the file its canonical name reaches. On Linux a link such as
+  `/proc/<pid>/root` leads into the file tree another process sees, and its
+  text names a place in the program's own.
+- A pipe, a socket or an anonymous inode the process holds open has no place in
+  the filesystem, and Linux names it by a link such as `/proc/self/fd/0`, whose
+  text is no path (`pipe:[4026]`). A path that ends at one has the canonical form
+  of that link itself. Such a link reaches a file while its text, read as a path,
+  reaches none; a link a program makes with text of that shape is an ordinary one.
 - Each element is canonicalized the same way, a relative one against the
   working directory: the elements of the call's own grant at the call, and the
   elements of a declared bound once, when the bound is entered (below). An
@@ -352,6 +361,13 @@ helpers and callbacks; a function value checked against a bounded arrow retains
 that bound when it is applied later. A row with an open tail does not impose a
 closed file bound, since the tail can admit additional authority.
 
+A row bounds a run by the authority it has at each file label, and a written
+`IO` stands for the labels the target grants, each whole (§7). So
+`<FileRead "cfg/*", IO>` is a row with the whole `FileRead` domain and imposes no
+`FileRead` bound: its body may read any file, and its row and manifest say so.
+Each call is still held to its own grant and to the bounds around it. Under a
+target that grants no file label the narrow atom bounds as it does alone.
+
 **A declared bound names the files its elements named when it was entered.**
 The runtime takes the canonical form of each element of a bound once, and
 compares every path against those forms until the bounded body returns. A
@@ -359,11 +375,10 @@ program that may write a name one of its own bounds is spelled through (a
 pattern's directory, which the pattern admits as an entry, or an exact
 element) could otherwise put a link there and move the bound with it. The body
 of `main` is bounded by its row, declared or inferred (§7), and is entered
-before the program's first file operation, so every file a run reaches lies
+before the body performs anything, so every file a run reaches lies
 within what its manifest named when the program started. An implementation may
-take the forms at the first file operation made under the bound, before that
-operation acts: only a file operation changes what a name resolves to, so no
-program can tell that from taking them at entry. An element that has no
+enter a bound with forms it took for an earlier bound of the same elements when
+the program has performed no host operation since. An element that has no
 canonical form when it is taken admits nothing. Entering a bound that is
 already in force, one of the same kind with the same elements, changes
 nothing: the body runs under the forms that bound was taken with. Three things
@@ -387,7 +402,7 @@ what a name resolves to, so the two externs that put one somewhere perform
 an entry that is a link and refuses any other. `rename` refuses a source that
 is a link (`ENOTCAPABLE`); a destination that holds one is replaced like any
 other entry, which removes a link and moves none. `FileLink` is atomic, a host
-label, and part of the `IO` join. A program whose manifest has no `FileLink`
+label, and one of the labels `IO` stands for. A program whose manifest has no `FileLink`
 therefore makes no link and moves none: the links it meets are the host's. One
 route remains to it, and it is `rename`'s: a relative link reads its text
 against the directory that holds it, so renaming that directory changes what a
@@ -400,22 +415,45 @@ one it has when the function is first met. A constructor field typed `Unit ->
 function stored in `Box <FileRead "cfg/*">`, or lifted into `Async <FileRead
 "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run, whoever runs it. A
 row still open when its scope closes is one a declaration quantifies, and the
-bound belongs to whoever instantiates it. That leaves one function unbound by
-its slot: one the declaration itself stores at the open row. In `half () = Pair
-reader`, with `reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is
-`<FileRead "cfg/link/*" | e>`, and `reader` is stored before any caller chooses
-`e`. A caller that instantiates the row to `<FileRead "cfg/*">` writes
-`"cfg/link/*"` inside the wider element, and has no expression at which to bind
-what `half` already stored. `reader` then runs under its own row and the bounds
-around its run, so it reaches where `cfg/link` leads when those bounds admit it,
-although the index says `"cfg/*"`. It never reaches past `main`'s manifest. The
-slot's shape is read as late as its row: a slot that is a type variable when the
-function is met, as the first parameter of `push : a -> List a -> List a` is in
-`push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
+bound belongs to whoever instantiates it. In `half () = Pair reader`, with
+`reader : Unit -> <FileRead "cfg/link/*"> a`, the field's row is `<FileRead
+"cfg/link/*" | e>`, and `reader` is stored before any caller chooses `e`.
+
+The slot's shape is read as late as its row: a slot that is a type variable when
+the function is met, as the first parameter of `push : a -> List a -> List a` is
+in `push (f x) rest`, is an arrow once `rest` settles `a`, and the function is
 bound by that arrow. The members of a list or array literal, and the head of a
 cons, flow into the element type they are joined at. In a composition `g >> h`
 (and `h << g`) the result of `g` flows into the parameter of `h` as an argument
 does, so a function that `g` returns is bound by that parameter's arrow.
+
+A function given away, as an argument or a member of a container, is bound by
+its slot's row even where that row is its own. What receives it can call it at
+an open row: a `(Unit -> <FileRead "cfg/*"> a, b)` is passed on whole where a
+`(Unit -> <e> a, b)` is taken, and the call inside, at `<e>`, has no bound of
+its own. A function that a parameter names needs none when it is handed on: the
+caller that passed it bound it at that type.
+
+**A call runs inside the file bound of the row it is called at**: the row of the
+arrow the callee is applied at, read when the scope around the call closes. This
+holds whatever the function was stored in or passed through on the way, so
+`reader`, taken back out of a `Pair <FileRead "cfg/*">` and called, reaches only
+what `"cfg/*"` admits, although `half` stored it before that row was known. A
+tail still open at the call belongs to the caller of the function around it, and
+that caller's own call is bounded in turn. A call made while a top-level value
+is forced has no such caller, so the row's atoms are all it performs and they
+are its bound; a `test` or `prop` body has none either and is bounded the same
+way. In a composition `g >> h` each function is called at its own arrow's row,
+and a call to a member of the caller's own binding group is a call like any
+other. A tail call made where an equal bound is already in force stays a tail
+call.
+
+A method written with no parameters performs its row where it is mentioned, so
+the body an instance or a default gives it runs inside that row's file bound.
+
+A bound can refuse a call and changes nothing else. In `f a b`, where `f a`
+returns a bounded function, `a` and `b` are both evaluated before `f` is
+applied, as they are without the bound.
 
 The row a top-level value is published at bounds the forcing of that value,
 whether the row is declared or inferred. For `main` this is the row a manifest
@@ -694,7 +732,10 @@ index may also write literals, `String @("a.com/*" | p)`,
 `Socket ("a.com/x" | "b.com/y")`, the spelling a set renders as (§2.2).
 A literal in a qualifier is an element of its names' domain. When the
 qualifier names none, the literal's shape gives the domain: a string is a
-Prefix pattern and a set is a Set element. Axes need a binder to name their
+Prefix pattern and a set is a Set element. Such a string pattern may be read at
+a label whose authorities are paths as well as at one whose are text, so a value
+lies within it only when it does in both orders: `"/usr/bin/../sbin/x"` is not
+within `"/usr/bin/*"`. Axes need a binder to name their
 label, since only a label declares a Product's axes and which is primary.
 
 Each authority has exactly one domain. A binder's domain has three sources: a
@@ -998,10 +1039,18 @@ expression-directed evidence. Arrow types compose this relation with variance.
 A value qualifier reaches a type metavariable only through a directed flow: an
 argument into a flexible slot (which receives an allowance above the value's
 authority, so several values can converge), a declared parameter, a match
-scrutinee, or an application's result. Undirected unification equates value
-types and erases a top-level qualifier, since it cannot tell which side is the
-value: `p ++ "/x"` equates two Strings, and the result of an operator is a new
-value whose authority is `α`'s business. Ordinary polymorphic identity preserves
+scrutinee, or an application's result; or through an equation with a type that
+carries one. Undirected unification keeps a qualifier at the top of a type as it
+does below it: a metavariable takes the qualified type whole, two qualifiers must
+cover each other, and a qualified type equals an unqualified one only where the
+qualifier admits the domain's top. It cannot tell which side is the value, so it
+may not forget: the unqualified side would then be read at the qualified one.
+Every judgment that knows its direction uses it. The type a caller supplies at a
+clause's parameter flows into that parameter, so `go h = useAll [h]`, with
+`useAll : List (String @"a.com/*") -> …`, takes a `String @"a.com/*"`; a field
+read flows into the type its use gave it; the alternatives of a join, of an
+or-pattern's binder and of an operator's operands flow into one slot. In
+`p ++ "/x"` the result is a new value whose authority is `α`'s business. Ordinary polymorphic identity preserves
 a qualifier through its argument and result flows. Forgetting a qualifier to an
 ordinary value type safely loses precision; inventing one from an unqualified
 value requires the expression-directed proof above. Branches join authorities.
@@ -1124,7 +1173,9 @@ applying it to an `<IO>` function instantiates `e := <IO>` (the call performs
 into a mutable/aliased position is unsound (the classic ML let-generalization
 hazard, transposed to effects). The spec requires generalizing effect variables
 only at **syntactic values** so a generalized `μ` cannot be captured at two incompatible
-instantiations. This is the effect analogue of the type-system value restriction
+instantiations. The set is `DICT-SEMANTICS.md` §4.1 G2's, its condition on references
+that take evidence included: `cell : Ref (Unit -> <e> Unit); cell = fresh` does not
+quantify `e` where the instance's `fresh` allocates. This is the effect analogue of the type-system value restriction
 and is what keeps `gen` + open-row unification sound together. Variance-sensitive
 subsumption is not equivalent to the value restriction and does not replace it.
 Binding generalization includes the free variables of its forcing row and value
@@ -1191,8 +1242,8 @@ TyParam ::= name | (name : Kind)
 
 Kind arrows associate right. `Effect` classifies rows; `Authority Label`
 classifies a parameter in that label's declared domain, not a row. The label
-must declare a domain: an atomic label, `IO` included, has no authorities, so
-`Authority` over one is ill-formed. Compatible domain aliases give compatible
+must declare a domain: an atomic label has no authorities, so `Authority` over
+one is ill-formed, and so is `Authority IO`, since `IO` is no label (§7). Compatible domain aliases give compatible
 authority kinds. `Authority Label*` classifies a parameter that ranges over
 the domain's patterns only (§2.3, §4.1); the label's domain must have
 patterns other than `⊤`. Two kinds agree only when both or neither carry the
@@ -1329,7 +1380,8 @@ it, not by equating the alternatives: a later use may shape one of them
 (`runPure g`), and the others are then shaped afresh from it, each keeping its
 own latent row, and joined. A use that shapes the join's result first (an
 application, an argument slot, an annotation) decides the join there, by
-equality, as before joins were delayed: a closed slot fixes a callback's row,
+equality of the rows, as before joins were delayed, and with each alternative's
+qualifier within the result's (§4.1): a closed slot fixes a callback's row,
 which a caller-supplied row could meet only by equality. A join nothing
 shaped is decided by equality, as for values that never become functions or
 covariant data. A binding that generalizes
@@ -1476,7 +1528,16 @@ A given is evidence built at one type. It answers a goal only when the goal is
 that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
 answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
 at `List (String @q)` is the use at `List String` an instance at that head
-gives. A goal a given answers is not also reduced through an instance.
+gives. A goal a given answers is not also reduced through an instance. The rule
+is the same for a given written in a signature, one an impl `requires`, one
+reached through a superinterface, and for a goal whose other arguments are still
+variables: `Conv a String =>` does not answer `Conv a (String @"a.com/*")`.
+
+Two predicates that differ only in a row, a qualifier or an authority index are
+two predicates. An inferred context keeps both, each judged where it is used, and
+a written context may hold both, each goal answered by the given at its own type.
+A type in a `requires` clause is read as it is written, so
+`requires C a (String @"a.com/*")` is a goal at that type.
 
 Historical design alternatives and dated implementation observations are in
 [the design history](archive/EFFECTS-DESIGN-HISTORY.md); they are not additional
@@ -1500,24 +1561,25 @@ is now untracked and `panic` is an ordinary control-flow primitive, not an
 effect label. See [`MUT-SCOPING-DESIGN.md`](../design/MUT-SCOPING-DESIGN.md) for
 the history.)
 
-**`IO` as a widening alias.** `IO` is not a primitive label but the **join of the
-host labels the program's target can honour**, each at what the target grants. With no
-target selected, on `llvm/native-posix`, and under `medaka run` without a target, that is
-all twelve security labels at `⊤` (`Stdout ⊔ Stderr ⊔ … ⊔ Net⊤`); under a narrower
-profile it is that profile's grants (on `wasmgc/node`, the nine labels it grants, without
-`Exec`, `Net` or `Signal`). One join holds for every module of the program, the shipped
-stdlib included. An inferred narrow row is `≤ <IO>` when the target grants its labels, so
-an `<IO>` annotation widens over what the target can do, while inference yields tight
-narrow rows for the manifest; an `<IO>` definition that performs a label the target does
-not grant is a type error at the site that performs it. The join holds on both sides of the
-order: a performed `<IO>` fits a bound that names every label of the join (and, when the
-join is empty, only a bound that names `IO` itself), and a policy given to `check-policy`,
-which has no target, admits an `<IO>` entry when it allows all twelve. Because the
-typechecker already bounds `IO` by the selected profile, a profile's target check gates
-only the host labels and `FFI`. `IO` is admitted exactly when the selected profile's `IO` join is non-empty; on `wasmgc/wasi-p2`, which grants no host label (only `FFI`), an `IO` atom is refused ("does not grant any host label"). `FFI` ([#2071](https://github.com/MedakaLang/medaka/issues/2071))
-is deliberately EXCLUDED from this join by design — `<IO>` does not subsume
-`<FFI "c*">` — because FFI crosses a trust boundary the IO alias is not meant to
-paper over; see [`CAPABILITY-PLATFORM.md`](../design/CAPABILITY-PLATFORM.md) §8
+**`IO` is shorthand.** `IO` is not a label. Written in a row, it stands for the
+**host labels the program's target grants**, each over its whole domain, and the row is
+read with those labels in its place: no row the checker holds, no manifest and no policy
+has an entry named `IO`. With no target selected, on `llvm/native-posix`, and under
+`medaka run` without a target, that is all twelve host labels (`<IO>` is `<Clock, Env,
+Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>`); under a
+narrower profile it is that profile's grants (on `wasmgc/node`, the nine labels it grants,
+without `Exec`, `Net` or `Signal`), and on `wasmgc/wasi-p2`, which grants no host label,
+`<IO>` is the empty row. One reading holds for every module of the program, the shipped
+stdlib included. So `<IO>` and the labels it stands for are one row in two spellings, a
+narrow row fits under an `<IO>` annotation as it fits under those labels, and an `<IO>`
+definition that performs a label the target does not grant is a type error at the site
+that performs it. A message prints a row that holds all twelve host labels whole as `IO`,
+and any smaller row label by label. Three places do not take the shorthand, since each
+states one fixed set of labels: an `extern`'s type (`T-FFI-IO-ROW`: the row says what the
+host function performs, on every target), a policy file, and `--allow`.
+`FFI` ([#2071](https://github.com/MedakaLang/medaka/issues/2071))
+is not among them, by design — `<IO>` does not cover `<FFI "c*">` — because FFI
+crosses a trust boundary the shorthand is not meant to paper over; see [`CAPABILITY-PLATFORM.md`](../design/CAPABILITY-PLATFORM.md) §8
 and [`KNOWN-GAPS.md`](../KNOWN-GAPS.md) for why that boundary matters.
 
 **Manifest extraction.** The capability manifest of a module is

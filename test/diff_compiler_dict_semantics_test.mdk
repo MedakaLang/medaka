@@ -3406,6 +3406,28 @@ table = [
     codes = [],
   },
   Row {
+    entry = "impl-requires-nested-result.mdk",
+    label =
+      "§3 `assum` at a return position whose result nests the head's variable (#5746): the goal is `Parse a`, so `requires Parse a` answers it when the occurrence has type `Option a`, `Option (Int -> a)`, or sits in an argument-dispatched method. Two `requires` of one interface each answer their own variable. Hand-derived: \"abc\" parses to 3 at Int and True at Bool",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "Some [[3]]\n3 True\n[4]\n[True, False]\n",
+    codes = [],
+  },
+  Row {
+    entry = "impl-requires-nested-result-other-var.mdk",
+    label =
+      "control for the row above: `requires Parse a` does not answer the goal `Parse b` of a result `Option b`, so the impl is refused at that call",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-IMPL-MISSING-REQUIRES"],
+  },
+  Row {
     entry = "impl-head-super-requires-control.mdk",
     label =
       "§3 W3-inst entailment includes superinterfaces: `requires Ord a` supplies the body's `Eq a`. Hand-derived: 1 == 1 is True, 1 == 2 is False",
@@ -5315,7 +5337,18 @@ table = [
   Row {
     entry = "field-row-one-side-qualified-same-row.mdk",
     label =
-      "the positive half of the two rows above: the same one-sided qualifier at the SAME row `<Stdout>` is one field type and runs",
+      "a type with no qualifier is the type at its domain's top, so `A { f : Act <Stdout> @p } | B { f : Act <Stdout> }` is two field types at one row, T-FIELD-TYPE-DIFFERS",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    codes = [Present "T-FIELD-TYPE-DIFFERS"],
+  },
+  Row {
+    entry = "field-row-both-qualified-same-row.mdk",
+    label =
+      "the positive half of the three rows above: the same qualifier at the SAME row `<Stdout>` in both constructors is one field type and runs",
     expCheck = "ACCEPT",
     expRun = "ACCEPT",
     expBuild = "ACCEPT",
@@ -6137,7 +6170,7 @@ table = [
    an `n == 0` check. Growing the corpus is expected: add the row and raise
    the number in the same commit. -}
 tableRows : Int
-tableRows = 544
+tableRows = 547
 
 {- | One row's graded outcome. `note` carries a structural failure — a row
    naming a fixture that is not there, a spawn that could not start —

@@ -1,0 +1,18 @@
+-- A link whose text looks like an open descriptor's (`pipe:[4026]`) is an
+-- ordinary link: one that leads outside the bound to a name not there yet, by
+-- its last component or through a directory so named, admits nothing.
+import string.{contains}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = if contains "cannot be resolved" e then "refused" else e
+
+through : String -> String -> <FileWrite "cfg/*", FileLink> Result String Unit
+through text name = do
+  _ <- createSymlink text ("cfg/" ++ name)
+  writeFile ("cfg/" ++ name) "x"
+
+main =
+  println (said (through "../new:[0]" "last"))
+  println (said (makeDir "cfg/a:["))
+  println (said (through "a:[/../../new" "middle"))

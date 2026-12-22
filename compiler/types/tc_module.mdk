@@ -62,6 +62,7 @@ import types.registry.{
 import types.effect_solver.{SummaryFailure}
 import types.publish.{TcDiag(..)}
 import types.tc_env.{
+  ordinaryEnvBinding,
   addCtor,
   bindingWithStandalone,
   ceLookupAt,
@@ -95,7 +96,6 @@ import types.tc_env.{
   methodRowsByIdentity,
   methodSlotKey,
   namesToSet,
-  ordinaryEnvBinding,
   publicDataDecl,
   publicDataDecls,
   withCtors,
@@ -159,12 +159,11 @@ import types.tc_state.{
 }
 import frontend.exhaust.{OracleAcc}
 import types.tc_solve_check.{
-  callOblsWindow, checkCallObligationsU, checkSigVarGoals,
-  dedupPredicateSlotsTable, finalizeNumBoundary, liveNumVarGo,
-  funSlotTableAfterPass, numConstrainedIds, registerConstraintRegs,
-  registerInferredConstraints, rejectUndeterminedVectors,
-  rejectWithheldAmbiguity, setModulePredicateSlots, tiedSurvivors,
-  undeterminedVectorVerdict
+  callOblsWindow, checkCallObligationsU, checkSigVarGoals, finalizeNumBoundary,
+  liveNumVarGo, funSlotTableAfterPass, numConstrainedIds,
+  registerConstraintRegs, registerInferredConstraints,
+  rejectUndeterminedVectors, rejectWithheldAmbiguity, setModulePredicateSlots,
+  tiedSurvivors, undeterminedVectorVerdict
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
@@ -179,7 +178,7 @@ import types.tc_unify.{
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
-  checkEffectParams, fromAstType
+  checkEffectParams, checkExternAliases, fromAstType
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
@@ -187,11 +186,12 @@ import types.tc_infer.{
   valueSpanLoc
 }
 import types.tc_groups.{
-  checkLetRecDecls, checkRecursiveValue, checkSigConstraintCoverage,
-  checkSigsFixedByExpansive, checkSigsOverExpansive, checkSigsTooGeneral,
-  declRefNames, depGraphMap, groupClauses, groupNames, isLetrecGroup,
-  memberForce, nestedRequireGoals, quantifiableAuthorities,
-  registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
+  GoalMarks(..), checkLetRecDecls, checkRecursiveValue,
+  checkSigConstraintCoverage, checkSigsEscaped, checkSigsFixedByExpansive,
+  checkSigsOverExpansive, checkSigsTooGeneral, declRefNames, depGraphMap,
+  groupClauses, groupNames, isLetrecGroup, memberForce, memberVerdicts,
+  nestedRequireGoals, quantifiableAuthorities, registerSchemeObligations,
+  sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
   cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
@@ -964,6 +964,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
     (envs.deIfaces, declEnvsOrdOf mid envs)
   checkGradedImplHeads mctx kinds (fst classEnvHere) (snd classEnvHere) prog
   rejectCyclicAliases mctx prog
+  checkExternAliases mctx prog
   -- `prog`'s externs' heads and labels already carry what the module's scope
   -- answers (the graph stamp); nothing here stamps them again.
   -- #2072: `userExternSchemes`, not `externSchemes` — this is the extern
@@ -1057,7 +1058,6 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- (#3) cross-module dict-threading SNAPSHOT — MODULE ONLY (flat SKIPS: running it would
   -- pollute the cross-module accumulators with a phantom single-file attribution).
 
-  dedupPredicateSlotsTable mctx ()
   -- #1425: restore the rows the per-module view masked (see `selfNameRows`) — the view
   -- must not propagate as a graph-wide deletion into the next module's seed.
   gctx.crossRun.crossModuleFunPredicateSlotsRef :=
@@ -1183,7 +1183,7 @@ inferPropBodiesGo _env [] = ()
 inferPropBodiesGo outer ((DProp _ name params body) :: rest) =
   -- The body's checks are located at the body (the declaration has no span),
   -- and its type at the value it returns.
-  let env = envAtIfSome (exprSpanLoc body) outer
+  let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
   let local = extendPropParams env params
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
@@ -1218,7 +1218,7 @@ inferTestBodies _env [] = ()
 inferTestBodies outer ((DTest _ name body) :: rest) =
   -- The body's checks are located at the body (the declaration has no span),
   -- and its type at the value it returns.
-  let env = envAtIfSome (exprSpanLoc body) outer
+  let env = withoutCaller (envAtIfSome (exprSpanLoc body) outer)
   enterLevel env.teDyn.dcModule ()
   let parentScope = captureScope env.teDyn.dcModule ()
   let bodyScope = childScope env.teDyn.dcModule parentScope (TestOwner name)
@@ -1742,10 +1742,10 @@ processSCC outer sigs grouped0 members =
   env.teDyn.dcModule.mcCells.rigidEffvarsRef := savedRigidEffects
   env.teDyn.dcModule.mcCells.rigidAuthvarsRef := savedRigidAuths
   checkSigsTooGeneral env.teDyn.dcModule sigTvMaps
-  checkSigsFixedByExpansive env2 grouped scopedMembers sigTvMaps
   registerConstraintRegs env.teDyn.dcModule regs
   flushPendingEscapes env.teDyn.dcModule (Some groupCtx)
   exitLevel env.teDyn.dcModule ()
+  checkSigsEscaped env2 grouped scopedMembers
   -- PLAN.md #11 (locked §0.2): GROUP-LEVEL + per-binding Num defaulting.  Ground
   -- every ambiguous Num-only var to Int before this group generalizes.  A live var
   -- carried by a declared signature stays caller-determined across both passes;
@@ -1805,17 +1805,17 @@ processSCC outer sigs grouped0 members =
     protectedSigIds
     sigTvMaps
     groupObls
-  let schemes =
-    sccSchemes
+  let verdicts =
+    memberVerdicts
       env2
-      sigs
+      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
       grouped
-      (isLetrecGroup members)
-      residuals
-      0
       scopedMembers
+  checkSigsFixedByExpansive env2 verdicts sigTvMaps
+  let schemes =
+    sccSchemes env2 sigs (isLetrecGroup members) residuals 0 verdicts
   let scopedSchemes = alignScopedSchemes scopedMembers schemes
-  checkSigsOverExpansive env2 grouped sigTvMaps
+  checkSigsOverExpansive env2 verdicts
   -- #23 two-hop forward: also record constraints FORWARDED from a constrained
   -- callee (living on the call delta, never in addedObls) into schemeObligationsRef,
   -- so a caller of this group re-instantiates them and its own group can ground the
@@ -1830,6 +1830,7 @@ processSCC outer sigs grouped0 members =
   registerSchemeObligations
     env.teDyn.dcModule
     env.teDyn.dcModule.mcCells.schemeDefIdsRef.value
+    regs
     sigTvMaps
     callOblsDelta
     addedObls
@@ -1934,6 +1935,7 @@ scopeMembers mctx parent grouped members0 = go members0
           smOwned = owned,
           smDeclaredRoots = Ref Map.empty,
           smDeclaredAuths = Ref Map.empty,
+          smDeclaredVars = Ref [],
           smSigned = Ref False,
           smRecursive = Ref None,
           smForce = force,
@@ -1956,6 +1958,19 @@ alignScopedSchemes (member :: members) ((name, scheme) :: schemes)
       :: alignScopedSchemes members schemes
   | otherwise = panic "scope/member scheme alignment mismatch"
 alignScopedSchemes _ _ = panic "scope/member scheme arity mismatch"
+
+-- A top-level value's clauses are evaluated when it is forced.
+forcedEnv : ScopedMember -> TcEnv -> TcEnv
+forcedEnv member env = match member.smForce
+  None => env
+  Some _ => withoutCaller env
+
+-- The context of a body no function encloses: a top-level value's, a test's or
+-- a property's.  Nothing chooses a tail left open in it.
+withoutCaller : TcEnv -> TcEnv
+withoutCaller env =
+  let dyn = env.teDyn
+  { env | teDyn = { dyn | dcForcing = True } }
 
 -- Pass B: infer each member's clauses, unifying with its placeholder.
 -- Phase 73 (bidirectional, signature-driven parameter typing): a member WITH a
@@ -1985,7 +2000,11 @@ inferMembers outer sigs grouped xs0 = go xs0
       env.teDyn.dcModule.mcCells.currentFn := m
       let peel = memberPeelSource env.teDyn.dcModule sigs m v
       let effs =
-        inferMemberClauses env peel member.smOwned (clausesOf m grouped)
+        inferMemberClauses
+          (forcedEnv member env)
+          peel
+          member.smOwned
+          (clausesOf m grouped)
       -- The signature is checked against the value the clauses return.
       if member.smSigned.value then
         unifyInto

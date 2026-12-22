@@ -1,5 +1,5 @@
 # META
-source_lines=4330
+source_lines=4366
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -1665,9 +1665,44 @@ extendTermBindings env ((name, scheme) :: rest) =
 -- a name by its binding, never by a spelling an outer let happens to share.
 export
 extendLocalVar : TcEnv -> String -> Scheme -> TcEnv
-extendLocalVar env n s = { env |
+extendLocalVar env n s = extendLocalAs AParam env n s
+
+-- The names of values that were passed as an argument or stored in a container, as a
+-- function's own parameters are.
+export
+extendArguments : TcEnv -> List (String, Scheme) -> TcEnv
+extendArguments env vars =
+  fold (acc (n, s) => extendLocalAs AArgument acc n s) env vars
+
+-- The names [vars] of the pattern [pat].  What a constructor, tuple or list holds was
+-- stored there; a name for the whole value is one more name for whatever it was.
+export
+extendPattern : TcEnv -> Pat -> List (String, Scheme) -> TcEnv
+extendPattern env pat vars = match wholeNames pat
+  [] => extendArguments env vars
+  names =>
+    let (whole, parts) = partition ((n, _) => elem n names) vars
+    extendLocalVars (extendArguments env parts) whole
+
+wholeNames : Pat -> List String
+wholeNames (PVar x _ _) = [x]
+wholeNames (PAs x _ _ p) = x :: wholeNames p
+wholeNames (POr ps) = flatMap wholeNames ps
+wholeNames (PAnn p _) = wholeNames p
+wholeNames (PWild | PLit _ | PCon _ _ _ | PCons _ _ | PTuple _ | PList _ | PRng _ _ _ | PRec _ _ _ _) =
+  []
+
+-- Whether [n] names a value that came through an argument or a container.
+export
+isArgument : TcEnv -> String -> Bool
+isArgument env n = match lookupAssoc n env.teAlphaLets
+  Some AArgument => True
+  _ => False
+
+extendLocalAs : AlphaBinder -> TcEnv -> String -> Scheme -> TcEnv
+extendLocalAs binder env n s = { env |
   teVars = omInsert n (ordinaryEnvBinding s) env.teVars,
-  teAlphaLets = (n, AParam) :: env.teAlphaLets,
+  teAlphaLets = (n, binder) :: env.teAlphaLets,
   teIsLocal = omInsert n True env.teIsLocal,
 }
 
@@ -2829,6 +2864,7 @@ ceRowDoneKey r = regKeyRender (ceRowKey r)
 -- union `ieCandidatesFor*` applies -- `ieImplExistsForHead`. Audit this set as
 -- a SET, not one member at a time -- [T-GLOBAL-TABLE]'s discipline for any table
 -- a new AST constructor or a new bucket population could reach.
+export
 implMethodNameTc : ImplMethod -> String
 implMethodNameTc (ImplMethod n _ _) = n
 
@@ -4622,7 +4658,21 @@ methodRowSameNameView rows =
 (DFunDef false "extendTermBindings" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))))))) (EVar "rest")))
 (DTypeSig true "extendLocalVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
-(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
+(DTypeSig true "extendArguments" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
+(DFunDef false "extendArguments" ((PVar "env") (PVar "vars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "n") (PVar "s"))) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AArgument")) (EVar "acc")) (EVar "n")) (EVar "s")))) (EVar "env")) (EVar "vars")))
+(DTypeSig true "extendPattern" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv")))))
+(DFunDef false "extendPattern" ((PVar "env") (PVar "pat") (PVar "vars")) (EMatch (EApp (EVar "wholeNames") (EVar "pat")) (arm (PList) () (EApp (EApp (EVar "extendArguments") (EVar "env")) (EVar "vars"))) (arm (PVar "names") () (EBlock (DoLet false false (PTuple (PVar "whole") (PVar "parts")) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "n") PWild)) (EApp (EApp (EVar "elem") (EVar "n")) (EVar "names")))) (EVar "vars"))) (DoExpr (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EVar "extendArguments") (EVar "env")) (EVar "parts"))) (EVar "whole")))))))
+(DTypeSig false "wholeNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "wholeNames" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
+(DFunDef false "wholeNames" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "wholeNames") (EVar "p"))))
+(DFunDef false "wholeNames" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EVar "flatMap") (EVar "wholeNames")) (EVar "ps")))
+(DFunDef false "wholeNames" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "wholeNames") (EVar "p")))
+(DFunDef false "wholeNames" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PTuple" PWild) (PCon "PList" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild))) (EListLit))
+(DTypeSig true "isArgument" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isArgument" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "env") "teAlphaLets")) (arm (PCon "Some" (PCon "AArgument")) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
+(DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -4923,7 +4973,7 @@ methodRowSameNameView rows =
 (DFunDef false "ceRowIfaceName" ((PVar "r")) (EMatch (EApp (EVar "ceRowIface") (EVar "r")) (arm (PRec "IfaceRef" ((rf "irName" (PVar "n"))) true) () (EVar "n"))))
 (DTypeSig true "ceRowDoneKey" (TyFun (TyCon "CeRow") (TyCon "String")))
 (DFunDef false "ceRowDoneKey" ((PVar "r")) (EApp (EVar "regKeyRender") (EApp (EVar "ceRowKey") (EVar "r"))))
-(DTypeSig false "implMethodNameTc" (TyFun (TyCon "ImplMethod") (TyCon "String")))
+(DTypeSig true "implMethodNameTc" (TyFun (TyCon "ImplMethod") (TyCon "String")))
 (DFunDef false "implMethodNameTc" ((PCon "ImplMethod" (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig false "keyEntryIdx" (TyFun (TyCon "KeyEntry") (TyCon "Int")))
 (DFunDef false "keyEntryIdx" ((PCon "KeyEntry" PWild PWild PWild PWild PWild PWild PWild (PVar "i"))) (EVar "i"))
@@ -5460,7 +5510,21 @@ methodRowSameNameView rows =
 (DFunDef false "extendTermBindings" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendTermBindings" ((PVar "env") (PCons (PTuple (PVar "name") (PVar "scheme")) (PVar "rest"))) (EApp (EApp (EVar "extendTermBindings") (EApp (EApp (EVar "extendBindings") (EVar "env")) (EListLit (ETuple (EVar "name") (EApp (EApp (EVar "bindingWithStandalone") (EApp (EVar "ordinaryEnvBinding") (EVar "scheme"))) (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))))))) (EVar "rest")))
 (DTypeSig true "extendLocalVar" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv")))))
-(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "AParam")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
+(DFunDef false "extendLocalVar" ((PVar "env") (PVar "n") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AParam")) (EVar "env")) (EVar "n")) (EVar "s")))
+(DTypeSig true "extendArguments" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
+(DFunDef false "extendArguments" ((PVar "env") (PVar "vars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "n") (PVar "s"))) (EApp (EApp (EApp (EApp (EVar "extendLocalAs") (EVar "AArgument")) (EVar "acc")) (EVar "n")) (EVar "s")))) (EVar "env")) (EVar "vars")))
+(DTypeSig true "extendPattern" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv")))))
+(DFunDef false "extendPattern" ((PVar "env") (PVar "pat") (PVar "vars")) (EMatch (EApp (EVar "wholeNames") (EVar "pat")) (arm (PList) () (EApp (EApp (EVar "extendArguments") (EVar "env")) (EVar "vars"))) (arm (PVar "names") () (EBlock (DoLet false false (PTuple (PVar "whole") (PVar "parts")) (EApp (EApp (EVar "partition") (ELam ((PTuple (PVar "n") PWild)) (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "names")))) (EVar "vars"))) (DoExpr (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EVar "extendArguments") (EVar "env")) (EVar "parts"))) (EVar "whole")))))))
+(DTypeSig false "wholeNames" (TyFun (TyCon "Pat") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "wholeNames" ((PCon "PVar" (PVar "x") PWild PWild)) (EListLit (EVar "x")))
+(DFunDef false "wholeNames" ((PCon "PAs" (PVar "x") PWild PWild (PVar "p"))) (EBinOp "::" (EVar "x") (EApp (EVar "wholeNames") (EVar "p"))))
+(DFunDef false "wholeNames" ((PCon "POr" (PVar "ps"))) (EApp (EApp (EDictApp "flatMap") (EVar "wholeNames")) (EVar "ps")))
+(DFunDef false "wholeNames" ((PCon "PAnn" (PVar "p") PWild)) (EApp (EVar "wholeNames") (EVar "p")))
+(DFunDef false "wholeNames" ((POr (PCon "PWild") (PCon "PLit" PWild) (PCon "PCon" PWild PWild PWild) (PCon "PCons" PWild PWild) (PCon "PTuple" PWild) (PCon "PList" PWild) (PCon "PRng" PWild PWild PWild) (PCon "PRec" PWild PWild PWild PWild))) (EListLit))
+(DTypeSig true "isArgument" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DFunDef false "isArgument" ((PVar "env") (PVar "n")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "env") "teAlphaLets")) (arm (PCon "Some" (PCon "AArgument")) () (EVar "True")) (arm PWild () (EVar "False"))))
+(DTypeSig false "extendLocalAs" (TyFun (TyCon "AlphaBinder") (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "TcEnv"))))))
+(DFunDef false "extendLocalAs" ((PVar "binder") (PVar "env") (PVar "n") (PVar "s")) (ERecordUpdate (EVar "env") ((fa "teVars" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EApp (EVar "ordinaryEnvBinding") (EVar "s"))) (EFieldAccess (EVar "env") "teVars"))) (fa "teAlphaLets" (EBinOp "::" (ETuple (EVar "n") (EVar "binder")) (EFieldAccess (EVar "env") "teAlphaLets"))) (fa "teIsLocal" (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "True")) (EFieldAccess (EVar "env") "teIsLocal"))))))
 (DTypeSig true "extendLocalVars" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "TcEnv"))))
 (DFunDef false "extendLocalVars" ((PVar "env") (PList)) (EVar "env"))
 (DFunDef false "extendLocalVars" ((PVar "env") (PCons (PTuple (PVar "n") (PVar "s")) (PVar "rest"))) (EApp (EApp (EVar "extendLocalVars") (EApp (EApp (EApp (EVar "extendLocalVar") (EVar "env")) (EVar "n")) (EVar "s"))) (EVar "rest")))
@@ -5761,7 +5825,7 @@ methodRowSameNameView rows =
 (DFunDef false "ceRowIfaceName" ((PVar "r")) (EMatch (EApp (EVar "ceRowIface") (EVar "r")) (arm (PRec "IfaceRef" ((rf "irName" (PVar "n"))) true) () (EVar "n"))))
 (DTypeSig true "ceRowDoneKey" (TyFun (TyCon "CeRow") (TyCon "String")))
 (DFunDef false "ceRowDoneKey" ((PVar "r")) (EApp (EVar "regKeyRender") (EApp (EVar "ceRowKey") (EVar "r"))))
-(DTypeSig false "implMethodNameTc" (TyFun (TyCon "ImplMethod") (TyCon "String")))
+(DTypeSig true "implMethodNameTc" (TyFun (TyCon "ImplMethod") (TyCon "String")))
 (DFunDef false "implMethodNameTc" ((PCon "ImplMethod" (PVar "n") PWild PWild)) (EVar "n"))
 (DTypeSig false "keyEntryIdx" (TyFun (TyCon "KeyEntry") (TyCon "Int")))
 (DFunDef false "keyEntryIdx" ((PCon "KeyEntry" PWild PWild PWild PWild PWild PWild PWild (PVar "i"))) (EVar "i"))

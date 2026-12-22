@@ -1,0 +1,87 @@
+-- A function given away, to a container or as an argument, is bound by the row it has
+-- there, though that row is its own: what receives it can call it at `<e>`.  Here
+-- `cfgReader`'s row is inferred `cfg/*`, and the call inside it that leads out through
+-- cfg/link is made at a narrower row.  `main` may read outdir/ itself.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+type Cfg = Unit -> <FileRead "cfg/*"> Read
+
+linkReader : Unit -> <FileRead "cfg/link/*"> Read
+linkReader () = readFile "cfg/link/a.txt"
+
+plainReader : Unit -> <FileRead "cfg/*"> Read
+plainReader () = readFile "cfg/a.txt"
+
+cfgReader u = if stringLength "a" == 1 then linkReader u else plainReader u
+
+outer : Unit -> <FileRead "outdir/*"> Read
+outer () = readFile "outdir/sub/a.txt"
+
+data R a = R { run : a, n : Int }
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+run2 : (Unit -> <e> Read) -> (Unit -> <e2> Read) -> <e | e2> String
+run2 f g =
+  let _ = g ()
+  said (f ())
+
+runPair : (Unit -> <e> Read, Unit -> <e2> Read) -> <e | e2> String
+runPair (f, g) = run2 f g
+
+runList : List (Unit -> <e> Read) -> (Unit -> <e2> Read) -> <e | e2> String
+runList [f] g = run2 f g
+runList _ _ = "not one"
+
+runRef : Ref (Unit -> <e> Read) -> (Unit -> <e2> Read) -> <e | e2> String
+runRef r g = run2 r.value g
+
+runRec : R (Unit -> <e> Read) -> (Unit -> <e2> Read) -> <e | e2> String
+runRec r g = run2 r.run g
+
+-- `k`'s parameter is written at the reader's own row, and the function passed as `k`
+-- calls what it is given at `<e>`.
+through : (Cfg -> <FileRead "cfg/*", FileRead "outdir/*"> String) ->
+  <FileRead "cfg/*", FileRead "outdir/*"> String
+through k = k cfgReader
+
+withOuter : (Unit -> <e> Read) -> <FileRead "outdir/*" | e> String
+withOuter f = run2 f outer
+
+-- A parameter handed on was bound by whoever passed it, so a long loop wraps nothing.
+loop : Cfg -> Int -> <FileRead "cfg/*"> String
+loop f n = if n == 0 then said (f ()) else loop f (n - 1)
+
+-- The same for a member taken out of a container.
+stateLoop : Option (Cfg, Int) -> <FileRead "cfg/*"> String
+stateLoop state = match state
+  Some (f, 0) => said (f ())
+  Some (f, n) => stateLoop (Some (f, n - 1))
+  None => "none"
+
+-- A pattern that names the whole value is one more name for the function.
+matched : Unit -> (Cfg, Unit -> <FileRead "outdir/*"> Read)
+matched () = match cfgReader
+  f => (f, outer)
+
+cell : Ref Cfg
+cell = Ref (_ => Ok "")
+
+record : R Cfg
+record = R { run = _ => Ok "", n = 1 }
+
+main =
+  println "outer: \{said (outer ())}"
+  println "tuple: \{runPair (cfgReader, outer)}"
+  println "matched: \{runPair (matched ())}"
+  println "list: \{runList [cfgReader] outer}"
+  println "ref: \{runRef (Ref cfgReader) outer}"
+  cell := cfgReader
+  println "ref write: \{runRef cell outer}"
+  println "record: \{runRec { record | run = cfgReader } outer}"
+  println "through: \{through withOuter}"
+  println "loop: \{loop cfgReader 300000}"
+  println "state loop: \{stateLoop (Some (cfgReader, 300000))}"

@@ -1,0 +1,21 @@
+-- `cell` takes no dictionary, so `fresh` is evaluated once, at `impl Fresh (Ref …)`,
+-- whose body allocates.  Quantifying `e` would let one cell be written at `<Stderr>`
+-- and run at the empty row.  DICT-SEMANTICS section 4.1 G2.
+interface Fresh a where
+  fresh : a
+
+impl Fresh (Ref (Unit -> <e> Unit)) where
+  fresh = Ref (_ => ())
+
+cell : Ref (Unit -> <e> Unit)
+cell = fresh
+
+poke : Ref (Unit -> <Stderr> Unit) -> Unit
+poke r = r := (_ => ePutStrLn "LEAK")
+
+fire : Ref (Unit -> Unit) -> Unit
+fire r = (!r) ()
+
+main =
+  poke cell
+  fire cell

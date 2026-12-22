@@ -20,8 +20,7 @@
 #   3. the gates on disk   `<project>/test/*.sh` — the floor. AGENTS.md [W-THIRD-
 #                          CONSUMER] names exactly this three-way split.
 #
-# `mq/`, `parsec/` and `byteparser/` landed with manifests and had NONE of the
-# three for months. The failure mode is silent in the worst direction: a change to
+# Three projects once landed with manifests and had NONE of the three for months. The failure mode is silent in the worst direction: a change to
 # an unenrolled project derived ZERO gates and ONE UNMAPPED path, which ci.yml then
 # widened to the FULL suite — so it neither tested the project NOR looked cheap. A
 # missing arm reads exactly like a project nobody has an opinion about.
@@ -39,8 +38,11 @@
 #              produces no UNMAPPED and no FULL line.
 #   REACH      preflight's shell-derived project-graph set agrees with `./medaka
 #              gate reach --json`'s canonical answer, on one representative path
-#              per project plus the parsec→sqlite dependency case. This is the
-#              FOURTH assertion — see "THE GRAPH EXCEPTION" below.
+#              per project. This is the FOURTH assertion — see "THE GRAPH
+#              EXCEPTION" below.
+#   DEPENDENCY preflight's own dependency walk, run on a throwaway pair of
+#              projects: no project in the tree declares another today, so the
+#              legs above never exercise it.
 #
 # THE UNIVERSAL EXCEPTIONS. `UNIVERSAL_GATES` (in the PREFLIGHT leg) names gates
 # that are repo-wide by design — they scan the whole tracked tree and have no
@@ -54,8 +56,8 @@
 # other reason must still fail this leg, which is the whole point of the check.
 #
 # THE GRAPH EXCEPTION. preflight's generic project arm now also widens across the
-# project GRAPH: a dependency edge (from a manifest's `[dependencies]`, e.g.
-# sqlite depends on parsec) runs the CONSUMER's gates when the DEPENDENCY changes,
+# project GRAPH: a dependency edge (from a manifest's `[dependencies]`)
+# runs the CONSUMER's gates when the DEPENDENCY changes,
 # and a corpus edge (from `test/gates.toml`'s `corpus =`/`project =` fields, e.g.
 # `wasm/diff_gzip` reads the `gzip` project's fixtures) runs that gate on ANY
 # change to the project whose corpus it consumes — not just a change under that
@@ -390,6 +392,37 @@ except Exception:
     fi
   fi
 done
+
+# ── DEPENDENCY ────────────────────────────────────────────────────────────────
+# preflight's reading of `[dependencies]` and its transitive walk, lifted out of
+# test/preflight.sh and run on three throwaway projects: `top` declares `mid`,
+# `mid` declares `base`. A change to `base` must reach all three, and a change
+# to `top` only itself. `medaka gate reach`'s side of the rule is covered by
+# `reachProjects`'s doctests in compiler/tools/gate_cmd.mdk.
+echo
+awk '/^_dep_edges=/ {p=1} /^_corpus_edges=/ {p=0} /^_affected_projects\(\)/ {p=1}
+     p {print} p && /^}/ {p=0}' "$ROOT/test/preflight.sh" > "$WORK/depwalk.sh"
+mkdir -p "$WORK/deps/base" "$WORK/deps/mid" "$WORK/deps/top"
+printf '[project]\nname = "base"\n' > "$WORK/deps/base/medaka.toml"
+printf '[project]\nname = "mid"\n\n[dependencies]\nbase = "../base"\n\n[lint]\ntop = "no edge"\n' > "$WORK/deps/mid/medaka.toml"
+printf '[project]\nname = "top"\n\n[dependencies]\nmid = "../mid"\n' > "$WORK/deps/top/medaka.toml"
+depwalk() { # <changed project>: the projects preflight would widen to, sorted
+  ( ROOT="$WORK/deps"; _projects="base mid top"; . "$WORK/depwalk.sh"; _affected_projects "$1" ) \
+    | tr ' ' '\n' | grep -v '^$' | sort | tr '\n' ' ' | sed 's/ *$//'
+}
+if ! grep -q '^_dep_edges=' "$WORK/depwalk.sh" || ! grep -q '^_affected_projects()' "$WORK/depwalk.sh"; then
+  echo "  DEPENDENCY FAIL — could not lift the dependency walk out of test/preflight.sh; has it been renamed?"
+  fails=$((fails + 1))
+else
+  up="$(depwalk base)"
+  down="$(depwalk top)"
+  if [ "$up" = "base mid top" ] && [ "$down" = "top" ]; then
+    echo "  DEPENDENCY ok — a change to a dependency reaches its consumers, and not the reverse"
+  else
+    echo "  DEPENDENCY FAIL — base reached '$up' (want 'base mid top'), top reached '$down' (want 'top')"
+    fails=$((fails + 1))
+  fi
+fi
 
 echo
 if [ "$fails" -eq 0 ]; then

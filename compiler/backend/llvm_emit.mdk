@@ -8475,9 +8475,9 @@ emitRecLamDefine e env lamName f pats captured body =
 -- buffer (same swap discipline as emitLamDefine).  Captures load from `%clos`
 -- fields 1.., the patterned params are the synthetic `aK` scrutinee words
 -- (`%argK`, via `implParamEnv`), and the SINGLE clause's body is lowered by
--- `emitClauseTree` — the SAME decision-tree path the patterned top-level fns use
+-- `emitTailClauseTree` — the SAME decision-tree path the patterned top-level fns use
 -- (E1a) — so a tuple/constructor param binds its vars via `bindPattern` and the
--- body `ret`s.  `extra` is the leading env binding the recursive case prepends
+-- body `ret`s, in the define's tail position.  `extra` is the leading env binding the recursive case prepends
 -- (`f -> %clos`); the non-recursive case passes `[]`.  Lambda params/captures
 -- default to Int (`implParamEnv`) — the documented slice-4 scope limit, identical
 -- to emitLamDefine's `paramEnv … (allInt pats)`.
@@ -8501,12 +8501,12 @@ emitPatLamDefine e env lamName extra pats captured body =
     (wordProto (closParam :: implParamDecls arity 0))
   emit e "entry:"
   let cenv = loadCaptures e env captured 0
-  emitClauseTree
+  emitTailClauseTree
     e
     (envMergeL extra (envMergeL cenv (implParamEnv arity 0)))
+    (TailDefine lamName arity True)
     arity
     [(pats, body)]
-    ""
     noDeclLoc
   closeDefine e
   emit e ""
@@ -12380,9 +12380,39 @@ emitTailLeaf e env self ex orValue =
         Some (clos, ops) => emitApplyAnyRet e "0" clos ops
         None => match closureTailOperands e env ex
           Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
-          None => emitValueRet e env ex
+          None => match fileBoundArgs ex
+            Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
+            None => emitValueRet e env ex
   else
     orValue ()
+
+-- The mode (1 for FileWrite) and the grant and thunk of a file bound.
+fileBoundArgs : CExpr -> Option (String, List CExpr)
+fileBoundArgs ex = match appParts ex
+  (CVar "$withFileReadBound" _, args, _) => Some ("0", args)
+  (CVar "$withFileWriteBound" _, args, _) => Some ("1", args)
+  _ => None
+
+-- A file bound in tail position.  One already in force adds nothing, so its
+-- body is applied as a tail call, and a loop whose calls are bounded runs in
+-- constant stack; otherwise the runtime enters it around the body.
+emitFileBoundRet : Emit -> String -> List String -> Unit
+emitFileBoundRet e mode [grant, thunk] =
+  let active = freshReg e
+  emit e (rtLine e active "i64" "mdk_file_bound_active" (i64Ops [mode, grant]))
+  let held = freshReg e
+  emit e "  \{held} = icmp ne i64 \{active}, 0"
+  let n = intToString (freshLocal e)
+  let againL = "fbagain" ++ n
+  let enterL = "fbenter" ++ n
+  emit e "  br i1 \{held}, label %\{againL}, label %\{enterL}"
+  emit e (againL ++ ":")
+  emitApplyAnyRet e "0" thunk ["1"]
+  emit e (enterL ++ ":")
+  let r = freshReg e
+  emit e (rtLine e r "i64" "mdk_with_file_bound" (i64Ops [mode, grant, thunk]))
+  emit e "  ret i64 \{r}"
+emitFileBoundRet _ _ _ = panic "llvm: file bound takes a grant and a thunk"
 
 -- Classify before emitting operands so the value fallback neither repeats
 -- effects nor bypasses builtin and worker lowering.

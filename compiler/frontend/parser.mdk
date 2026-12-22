@@ -1109,8 +1109,9 @@ upperBrace x = defer
 -- would fail for good, and the brace would never be read as a map.
 variantUpdateTail : String -> Parser Expr
 variantUpdateTail x = defer
-  head <- parsePipe
-  e <- annotOpt head
+  e <- updateBase (defer
+    head <- parsePipe
+    annotOpt head)
   expectTok TPipe
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
   optTrailingComma
@@ -1231,6 +1232,7 @@ braceOf name kind build fit items =
 
 itemField : KvItem -> Option FieldAssign
 itemField (KvField n e) = Some (FieldAssign n e)
+-- A pun's value keeps the element's span: it is the expression the field holds.
 itemField (KvElem e) = map (n => FieldAssign n e) (punName e)
 itemField (KvKV _ _) = None
 
@@ -1260,12 +1262,24 @@ misplacedItemMsg name kind item =
     KvElem _ => "a single element"
   "`\{name} { ... }` is a \{what} literal here and cannot hold \{found}; write \{expected}"
 
+-- An update's base with its span: a dotted path copies the base, and desugar
+-- tells the copies by their position.
+updateBase : Parser Expr -> Parser Expr
+updateBase p = defer
+  ctx <- contextP
+  start <- getPos
+  e <- p
+  end <- getPos
+  deferPure (match e
+    ELoc _ _ => e
+    _ => ELoc (locOfSpan ctx start end) e)
+
 -- record update `{ e | field = e, … }`, including nested dotted-path fields
 -- `{ p | a.b.c = v }` desugared to nested ERecordUpdates.
 parseRecordUpdate : Parser Expr
 parseRecordUpdate = defer
   expectTok TLBrace
-  e <- parseExpr
+  e <- updateBase parseExpr
   t <- peekP
   recordUpdateBar t
   fields <- sepBy1 recordFieldExpr (expectTok TComma)
@@ -1296,13 +1310,13 @@ data PathAssign = PathAssign {
 -- (a dotted-path update field).
 recordFieldExpr : Parser PathAssign
 recordFieldExpr = defer
-  ctx <- contextP
   start <- getPos
   field <- identNameP
-  end <- getPos
   inner <- many innerFieldName
+  stop <- getPos
+  loc <- spanLoc start stop
   t <- peekP
-  value <- recordFieldValue (locOfSpan ctx start end) field inner t
+  value <- recordFieldValue loc field inner t
   deferPure PathAssign {
     start = start,
     written = joinWith "." (field :: inner),
@@ -1316,6 +1330,7 @@ innerFieldName = defer
   expectTok TDot
   identNameP
 
+-- [loc] spans the path: a pun's value is the name written there.
 recordFieldValue : Loc -> String -> List String -> Token -> Parser Expr
 recordFieldValue _ _ _ TEqual = defer
   advance

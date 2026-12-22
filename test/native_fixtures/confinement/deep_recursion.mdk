@@ -1,0 +1,37 @@
+-- A tail call inside a bound already in force enters nothing and stays a tail
+-- call, so a long loop of bounded calls runs in constant stack, with a signature
+-- or without one.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+loop path n = if n == 0 then readUnder path else loop path (n - 1)
+
+readUnder : String -> <FileRead "cfg/*"> Read
+readUnder path = readFile ("cfg/" ++ path)
+
+signed : String -> Int -> <FileRead "cfg/*"> Read
+signed path n =
+  if n == 0 then readFile ("cfg/" ++ path) else signed path (n - 1)
+
+ping n = if n == 0 then readUnder "a.txt" else pong (n - 1)
+pong n = if n == 0 then readUnder "link/a.txt" else ping (n - 1)
+
+local : Int -> <FileRead "cfg/*"> Read
+local n0 = even n0
+  where
+    even n = if n == 0 then readUnder "a.txt" else odd (n - 1)
+    odd n = if n == 0 then readUnder "link/a.txt" else even (n - 1)
+
+main =
+  println "loop inside: \{said (loop "a.txt" 1000000)}"
+  println "loop outside: \{said (loop "link/a.txt" 1000000)}"
+  println "signed inside: \{said (signed "a.txt" 1000000)}"
+  println "signed outside: \{said (signed "link/a.txt" 1000000)}"
+  println "pair inside: \{said (ping 1000000)}"
+  println "pair outside: \{said (ping 1000001)}"
+  println "local inside: \{said (local 1000000)}"
+  println "local outside: \{said (local 1000001)}"

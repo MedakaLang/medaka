@@ -345,18 +345,35 @@ test "distinct self-like bindings have distinct physical functions" = expectAll
       (expectEqual
         []
         (strictDefects
-          "self : Int -> Int\nself x = x + 1\nu__self : Int -> Int\nu__self x = x + 2\nmain = self 1 + u__self 1\n")),
+          """
+self : Int -> Int
+self x = x + 1
+u__self : Int -> Int
+u__self x = x + 2
+main = self 1 + u__self 1
+""")),
     labelFail
       "self and v__self"
       (expectEqual
         []
         (strictDefects
-          "self : Int -> Int\nself x = x + 1\nv__self : Int -> Int\nv__self x = x + 2\nmain = self 1 + v__self 1\n")),
+          """
+self : Int -> Int
+self x = x + 1
+v__self : Int -> Int
+v__self x = x + 2
+main = self 1 + v__self 1
+""")),
   ]
 
 test "record mode keeps a gap's census and finds no physical defect" =
   let src =
-    "anchor = \"ref\"\nf : Int -> Int\nf x = notDefinedAnywhere x\nmain = f 1\n"
+    """
+anchor = "ref"
+f : Int -> Int
+f x = notDefinedAnywhere x
+main = f 1
+"""
   match withLowered emitProgramRecord src
     Ok (_, events) =>
       expectSatisfies
@@ -375,17 +392,34 @@ test "a local named like a top-level function needs no closure wrapper" = expect
       (expectEqual
         []
         (strictDefects
-          "anchor = \"ref\"\ninc : Int -> Int\ninc x = x + 1\ntwice : Int -> Int\ntwice inc = inc + inc\nmain = twice 4\n")),
+          """
+anchor = "ref"
+inc : Int -> Int
+inc x = x + 1
+twice : Int -> Int
+twice inc = inc + inc
+main = twice 4
+""")),
     labelFail
       "inc passed as a value still gets its wrapper"
       (expectEqual
         []
         (strictDefects
-          "anchor = \"ref\"\ninc : Int -> Int\ninc x = x + 1\napply : (Int -> Int) -> Int -> Int\napply f x = f x\nmain = apply inc 4\n")),
+          """
+anchor = "ref"
+inc : Int -> Int
+inc x = x + 1
+apply : (Int -> Int) -> Int -> Int
+apply f x = f x
+main = apply inc 4
+""")),
   ]
 
 test "Wasm publication routes strip checked call receipts" =
-  let src = "id x = x\nmain = id 42\n"
+  let src = """
+id x = x
+main = id 42
+"""
   let strict = withLowered emitProgram src
   let record = withLowered emitProgramRecord src
   match (strict, record)
@@ -492,10 +526,16 @@ test "wasm concatenated raw call refuses complete publication" = withScratchDir
         readFile emitter,
         writeFile
           controlPath
-          "controlprobe x = x + 1\nmain = controlprobe 41\n",
+          """
+controlprobe x = x + 1
+main = controlprobe 41
+""",
         writeFile
           sourcePath
-          "publicationprobe x = x + 1\nmain = publicationprobe 41\n",
+          """
+publicationprobe x = x + 1
+main = publicationprobe 41
+""",
       )
         (Ok source, Ok _, Ok _) =>
           if not (contains hole source) then

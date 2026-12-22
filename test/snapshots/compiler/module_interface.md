@@ -1,5 +1,5 @@
 # META
-source_lines=820
+source_lines=821
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -34,7 +34,8 @@ stages=DESUGAR,MARK
 -- largest of them (`Lineage`, `tc_state.mdk:raiseToHighWater`).  A quantified id
 -- needs no such start: `tc_unify.mdk:instantiate` replaces each by a fresh
 -- variable.  A module whose own roots keep a variable no quantifier binds (a weak
--- top-level variable) is never recorded (`serve_policy.mdk:ownRootsOpen`).  The
+-- top-level variable the drain does not default) is never recorded
+-- (`serve_policy.mdk:ownRootsOpen`).  The
 -- evidence cells a served module minted are not carried, so the
 -- served drive's evidence table lacks their entries; no diagnostics-arm reader reads
 -- that table.

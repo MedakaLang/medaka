@@ -160,8 +160,17 @@ prepareExpression : ReplSession ->
   Result (List ResError) ReplInput
 prepareExpression state source site body =
   let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+  -- The called name alone holds the span, as in parsed source. File bounds are
+  -- placed by span, so one on the call as well would have the function's bound
+  -- placed on the call's result.
   let enter =
-    DFunDef True "main" [] (EApp (EVar resultName) (ELit LUnit)) site noBinderId
+    DFunDef
+      True
+      "main"
+      []
+      (EApp (ELoc site (EVar resultName)) (ELit LUnit))
+      site
+      noBinderId
   prepare True state source [compute, enter]
 
 -- The expression wrapped as `prepareExpression` wraps it, under an entry that
@@ -269,6 +278,12 @@ inputIncrements input =
         not (elem mid state.sessionLibraries)
           && not (elem mid state.sourceModules))
       (map fst state.history.codeUnits)
+
+-- The modules the session compiles from source: its inputs and the source
+-- modules they import.
+export
+inputCompiled : ReplInput -> List String
+inputCompiled input = inputIncrements input ++ input.prior.sourceModules
 
 -- Whether the session compiled the module [mid] from its source file.
 export

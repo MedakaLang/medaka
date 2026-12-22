@@ -3,7 +3,8 @@ import tools.run_policy.{
 }
 import frontend.ast.{EffParamTy(..), effParamSurface}
 import types.effect_domain.{Param(..)}
-import test.{expectAll, expectEqual, expectErrContains}
+import string.{contains}
+import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
 
 grantsIn : String -> Result String (List (String, Grant))
 grantsIn text = map (policy => policy.grants) (readPolicy "p.toml" text)
@@ -22,7 +23,11 @@ test "a policy file grants each label under [agent.capabilities] as written" = e
       (Ok [
         (
           "Net",
-          Axes [("Host", ["api.github.com"]), ("Method", ["GET", "POST"])],
+          Axes [
+            ("Host", Some ["api.github.com"]),
+            ("Method", Some ["GET", "POST"]),
+            ("Port", None),
+          ],
         ),
         ("Stdout", Whole),
       ])
@@ -63,6 +68,9 @@ test "a policy file that states what this reader does not apply is refused" = ex
       "the axis `Port` of `Net` is not `true`, a string or an array of strings"
       (grantsIn "[agent.capabilities.Net]\nPort = 443\n"),
     expectErrContains "p.toml: " (grantsIn "[agent.capabilities\n"),
+    expectErrContains
+      "`IO` is shorthand for a row in source and no label a policy grants"
+      (grantsIn "[agent.capabilities]\nIO = true\n"),
   ]
 
 test "a policy key that puts a module before its label is refused, as a key and as a table" = expectAll
@@ -121,9 +129,24 @@ test "a product's Set axis takes its elements together and any other axis one at
       (entriesOf [
         (
           "Net",
-          Axes [("Host", ["a.com", "b.com"]), ("Method", ["GET", "POST"])],
+          Axes [
+            ("Host", Some ["a.com", "b.com"]),
+            ("Method", Some ["GET", "POST"]),
+          ],
         ),
       ]))
+
+-- An axis kept in an entry is one the comparison refuses the policy for.
+test "an axis granted whole is left out when the label has it and kept when it does not" = expectAll
+  [
+    expectEqual
+      (entriesOf [("Net", Axes [("Method", Some ["GET"])])])
+      (entriesOf [("Net", Axes [("Host", None), ("Method", Some ["GET"])])]),
+    expectSatisfies
+      "names the axis"
+      (any (contains "Hots"))
+      (entriesOf [("Net", Axes [("Hots", None)])]),
+  ]
 
 -- The file labels' domains, as a checked program publishes them.
 fileDomains : List (String, Param)

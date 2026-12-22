@@ -21,7 +21,10 @@ import string.{contains, startsWith}
 test "VM scalar entry requires explicit internal access" = withScratchDir
   (tmp =>
     let path = "\{tmp}/vm_entry.mdk"
-    match writeFile path "execute p = vmRunScalar p 0 0\nmain = 42\n"
+    match writeFile path """
+execute p = vmRunScalar p 0 0
+main = 42
+"""
       Err reason => fail reason
       Ok _ => match spawn ["check", path]
         Err reason => fail reason
@@ -37,7 +40,10 @@ test "VM scalar entry requires explicit internal access" = withScratchDir
 test "VM reported execution requires explicit internal access" = withScratchDir
   (tmp =>
     let source =
-      "execute bytes arguments reports = vmExecuteReported bytes arguments 0 reports \"\" \"\" \"\"\nmain = 42\n"
+      """
+execute bytes arguments reports = vmExecuteReported bytes arguments 0 reports "" "" ""
+main = 42
+"""
     expectEach [
       ("rejected", runStdoutRejected "vmExecuteReported" source tmp),
       ("allowed", runStdoutAllowed "vmExecuteReported" source tmp),
@@ -81,10 +87,22 @@ setup tmp = do
     "main = println (arrayGetUnsafe 0 (arrayFromList [1, 2, 3]))\n"
   writeFile
     "\{tmp}/usearr.mdk"
-    "import array\n\nmain = println (arrayLength (arrayFromList [1, 2, 3]))\n"
+    """
+import array
+
+main = println (arrayLength (arrayFromList [1, 2, 3]))
+"""
   writeFile
     "\{tmp}/guard.mdk"
-    "classify : Int -> String\nclassify n\n  | n > 0 = \"pos\"\n  | n < 0 = \"neg\"\n  | otherwise = \"zero\"\n\nmain = println (classify 5)\n"
+    """
+classify : Int -> String
+classify n
+  | n > 0 = "pos"
+  | n < 0 = "neg"
+  | otherwise = "zero"
+
+main = println (classify 5)
+"""
 
 withFixtures : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
@@ -274,11 +292,24 @@ setupProject tmp = do
   mapErr display (makeDirAll "\{tmp}/proj")
   writeFile
     "\{tmp}/proj/helper.mdk"
-    "import array.*\n\nexport\npeek : String -> String\npeek s = charToStr (arrayGetUnsafe 0 (stringToChars s))\n"
+    """
+import array.*
+
+export
+peek : String -> String
+peek s = charToStr (arrayGetUnsafe 0 (stringToChars s))
+"""
   writeFile
     "\{tmp}/proj/main.mdk"
-    "import helper.{peek}\n\nmain = println (peek \"hi\")\n"
-  writeFile "\{tmp}/proj/medaka.toml" "name = \"probe\"\nversion = \"0.0.1\"\n"
+    """
+import helper.{peek}
+
+main = println (peek "hi")
+"""
+  writeFile "\{tmp}/proj/medaka.toml" """
+name = "probe"
+version = "0.0.1"
+"""
 
 withProject : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
@@ -382,7 +413,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "project-optin"
       True
-      "[project]\nname = \"probe\"\nallow-internal = true\n",
+      """
+[project]
+name = "probe"
+allow-internal = true
+""",
   ),
   (
     "14 package-optin",
@@ -390,7 +425,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "package-optin"
       True
-      "[package]\nname = \"probe\"\nallow-internal = true\n",
+      """
+[package]
+name = "probe"
+allow-internal = true
+""",
   ),
   (
     "15 trailing-comment-optin",
@@ -398,7 +437,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "trailing-comment-optin"
       True
-      "[package]\nname = \"probe\"\nallow-internal = true # trusted test project\n",
+      """
+[package]
+name = "probe"
+allow-internal = true # trusted test project
+""",
   ),
   (
     "16 quoted-true-reject",
@@ -406,7 +449,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "quoted-true-reject"
       "is not a boolean"
-      "[package]\nname = \"probe\"\nallow-internal = \"true\"\n",
+      """
+[package]
+name = "probe"
+allow-internal = "true"
+""",
   ),
   (
     "17 false-reject",
@@ -414,7 +461,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "false-reject"
       False
-      "[package]\nname = \"probe\"\nallow-internal = false\n",
+      """
+[package]
+name = "probe"
+allow-internal = false
+""",
   ),
   (
     "18 malformed-reject",
@@ -422,7 +473,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "malformed-reject"
       "is not read"
-      "[package]\nname = \"probe\"\nallow-internal = true-ish\n",
+      """
+[package]
+name = "probe"
+allow-internal = true-ish
+""",
   ),
   (
     "19 dep-name-not-optin",
@@ -430,7 +485,13 @@ manifestMatrix tmp = expectEach [
       tmp
       "dep-name-not-optin"
       "is not one import segment"
-      "[package]\nname = \"probe\"\n\n[dependencies]\nallow-internal = true\n",
+      """
+[package]
+name = "probe"
+
+[dependencies]
+allow-internal = true
+""",
   ),
   (
     "20 dep-header-comment",
@@ -438,7 +499,13 @@ manifestMatrix tmp = expectEach [
       tmp
       "dep-header-comment"
       "is not one import segment"
-      "[package]\nname = \"probe\"\n\n[dependencies] # dependency table\nallow-internal = true\n",
+      """
+[package]
+name = "probe"
+
+[dependencies] # dependency table
+allow-internal = true
+""",
   ),
   (
     "21 comment-not-optin",
@@ -446,7 +513,11 @@ manifestMatrix tmp = expectEach [
       tmp
       "comment-not-optin"
       False
-      "[package]\nname = \"probe\"\n# allow-internal = true\n",
+      """
+[package]
+name = "probe"
+# allow-internal = true
+""",
   ),
 ]
 
@@ -477,7 +548,12 @@ testReject tmp =
 docExemption : String -> <Exec, IO, FileRead, FileWrite> Expectation
 docSource : String
 docSource =
-  "-- | Read the first cell without bounds checking.\nexport\npeek : Array Int -> Int\npeek xs = arrayGetUnsafe 0 xs\n"
+  """
+-- | Read the first cell without bounds checking.
+export
+peek : Array Int -> Int
+peek xs = arrayGetUnsafe 0 xs
+"""
 
 docExemption tmp = match writeFile "\{tmp}/doc_internal.mdk" docSource
   Err e => fail "could not write doc fixture: \{e}"
@@ -539,10 +615,18 @@ setupNested tmp = do
   linkRoot (medakaRoot ()) "\{tmp}/nested-root"
   writeFile
     "\{tmp}/nested-root/stdlib/nest/probe.mdk"
-    "export\nprobeGet : Array Int -> Int\nprobeGet a = arrayGetUnsafe 0 a\n"
+    """
+export
+probeGet : Array Int -> Int
+probeGet a = arrayGetUnsafe 0 a
+"""
   writeFile
     "\{tmp}/nested_user.mdk"
-    "import nest.probe.{probeGet}\n\nmain = println (probeGet [|7|])\n"
+    """
+import nest.probe.{probeGet}
+
+main = println (probeGet [|7|])
+"""
 
 withNested : (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
@@ -720,10 +804,17 @@ ownExternSource =
   """
 
 noGrant : String
-noGrant = "[package]\nname = \"probe\"\n"
+noGrant = """
+[package]
+name = "probe"
+"""
 
 grant : String
-grant = "[package]\nname = \"probe\"\nallow-internal = true\n"
+grant = """
+[package]
+name = "probe"
+allow-internal = true
+"""
 
 -- Exit code and output of one verb on one file of a project whose manifest is
 -- [manifest]: the one runner of the verb rows from 22 on.
@@ -814,7 +905,11 @@ doctestRun : String ->
   String ->
   <Exec, IO, FileRead, FileWrite> Result String (Int, String)
 doctestRun tmp manifest src =
-  match writeFile "\{tmp}/h.mdk" "export\nhelper : Int\nhelper = 0\n"
+  match writeFile "\{tmp}/h.mdk" """
+export
+helper : Int
+helper = 0
+"""
     Err e => Err "could not write h.mdk: \{e}"
     Ok _ => runInProject tmp manifest "test" "lib.mdk" src
 
@@ -871,16 +966,34 @@ setupRemedies tmp = do
   writeFile "\{tmp}/loose/main.mdk" unsafeMain
   writeFile
     "\{tmp}/app/medaka.toml"
-    "[package]\nname = \"app\"\n\n[dependencies]\ndep = \"../dep\"\n"
+    """
+[package]
+name = "app"
+
+[dependencies]
+dep = "../dep"
+"""
   writeFile
     "\{tmp}/app/main.mdk"
-    "import dep.m.{first}\n\nmain = println (debug first)\n"
+    """
+import dep.m.{first}
+
+main = println (debug first)
+"""
   writeFile
     "\{tmp}/dep/medaka.toml"
-    "[package]\nname = \"dep\"\nallow-internal = true\n"
+    """
+[package]
+name = "dep"
+allow-internal = true
+"""
   writeFile
     "\{tmp}/dep/m.mdk"
-    "export\nfirst : Int\nfirst = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])\n"
+    """
+export
+first : Int
+first = arrayGetUnsafe 0 (arrayFromList [1, 2, 3])
+"""
 
 -- `check` on `<dir>/main.mdk`: its output when the wall refused it.
 refusedText : String -> <Exec, IO, FileRead> Result String String
@@ -1116,7 +1229,10 @@ qualifiedStreamCheck tmp =
   let result =
     runStdoutCheck
       "qualified-stream"
-      "import runtime as R\nmain = R.fileOpenReadRaw \"x\"\n"
+      """
+import runtime as R
+main = R.fileOpenReadRaw "x"
+"""
       []
       tmp
   match result

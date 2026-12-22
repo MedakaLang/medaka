@@ -294,7 +294,10 @@ test "a built scope gives back the prelude tables it was built over" =
       prelude
   let rebuilt =
     scopePreludeNames
-      (nameScopeWith mainKey names (declsOf "data T = MkT\nmain = 0\n") [])
+      (nameScopeWith mainKey names (declsOf """
+data T = MkT
+main = 0
+""") [])
   -- One spelling per table: a core value, a catalog extern, a builtin
   -- constructor, a builtin type, a core interface and a builtin label.
   let asked = [
@@ -1324,37 +1327,69 @@ test "NS1: a member or a dotted name names no constructor, so an own constructor
       "type member",
       expectEqual
         []
-        (collisionsOf "import a.{T}\ndata L = T String\nmain = 0\n"),
+        (collisionsOf """
+import a.{T}
+data L = T String
+main = 0
+"""),
     ),
     (
       "dotted type",
-      expectEqual [] (collisionsOf "import a.T\ndata L = T String\nmain = 0\n"),
+      expectEqual [] (collisionsOf """
+import a.T
+data L = T String
+main = 0
+"""),
     ),
     (
       "interface member",
-      expectEqual [] (collisionsOf "import a.{I}\ndata L = I\nmain = 0\n"),
+      expectEqual [] (collisionsOf """
+import a.{I}
+data L = I
+main = 0
+"""),
     ),
     (
       "dotted interface",
-      expectEqual [] (collisionsOf "import a.I\ndata L = I\nmain = 0\n"),
+      expectEqual [] (collisionsOf """
+import a.I
+data L = I
+main = 0
+"""),
     ),
     (
       "label member",
-      expectEqual [] (collisionsOf "import a.{E}\ndata L = E\nmain = 0\n"),
+      expectEqual [] (collisionsOf """
+import a.{E}
+data L = E
+main = 0
+"""),
     ),
     (
       "dotted label",
-      expectEqual [] (collisionsOf "import a.E\ndata L = E\nmain = 0\n"),
+      expectEqual [] (collisionsOf """
+import a.E
+data L = E
+main = 0
+"""),
     ),
     (
       "a `T(..)` member brings its own constructors, not another type's",
-      expectEqual [] (collisionsOf "import a.{U(..)}\ndata L = U\nmain = 0\n"),
+      expectEqual [] (collisionsOf """
+import a.{U(..)}
+data L = U
+main = 0
+"""),
     ),
     (
       "a `T(..)` member brings the constructor `T`",
       expectEqual
         [("T", (RungOwn, RungExplicit), 1)]
-        (collisionsOf "import a.{T(..)}\ndata L = T String\nmain = 0\n"),
+        (collisionsOf """
+import a.{T(..)}
+data L = T String
+main = 0
+"""),
     ),
   ]
 
@@ -1368,13 +1403,22 @@ test "NS1: an own-name collision of a dotted import is located at its last compo
       "type",
       expectEqual
         [Some (1, 9, 1, 10)]
-        (spanOf "import a.T\ndata T = Leaf\nmain = 0\n"),
+        (spanOf """
+import a.T
+data T = Leaf
+main = 0
+"""),
     ),
     (
       "value",
       expectEqual
         [Some (1, 9, 1, 12)]
-        (spanOf "import a.foo\nfoo : Int\nfoo = 2\nmain = 0\n"),
+        (spanOf """
+import a.foo
+foo : Int
+foo = 2
+main = 0
+"""),
     ),
   ]
 

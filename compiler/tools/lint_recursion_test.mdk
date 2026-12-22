@@ -78,7 +78,11 @@ test "an over-application is not matched" =
   expectEqual (Some []) (rolesOf "f" "f a = f a 1\n")
 
 test "a call to another function is not matched" =
-  expectEqual (Some []) (rolesOf "f" "f a = g a\n\ng a = f a\n")
+  expectEqual (Some []) (rolesOf "f" """
+f a = g a
+
+g a = f a
+""")
 
 test "a lambda parameter that shadows the name is not matched" =
   expectEqual (Some []) (rolesOf "f" "f a = map (f => f a) [a]\n")
@@ -111,12 +115,21 @@ test "a where-local loop is an owner of its own self-calls" =
     (Some [[Advanced 0, Advanced 1]])
     (localRolesOf
       "f"
-      "f xs = go xs 0\n  where\n    go [] n = n\n    go (y :: ys) n = go ys (n + y)\n")
+      """
+f xs = go xs 0
+  where
+    go [] n = n
+    go (y :: ys) n = go ys (n + y)
+""")
 
 test "the enclosing function's name inside a where-local loop is not the loop" =
   expectEqual
     (Some [])
-    (localRolesOf "f" "f xs = go xs\n  where\n    go ys = f ys\n")
+    (localRolesOf "f" """
+f xs = go xs
+  where
+    go ys = f ys
+""")
 
 test "an argument passed on unchanged is Unchanged" =
   expectEqual
@@ -173,9 +186,17 @@ test "a call that is not a fold is NotAFold" =
 test "an append at the end of a fold lambda's let block counts" =
   expectEqual
     FoldAppends
-    (foldOf "g xs = fold (acc x =>\n    let y = x\n    acc ++ [y]) [] xs\n")
+    (foldOf """
+g xs = fold (acc x =>
+    let y = x
+    acc ++ [y]) [] xs
+""")
 
 test "a statement block that ends in a cons is not an append" =
   expectEqual
     FoldPlain
-    (foldOf "g xs = fold (acc x =>\n    let y = x\n    y :: acc) [] xs\n")
+    (foldOf """
+g xs = fold (acc x =>
+    let y = x
+    y :: acc) [] xs
+""")

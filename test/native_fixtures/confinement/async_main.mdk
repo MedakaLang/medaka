@@ -1,7 +1,7 @@
 -- An `Async` main is forced before its driver runs it, so the bound its index
--- names is placed around the driver's call.  The helpers are declared at an
--- open index, so the functions they store carry no bound of their own: one
--- tail is solved by `main`'s use and one is quantified.
+-- names is placed around the driver's call.  `written` is declared at an open
+-- index, so the function it stores carries no bound of its own; `viaLink` is
+-- evaluated once, so it is declared at the index `main` uses it at.
 -- run.sh installs cfg/link -> ../outdir/sub.
 import async.{Async, liftIO}
 
@@ -9,7 +9,7 @@ said : Result String a -> String
 said (Ok _) = "Ok"
 said (Err e) = "Err \{e}"
 
-viaLink : Async <FileRead "cfg/*" | e> (Result String String)
+viaLink : Async <Stdout, FileRead "cfg/*", FileWrite "cfg/*"> (Result String String)
 viaLink = liftIO (_ => readFile "cfg/link/a.txt")
 
 written : String -> Async <FileWrite "cfg/*" | e> (Result String Unit)

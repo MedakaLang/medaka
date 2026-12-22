@@ -1,7 +1,8 @@
 exit=1
 --- stdout
 --- stderr
-error: <fixtures>/policy/io_declared.mdk:2:0: `main` performs <IO>, which the policy `<fixtures>/policy/echo_stdout.toml` does not grant; `IO` stands for every host effect, so write the labels performed in its place: with `<IO>` taken off a signature, `medaka check` names the labels its body performs
+error: <fixtures>/policy/io_declared.mdk:2:0: `main` performs <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin>, which the policy `<fixtures>/policy/echo_stdout.toml` does not grant; the policy grants Exec "echo", Exec "printf" and has no entry for Clock, Env, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin
   |
 2 | main : <IO> Unit
   | ^
+  help: `IO` in the signature of `main` stands for every label the target grants, so write the labels performed in its place: with `<IO>` taken off, `medaka check` names them

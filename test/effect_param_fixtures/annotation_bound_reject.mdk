@@ -1,0 +1,4 @@
+-- A malformed bound is reported wherever a type is written.
+f = (rd : Unit -> <FileRead {"cfg/a"}> Bool) => rd ()
+
+main = println (f (_ => True))

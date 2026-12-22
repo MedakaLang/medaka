@@ -59,7 +59,7 @@ name: CI
 # ⚠️ THE LIBRARY-PROJECT GATES RUN ONLY WHERE THE DIFF REACHES THEIR PROJECT, on
 # `pull_request` and `merge_group` alike (Val, 2026-12-17;
 # docs/ops/CI-ARCHITECTURE.md §3.4). A library project is a manifest-bearing
-# directory outside `compiler/` (gzip, parsec, pds, sqlite, sqlite3). A diff
+# directory outside `compiler/` (agent-service, gzip, pds, sqlite, sqlite3). A diff
 # reaches one by changing a path inside it or inside a project it depends on. A
 # compiler, stdlib, runtime or test change reaches none of them, so it runs none
 # of their gates: the daily `schedule` run below is what grades every library
@@ -578,7 +578,7 @@ jobs:
       # directory are handed to preflight. Every other path belongs to the
       # compiler side and reaches no library project, so a diff with no such path
       # answers `none`.
-      # Rule 2 (reverse dependency: a parsec change runs sqlite's gates) comes
+      # Rule 2 (reverse dependency: a change runs its consumers' gates) comes
       # from preflight, which already walks that graph. Rule 3 (corpus: a gzip
       # change runs the compiler's wasm/diff_gzip) concerns a COMPILER gate, which
       # this step never drops.
@@ -1686,7 +1686,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'build_cmd' 'lsp_harness' 'pds/test/ecdsa_vectors' 'pds/test/inlang_test_oracle' 'pds/test/lexjson_vectors' 'pds/test/secp256k1_point_vectors' 'pds/test/signing_corpus' 'pds/test/store_persistence' 'sqlite/test/inlang_test_oracle' 'sqlite/test/overflow_oracle' 'sqlite/test/sql_oracle' 'sqlite3/test/db_open' 'diff_compiler_ci_guard_failsafe' 'diff_compiler_dict_semantics' 'diff_compiler_fmt_write_safety' 'diff_compiler_index_oob' 'diff_compiler_ir_size' 'diff_compiler_let_refute' 'diff_compiler_lint_cache_soundness' 'diff_compiler_lint_baseline' 'diff_compiler_comment_shout_diff' 'diff_compiler_ported' 'diff_compiler_prelude_shadow_census' 'diff_compiler_references_tool' 'diff_compiler_runtime_c_abi' 'diff_compiler_rt_obj' 'diff_compiler_run_check_agreement' 'diff_compiler_run_stdout_flush' 'diff_compiler_stack_overflow' 'effect_product_domain' 'effect_set_domain' 'manifest_emit' 'diff_compiler_cli_help_conformance' 'pds/test/deploy_config_lint' 'dist_install_smoke' 'diff_compiler_partition_stability' 'diff_compiler_gc_stress'"
+            pattern: "'build_cmd' 'lsp_harness' 'pds/test/ecdsa_vectors' 'pds/test/inlang_test_oracle' 'pds/test/lexjson_vectors' 'pds/test/secp256k1_point_vectors' 'pds/test/signing_corpus' 'pds/test/store_persistence' 'sqlite/test/inlang_test_oracle' 'sqlite/test/overflow_oracle' 'sqlite/test/sql_oracle' 'sqlite3/test/db_open' 'diff_compiler_ci_guard_failsafe' 'diff_compiler_dict_semantics' 'diff_compiler_fmt_write_safety' 'diff_compiler_index_oob' 'diff_compiler_ir_size' 'diff_compiler_let_refute' 'diff_compiler_lint_cache_soundness' 'diff_compiler_lint_baseline' 'diff_compiler_comment_shout_diff' 'diff_compiler_ported' 'diff_compiler_prelude_shadow_census' 'diff_compiler_references_tool' 'diff_compiler_runtime_c_abi' 'diff_compiler_rt_obj' 'diff_compiler_run_check_agreement' 'diff_compiler_run_stdout_flush' 'diff_compiler_stack_overflow' 'effect_product_domain' 'effect_set_domain' 'manifest_emit' 'diff_compiler_cli_help_conformance' 'dist_install_smoke' 'diff_compiler_partition_stability' 'diff_compiler_gc_stress'"
           - name: gates_6
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and
@@ -1708,7 +1708,7 @@ jobs:
             # is a ruleset change, not an edit here. It is a bare executor number by
             # construction (#2178): a name that cannot describe contents cannot lie
             # about them. What failed is reported by AREA, from the registry.
-            pattern: "'diff_compiler_prose_classifier' 'gzip/test/deflate_oracle' 'parsec/test/check' 'pds/test/constant_time_signing' 'sqlite/test/index_write_oracle' 'sqlite/test/oracle' 'sqlite3/test/differential' 'build_construct_coverage' 'diff_compiler_build' 'diff_compiler_vm_parity' 'diff_compiler_call_arity' 'diff_compiler_capability_matrix' 'stdlib_import_profiles' 'diff_compiler_check_wrapper_callers' 'diff_compiler_dispatch_shape' 'diff_compiler_doc' 'diff_compiler_stdlib_conventions' 'diff_compiler_error_quality_baseline' 'diff_compiler_ir_scaling' 'diff_compiler_variant_update' 'diff_compiler_lint_rule_fixtures' 'diff_compiler_mcp' 'diff_compiler_perf_stage_census' 'diff_compiler_reach_fail_open' 'diff_compiler_verified_tree' 'stdio_async_runtime' 'diff_compiler_snapshot_bless' 'effect_containment' 'effect_builtin_param_domain' 'effect_param_domain' 'diff_compiler_gate_registry' 'diff_compiler_closure_alloc' 'emit_identity_selftest' 'stage_counts' 'diff_interface_onoff' 'diff_compiler_mcp_collector'"
+            pattern: "'diff_compiler_prose_classifier' 'gzip/test/deflate_oracle' 'pds/test/constant_time_signing' 'sqlite/test/index_write_oracle' 'sqlite/test/oracle' 'sqlite3/test/differential' 'build_construct_coverage' 'diff_compiler_build' 'diff_compiler_vm_parity' 'diff_compiler_call_arity' 'diff_compiler_capability_matrix' 'stdlib_import_profiles' 'diff_compiler_check_wrapper_callers' 'diff_compiler_dispatch_shape' 'diff_compiler_doc' 'diff_compiler_stdlib_conventions' 'diff_compiler_error_quality_baseline' 'diff_compiler_ir_scaling' 'diff_compiler_variant_update' 'diff_compiler_lint_rule_fixtures' 'diff_compiler_mcp' 'diff_compiler_perf_stage_census' 'diff_compiler_reach_fail_open' 'diff_compiler_verified_tree' 'stdio_async_runtime' 'diff_compiler_snapshot_bless' 'effect_containment' 'effect_builtin_param_domain' 'effect_param_domain' 'diff_compiler_gate_registry' 'diff_compiler_closure_alloc' 'emit_identity_selftest' 'pds/test/deploy_config_lint' 'stage_counts' 'diff_interface_onoff' 'diff_compiler_mcp_collector'"
           - name: gates_7
             # ROW IDENTITY, NOT PLACEMENT. Which gates run here is DERIVED
             # (`medaka gate balance`, #2178) from test/gate_cost_baseline.json and

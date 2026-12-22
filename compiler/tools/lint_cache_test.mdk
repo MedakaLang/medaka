@@ -177,13 +177,26 @@ stdPath e = "\{e.std}/list.mdk"
 aSource : String
 -- Escaped, not triple-quoted: `gate verify` reads a column-0 `import` inside a
 -- string as an import of this file.
-aSource = "import b.{f}\n\ng : Int -> Int\ng x = f x\n"
+aSource = """
+import b.{f}
+
+g : Int -> Int
+g x = f x
+"""
 
 bSource : String -> String -> String
-bSource sig body = "export\nf : \{sig}\nf x = \{body}\n"
+bSource sig body = """
+export
+f : \{sig}
+f x = \{body}
+"""
 
 stdSource : String -> String -> String
-stdSource sig body = "export\nsingleton : \{sig}\nsingleton a = \{body}\n"
+stdSource sig body = """
+export
+singleton : \{sig}
+singleton a = \{body}
+"""
 
 setup : Env -> <IO, FileRead, FileWrite, Exec> Unit
 setup e =
@@ -849,7 +862,11 @@ caseE view dir =
       [askIn "b" NsValue "f"]
       bBase
       cBase
-      [Edit cPath (Some "export\nh : Int -> String\nh x = intToString x\n")]
+      [Edit cPath (Some """
+export
+h : Int -> String
+h x = intToString x
+""")]
       dir)
 
 -- (f) A asks about `b.f`; its signature changes.
@@ -863,7 +880,11 @@ caseF view dir =
       [askIn "b" NsValue "f"]
       bBase
       cBase
-      [Edit bPath (Some "export\nf : Int -> String\nf x = intToString x\n")]
+      [Edit bPath (Some """
+export
+f : Int -> String
+f x = intToString x
+""")]
       dir)
 
 -- (f) A asks about `b.g`, which B does not declare; B comes to declare it.
@@ -897,7 +918,11 @@ fingerprintMovesCase dir =
     Some before =>
       resultOrPanic
         "test setup: writeFile cPath e (edited signature)"
-        (writeFile (cPath e) "export\nh : Int -> String\nh x = intToString x\n")
+        (writeFile (cPath e) """
+export
+h : Int -> String
+h x = intToString x
+""")
       match indexOf [rule] e
         None => fail "the index did not rebuild"
         Some after =>
@@ -928,7 +953,11 @@ test "(h) an enumerating question re-lints A on a signature edit anywhere" = wit
         [askAll]
         bBase
         cBase
-        [Edit cPath (Some "export\nh : Int -> String\nh x = intToString x\n")]
+        [Edit cPath (Some """
+export
+h : Int -> String
+h x = intToString x
+""")]
         dir))
 
 test "(h) an enumerating question keeps A warm across a body-only edit" = withScratchDir
@@ -942,7 +971,12 @@ test "(h) an enumerating question keeps A warm across a body-only edit" = withSc
         [
           Edit
             cPath
-            (Some "-- a line above\nexport\nh : Int -> Int\nh x = x + 0\n"),
+            (Some """
+-- a line above
+export
+h : Int -> Int
+h x = x + 0
+"""),
         ]
         dir))
 
@@ -961,7 +995,10 @@ test "an asked name losing its export re-lints A" = withScratchDir (dir =>
       [askIn "b" NsValue "f"]
       bBase
       cBase
-      [Edit bPath (Some "f : Int -> Int\nf x = x + 1\n")]
+      [Edit bPath (Some """
+f : Int -> Int
+f x = x + 1
+""")]
       dir))
 
 test "an unasked name losing its export keeps A warm" = withScratchDir (dir =>
@@ -971,7 +1008,10 @@ test "an unasked name losing its export keeps A warm" = withScratchDir (dir =>
       [askIn "b" NsValue "f"]
       bBase
       cBase
-      [Edit cPath (Some "h : Int -> Int\nh x = x\n")]
+      [Edit cPath (Some """
+h : Int -> Int
+h x = x
+""")]
       dir))
 
 test "an asked constructor's field list changing re-lints A" = withScratchDir
@@ -1028,7 +1068,11 @@ test "an asked name moving to another module re-lints A" = withScratchDir
         bBase
         cBase
         [
-          Edit bPath (Some "export\nk : Int\nk = 1\n"),
+          Edit bPath (Some """
+export
+k : Int
+k = 1
+"""),
           Edit cPath (Some (cBase ++ "\nexport\nf : Int -> Int\nf x = x + 1\n")),
         ]
         dir))
@@ -1250,14 +1294,26 @@ manifestPath e = "\{e.proj}/medaka.toml"
 manifestOf : Bool -> String
 manifestOf declared =
   if declared then
-    "[package]\nname = \"proj\"\n\n[dependencies]\ndep = \"../other\"\n"
+    """
+[package]
+name = "proj"
+
+[dependencies]
+dep = "../other"
+"""
   else
-    "[package]\nname = \"proj\"\n"
+    """
+[package]
+name = "proj"
+"""
 
 -- The other project's manifest, which names it by the key A declares it under.
 putOtherManifest : Env -> <IO, FileRead, FileWrite, Exec> Unit
 putOtherManifest e =
-  put "\{otherDir e}/medaka.toml" "[package]\nname = \"dep\"\n"
+  put "\{otherDir e}/medaka.toml" """
+[package]
+name = "dep"
+"""
 
 -- The index of a run linting A's project alone.
 ownProjectIndexOf : List Rule ->
@@ -1416,9 +1472,21 @@ staleRuleCase dir =
   runMkdirs [otherDir e, dirname (strangerPath e)]
   put (manifestPath e) (manifestOf True)
   putOtherManifest e
-  put (oPath e) "export\ndepOnlyValue : Int\ndepOnlyValue = 1\n"
-  put (strangerPath e) "export\nstrangerValue : Int\nstrangerValue = 1\n"
-  put (aPath e) "-- uses `depOnlyValue` and `strangerValue`.\ng : Int\ng = 1\n"
+  put (oPath e) """
+export
+depOnlyValue : Int
+depOnlyValue = 1
+"""
+  put (strangerPath e) """
+export
+strangerValue : Int
+strangerValue = 1
+"""
+  put (aPath e) """
+-- uses `depOnlyValue` and `strangerValue`.
+g : Int
+g = 1
+"""
   let paths = [aPath e, strangerPath e]
   match indexForRosterIn e.std e.shards [staleRule] "" True [] [] paths
     Err _ => fail "the index did not build"
@@ -1470,7 +1538,12 @@ localCheck _ _ facts _ _ = [
 ]
 
 wildSource : String
-wildSource = "import m.*\n\ng : Int -> Int\ng x = x\n"
+wildSource = """
+import m.*
+
+g : Int -> Int
+g x = x
+"""
 
 mSource : String
 mSource = """
@@ -1542,7 +1615,11 @@ test "(w3) an edit to the module's body keeps A warm" = withScratchDir (dir =>
     (wildCase
       recorded
       (Some mSource)
-      [Edit mPath (Some "export\nk : Int\nk = 2\n")]
+      [Edit mPath (Some """
+export
+k : Int
+k = 2
+""")]
       dir))
 
 test "(w4) without recording, a created module is served stale" = withScratchDir

@@ -24,18 +24,21 @@ import types.tc_types.{
   GrantCallee(..),
   GrantOcc(..),
   MethodGrant(..),
+  SlotUse(..),
   GraphCtx,
   MethodSchemeRow,
   ModuleCtx,
   TcEnv,
 }
 import types.tc_mono.{
+  tconBuiltin,
   arrowArity,
   authCellsIn,
   authOrderIn,
   authOrderRow,
   authRowCells,
   containsI,
+  rowSame,
   schemeAuthIds,
   tyArrowCount,
 }
@@ -59,6 +62,7 @@ import types.effect_rows.{
   Effvar(..),
   atomAuth,
   atomKey,
+  effvarId,
   narrowFileAtom,
   rowFlat,
 }
@@ -85,7 +89,7 @@ import frontend.ast.{
   TyConOrigin(..),
   Lit(..),
 }
-import map.{Map}
+import map.{Map, split}
 import support.ordmap.{omDelete, omHasKey, omInsert, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.effect_solver.{ScopeRoles(..)}
@@ -205,7 +209,8 @@ recordGrantOcc mctx name ev (scheme@(Forall _ _ _ _ _ body)) subst =
     FileExternCallee =>
       recordOccWith mctx name ev scheme subst (Some (arrowArity body))
 
--- A method candidate's use: its grants follow its value arguments.
+-- A method candidate's use: its grants follow its value arguments.  [name] is
+-- the method's declared name, which `methodGrantUse` looks its grants up by.
 export
 recordMethodGrantOcc : ModuleCtx ->
   String ->
@@ -395,25 +400,30 @@ fileBoundKey (Loc file line col endLine endCol) =
 
 -- Some application and block roots carry locations only on their children.
 -- Key the body by its first source node, and guard the whole body at its
--- binding/lambda seam, rather than guarding that child alone.  A tree parsed
+-- binding/lambda seam, rather than guarding that child alone.  A body that
+-- starts with a local function starts at that function's own first node, so the
+-- key also counts the nodes down to it (`fileValueKey`).  A tree parsed
 -- without locations gives every node the same placeholder span, which would
 -- key every body of the module alike and hand one body's bound to all of them,
 -- so a placeholder identifies no body.
-export
-fileBodyLoc : Expr -> Option Loc
-fileBodyLoc e = match firstSpan e
-  Some l if not (isNoLoc l) => Some l
+-- The first located node of [e] in source order, and the number of nodes from
+-- [e] down to it.  Expressions that begin at one located node all lie on the
+-- one path that leads to it, so the count tells them apart.
+firstSpanAt : Expr -> Option (Loc, Int)
+firstSpanAt e = match firstSpanBelow e
+  Some (l, depth) if not (isNoLoc l) => Some (l, depth)
   _ => None
 
-firstSpan : Expr -> Option Loc
-firstSpan (ELoc l _) = Some l
-firstSpan e =
+firstSpanBelow : Expr -> Option (Loc, Int)
+firstSpanBelow (ELoc l _) = Some (l, 0)
+firstSpanBelow e =
   let found = Ref None
   let _ =
     mapChildExprs
       (child =>
         match found.value
-          None => found := firstSpan child
+          None =>
+            found := map ((l, depth) => (l, depth + 1)) (firstSpanBelow child)
           Some _ => ()
         child)
       e
@@ -429,21 +439,23 @@ fileBoundSite mid loc =
 export
 fileValueKey : String -> Expr -> Option String
 fileValueKey mid e =
-  map (loc => "\{fileBoundSite mid loc}:\{fileValueShape e}") (fileBodyLoc e)
+  map
+    ((loc, depth) =>
+      "\{fileBoundSite mid loc}:\{intToString depth}:\{fileValueShape e}")
+    (firstSpanAt e)
 
+-- Desugaring gives one span to several nodes it makes (a `do` bind's call and
+-- the match inside its continuation), so two expressions on different paths
+-- can begin at equal spans at equal depths.  The node's own form tells those
+-- apart.
 fileValueShape : Expr -> String
 fileValueShape (ELoc _ _) = "loc"
-fileValueShape (EApp f _) = "app" ++ intToString (appSpineArgCount f + 1)
+fileValueShape (EApp _ _) = "app"
 fileValueShape (ELam _ _) = "lambda"
-fileValueShape (EBinOp _ l _ _) = "op" ++ intToString (operatorDepth l + 1)
+fileValueShape (EMatch _ _) = "match"
+fileValueShape (ELet _ _ _ _ _) = "let"
+fileValueShape (EBinOp _ _ _ _) = "op"
 fileValueShape _ = "value"
-
--- The operators nested at the start of [e].  An operator carries no span of
--- its own and begins where its left operand does, so `a |> f |> g` and its
--- `a |> f` are told apart by this depth, as an application is by its arity.
-operatorDepth : Expr -> Int
-operatorDepth (EBinOp _ l _ _) = 1 + operatorDepth l
-operatorDepth _ = 0
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
@@ -483,8 +495,10 @@ settleFileBoundCandidates mctx _ = match mctx.mcCells.fileBoundCandidates.value
     mctx.mcCells.fileBoundCandidates := []
     each
       (candidate => match candidate
-        FunctionInSlot e ty scope =>
-          if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
+        FunctionInSlot use e ty actual scope =>
+          recordSlotBoundAt mctx scope use e ty actual
+        CalledAtRow callee row scope forcing =>
+          recordCallBoundAt mctx scope callee (callBoundRow forcing row)
         ForcedBody body row scope => recordForcedBoundAt mctx scope body row)
       (reverseL candidates)
 
@@ -581,22 +595,102 @@ hasFileBoundValue t = match normalize t
 -- (`settleFileBoundCandidates`); outside any scope nothing is left to solve
 -- and the slot is read now.
 export
-recordValueFileBound : ModuleCtx -> Expr -> Mono -> Mono -> Unit
-recordValueFileBound mctx e ty actual =
+recordValueFileBound : ModuleCtx -> SlotUse -> Expr -> Mono -> Mono -> Unit
+recordValueFileBound mctx use e ty actual =
   match mctx.mcCells.openEffectScopes.value
-    [] =>
-      if hasFileBoundValue ty then
-        recordValueBoundAt mctx (captureScope mctx ()) e ty
+    [] => recordSlotBoundAt mctx (captureScope mctx ()) use e ty actual
     _ =>
       if mayBeFunction ty && mayBeFunction actual then
         mctx.mcCells.fileBoundCandidates :=
-          FunctionInSlot e ty (captureScope mctx ())
+          FunctionInSlot use e ty actual (captureScope mctx ())
             :: mctx.mcCells.fileBoundCandidates.value
+
+-- Every call is bounded by the row it is made at, so a function needs a bound
+-- of its own only where it can be called at another row than it had: there it
+-- takes both, the one its type had and the slot's.  A function given away can be,
+-- whatever the slot's row: a `(Unit -> <FileRead "cfg/*"> a, b)` is passed on whole
+-- where a `(Unit -> <e> a, b)` is taken, with nowhere to bind its member then.
+recordSlotBoundAt : ModuleCtx ->
+  ScopeId ->
+  SlotUse ->
+  Expr ->
+  Mono ->
+  Mono ->
+  Unit
+recordSlotBoundAt mctx scope use e ty actual =
+  let keeps = match use
+    HandedOn => slotKeepsCalls ty actual
+    GivenAway => False
+  if not keeps then
+    if hasFileBoundValue actual then recordValueBoundAt mctx scope e actual
+    if hasFileBoundValue ty then recordValueBoundAt mctx scope e ty
+
+-- A function of type [actual] is called through [slot] at no other row than its
+-- own.  Equal rows alone do not say so: a callee whose slot is written at `<e>`
+-- calls it at `<e>`, which has no bound there (`callBoundRow`), so the slot's
+-- row is closed as written, or is the function's own variable.
+slotKeepsCalls : Mono -> Mono -> Bool
+slotKeepsCalls slot actual = match (normalize slot, normalize actual)
+  (TQual s _, a) => slotKeepsCalls s a
+  (s, TQual a _) => slotKeepsCalls s a
+  (TFun _ upper s, TFun _ lower a) =>
+    rowSame upper lower && callsItsOwnRow upper lower && slotKeepsCalls s a
+  (s, a) => not (mayBeFunction s) && not (mayBeFunction a)
+
+callsItsOwnRow : EffRow -> EffRow -> Bool
+callsItsOwnRow (EffRow _ None) _ = True
+callsItsOwnRow (EffRow _ (Some e)) (EffRow _ (Some f)) =
+  effvarId e == effvarId f
+callsItsOwnRow _ (EffRow _ None) = False
+
+-- A call runs inside the file bound of the row it performs, the row of the
+-- arrow [callee] is applied at (EFFECTS-SEMANTICS §2.3), whatever that function
+-- was stored in or passed through on the way: a function's own bound can be
+-- wider than the row its caller sees.  The row is read when the outermost scope
+-- closes, like a slot's.  [forcing]: the call is made while a top-level value is
+-- forced, with no function around it.
+export
+recordCallFileBound : ModuleCtx -> Bool -> Expr -> EffRow -> Unit
+recordCallFileBound mctx forcing callee row =
+  match mctx.mcCells.openEffectScopes.value
+    [] =>
+      recordCallBoundAt
+        mctx
+        (captureScope mctx ())
+        callee
+        (callBoundRow forcing row)
+    _ =>
+      mctx.mcCells.fileBoundCandidates :=
+        CalledAtRow callee row (captureScope mctx ()) forcing
+          :: mctx.mcCells.fileBoundCandidates.value
+
+-- A call at the row [row] may have a bound: the row names a narrow file atom, or
+-- its tail is still open.
+export
+rowMayBoundCall : EffRow -> Bool
+rowMayBoundCall row =
+  let (atoms, tails) = rowFlat row
+  isNonEmptyL tails || anyList narrowFileAtom atoms
+
+-- A tail left open belongs to whoever instantiates the function around the
+-- call, and that caller's own call is bounded.  A call made while a value is
+-- forced has no such caller: the row's atoms are all it performs.
+callBoundRow : Bool -> EffRow -> EffRow
+callBoundRow forcing row
+  | forcing = EffRow (fst (rowFlat row)) None
+  | otherwise = row
+
+recordCallBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
+recordCallBoundAt mctx scope callee row =
+  let unit = tconBuiltin "Unit"
+  let ty = TFun unit row unit
+  if hasFileBoundValue ty then recordValueBoundAt mctx scope callee ty
 
 -- A type that is still a variable has no shape yet.  A slot that is one takes
 -- its shape from the value met at it, as `push`'s `a` does in
 -- `push (f x) rest`, so it is an arrow only when that value's type is one or
 -- is itself still a variable.
+export
 mayBeFunction : Mono -> Bool
 mayBeFunction t = match normalize t
   TFun _ _ _ => True
@@ -608,16 +702,76 @@ recordValueBoundAt : ModuleCtx -> ScopeId -> Expr -> Mono -> Unit
 recordValueBoundAt mctx scope e ty =
   let mid =
     (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
-  match fileValueKey mid e
-    Some key =>
-      let st = mctx.mcGraph.graphRun.grants
-      st.gsValueBounds :=
-        omInsert
-          key
-          ((ty, grantChainAt mctx.mcGraph scope)
-            :: optionOr [] (omLookup key st.gsValueBounds.value))
-          st.gsValueBounds.value
-    None => ()
+  let key = optionOrElse (_ => fileUnplacedKey mid) (fileValueKey mid e)
+  let st = mctx.mcGraph.graphRun.grants
+  let held = optionOr [] (omLookup key st.gsValueBounds.value)
+  if not (any (bound => sameConstantBound ty (fst bound)) held) then
+    st.gsValueBounds :=
+      omInsert
+        key
+        ((ty, grantChainAt mctx.mcGraph scope) :: held)
+        st.gsValueBounds.value
+
+-- Two bounds that name the same constant files at every arrow.  Desugaring can
+-- copy an expression (the arms after a guard with several qualifiers), and each
+-- copy records the one bound its span is keyed by.
+sameConstantBound : Mono -> Mono -> Bool
+sameConstantBound a b = match (normalize a, normalize b)
+  (TQual x _, y) => sameConstantBound x y
+  (x, TQual y _) => sameConstantBound x y
+  (TFun _ r x, TFun _ s y) =>
+    not (rowNamesAuthority r) && rowSame r s && sameConstantBound x y
+  (x, y) => not (hasFileBoundValue x) && not (hasFileBoundValue y)
+
+rowNamesAuthority : EffRow -> Bool
+rowNamesAuthority row = any (a => authHasVars (atomAuth a)) (fst (rowFlat row))
+
+-- A bound is placed by the source span of what it bounds, so one whose
+-- expression has no span cannot be placed.  It is recorded under this key of
+-- its module, which no span spells, and the pass that places bounds refuses
+-- the module (`refuseUnplacedFileBounds`).  A tree that is only checked is
+-- never passed, and has nothing to refuse.
+fileUnplacedKey : String -> String
+fileUnplacedKey mid = "\{intToString (stringLength mid)}:\{mid}:unplaced"
+
+-- The rows of [bounds] keyed by a site of module [mid]: those whose key starts
+-- with the module's part of `fileBoundSite`.  Most modules have none, and one
+-- without any is passed without spelling a key per expression.
+export
+moduleValueBounds : String -> OrdMap a -> OrdMap a
+moduleValueBounds mid bounds =
+  let part = "\{intToString (stringLength mid)}:\{mid}"
+  -- `;` is the character after `:`
+  let (_, _, from) = split "\{part}:" bounds
+  let (own, _, _) = split "\{part};" from
+  own
+
+-- Module [mid] is about to have its bounds placed.  Each bound recorded with
+-- no span would leave its expression running unbound, so each is an error,
+-- reported once: the refused bounds are dropped.
+export
+refuseUnplacedFileBounds : ModuleCtx -> String -> Unit
+refuseUnplacedFileBounds mctx mid =
+  let st = mctx.mcGraph.graphRun.grants
+  let key = fileUnplacedKey mid
+  each
+    (bound => unplacedFileBound mctx (ppMonosShared [TEff (fst bound)]))
+    (optionOr [] (omLookup key st.gsBounds.value))
+  each
+    (bound => unplacedFileBound mctx (ppMonosShared [fst bound]))
+    (optionOr [] (omLookup key st.gsValueBounds.value))
+  st.gsBounds := omDelete key st.gsBounds.value
+  st.gsValueBounds := omDelete key st.gsValueBounds.value
+
+unplacedFileBound : ModuleCtx -> String -> Unit
+unplacedFileBound mctx bound =
+  pushTypeErrorOncePerSite
+    mctx
+    TFileBoundValue
+    mctx.mcLoc
+    ("internal: the expression bounded by "
+      ++ bound
+      ++ " has no source position to place its file bound at; please report this, and name the expression with `let` first")
 
 export
 recordFileBound : ModuleCtx -> Expr -> EffRow -> Unit
@@ -627,18 +781,20 @@ recordFileBound mctx body row =
 recordFileBoundAt : ModuleCtx -> ScopeId -> Expr -> EffRow -> Unit
 recordFileBoundAt mctx scope body row =
   let (atoms, tails) = rowFlat row
-  if isEmptyL tails && anyList narrowFileAtom atoms then match fileBodyLoc body
-    None => ()
-    Some loc =>
-      let st = mctx.mcGraph.graphRun.grants
-      let mid =
-        (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
-      let key = fileBoundSite mid loc
+  if isEmptyL tails && anyList narrowFileAtom atoms then
+    let st = mctx.mcGraph.graphRun.grants
+    let mid =
+      (Scopes.scopeFrame (currentScopeStore mctx.mcGraph ()) scope).sfModuleId
+    let key = optionOrElse (_ => fileUnplacedKey mid) (fileValueKey mid body)
+    let held = optionOr [] (omLookup key st.gsBounds.value)
+    if not
+      (any
+        (bound => not (rowNamesAuthority row) && rowSame row (fst bound))
+        held) then
       st.gsBounds :=
         omInsert
           key
-          ((row, grantChainAt mctx.mcGraph scope)
-            :: optionOr [] (omLookup key st.gsBounds.value))
+          ((row, grantChainAt mctx.mcGraph scope) :: held)
           st.gsBounds.value
 
 -- The row forcing a top-level value performs bounds its body whether the row

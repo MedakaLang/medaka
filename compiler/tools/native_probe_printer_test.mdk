@@ -23,7 +23,10 @@ import test.{
 import test_process.{boundedVerbSeconds, medakaBin}
 
 defaultFixtureManifest : String
-defaultFixtureManifest = "[package]\nname = \"native_probe_printer\"\n"
+defaultFixtureManifest = """
+[package]
+name = "native_probe_printer"
+"""
 
 withFixtures : List (String, String) ->
   (String -> <Exec, IO> Expectation) ->
@@ -51,11 +54,33 @@ runNative target =
 
 shadowSource : String
 shadowSource =
-  "import test.{expectEqual}\nimport fake as MdkProbeTest__\n\nputStrLn : String -> Unit\nputStrLn _ = ()\n\ndebugStringLit : String -> String\ndebugStringLit _ = \"shadowed\"\n\n__ts_0__ = 0\n__tse_0__ = 0\n__tsv_0__ = 0\n__dt_0__ = 0\n\ntest \"native test transcript survives shadows\" = expectEqual 1 1\n\n-- > 1 + 1\n-- 2\n"
+  """
+import test.{expectEqual}
+import fake as MdkProbeTest__
+
+putStrLn : String -> Unit
+putStrLn _ = ()
+
+debugStringLit : String -> String
+debugStringLit _ = "shadowed"
+
+__ts_0__ = 0
+__tse_0__ = 0
+__tsv_0__ = 0
+__dt_0__ = 0
+
+test "native test transcript survives shadows" = expectEqual 1 1
+
+-- > 1 + 1
+-- 2
+"""
 
 test "native probes preserve canonical printers and fresh generated names" =
   withFixtures
-    [("fake.mdk", "export\nvalue = 0\n"), ("main.mdk", shadowSource)]
+    [("fake.mdk", """
+export
+value = 0
+"""), ("main.mdk", shadowSource)]
     (target => match runNative target
       Err message => fail message
       Ok (code, out, err) => expectAll [
@@ -71,11 +96,24 @@ test "native probes preserve canonical printers and fresh generated names" =
       ])
 
 siblingRuntimeSource : String
-siblingRuntimeSource = "export\nmarker = 41\n"
+siblingRuntimeSource = """
+export
+marker = 41
+"""
 
 siblingRuntimeMain : String
 siblingRuntimeMain =
-  "import runtime as R\nimport test.{expectEqual}\n\ntest \"sibling runtime ordinary test\" = expectEqual 41 R.marker\n\n-- > R.marker + 1\n-- 42\n\nprop \"sibling runtime property\" (n : Int) = R.marker == 41 && n == n\n"
+  """
+import runtime as R
+import test.{expectEqual}
+
+test "sibling runtime ordinary test" = expectEqual 41 R.marker
+
+-- > R.marker + 1
+-- 42
+
+prop "sibling runtime property" (n : Int) = R.marker == 41 && n == n
+"""
 
 -- The generated runtime import must bypass this ordinary sibling while the
 -- target's own import still resolves it. One native test run covers all three
@@ -100,7 +138,13 @@ test "native probes isolate their runtime catalog from a sibling runtime module"
 
 collisionManifest : String
 collisionManifest =
-  "[package]\nname = \"np_runtime_dep_fixture\"\n\n[dependencies]\nnp_runtime_dep_fixture = \".\"\n"
+  """
+[package]
+name = "np_runtime_dep_fixture"
+
+[dependencies]
+np_runtime_dep_fixture = "."
+"""
 
 test "native probe manifests refuse a runtime dependency collision" =
   withProjectFixtures

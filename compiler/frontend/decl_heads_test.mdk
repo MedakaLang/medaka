@@ -93,6 +93,21 @@ pinSrc = """pin x = x + 1
 other x = x + 1
 """
 
+nullarySrc : String
+nullarySrc =
+  """impl Monoid Bag where
+  empty = Bag []
+zero : Num a => a
+zero = 0
+five : Int
+five = 5
+"""
+
+test "a parameterless impl method and constrained function keep the body the value rule reads" =
+  expectEqual
+    [False, False, True]
+    (headFlags (declHeads (_ => False) (parse nullarySrc)))
+
 test "a top-level function the predicate keeps stays whole" =
   let heads = declHeads (== "pin") (parse pinSrc)
   expectEqual

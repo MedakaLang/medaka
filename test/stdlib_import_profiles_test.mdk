@@ -3,7 +3,8 @@
    profile, whatever the profile grants.
 
    `IO` is the join of a profile's grants, so a module definition typed
-   `<IO>` that performs a label the profile lacks fails the whole import.
+   `<IO>` that performs a label the profile lacks fails the whole import, which
+   `expectedRefusals` lists with its reason.
    Each module is checked in its own `medaka check --target <profile>` child
    over a generated one-line program; the children run `testJobs ()` at a time.
 
@@ -20,7 +21,14 @@ import string.{contains, lines, stripSuffix}
 -- label the profile does not grant. A module listed here must still refuse,
 -- so the entry cannot outlive the need.
 expectedRefusals : List (String, String, String)
-expectedRefusals = []
+expectedRefusals =
+  map
+    (p => (
+      p,
+      "benchmark",
+      "measures with `allocBytes`, which no wasm target provides and whose row is every host label",
+    ))
+    profiles
 
 profiles : List String
 profiles =

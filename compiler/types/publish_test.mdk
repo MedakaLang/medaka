@@ -34,11 +34,12 @@ import types.evidence_coverage.{EvShape(..), evShapeOf}
 import types.runtime_types.{binderOrdinal, emptyBinderTypes}
 import map.{values}
 import types.tc_types.{DriveOutputs(..), InvocationView(..)}
+import types.tc_state.{tcConfigOf}
 import types.typecheck.{
   checkModules, checkModulesAllLines, checkModulesChainReportFor,
   checkModulesDiagsChain, checkModulesPartialK, checkOneReportK,
   checkOneSchemeFullK, defaultDriveInputs, driveInputsFor,
-  elaborateModulesReport, elaborateModulesWithReport, tcCode, tcConfigOf, tcMsg
+  elaborateModulesReport, elaborateModulesWithReport, tcCode, tcMsg
 }
 import types.tc_solve_test_support.{
   drive, rendered, linkCount, numericPreludeSource, accRenderChecked
@@ -906,23 +907,37 @@ test "a weak-variable prefix records no interface; the ground twin records one" 
 -- changes while its verdict depends on `b`.  #4266: a warm drive replays `a`'s
 -- verdict from the memo.
 instIface : String
-instIface = "export interface Speak a where\n  speak : a -> String\n"
+instIface = """
+export interface Speak a where
+  speak : a -> String
+"""
 
 instUse : String
 instUse =
-  "import i.{Speak, speak}\nexport useA : Int -> String\nuseA n = speak n\n"
+  """
+import i.{Speak, speak}
+export useA : Int -> String
+useA n = speak n
+"""
 
 instHolder : Bool -> String
 instHolder withImpl =
   let implSrc =
     if withImpl then
-      "export impl Speak Int where\n  speak _ = \"int\"\n"
+      """
+export impl Speak Int where
+  speak _ = "int"
+"""
     else
       ""
   "import i.{Speak, speak}\n\{implSrc}export bval = 1\n"
 
 instEntry : String
-instEntry = "import a.{useA}\nimport b.{bval}\nentry = useA bval\n"
+instEntry = """
+import a.{useA}
+import b.{bval}
+entry = useA bval
+"""
 
 instErrors : String -> Bool -> List String
 instErrors = instErrorsSalted ""
@@ -979,17 +994,34 @@ test "a graph-visible instance added to a later prefix module: warm equals cold"
 -- application.  Schemes and diagnostics do not move; the checked program's
 -- evidence does.
 markA : String
-markA = "h : Int -> Int\nh x = x\nexport useA : Int -> Int\nuseA = h\n"
+markA = """
+h : Int -> Int
+h x = x
+export useA : Int -> Int
+useA = h
+"""
 
 markB : Bool -> String
 markB constrained =
   if constrained then
-    "import i.{Speak, speak}\nexport h : Speak a => a -> String\nh x = speak x\nexport bval = 1\n"
+    """
+import i.{Speak, speak}
+export h : Speak a => a -> String
+h x = speak x
+export bval = 1
+"""
   else
-    "import i.{Speak, speak}\nexport bval = 1\n"
+    """
+import i.{Speak, speak}
+export bval = 1
+"""
 
 markEntry : String
-markEntry = "import a.{useA}\nimport b.{bval}\nentry = bval\n"
+markEntry = """
+import a.{useA}
+import b.{bval}
+entry = bval
+"""
 
 markDrive : String -> Bool -> List String
 markDrive = markDriveSalted ""
@@ -1154,7 +1186,11 @@ talkPrelude = joinNl [
 
 -- A method occurrence, a dictionary application, an operator and literals.
 talkBuffer : String
-talkBuffer = "own x = talk x\nuse = talk 1\nn = 1 + 2\n"
+talkBuffer = """
+own x = talk x
+use = talk 1
+n = 1 + 2
+"""
 
 talkReport : Unit -> TcReport
 talkReport _ =
@@ -1234,7 +1270,10 @@ test "a drive's outputs hold no live cell and survive a later drive" =
   let ctors = viewSchemes outputs.doInvocationView
   let rendered = map ppScheme ctors
   let found = flatMap (s => liveCells "ctor" (pub s)) ctors
-  let _ = outputsOf "p" "data Other = A | B Int\nz = B 1\n"
+  let _ = outputsOf "p" """
+data Other = A | B Int
+z = B 1
+"""
   expectEach [
     (
       "the view lists the program's constructors",
@@ -1249,7 +1288,10 @@ test "a drive's outputs hold no live cell and survive a later drive" =
 
 test "a drive's outputs answer for its own main and its own effect domains" =
   let outputs = outputsOf "o" outputsSrc
-  let rejected = outputsOf "q" "bad : Int\nbad = \"x\"\n"
+  let rejected = outputsOf "q" """
+bad : Int
+bad = "x"
+"""
   expectEach [
     (
       "an Int main is not Unit",
@@ -1442,7 +1484,15 @@ test "tree arm: the seed's talk renders with the prelude's context" =
 hoverEntry : Bool -> String
 hoverEntry broken =
   let tail = if broken then "\nbad = undefinedThing + 1\n" else ""
-  "import m7.{base}\n\nexport\nlevel6 : Int\nlevel6 = base + 6\n\{tail}\nloc z = let w = z in w\n"
+  """
+import m7.{base}
+
+export
+level6 : Int
+level6 = base + 6
+\{tail}
+loc z = let w = z in w
+"""
 
 -- The report of the `m7`/`m6` project, projected by [view].
 projectReport : (TcReport -> a) ->
@@ -1454,7 +1504,11 @@ projectReport : (TcReport -> a) ->
 projectReport view rsrc csrc dir broken =
   let entry = "\{dir}/m6.mdk"
   match (
-    writeFile "\{dir}/m7.mdk" "export\nbase : Int\nbase = 1\n",
+    writeFile "\{dir}/m7.mdk" """
+export
+base : Int
+base = 1
+""",
     writeFile entry (hoverEntry broken),
   )
     (Ok _, Ok _) =>
@@ -1508,7 +1562,11 @@ hoverAnswers rsrc csrc dir =
   let entry = "\{dir}/m6.mdk"
   let src = hoverEntry True
   match (
-    writeFile "\{dir}/m7.mdk" "export\nbase : Int\nbase = 1\n",
+    writeFile "\{dir}/m7.mdk" """
+export
+base : Int
+base = 1
+""",
     writeFile entry src,
   )
     (Ok _, Ok _) => expectEach [
@@ -1542,11 +1600,22 @@ test "hover answers on a project buffer with a resolve error" = match (
 
 -- A single-file buffer with a resolve error, and one with a type error.
 resolveErrorBuffer : String
-resolveErrorBuffer = "f x = let y = x in undefinedThing + y\n\ng = putStrLn\n"
+resolveErrorBuffer = """
+f x = let y = x in undefinedThing + y
+
+g = putStrLn
+"""
 
 typeErrorBuffer : String
 typeErrorBuffer =
-  "f x = let y = x in y\n\ng = putStrLn\n\ntype_err : Int\ntype_err = True\n"
+  """
+f x = let y = x in y
+
+g = putStrLn
+
+type_err : Int
+type_err = True
+"""
 
 test "hover answers on a single-file buffer with a resolve or type error" =
   match (readFile "stdlib/runtime.mdk", readFile "stdlib/core.mdk")
@@ -1606,7 +1675,10 @@ ownDrive owned =
         ("m", desugar (parseLocated ownMod)),
         (
           "e",
-          desugar (parseLocated "import m.{useX}\nentry = useX 1\n"),
+          desugar (parseLocated """
+import m.{useX}
+entry = useX 1
+"""),
         ),
       ])
   flatMap
@@ -1644,7 +1716,11 @@ boxOwner : String -> String -> List Decl
 boxOwner visibility label =
   desugar
     (parseLocated
-      "\{visibility} data Box = Box (Unit -> <\{label}> Unit)\nexport make : Box\nmake = Box (_ => ())\n")
+      """
+\{visibility} data Box = Box (Unit -> <\{label}> Unit)
+export make : Box
+make = Box (_ => ())
+""")
 
 boxImporter : List Decl
 boxImporter = desugar (parseLocated "import dep.{Box, make}\nmain = make")

@@ -7,8 +7,7 @@
 -- here (`sqlExpr`, `literal`, `sqlIdent`, `keyword`, `symbol`, `lexeme`), not by
 -- forking them.
 --
--- Built on the `parsec` dogfood library (`parsec/lib/parser.mdk`) via a
--- cross-project dependency (see `sqlite/medaka.toml`).
+-- Built on the standard library's `parser`.
 --
 -- ## Grammar (loosest binding first — standard SQL precedence)
 --
@@ -63,14 +62,11 @@
 --   that stage 2 will need, so that `sqlExpr` never swallows the `FROM` in
 --   `SELECT a FROM t`.  A qualified name (`t.from`) is still fine — a dotted
 --   name can't collide with a keyword.
--- * **Left recursion** is handled by `chainl1` (for the binary levels) and by an
---   explicit suffix loop (`cmpSuffixes`) for the comparison / `IS NULL` level.
---   Both COMMIT once an operator has matched — `a +` / `a AND` are hard errors,
---   not a successful parse of `a` with trailing garbage.  (parsec's `chainl1` was
---   made committed for this; see findings F5.)
+-- * **Left recursion** is handled by `chain` (for the binary levels) and by a
+--   fold over `cmpSuffix*` for the comparison / `IS NULL` level.
 -- * **Recursive grammar values**: the expression levels are one recursive group
 --   (`parens` → `sqlExpr`, `notPrefix` → `notExpr`, `negAtom` → `atom`).  A
---   top-level nullary binding is a value initialised once, and `between`/`chainl1`
+--   top-level nullary binding is a value initialised once, and `between`/`chain`
 --   evaluate their parser arguments, so a level that passes the next one as an
 --   argument evaluates its own group, which `medaka check` rejects (`T-CYCLIC-VALUE`).
 --   Each level starts its `defer` block with `_ <- deferPure ()`, or reaches its
@@ -83,38 +79,47 @@
 -- real `EAgg` node.  The operand is a FULL expression, so `sum(price * qty)`
 -- works.  Only `count` may take `*`; `sum(*)` is an error.  The aggregate NAMES
 -- are deliberately NOT reserved words — `count` with no `(` after it is still an
--- ordinary column, exactly as in SQLite.  `aggCall` gets that by COMMITTING only
--- after `name (` has matched (`aggHead`), so a bare `count` backtracks cleanly to
--- `column` while `count(` commits and reports a real error inside the parens.
+-- ordinary column, exactly as in SQLite.
 --
 -- ## Deliberately out of scope
 --
--- Sub-queries (`IN (SELECT ...)`), the `LIKE ... ESCAPE '..'` clause, non-
+-- Sub-queries other than `IN (SELECT ...)`, the `LIKE ... ESCAPE '..'` clause, non-
 -- aggregate/non-scalar function calls, `GLOB`/`MATCH`/`REGEXP`, `COLLATE`,
 -- the `->`/`->>` JSON arrow operators, quoted `"identifiers"`, bare `.5` /
 -- `1.` float forms, and text→number coercion in arithmetic (`1 + '2'`).
 -- Each is a clean parse-time `Err`, never a silent wrong answer.
 
-import parsec.lib.parser.{
+import parser.{
   Parser,
-  runParser,
+  run,
   satisfy,
   char,
+  string,
   many,
-  many1,
+  some,
+  sepBy1,
+  chain,
   optional,
   choice,
-  chainl1,
+  orElse,
+  capture,
+  lookAhead,
+  takeWhile,
+  takeWhile1,
   spaces,
-  eof,
   failWith,
   attempt,
   label,
-  digit,
-  sepBy1,
-  orElse,
 }
-import lib.sqltoken.{lexeme, symbol, word, keyword, sqlIdent}
+import lib.sqltoken.{
+  lexeme,
+  symbol,
+  token,
+  word,
+  keyword,
+  sqlIdent,
+  refuse,
+}
 import lib.select.{
   SqlExpr(..),
   Compound,
@@ -126,12 +131,8 @@ import lib.select.{
   CmpOp(..),
   ArithOp(..),
 }
-import string.{
-  toUpperAscii,
-  fromChars,
-  replaceAll,
-  join,
-}
+import string.{toUpperAscii, replaceAll, join}
+import char.{isDigit}
 import float
 import int
 import bytes.{fromArrayAssumeByteDomain, toArray}
@@ -145,13 +146,11 @@ import i64
 -- `expr IN (SELECT …)` needs the SELECT grammar, which lives in lib.sqlstmt —
 -- and lib.sqlstmt imports THIS module (a one-way module dependency).  Both the
 -- PARSE and the INLINE-RENDER back-edges are therefore tied at RUN time through
--- these two holes, which lib.sqlstmt installs from its entry points.  A hole
--- read always sits inside a run-time continuation (a `map` / `=>` lambda), so
--- building any parser or renderer here never forces the sqlstmt-side value at
--- construction (which would re-enter the module cycle).  See
--- findings/sql-in-subquery.md for why a raw deferring `Parser` (the obvious
--- approach) is NOT available: parsec does not export its `Parser` / `POk`
--- constructors, so the only way to defer is through the combinators.
+-- these two holes, which lib.sqlstmt installs from its entry points.  `parser`'s
+-- `recursive` ties a knot within one definition, so it cannot reach across the
+-- two modules.  A hole read always sits inside a run-time continuation (a
+-- `deferMap` / `=>` lambda), so building any parser or renderer here never forces
+-- the sqlstmt-side value at construction (which would re-enter the module cycle).
 -- ---------------------------------------------------------------------------
 
 subqueryParserHole : Ref (Parser Compound)
@@ -210,18 +209,15 @@ subqueryParser = defer
 -- Trailing garbage is rejected rather than silently ignored:
 --
 -- > parseSqlExpr "a = 1 bogus"
--- Err "expected end of input at 6"
+-- Err "line 1, column 7: unexpected 'b', expected an operator or end of input"
 export
 parseSqlExpr : String -> Result String SqlExpr
-parseSqlExpr s = runParser topLevel s
+parseSqlExpr s = mapErr display (run topLevel s)
 
--- The whole-input parser: skip leading space, parse an expression, demand EOF.
 topLevel : Parser SqlExpr
 topLevel = defer
   _ <- spaces
-  e <- sqlExpr
-  _ <- eof
-  deferPure e
+  sqlExpr
 
 -- ---------------------------------------------------------------------------
 -- Identifiers / columns
@@ -229,42 +225,26 @@ topLevel = defer
 
 -- | A column reference — an identifier NOT followed by `(`.
 --
---   The `notCall` guard is what keeps a FUNCTION CALL from being mis-read as a
---   column.  Without it, `upper(name)` parses `upper` as a column and leaves the
---   `(` to blow up somewhere downstream with a characterless "unexpected
---   character"; worse, it means `aggCall`'s careful error (`sum(*)`) gets
---   DISCARDED, because parsec's `orElse` takes a success from a later branch
---   outright, however deep the earlier branch's failure was.  In SQL an
---   identifier immediately followed by `(` is ALWAYS a call, never a column, so
---   refusing here is safe — and it lets `atom` report which functions do exist.
+--   In SQL an identifier followed by `(` is ALWAYS a call, never a column.
+--   `atom` tries the supported calls first, so a name that reaches `column` with
+--   a `(` after it names a function this engine does not have.
 --
--- > map dumpExpr (runParser column "users.age")
+-- > mapErr display (map dumpExpr (run column "users.age"))
 -- Ok "ECol users.age"
 --
--- `column` on its own doesn't know about `aggCall`/`fnCall` (those are tried
--- FIRST in `atom`'s `choice`, so a real `upper(name)` never reaches here) — it
--- only ever sees a name `atom` has ALREADY failed to recognize as a call, so
--- its error message lists every supported function so the reader knows what
--- to write instead:
+-- The error lists every supported function, so the reader knows what to write
+-- instead:
 --
--- > runParser column "foo(name)"
--- Err "unsupported function 'foo' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported at 4"
+-- > mapErr display (run column "foo(name)")
+-- Err "line 1, column 4: unsupported function 'foo' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported"
 export
 column : Parser SqlExpr
 column = defer
   name <- sqlIdent
-  paren <- optional (char '(')
-  notCall name paren
-
--- parsec has no negative lookahead, and it does not need one HERE: seeing the `(` at
--- all means this arm is doomed, so CONSUMING it costs nothing — the parser fails
--- either way, and failing one character deeper is exactly what makes this message
--- outrank the sibling `choice` branches' shallower ones.
-notCall : String -> Option Char -> Parser SqlExpr
-notCall name None = deferPure (ECol name)
-notCall name (Some _) =
-  failWith
+  _ <- refuse
+    (char '(')
     "unsupported function '\{name}' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported"
+  deferPure (ECol name)
 
 -- ---------------------------------------------------------------------------
 -- Literals
@@ -274,43 +254,41 @@ notCall name (Some _) =
 --   string'` (with `''` as the escaped single quote), or an `X'48EX'`-style
 --   blob.
 --
--- > map dumpLiteral (runParser literal "42")
+-- > mapErr display (map dumpLiteral (run literal "42"))
 -- Ok "LInt 42"
--- > map dumpLiteral (runParser literal "-7")
+-- > mapErr display (map dumpLiteral (run literal "-7"))
 -- Ok "LInt -7"
--- > map dumpLiteral (runParser literal "3.5")
+-- > mapErr display (map dumpLiteral (run literal "3.5"))
 -- Ok "LFloat 3.5"
--- > map dumpLiteral (runParser literal "NULL")
+-- > mapErr display (map dumpLiteral (run literal "NULL"))
 -- Ok "LNull"
 --
 -- `TRUE`/`FALSE` are SQLite's boolean literals — represented as the integers
 -- `1`/`0`, exactly what `typeof(TRUE)` reports in `sqlite3`:
 --
--- > map dumpLiteral (runParser literal "TRUE")
+-- > mapErr display (map dumpLiteral (run literal "TRUE"))
 -- Ok "LInt 1"
--- > map dumpLiteral (runParser literal "false")
+-- > mapErr display (map dumpLiteral (run literal "false"))
 -- Ok "LInt 0"
 --
 -- `''` is the SQL escape for a single quote inside a string:
 --
--- > map dumpLiteral (runParser literal "'it''s'")
+-- > mapErr display (map dumpLiteral (run literal "'it''s'"))
 -- Ok "LText 'it''s'"
 --
 -- An empty string literal is legal:
 --
--- > map dumpLiteral (runParser literal "''")
+-- > mapErr display (map dumpLiteral (run literal "''"))
 -- Ok "LText ''"
 --
 -- Blob literals are hex, `X'..'` (case-insensitive `x`):
 --
--- > map dumpLiteral (runParser literal "X'4142'")
+-- > mapErr display (map dumpLiteral (run literal "X'4142'"))
 -- Ok "LBlob X'4142'"
 export
 literal : Parser Literal
 literal =
-  label
-    "expected a literal"
-    (choice [nullLit, boolLit, blobLit, numLit, textLit])
+  label "a literal" (choice [numLit, textLit, blobLit, nullLit, boolLit])
 
 -- The NULL literal.  `keyword` gives word-granularity, so a column "nullable" is safe.
 nullLit : Parser Literal
@@ -332,41 +310,27 @@ numLit : Parser Literal
 numLit =
   attempt
     (lexeme (defer
-      sgn <- optional (char '-')
-      ds <- many1 digit
-      fr <- optional fracPart
-      ex <- optional expPart
-      numFrom (signText sgn) (fromChars ds) fr ex))
+      whole <- capture (defer
+        _ <- optional (satisfy (== '-'))
+        digits)
+      rest <- capture (defer
+        _ <- optional fracPart
+        optional expPart)
+      if rest == "" then intFrom whole else floatFrom (whole ++ rest)))
 
-signText : Option Char -> String
-signText None = ""
-signText (Some _) = "-"
+digits : Parser String
+digits = label "a digit" (takeWhile1 isDigit)
 
 fracPart : Parser String
 fracPart = defer
-  _ <- char '.'
-  ds <- many1 digit
-  deferPure ".\{fromChars ds}"
+  _ <- satisfy (== '.')
+  digits
 
 expPart : Parser String
 expPart = defer
   _ <- satisfy (c => c == 'e' || c == 'E')
-  sgn <- optional (satisfy (c => c == '+' || c == '-'))
-  ds <- many1 digit
-  deferPure "e\{expSign sgn}\{fromChars ds}"
-
-expSign : Option Char -> String
-expSign None = ""
-expSign (Some c) = "\{c}"
-
-optText : Option String -> String
-optText None = ""
-optText (Some s) = s
-
--- No fraction and no exponent ⇒ Int; otherwise Float.
-numFrom : String -> String -> Option String -> Option String -> Parser Literal
-numFrom sgn ds None None = intFrom "\{sgn}\{ds}"
-numFrom sgn ds fr ex = floatFrom "\{sgn}\{ds}\{optText fr}\{optText ex}"
+  _ <- optional (satisfy (c => c == '+' || c == '-'))
+  digits
 
 -- An integer literal outside `Int` is SQLite's 64-bit range still, so it is an
 -- `LInt64` when it fits 64 bits, and malformed only past them.
@@ -382,36 +346,24 @@ floatFrom s = match Float.parse s
   Some f => deferPure (LFloat f)
   None => failWith "malformed float literal '\{s}'"
 
--- A single-quoted string; `''` is an escaped single quote.
+-- A single-quoted string.  `''` is an escaped quote, so the text is the runs
+-- without a quote, rejoined by the quotes that separated them.  Both labels name
+-- the closing quote, the one thing an unterminated string is missing.
 textLit : Parser Literal
 textLit = lexeme (defer
-  _ <- char '\''
-  cs <- many strChar
-  _ <- char '\''
-  deferPure (LText (fromChars cs)))
-
--- Inside a string: an escaped `''` (yielding one quote), else any non-quote char.
--- Order matters — `escapedQuote` must be tried first, or the closing quote would
--- end the string early.
-strChar : Parser Char
-strChar = orElse escapedQuote (satisfy (/= '\''))
-
-escapedQuote : Parser Char
-escapedQuote = attempt (defer
-  _ <- char '\''
-  _ <- char '\''
-  deferPure '\'')
+  _ <- satisfy (== '\'')
+  runs <- sepBy1 (takeWhile (/= '\'')) (label "a closing quote" (string "''"))
+  _ <- label "a closing quote" (satisfy (== '\''))
+  deferPure (LText (join "'" runs)))
 
 -- A hex blob literal: X'48656C6C6F' (or lowercase x).
 blobLit : Parser Literal
-blobLit =
-  attempt
-    (lexeme (defer
-      _ <- satisfy (c => c == 'x' || c == 'X')
-      _ <- char '\''
-      cs <- many (satisfy isHexDigit)
-      _ <- char '\''
-      blobFrom (fromChars cs)))
+blobLit = lexeme (defer
+  _ <- satisfy (c => c == 'x' || c == 'X')
+  _ <- satisfy (== '\'')
+  hex <- takeWhile isHexDigit
+  _ <- label "a hex digit or a closing quote" (satisfy (== '\''))
+  blobFrom hex)
 
 isHexDigit : Char -> Bool
 isHexDigit c =
@@ -420,7 +372,8 @@ isHexDigit c =
 blobFrom : String -> Parser Literal
 blobFrom s = match decode s
   Ok bytes => deferPure (LBlob (toArray bytes))
-  Err e => failWith "malformed blob literal: \{e}"
+  Err _ =>
+    failWith "malformed blob literal: X'\{s}' has an odd number of hex digits"
 
 -- ---------------------------------------------------------------------------
 -- The expression grammar, loosest binding outermost
@@ -429,7 +382,7 @@ blobFrom s = match decode s
 -- | A SQL expression (does NOT demand end-of-input — use `parseSqlExpr` for
 --   that).  Exported so stage 2 can drop it into a WHERE / ON / projection slot.
 --
--- > map dumpExpr (runParser sqlExpr "a = 1 AND b = 2")
+-- > mapErr display (map dumpExpr (run sqlExpr "a = 1 AND b = 2"))
 -- Ok "EAnd (EBin OpEq (ECol a) (ELit (LInt 1))) (EBin OpEq (ECol b) (ELit (LInt 2)))"
 export
 sqlExpr : Parser SqlExpr
@@ -437,43 +390,40 @@ sqlExpr = defer
   _ <- deferPure ()
   orExpr
 
+-- `p`, a parser that starts with an operator.  Every level tries its own
+-- operators after an operand, so they share one name in an error.
+operator : Parser a -> Parser a
+operator p = label "an operator" p
+
+-- The punctuation of one operator.  Unlike `symbol` it does not name itself,
+-- since `operator` names whichever level it belongs to.
+opTok : String -> Parser String
+opTok s = lexeme (string s)
+
 -- OR — loosest, left-associative.
 orExpr : Parser SqlExpr
 orExpr = defer
   _ <- deferPure ()
-  chainl1 andExpr orOp
+  chain andExpr orOp
 
 orOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-orOp = defer
-  _ <- keyword "OR"
-  deferPure EOr
+orOp = operator (deferMap (_ => EOr) (keyword "OR"))
 
 -- AND — binds tighter than OR, left-associative.
 andExpr : Parser SqlExpr
 andExpr = defer
   _ <- deferPure ()
-  chainl1 notExpr andOp
+  chain notExpr andOp
 
 andOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-andOp = defer
-  _ <- keyword "AND"
-  deferPure EAnd
+andOp = operator (deferMap (_ => EAnd) (keyword "AND"))
 
 -- NOT — binds tighter than AND but LOOSER than a comparison, so `NOT a = 1`
 -- parses as `NOT (a = 1)`.  Right-recursive (`NOT NOT x` is legal).
---
--- The `label` is load-bearing for ERROR QUALITY, not just decoration.  Both
--- branches fail AT THE SAME POSITION when the input is not an expression at all
--- (`*`, `)`, …): `notPrefix` because `NOT` doesn't match, `cmpExpr` because no
--- atom does.  `orElse` breaks that tie to the LEFT, so `notPrefix`'s RAW parsec
--- message ("unexpected character") would win over the carefully-labelled
--- "expected an expression" that `atom` produces on the right.  Re-labelling the
--- whole level restores it (a label only rewrites a zero-consumption failure, so a
--- real error deeper inside either branch still outranks it).
 notExpr : Parser SqlExpr
 notExpr = defer
   _ <- deferPure ()
-  label "expected an expression" (orElse notPrefix cmpExpr)
+  label "an expression" (orElse notPrefix cmpExpr)
 
 -- The recursive reference to `notExpr` sits in a `defer` continuation, so it is
 -- read only when the parser runs; see the header note on recursive grammar values.
@@ -484,119 +434,87 @@ notPrefix = defer
   deferPure (ENot e)
 
 -- Comparison / null-test level: an additive expression followed by zero or more
--- suffixes.  Written as an explicit left-fold loop rather than `chainl1` because
--- the two suffix shapes are not both infix (`IS NULL` is postfix).
+-- suffixes.  A fold rather than `chain` because `IS NULL` is postfix, not infix.
 cmpExpr : Parser SqlExpr
 cmpExpr = defer
   _ <- deferPure ()
   l <- addExpr
-  cmpSuffixes l
+  suffixes <- many cmpSuffix
+  deferPure (fold (e suffix => suffix e) l suffixes)
 
--- The HEAD of a comparison suffix: the `IS` keyword, a comparison operator, or
--- (optionally `NOT`-prefixed) `LIKE`/`IN`/`BETWEEN`.  Matching one COMMITS the
--- parser to the rest of the suffix (see `cmpSuffixes`).  The `Bool` on
--- `HLike`/`HIn`/`HBetween` is `True` when a suffix-position `NOT` preceded it
--- (`x NOT LIKE y`) — a DIFFERENT `NOT` from `notExpr`'s PREFIX `NOT` two
--- levels up (`NOT x = y`): by the time `cmpSuffixHead` runs, `x` has already
--- been consumed as the left operand, so seeing `NOT` here is unambiguous.
-data SuffixHead = HIs | HCmp CmpOp | HLike Bool | HIn Bool | HBetween Bool
+-- One suffix, as the function that wraps the operand to its left.  A `NOT` here
+-- (`x NOT LIKE y`) is a DIFFERENT `NOT` from `notExpr`'s PREFIX `NOT` two levels
+-- up (`NOT x = y`): the left operand has already been read.
+cmpSuffix : Parser (SqlExpr -> SqlExpr)
+cmpSuffix = defer
+  _ <- deferPure ()
+  operator (choice [nullSuffix, compareSuffix, negatableSuffix])
 
--- `cmpSuffixes` is a FUNCTION (it takes the accumulated left operand), so its
--- self-recursion is ordinary function recursion — no cyclic-value hazard.
---
--- COMMITTED LOOP.  We `optional` only the suffix HEAD (the `IS`, or the `=`);
--- once a head matches, the rest of the suffix is MANDATORY, with no `pure l`
--- fallback underneath it.  That is what lets `a = ` blame the missing operand at
--- column 4 instead of shrugging and reporting "expected end of input at 2" —
--- a fallback that SUCCEEDS discards whatever deep failure was found beneath it
--- (findings F5), so the fix is to not offer the fallback once we know an operand
--- is required.
-cmpSuffixes : SqlExpr -> Parser SqlExpr
-cmpSuffixes l = defer
-  h <- optional cmpSuffixHead
-  cmpSuffixTail l h
-
-cmpSuffixHead : Parser SuffixHead
-cmpSuffixHead = choice [
-  deferMap (_ => HIs) (keyword "IS"),
-  negatedSuffixHead,
-  deferMap (_ => HLike False) (keyword "LIKE"),
-  deferMap (_ => HIn False) (keyword "IN"),
-  deferMap (_ => HBetween False) (keyword "BETWEEN"),
-  deferMap HCmp cmpOp,
-]
-
--- `NOT LIKE` / `NOT IN` / `NOT BETWEEN`.  Once `NOT` itself matches (a clean,
--- non-consuming failure otherwise — `keyword` is internally `attempt`-wrapped,
--- so a plain `x = 1` never even tries this branch), one of the three keywords
--- is MANDATORY: `x NOT foo` is a real error, not a silent fallback.
-negatedSuffixHead : Parser SuffixHead
-negatedSuffixHead = defer
-  _ <- keyword "NOT"
-  negatedSuffixTail
-
-negatedSuffixTail : Parser SuffixHead
-negatedSuffixTail = choice [
-  deferMap (_ => HLike True) (keyword "LIKE"),
-  deferMap (_ => HIn True) (keyword "IN"),
-  deferMap (_ => HBetween True) (keyword "BETWEEN"),
-]
-
-cmpSuffixTail : SqlExpr -> Option SuffixHead -> Parser SqlExpr
-cmpSuffixTail l None = deferPure l
-cmpSuffixTail l (Some HIs) = defer
-  n <- optional (keyword "NOT")
+nullSuffix : Parser (SqlExpr -> SqlExpr)
+nullSuffix = defer
+  _ <- keyword "IS"
+  neg <- optional (keyword "NOT")
   _ <- keyword "NULL"
-  cmpSuffixes (nullTest n l)
-cmpSuffixTail l (Some (HCmp op)) = defer
+  deferPure (if isSome neg then ENotNull else EIsNull)
+
+compareSuffix : Parser (SqlExpr -> SqlExpr)
+compareSuffix = defer
+  op <- cmpOp
   r <- addExpr
-  cmpSuffixes (EBin op l r)
-cmpSuffixTail l (Some (HLike neg)) = defer
-  p <- addExpr
-  cmpSuffixes (negateIf neg (ELike l p))
--- After `IN (` the tail is EITHER a subquery (`SELECT …`, possibly a compound) or
--- the existing value list (`1, 2, 3`).  `inSubqueryTail` is tried first: its
--- `subqueryParser` begins with an `attempt`-wrapped `keyword "SELECT"`, so on a
--- value list it fails WITHOUT consuming and `orElse` falls cleanly to
--- `inValuesTail`.  A `SELECT` present-but-broken commits and its deeper failure
--- wins parsec's farthest-failure race.
-cmpSuffixTail l (Some (HIn neg)) = defer
+  deferPure (l => EBin op l r)
+
+-- `[NOT] LIKE`, `[NOT] IN` or `[NOT] BETWEEN`.
+negatableSuffix : Parser (SqlExpr -> SqlExpr)
+negatableSuffix = defer
+  neg <- optional (keyword "NOT")
+  suffix <- choice [likeSuffix, inSuffix, betweenSuffix]
+  deferPure (l => negateIf (isSome neg) (suffix l))
+
+likeSuffix : Parser (SqlExpr -> SqlExpr)
+likeSuffix = defer
+  _ <- keyword "LIKE"
+  pat <- addExpr
+  deferPure (l => ELike l pat)
+
+-- After `IN (` comes either a subquery or a value list.
+inSuffix : Parser (SqlExpr -> SqlExpr)
+inSuffix = defer
+  _ <- keyword "IN"
   _ <- symbol "("
-  node <- orElse (inSubqueryTail l) (inValuesTail l)
-  cmpSuffixes (negateIf neg node)
+  members <- orElse inSubquery inValues
+  _ <- symbol ")"
+  deferPure members
+
 -- `BETWEEN lo AND hi` desugars HERE to `lo <= x AND x <= hi` (exactly SQLite's
 -- own definition — see the `SqlExpr` doc comment in `lib.select`), so no
 -- `EBetween` node exists and the rest of the pipeline (render/eval/rewrite)
 -- needs no new cases for it.
-cmpSuffixTail l (Some (HBetween neg)) = defer
+betweenSuffix : Parser (SqlExpr -> SqlExpr)
+betweenSuffix = defer
+  _ <- keyword "BETWEEN"
   lo <- addExpr
   _ <- keyword "AND"
   hi <- addExpr
-  cmpSuffixes (negateIf neg (EAnd (EBin OpGe l lo) (EBin OpLe l hi)))
+  deferPure (l => EAnd (EBin OpGe l lo) (EBin OpLe l hi))
 
--- `IN ( SELECT … )` — a non-correlated subquery.  `subqueryParser` defers to the
--- statement parser's compound-query grammar (installed via `setSubqueryParser`),
--- so `IN (SELECT … UNION SELECT …)` works too.
-inSubqueryTail : SqlExpr -> Parser SqlExpr
-inSubqueryTail l = defer
+-- A non-correlated subquery, `SELECT …` or a compound of them.  The `SELECT` is
+-- checked before the hole is read, so without lib.sqlstmt a value list never
+-- meets the hole's refusal.
+inSubquery : Parser (SqlExpr -> SqlExpr)
+inSubquery = defer
+  _ <- lookAhead (keyword "SELECT")
   q <- subqueryParser
-  _ <- symbol ")"
-  deferPure (EInSubquery l q)
+  deferPure (l => EInSubquery l q)
 
--- `IN ( v1, .., vn )` — the existing value-list form.
-inValuesTail : SqlExpr -> Parser SqlExpr
-inValuesTail l = defer
+inValues : Parser (SqlExpr -> SqlExpr)
+inValues = defer
+  _ <- deferPure ()
   vs <- sepBy1 sqlExpr (symbol ",")
-  _ <- symbol ")"
-  deferPure (EIn l vs)
+  deferPure (l => EIn l vs)
 
 negateIf : Bool -> SqlExpr -> SqlExpr
 negateIf True e = ENot e
 negateIf False e = e
-
-nullTest : Option Unit -> SqlExpr -> SqlExpr
-nullTest None = EIsNull
-nullTest (Some _) = ENotNull
 
 -- The comparison operators.  LONGEST FIRST: `<=` before `<`, `<>` before `<`,
 -- `==` before `=`, or the shorter token would win and strand the second char.
@@ -614,46 +532,48 @@ cmpOp = choice [
 
 cmpTok : String -> CmpOp -> Parser CmpOp
 cmpTok s op = defer
-  _ <- symbol s
+  _ <- opTok s
   deferPure op
 
 -- Additive — left-associative.
 addExpr : Parser SqlExpr
 addExpr = defer
   _ <- deferPure ()
-  chainl1 mulExpr addOp
+  chain mulExpr addOp
 
 addOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-addOp = choice [arithTok "+" AAdd, arithTok "-" ASub]
+addOp = operator (choice [arithTok "+" AAdd, arithTok "-" ASub])
 
 -- Multiplicative — left-associative.
 mulExpr : Parser SqlExpr
 mulExpr = defer
   _ <- deferPure ()
-  chainl1 concatExpr mulOp
+  chain concatExpr mulOp
 
 mulOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-mulOp = choice [arithTok "*" AMul, arithTok "/" ADiv, arithTok "%" AMod]
+mulOp =
+  operator (choice [arithTok "*" AMul, arithTok "/" ADiv, arithTok "%" AMod])
 
 -- `||` concatenation — binds TIGHTER than `* / %` (see the module header's
 -- precedence note), left-associative.
 concatExpr : Parser SqlExpr
 concatExpr = defer
   _ <- deferPure ()
-  chainl1 atom concatOp
+  chain atom concatOp
 
 concatOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-concatOp = defer
-  _ <- symbol "||"
-  -- WORKAROUND(B1w): eta-expanded, NOT bare `EConcat`. The partially-applied-
-  -- constructor miscompile was fixed in the LLVM backend (main `ced6342d`) but
-  -- NOT in the WasmGC one — point-free here makes `--target wasm` fail to emit.
-  -- Revert only when B1 is fixed in BOTH backends.
-  deferPure (l r => EConcat l r)
+concatOp = operator
+  (defer
+    _ <- opTok "||"
+    -- WORKAROUND(B1w): eta-expanded, NOT bare `EConcat`. The partially-applied-
+    -- constructor miscompile was fixed in the LLVM backend (main `ced6342d`) but
+    -- NOT in the WasmGC one — point-free here makes `--target wasm` fail to emit.
+    -- Revert only when B1 is fixed in BOTH backends.
+    deferPure (l r => EConcat l r))
 
 arithTok : String -> ArithOp -> Parser (SqlExpr -> SqlExpr -> SqlExpr)
 arithTok s op = defer
-  _ <- symbol s
+  _ <- opTok s
   -- WORKAROUND(B1w): eta-expanded, NOT bare `EArith op`. See above — native is
   -- fixed, WasmGC is not. Revert only when B1 is fixed in BOTH backends.
   deferPure (l r => EArith op l r)
@@ -664,18 +584,17 @@ arithTok s op = defer
 -- ORDER MATTERS.  `literal` is tried before `column` so that `X'41'` is a blob
 -- rather than a column named `X` (and so `TRUE`/`FALSE` are read as literals,
 -- not attempted as columns — though `column` would reject them anyway, being
--- reserved words); `literal` backtracks cleanly when it isn't one (parsec's
--- `orElse` re-runs the alternative from the ORIGINAL position), so a column
--- actually named `x` still parses.  `caseExpr` sits before `aggCall`/`fnCall`
+-- reserved words); a column actually named `x` still parses, since a failed
+-- alternative reads nothing.  `caseExpr` sits before `aggCall`/`fnCall`
 -- since `CASE` is a reserved word (no ambiguity, but keeps the reserved-word
--- constructs grouped).  `aggCall`/`fnCall` sit before `column` for the same
--- reason as always: `count`/`length`/etc. are NOT reserved words, so `column`
--- would happily eat the name and strand the `(`.
+-- constructs grouped).  `aggCall`/`fnCall` sit before `column` because
+-- `count`/`length`/etc. are NOT reserved words, and `column` refuses any name
+-- with a `(` after it.
 atom : Parser SqlExpr
 atom = defer
   _ <- deferPure ()
   label
-    "expected an expression"
+    "an expression"
     (choice [parens, litAtom, negAtom, caseExpr, aggCall, fnCall, column])
 
 -- The recursive reference to `sqlExpr` is in a `defer` continuation.  Written as
@@ -710,24 +629,24 @@ negAtom = defer
 --   shape).  A NULL/UNKNOWN `WHEN` condition is treated as not-taken (`CASE
 --   WHEN NULL THEN 'a' ELSE 'b' END` is `'b'`, verified against `sqlite3`).
 --
--- > map dumpExpr (runParser caseExpr "CASE WHEN a > 1 THEN 'x' ELSE 'y' END")
+-- > mapErr display (map dumpExpr (run caseExpr "CASE WHEN a > 1 THEN 'x' ELSE 'y' END"))
 -- Ok "ECase [((EBin OpGt (ECol a) (ELit (LInt 1))), (ELit (LText 'x')))] (Some (ELit (LText 'y')))"
 --
 -- No ELSE ⇒ `None` (falls through to NULL at evaluation time):
 --
--- > map dumpExpr (runParser caseExpr "CASE WHEN a > 1 THEN 'x' END")
+-- > mapErr display (map dumpExpr (run caseExpr "CASE WHEN a > 1 THEN 'x' END"))
 -- Ok "ECase [((EBin OpGt (ECol a) (ELit (LInt 1))), (ELit (LText 'x')))] None"
 --
 -- The SIMPLE form desugars its subject into an `=` on every WHEN branch:
 --
--- > map dumpExpr (runParser caseExpr "CASE a WHEN 1 THEN 'one' WHEN 2 THEN 'two' END")
+-- > mapErr display (map dumpExpr (run caseExpr "CASE a WHEN 1 THEN 'one' WHEN 2 THEN 'two' END"))
 -- Ok "ECase [((EBin OpEq (ECol a) (ELit (LInt 1))), (ELit (LText 'one'))), ((EBin OpEq (ECol a) (ELit (LInt 2))), (ELit (LText 'two')))] None"
 export
 caseExpr : Parser SqlExpr
 caseExpr = defer
   _ <- keyword "CASE"
   subj <- optional addExpr
-  whens <- many1 whenThen
+  whens <- some whenThen
   els <- optional elseClause
   _ <- keyword "END"
   buildCase subj whens els
@@ -766,45 +685,45 @@ simpleWhen subj (v, r) = (EBin OpEq subj v, r)
 --   validated HERE, at parse time, so a wrong-arity call is a clean parse
 --   error rather than reaching the evaluator.
 --
--- > map dumpExpr (runParser fnCall "upper(name)")
+-- > mapErr display (map dumpExpr (run fnCall "upper(name)"))
 -- Ok "EFn UPPER [ECol name]"
--- > map dumpExpr (runParser fnCall "substr(name, 1, 3)")
+-- > mapErr display (map dumpExpr (run fnCall "substr(name, 1, 3)"))
 -- Ok "EFn SUBSTR [ECol name, ELit (LInt 1), ELit (LInt 3)]"
--- > map dumpExpr (runParser fnCall "ifnull(a, b)")
+-- > mapErr display (map dumpExpr (run fnCall "ifnull(a, b)"))
 -- Ok "ECoalesce [ECol a, ECol b]"
 --
 -- A known name with the wrong arity is a clean error, not a crash:
 --
--- > runParser fnCall "upper(a, b)"
--- Err "UPPER(...) expects exactly 1 argument at 11"
+-- > mapErr display (run fnCall "upper(a, b)")
+-- Err "line 1, column 11: UPPER(...) expects exactly 1 argument"
 --
 -- An unknown name is NOT consumed here — it falls through to `column` in
--- `atom`'s `choice`, which reports the "unsupported function" error (see
--- `notCall`) with the FULL list of what IS supported.
+-- `atom`'s `choice`, which reports the "unsupported function" error with the
+-- FULL list of what IS supported.
 export
 fnCall : Parser SqlExpr
 fnCall = defer
   name <- fnHead
   args <- sepBy1 sqlExpr (symbol ",")
+  -- The arity is judged at the `)`, so a list that breaks off earlier is
+  -- reported as broken rather than as short.
+  _ <- lookAhead (symbol ")")
+  call <- fnFromArgs name args
   _ <- symbol ")"
-  fnFromArgs name args
+  deferPure call
 
--- The COMMITTING head: a KNOWN scalar-function name IMMEDIATELY followed by
--- `(`.  Wrapped in `attempt`, exactly like `aggHead` — an unknown name (or a
--- known one used bare) rewinds cleanly to position 0.
+-- A KNOWN scalar-function name, upper-cased, and the `(` after it.  `attempt`
+-- because a known name used bare is a column.
 fnHead : Parser String
 fnHead = attempt (defer
-  w <- lexeme word
-  name <- scalarFnName w
+  name <- token "a scalar function" scalarFnName word
   _ <- symbol "("
   deferPure name)
 
-scalarFnName : String -> Parser String
+scalarFnName : String -> Option String
 scalarFnName w =
-  if isScalarFnName (toUpperAscii w) then
-    deferPure (toUpperAscii w)
-  else
-    failWith "not a scalar function"
+  let name = toUpperAscii w
+  if isScalarFnName name then Some name else None
 
 isScalarFnName : String -> Bool
 isScalarFnName name = elem name [
@@ -853,20 +772,20 @@ fnFromArgs name _ = failWith "internal: unknown scalar function '\{name}'"
 --   `*` is accepted ONLY by `count` (that is SQL's rule, and the ADT's: `EAgg fn
 --   None` is only meaningful for `FnCount`).
 --
--- > map dumpExpr (runParser aggCall "count(*)")
+-- > mapErr display (map dumpExpr (run aggCall "count(*)"))
 -- Ok "EAgg FnCount None"
--- > map dumpExpr (runParser aggCall "sum(price * qty)")
+-- > mapErr display (map dumpExpr (run aggCall "sum(price * qty)"))
 -- Ok "EAgg FnSum (Some (EArith AMul (ECol price) (ECol qty)))"
 --
 -- Case-insensitive, like every other keyword:
 --
--- > map dumpExpr (runParser aggCall "MAX(t.age)")
+-- > mapErr display (map dumpExpr (run aggCall "MAX(t.age)"))
 -- Ok "EAgg FnMax (Some (ECol t.age))"
 --
 -- Only `count` may take `*`:
 --
--- > runParser aggCall "sum(*)"
--- Err "expected an expression at 4"
+-- > mapErr display (run aggCall "sum(*)")
+-- Err "line 1, column 5: unexpected '*', expected an expression"
 export
 aggCall : Parser SqlExpr
 aggCall = defer
@@ -875,22 +794,13 @@ aggCall = defer
   _ <- symbol ")"
   deferPure (EAgg fn operand)
 
--- The COMMITTING head: an aggregate name IMMEDIATELY followed by `(`.  Wrapped
--- in `attempt`, so `count` used as an ordinary column name rewinds to position 0
--- and falls through to `column` in `atom`'s `choice`.  Once the head HAS matched,
--- the operand and the `)` are mandatory and their failures propagate (they are
--- deeper than `column`'s, so parsec's farthest-failure rule keeps them).
+-- An aggregate name and the `(` after it.  `attempt` because `count` with no `(`
+-- is an ordinary column.
 aggHead : Parser AggFn
 aggHead = attempt (defer
-  w <- lexeme word
-  fn <- aggFnOf w
+  fn <- token "an aggregate function" (lookupAggFn << toUpperAscii) word
   _ <- symbol "("
   deferPure fn)
-
-aggFnOf : String -> Parser AggFn
-aggFnOf w = match lookupAggFn (toUpperAscii w)
-  Some fn => deferPure fn
-  None => failWith "expected an aggregate function name"
 
 -- | The `AggFn` an (already upper-cased) word names, if any.
 --
@@ -1148,13 +1058,13 @@ dumpCaseElse (Some e) = "(Some (\{dumpExpr e}))"
 
 -- | An unambiguous constructor dump of a `Literal`.
 --
--- > map dumpLiteral (runParser literal "-7")
+-- > mapErr display (map dumpLiteral (run literal "-7"))
 -- Ok "LInt -7"
--- > map dumpLiteral (runParser literal "3.5")
+-- > mapErr display (map dumpLiteral (run literal "3.5"))
 -- Ok "LFloat 3.5"
--- > map dumpLiteral (runParser literal "'it''s'")
+-- > mapErr display (map dumpLiteral (run literal "'it''s'"))
 -- Ok "LText 'it''s'"
--- > map dumpLiteral (runParser literal "X'4142'")
+-- > mapErr display (map dumpLiteral (run literal "X'4142'"))
 -- Ok "LBlob X'4142'"
 export
 dumpLiteral : Literal -> String

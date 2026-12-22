@@ -1,5 +1,5 @@
 # META
-source_lines=1708
+source_lines=1700
 stages=DESUGAR,MARK
 # SOURCE
 -- Binding-owned effect equations. Operational lower bounds and compatibility
@@ -142,14 +142,6 @@ newSolver _ = SummarySolver { essStack = Ref [], essRoot = Ref [] }
 export
 hasSummaryScope : SummarySolver c -> Bool
 hasSummaryScope solver = isNonEmptyL solver.essStack.value
-
--- Whether the innermost open scope holds an authority obligation: one recorded
--- in it, or one an inner scope handed out to it.
-export
-scopeHasAuthorities : SummarySolver c -> Bool
-scopeHasAuthorities solver = match solver.essStack.value
-  scope :: _ => isNonEmptyL scope.essAuthorities.value
-  [] => False
 
 export
 openSummaryScope : SummarySolver c -> Int -> Int -> Unit
@@ -1734,8 +1726,6 @@ relationProven escape rel =
 (DFunDef false "newSolver" (PWild) (ERecordCreate "SummarySolver" ((fa "essStack" (EApp (EVar "Ref") (EListLit))) (fa "essRoot" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "hasSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
 (DFunDef false "hasSummaryScope" ((PVar "solver")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value")))
-(DTypeSig true "scopeHasAuthorities" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
-(DFunDef false "scopeHasAuthorities" ((PVar "solver")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (arm (PList) () (EVar "False"))))
 (DTypeSig true "openSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "openSummaryScope" ((PVar "solver") (PVar "owner") (PVar "level")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essStack")) (EBinOp "::" (ERecordCreate "SummaryScope" ((fa "essOwner" (EVar "owner")) (fa "essEffvarFloor" (EVar "owner")) (fa "essLevel" (EVar "level")) (fa "essNodes" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essExistentials" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essAllowances" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essRelations" (EApp (EVar "Ref") (EListLit))) (fa "essAuthorities" (EApp (EVar "Ref") (EListLit))))) (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value"))))
 (DTypeSig false "currentScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyApp (TyCon "SummaryScope") (TyVar "c"))))
@@ -1953,8 +1943,6 @@ relationProven escape rel =
 (DFunDef false "newSolver" (PWild) (ERecordCreate "SummarySolver" ((fa "essStack" (EApp (EVar "Ref") (EListLit))) (fa "essRoot" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "hasSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
 (DFunDef false "hasSummaryScope" ((PVar "solver")) (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value")))
-(DTypeSig true "scopeHasAuthorities" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyCon "Bool")))
-(DFunDef false "scopeHasAuthorities" ((PVar "solver")) (EMatch (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EVar "isNonEmptyL") (EFieldAccess (EFieldAccess (EVar "scope") "essAuthorities") "value"))) (arm (PList) () (EVar "False"))))
 (DTypeSig true "openSummaryScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))
 (DFunDef false "openSummaryScope" ((PVar "solver") (PVar "owner") (PVar "level")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "solver") "essStack")) (EBinOp "::" (ERecordCreate "SummaryScope" ((fa "essOwner" (EVar "owner")) (fa "essEffvarFloor" (EVar "owner")) (fa "essLevel" (EVar "level")) (fa "essNodes" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essExistentials" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essAllowances" (EApp (EVar "Ref") (EVar "M.empty"))) (fa "essRelations" (EApp (EVar "Ref") (EListLit))) (fa "essAuthorities" (EApp (EVar "Ref") (EListLit))))) (EFieldAccess (EFieldAccess (EVar "solver") "essStack") "value"))))
 (DTypeSig false "currentScope" (TyFun (TyApp (TyCon "SummarySolver") (TyVar "c")) (TyApp (TyCon "SummaryScope") (TyVar "c"))))

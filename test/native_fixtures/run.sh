@@ -208,6 +208,10 @@ Ok granted
 Ok (echo cfg/a.txt)
 Ok granted
 [Ok granted]"
+grant_case aliased_method "Ok granted
+Ok grantedgranted
+Ok granted
+Ok (echo cfg/a.txt)"
 grant_case partial_write "Ok ()
 Ok x
 Ok ()"
@@ -255,7 +259,7 @@ confine_untouched() {
 # runs there too, with the same expected output.  It needs the wasm emitter
 # (test/wasm/build_wasm_oracle.sh) and node; without them the arm is reported
 # NOT RUN, and with MEDAKA_REQUIRE_WASM=1 that is a failure.
-CONFINE_WASM=' open_main async_main composed_slot reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound lossy_names error_codes nul_names entry_exists exact_link '
+CONFINE_WASM=' open_main async_main composed_slot called_at_row reentered_bound stored_slot slash_link rename_link planted_exact planted_dirs alias_method cwd join exists_panic dependency_method/main redeclared_extern/main method_named_readfile/main bounded_recursion declared_bound_read fs_family append_file names paths make_dir remove_file remove_dir fsync file_mode write_file_mode shapes indexed_head user_file_labels pattern_binder grant_bound_joins declared_bound io_beside_bound lossy_names error_codes nul_names entry_exists exact_link '
 WASM_EMIT="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 wasm_ok=1
 if [ ! -x "$WASM_EMIT" ] || ! command -v node >/dev/null 2>&1; then
@@ -325,6 +329,12 @@ make existing: EEXIST
 refused: ENOTCAPABLE
 wrote: Ok
 not utf-8: EILSEQ"
+# `IO` beside a narrow file atom is the whole domain, so only the row without it bounds.
+confine_case io_beside_bound . "main: Ok
+declared: Ok
+callback: Ok
+stored: Ok
+narrow: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]" interp
 # The read-side twin of declared_bound, written with externs wasm lowers: nested
 # bounds, a helper, a delayed and a stored callback, mode independence, and a
 # bound re-entered by non-tail recursion.
@@ -356,7 +366,10 @@ open index: Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]
 inside: Ok"
 # A slot can get its shape after the function is met: a type variable a later
 # argument settles, or the element type a literal's members and a cons's head
-# are joined at.  The function is bound by the arrow the slot ends with.
+# are joined at.  The function is bound by the arrow the slot ends with, and a
+# field written as a pun is such a slot.  A bound is placed on that function
+# alone: a record that begins with it, a section's operand and an annotated
+# parameter keep their own values.
 bounded="Err ENOTCAPABLE: cfg/link/a.txt $outside [\"cfg/*\"]"
 confine_case stored_slot . "main reads outside: Ok
 pushed: $bounded
@@ -367,6 +380,12 @@ arrayed: $bounded
 chosen: $bounded
 slotted: $bounded
 placed: $bounded
+punned: $bounded
+all punned: $bounded
+repunned: $bounded
+copied
+sectioned: Ok
+annotated: Ok
 inside: Ok" interp
 confine_case declared_bound . "direct: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
 dotdot: Err ENOTCAPABLE: cfg/link/../stolen.txt $outside [\"cfg/link/*\"]
@@ -672,7 +691,96 @@ backward: $slot_refusal
 chained: $slot_refusal
 lambda: $slot_refusal
 piped: $slot_refusal" interp
+# A call runs inside the bound of the row it is called at, so a function stored
+# before a caller chose that row is still held by it, and so is one whose row has
+# a tail nobody instantiates.
+confine_case called_at_row . "outer: Ok
+own row: Ok
+stored: $slot_refusal | Ok
+partial: $slot_refusal | Ok
+async: $slot_refusal | Ok
+tail here: $slot_refusal
+tail in a function: $slot_refusal
+lambda: $slot_refusal
+granted head: $slot_refusal
+piped: $slot_refusal" interp
+confine_case deep_recursion . "loop inside: Ok
+loop outside: $slot_refusal
+signed inside: Ok
+signed outside: $slot_refusal
+pair inside: Ok
+pair outside: $slot_refusal
+local inside: Ok
+local outside: $slot_refusal"
 confine_case async_main . "$entry_bound" interp
+confine_case group_member . "member: $slot_refusal
+signed member: $slot_refusal
+returned: $slot_refusal
+composed: $slot_refusal" interp
+confine_case nullary_method . "outer: Ok
+own write: Ok ()
+impl: $slot_refusal
+write: Err ENOTCAPABLE: cfg/link/stolen.txt $outside [\"cfg/*\"]
+default: $slot_refusal
+signed: $slot_refusal
+unsigned: $slot_refusal
+inside: 0" interp
+confine_case given_away . "outer: Ok
+tuple: $slot_refusal
+matched: $slot_refusal
+list: $slot_refusal
+ref: $slot_refusal
+ref write: $slot_refusal
+record: $slot_refusal
+through: $slot_refusal
+loop: $slot_refusal
+state loop: $slot_refusal"
+confine_case bound_order . "bounded: 1
+bounded: 101
+plain: 101
+both: 402
+piped: 101
+head: 101" interp
+confine_case local_function_first . "other granted
+other granted" interp
+confine_case stream_refusal . '("ENOTCAPABLE", "ENOTCAPABLE")'
+# Only a built binary starts a child process.
+confine_case link_after_entry . "during: Err ENOTCAPABLE: new/a.txt $outside [\"new/*\"]
+next entry: Ok" native
+confine_case descriptor_text . "refused
+Ok
+refused" interp
+# Another process's file tree is reached by a path whose text names a place in
+# this one.  Making such a process takes a mount namespace, which a machine may
+# refuse; the arm is then NOT RUN.
+if unshare -m true 2>/dev/null; then
+  tree="${TMPDIR:-/tmp}/medaka_foreign_$$"
+  confine_tree "$tree"
+  mkdir "$tree/cfg/priv"
+  (cd "$tree" && exec unshare -m sh -c 'mount -t tmpfs -o size=1m none cfg/priv && echo elsewhere > cfg/priv/n.txt && echo $$ > cfg/pid.new && mv cfg/pid.new cfg/pid && exec sleep 60') &
+  holder=$!
+  tries=0
+  while [ ! -s "$tree/cfg/pid" ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+  (cd "$FIX" && "$M" build "$CONFINE/foreign_root.mdk" -o "$tree/bin" >/dev/null 2>&1)
+  detail=""
+  want="a file there: refused
+a new name there: refused
+a link with a descriptor's text: refused"
+  for engine in vm eval build; do
+    rm -rf "$tree/cfg/a:[" "$tree/cfg/l"
+    case "$engine" in
+      build) out="$(cd "$tree" && ./bin 2>&1)" ;;
+      *) out="$(cd "$tree" && "$M" run --engine="$engine" "$CONFINE/foreign_root.mdk" 2>/dev/null)" ;;
+    esac
+    [ "$out" = "$want" ] || detail="$detail $engine printed [$out];"
+  done
+  kill "$holder" 2>/dev/null
+  wait "$holder" 2>/dev/null
+  rm -rf "$tree"
+  if [ -z "$detail" ]; then ok confine_foreign_root; else bad confine_foreign_root "$detail"; fi
+else
+  echo "NOT RUN confine_foreign_root: this machine gives no mount namespace"
+fi
 # A run held to a policy is bounded by the policy's file elements as real
 # paths. policy_bound's row names the link, so it fits the policy as text; run
 # with no policy, its own bound is where the link leads.

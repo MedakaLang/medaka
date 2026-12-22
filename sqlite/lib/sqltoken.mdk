@@ -3,25 +3,45 @@
 --   and keyword parsing (`word`, `keyword`, `sqlIdent`), and the reserved-word
 --   table (`isReserved`).
 --
--- AST-free by design: this module imports only `parsec` and `string`, never
+-- AST-free by design: this module imports only the standard library, never
 -- `lib.select`, so it can sit BELOW `lib.select` in the import graph.
 -- `lib.sqlparse` (the expression parser, which does depend on `lib.select`)
 -- and `lib.schemadef` (the `CREATE TABLE` model) both build on these
 -- primitives without needing each other's AST.
-import parsec.lib.parser.{
+--
+-- ## Error discipline
+--
+-- `parser` reports the failure that got FARTHEST into the input, counting the
+-- ones inside alternatives it abandoned, and merges everything expected at that
+-- position.  Three habits keep the merged list readable, here and in the modules
+-- built on this one:
+--
+--   * Every token is labelled with what a reader would call it and fails at its
+--     own START (`attempt`), so half a token never outranks a real failure.
+--   * A character that MAY extend a token already read (the `.` of `t.a`, the
+--     exponent of a number) is tried with `satisfy`, which names nothing as
+--     expected, so it does not clutter the error of whatever comes next.
+--   * An unsupported construct is refused with `refuse` / `refuseWord`, whose
+--     message replaces the expectations at the construct's first character.
+
+import parser.{
   Parser,
-  runParser,
+  run,
   satisfy,
-  char,
   string,
-  many,
+  choice,
+  orElse,
   optional,
+  capture,
+  lookAhead,
+  notFollowedBy,
+  takeWhile,
   spaces,
   failWith,
   attempt,
   label,
 }
-import string.{toUpperAscii, fromChars}
+import string.{toUpperAscii}
 import char.{isAlphaAscii, isAlphaNumAscii}
 
 -- ---------------------------------------------------------------------------
@@ -41,20 +61,35 @@ lexeme p = defer
 
 -- | Match an exact punctuation token (`(`, `<=`, `+`, …), then trailing space.
 --
---   `attempt` rewinds a failed multi-character match (e.g. `<=` against `< 3`)
---   back to the token's START, so half-matching a two-character operator can't
---   masquerade as deep progress and hijack parsec's farthest-failure error
---   selection.  `label` then supplies the message — and because `attempt` has
---   already pulled the failure position back to the start, the label always
---   applies (`label` only rewrites a failure that consumed nothing).
---
--- > runParser (symbol "<=") "<=  x"
+-- > mapErr display (run (symbol "<=") "<=  ")
 -- Ok "<="
--- > runParser (symbol ")") "x"
--- Err "expected ')' at 0"
+-- > mapErr display (run (symbol ")") "x")
+-- Err "line 1, column 1: unexpected 'x', expected ')'"
 export
 symbol : String -> Parser String
-symbol s = label "expected '\{s}'" (attempt (lexeme (string s)))
+symbol s = label "'\{s}'" (lexeme (string s))
+
+-- | The token `p` reads, translated by `pick`, then trailing space.  Where
+--   `pick` gives `None` the token is not the wanted one, and the parser fails at
+--   the token's first character, expecting `name`.
+--
+-- > mapErr display (run (token "a flag" (w => if w == "on" then Some True else None) word) "on ")
+-- Ok True
+-- > mapErr display (run (token "a flag" (w => if w == "on" then Some True else None) word) "off")
+-- Err "line 1, column 1: unexpected 'o', expected a flag"
+export
+token : String -> (a -> Option b) -> Parser a -> Parser b
+token name pick p =
+  label
+    name
+    (attempt
+      (defer
+        x <- lexeme p
+        match pick x
+          Some y => deferPure y
+          -- No alternatives: a failure that carries no message of its own, so
+          -- `name` is all the error says.
+          None => choice []))
 
 -- Characters that may START an identifier: a letter or `_`.
 identStart : Char -> Bool
@@ -65,23 +100,17 @@ identChar : Char -> Bool
 identChar c = isAlphaNumAscii c || c == '_'
 
 -- | One identifier-shaped word: no trailing-space consumption, no reserved-word
---   check.  Exported for the statement parser, which uses it to NAME whatever
---   unconsumed SQL is left over ("unsupported SQL: 'UNION'") instead of reporting
---   a bare "expected end of input".
+--   check, and nothing named as expected.
 --
--- (`runParser` does NOT demand end-of-input, so a `word` stops at the first
--- non-identifier character and the rest is simply left unconsumed.)
---
--- > runParser word "users.age"
--- Ok "users"
--- > runParser (lexeme word) "SELECT  "
+-- > mapErr display (run word "users_2")
+-- Ok "users_2"
+-- > mapErr display (run (lexeme word) "SELECT  ")
 -- Ok "SELECT"
 export
 word : Parser String
-word = defer
-  c <- satisfy identStart
-  cs <- many (satisfy identChar)
-  deferPure (fromChars (c :: cs))
+word = capture (defer
+  _ <- satisfy identStart
+  takeWhile identChar)
 
 -- ---------------------------------------------------------------------------
 -- Keywords
@@ -94,12 +123,12 @@ word = defer
 --
 --   `TRUE`/`FALSE` are reserved even though `literal` now parses them directly
 --   (as `LInt 1`/`LInt 0`) — reserving them still matters so that a column
---   literally named `true` is a clean "reserved word" error rather than a
---   silent ambiguity between "the literal" and "a column of that name".
+--   literally named `true` is refused rather than a silent ambiguity between
+--   "the literal" and "a column of that name".
 --
 --   `LIKE`/`IN`/`BETWEEN`/`CASE`/`WHEN`/`THEN`/`ELSE`/`END` are reserved for
 --   the same reason `AND`/`OR`/`NOT`/`IS` are: each is consumed as a KEYWORD
---   by the expression grammar (`cmpSuffixHead`, `caseExpr`), so a bare column
+--   by the expression grammar (`cmpSuffix`, `caseExpr`), so a bare column
 --   of that name would otherwise be ambiguous.  Scalar function names
 --   (`LENGTH`/`UPPER`/…/`COALESCE`/`IFNULL`) are deliberately NOT reserved —
 --   same rationale as `COUNT`/`SUM`/…: a bare `length` with no `(` after it is
@@ -157,25 +186,15 @@ isReserved w = elem (toUpperAscii w) reservedWords
 --
 --   Word granularity is what keeps `NOTES` a column rather than `NOT` + `ES`:
 --   this parses a whole identifier-shaped word and only then compares, so a
---   keyword can never match a proper prefix of a longer word.  `attempt` rewinds
---   the reported failure position to the keyword's start on a mismatch.
+--   keyword can never match a proper prefix of a longer word.
 --
--- > runParser (keyword "NOT") "not "
+-- > mapErr display (run (keyword "NOT") "not ")
 -- Ok ()
--- > runParser (keyword "NOT") "notes"
--- Err "expected keyword 'NOT' at 0"
+-- > mapErr display (run (keyword "NOT") "notes")
+-- Err "line 1, column 1: unexpected 'n', expected NOT"
 export
 keyword : String -> Parser Unit
-keyword kw =
-  label
-    "expected keyword '\{kw}'"
-    (attempt (defer
-      w <- lexeme word
-      keywordCheck kw w))
-
-keywordCheck : String -> String -> Parser Unit
-keywordCheck kw w =
-  deferUnless (toUpperAscii w == kw) (failWith "expected keyword '\{kw}'")
+keyword kw = token kw (w => if toUpperAscii w == kw then Some () else None) word
 
 -- ---------------------------------------------------------------------------
 -- Identifiers
@@ -185,41 +204,49 @@ keywordCheck kw w =
 --   reserved words, so `sqlExpr` stops cleanly at `AND`/`FROM`/… instead of
 --   eating them as a column.  No whitespace is allowed around the `.`.
 --
--- > runParser sqlIdent "users.age"
+-- > mapErr display (run sqlIdent "users.age")
 -- Ok "users.age"
--- > runParser sqlIdent "NOTES"
+-- > mapErr display (run sqlIdent "NOTES")
 -- Ok "NOTES"
--- > runParser sqlIdent "and"
--- Err "expected a column name at 0"
+-- > mapErr display (run sqlIdent "and")
+-- Err "line 1, column 1: unexpected 'a', expected a column name"
 export
 sqlIdent : Parser String
 sqlIdent =
-  label
-    "expected a column name"
-    (attempt
-      (lexeme (defer
-        w <- qualWord
-        identCheck w)))
-
--- `word` optionally followed by `.word`, rejoined with the dot.
-qualWord : Parser String
-qualWord = defer
-  a <- word
-  rest <- optional dotWord
-  deferPure (joinQual a rest)
+  token
+    "a column name"
+    (w => if isReserved w then None else Some w)
+    (capture (defer
+      _ <- word
+      optional dotWord))
 
 dotWord : Parser String
 dotWord = defer
-  _ <- char '.'
-  word
+  _ <- satisfy (== '.')
+  label "a column name" word
 
-joinQual : String -> Option String -> String
-joinQual a None = a
-joinQual a (Some b) = "\{a}.\{b}"
+-- ---------------------------------------------------------------------------
+-- Refusals
+-- ---------------------------------------------------------------------------
 
-identCheck : String -> Parser String
-identCheck w =
-  if isReserved w then
-    failWith "'\{w}' is a reserved word and cannot be a column name"
-  else
-    deferPure w
+-- | Fail with `msg` where `p` would succeed; otherwise read nothing.
+--
+-- > mapErr display (run (refuse (keyword "UNIQUE") "UNIQUE is not supported") "unique")
+-- Err "line 1, column 1: UNIQUE is not supported"
+-- > mapErr display (run (refuse (keyword "UNIQUE") "UNIQUE is not supported") "")
+-- Ok ()
+export
+refuse : Parser a -> String -> Parser Unit
+refuse p msg = orElse (notFollowedBy p) (failWith msg)
+
+-- | Fail with `msg w` where a word `w` comes next; otherwise read nothing.
+--
+-- > mapErr display (run (refuseWord (w => "unsupported SQL: '\{w}'")) "UNION SELECT")
+-- Err "line 1, column 1: unsupported SQL: 'UNION'"
+export
+refuseWord : (String -> String) -> Parser Unit
+refuseWord msg = defer
+  next <- lookAhead (optional word)
+  match next
+    None => deferPure ()
+    Some w => failWith (msg w)

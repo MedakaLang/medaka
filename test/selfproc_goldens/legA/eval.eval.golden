@@ -66,7 +66,7 @@ compareValueLists : List (Value a) -> List (Value a) -> Ordering
 composeBwd : Value a -> Value a -> Value a
 composeFwd : Value a -> Value a -> Value a
 concatList : List (List a) -> List a
-confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, Ref (Option (List ElementForm))) -> <FileRead | a> Option String
+confineEnclosing : Bool -> Bool -> String -> List (Bool, List String, List ElementForm) -> <FileRead | a> Option String
 confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead | a> Option String
 confineForms : Bool -> List String -> List ElementForm -> String -> <FileRead | a> Option String
 confinePath : Bool -> List String -> String -> <FileRead | a> Option String
@@ -94,6 +94,7 @@ dictOfRoute : EvalEnv (Value a) -> Route -> <a> Value a
 doSetRef : Ref (Value a) -> Value a -> <a> Value a
 dropShadowed : List String -> List Decl -> List Decl
 dropShadowedExp : List String -> List Decl -> List Decl
+einvalKind : Int
 entropyU64 : Unit -> <Rand | a> U64
 entryPresent : String -> String -> <FileRead | a> Bool
 envFrameCells : EvalEnv a -> List (List (String, Ref a))
@@ -148,13 +149,11 @@ fallthroughToNone : Value a -> Option (Value a)
 ffiExternNamesRef : Ref (List String)
 fieldListEq : List (String, Value a) -> List (String, Value a) -> Bool
 fieldOr : List (String, Value a) -> String -> Value a
-fileBounds : Ref (List (Bool, List String, Ref (Option (List ElementForm))))
+fileBounds : Ref (List (Bool, List String, List ElementForm))
 filterByTag : List (Value a) -> Value a -> List (Value a)
 filterByTagT : List (Value a) -> Option String -> List (Value a)
 findCell : List (String, Ref (Value a)) -> String -> Ref (Value a)
 firstOrEmpty : List String -> String
-fixFileBounds : Unit -> <FileRead | a> Unit
-fixedForms : List String -> Ref (Option (List ElementForm)) -> <FileRead | a> List ElementForm
 flattenEnv : EvalEnv (Value a) -> <a> List (String, Value a)
 fmtSentinel : String
 fnvFold64 : List Int -> U64 -> U64
@@ -295,6 +294,7 @@ narrowedWord : EvalEnv (Value a) -> Route -> Value a -> <a> String
 negFloatIEEE : Float -> Float
 noCandidateMatched : List (Value a) -> Option (Value a)
 noMainMsg : String
+notCapableKind : Int
 nulMessage : String
 nulRefused : Confine -> Value a
 nulStreamErr : Value a
@@ -568,7 +568,7 @@ runSeeds : (Value a -> <a> Value a) -> Value a -> <a> Value a
 runtimeCellsOf : List (String, Value a) -> <a> List (String, Ref (Value a))
 runtimePanic : DiagCode -> String -> a
 runtimeTypeTag : Value a -> Option String
-scopedFileBound : Bool -> Value a
+scopedFileBound : Bool -> Value <IO>
 seedRunRng : Int -> Unit
 selectByName : String -> List (String, (Int, Value a)) -> List (Int, Value a)
 selectedImplBody : Value a -> Value a

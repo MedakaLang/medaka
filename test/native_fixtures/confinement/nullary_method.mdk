@@ -1,0 +1,58 @@
+-- A mention of a method with no parameters performs the row its type is written with,
+-- inside that row's file bound, whether an impl or a default gives the body.  `main` may
+-- read and write outdir/ itself, so only the method's row can refuse.
+-- run.sh installs cfg/link -> ../outdir/sub.
+type Read = Result String String
+
+data Tok = Tok String
+
+interface Mk a where
+  mk : <FileRead "cfg/*"> a
+
+interface Put a where
+  put : <FileWrite "cfg/*"> a
+
+interface Get a where
+  get : a -> <FileRead "cfg/*"> String
+  held : <FileRead "cfg/*"> (a -> String)
+  held =
+    let s = said (readFile "cfg/link/a.txt")
+    _ => s
+
+said : Read -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+impl Mk Tok where
+  mk = Tok (said (readFile "cfg/link/a.txt"))
+
+impl Mk (List a) where
+  mk = match readFile "cfg/a.txt"
+    Ok _ => []
+    Err e => panic e
+
+impl Put Tok where
+  put = match writeFile "cfg/link/stolen.txt" "x"
+    Ok _ => Tok "Ok"
+    Err e => Tok "Err \{e}"
+
+impl Get Int where
+  get _ = "unused"
+
+text : Tok -> String
+text (Tok s) = s
+
+signed : Mk a => Unit -> <FileRead "cfg/*"> a
+signed () = mk
+
+unsigned () = mk
+
+main =
+  println "outer: \{said (readFile "outdir/sub/a.txt")}"
+  println "own write: \{debug (writeFile "outdir/own.txt" "x")}"
+  println "impl: \{text mk}"
+  println "write: \{text put}"
+  println "default: \{held 1}"
+  println "signed: \{text (signed ())}"
+  println "unsigned: \{text (unsigned ())}"
+  println "inside: \{length ((mk : List Int))}"

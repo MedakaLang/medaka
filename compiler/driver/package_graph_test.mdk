@@ -82,7 +82,10 @@ sourceOfValue : String -> List (DepSource, String)
 sourceOfValue value =
   map
     (l => (l.dlSource, l.dlRoot))
-    (depLinesOf (Some "/c/pkg") "r" "[dependencies]\nx = \{value}\n")
+    (depLinesOf (Some "/c/pkg") "r" """
+[dependencies]
+x = \{value}
+""")
 
 sha : String
 sha = "3f2a9c1e5b7d00112233445566778899aabbccdd"
@@ -157,7 +160,10 @@ test "a dependency value is a quoted path or a git source with a full commit" = 
           (depLinesOf
             None
             "r"
-            "[dependencies]\nj = \"git+file:///r/j#\{sha}\"\n")),
+            """
+[dependencies]
+j = "git+file:///r/j#\{sha}"
+""")),
     ),
   ]
 
@@ -224,7 +230,11 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
       "quoted key with an equals sign is one key",
       expectEqual
         [("a=b", BadSource NotAName, 2), ("zz", BadSource (NotAString None), 3)]
-        (formsOf "[dependencies]\n\"a=b\" = \"../a\"\nzz = vendor\n"),
+        (formsOf """
+[dependencies]
+"a=b" = "../a"
+zz = vendor
+"""),
     ),
     (
       "quoted key with an equals sign whose value the reader refuses",
@@ -254,13 +264,20 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
       "table header",
       expectEqual
         [("json5", BadSource TableHeader, 1)]
-        (formsOf "[dependencies.json5]\npath = \"../json5\"\n"),
+        (formsOf """
+[dependencies.json5]
+path = "../json5"
+"""),
     ),
     (
       "table header with spaces",
       expectEqual
         [("json5", BadSource TableHeader, 2)]
-        (formsOf "[dependencies]\n[ dependencies . json5 ]\ngit = \"x\"\n"),
+        (formsOf """
+[dependencies]
+[ dependencies . json5 ]
+git = "x"
+"""),
     ),
     (
       "no equals sign",
@@ -291,7 +308,12 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
           ("dependencies", BadSource OtherSpelling, 2),
         ]
         (formsOf
-          "dependencies . json5 = \"../json5\"\ndependencies = { json5 = \"../json5\" }\n[package]\nname = \"p\"\n"),
+          """
+dependencies . json5 = "../json5"
+dependencies = { json5 = "../json5" }
+[package]
+name = "p"
+"""),
     ),
     (
       "array of tables and quoted header",
@@ -301,14 +323,26 @@ test "a dependency line the reader cannot mean is a fault at its line" = expectE
           ("dependencies", BadSource QuotedHeader, 4),
         ]
         (formsOf
-          "[package]\n[[dependencies]]\njson5 = \"../json5\"\n['dependencies']\n"),
+          """
+[package]
+[[dependencies]]
+json5 = "../json5"
+['dependencies']
+"""),
     ),
     (
       "not the dependencies",
       expectEqual
         []
         (formsOf
-          "dependencies_note = \"x\"\n[package]\ndependencies = \"x\"\n[[dependencies_x]]\n[dependenciesx]\nk = \"v\"\n"),
+          """
+dependencies_note = "x"
+[package]
+dependencies = "x"
+[[dependencies_x]]
+[dependenciesx]
+k = "v"
+"""),
     ),
     (
       "identifiers",
@@ -341,13 +375,19 @@ test "a quoted spelling of the dependencies is a fault at its line" = expectEach
       "quoted array of tables",
       expectEqual
         [("dependencies", BadSource OtherSpelling, 1)]
-        (formsOf "[[\"dependencies\"]]\njson5 = \"../json5\"\n"),
+        (formsOf """
+[["dependencies"]]
+json5 = "../json5"
+"""),
     ),
     (
       "quoted table header",
       expectEqual
         [("json5", BadSource TableHeader, 1)]
-        (formsOf "[\"dependencies\".json5]\npath = \"../json5\"\n"),
+        (formsOf """
+["dependencies".json5]
+path = "../json5"
+"""),
     ),
     (
       "quoted dependencies header",
@@ -365,7 +405,10 @@ test "a quoted spelling of the dependencies is a fault at its line" = expectEach
       "a header with a quote in its comment only is the dependencies",
       expectEqual
         [("json5", PathSource, 2)]
-        (formsOf "[dependencies] # it's\njson5 = \"../json5\"\n"),
+        (formsOf """
+[dependencies] # it's
+json5 = "../json5"
+"""),
     ),
     (
       "literal quoted table header with spaces",
@@ -377,7 +420,11 @@ test "a quoted spelling of the dependencies is a fault at its line" = expectEach
       "a quoted key of another section",
       expectEqual
         []
-        (formsOf "[package]\n\"dependencies\" = \"x\"\ndependencies = \"y\"\n"),
+        (formsOf """
+[package]
+"dependencies" = "x"
+dependencies = "y"
+"""),
     ),
   ]
 
@@ -387,7 +434,11 @@ test "a line that opens a multi-line value is worded as one, whatever its key" =
       "quoted key",
       expectEqual
         [("json5", BadSource (NotAString (Some (OpensString "json5"))), 2)]
-        (formsOf "[dependencies]\n\"json5\" = '''\nzz = vendor\n"),
+        (formsOf """
+[dependencies]
+"json5" = '''
+zz = vendor
+"""),
     ),
     (
       "bare key",
@@ -445,18 +496,34 @@ test "a comment after a dependency value is not part of its path" =
   expectEqual
     [("gamma", "../gamma", 5)]
     (scanned
-      "[package]\nname = \"app\"\n\n[dependencies]\ngamma = \"../gamma\" # the gamma package\n")
+      """
+[package]
+name = "app"
+
+[dependencies]
+gamma = "../gamma" # the gamma package
+""")
 
 test "a commented-out dependency line declares nothing" =
   expectEqual
     [("beta", "../beta", 4)]
-    (scanned "[dependencies]\n# gamma = \"../gamma\"\n\nbeta = \"../beta\"\n")
+    (scanned """
+[dependencies]
+# gamma = "../gamma"
+
+beta = "../beta"
+""")
 
 test "a comment after the section header keeps the section" =
   expectEqual
     [("beta", "../beta", 2)]
     (scanned
-      "[dependencies] # paths are relative\nbeta = \"../beta\"\n[lint]\nx = \"y\"\n")
+      """
+[dependencies] # paths are relative
+beta = "../beta"
+[lint]
+x = "y"
+""")
 
 test "a form feed on the key side is trimmed like any ASCII whitespace" =
   expectEqual
@@ -866,8 +933,14 @@ libTree dir libFiles =
   writeTree
     dir
     ([
-        ("app/medaka.toml", "[dependencies]\nlib = \"../libdep\"\n"),
-        ("libdep/medaka.toml", "[package]\nname = \"lib\"\n"),
+        ("app/medaka.toml", """
+[dependencies]
+lib = "../libdep"
+"""),
+        ("libdep/medaka.toml", """
+[package]
+name = "lib"
+"""),
         ("libdep/x.mdk", ""),
       ]
       ++ map ((path, text) => ("app/lib/\{path}", text)) libFiles)
@@ -876,7 +949,10 @@ test "a top-level directory that is a package root shadows no dependency name" =
   (dir =>
     let written = [
       writeTree "\{dir}/declared" [
-        ("app/medaka.toml", "[dependencies]\nsub = \"./sub\"\n"),
+        ("app/medaka.toml", """
+[dependencies]
+sub = "./sub"
+"""),
         ("app/sub/x.mdk", ""),
       ],
       libTree "\{dir}/manifest" [("medaka.toml", ""), ("x.mdk", "")],
@@ -1349,11 +1425,24 @@ test "a dependency line is written, replaced or refused as the edit rules say" =
       "e9 CRLF lines",
       expectEqual
         (edited
-          "[package]\r\nname = \"app\"\r\n\r\n[dependencies]\r\nparsec = \"../parsec\"\r\njson5 = \"\{json5Git}\"\r\n"
+          """
+[package]\r
+name = "app"\r
+\r
+[dependencies]\r
+parsec = "../parsec"\r
+json5 = "\{json5Git}"\r
+"""
           6
           Added)
         (setJson5
-          "[package]\r\nname = \"app\"\r\n\r\n[dependencies]\r\nparsec = \"../parsec\"\r\n"),
+          """
+[package]\r
+name = "app"\r
+\r
+[dependencies]\r
+parsec = "../parsec"\r
+"""),
     ),
     (
       "e10 the last of two sections",
@@ -1523,10 +1612,16 @@ test "a dependency line is written, replaced or refused as the edit rules say" =
       "e21 blanks and a comment after the quoted value stay",
       expectEqual
         (edited
-          "[dependencies]\njson5 = \"\{json5Git}\" \t # keep\r\n"
+          """
+[dependencies]
+json5 = "\{json5Git}" \t # keep\r
+"""
           2
           (Replaced "../a"))
-        (setJson5 "[dependencies]\njson5 = \"../a\" \t # keep\r\n"),
+        (setJson5 """
+[dependencies]
+json5 = "../a" \t # keep\r
+"""),
     ),
     (
       "e22 the key's line that opens a literal multi-line string is refused",
@@ -1692,7 +1787,10 @@ verdictErrors (Ok _) = []
 test "a root alone is the one manifest the graph read" = withScratchDir (dir =>
   judgedTree
     dir
-    [("app/medaka.toml", "[package]\nname = \"app\"\n")]
+    [("app/medaka.toml", """
+[package]
+name = "app"
+""")]
     (reading verdict => expectEach [
       (
         "manifests",
@@ -1707,8 +1805,14 @@ test "a root and a path dependency are both read, the root first" = withScratchD
     judgedTree
       dir
       [
-        ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
-        ("dep/medaka.toml", "[package]\nname = \"dep\"\n"),
+        ("app/medaka.toml", """
+[dependencies]
+dep = "../dep"
+"""),
+        ("dep/medaka.toml", """
+[package]
+name = "dep"
+"""),
       ]
       (reading verdict => expectEach [
         (
@@ -1725,7 +1829,10 @@ test "a dependency directory without a manifest is not read, and is refused at i
     judgedTree
       dir
       [
-        ("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n"),
+        ("app/medaka.toml", """
+[dependencies]
+dep = "../dep"
+"""),
         ("dep/x.mdk", ""),
       ]
       (reading verdict => expectEach [
@@ -1747,7 +1854,10 @@ test "a dependency manifest that cannot be read is read, with its fault" = withS
     Ok _ =>
       judgedTree
         dir
-        [("app/medaka.toml", "[dependencies]\ndep = \"../dep\"\n")]
+        [("app/medaka.toml", """
+[dependencies]
+dep = "../dep"
+""")]
         (reading verdict => expectEach [
           (
             "manifests",
@@ -1779,7 +1889,11 @@ test "a graph with a fault still hands back every manifest it read" = withScratc
       [
         (
           "app/medaka.toml",
-          "[dependencies]\ngood = \"../good\"\ngone = \"../gone\"\n",
+          """
+[dependencies]
+good = "../good"
+gone = "../gone"
+""",
         ),
         ("good/medaka.toml", ""),
       ]
@@ -1805,9 +1919,17 @@ test "the faults of the root-only keys are the root manifest's alone" = withScra
       [
         (
           "app/medaka.toml",
-          "[dependencies]\ndep = \"../dep\"\n[target]\nprofile = 5\n",
+          """
+[dependencies]
+dep = "../dep"
+[target]
+profile = 5
+""",
         ),
-        ("dep/medaka.toml", "[target]\nprofile = 5\n"),
+        ("dep/medaka.toml", """
+[target]
+profile = 5
+"""),
       ]
       (reading verdict => expectEach [
         (

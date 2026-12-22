@@ -623,7 +623,7 @@ typecheckErrorFixturesDir = "test/typecheck_error_fixtures"
    rules out an EMPTY scan — a corpus that lost fifty fixtures still reports
    nothing. -}
 typecheckErrorFixtureCount : Int
-typecheckErrorFixtureCount = 163
+typecheckErrorFixtureCount = 169
 
 {- | Fixtures whose documented error depends on the prelude (#11: an integer
    literal desugars to `fromInt`, so the no-prelude driver structurally
@@ -664,6 +664,8 @@ typecheckPreludeDep = [
   "effect_prefix_join_render.mdk",
   "effect_deferred_callback_launder.mdk",
   "effect_deferred_callback_eager_ok.mdk",
+  "effect_record_uses_independent_ok.mdk",
+  "effect_record_field_launder.mdk",
   "effect_residual_ok.mdk",
   "effect_residual_launder.mdk",
   "effect_delayed_join_ok.mdk",
@@ -673,6 +675,7 @@ typecheckPreludeDep = [
   "value_restriction_scc.mdk",
   "value_restriction_sig_pointfree.mdk",
   "value_restriction_sig_expansive.mdk",
+  "value_restriction_sig_instance.mdk",
   "value_restriction_sig_variable_ok.mdk",
   "missing_super_impl.mdk",
   "cyclic_superinterface.mdk",
@@ -994,7 +997,10 @@ reportDiagAs word sev l = match stripPrefix "\{word}@" l
 
 locatedReportDiag : Int -> String -> Option ProjectDiag
 locatedReportDiag sev rest = match split ":" rest
-  lineText :: colText :: msgParts => match (Int.parse lineText, Int.parse colText)
+  lineText :: colText :: msgParts => match (
+    Int.parse lineText,
+    Int.parse colText,
+  )
     (Some line, Some col) =>
       map
         (msg => ProjectDiag {

@@ -15,7 +15,10 @@ withReportFixture files inspect = match makeTempDir ()
     let result =
       match (writeFixtureFiles
         dir
-        (("medaka.toml", "[package]\nname = \"test_pins_human_report\"\n")
+        (("medaka.toml", """
+[package]
+name = "test_pins_human_report"
+""")
           :: files))
         Err message => fail message
         Ok _ => inspect dir
@@ -30,18 +33,67 @@ runHumanReport dir file =
 
 humanReportLedger : String
 humanReportLedger =
-  "version = 1\n\n[[pin]]\nfile = \"held.mdk\"\nkind = \"test\"\nname = \"held unit\"\nengine = \"native\"\nissue = 73\ndetail_lines = [\"held detail\"]\nfailure = \"assertion\"\n\n[[pin]]\nfile = \"failures.mdk\"\nkind = \"test\"\nname = \"xpass\"\nengine = \"native\"\nissue = 73\ndetail_lines = [\"held detail\"]\nfailure = \"assertion\"\n\n[[pin]]\nfile = \"failures.mdk\"\nkind = \"test\"\nname = \"changed\"\nengine = \"native\"\nissue = 73\ndetail_lines = [\"held detail\"]\nfailure = \"assertion\"\n\n[[pin]]\nfile = \"law.mdk\"\nkind = \"prop\"\nname = \"held law\"\nengine = \"native\"\nissue = 73\nseed = 11\ncases = 2\nfailure = \"false\"\n"
+  """
+version = 1
+
+[[pin]]
+file = "held.mdk"
+kind = "test"
+name = "held unit"
+engine = "native"
+issue = 73
+detail_lines = ["held detail"]
+failure = "assertion"
+
+[[pin]]
+file = "failures.mdk"
+kind = "test"
+name = "xpass"
+engine = "native"
+issue = 73
+detail_lines = ["held detail"]
+failure = "assertion"
+
+[[pin]]
+file = "failures.mdk"
+kind = "test"
+name = "changed"
+engine = "native"
+issue = 73
+detail_lines = ["held detail"]
+failure = "assertion"
+
+[[pin]]
+file = "law.mdk"
+kind = "prop"
+name = "held law"
+engine = "native"
+issue = 73
+seed = 11
+cases = 2
+failure = "false"
+"""
 
 humanReportFixtures : List (String, String)
 humanReportFixtures = [
   ("medaka-test-pins.toml", humanReportLedger),
   (
     "held.mdk",
-    "import test.{fail, pass}\n\ntest \"held unit\" = fail \"held detail\"\ntest \"ordinary pass\" = pass\n",
+    """
+import test.{fail, pass}
+
+test "held unit" = fail "held detail"
+test "ordinary pass" = pass
+""",
   ),
   (
     "failures.mdk",
-    "import test.{fail, pass}\n\ntest \"xpass\" = pass\ntest \"changed\" = fail \"changed detail\"\n",
+    """
+import test.{fail, pass}
+
+test "xpass" = pass
+test "changed" = fail "changed detail"
+""",
   ),
   ("law.mdk", "prop \"held law\" (n : Int) = False\n"),
 ]

@@ -81,6 +81,10 @@ effectLaunderMsg : String -> String -> List Atom -> String
 effectParamAsTypeMsg : String -> String -> String
 effectUndeterminedMsg : String -> String -> List String -> String
 elselessIfHelp : String
+escapedHeadVarsMsg : String -> List String -> String
+escapedMethodVarsMsg : String -> Ty -> List String -> String
+escapedRemedy : List String -> String
+escapedSigVarsMsg : String -> List String -> String
 exactInPatternSlotMsg : String -> String -> String -> String
 existentialEscapeMsg : Option String -> String
 existentialScopeMsg : Option String -> String
@@ -164,6 +168,7 @@ ownedKeyOr : String -> String -> List (String, RecordInfo) -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 parameterCount : Int -> String
 partialExistentialUpdateMsg : String -> List String -> String
+patternArityMsg : String -> Int -> Int -> String
 patternDomainMsg : String -> String -> String
 patternIndexMsg : Authority -> String
 phantomExportMsg : String -> String -> String -> String
@@ -181,6 +186,7 @@ renderDeclaredRow : List Atom -> List String -> String
 renderEffTailVars : List String -> String
 renderFlatRow : (List Atom, List (Ref Effvar)) -> String
 renderKindArrow : List Kind -> String
+repeatedFieldMsg : String -> String -> String
 requiresKindMsg : String -> String -> String
 requiresUnroutedMsg : IfaceRef -> List Mono -> String
 residualFailureMsg : String -> String -> String -> String
@@ -190,7 +196,7 @@ sameSpellingHint : Mono -> Mono -> Option String
 shadowIfaceLabel : IfaceRef -> String
 shapeMismatchHint : Mono -> Mono -> Option String
 siblingSharedSigVarMsg : String -> String -> String -> String
-sigOverExpansiveMsg : String -> Ty -> String
+sigOverExpansiveMsg : String -> Ty -> Option String -> String
 sigTooGeneralMsg : String -> Ty -> String
 sigVarGoalMsg : DeclaringBinder -> List (String, Ty, List (String, Mono)) -> List Int -> IfaceRef -> List Mono -> String
 sigVarOwner : List (String, Ty, List (String, Mono)) -> Int -> List (String, (Int, String))

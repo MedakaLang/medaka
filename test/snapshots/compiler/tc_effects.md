@@ -1,5 +1,5 @@
 # META
-source_lines=1726
+source_lines=1723
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_effects: the effect checks inference runs at binding boundaries and impl bodies (escape,
@@ -239,13 +239,11 @@ finishEffectSummaryScope mctx group retained borrowed =
 
 -- A goal the closing scope recorded holds its qualifiers to the evidence
 -- selected for it before the scope takes the least solution of its
--- authorities (`settleScopeQualifiers`).  A scope that holds no authority
--- obligation has no qualifier to settle.
+-- authorities (`settleScopeQualifiers`).  A scope that recorded no authority
+-- obligation settles its goals too: an index a pattern opened is held by its goal alone.
 settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
 settleOpenScopeQualifiers mctx _ = match mctx.mcCells.openEffectScopes.value
-  scope :: _ =>
-    if EffectSolver.scopeHasAuthorities mctx.mcCells.effectSummaries then
-      settleScopeQualifiers mctx scope.oesImplObls scope.oesObls
+  scope :: _ => settleScopeQualifiers mctx scope.oesImplObls scope.oesObls
   [] => ()
 
 -- Close the scope, keeping as residuals the unproven obligations over the
@@ -741,7 +739,7 @@ checkArgEffVars mctx iface mname mty argOccs retOccs xs0 = go xs0
       go rest
 
 -- first non-empty escape of the argument-side atoms against a non-argument
--- occurrence's declared atoms (IO-expanded via atomsEscape)
+-- occurrence's declared atoms
 retOccsEscape : GraphCtx -> List Atom -> List (String, List Atom) -> List Atom
 retOccsEscape gctx vatoms xs0 = go xs0
   where
@@ -1231,8 +1229,7 @@ isPreludeDisplayIface iface =
 -- body performs by USING an argument (applying a callback, running a row-kinded `Async e`
 -- arg) appears as that VARIABLE — never a concrete atom — at every arrow.  Hence the
 -- body's *concrete atoms* on any arrow are exactly the INTRINSIC effects, and per-arrow
--- `atomsEscape` against the declared row (IO-expanded via the same expandIoInBound the
--- binding-boundary check uses) is precisely the laundered set — a variable is
+-- `atomsEscape` against the declared row is precisely the laundered set — a variable is
 -- caller-visible and cannot lie, so only a concrete atom can launder.
 --
 -- #839 2b: sourced from the absorption event trail (increment 2a), POST-unify, rather
@@ -1776,7 +1773,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "finishEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyCon "Unit"))))))
 (DFunDef false "finishEffectSummaryScope" ((PVar "mctx") (PVar "group") (PVar "retained") (PVar "borrowed")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EVar "mctx")) (EVar "group")) (EVar "noScopeRoles")) (EVar "retained")) (EVar "borrowed"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "settleOpenScopeQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "settleOpenScopeQualifiers" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") PWild) () (EIf (EApp (EVar "EffectSolver.scopeHasAuthorities") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EApp (EVar "settleScopeQualifiers") (EVar "mctx")) (EFieldAccess (EVar "scope") "oesImplObls")) (EFieldAccess (EVar "scope") "oesObls")) (ELit LUnit))) (arm (PList) () (ELit LUnit))))
+(DFunDef false "settleOpenScopeQualifiers" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EApp (EVar "settleScopeQualifiers") (EVar "mctx")) (EFieldAccess (EVar "scope") "oesImplObls")) (EFieldAccess (EVar "scope") "oesObls"))) (arm (PList) () (ELit LUnit))))
 (DTypeSig true "finishEffectSummaryScopeKeeping" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "AuthResidual")))))))))
 (DFunDef false "finishEffectSummaryScopeKeeping" ((PVar "mctx") (PVar "group") (PVar "roles") (PVar "retained") (PVar "borrowed")) (EBlock (DoExpr (EApp (EApp (EVar "settleOpenScopeQualifiers") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.closeSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (EVar "roles")) (EVar "retained")) (EVar "borrowed")) (EApp (EVar "summaryEscape") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "joinCellOf") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "freshEffvarAt") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "widenOpenedFor") (EVar "mctx")))) (DoExpr (EApp (EApp (EApp (EVar "reportEffectSummaryFailures") (EVar "mctx")) (EVar "group")) (EFieldAccess (EVar "outcome") "esoFailures"))) (DoExpr (EApp (EApp (EVar "finishFileValueScope") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "member") (PVar "w"))) (ETuple (EVar "member") (ERecordCreate "AuthResidual" ((fa "arLower" (EFieldAccess (EVar "w") "awLower")) (fa "arUpper" (EFieldAccess (EVar "w") "awUpper")) (fa "arExact" (EFieldAccess (EVar "w") "awExact"))))))) (EFieldAccess (EVar "outcome") "esoResiduals")))))
 (DTypeSig true "scopeRolesOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BindingRole") (TyCon "Mono"))) (TyCon "ScopeRoles")))
@@ -2033,7 +2030,7 @@ concreteAtom a = not (authHasVars (atomAuth a))
 (DTypeSig false "finishEffectSummaryScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyCon "Unit"))))))
 (DFunDef false "finishEffectSummaryScope" ((PVar "mctx") (PVar "group") (PVar "retained") (PVar "borrowed")) (EBlock (DoLet false false PWild (EApp (EApp (EApp (EApp (EApp (EVar "finishEffectSummaryScopeKeeping") (EVar "mctx")) (EVar "group")) (EVar "noScopeRoles")) (EVar "retained")) (EVar "borrowed"))) (DoExpr (ELit LUnit))))
 (DTypeSig false "settleOpenScopeQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Unit") (TyCon "Unit"))))
-(DFunDef false "settleOpenScopeQualifiers" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") PWild) () (EIf (EApp (EVar "EffectSolver.scopeHasAuthorities") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EApp (EApp (EApp (EVar "settleScopeQualifiers") (EVar "mctx")) (EFieldAccess (EVar "scope") "oesImplObls")) (EFieldAccess (EVar "scope") "oesObls")) (ELit LUnit))) (arm (PList) () (ELit LUnit))))
+(DFunDef false "settleOpenScopeQualifiers" ((PVar "mctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "openEffectScopes") "value") (arm (PCons (PVar "scope") PWild) () (EApp (EApp (EApp (EVar "settleScopeQualifiers") (EVar "mctx")) (EFieldAccess (EVar "scope") "oesImplObls")) (EFieldAccess (EVar "scope") "oesObls"))) (arm (PList) () (ELit LUnit))))
 (DTypeSig true "finishEffectSummaryScopeKeeping" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "Option") (TyCon "GroupCtx")) (TyFun (TyCon "ScopeRoles") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "AuthResidual")))))))))
 (DFunDef false "finishEffectSummaryScopeKeeping" ((PVar "mctx") (PVar "group") (PVar "roles") (PVar "retained") (PVar "borrowed")) (EBlock (DoExpr (EApp (EApp (EVar "settleOpenScopeQualifiers") (EVar "mctx")) (ELit LUnit))) (DoLet false false (PVar "outcome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "EffectSolver.closeSummaryScope") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "effectSummaries")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidEffvarsRef") "value")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "rigidAuthvarsRef") "value")) (EVar "roles")) (EVar "retained")) (EVar "borrowed")) (EApp (EVar "summaryEscape") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "joinCellOf") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "freshEffvarAt") (EFieldAccess (EVar "mctx") "mcGraph"))) (EApp (EVar "widenOpenedFor") (EVar "mctx")))) (DoExpr (EApp (EApp (EApp (EVar "reportEffectSummaryFailures") (EVar "mctx")) (EVar "group")) (EFieldAccess (EVar "outcome") "esoFailures"))) (DoExpr (EApp (EApp (EVar "finishFileValueScope") (EVar "mctx")) (ELit LUnit))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "member") (PVar "w"))) (ETuple (EVar "member") (ERecordCreate "AuthResidual" ((fa "arLower" (EFieldAccess (EVar "w") "awLower")) (fa "arUpper" (EFieldAccess (EVar "w") "awUpper")) (fa "arExact" (EFieldAccess (EVar "w") "awExact"))))))) (EFieldAccess (EVar "outcome") "esoResiduals")))))
 (DTypeSig true "scopeRolesOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "BindingRole") (TyCon "Mono"))) (TyCon "ScopeRoles")))

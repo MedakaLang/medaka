@@ -173,6 +173,7 @@ public export data DiagCode =
   | TFfiCatalogNarrow
   | TFfiCSymbol
   | TFfiDuplicateHost
+  | TFfiIoRow
   | TFfiJsName
   | TFfiNoHost
   | TFfiNoncrossable
@@ -206,8 +207,10 @@ public export data DiagCode =
   | TOrPatternBinderTypes
   | TOrPatternTooMany
   | TOrphanImpl
+  | TPatternArity
   | TPhantomMethod
   | TRecursiveAlias
+  | TRepeatedField
   | TRequiresCycle
   | TRequiresDepth
   | TRequiresUnrouted
@@ -389,6 +392,7 @@ codeText TFfiBuiltinShadow = "T-FFI-BUILTIN-SHADOW"
 codeText TFfiCatalogNarrow = "T-FFI-CATALOG-NARROW"
 codeText TFfiCSymbol = "T-FFI-C-SYMBOL"
 codeText TFfiDuplicateHost = "T-FFI-DUPLICATE-HOST"
+codeText TFfiIoRow = "T-FFI-IO-ROW"
 codeText TFfiJsName = "T-FFI-JS-NAME"
 codeText TFfiNoHost = "T-FFI-NO-HOST"
 codeText TFfiNoncrossable = "T-FFI-NONCROSSABLE"
@@ -422,8 +426,10 @@ codeText TNotAFunction = "T-NOT-A-FUNCTION"
 codeText TOrPatternBinderTypes = "T-OR-PATTERN-BINDER-TYPES"
 codeText TOrPatternTooMany = "T-OR-PATTERN-TOO-MANY"
 codeText TOrphanImpl = "T-ORPHAN-IMPL"
+codeText TPatternArity = "T-PATTERN-ARITY"
 codeText TPhantomMethod = "T-PHANTOM-METHOD"
 codeText TRecursiveAlias = "T-RECURSIVE-ALIAS"
+codeText TRepeatedField = "T-REPEATED-FIELD"
 codeText TRequiresCycle = "T-REQUIRES-CYCLE"
 codeText TRequiresDepth = "T-REQUIRES-DEPTH"
 codeText TRequiresUnrouted = "T-REQUIRES-UNROUTED"
@@ -518,23 +524,23 @@ allDiagCodes = [
   TEffectIndexMismatch, TEffectKindMismatch, TEffectLaunder, TEffectLeak,
   TEffectParam, TEffectParamVariance, TEffectUndetermined,
   TExportUnsolvedAuthority, TFfiBuiltinBind, TFfiBuiltinShadow,
-  TFfiCatalogNarrow, TFfiCSymbol, TFfiDuplicateHost, TFfiJsName, TFfiNoHost,
-  TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
+  TFfiCatalogNarrow, TFfiCSymbol, TFfiDuplicateHost, TFfiIoRow, TFfiJsName,
+  TFfiNoHost, TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
   TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
   TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
   TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
   TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
   TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
   TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
-  TOrPatternTooMany, TOrphanImpl, TPhantomMethod, TRecursiveAlias,
-  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual, TRunPolicy,
-  TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
-  TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
-  TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
-  TWrittenKindMismatch, WFfiLibDirUnused, WGuardInexhaustive,
-  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
-  WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WUnreachableAlt, WUnreachableArm
+  TOrPatternTooMany, TOrphanImpl, TPatternArity, TPhantomMethod,
+  TRecursiveAlias, TRepeatedField, TRequiresCycle, TRequiresDepth,
+  TRequiresUnrouted, TResidual, TRunPolicy, TSigOverExpansive,
+  TTargetCapability, TTargetNoBinding, TTargetNotProvided, TToplevelEffect,
+  TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField,
+  TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch,
+  WFfiLibDirUnused, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
+  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
+  WPackageOverride, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

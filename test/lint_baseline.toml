@@ -359,7 +359,7 @@ count = 1
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
 rule = "rule-comment-emoji"
-count = 35
+count = 34
 
 [[entry]]
 file = "compiler/frontend/resolve.mdk"
@@ -1144,7 +1144,7 @@ count = 1
 [[entry]]
 file = "sqlite/lib/sqlparse.mdk"
 rule = "rule-comment-shout"
-count = 4
+count = 3
 
 [[entry]]
 file = "sqlite/lib/sqlstmt.mdk"
@@ -1154,7 +1154,7 @@ count = 1
 [[entry]]
 file = "sqlite/lib/sqlstmt.mdk"
 rule = "rule-comment-shout"
-count = 12
+count = 11
 
 [[entry]]
 file = "sqlite/lib/writer.mdk"

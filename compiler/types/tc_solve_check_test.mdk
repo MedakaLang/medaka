@@ -12,13 +12,13 @@ import frontend.ast.{Loc(..), TyConOrigin(..)}
 import frontend.parser.{parse}
 import types.repr.{IfaceRef(..), Mono(..), Tyvar(..), ppMono}
 import types.effect_rows.{pureRow}
+import types.effect_authority.{Authority(..)}
+import types.effect_domain.{Param(..)}
 import types.tc_solve.{consSiteFn}
 import types.tc_solve_check.{
   callPredOf,
   declaredPredicateSlots,
   dedupSlotVecs,
-  dedupPredicateSlots,
-  dedupPredicateSlotsTable,
   defaultLiveNumRoots,
   dispatchMonosOf,
   inferredConstraintIds,
@@ -293,57 +293,36 @@ test "the whole-table writer keeps the first-wins index in step with the list" =
     expectEqual None (ifacesOf "h"),
   ]
 
-test "deduping the slot table collapses a predicate written twice and keeps different vectors apart" =
-  let m = fresh ()
-  setFunPredicateSlots m [
-    (
-      "twice",
-      [
-        slotOf "Shw" (PSArgsKnown [varM 1]) [1],
-        slotOf "Shw" (PSArgsKnown [varM 1]) [1],
-      ],
-    ),
-    (
-      "two",
-      [
-        slotOf "Ix" (PSArgsKnown [varM 1, intM]) [1],
-        slotOf "Ix" (PSArgsKnown [varM 1, boolM]) [1],
-      ],
-    ),
-  ]
-  dedupPredicateSlotsTable m ()
-  let table = m.mcCells.funPredicateSlotsRef.value
-  let tailsOf name =
+test "a context that writes a predicate twice declares one slot, and one per vector otherwise" =
+  let slotsOf name vecs =
     map
-      (slots => map (s => map ppMono (drop 1 (knownOf s.psArgs))) slots)
-      (lookup name table)
-  expectAll [
-    expectEqual (Some [[]]) (tailsOf "twice"),
-    expectEqual (Some [["Int"], ["Bool"]]) (tailsOf "two"),
-  ]
+      (s => map ppMono (knownOf s.psArgs))
+      (declaredPredicateSlots (map (v => (ifaceOf name, [varM 1])) vecs) vecs)
+  let bounded p = TQual (tconBuiltin "String") (AConst (PPrefix (Some p)))
+  expectAll
+    [
+      expectEqual 1 (length (slotsOf "Shw" [[varM 1], [varM 1]])),
+      expectEqual 2 (length (slotsOf "Ix" [[varM 1, intM], [varM 1, boolM]])),
+      -- two authorities of one type are two predicates, one written twice is one
+      expectEqual
+        2
+        (length
+          (slotsOf "Conv" [
+            [varM 1, tconBuiltin "String"],
+            [varM 1, bounded "a.com/*"],
+            [varM 1, bounded "a.com/*"],
+          ])),
+    ]
 
 -- ── the cross-module table, extended module by module ────────────────────
 
--- `(Ix a Int, Ix a Bool)`: two slots the dedup keeps apart by their vectors, with one
--- interface and one lead variable, so stripping the vectors leaves two slots the next
--- dedup merges.
+-- `(Ix a Int, Ix a Bool)`: two slots of one interface and one lead variable, which only
+-- their vectors tell apart, so stripped of them the two read alike.
 ixPair : List PredicateSlot
 ixPair = [
   slotOf "Ix" (PSArgsKnown [varM 1, intM]) [1],
   slotOf "Ix" (PSArgsKnown [varM 1, boolM]) [1],
 ]
-
-test "a deduped row stripped of its vectors dedups to fewer slots, and once more to the same" =
-  let stripped = predicateSlotsWithoutArgs (dedupPredicateSlots ixPair)
-  let again = dedupPredicateSlots stripped
-  expectAll [
-    expectEqual ["Ix?[1]", "Ix?[1]"] (map slotText stripped),
-    expectEqual ["Ix?[1]"] (map slotText again),
-    expectEqual (map slotText again) (map slotText (dedupPredicateSlots again)),
-    expectEqual
-      (map slotText again)
-      (map slotText (predicateSlotsWithoutArgs again)),
-  ]
 
 -- One module's pass over the table: the rows it puts in front ([spOwn], its alias and
 -- re-keyed rows), the names it declares, whether its seed masks them (a module with an
@@ -379,7 +358,7 @@ answersText answer =
     (n => (n, map (map slotText) (answer n)))
     ["f", "g", "h", "k", "A.f", "p", "absent"]
 
--- A pass on the table as a plain list, every row deduped and read first-match.
+-- A pass on the table as a plain list, every row kept as written and read first-match.
 listPass : SlotPass ->
   List (String, List PredicateSlot) ->
   (PassView, List (String, List PredicateSlot))
@@ -387,16 +366,13 @@ listPass p rows =
   let declared = omFromNames p.spDeclared omEmpty
   let masked = if p.spMasks then declared else omEmpty
   let seeded = p.spOwn ++ filter (e => not (omHasKey (fst e) masked)) rows
-  let deduped =
-    map
-      (e => (fst e, dedupPredicateSlots (snd e)))
-      (fold (acc e => e :: acc) seeded p.spNew)
+  let written = fold (acc e => e :: acc) seeded p.spNew
   let rows2 =
     predicateSlotTableWithoutArgs
-      (deduped ++ filter (e => omHasKey (fst e) declared) rows)
+      (written ++ filter (e => omHasKey (fst e) declared) rows)
   let view = PassView {
-    pvList = rowsText deduped,
-    pvListAnswers = answersText (n => lookup n deduped),
+    pvList = rowsText written,
+    pvListAnswers = answersText (n => lookup n written),
     pvRows = rowsText rows2,
     pvAnswers = answersText (n => lookup n rows2),
   }
@@ -409,7 +385,6 @@ tablePass p t =
   let declared = omFromNames p.spDeclared omEmpty
   setModulePredicateSlots m p.spOwn (if p.spMasks then declared else omEmpty) t
   each (e => setFunConstraintEntry m (fst e) (snd e)) p.spNew
-  dedupPredicateSlotsTable m ()
   let t2 = funSlotTableAfterPass m declared t
   let view = PassView {
     pvList = rowsText m.mcCells.funPredicateSlotsRef.value,
@@ -454,13 +429,7 @@ secondPass = SlotPass {
   spMasks = True,
   spNew = [
     ("g", [slotOf "Shw" (PSArgsKnown [varM 2]) [2]]),
-    (
-      "h",
-      [
-        slotOf "Shw" (PSArgsKnown [varM 3]) [3],
-        slotOf "Shw" (PSArgsKnown [varM 3]) [3],
-      ],
-    ),
+    ("h", [slotOf "Shw" (PSArgsKnown [varM 3]) [3]]),
   ],
 }
 
@@ -491,8 +460,8 @@ idlessPass = SlotPass {
   spNew = [],
 }
 
--- A module without an id declaring `f` right after `firstPass`: its list dedups the
--- table's `f` row, and the unsettled row it puts back stays to be deduped later.
+-- A module without an id declaring `f` right after `firstPass`: its list holds the
+-- table's `f` row, and it puts that row back.
 idlessFPass : SlotPass
 idlessFPass = SlotPass {
   spOwn = [],
@@ -501,10 +470,20 @@ idlessFPass = SlotPass {
   spNew = [],
 }
 
-test "an unsettled row a module puts back is deduped by the modules after it" =
+test "every later module reads a row's slots as its own module wrote them" =
   let (fromList, extended) =
     drivePasses [firstPass, idlessFPass, thirdPass, thirdPass]
-  expectEqual fromList extended
+  let fAnswers = map (v => lookup "f" v.pvListAnswers) (drop 1 extended)
+  expectAll [
+    expectEqual fromList extended,
+    expectEqual
+      [
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+      ]
+      fAnswers,
+  ]
 
 test "the extended table answers as the list read from scratch as modules are added" =
   let (fromList, extended) =
@@ -524,7 +503,7 @@ test "a module declaring a name an earlier module declared masks it for itself o
     expectEqual
       [
         Some (Some ["Ix?[1]", "Ix?[1]"]),
-        Some (Some ["Ix?[1]"]),
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
         Some (Some ["Eq?[5]"]),
         Some (Some ["Eq?[5]"]),
         Some (Some ["Eq?[5]"]),
@@ -567,7 +546,11 @@ test "a table that starts from an interface's rows answers as the list read from
   expectAll [
     expectEqual fromList extended,
     expectEqual
-      [Some (Some ["Ix?[1]"]), Some (Some ["Ix?[1]"]), Some (Some ["Ix?[1]"])]
+      [
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+        Some (Some ["Ix?[1]", "Ix?[1]"]),
+      ]
       pAfter,
   ]
 

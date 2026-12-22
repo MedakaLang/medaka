@@ -1,5 +1,6 @@
 appArgExpr : Expr -> Option Expr
 appArgLoc : Expr -> Option Loc
+appCalleeExpr : Expr -> Option Expr
 appSpanLoc : Option Loc -> Expr -> Option Loc
 appSpineExpr : Expr -> (Expr, List Expr)
 appSpineExprGo : Expr -> List Expr -> (Expr, List Expr)
@@ -32,6 +33,7 @@ checkedInto : TcEnv -> Expr -> Mono -> Mono -> Mono
 clauseResult : Int -> (Option Loc, Mono) -> (Option Loc, Mono)
 closeLocalScope : ModuleCtx -> Option ScopeId -> Unit
 composeOp : DynCtx -> Mono -> Mono -> Bool -> Mono
+composedCallAt : TcEnv -> Expr -> Mono -> Unit
 composedSlot : String -> Expr -> Expr -> Mono -> Mono -> Option (Expr, Mono, Mono)
 consOp : DynCtx -> Mono -> Mono -> Mono
 containerParamIsThenable : TcEnv -> Mono -> Bool
@@ -50,6 +52,7 @@ functionScheme : Scheme -> Bool
 groupSchemesOf : TcEnv -> List LetBind -> List (String, Scheme)
 holdFieldRead : TcEnv -> Mono -> Bool -> (Mono -> Mono) -> Mono
 holdRecordUpdate : TcEnv -> Mono -> List FieldAssign -> String -> EvId -> Mono
+inBodyOf : List Pat -> TcEnv -> TcEnv
 infer : TcEnv -> Expr -> Mono
 inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferApp : TcEnv -> Expr -> Mono -> Mono -> Mono
@@ -104,6 +107,7 @@ inferRecursiveValue : TcEnv -> String -> Expr -> (Mono, List (Int, AuthResidual)
 inferRef : TcEnv -> String -> NameRef -> Mono
 inferStmt : TcEnv -> DoStmt -> TcEnv
 inferStmtAt : TcEnv -> DoStmt -> TcEnv
+inferTuple : TcEnv -> List Expr -> Mono
 inferUnop : DynCtx -> String -> Mono -> Mono
 inferUnopE : TcEnv -> EvId -> String -> Expr -> Mono
 inferValueField : TcEnv -> Expr -> EvId -> Mono
@@ -119,6 +123,7 @@ isDoLoweredAndThenCallee : Expr -> Bool
 isDoLoweredAndThenCalleeExpr : Expr -> Bool
 isExemptInPlaceSetIndex : Mono -> Expr -> Bool
 isOmittedElse : Expr -> Bool
+isPassedOn : TcEnv -> Expr -> Bool
 isTestExpectation : Mono -> Bool
 lamUnderLoc : Expr -> Option (Option Loc, List Pat, Expr)
 matchWarningLoc : Option Loc -> List Arm -> Option Loc
@@ -145,17 +150,19 @@ pushDiscardedValueDesc : ModuleCtx -> String -> Expr -> Unit
 pushDiscardedValueError : ModuleCtx -> Mono -> Expr -> Unit
 readFieldOf : TcEnv -> Mono -> String -> EvId -> Mono
 readValueOf : TcEnv -> Mono -> EvId -> Mono
+recordCalleeBound : TcEnv -> Expr -> EffRow -> Unit
 recordLocalRecOcc : ModuleCtx -> String -> EvId -> Unit
 registerLocalScheme : ModuleCtx -> String -> Scheme -> Int -> Int -> Int -> Unit
 reportedRead : ModuleCtx -> Mono
 resultStoredAt : TcEnv -> Expr -> Mono -> Mono -> Unit
 scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
 settleRecordUpdate : TcEnv -> Mono -> List (FieldAssign, Mono) -> String -> EvId -> Unit
+slotUse : TcEnv -> Mono -> Expr -> SlotUse
 sourceBindingArity : Expr -> Int
 stmtCalleeName : Expr -> Option String
 stmtSpanLoc : DoStmt -> Option Loc
-storedAt : TcEnv -> List Expr -> Mono -> Unit
-storedAtHead : TcEnv -> Expr -> Mono -> Unit
+storedAt : TcEnv -> List (Expr, Mono) -> Mono -> Unit
+storedAtHead : TcEnv -> Expr -> Mono -> Mono -> Unit
 tupleArgElems : Expr -> Option (List Expr)
 tupleCallShapeHint : Expr -> Expr -> Mono -> Option (String, Option (Loc, String))
 tupleCallSpanLoc : Expr -> Expr -> Option Loc

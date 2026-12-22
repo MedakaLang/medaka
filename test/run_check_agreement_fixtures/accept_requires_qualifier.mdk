@@ -1,0 +1,47 @@
+-- A `requires` written at a qualified type and at an index: the body reads each given
+-- at the type it writes, and a use is accepted where an instance has that type.
+-- Expected value from the source: the host the source holds, then `7`.
+effect Web Prefix
+
+data Source a = Source (Unit -> a)
+
+data Host (p : Authority Web) = Host (String @p)
+
+data Box a = Box a
+
+interface Conv a b where
+  conv : a -> b
+
+impl Conv (Source b) (List b) where
+  conv (Source f) = [f ()]
+
+interface Rank a b where
+  rank : a -> b -> Int
+
+impl Rank Int (Host p) where
+  rank _ _ = 7
+
+interface Hosted a where
+  hosts : a -> List (String @"a.com/*")
+
+impl Hosted (Box a) requires Conv a (List (String @"a.com/*")) where
+  hosts (Box x) = conv x
+
+interface Ranked a where
+  ranked : a -> Int
+
+impl Ranked (Box a) requires Rank a (Host "a.com/*") where
+  ranked (Box x) = rank x (Host "a.com/x")
+
+visit : (h : String) -> <Stdout, Web h> Unit
+visit h = putStrLn h
+
+safe : String @"a.com/*"
+safe = "a.com/safe"
+
+main : <Stdout, Web "a.com/*"> Unit
+main =
+  match hosts (Box (Source (_ => safe)))
+    h :: _ => visit h
+    [] => ()
+  println (ranked (Box 1))

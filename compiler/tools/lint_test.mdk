@@ -175,11 +175,17 @@ test "the edit rules ask for the index only on a wildcard import" = expectEach [
   ("only reimpl", expectFalse (wildIndexNeeded ["rule-stdlib-reimpl"] [])),
   (
     "no wildcard",
-    expectFalse (sourceHasWildImport "import map.{Map, get}\nmain = 1\n"),
+    expectFalse (sourceHasWildImport """
+import map.{Map, get}
+main = 1
+"""),
   ),
   (
     "wildcard",
-    expectTrue (sourceHasWildImport "import list.{map}\nimport map.*\n"),
+    expectTrue (sourceHasWildImport """
+import list.{map}
+import map.*
+"""),
   ),
 ]
 
@@ -931,7 +937,10 @@ ctxFinding ctx = Finding {
 }
 
 walkSrc : String
-walkSrc = "f x = g (h x)\ntest \"t\" = k 1\n"
+walkSrc = """
+f x = g (h x)
+test "t" = k 1
+"""
 
 findingMessage : Finding -> String
 findingMessage f = f.message
@@ -985,14 +994,22 @@ test "rule-not-eq reaches interface-default, let-group and test bodies" =
 -- brings that project module's names into scope, whatever the stdlib module
 -- exports: `hex` has no `count`, a project's own `hex.mdk` may.
 lengthOfFilter : String
-lengthOfFilter = "import hex.*\n\nhits xs = length (filter even xs)\n"
+lengthOfFilter = """
+import hex.*
+
+hits xs = length (filter even xs)
+"""
 
 test "a wildcard import of the stdlib module hex does not withhold the count fix" =
   match buildStdlibIndexResult ()
     Err _ => fail "could not build stdlib index"
     Ok idx =>
       expectEqual
-        (Ok (Settled "import hex.*\n\nhits xs = count even xs\n" 1))
+        (Ok (Settled """
+import hex.*
+
+hits xs = count even xs
+""" 1))
         (fixSource
           idx
           Safe
@@ -1018,7 +1035,10 @@ test "a wildcard import of a project module named like a stdlib module withholds
           lengthOfFilter)
 
 test "projectWildMods names the wildcard imports that are files of the project" =
-  match lintParseSource "import support.util.*\nimport hex.*\n"
+  match lintParseSource """
+import support.util.*
+import hex.*
+"""
     Err _ => fail "the source did not parse"
     Ok (decls, _) =>
       expectEqual

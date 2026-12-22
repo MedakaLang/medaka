@@ -10,14 +10,19 @@ import test.{expectAll, expectEqual}
 
 invalidProperties : String
 invalidProperties =
-  "prop \"integer body\" (n : Int) = n\n"
-    ++ "prop \"string body\" (s : String) = s\n"
+  """
+prop "integer body" (n : Int) = n
+prop "string body" (s : String) = s
+"""
 
 validProperties : String
 validProperties =
-  "identity : Bool -> Bool\nidentity b = b\n"
-    ++ "prop \"literal body\" (n : Int) = True\n"
-    ++ "prop \"parameter body\" (b : Bool) = identity b\n"
+  """
+identity : Bool -> Bool
+identity b = b
+prop "literal body" (n : Int) = True
+prop "parameter body" (b : Bool) = identity b
+"""
 
 flatCodes : String -> List String
 flatCodes source =
@@ -41,7 +46,10 @@ moduleCodes source =
         (
           "dependency",
           desugar
-            (parseLocated "export identity : Bool -> Bool\nidentity b = b\n"),
+            (parseLocated """
+export identity : Bool -> Bool
+identity b = b
+"""),
         ),
         ("prop_contract", desugar (parseLocated source)),
       ])

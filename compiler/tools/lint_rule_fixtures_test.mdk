@@ -533,7 +533,11 @@ preludeShadowAt path src =
 -- declares `Option` owns `isSome`, and a file called `core.mdk` that does not
 -- is shadowing it.
 test "rule-prelude-shadow exempts the module that declares the type" =
-  let owner = "data Option a = Some a | None\n\nisSome o = True\n"
+  let owner = """
+data Option a = Some a | None
+
+isSome o = True
+"""
   let user = "isSome o = True\n"
   expectAll [
     labelFail
@@ -565,7 +569,13 @@ test "rule-dead-code still reports a private helper only its test sibling uses" 
       emptyStdlibIndex
       "counter.mdk"
       "rule-dead-code"
-      "export tick : Int -> Int\ntick n = n\n\nstep : Int -> Int\nstep n = n + 1\n")
+      """
+export tick : Int -> Int
+tick n = n
+
+step : Int -> Int
+step n = n + 1
+""")
 
 test "rule-dead-code is silent on a private helper the subject uses" =
   expectEqual
@@ -574,7 +584,13 @@ test "rule-dead-code is silent on a private helper the subject uses" =
       emptyStdlibIndex
       "counter.mdk"
       "rule-dead-code"
-      "export tick : Int -> Int\ntick n = step n\n\nstep : Int -> Int\nstep n = n + 1\n")
+      """
+export tick : Int -> Int
+tick n = step n
+
+step : Int -> Int
+step n = n + 1
+""")
 
 test "every fixture file is on the roster" = rosterIsClosed ()
 
@@ -589,8 +605,18 @@ unsafeCases : List (String, String, String)
 unsafeCases = [
   (
     "rule-rem-parity",
-    "import i64.{I64}\n\nev : I64 -> Bool\nev n = n % 2 == 0\n",
-    "import i64.{I64}\n\nev : I64 -> Bool\nev n = isEven n\n",
+    """
+import i64.{I64}
+
+ev : I64 -> Bool
+ev n = n % 2 == 0
+""",
+    """
+import i64.{I64}
+
+ev : I64 -> Bool
+ev n = isEven n
+""",
   ),
   (
     "rule-complement-predicate",

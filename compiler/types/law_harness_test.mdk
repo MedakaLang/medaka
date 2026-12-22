@@ -39,9 +39,13 @@ import types.repr.{ppSchemeCon}
 export
 lawPrelude : String
 lawPrelude =
-  "interface Num a where\n  fromInt : Int -> a\n"
-    ++ "impl Num Int where\n  fromInt n = n\n"
-    ++ "extern Ref : a -> Ref a\n"
+  """
+interface Num a where
+  fromInt : Int -> a
+impl Num Int where
+  fromInt n = n
+extern Ref : a -> Ref a
+"""
 
 -- A checker verdict: accepted means no error diagnostics.
 public export data Verdict = Accepted | Rejected deriving (Eq, Debug)
@@ -227,12 +231,14 @@ public export data Shape =
 export
 shapeSupport : String
 shapeSupport =
-  "data Box a = Box a\n"
-    ++ "data Pair a b = Pair a b\n"
-    ++ "data Cell a = Cell { item : a }\n"
-    ++ "ident x = x\n"
-    ++ "idv x = x\n"
-    ++ "const2 x y = x\n"
+  """
+data Box a = Box a
+data Pair a b = Pair a b
+data Cell a = Cell { item : a }
+ident x = x
+idv x = x
+const2 x y = x
+"""
 
 -- Source text of a shape whose lambda binders are spelled `prefix` plus a
 -- position index. Distinct prefixes give alpha-equivalent renderings.
@@ -473,7 +479,10 @@ test "the law prelude rejects an ungeneralized binding used at two types on both
   ]
 
 test "the law prelude leaves the built-in Bool usable at an ascription" =
-  let program = "b = True\nc = (b : Bool)\n"
+  let program = """
+b = True
+c = (b : Bool)
+"""
   expectAll [
     expectEqual (Accepted, "accepted") (checkFlat program),
     expectEqual (Accepted, "accepted") (checkModule program),

@@ -1,5 +1,5 @@
 # META
-source_lines=366
+source_lines=385
 stages=DESUGAR,MARK
 # SOURCE
 import support.symbol_encoding.{encodePair}
@@ -8,7 +8,7 @@ import ir.core_walk.{bindPats, patBinders, rewriteProgramScoped}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite,
   CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
-  MethodEvidence(..), DeclFacts(..)
+  MethodEvidence(..), DeclFacts(..), undecidedCall
 }
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{
@@ -22,7 +22,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omFromNames, omHasKey, omInsert, omLookup,
   omKeys
 }
-import support.util.{listLen, fallthroughName}
+import support.util.{listLen, contains, fallthroughName}
 import list.{range, reverse, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
@@ -314,6 +314,25 @@ externFactIndex =
         omInsert fact.symbol fact index)
     omEmpty
 
+-- `Ref` and `setRef` have no closure of their own in either emitter, so one used
+-- as a value becomes a lambda over its arguments.
+expandCellValues : (OrdMap Unit -> Int -> String -> ExternHead) ->
+  CProgram ->
+  CProgram
+expandCellValues pick prog =
+  walkExternVars
+    (scope supplied name addr => match headFact (pick scope supplied name)
+      Some fact if supplied < 0
+        && contains fact.declaredName cellExterns => match fact.callableShape
+        Some shape =>
+          saturateCall name addr [] shape.loweredCoreArity undecidedCall
+        None => CVar name addr
+      _ => CVar name addr)
+    prog
+
+cellExterns : List String
+cellExterns = ["Ref", "setRef"]
+
 -- An extern applied to fewer arguments than its lowered arity becomes a lambda
 -- over the missing ones, each supplied argument that is not plain let-bound first
 -- so it is evaluated once, at the partial application (the shape
@@ -339,7 +358,7 @@ saturateExternCalls input decls prog =
             None => e
           None => e
       _ => e)
-    prog
+    (expandCellValues pick prog)
 
 -- Only a literal or a variable is passed as is; any other argument (a call, a
 -- lambda, a method) is let-bound so it is evaluated once.
@@ -373,14 +392,14 @@ saturateCall name addr args arity site =
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" true) (mem "Loc" true) (mem "noBinderId" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "patBinders" false) (mem "rewriteProgramScoped" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CallSite" false) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CallSite" false) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true) (mem "undecidedCall" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" true) (mem "ExternProvenance" true) (mem "ExternBindingKind" true) (mem "runtimeExternSymbol" false) (mem "sourceExterns" false) (mem "ExternHeadRows" false))))
 (DUse false (UseGroup ("types" "runtime_abi_data") ((mem "runtimeAbiRows" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "fallthroughName" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "contains" false) (mem "fallthroughName" false))))
 (DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DTypeAlias true "ExternVisitor" () (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyCon "CExpr"))))))
 (DTypeSig true "externVar" (TyFun (TyCon "ExternDeclFact") (TyCon "CExpr")))
@@ -461,8 +480,12 @@ saturateCall name addr args arity site =
 (DFunDef false "walkField" ((PVar "env") (PVar "scope") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EApp (EApp (EVar "walkExpr") (EVar "env")) (EVar "scope")) (EVar "e"))))
 (DTypeSig true "externFactIndex" (TyFun (TyApp (TyCon "List") (TyCon "ExternDeclFact")) (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact"))))
 (DFunDef false "externFactIndex" () (EApp (EApp (EVar "fold") (ELam ((PVar "index") (PVar "fact")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "fact") "symbol")) (EVar "index")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "duplicate-extern-declaration: ")) (EFieldAccess (EVar "fact") "symbol"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "fact") "symbol")) (EVar "fact")) (EVar "index"))))) (EVar "omEmpty")))
+(DTypeSig false "expandCellValues" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "ExternHead")))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "expandCellValues" ((PVar "pick") (PVar "prog")) (EApp (EApp (EVar "walkExternVars") (ELam ((PVar "scope") (PVar "supplied") (PVar "name") (PVar "addr")) (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EVar "supplied")) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) ((GBool (EBinOp "&&" (EBinOp "<" (EVar "supplied") (ELit (LInt 0))) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "fact") "declaredName")) (EVar "cellExterns"))))) (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EListLit)) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "undecidedCall"))) (arm (PCon "None") () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))))) (arm PWild () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")))))) (EVar "prog")))
+(DTypeSig false "cellExterns" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "cellExterns" () (EListLit (ELit (LString "Ref")) (ELit (LString "setRef"))))
 (DTypeSig true "saturateExternCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EVar "prog")))))
+(DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EApp (EApp (EVar "expandCellValues") (EVar "pick")) (EVar "prog"))))))
 (DTypeSig false "isPlainArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isPlainArg" ((PCon "CLit" PWild)) (EVar "True"))
 (DFunDef false "isPlainArg" ((PCon "CVar" PWild PWild)) (EVar "True"))
@@ -474,14 +497,14 @@ saturateCall name addr args arity site =
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Pat" true) (mem "Loc" true) (mem "noBinderId" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindPats" false) (mem "patBinders" false) (mem "rewriteProgramScoped" false))))
-(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CallSite" false) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true))))
+(DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CImplEntry" true) (mem "CallSite" false) (mem "CImplBody" true) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "MethodEvidence" true) (mem "DeclFacts" true) (mem "undecidedCall" false))))
 (DUse false (UseGroup ("ir" "extern_types") ((mem "ExternDeclFact" true))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternSource" true) (mem "ExternProvenance" true) (mem "ExternBindingKind" true) (mem "runtimeExternSymbol" false) (mem "sourceExterns" false) (mem "ExternHeadRows" false))))
 (DUse false (UseGroup ("types" "runtime_abi_data") ((mem "runtimeAbiRows" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "fallthroughName" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "contains" false) (mem "fallthroughName" false))))
 (DUse false (UseGroup ("list") ((mem "range" false) (mem "reverse" false) (mem "zip" false))))
 (DTypeAlias true "ExternVisitor" () (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Addr") (TyCon "CExpr"))))))
 (DTypeSig true "externVar" (TyFun (TyCon "ExternDeclFact") (TyCon "CExpr")))
@@ -562,8 +585,12 @@ saturateCall name addr args arity site =
 (DFunDef false "walkField" ((PVar "env") (PVar "scope") (PCon "CField" (PVar "k") (PVar "o") (PVar "e"))) (EApp (EApp (EApp (EVar "CField") (EVar "k")) (EVar "o")) (EApp (EApp (EApp (EVar "walkExpr") (EVar "env")) (EVar "scope")) (EVar "e"))))
 (DTypeSig true "externFactIndex" (TyFun (TyApp (TyCon "List") (TyCon "ExternDeclFact")) (TyApp (TyCon "OrdMap") (TyCon "ExternDeclFact"))))
 (DFunDef false "externFactIndex" () (EApp (EApp (EMethodRef "fold") (ELam ((PVar "index") (PVar "fact")) (EIf (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "fact") "symbol")) (EMethodRef "index")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "duplicate-extern-declaration: ")) (EFieldAccess (EVar "fact") "symbol"))) (EApp (EApp (EApp (EVar "omInsert") (EFieldAccess (EVar "fact") "symbol")) (EVar "fact")) (EMethodRef "index"))))) (EVar "omEmpty")))
+(DTypeSig false "expandCellValues" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "ExternHead")))) (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "expandCellValues" ((PVar "pick") (PVar "prog")) (EApp (EApp (EVar "walkExternVars") (ELam ((PVar "scope") (PVar "supplied") (PVar "name") (PVar "addr")) (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EVar "supplied")) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) ((GBool (EBinOp "&&" (EBinOp "<" (EVar "supplied") (ELit (LInt 0))) (EApp (EApp (EVar "contains") (EFieldAccess (EVar "fact") "declaredName")) (EVar "cellExterns"))))) (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EListLit)) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "undecidedCall"))) (arm (PCon "None") () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr"))))) (arm PWild () (EApp (EApp (EVar "CVar") (EVar "name")) (EVar "addr")))))) (EVar "prog")))
+(DTypeSig false "cellExterns" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "cellExterns" () (EListLit (ELit (LString "Ref")) (ELit (LString "setRef"))))
 (DTypeSig true "saturateExternCalls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EVar "prog")))))
+(DFunDef false "saturateExternCalls" ((PVar "input") (PVar "decls") (PVar "prog")) (EBlock (DoLet false false (PCon "CProgram" (PVar "groups") PWild PWild PWild PWild PWild) (EVar "prog")) (DoLet false false (PTuple PWild (PVar "pick")) (EApp (EApp (EApp (EVar "externSelector") (EVar "input")) (EVar "decls")) (EVar "groups"))) (DoExpr (EApp (EApp (EVar "rewriteProgramScoped") (ELam ((PVar "scope") (PVar "e")) (EMatch (EVar "e") (arm (PCon "CApp" (PCon "CVar" (PVar "name") (PVar "addr")) (PVar "args") (PVar "site")) () (EMatch (EApp (EVar "headFact") (EApp (EApp (EApp (EVar "pick") (EVar "scope")) (EApp (EVar "listLen") (EVar "args"))) (EVar "name"))) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EApp (EApp (EApp (EApp (EApp (EVar "saturateCall") (EVar "name")) (EVar "addr")) (EVar "args")) (EFieldAccess (EVar "shape") "loweredCoreArity")) (EVar "site")) (EVar "e"))) (arm (PCon "None") () (EVar "e")))) (arm (PCon "None") () (EVar "e")))) (arm PWild () (EVar "e"))))) (EApp (EApp (EVar "expandCellValues") (EVar "pick")) (EVar "prog"))))))
 (DTypeSig false "isPlainArg" (TyFun (TyCon "CExpr") (TyCon "Bool")))
 (DFunDef false "isPlainArg" ((PCon "CLit" PWild)) (EVar "True"))
 (DFunDef false "isPlainArg" ((PCon "CVar" PWild PWild)) (EVar "True"))

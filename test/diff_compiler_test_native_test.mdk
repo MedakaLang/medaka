@@ -646,7 +646,15 @@ unsetMedakaScript =
 
 envProbeSrc : String -> String
 envProbeSrc expected =
-  "{- | Reports the MEDAKA the probe sees.\n\n   > getEnv \"MEDAKA\"\n   Some \"\{expected}\" -}\nexport\nenvProbeValue : Int\nenvProbeValue = 1\n"
+  """
+{- | Reports the MEDAKA the probe sees.
+
+   > getEnv "MEDAKA"
+   Some "\{expected}" -}
+export
+envProbeValue : Int
+envProbeValue = 1
+"""
 
 envProbeRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 envProbeRow dir =
@@ -683,14 +691,40 @@ test "native doctest probe: MEDAKA reaches the probe as the test probes set it (
 -- the test and the property still pass on their own probes.
 mergedBuildFailSrc : String
 mergedBuildFailSrc =
-  "import test.{expectEqual}\n\n-- > double \"x\"\n-- 0\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\ntest \"double one\" =\n  expectEqual (double 1) 2\n\nprop \"double is even\" (n : Int) =\n  double n % 2 == 0\n"
+  """
+import test.{expectEqual}
+
+-- > double "x"
+-- 0
+export
+double : Int -> Int
+double x = x * 2
+
+test "double one" =
+  expectEqual (double 1) 2
+
+prop "double is even" (n : Int) =
+  double n % 2 == 0
+"""
 
 -- A synthesized example is a unit function called in example order, so a smoke
 -- example that panics ends the doctest run at its own turn: the example before
 -- it is reported, it errors, and the tests still pass on their own probe.
 mergedStartupSrc : String
 mergedStartupSrc =
-  "import test.{expectEqual}\n\n-- > double 2\n-- 4\n-- > panic \"startup boom\"\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\ntest \"double one\" =\n  expectEqual (double 1) 2\n"
+  """
+import test.{expectEqual}
+
+-- > double 2
+-- 4
+-- > panic "startup boom"
+export
+double : Int -> Int
+double x = x * 2
+
+test "double one" =
+  expectEqual (double 1) 2
+"""
 
 -- One line per graded row of a `--json` report: the phase, the row's name (a
 -- doctest's line) and its status.
@@ -759,7 +793,21 @@ test "merged native probe: a build failure falls back to one probe per arm" = wi
 -- alone and the first example is still judged.
 oneExampleFailsSrc : String
 oneExampleFailsSrc =
-  "data Box = Box Int\n\n-- > double 2\n-- 4\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\n-- > mk 1\n-- Box 1\nexport\nmk : Int -> Box\nmk n = Box n\n"
+  """
+data Box = Box Int
+
+-- > double 2
+-- 4
+export
+double : Int -> Int
+double x = x * 2
+
+-- > mk 1
+-- Box 1
+export
+mk : Int -> Box
+mk n = Box n
+"""
 
 test "native doctest probe: an example that does not build errors alone" = withScratchDir
   (dir => mergedFallbackRow dir "one_example_fails" oneExampleFailsSrc [
@@ -776,7 +824,22 @@ test "native probe: a panicking smoke example errors at its own turn" = withScra
 -- file with one keeps a probe per arm.
 smokeSideEffectSrc : String -> String
 smokeSideEffectSrc log =
-  "import test.{expectEqual}\n\n-- > appendFile \"\{log}\" \"x\"\n-- > double 2\n-- 4\nexport\ndouble : Int -> Int\ndouble x = x * 2\n\ntest \"log written once\" =\n  expectEqual (readFile \"\{log}\") (Ok \"x\")\n\nprop \"double is even\" (n : Int) =\n  double n % 2 == 0\n"
+  """
+import test.{expectEqual}
+
+-- > appendFile "\{log}" "x"
+-- > double 2
+-- 4
+export
+double : Int -> Int
+double x = x * 2
+
+test "log written once" =
+  expectEqual (readFile "\{log}") (Ok "x")
+
+prop "double is even" (n : Int) =
+  double n % 2 == 0
+"""
 
 smokeSideEffectRow : String -> <Exec, IO, FileRead, FileWrite> Expectation
 smokeSideEffectRow dir =
@@ -832,11 +895,22 @@ shadowRootRow dir = match writeShadowRoot dir
 
 writeShadowRoot : String -> <IO, FileWrite> Result String Unit
 writeShadowRoot dir = do
-  _ <- writeFile "\{dir}/medaka.toml" "[package]\nname = \"shadow_root\"\n"
+  _ <- writeFile "\{dir}/medaka.toml" """
+[package]
+name = "shadow_root"
+"""
   _ <- writeFile
     "\{dir}/runtime.mdk"
-    "export\nputStrLn : String -> Int\nputStrLn _ = 0\n"
-  _ <- writeFile "\{dir}/env.mdk" "export\ngetOr : Int\ngetOr = 0\n"
+    """
+export
+putStrLn : String -> Int
+putStrLn _ = 0
+"""
+  _ <- writeFile "\{dir}/env.mdk" """
+export
+getOr : Int
+getOr = 0
+"""
   writeFile "\{dir}/shadow_target.mdk" shadowRootSrc
 
 test "native probe: a project root holding its own runtime.mdk and env.mdk still reaches the stdlib's" =
@@ -1001,10 +1075,18 @@ directoryChildRow dir =
   let wrote = (
     writeFile
       wrongPath
-      "import test.{expectEqual}\n\ntest \"two plus two is five\" = expectEqual 5 (2 + 2)\n",
+      """
+import test.{expectEqual}
+
+test "two plus two is five" = expectEqual 5 (2 + 2)
+""",
     writeFile
       okPath
-      "import test.{expectEqual}\n\ntest \"one\" = expectEqual 1 1\n",
+      """
+import test.{expectEqual}
+
+test "one" = expectEqual 1 1
+""",
   )
   let args = ["test", "--engines", "native", dir]
   match wrote

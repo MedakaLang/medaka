@@ -1,0 +1,19 @@
+-- A bound names the files its elements named when it was entered, so a link a
+-- child process makes afterwards is not followed, though the program has made
+-- no file call yet.
+said : Result String String -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+later : Unit -> <FileRead "new/*", Exec "/bin/ln"> Result String String
+later () =
+  let _ = runCommand "/bin/ln" ["-s", "outdir/sub", "new"]
+  readFile "new/a.txt"
+
+again : Unit -> <FileRead "new/*"> Result String String
+again () = readFile "new/a.txt"
+
+main : <FileRead, Exec "/bin/ln", Stdout> Unit
+main =
+  println "during: \{said (later ())}"
+  println "next entry: \{said (again ())}"

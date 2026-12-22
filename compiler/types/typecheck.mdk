@@ -117,7 +117,6 @@ import types.tc_types.{
   ImplEnv(..),
   ClassEnv(..),
   GraphCtx(..),
-  TcConfig(..),
   DriveInputs(..),
   DriveArgs(..),
   DriveOutputs(..),
@@ -216,7 +215,6 @@ import support.ordmap.{
   omInsert,
   omLookup,
   omHasKey,
-  omKeys,
   omFromPairs,
   omFromNames,
   omMapValues,
@@ -319,6 +317,7 @@ import types.tc_state.{
   interners,
   internersOf,
   mctxAt,
+  tcConfigOf,
   mintGraphCtx,
   noteHighWater,
   noteInterners,
@@ -518,6 +517,7 @@ defaultDriveInputs = DriveInputs {
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
   diIncrements = omEmpty,
+  diCompiled = omEmpty,
   diFlatEntryIsStdlib = False,
   diOwnershipKnown = False,
   diTrace = None,
@@ -1522,22 +1522,6 @@ preludePreambleStore gctx k coreDecls coreRow =
   preludePreambleMemoRef := Some ((k, gctx.config.value.tcIoJoinProfile), p)
   p
 
--- The drive's configuration: the IO join of the selected profile's grants (after the
--- effect domains it reads), the profile's name, and the stdlib ownership.
-export
-tcConfigOf : List (String, Param) -> DriveInputs -> TcConfig
-tcConfigOf domains inputs = TcConfig {
-  tcIoJoin = ioJoinAtoms domains inputs.diIoJoinGrants,
-  tcIoJoinProfile = inputs.diProfileName,
-  tcStdlibOwned = inputs.diStdlibOwned,
-  tcIncrements = inputs.diIncrements,
-  tcFlatEntryIsStdlib = inputs.diFlatEntryIsStdlib,
-  tcOwnershipKnown = inputs.diOwnershipKnown,
-  tcKey =
-    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\{inputs.diOwnershipKnown}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
-  tcSibling = inputs.diSibling,
-}
-
 -- [admitted]: the per-module method admissions `renameAliasedMethods` computed for
 -- the drive's graph, or `omEmpty` on a drive that does not rename.  The last
 -- `gpCoreCtx` is the record the core pass leaves current, which the drive's first
@@ -1611,7 +1595,10 @@ graphPreamble inputs admitted sel preludeKey runtimeDecls coreDecls modules =
   -- What `IO` joins, from the grants of the profile the verb selected, after the
   -- domains the atoms take their tops from.  `run` checks against `runProfile` of
   -- that profile, whose host-label grants are the selected profile's own.
-  gctx.config := tcConfigOf gctx.effectDomains.value inputs
+  gctx.config :=
+    tcConfigOf
+      (ioJoinAtoms gctx.effectDomains.value inputs.diIoJoinGrants)
+      inputs
   -- the prelude's own contribution to every derivation below, from the memo when
   -- the caller supplied a prelude key -- see `PreludePreamble`.  The row is built
   -- HERE, not inside the memo, because it carries THIS analyze's decls.

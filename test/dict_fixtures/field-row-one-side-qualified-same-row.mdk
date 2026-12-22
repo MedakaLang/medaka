@@ -1,6 +1,7 @@
--- The positive half: the same one-side qualifier with the SAME effect row in
--- both constructors is one field type, so `r.f` types at `<Stdout>`.
--- Hand-derived: ACCEPT on all three verbs, prints `CONTROL-OK`.
+-- A type with no qualifier is the type at its domain's top, so a qualifier on
+-- one side only makes two field types, whatever the rows: read as `B`'s, `r.f`
+-- would forget what an `A` holds.
+-- Hand-derived: REJECT on all three verbs, T-FIELD-TYPE-DIFFERS.
 data Act (e : Effect) = Act (Unit -> <e> Unit)
 
 data R (p : Authority FileRead) =

@@ -42,7 +42,6 @@ import support.ordmap.{
   OrdMap,
   omDelete,
   omEmpty,
-  omFromNames,
   omFromPairs,
   omHasKey,
   omInsert,
@@ -51,7 +50,6 @@ import support.ordmap.{
   omMapValues,
 }
 import support.util.{lookupAssoc, reverseL}
-import list.{take}
 import map.{
   Map,
   entries,
@@ -927,6 +925,8 @@ public export data TcConfig = TcConfig {
   -- an increment may declare an impl, and an increment's check is served to
   -- no other drive.
   tcIncrements : OrdMap Unit,
+  -- `DriveInputs.diCompiled`.
+  tcCompiled : OrdMap Unit,
   tcKey : String,
   tcSibling : List SiblingPair,
 }
@@ -995,6 +995,10 @@ public export data DriveInputs = DriveInputs {
   -- The modules of the drive that are increments of one module, as the inputs
   -- of a REPL session are: each holds what any of them declares as its own.
   diIncrements : OrdMap Unit,
+  -- The modules whose code is compiled as soon as they are checked, as each
+  -- module of a REPL session is.  No later module may ground a type variable
+  -- the compiled code has already fixed, so each is its own graph end.
+  diCompiled : OrdMap Unit,
   diFlatEntryIsStdlib : Bool,
   diOwnershipKnown : Bool,
   diTrace : Option TraceSink,
@@ -1225,37 +1229,24 @@ slotCarriesArgs s = match s.psArgs
 
 -- The bare cross-module function-slot table (`CrossRun.crossModuleFunPredicateSlotsRef`):
 -- its rows, newest first and stripped of their vectors, which a module's seed and an
--- interface's prefix read; the first-wins index over those rows, which lookups read;
--- and which rows a module's slot dedup could still change.  Those are the leading
--- `fstFresh` rows (the last pass's own rows, or rows replayed in front) and the rows
--- named in `fstKept` (unsettled rows a pass put back as they were); `fstUnsettled` is
--- the names of all of them.  Every other row is one the dedup leaves as it is, so a
--- module dedups its own rows and those, and what it pays for the table follows its own
--- rows, not the table's size.  Built only by `funSlotTableOf`, `funSlotTablePrepend`
--- and `funSlotTableAfterModule`, each of which keeps `fstFirst` the first-wins index of
--- `fstRows`.
+-- interface's prefix read, and the first-wins index over those rows, which lookups
+-- read.  A row's slot sequence is decided once, where the row is written
+-- (`setFunConstraintEntry`), so a module takes every row it was seeded with as it is.
+-- Built only by `funSlotTableOf`, `funSlotTablePrepend` and `funSlotTableAfterModule`,
+-- each of which keeps `fstFirst` the first-wins index of `fstRows`.
 export data FunSlotTable = FunSlotTable {
   fstRows : List (String, List PredicateSlot),
   fstFirst : OrdMap (List PredicateSlot),
-  fstFresh : Int,
-  fstKept : OrdMap Unit,
-  fstUnsettled : OrdMap Unit,
 }
 
--- A table over [rows], none of them known to dedup to itself: the rows come from
--- outside a module pass (the prelude interface, or nothing).
+-- A table over [rows], which come from outside a module pass (the prelude interface,
+-- or nothing).
 export
 funSlotTableOf : List (String, List PredicateSlot) -> FunSlotTable
 funSlotTableOf rows = funSlotTablePrepend rows funSlotTableEmpty
 
 funSlotTableEmpty : FunSlotTable
-funSlotTableEmpty = FunSlotTable {
-  fstRows = [],
-  fstFirst = omEmpty,
-  fstFresh = 0,
-  fstKept = omEmpty,
-  fstUnsettled = omEmpty,
-}
+funSlotTableEmpty = FunSlotTable { fstRows = [], fstFirst = omEmpty }
 
 -- [t] with [front] in front of its rows, as a served module interface replays them.
 export
@@ -1267,46 +1258,21 @@ funSlotTablePrepend front t =
   { t |
     fstRows = rows ++ t.fstRows,
     fstFirst = omFromPairs (reverseL rows) t.fstFirst,
-    fstFresh = length rows + t.fstFresh,
-    fstUnsettled = omFromNames (map fst rows) t.fstUnsettled,
   }
 
--- What one module's pass leaves for the table.  [mprRows] is the table's new row list,
--- stripped, whose leading [mprFresh] rows are the module's own; [mprWritten] is the
--- first row, stripped, of each name the pass deduped (its own rows' names,
--- [mprOwnNames], and the unsettled names it did not mask); [mprKept] is the names
--- whose rows it put back as they were.
-public export data ModulePassRows = ModulePassRows {
-  mprRows : List (String, List PredicateSlot),
-  mprFresh : Int,
-  mprWritten : OrdMap (List PredicateSlot),
-  mprOwnNames : OrdMap (List PredicateSlot),
-  mprKept : OrdMap Unit,
-}
-
--- [t] after one module's pass.  Every name the pass did not write keeps its first row.
--- A row the dedup ran on and the strip settled is settled, so what stays unsettled is
--- the module's own rows and the unsettled rows kept.
+-- [t] after one module's pass, whose table is now [rows], stripped: the module's own
+-- rows, the first of each name in [own], in front.  Every name the module did not
+-- write keeps its first row.
 export
-funSlotTableAfterModule : ModulePassRows -> FunSlotTable -> FunSlotTable
-funSlotTableAfterModule pass t =
-  let rows = pass.mprRows
-  let fresh = pass.mprFresh
-  let written = pass.mprWritten
-  let ownNames = pass.mprOwnNames
-  let kept = pass.mprKept
-  let stillKept =
-    fold
-      (acc k => if omHasKey k kept then omInsert k () acc else acc)
-      omEmpty
-      (omKeys t.fstUnsettled)
-  FunSlotTable {
-    fstRows = rows,
-    fstFirst = omFromPairs (entries written) t.fstFirst,
-    fstFresh = fresh,
-    fstKept = stillKept,
-    fstUnsettled = omFromNames (omKeys ownNames) stillKept,
-  }
+funSlotTableAfterModule : List (String, List PredicateSlot) ->
+  OrdMap (List PredicateSlot) ->
+  FunSlotTable ->
+  FunSlotTable
+funSlotTableAfterModule rows own t = FunSlotTable {
+  fstRows = rows,
+  fstFirst =
+    omFromPairs (entries (omMapValues predicateSlotsWithoutArgs own)) t.fstFirst,
+}
 
 export
 funSlotRows : FunSlotTable -> List (String, List PredicateSlot)
@@ -1326,16 +1292,13 @@ funSlotRowsNamed names t =
 -- The first-wins index a module's lookups read over its `funPredicateSlotsRef`: the
 -- module's own rows (the list's leading `psxOwnRows`) over the rows of the cross-module
 -- table it was seeded from, which answers no name in `psxMasked` (the names the module
--- declares, see `selfDeclArities`); `psxBaseFresh` of those base rows lead the rest.
--- After the module's dedup, `psxPulled` holds the table's unsettled first rows
--- deduped.  A lookup answers what a first-match scan of the list answers.
+-- declares, see `selfDeclArities`).  A lookup answers what a first-match scan of the
+-- list answers.
 export data PredicateSlotIndex = PredicateSlotIndex {
   psxOwn : OrdMap (List PredicateSlot),
   psxOwnRows : Int,
   psxMasked : OrdMap Unit,
-  psxPulled : OrdMap (List PredicateSlot),
   psxBase : FunSlotTable,
-  psxBaseFresh : Int,
 }
 
 -- The two tables below are lists read by first match, once per occurrence; each
@@ -1413,39 +1376,25 @@ predicateSlotSeed : List (String, List PredicateSlot) ->
   FunSlotTable ->
   PredicateSlotSeed
 predicateSlotSeed own masked base =
-  let (rows, fresh) =
+  let rows =
     if any (n => omHasKey n base.fstFirst) (omKeys masked) then
-      unmaskedRows masked base.fstFresh base.fstRows
+      filter (e => not (omHasKey (fst e) masked)) base.fstRows
     else
-      (base.fstRows, base.fstFresh)
+      base.fstRows
   let index = PredicateSlotIndex {
     psxOwn = omFromPairs (reverseL own) omEmpty,
     psxOwnRows = length own,
     psxMasked = masked,
-    psxPulled = omEmpty,
     psxBase = base,
-    psxBaseFresh = fresh,
   }
   PredicateSlotSeed { pssRows = own ++ rows, pssIndex = index }
-
--- [rows] without those named in [masked], with how many of its first [fresh] remain.
-unmaskedRows : OrdMap Unit ->
-  Int ->
-  List (String, List PredicateSlot) ->
-  (List (String, List PredicateSlot), Int)
-unmaskedRows masked fresh rows =
-  let unmasked e = not (omHasKey (fst e) masked)
-  (filter unmasked rows, count unmasked (take fresh rows))
 
 export
 predicateSlotIndexLookup : String ->
   PredicateSlotIndex ->
   Option (List PredicateSlot)
 predicateSlotIndexLookup k x = orElseWith (omLookup k x.psxOwn) (_ =>
-  if omHasKey k x.psxMasked then
-    None
-  else
-    orElseWith (omLookup k x.psxPulled) (_ => omLookup k x.psxBase.fstFirst))
+  if omHasKey k x.psxMasked then None else omLookup k x.psxBase.fstFirst)
 
 -- [x] with a row for [k] in front of every other.
 export
@@ -1455,36 +1404,6 @@ predicateSlotIndexInsert : String ->
   PredicateSlotIndex
 predicateSlotIndexInsert k slots x =
   { x | psxOwn = omInsert k slots x.psxOwn, psxOwnRows = x.psxOwnRows + 1 }
-
--- [x] answering [f] of each of its answers, for an [f] that leaves a settled row as it
--- is: [f] of the own rows, and of the first row of each unsettled base name [x] does
--- not mask, so a settled base row answers as it is.
-export
-predicateSlotIndexMap : (List PredicateSlot -> List PredicateSlot) ->
-  PredicateSlotIndex ->
-  PredicateSlotIndex
-predicateSlotIndexMap f x =
-  let pull acc k =
-    if omHasKey k x.psxOwn || omHasKey k x.psxMasked then
-      acc
-    else match omLookup k x.psxBase.fstFirst
-      Some slots => omInsert k (f slots) acc
-      None => acc
-  { x |
-    psxOwn = omMapValues f x.psxOwn,
-    psxPulled = fold pull omEmpty (omKeys x.psxBase.fstUnsettled),
-  }
-
--- How many leading rows of the list [x] indexes the slot dedup may change: the
--- module's own and the base's fresh rows.
-export
-predicateSlotIndexFront : PredicateSlotIndex -> Int
-predicateSlotIndexFront x = x.psxOwnRows + x.psxBaseFresh
-
--- The names of the rows past that front that the slot dedup may change.
-export
-predicateSlotIndexKept : PredicateSlotIndex -> OrdMap Unit
-predicateSlotIndexKept x = x.psxBase.fstKept
 
 -- How many leading rows of the list [x] indexes are the module's own.
 export
@@ -1496,17 +1415,17 @@ export
 predicateSlotIndexOwn : PredicateSlotIndex -> OrdMap (List PredicateSlot)
 predicateSlotIndexOwn x = x.psxOwn
 
--- The first row of each name the dedup ran on: the own rows, then the pulled ones.
-export
-predicateSlotIndexDeduped : PredicateSlotIndex -> OrdMap (List PredicateSlot)
-predicateSlotIndexDeduped x = omFromPairs (entries x.psxOwn) x.psxPulled
-
 -- One method-level predicate and the stable positions of every quantified variable
 -- it mentions.  The positions, unlike allocation-local tyvar ids, survive the
 -- separate scheme builds used by module discovery and final elaboration.
+-- [mpsRowIds] and [mpsAuthIds] are every row and authority variable the scheme
+-- the predicate was built with quantifies, in scheme order, so an occurrence's
+-- rows and authorities pair with them by position.
 public export data MethodPredicateSlot = MethodPredicateSlot {
   mpsPredicate : PredicateSlot,
   mpsPositions : List Int,
+  mpsRowIds : List Int,
+  mpsAuthIds : List Int,
 }
 
 -- The interface predicate attached to an ordinary return method before call-site
@@ -1776,6 +1695,8 @@ public export data PendingDictApp = PendingDictApp {
   pdaScope : ScopeId,
   -- the callee as written, which the completeness judgment's diagnostic names
   pdaCallee : String,
+  -- the type of this use, which the value restriction asks what is left to generalize
+  pdaOccurrence : Mono,
 }
 
 -- Method-level-constraint dict-passing.  `methodPredicateSlotsRef` is the sole
@@ -2019,24 +1940,19 @@ public export data GivenProvenance =
   | ProjectedGiven EvidenceBinderId (List Int)
   deriving (Eq)
 
--- May this given answer a goal on predicate identity alone, or only when the asker also
--- witnesses that the goal's dispatch variable is one the slot binds?
+-- May every rung read this given, or only the impl-`requires` rung?
 --
--- The distinction is the ARGUMENT VECTOR's precision.  `monoVecSameGiven` is an identity
--- test on a vector with a structured position, but on an ALL-BARE vector it degenerates
--- to raw tyvar-id equality at every position — so two `requires` slots of the same
--- interface over different parameters (`requires Debug e, Debug a`) are indistinguishable
--- to a predicate-only reader, and one answers for the other.  `containsI target
--- psBoundIds` is the missing discriminator, which is why the id-witnessed rung may read
--- these and the predicate-only rungs may not.
+-- A request that states its argument vector identifies its given either way: the vector
+-- comparison (`monoVecSameGiven`) tells `requires Debug e` from `requires Debug a` by
+-- the variables' ids.  A request with no vector matches any slot of its interface, so it
+-- must also name a variable the slot binds (`firstPredForEnclAt`).
 public export data GivenMatch =
   -- The vector carries a structured position (`registerPredGiven`'s all-bare guard) or
   -- the given is a declared signature slot / one of its transitive supers
   -- (`registerFunPredGiven`).  Matchable by predicate alone.
   | GMPredicate
-  -- Every position is a bare tyvar: an impl `requires` slot, which `registerPredGiven`
-  -- deliberately refuses to register at all.  Readable only through a scan that supplies
-  -- a tyvar-id witness.
+  -- An impl `requires` slot as declared, its vector bare or structured.  Read only by
+  -- the impl-`requires` rung (`implReqDictVarOf`).
   | GMIdWitnessed
 
 -- #2705 (M2 phase 2): the solver's working cells for ONE `EMethodAt` node, keyed by
@@ -2217,11 +2133,10 @@ public export data PendingBinder =
 -- What a rung declares it can soundly read out of the one environment.  This is the
 -- eligibility half of `GivenMatch`, and the only place the two interact.
 public export data GivenScope =
-  -- The rung matches on predicate identity alone, so an all-bare `requires` vector would
-  -- answer for a sibling slot of the same interface.  Skip those.
+  -- The rung reads signature slots, structured `requires` slots and transitive supers.
+  -- A bare `requires` slot is the impl-`requires` rung's to answer.
   | GSPredicateOnly
-  -- The rung is the impl-`requires` rung: it is keyed on the `requires` slots and
-  -- supplies `containsI target psBoundIds` as the discriminator the bare vector lacks.
+  -- The rung is the impl-`requires` rung: it answers from the `requires` slots.
   --
   -- It reads GMIdWitnessed givens ONLY.  Widening it to the signature-channel givens
   -- as well — which looks free, because `enclDictVarOf` runs ahead of it in
@@ -2393,7 +2308,8 @@ public export data ModuleCells = ModuleCells {
   localSchemesOut : Ref (List (String, Option Loc, Scheme)),
   seedSchemesOut : Ref (List (String, Scheme)),
   funPredicateSlotsRef : Ref (List (String, List PredicateSlot)),
-  funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, dedupPredicateSlotsTable, or alongside the cons at setFunConstraintEntry
+  funPredicateSlotsIdxRef : Ref PredicateSlotIndex,  -- first-wins index over funPredicateSlotsRef; written only through setFunPredicateSlots, setModulePredicateSlots, or alongside the cons at setFunConstraintEntry
+  statedContextRef : Ref (Map Int (List PredicateSlot)),  -- the predicates each binder's declaration gives its body, by the body scope's ordinal; written only through stateContext
   funConstraintDeclaredRef : Ref (List (String, CDeclaredPrefix)),
   funConstraintDeclaredMemoRef : Ref (OrdMap (Option CDeclaredPrefix)),  -- first-match lookups over funConstraintDeclaredRef; written only through setFunConstraintDeclared, addFunConstraintDeclared and funConstraintDeclaredFor
   currentImportDefinersRef : Ref (OrdMap String),
@@ -2641,6 +2557,8 @@ public export data PendingEscape = PendingEscape {
   peExtras : List Atom,
 }
 
+-- [dcForcing]: the expression is evaluated while a top-level value is forced,
+-- with no function around it.
 public export data DynCtx = DynCtx {
   dcJoin : Option JoinContext,
   dcNonCovariant : Bool,
@@ -2650,6 +2568,7 @@ public export data DynCtx = DynCtx {
   dcArgument : Option (Mono, Mono),
   dcGroup : Option GroupCtx,
   dcPerformSites : Option (Ref (List (Ref Effvar, Option Loc))),
+  dcForcing : Bool,
   dcModule : ModuleCtx,
 }
 
@@ -2665,6 +2584,7 @@ dynFor mctx = DynCtx {
   dcArgument = None,
   dcGroup = None,
   dcPerformSites = None,
+  dcForcing = False,
   dcModule = mctx,
 }
 
@@ -2793,6 +2713,8 @@ public export data GrantState = GrantState {
   gsBounds : Ref (OrdMap (List (EffRow, List GrantBinder))),
   gsValueBounds : Ref (OrdMap (List (Mono, List GrantBinder))),
   gsPassingModule : Ref String,
+  -- the rows of `gsValueBounds` that are the passing module's
+  gsPassingValueBounds : Ref (OrdMap (List (Mono, List GrantBinder))),
 }
 
 -- The key a top-level binder's grant ids are recorded under.
@@ -2826,7 +2748,7 @@ methodGrantKey ifaceWord method = "\{ifaceWord}#\{method}"
 --     and each tree serve of the module replaces the row under every such key it
 --     decides, deleting the rows it has none for (`setGrantIds`, `forgetLocalRows`
 --     in `types/module_interface.mdk`).
--- The `gsLast*` cells and `gsPassingModule` are set before each read.
+-- The `gsLast*` and `gsPassing*` cells are set before each read.
 
 -- How the constructors of one type disagree about a field: a constructor that
 -- does not declare it, two that declare it at different (0-based,
@@ -2927,7 +2849,7 @@ public export data ExistentialScope = ExistentialScope (List (Ref Authvar)) Int
 -- One record instantiation's substitution: its type params and its
 -- authorities, applied together to any field on demand.
 public export data RecordSubst =
-  RecordSubst (List (Int, Mono)) (List (Int, Authority))
+  RecordSubst (List (Int, Mono)) (List (Int, Ref Effvar)) (List (Int, Authority))
 
 -- One explicit description of a numeric-defaulting boundary.  Member and local-group
 -- boundaries carry the just-exited HM level used by BOTH defaulting and ambiguity
@@ -3319,12 +3241,22 @@ public export data ScopedImplMethod = ScopedImplMethod {
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 
 -- An expression whose file bound waits for a row to be settled, with the scope
--- it was met in.  [FunctionInSlot] is a function-valued expression and the type
--- of the slot it flows into; [ForcedBody] is the body of a top-level value and
+-- it was met in.  [FunctionInSlot] is a function-valued expression, the type of
+-- the slot it flows into and its own; [CalledAtRow] is a callee, the row of the arrow it
+-- is applied at, and whether the call is made while a top-level value is forced
+-- (`dcForcing`); [ForcedBody] is the body of a top-level value and
 -- the row forcing it performs.
 public export data FileBoundCandidate =
-  | FunctionInSlot Expr Mono ScopeId
+  | FunctionInSlot SlotUse Expr Mono Mono ScopeId
+  | CalledAtRow Expr EffRow ScopeId Bool
   | ForcedBody Expr EffRow ScopeId
+
+-- What happens next to a function that meets a slot.  [HandedOn]: it is used at the
+-- slot's own type, by a call or another slot (a body's result, an annotation), or it is
+-- a parameter or a container's member passed on, bound at that type when it was first
+-- given.  [GivenAway]: it becomes an argument or a container's member, and what
+-- receives it can call it at `<e>`.
+public export data SlotUse = HandedOn | GivenAway
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables
@@ -3377,6 +3309,8 @@ public export data ImplBodySite = ImplBodySite {
 --   * [mbiNamedVars]: each signature variable name's mono (an impl body maps its
 --     interface params to the head monos), which the method-level dictionary givens
 --     are published over and the head-prerequisite verdict is read against.
+--   * [mbiSigVars]: the signature's row variables and authority binders, which its
+--     `=>` context is read under as its body was.
 --   * [mbiCheckedForce]: read where the body's own forcing row is checked.  An impl
 --     body elaborates its written leading row again at that point, so a row naming
 --     several tail variables gets a join cell of its own there.
@@ -3387,8 +3321,9 @@ public export data MethodBodyInstance = MethodBodyInstance {
   mbiExpected : Mono,
   mbiContractForce : EffRow,
   mbiCheckedForce : Unit -> EffRow,
-  mbiEffVars : List (String, Ref Effvar),
+  mbiSigVars : SigVars,
   mbiSurvivors : List (String, Mono),
+  mbiDeclared : List (String, Mono),
   mbiNamedVars : List (String, Mono),
   mbiDictSlots : List Int,
   mbiTypeSubst : List (Int, Mono),
@@ -3414,12 +3349,16 @@ public export data MethodBodyCheck = MethodBodyCheck {
 -- lint-disable-next-line rule-clone-type
 public export data HeadVarRoot = TypeVarRoot Int | RowVarRoot Int deriving (Eq)
 
+-- [smDeclaredVars]: every variable the member's declared type leaves to a caller,
+-- under its written name: a type variable, a row (`TEff`) or an authority
+-- (`TAuth`).
 public export data ScopedMember = ScopedMember {
   smName : String,
   smMono : Mono,
   smOwned : BindingSummary,
   smDeclaredRoots : Ref (Map Int Unit),
   smDeclaredAuths : Ref (Map Int Unit),
+  smDeclaredVars : Ref (List (String, Mono)),
   smSigned : Ref Bool,
   smRecursive : Ref (Option EnvBinding),
   smForce : Option EffRow,
@@ -3427,9 +3366,13 @@ public export data ScopedMember = ScopedMember {
   smScope : ScopeId,
 }
 
+-- A signed member's `=>` context at the instance its body is checked against.
+-- [crSigVars] is that instance's table: the context is read under the variables
+-- the signature's body was.
 public export data ConstraintReg = ConstraintReg {
   crName : String,
   crScope : ScopeId,
+  crSigVars : SigVars,
   crIfaceMonos : List (IfaceRef, List Mono),
   crArgVecs : List (List Mono),
 }

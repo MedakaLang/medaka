@@ -36,7 +36,9 @@ import types.scopes.{
 }
 import types.scopes as Scopes
 import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
-import support.ordmap.{omEmpty, omInsert, OrdMap}
+import support.ordmap.{omEmpty, omInsert, omKeys, OrdMap}
+import support.util.{joinWith}
+import types.effect_rows.{Atom}
 import types.registry.{mregEmpty, regEmpty, spEmpty, spFromFloor}
 import types.runtime_types.{emptyBinderTypes}
 
@@ -314,8 +316,26 @@ emptyTcConfig = TcConfig {
   tcFlatEntryIsStdlib = False,
   tcOwnershipKnown = False,
   tcIncrements = omEmpty,
+  tcCompiled = omEmpty,
   tcKey = "\n\n",
   tcSibling = [],
+}
+
+-- The drive's configuration: [ioJoin], the atoms `IO` joins under the selected
+-- profile, the profile's name, and the stdlib ownership.
+export
+tcConfigOf : List Atom -> DriveInputs -> TcConfig
+tcConfigOf ioJoin inputs = TcConfig {
+  tcIoJoin = ioJoin,
+  tcIoJoinProfile = inputs.diProfileName,
+  tcStdlibOwned = inputs.diStdlibOwned,
+  tcIncrements = inputs.diIncrements,
+  tcCompiled = inputs.diCompiled,
+  tcFlatEntryIsStdlib = inputs.diFlatEntryIsStdlib,
+  tcOwnershipKnown = inputs.diOwnershipKnown,
+  tcKey =
+    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\{inputs.diOwnershipKnown}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
+  tcSibling = inputs.diSibling,
 }
 
 -- A graph record with every field fresh and [run] as its graph run: the process's
@@ -885,6 +905,7 @@ freshModuleCells seed mid = ModuleCells {
   seedSchemesOut = Ref [],
   funPredicateSlotsRef = Ref [],
   funPredicateSlotsIdxRef = Ref (predicateSlotIndexOf []),
+  statedContextRef = Ref Map.empty,
   funConstraintDeclaredRef = Ref [],
   funConstraintDeclaredMemoRef = Ref omEmpty,
   currentImportDefinersRef = Ref omEmpty,
@@ -1034,6 +1055,7 @@ freshGrantState _ = GrantState {
   gsBounds = Ref omEmpty,
   gsValueBounds = Ref omEmpty,
   gsPassingModule = Ref "",
+  gsPassingValueBounds = Ref omEmpty,
 }
 
 export

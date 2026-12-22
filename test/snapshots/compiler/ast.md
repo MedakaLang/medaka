@@ -1,5 +1,5 @@
 # META
-source_lines=3174
+source_lines=3193
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1102,6 +1102,24 @@ ifaceMethodName (IfaceMethod n _ _ _) = n
 export
 propParamName : PropParam -> String
 propParamName (PropParam x _ _ _) = x
+
+-- The parser expands a dotted record update, `{ e | a.b = v }`, to
+-- `{ e | a = { e.a | b = v } }`.  Is this assignment such an expansion through
+-- `base`?  The copies of `e` are told from an equal expression the user wrote by
+-- their span, so an unlocated tree has none.
+export
+isPathThrough : Expr -> FieldAssign -> Bool
+isPathThrough base (FieldAssign _ (ERecordUpdate (EFieldAccess copy _ _) _ _)) =
+  sameSource base copy
+isPathThrough _ _ = False
+
+sameSource : Expr -> Expr -> Bool
+sameSource (ELoc (a@(Loc _ line col endLine endCol)) _) (ELoc b _) =
+  a == b && (line, col) /= (endLine, endCol)
+sameSource (EFieldAccess a f _) (EFieldAccess b g _) = f == g && sameSource a b
+-- Two expressions are compared, not one walked: any other shape is no copy.
+-- lint-disable-next-line rule-walker-wildcard
+sameSource _ _ = False
 
 -- Peel transparent `ELoc` wrappers.
 export
@@ -2621,6 +2639,7 @@ declNameLoc (DData { dataNameLoc = l }) = l
 declNameLoc (DNewtype { newtypeNameLoc = l }) = l
 declNameLoc (DTypeAlias { tyAliasNameLoc = l }) = l
 declNameLoc (DInterface { ifaceNameLoc = l }) = l
+declNameLoc (DEffect _ _ _ _ _ l) = l
 declNameLoc (DAttrib _ d) = declNameLoc d
 declNameLoc _ = None
 
@@ -3421,6 +3440,13 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "ifaceMethodName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "propParamName" (TyFun (TyCon "PropParam") (TyCon "String")))
 (DFunDef false "propParamName" ((PCon "PropParam" (PVar "x") PWild PWild PWild)) (EVar "x"))
+(DTypeSig true "isPathThrough" (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "Bool"))))
+(DFunDef false "isPathThrough" ((PVar "base") (PCon "FieldAssign" PWild (PCon "ERecordUpdate" (PCon "EFieldAccess" (PVar "copy") PWild PWild) PWild PWild))) (EApp (EApp (EVar "sameSource") (EVar "base")) (EVar "copy")))
+(DFunDef false "isPathThrough" (PWild PWild) (EVar "False"))
+(DTypeSig false "sameSource" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "sameSource" ((PCon "ELoc" (PAs "a" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) PWild) (PCon "ELoc" (PVar "b") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "/=" (ETuple (EVar "line") (EVar "col")) (ETuple (EVar "endLine") (EVar "endCol")))))
+(DFunDef false "sameSource" ((PCon "EFieldAccess" (PVar "a") (PVar "f") PWild) (PCon "EFieldAccess" (PVar "b") (PVar "g") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "f") (EVar "g")) (EApp (EApp (EVar "sameSource") (EVar "a")) (EVar "b"))))
+(DFunDef false "sameSource" (PWild PWild) (EVar "False"))
 (DTypeSig true "stripLocE" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "stripLocE" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stripLocE") (EVar "e")))
 (DFunDef false "stripLocE" ((PVar "e")) (EVar "e"))
@@ -3684,6 +3710,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "declNameLoc" ((PRec "DNewtype" ((rf "newtypeNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DTypeAlias" ((rf "tyAliasNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DInterface" ((rf "ifaceNameLoc" (PVar "l"))) false)) (EVar "l"))
+(DFunDef false "declNameLoc" ((PCon "DEffect" PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "declNameLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declNameLoc") (EVar "d")))
 (DFunDef false "declNameLoc" (PWild) (EVar "None"))
 (DTypeSig true "mapTyFull" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))
@@ -4100,6 +4127,13 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "ifaceMethodName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "propParamName" (TyFun (TyCon "PropParam") (TyCon "String")))
 (DFunDef false "propParamName" ((PCon "PropParam" (PVar "x") PWild PWild PWild)) (EVar "x"))
+(DTypeSig true "isPathThrough" (TyFun (TyCon "Expr") (TyFun (TyCon "FieldAssign") (TyCon "Bool"))))
+(DFunDef false "isPathThrough" ((PVar "base") (PCon "FieldAssign" PWild (PCon "ERecordUpdate" (PCon "EFieldAccess" (PVar "copy") PWild PWild) PWild PWild))) (EApp (EApp (EVar "sameSource") (EVar "base")) (EVar "copy")))
+(DFunDef false "isPathThrough" (PWild PWild) (EVar "False"))
+(DTypeSig false "sameSource" (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyCon "Bool"))))
+(DFunDef false "sameSource" ((PCon "ELoc" (PAs "a" (PCon "Loc" PWild (PVar "line") (PVar "col") (PVar "endLine") (PVar "endCol"))) PWild) (PCon "ELoc" (PVar "b") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "a") (EVar "b")) (EBinOp "/=" (ETuple (EVar "line") (EVar "col")) (ETuple (EVar "endLine") (EVar "endCol")))))
+(DFunDef false "sameSource" ((PCon "EFieldAccess" (PVar "a") (PVar "f") PWild) (PCon "EFieldAccess" (PVar "b") (PVar "g") PWild)) (EBinOp "&&" (EBinOp "==" (EVar "f") (EVar "g")) (EApp (EApp (EVar "sameSource") (EVar "a")) (EVar "b"))))
+(DFunDef false "sameSource" (PWild PWild) (EVar "False"))
 (DTypeSig true "stripLocE" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "stripLocE" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stripLocE") (EVar "e")))
 (DFunDef false "stripLocE" ((PVar "e")) (EVar "e"))
@@ -4363,6 +4397,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "declNameLoc" ((PRec "DNewtype" ((rf "newtypeNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DTypeAlias" ((rf "tyAliasNameLoc" (PVar "l"))) false)) (EVar "l"))
 (DFunDef false "declNameLoc" ((PRec "DInterface" ((rf "ifaceNameLoc" (PVar "l"))) false)) (EVar "l"))
+(DFunDef false "declNameLoc" ((PCon "DEffect" PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "declNameLoc" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "declNameLoc") (EVar "d")))
 (DFunDef false "declNameLoc" (PWild) (EVar "None"))
 (DTypeSig true "mapTyFull" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool")))))

@@ -77,6 +77,8 @@ import types.tc_mono.{
   matchTyMono,
   mergeOne,
   mergeSubstPreferConcrete,
+  evidenceHolds,
+  monoHasAuthority,
   monoHasQualifier,
   monoSizes,
   monoUnboundIds,
@@ -136,7 +138,7 @@ import types.tc_diag.{
 }
 import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
 import types.tc_unify.{atomsEscape, wantAuthority}
-import types.tc_decls_types.{fromAstType}
+import types.tc_decls_types.{reqTyToMono}
 import types.tc_decls.{implHeadScope}
 import types.tc_solve_givens.{
   activeDictPredOf,
@@ -146,8 +148,8 @@ import types.tc_solve_givens.{
   activeFunDictPredOf,
   activeFunDictPredOfResidual,
   assumAnswerRoute,
+  contextVectorsAt,
   enclDictVarOf,
-  givenVectorAt,
   implReqDictVarOf,
   noteAssumption,
   scalarGivenAnswers,
@@ -1237,7 +1239,7 @@ headQualifierDebts : ModuleCtx ->
   List QualifierDebt
 headQualifierDebts mctx tys subst goals =
   if anyList monoHasQualifier goals then
-    qualifierDebtsOf (map (fromAstType mctx subst) tys) goals
+    qualifierDebtsOf (map (reqTyToMono mctx subst) tys) goals
   else
     []
 
@@ -1267,7 +1269,7 @@ reportHeadQualifiers sx iface tys subst goals =
 export
 reportGivenQualifiers : SiteCtx -> IfaceRef -> List Mono -> List Mono -> Unit
 reportGivenQualifiers sx iface given goals =
-  if not (allList qualifierDebtHolds (qualifierDebtsOf given goals)) then
+  if not (evidenceHolds given goals) then
     pushTypeErrorOnceAt
       sx.sxModule
       TAuthority
@@ -1280,7 +1282,9 @@ reportGivenQualifiers sx iface given goals =
 -- the scope chose (an allowance above the value's authority), and the evidence
 -- holds only at its own type: so the allowance rises to the top where an
 -- instance head writes a type, and to the given's qualifier where a given
--- answers.  That is the forgetting a function over the unqualified type does
+-- answers.  Where the context holds the predicate at several authorities, the
+-- value's own is what picks between them, so the least solution is left to stand.
+-- That is the forgetting a function over the unqualified type does
 -- to its argument, and a result of the method then carries no qualifier.
 -- Nothing is selected and nothing reported here: a debt over a written or
 -- rigid authority is the checker's to judge (`reportHeadQualifiers`).
@@ -1296,13 +1300,14 @@ settleQualifiersWithin : SiteCtx ->
   List Mono ->
   Unit
 settleQualifiersWithin sx scope depth iface goals
-  | depth <= 0 || not (anyList monoHasQualifier goals) = ()
-  | otherwise = match givenVectorAt sx.sxModule.mcGraph iface goals scope
-    Some given => wantQualifierDebts sx (qualifierDebtsOf given goals)
-    None =>
+  | depth <= 0 || not (anyList monoHasAuthority goals) = ()
+  | otherwise = match contextVectorsAt sx.sxModule iface goals scope
+    [] =>
       each
         (settleRowQualifiers sx scope depth goals)
         (goalRows sx.sxModule iface goals)
+    [given] => wantQualifierDebts sx (qualifierDebtsOf given goals)
+    _ => ()
 
 -- One instance the goal can still come to select.  A goal is settled while
 -- some of its variables are open (a numeric literal is defaulted after its
@@ -1338,7 +1343,7 @@ rowFollowUps sx row goals =
           [] => None
           args => Some (
             IfaceRef { irName = r.requireHead, irOrigin = r.requireOrigin },
-            map (fromAstType sx.sxModule subst) args,
+            map (reqTyToMono sx.sxModule subst) args,
           ))
         rs
     None => []
@@ -2362,8 +2367,8 @@ argReqRoute sx iface encl useScope subst (arg :: more) walk =
       encl
       useScope
       KeepNone
-      (fromAstType sx.sxModule subst arg)
-      (map (fromAstType sx.sxModule subst) more)
+      (reqTyToMono sx.sxModule subst arg)
+      (map (reqTyToMono sx.sxModule subst) more)
       walk)
 
 -- Each direct super of [iface] at the goal vector [goals], in declaration order, with

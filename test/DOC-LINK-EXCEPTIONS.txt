@@ -176,7 +176,6 @@ REF	pds/test/vectors/sha256_fips180_4.txt	filename inside a WORKED EXAMPLE stanz
 REF	pds/test/vectors/field_mul_corpus.txt	filename inside a WORKED EXAMPLE stanza of pds/test/VECTOR-PROVENANCE.txt, marked "EXAMPLE ONLY … not real values" in the file itself
 REF	test/llvm_fixtures/a.mdk	fictional example filename in compiler/tools/gate_cmd.mdk's `underDir` doctest, illustrating a corpus-directory match
 REF	test/llvm_fixtures_typed/a.mdk	fictional example filename in compiler/tools/gate_cmd.mdk's `underDir` doctest, illustrating a near-miss on a sibling directory name
-REF	parsec/src/x.mdk	fictional example path in compiler/tools/gate_cmd.mdk's `reachProjects` doctest, illustrating a manifest-edge match
 REF	gzip/src/x.mdk	fictional example path in compiler/tools/gate_cmd.mdk's `reachProjects` doctest, illustrating an unmapped/corpus-only project match
 REF	compiler/backend/private_mangle.mdk	legitimate history: closed qa-beta-2026-07-07 findings narrate the mangler at its pre-G2a location; it moved to compiler/types/private_mangle.mdk in acb6eb19d (#4201 G2a)
 
@@ -277,7 +276,6 @@ REF	test/diff_compiler_parse.sh	TODO(docs-cleanup): the single parse gate was sp
 REF	test/llvm_fixtures/record_owner_narrowing_flat.mdk	TODO(docs-cleanup): test/analyze_project_fixtures/record_ctor_sibling_blocks_narrowing/main_rejects.mdk names it as its flat-layout companion; no such fixture is in test/llvm_fixtures/ today
 REF	sqlite/lib/plan.mdk	TODO(docs-cleanup): sqlite/findings/seek-plan.md records that this module was specified but never created (it would have closed a lib.plan -> lib.select -> lib.plan import cycle); the finding is a CLOSED RECORD, so the citation is arguably history rather than debt
 REF	sqlite/test/inlang_test_oracle.sh	migrated to a `kind = "native"` gate module in #2592 (sqlite/test/inlang_test_oracle_test.mdk); docs/ops/TESTING-INVENTORY.md's dated 2026-09-03 survey snapshot and sqlite/findings/inlang-test-suite.md's CLOSED RECORD both record the gate as it existed as a script — legitimate history
-REF	parsec/test/check.sh	migrated to a `kind = "native"` gate module (parsec/test/check_test.mdk); docs/ops/TESTING-INVENTORY.md's dated 2026-09-03 survey snapshot records the gate as it existed as a script — legitimate history
 
 # ── REF: the READ-group sqlite oracles, one native runner (#2593) ──────────
 # Ten sqlite/test/*_oracle.sh scripts became ten rows of sqlite/test/oracle_test.mdk,

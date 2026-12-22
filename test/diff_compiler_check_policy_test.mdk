@@ -349,8 +349,8 @@ test "diff_compiler_check_policy: fail-closed analysis and entry" = expectEach [
       "test/check_policy_fixtures/io_join_plugin.mdk"
       "Clock,Env,Exec,FileLink,FileRead,FileWrite,Rand,Signal,Stderr,Stdin,Stdout"
       "transform"
-      "rejected. transform requires <IO>"
-      "rejected. transform requires <IO>",
+      "rejected. transform requires <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>"
+      "rejected. transform requires <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>",
   ),
   (
     "io-join-without-signal",
@@ -359,8 +359,8 @@ test "diff_compiler_check_policy: fail-closed analysis and entry" = expectEach [
       "test/check_policy_fixtures/io_join_plugin.mdk"
       "Clock,Env,Exec,FileLink,FileRead,FileWrite,Net,Rand,Stderr,Stdin,Stdout"
       "transform"
-      "rejected. transform requires <IO>"
-      "rejected. transform requires <IO>",
+      "rejected. transform requires <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>"
+      "rejected. transform requires <Clock, Env, Exec, FileLink, FileRead, FileWrite, Net, Rand, Signal, Stderr, Stdin, Stdout>",
   ),
 ]
 

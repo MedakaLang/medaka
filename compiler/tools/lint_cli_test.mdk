@@ -21,10 +21,18 @@ import support.cli_targets.{collectMdkFiles}
 -- `f` matches on a bare parameter: `rule-match-on-param`, an internal rule.
 fixtureSrc : String
 fixtureSrc =
-  "f : Option Int -> Int\nf x = match x\n  Some n => n\n  None => 0\n"
+  """
+f : Option Int -> Int
+f x = match x
+  Some n => n
+  None => 0
+"""
 
 manifestOn : String
-manifestOn = "[lint]\ninternal = true\n"
+manifestOn = """
+[lint]
+internal = true
+"""
 
 -- The tree under [dir]: p4/{medaka.toml, own.mdk, sub/own.mdk}, p5/user.mdk.
 stage : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
@@ -117,7 +125,10 @@ test "the target walk lists a file once per path and does not descend a link bac
 stageNestedLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 stageNestedLink dir = do
   _ <- boundedVerb "mkdir" ["-p", "\{dir}/app/sub"]
-  _ <- writeFile "\{dir}/app/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/app/medaka.toml" """
+[package]
+name = "app"
+"""
   _ <- writeFile "\{dir}/app/sub/medaka.toml" manifestOn
   _ <- writeFile "\{dir}/app/sub/x.mdk" fixtureSrc
   makeSymlink "sub/x.mdk" "\{dir}/app/lnk.mdk"
@@ -417,7 +428,17 @@ deepChain n = "deep x = x" ++ concat (replicate n " == True") ++ "\n"
 -- callee declared in the linted file must not depend on how the path is typed.
 unitDiscardSrc : String
 unitDiscardSrc =
-  "step : Int -> Unit\nstep _ = ()\n\ngo : Int -> Unit\ngo n =\n  let _ = step n\n  ()\n\nmain = go 1\n"
+  """
+step : Int -> Unit
+step _ = ()
+
+go : Int -> Unit
+go n =
+  let _ = step n
+  ()
+
+main = go 1
+"""
 
 reportsUnitDiscard : String -> Bool
 reportsUnitDiscard out = contains "[rule-let-underscore-unit]" out
@@ -454,9 +475,18 @@ stageFault dir = do
   _ <- boundedVerb "mkdir" ["-p", "\{dir}/fault", "\{dir}/ok"]
   _ <- writeFile
     "\{dir}/fault/medaka.toml"
-    "[package]\nname = \"app\"\n\n[dependencies]\nx = \"../nonexist\"\n"
+    """
+[package]
+name = "app"
+
+[dependencies]
+x = "../nonexist"
+"""
   _ <- writeFile "\{dir}/fault/main.mdk" "main = println \"hi\"\n"
-  _ <- writeFile "\{dir}/ok/medaka.toml" "[package]\nname = \"app\"\n"
+  _ <- writeFile "\{dir}/ok/medaka.toml" """
+[package]
+name = "app"
+"""
   writeFile "\{dir}/ok/main.mdk" "main = println \"hi\"\n"
 
 missingDep : String
@@ -503,7 +533,13 @@ stageUnfetched dir = do
   _ <- boundedVerb "mkdir" ["-p", "\{dir}/g1"]
   _ <- writeFile
     "\{dir}/g1/medaka.toml"
-    "[package]\nname = \"app\"\n\n[dependencies]\njson5 = \"git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567\"\n"
+    """
+[package]
+name = "app"
+
+[dependencies]
+json5 = "git+file:///nonexist/json5.git#0123456789abcdef0123456789abcdef01234567"
+"""
   writeFile "\{dir}/g1/main.mdk" "main = println \"hi\"\n"
 
 test "lint of a project with a git dependency that is not fetched says to fetch it" = withScratchDir
@@ -544,7 +580,13 @@ stageTwoFaults dir = do
   _ <- boundedVerb "mkdir" ["-p", "\{dir}/fault2"]
   _ <- writeFile
     "\{dir}/fault2/medaka.toml"
-    "[package]\nname = \"app2\"\n\n[dependencies]\ny = \"../nonexist2\"\n"
+    """
+[package]
+name = "app2"
+
+[dependencies]
+y = "../nonexist2"
+"""
   writeFile "\{dir}/fault2/main.mdk" "main = println \"hi\"\n"
 
 occurrences : String -> String -> Int
@@ -584,7 +626,14 @@ test "lint --json files each faulty project's fault under its own manifest" = wi
 -- `own/shape.mdk` is the control that the rule fires on a file of a project.
 derivableSrc : String
 derivableSrc =
-  "data Shape = Circle | Square\n\nimpl Eq Shape where\n  eq Circle Circle = True\n  eq Square Square = True\n  eq _ _ = False\n"
+  """
+data Shape = Circle | Square
+
+impl Eq Shape where
+  eq Circle Circle = True
+  eq Square Square = True
+  eq _ _ = False
+"""
 
 reportsDerivable : String -> Bool
 reportsDerivable out = contains "[rule-hand-rolled-derivable]" out
@@ -627,7 +676,10 @@ test "lint scopes the stdlib-path rules by the real file of a link into the stdl
 -- too, so a file typed under `stdlib/` stays exempt.
 reimplSrc : String
 reimplSrc =
-  "reverse : List a -> List a\nreverse xs = foldl (acc x => x :: acc) [] xs\n"
+  """
+reverse : List a -> List a
+reverse xs = foldl (acc x => x :: acc) [] xs
+"""
 
 reportsReimpl : String -> Bool
 reportsReimpl out = contains "[rule-stdlib-reimpl]" out
@@ -713,7 +765,10 @@ lintEnvIn dir env args =
 stageCacheLink : String -> <Exec, IO, FileRead, FileWrite> Result String Unit
 stageCacheLink dir = do
   _ <- boundedVerb "mkdir" ["-p", "\{dir}/proj", "\{dir}/other/stdlib"]
-  _ <- writeFile "\{dir}/proj/medaka.toml" "[package]\nname = \"cproj\"\n"
+  _ <- writeFile "\{dir}/proj/medaka.toml" """
+[package]
+name = "cproj"
+"""
   makeSymlink
     "\{canonicalOrSelf (medakaRoot ())}/stdlib/hash_map.mdk"
     "\{dir}/proj/lnk.mdk"

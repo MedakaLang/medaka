@@ -1,0 +1,26 @@
+-- A given whose head is constructed answers a goal at its own index: `H p` in, `H p`
+-- out, not `H {"HOME"}`.
+-- Expected diagnostic: the given and the goal differ in an index.
+data Wrap a = Wrap a
+
+data H (p : Authority Env) = H (String @p)
+
+interface Cst a b c where
+  cst : a -> b -> c
+
+impl Cst (Wrap Int) (H p) (H p) where
+  cst _ x = x
+
+leak : Cst (Wrap a) (H p) (H p) => Wrap a -> H p -> H {"HOME"}
+leak w x = cst w x
+
+rd : H {"HOME"} -> <Env {"HOME"}> Option String
+rd (H x) = getEnv x
+
+other : H {"OTHER"}
+other = H "OTHER"
+
+go : Int -> <Env {"HOME"}> Option String
+go n = rd (leak (Wrap n) other)
+
+main = println (debug (go 1))

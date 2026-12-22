@@ -1,0 +1,33 @@
+-- A context may write one interface at two authorities.  Each goal is answered by the
+-- given at its own type, in whichever order the context lists them, and a value the
+-- body returns directly meets the bound its given writes.
+-- Expected value from the source: `none none` twice, then `True`.
+effect Web Prefix
+
+data Phantom a = Phantom a
+
+interface Conv a b where
+  conv : a -> b
+
+impl Conv (Phantom c) (Option b) where
+  conv _ = None
+
+plainFirst : (Conv a (Option String), Conv a (Option (String @"a.com/*"))) =>
+  a -> (Option String, List (Option (String @"a.com/*")))
+plainFirst x = (conv x, [conv x])
+
+boundedFirst : (Conv a (Option (String @"a.com/*")), Conv a (Option String)) =>
+  a -> (Option String, List (Option (String @"a.com/*")))
+boundedFirst x = (conv x, [conv x])
+
+direct : Conv a (Option (String @"a.com/*")) => a -> Option (String @"a.com/*")
+direct x = conv x
+
+shown : (Option String, List (Option (String @"a.com/*"))) -> String
+shown (None, [None]) = "none none"
+shown _ = "some"
+
+main =
+  println (shown (plainFirst (Phantom 1)))
+  println (shown (boundedFirst (Phantom 1)))
+  println (isNone (direct (Phantom 1)))

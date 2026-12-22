@@ -612,11 +612,19 @@ test "every eval and Core IR oracle reproduces its corpus's goldens" =
    second. -}
 ffiReachedSrc : String
 ffiReachedSrc =
-  "extern ffiBlocked : Int -> <FFI \"c\"> Int\n\nmain = println (ffiBlocked 1)\n"
+  """
+extern ffiBlocked : Int -> <FFI "c"> Int
+
+main = println (ffiBlocked 1)
+"""
 
 ffiUnreachableSrc : String
 ffiUnreachableSrc =
-  "extern ffiBlocked : Int -> <FFI \"c\"> Int\n\nmain = println 7\n"
+  """
+extern ffiBlocked : Int -> <FFI "c"> Int
+
+main = println 7
+"""
 
 pureSrc : String
 pureSrc = "main = println 9\n"

@@ -12,6 +12,7 @@ authSlotNamesIn : ModuleCtx -> (List Kind -> List Ty -> List a) -> Ty -> List a
 authorityFailureMsg : ModuleCtx -> String -> Option String -> Option String -> Authority -> Authority -> Option Authority -> String
 bindEach : List (Ref Effvar) -> EffRow -> Unit
 bindFrom : DynCtx -> Mono -> Mono -> Unit
+bindRow : Ref Effvar -> EffRow -> Unit
 bindValueUpper : DynCtx -> Ref Tyvar -> Mono -> Unit
 bindVar : DynCtx -> Ref Tyvar -> Mono -> Unit
 binderIn : Ref (Map Int Unit) -> Authority -> Bool
@@ -40,9 +41,10 @@ effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakMsg : GraphCtx -> List Atom -> List Atom -> String
 effectSiteKey : String -> String -> String
 enterLevel : ModuleCtx -> Unit -> Unit
+escapedVariables : ModuleCtx -> List (String, Mono) -> List String
 exitLevel : ModuleCtx -> Unit -> Unit
-expandIoInBound : GraphCtx -> List Atom -> List Atom
 flexibleIndex : ModuleCtx -> Ref Authvar -> Authority -> Bool
+flowSides : DynCtx -> Mono -> Mono -> (Mono, Mono)
 forceInstantiation : ModuleCtx -> String -> MethodTrackedInstantiation -> Mono
 freeAuthvars : ModuleCtx -> Mono -> List Int
 freeEffvars : ModuleCtx -> Mono -> List Int
@@ -59,6 +61,7 @@ freshEffvar : ModuleCtx -> Unit -> Ref Effvar
 freshEffvarAt : GraphCtx -> Int -> Ref Effvar
 freshInferenceAuthvar : ModuleCtx -> Int -> Option (Ref Authvar) -> Ref Authvar
 freshInferenceEffvar : ModuleCtx -> Unit -> Ref Effvar
+freshRecordRows : ModuleCtx -> Mono -> List (Int, Ref Effvar)
 freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
 freshTvMap : ModuleCtx -> List String -> List (String, Mono)
 freshVar : ModuleCtx -> Unit -> Mono
@@ -83,17 +86,19 @@ instantiateLegacyVarTracked : ModuleCtx -> String -> Int -> Scheme -> MethodTrac
 instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
 instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
 instantiateValueTracked : ModuleCtx -> String -> Scheme -> MethodTrackedInstantiation
-ioJoinClause : GraphCtx -> List Atom -> String
-ioLabel : EffLabel
+ioJoinClause : GraphCtx -> List Atom -> List Atom -> String
+ioJoinIsNarrowed : GraphCtx -> Bool
 isCovariantPolarity : Polarity -> Bool
 isOuterVariable : Int -> Mono -> Bool
 isPreludeDictName : GraphCtx -> String -> Bool
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
+joinDyn : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> DynCtx
 joinMismatch : ModuleCtx -> Bool -> (List Atom, List (Ref Effvar)) -> (List Atom, List (Ref Effvar)) -> Unit
 joinOfOuterVariables : Int -> PendingJoin -> Bool
 joinResultIs : Int -> PendingJoin -> Bool
 joinSideCheck : ModuleCtx -> Bool -> List Atom -> List Atom -> List Atom -> List Atom -> Unit
 joinValueEqual : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
+joinValueInto : DynCtx -> JoinContext -> Option Loc -> Mono -> Mono -> Unit
 joinValueTypes : DynCtx -> JoinContext -> List (Option Loc, Mono) -> Mono
 keepFieldReadsMonomorphic : ModuleCtx -> Unit
 labelKeyName : String -> String
@@ -114,7 +119,6 @@ monoHasNonCovariantSlot : ModuleCtx -> Mono -> Bool
 monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
 monoUnboundVarLevels : Mono -> List (Int, Int)
 namedArgDomains : Ty -> List (String, Option EffAtomTy)
-narrowPerformedIo : GraphCtx -> List Atom -> List Atom -> List Atom
 newTyvarId : GraphCtx -> Unit -> Int
 noteNumlitCtx : ModuleCtx -> Mono -> Mono -> JoinContext -> Unit
 obligationSiteHere : ModuleCtx -> Bool -> ObligationSite
@@ -129,6 +133,7 @@ optionOrFresh : ModuleCtx -> Option Mono -> Mono
 ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> String
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
 paramVarianceGuard : DynCtx -> Mono -> Mono -> Mono -> Unit
+pathReading : (Authority, Authority) -> List (Authority, Authority)
 performEffect : ModuleCtx -> Ref (List EffRow) -> EffRow -> Unit
 poisonMismatchVars : ModuleCtx -> Mono -> Mono -> Unit
 polarityAt : List Polarity -> Int -> Polarity
@@ -142,6 +147,7 @@ qualConstraintKey : ModuleCtx -> String -> Option (String, String)
 qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
 qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
 qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
+quantifiesNothing : ModuleCtx -> Mono -> Bool
 quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
 raiseAuthvarLevel : Int -> Ref Authvar -> Unit
 recordAbsorptions : ModuleCtx -> List Atom -> Ref Effvar -> Unit
@@ -208,12 +214,10 @@ unifyRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
 unifySourceDomains : DynCtx -> Int -> Mono -> Mono -> Unit
-unifyStruct : DynCtx -> Mono -> Mono -> Unit
-unifyStructOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
-unifyValue : DynCtx -> Mono -> Mono -> Unit
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
 valueJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)
 varDeeperThan : Int -> Mono -> Bool
+variableEscaped : Int -> Mono -> Bool
 vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
 wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
 wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit

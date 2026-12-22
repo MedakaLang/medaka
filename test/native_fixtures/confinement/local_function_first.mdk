@@ -1,0 +1,19 @@
+-- A body that starts with a local function starts at that function's own first
+-- node.  The two have different bounds, and each takes only its own.
+text : Result String String -> String
+text (Ok s) = s
+text (Err e) = "Err \{e}"
+
+helper : Unit -> <FileRead "cfg/*"> (String -> <FileRead "other/*"> String)
+helper _ = reader
+  where
+    reader name = text (readFile "other/\{name}")
+
+bound : Unit -> <FileRead "cfg/*"> (String -> <FileRead "other/*"> String)
+bound _ =
+  let reader = name => text (readFile "other/\{name}")
+  reader
+
+main =
+  println (helper () "cfg/a.txt")
+  println (bound () "cfg/a.txt")

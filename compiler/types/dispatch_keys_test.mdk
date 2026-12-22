@@ -45,7 +45,10 @@ test "specificity counts the open type variables across the arguments" = expectA
   ]
 
 test "a constructor is recorded under its type, newtypes included" =
-  let decls = parse "data Color = Red | Green\nnewtype Wrap = Wrap Int\n"
+  let decls = parse """
+data Color = Red | Green
+newtype Wrap = Wrap Int
+"""
   expectEqual
     [("Red", "Color"), ("Green", "Color"), ("Wrap", "Wrap")]
     (buildCtorToType decls)
@@ -53,7 +56,12 @@ test "a constructor is recorded under its type, newtypes included" =
 test "dispatch positions are the arguments that mention the receiver" =
   let decls =
     parse
-      "interface Pair a where\n  both : a -> a -> String\n  tag : String -> a -> String\n  plain : String -> Int\n"
+      """
+interface Pair a where
+  both : a -> a -> String
+  tag : String -> a -> String
+  plain : String -> Int
+"""
   expectEqual
     [
       (("", "Pair", "both"), [0, 1]),
@@ -63,5 +71,8 @@ test "dispatch positions are the arguments that mention the receiver" =
     (buildIfaceDispatch decls)
 
 test "only the first interface parameter is the receiver" =
-  let decls = parse "interface Conv c e where\n  conv : c -> e -> String\n"
+  let decls = parse """
+interface Conv c e where
+  conv : c -> e -> String
+"""
   expectEqual [(("", "Conv", "conv"), [0])] (buildIfaceDispatch decls)

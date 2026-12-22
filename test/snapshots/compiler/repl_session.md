@@ -1,5 +1,5 @@
 # META
-source_lines=837
+source_lines=852
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -164,8 +164,17 @@ prepareExpression : ReplSession ->
   Result (List ResError) ReplInput
 prepareExpression state source site body =
   let compute = DFunDef True resultName [PLit LUnit] body site noBinderId
+  -- The called name alone holds the span, as in parsed source. File bounds are
+  -- placed by span, so one on the call as well would have the function's bound
+  -- placed on the call's result.
   let enter =
-    DFunDef True "main" [] (EApp (EVar resultName) (ELit LUnit)) site noBinderId
+    DFunDef
+      True
+      "main"
+      []
+      (EApp (ELoc site (EVar resultName)) (ELit LUnit))
+      site
+      noBinderId
   prepare True state source [compute, enter]
 
 -- The expression wrapped as `prepareExpression` wraps it, under an entry that
@@ -273,6 +282,12 @@ inputIncrements input =
         not (elem mid state.sessionLibraries)
           && not (elem mid state.sourceModules))
       (map fst state.history.codeUnits)
+
+-- The modules the session compiles from source: its inputs and the source
+-- modules they import.
+export
+inputCompiled : ReplInput -> List String
+inputCompiled input = inputIncrements input ++ input.prior.sourceModules
 
 -- Whether the session compiled the module [mid] from its source file.
 export
@@ -873,7 +888,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
 (DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "resultName"))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
+(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EVar "EVar") (EVar "resultName")))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
 (DFunDef false "prepareQuery" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig false "prepare" (TyFun (TyCon "Bool") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
@@ -894,6 +909,8 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DFunDef false "inputLibraries" ((PVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sessionLibraries"))
 (DTypeSig true "inputIncrements" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "inputIncrements" ((PVar "input")) (EBlock (DoLet false false (PVar "state") (EFieldAccess (EVar "input") "prior")) (DoExpr (EBinOp "::" (EFieldAccess (EVar "input") "owner") (EApp (EApp (EVar "filter") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sessionLibraries"))) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))))) (EApp (EApp (EVar "map") (EVar "fst")) (EFieldAccess (EFieldAccess (EVar "state") "history") "codeUnits")))))))
+(DTypeSig true "inputCompiled" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "inputCompiled" ((PVar "input")) (EBinOp "++" (EApp (EVar "inputIncrements") (EVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sourceModules")))
 (DTypeSig true "holdsModule" (TyFun (TyCon "String") (TyFun (TyCon "ReplSession") (TyCon "Bool"))))
 (DFunDef false "holdsModule" ((PVar "mid") (PVar "state")) (EApp (EApp (EVar "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))
 (DTypeSig false "compilationKey" (TyFun (TyCon "LibraryModule") (TyCon "String")))
@@ -1043,7 +1060,7 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DTypeSig false "resultName" (TyCon "String"))
 (DFunDef false "resultName" () (ELit (LString "$replValue")))
 (DTypeSig true "prepareExpression" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
-(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (EVar "resultName"))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
+(DFunDef false "prepareExpression" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "ELoc") (EVar "site")) (EApp (EVar "EVar") (EVar "resultName")))) (EApp (EVar "ELit") (EVar "LUnit")))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig true "prepareQuery" (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyFun (TyCon "Expr") (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
 (DFunDef false "prepareQuery" ((PVar "state") (PVar "source") (PVar "site") (PVar "body")) (EBlock (DoLet false false (PVar "compute") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (EVar "resultName")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EVar "body")) (EVar "site")) (EVar "noBinderId"))) (DoLet false false (PVar "enter") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "True")) (ELit (LString "main"))) (EListLit)) (EApp (EVar "ELit") (EVar "LUnit"))) (EVar "site")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "prepare") (EVar "True")) (EVar "state")) (EVar "source")) (EListLit (EVar "compute") (EVar "enter"))))))
 (DTypeSig false "prepare" (TyFun (TyCon "Bool") (TyFun (TyCon "ReplSession") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyApp (TyCon "Result") (TyApp (TyCon "List") (TyCon "ResError"))) (TyCon "ReplInput")))))))
@@ -1064,6 +1081,8 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _)) = d
 (DFunDef false "inputLibraries" ((PVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sessionLibraries"))
 (DTypeSig true "inputIncrements" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "inputIncrements" ((PVar "input")) (EBlock (DoLet false false (PVar "state") (EFieldAccess (EVar "input") "prior")) (DoExpr (EBinOp "::" (EFieldAccess (EVar "input") "owner") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "mid")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sessionLibraries"))) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EFieldAccess (EFieldAccess (EVar "state") "history") "codeUnits")))))))
+(DTypeSig true "inputCompiled" (TyFun (TyCon "ReplInput") (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "inputCompiled" ((PVar "input")) (EBinOp "++" (EApp (EVar "inputIncrements") (EVar "input")) (EFieldAccess (EFieldAccess (EVar "input") "prior") "sourceModules")))
 (DTypeSig true "holdsModule" (TyFun (TyCon "String") (TyFun (TyCon "ReplSession") (TyCon "Bool"))))
 (DFunDef false "holdsModule" ((PVar "mid") (PVar "state")) (EApp (EApp (EDictApp "elem") (EVar "mid")) (EFieldAccess (EVar "state") "sourceModules")))
 (DTypeSig false "compilationKey" (TyFun (TyCon "LibraryModule") (TyCon "String")))

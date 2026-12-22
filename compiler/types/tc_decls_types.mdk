@@ -38,9 +38,7 @@ import types.tc_mono.{
   stripEff,
   tconBuiltin,
   tconFrom,
-  tconTupleHead,
   tupleMono,
-  tupleSpineOf,
   tyAppSpine,
   tyVarNames,
 }
@@ -106,6 +104,7 @@ import types.tc_env.{
   ifaceTabKey,
   kindAnnSlots,
   padAnns,
+  removeAllS,
   tyTabKey,
 }
 import types.tc_diag.{
@@ -116,12 +115,14 @@ import types.tc_diag.{
   pushTypeErrorOncePerSite,
 }
 import types.tc_unify.{
-  atomBindersIn, authSlotNamesIn, freshAuthvarRanged, freshTvMap, freshVar
+  atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
+  freshEffMap, freshTvMap, freshVar
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
+  authDomainTop,
   authJoinAll,
   authPatternClose,
   authTop,
@@ -383,7 +384,14 @@ atomsOfWritten gctx ls = atomsOfWrittenIn gctx emptySigVars ls
 
 export
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
-atomsOfWrittenIn gctx sv ls = atomsNorm (map (atomOfWrittenIn gctx sv) ls)
+atomsOfWrittenIn gctx sv ls = atomsNorm (flatMap (writtenAtoms gctx sv) ls)
+
+-- `IO` is shorthand: written in a row it stands for the host labels the drive's
+-- target grants, each over its whole domain (`tcIoJoin`), so no row the checker
+-- holds has an atom named `IO` (EFFECTS-SEMANTICS §7).
+writtenAtoms : GraphCtx -> SigVars -> EffAtomTy -> List Atom
+writtenAtoms gctx sv a =
+  if writesIo a then gctx.config.value.tcIoJoin else [atomOfWrittenIn gctx sv a]
 
 -- validate every written effect param in a program's type annotations against
 -- the registry: a Prefix label's pattern must pass prefixPatternOk; an atomic
@@ -400,6 +408,7 @@ checkEffectParamsDecl : ModuleCtx -> Decl -> Unit
 checkEffectParamsDecl mctx (DTypeSig _ _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsDecl mctx (DExtern (ExternDecl { edTy = t, ... })) =
   checkEffectParamsTy mctx t
+  each (checkExternAtom mctx) (writtenAtomsOf t)
 checkEffectParamsDecl mctx (DAttrib _ d) = checkEffectParamsDecl mctx d
 checkEffectParamsDecl mctx (DData { dataCtors = ctors }) =
   fold
@@ -427,6 +436,20 @@ checkEffectParamsDecl _mctx _ = ()
 export
 checkDeclAuthorityUses : ModuleCtx -> List Decl -> Unit
 checkDeclAuthorityUses mctx ds = each (checkDeclAuthorityUsesDecl mctx) ds
+
+-- An extern's row written through a type alias, held to `checkExternAtom` as a
+-- row written in place is.  Runs after the module's aliases are registered.
+export
+checkExternAliases : ModuleCtx -> List Decl -> Unit
+checkExternAliases mctx ds = each (checkExternAliasesDecl mctx) ds
+
+checkExternAliasesDecl : ModuleCtx -> Decl -> Unit
+checkExternAliasesDecl mctx (DAttrib _ d) = checkExternAliasesDecl mctx d
+checkExternAliasesDecl mctx (DExtern (ExternDecl { edTy = t, ... })) =
+  each
+    (a => checkExternAtom mctx { a | eatLoc = firstTyLoc t })
+    (flatMap (aliasedAtomsOf mctx) (typeHeadsOf t))
+checkExternAliasesDecl _ _ = ()
 
 checkDeclAuthorityUsesDecl : ModuleCtx -> Decl -> Unit
 checkDeclAuthorityUsesDecl mctx (DAttrib _ d) =
@@ -970,6 +993,54 @@ checkEffectParamsTy mctx (TyNamed _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyQual t _ _) = checkEffectParamsTy mctx t
 checkEffectParamsTy _mctx (TyCon {} | TyVar _) = ()
 
+-- An extern's row states what its host function performs, on every target.
+-- `IO` is shorthand for the labels a target grants, so it would state a
+-- different row per target, and none where a target grants no host label.
+checkExternAtom : ModuleCtx -> EffAtomTy -> Unit
+checkExternAtom mctx a =
+  if writesIo a then
+    pushTypeErrorOnceAt
+      mctx
+      TFfiIoRow
+      (orElseLoc a.eatLoc mctx.mcLoc)
+      "an `extern` may not write `IO` in its type: `IO` is shorthand for the labels the target grants, and an extern's row states what its host function performs; write those labels"
+
+-- Is this written atom the shorthand `IO`, and not a label a module declares
+-- under that name?
+writesIo : EffAtomTy -> Bool
+writesIo a = labelKey (EffLabel a.eatLabel a.eatOrigin) == "IO"
+
+-- The effect atoms the type constructor [head] stands for, when it is an alias.
+aliasedAtomsOf : ModuleCtx -> TabKey -> List EffAtomTy
+aliasedAtomsOf mctx head = match lookupTab head mctx.mcCells.aliasTableRef.value
+  Some (_, rhs) =>
+    writtenAtomsOf rhs ++ flatMap (aliasedAtomsOf mctx) (typeHeadsOf rhs)
+  None => []
+
+-- Every type constructor a type names.
+typeHeadsOf : Ty -> List TabKey
+typeHeadsOf (TyCon { tyConName = n, tyConOrigin = o }) = [tyTabKey o n]
+typeHeadsOf (TyFun a b) = typeHeadsOf a ++ typeHeadsOf b
+typeHeadsOf (TyApp a b) = typeHeadsOf a ++ typeHeadsOf b
+typeHeadsOf (TyTuple ts) = flatMap typeHeadsOf ts
+typeHeadsOf (TyEffect _ _ t) = typeHeadsOf t
+typeHeadsOf (TyConstrained _ t) = typeHeadsOf t
+typeHeadsOf (TyNamed _ t _) = typeHeadsOf t
+typeHeadsOf (TyQual t _ _) = typeHeadsOf t
+typeHeadsOf (TyRow _ _ _ | TyAuth _ _ | TyVar _) = []
+
+-- Every effect atom a type writes, in any row of it.
+writtenAtomsOf : Ty -> List EffAtomTy
+writtenAtomsOf (TyFun a b) = writtenAtomsOf a ++ writtenAtomsOf b
+writtenAtomsOf (TyApp a b) = writtenAtomsOf a ++ writtenAtomsOf b
+writtenAtomsOf (TyTuple ts) = flatMap writtenAtomsOf ts
+writtenAtomsOf (TyEffect atoms _ t) = atoms ++ writtenAtomsOf t
+writtenAtomsOf (TyRow atoms _ _) = atoms
+writtenAtomsOf (TyConstrained _ t) = writtenAtomsOf t
+writtenAtomsOf (TyNamed _ t _) = writtenAtomsOf t
+writtenAtomsOf (TyQual t _ _) = writtenAtomsOf t
+writtenAtomsOf (TyAuth _ _ | TyCon {} | TyVar _) = []
+
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkEffectParamsTys _mctx [] = ()
 checkEffectParamsTys mctx (t :: ts) =
@@ -978,8 +1049,25 @@ checkEffectParamsTys mctx (t :: ts) =
 
 checkEffectAtoms : ModuleCtx -> List EffAtomTy -> Unit
 checkEffectAtoms mctx atoms =
-  checkEachEffectAtom mctx atoms
-  checkWrittenElementCap mctx atoms
+  if any writesParam atoms then
+    checkEachEffectAtom mctx atoms
+    checkWrittenElementCap mctx atoms
+
+writesParam : EffAtomTy -> Bool
+writesParam a = match a.eatParam
+  EPTop => False
+  _ => True
+
+-- A row written in a type, its parameters checked wherever the type stands: a
+-- malformed one takes its domain's top (`atomOfWrittenIn`), which says more than
+-- was written.  A declaration's type is read more than once, so each report
+-- folds at its site.
+writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
+writtenRowE mctx etbl labels tail =
+  checkEffectAtoms mctx labels
+  EffRow
+    (atomsOfWrittenIn mctx.mcGraph etbl labels)
+    (tailCell mctx.mcGraph etbl tail)
 
 checkEachEffectAtom : ModuleCtx -> List EffAtomTy -> Unit
 checkEachEffectAtom _mctx [] = ()
@@ -1010,9 +1098,10 @@ checkWrittenElementCap mctx (a :: rest) =
   let top = dtopFor mctx.mcGraph l
   match writtenSetProblem (flatMap (writtenElement top) (a :: same))
     Some why =>
-      pushTypeError
-        (mctxAtIfSome a.eatLoc mctx)
+      pushTypeErrorOncePerSite
+        mctx
         TEffectParam
+        a.eatLoc
         (effectParamMsg a.eatLabel why)
     None => ()
   checkWrittenElementCap mctx others
@@ -1035,7 +1124,8 @@ writtenElement top a = match a.eatParam
 checkOneEffectParam : ModuleCtx -> String -> Param -> EffParamTy -> Unit
 checkOneEffectParam mctx l top p =
   fold
-    (_ m => pushTypeError mctx TEffectParam (effectParamMsg l m))
+    (_ m =>
+      pushTypeErrorOncePerSite mctx TEffectParam None (effectParamMsg l m))
     ()
     (effectParamProblems l top p)
 
@@ -1341,13 +1431,6 @@ axisAtomBinders gctx a = match (
       axes
   _ => []
 
--- build a row from an arrow's return-position AST type; a named tail resolves
--- through [etbl] for sharing, an absent/anonymous one is closed
-astEffrowE : GraphCtx -> SigVars -> Ty -> EffRow
-astEffrowE gctx etbl (TyEffect labels tail _) =
-  EffRow (atomsOfWrittenIn gctx etbl labels) (tailCell gctx etbl tail)
-astEffrowE _gctx _ _ = pureRow
-
 -- Only a leading row describes forcing a binding. Rows reached through an
 -- arrow remain that arrow's latent effects, even for a function-valued binding.
 export
@@ -1370,8 +1453,8 @@ writtenBindingForce : ModuleCtx ->
   Option EffRow
 writtenBindingForce mctx etbl tvs (TyConstrained _ ty) =
   writtenBindingForce mctx etbl tvs ty
-writtenBindingForce mctx etbl _ (ty@(TyEffect _ _ _)) =
-  Some (astEffrowE mctx.mcGraph etbl ty)
+writtenBindingForce mctx etbl _ (TyEffect labels tail _) =
+  Some (writtenRowE mctx etbl labels tail)
 writtenBindingForce mctx etbl tvs ty = match aliasScopeE mctx etbl tvs ty
   Some (etbl2, tvs2, rhs) => writtenBindingForce mctx etbl2 tvs2 rhs
   None => None
@@ -1381,7 +1464,8 @@ writtenBindingForce mctx etbl tvs ty = match aliasScopeE mctx etbl tvs ty
 -- whose expansion is an arrow or any other unwrapped type adds no row, as the
 -- written-out type would not.
 returnRowE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> EffRow
-returnRowE mctx etbl _ (ty@(TyEffect _ _ _)) = astEffrowE mctx.mcGraph etbl ty
+returnRowE mctx etbl _ (TyEffect labels tail _) =
+  writtenRowE mctx etbl labels tail
 returnRowE mctx etbl tvs ty = match aliasScopeE mctx etbl tvs ty
   Some (etbl2, tvs2, rhs) => returnRowE mctx etbl2 tvs2 rhs
   None => pureRow
@@ -1460,7 +1544,9 @@ fromAstTypeE mctx etbl tvs (TyFun a b) =
     (fromAstTypeE mctx etbl tvs (stripEff b))
 fromAstTypeE mctx etbl tvs (TyTuple ts) =
   tupleMono (map (fromAstTypeE mctx etbl tvs) ts)
-fromAstTypeE mctx etbl tvs (TyEffect _ _ t) = fromAstTypeE mctx etbl tvs t
+fromAstTypeE mctx etbl tvs (TyEffect labels _ t) =
+  checkEffectAtoms mctx labels
+  fromAstTypeE mctx etbl tvs t
 fromAstTypeE mctx etbl tvs (TyConstrained _ t) = fromAstTypeE mctx etbl tvs t
 -- A binder reached outside an arrow domain is a resolve error already; its
 -- type still elaborates so inference can continue.
@@ -1987,10 +2073,7 @@ rowArgOf : ModuleCtx -> SigVars -> Ty -> EffRow
 rowArgOf _mctx etbl (TyVar n) = match lookupAssoc n etbl.svRows
   Some cell => EffRow [] (Some cell)
   None => pureRow
-rowArgOf mctx etbl (TyEffect labels tail _) =
-  EffRow
-    (atomsOfWrittenIn mctx.mcGraph etbl labels)
-    (tailCell mctx.mcGraph etbl tail)
+rowArgOf mctx etbl (TyEffect labels tail _) = writtenRowE mctx etbl labels tail
 -- The primary shape #997 exists for: `Async <Stdout> Unit`'s `<Stdout>` IS a
 -- `TyRow`, not a `TyEffect` — this arm is what makes the bare row spelling
 -- carry the SAME effect information as the pre-existing degenerate spelling
@@ -1998,10 +2081,7 @@ rowArgOf mctx etbl (TyEffect labels tail _) =
 -- Without it, a written row here would silently fall through to the
 -- catch-all `pureRow` below and every bare-row-written effect would be
 -- DISCARDED for dict-passing purposes.
-rowArgOf mctx etbl (TyRow labels tail _) =
-  EffRow
-    (atomsOfWrittenIn mctx.mcGraph etbl labels)
-    (tailCell mctx.mcGraph etbl tail)
+rowArgOf mctx etbl (TyRow labels tail _) = writtenRowE mctx etbl labels tail
 -- Catch-all: an ordinary type written into a row-kinded slot (`Box Int Int`) is
 -- diagnosed here rather than silently coerced. Mirrors the use-site check in
 -- `fromAstTypeE`'s `TyRow` arm; `pureRow` stays the inert continuation so inference
@@ -2189,53 +2269,52 @@ payloadTypesE mctx etbl tvs (ConNamed fields _) =
 fieldTypeE : ModuleCtx -> SigVars -> List (String, Mono) -> Field -> Mono
 fieldTypeE mctx etbl tvs (Field _ ty) = fromAstTypeE mctx etbl tvs ty
 
--- Convert a `Require`'s declared type arg to a mono under the head-match subst.
--- Impl-typaram vars (the common case, `Display a`) resolve to their bound mono; an
--- unbound name gets a fresh var (defers, never a spurious concrete head).
--- An arrow carries the row written on it, read in the head's scope: a row
--- variable is the row the substitution gives it, and an arrow with no row is
--- pure, as it is wherever else a type is written.
+-- The type an instance's own declaration writes — its head's or a `requires` clause's —
+-- at [sub], what a match of the head bound its variables to.  It is read as a signature
+-- reads the same text (`fromAstTypeE`), with a row or an authority the match bound in
+-- scope by its name, so a written row, qualifier or index means here what it means to
+-- the instance's own body.  A variable the match did not bind is fresh: nothing chose
+-- it, so it must not read as a constructor or as the empty row.
 export
 reqTyToMono : ModuleCtx -> List (String, Mono) -> Ty -> Mono
-reqTyToMono mctx sub ty0 = go ty0
-  where
-    go (TyVar n) = optionOrElse (_ => freshVar mctx ()) (lookupAssoc n sub)
-    go (TyCon { tyConName = n, tyConOrigin = o }) = tconFrom o n
-    go (TyApp a b) = TApp (go a) (go b)
-    go (TyFun a b) =
-      TFun
-        (go a)
-        (returnRowE mctx (substRowVars mctx.mcGraph sub) sub b)
-        (go (stripEff b))
-    go (TyTuple ts) = tupleSpineOf (tconTupleHead (listLen ts)) (map go ts)
-    go (TyEffect _ _ t) = go t
-    go (TyConstrained _ t) = go t
-    -- Same diagnostic + recovery as `fromAstTypeE`'s `TyRow` arm: `reqTyToMono` has no
-    -- kind-directed KRow branch at all (its `TyApp` arm is unconditional),
-    -- so a row written in a `requires` clause's type argument was ALREADY a
-    -- silent `Unit` mistype before #997 for the degenerate spelling — push the
-    -- same diagnostic rather than let #997's new syntax spelling reach it in
-    -- silence too.
-    go (TyRow labels tail loc) =
-      pushTypeErrorOncePerSite
-        mctx
-        TEffectKindMismatch
-        loc
-        (rowKindMismatchMsg labels tail)
-      tconBuiltin "Unit"
+reqTyToMono mctx sub (TyVar n) =
+  optionOrElse (_ => freshVar mctx ()) (lookupAssoc n sub)
+reqTyToMono mctx sub ty =
+  let isFree n = isNone (lookupAssoc n sub)
+  let rows = filterList isFree (dedup (effTailNames ty ++ rowArgNames mctx ty))
+  let auths = filterList (b => isFree (fst b)) (authArgBindersIn mctx ty)
+  let pats = patternSlotNamesIn mctx ty
+  let types =
+    filterList
+      isFree
+      (removeAllS (map fst auths ++ rows) (dedup (tyVarNames ty)))
+  let scope = SigVars {
+    svRows = substRowVars mctx.mcGraph sub ++ freshEffMap mctx rows,
+    svAuths =
+      substAuthVars mctx.mcGraph sub
+        ++ map (b => freshAuthBinderRanged mctx (contains (fst b) pats) b) auths,
+  }
+  fromAstTypeE mctx scope (sub ++ freshTvMap mctx types) ty
 
 -- The row variables a head-match substitution binds, as the signature table a
 -- written row is read through: each name stands for the row it was given.
-substRowVars : GraphCtx -> List (String, Mono) -> SigVars
-substRowVars gctx sub = SigVars {
-  svRows =
-    flatMap
-      (b => match normalize (snd b)
-        TEff row => [(fst b, Ref (ELink (newEffvarId gctx ()) row))]
-        _ => [])
-      sub,
-  svAuths = [],
-}
+substRowVars : GraphCtx -> List (String, Mono) -> List (String, Ref Effvar)
+substRowVars gctx sub =
+  flatMap
+    (b => match normalize (snd b)
+      TEff row => [(fst b, Ref (ELink (newEffvarId gctx ()) row))]
+      _ => [])
+    sub
+
+-- The same for the authorities it binds.
+substAuthVars : GraphCtx -> List (String, Mono) -> List (String, Ref Authvar)
+substAuthVars gctx sub =
+  flatMap
+    (b => match normalize (snd b)
+      TAuth q =>
+        [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q))]
+      _ => [])
+    sub
 
 -- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
 --

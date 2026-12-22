@@ -1,6 +1,6 @@
 andAll : List Expr -> Expr
 andLeft : Expr -> List Expr -> Expr
-annotCheck : String -> Ty -> Expr
+annotCheck : String -> Loc -> Ty -> Expr
 annotChecks : List Expr -> Expr -> Expr
 annotGuard : List Expr -> Guard
 annotName : Int -> String
@@ -30,6 +30,7 @@ concatLeft : Expr -> List Expr -> Expr
 concatLists : List (List a) -> List a
 concatMapDecl : (Decl -> List Decl) -> List Decl -> List Decl
 concatStrings : List Expr -> Expr
+copiesBase : Expr -> List FieldAssign -> Bool
 dataDerivers : String -> List String -> List (Option KindAnn) -> List Variant -> List (String, Unit -> Decl)
 declDeriveErrors : Decl -> List (String, Option Loc)
 declHasPreludeRef : Decl -> Bool
@@ -58,6 +59,7 @@ dropAnnots : Pat -> Pat
 dropBinders : Pat -> Pat
 dropFieldAnnots : RecPatField -> RecPatField
 dropFieldBinders : RecPatField -> RecPatField
+endOf : Loc -> Loc
 eqArms : List Variant -> List Arm
 eqBody : Int -> List String -> List String -> Expr
 eqSameConArm : Variant -> Arm
@@ -94,10 +96,12 @@ intLit : Int -> Expr
 interpPartToExpr : InterpPart -> Expr
 interpToCore : List InterpPart -> Expr
 isFunctionDecl : Decl -> Bool
+isNamePath : Expr -> Bool
 isNoInline : Attr -> Bool
 isVarExpr : Expr -> Bool
 joinLocs : List Loc -> Option Loc
 kvToTuple : (Expr, Expr) -> Expr
+letBase : Expr -> Expr -> Expr
 lexCompareExprs : List (Expr, Expr) -> Expr
 locatedAt : Option Loc -> Expr -> Expr
 lookupDeriver : String -> List (String, Unit -> Decl) -> Option Decl
@@ -139,11 +143,14 @@ preludePrefix : String
 preludeRef : String -> Expr
 punField : Expr -> FieldAssign
 punImportedRecords : List String -> List Decl -> List Decl
+punName : Expr -> Option String
 punOfLoweredSet : List String -> Expr -> Option Expr
 pureMethodName : Bool -> String
 qualifiedAt : Expr -> String -> Expr -> Expr
 qualifyAliasRefs : List Decl -> List Decl
 qualifyAliasRefsWith : List String -> List Decl -> List Decl
+rebaseField : Expr -> Expr -> FieldAssign -> FieldAssign
+rebasePath : Expr -> FieldAssign -> FieldAssign
 recFieldBinderIds : RecPatField -> List (String, BinderId)
 recPatFields : List Field -> List String -> List RecPatField
 renameSentinelExtern : Decl -> Decl
@@ -159,7 +166,8 @@ secA : String
 secB : String
 secS : String
 sectionOp : Loc -> String -> Expr -> Expr -> Expr
-sectionToCore : Section -> Expr
+sectionToCore : Option Loc -> Section -> Expr
+shareUpdateBase : Expr -> Expr
 sharedBinderId : (String -> BinderId) -> List (String, BinderId) -> String -> BinderId
 showArm : String -> Variant -> Arm
 showBody : String -> String -> ConPayload -> List String -> Expr
@@ -184,9 +192,12 @@ stampPatBy : (String -> BinderId) -> Pat -> Pat
 stampPropParam : String -> PropParam -> PropParam
 stampRecFieldBy : (String -> BinderId) -> RecPatField -> RecPatField
 stampStmt : String -> DoStmt -> DoStmt
+startOf : Loc -> Loc
 typeKindedParams : List String -> List (Option KindAnn) -> List String
 unknownDerive : String -> List String -> DeriveRef -> List (String, Option Loc)
 unwrapAttributes : Decl -> Decl
+updateBaseName : String
+updateBaseVar : Expr -> Expr
 widenLoc : Loc -> Loc -> Loc
 widenLocs : Loc -> List Loc -> Loc
 wrapDoOrigin : List DoStmt -> Expr -> Expr

@@ -1,0 +1,35 @@
+-- A dotted record update evaluates its base once, and `Ref` and `setRef` are values.
+-- Expected, derived from the source (`mk` and `wrap` each add 1 to the counter):
+-- `{ mk r | i.a = 1, ... }` calls `mk` once, so the counter is 1.
+-- `W { wrap r | o.i.a = 4, ..., m = ... }` calls `wrap` once and `mk` once, so it is 3.
+-- `{ !c | i.a = 7 }` keeps the cell's `b`, 2.
+-- `{ mk r | i = { (mk r).i | a = 1 } }` writes `mk` twice, so it adds 2: 5.
+-- `map Ref` makes cells holding 1 and 2; `setRef c` stores 3, then 4.
+data I = I { a : Int, b : Int } deriving (Debug)
+data O = O { i : I, n : Int } deriving (Debug)
+data W = W { o : O, m : Int } deriving (Debug)
+
+mk : Ref Int -> O
+mk r =
+  r := !r + 1
+  O { i = I { a = 0, b = 0 }, n = 0 }
+
+wrap : Ref Int -> W
+wrap r =
+  r := !r + 1
+  W { o = O { i = I { a = 0, b = 0 }, n = 0 }, m = 0 }
+
+main =
+  let r = Ref 0
+  let o = { mk r | i.a = 1, i.b = 2, n = 3 }
+  println (debug (o.i.a, o.i.b, o.n, !r))
+  let w = W { wrap r | o.i.a = 4, o.i.b = 5, m = { mk r | i.a = 9 }.i.a }
+  println (debug (w, !r))
+  let c = Ref o
+  let q = { !c | i.a = 7 }
+  println (debug (q.i.a, q.i.b))
+  let t = { mk r | i = { (mk r).i | a = 1 } }
+  println (debug (t.i.a, !r))
+  println (debug (map (x => !x) (map Ref [1, 2])))
+  let s = Ref 0
+  println (debug (map (setRef s) [3, 4], !s))

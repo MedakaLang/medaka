@@ -1,0 +1,8 @@
+-- Text within the prefix in both orders: `..` inside a name does not climb.
+tool : String @"/usr/bin/*"
+tool = "/usr/bin/env"
+
+inner : String @"/usr/bin/*"
+inner = "/usr/bin/a..b"
+
+main = println (runCommand tool [inner])

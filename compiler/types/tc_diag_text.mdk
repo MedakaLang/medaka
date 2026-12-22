@@ -879,6 +879,16 @@ abstractFieldMsg tname fname =
 
 -- TYPECHECK-AUDIT OBS4.
 export
+patternArityMsg : String -> Int -> Int -> String
+patternArityMsg name takes got =
+  "constructor `\{name}` takes \{argumentCount takes} but this pattern gives it \{intToString got}"
+
+export
+repeatedFieldMsg : String -> String -> String
+repeatedFieldMsg fname rname =
+  "field `\{fname}` of `\{rname}` is given a value twice; keep one of them"
+
+export
 missingFieldMsg : String -> String -> String
 missingFieldMsg fname rname = "missing field `\{fname}` in `\{rname}`"
 
@@ -1509,10 +1519,15 @@ renderDeclaredRow [] tails = "<\{joinWith " | " tails}>"
 renderDeclaredRow declared tails =
   "<\{renderAtoms declared} | \{joinWith " | " tails}>"
 
+-- [evaluated] is the reference the body evaluates where its form is a value's.
 export
-sigOverExpansiveMsg : String -> Ty -> String
-sigOverExpansiveMsg name ty =
-  "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized; give `\{name}` a parameter or declare a monomorphic type"
+sigOverExpansiveMsg : String -> Ty -> Option String -> String
+sigOverExpansiveMsg name ty evaluated =
+  let why = match evaluated
+    Some ref =>
+      ": `\{ref}` is evaluated once, at the instance its type selects, and every use of `\{name}` shares the result"
+    None => ""
+  "the signature of `\{name}` is polymorphic (`\{ppTy ty}`) but its body is not a value, so it cannot be generalized\{why}; give `\{name}` a parameter or declare a monomorphic type"
 
 export
 sigTooGeneralMsg : String -> Ty -> String
@@ -1528,6 +1543,25 @@ export
 siblingSharedSigVarMsg : String -> String -> String -> String
 siblingSharedSigVarMsg vname name sibling =
   "type variable `\{vname}` in the signature of `\{name}` must remain universal, but the zero-argument sibling `\{sibling}` shares it and is evaluated once; give `\{sibling}` a parameter or declare its monomorphic type"
+
+export
+escapedSigVarsMsg : String -> List String -> String
+escapedSigVarsMsg name escaped =
+  "the signature of `\{name}` leaves \{quotedNames escaped} to its caller, but \{escapedRemedy escaped}"
+
+export
+escapedMethodVarsMsg : String -> Ty -> List String -> String
+escapedMethodVarsMsg subject mty escaped =
+  "the declared type `\{ppTy mty}` leaves \{quotedNames escaped} to its caller, but the \{subject} does not: \{escapedRemedy escaped}"
+
+export
+escapedHeadVarsMsg : String -> List String -> String
+escapedHeadVarsMsg iface escaped =
+  "this `\{iface}` impl is declared for every \{quotedNames escaped}, but \{escapedRemedy escaped}"
+
+escapedRemedy : List String -> String
+escapedRemedy escaped =
+  "its body passes \{quotedNames escaped} to a value that is evaluated once and has one type for the whole program; give that value a parameter, or write the one type here"
 
 export
 boxedLitPatMsg : String -> String -> String

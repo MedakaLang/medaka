@@ -135,7 +135,16 @@ test "run and build+exec agree with every fixture's pinned outcome" =
 
 orderSource : String -> String
 orderSource ending =
-  "import bytes.{writeStdout, fromArrayAssumeByteDomain}\n\nmain =\n  let _ = putStr \"A\"\n  let _ = putStr \"\"\n  let _ = writeStdout (fromArrayAssumeByteDomain [|66|])\n  let _ = putStr \"C\"\n  \{ending}\n"
+  """
+import bytes.{writeStdout, fromArrayAssumeByteDomain}
+
+main =
+  let _ = putStr "A"
+  let _ = putStr ""
+  let _ = writeStdout (fromArrayAssumeByteDomain [|66|])
+  let _ = putStr "C"
+  \{ending}
+"""
 
 orderRows : List (String, String, Int)
 orderRows = [
@@ -245,7 +254,13 @@ streamRun dir name source script =
 -- Two lines on each stream, alternating.
 alternatingSource : String
 alternatingSource =
-  "main =\n  println \"out 1\"\n  ePutStrLn \"err 1\"\n  println \"out 2\"\n  ePutStrLn \"err 2\"\n"
+  """
+main =
+  println "out 1"
+  ePutStrLn "err 1"
+  println "out 2"
+  ePutStrLn "err 2"
+"""
 
 alternatingLines : String
 alternatingLines = "out 1\nerr 1\nout 2\nerr 2\n"
@@ -286,7 +301,10 @@ seenExpectation dir (name, action, underRun) =
   let (_, _, seen) = streamPaths dir name
   let script =
     if underRun then "\{seenRunScript}\n\{seenBinScript}" else seenBinScript
-  let reported = if underRun then "[A] run=0\n[A] bin=0\n" else "[A] bin=0\n"
+  let reported = if underRun then """
+[A] run=0
+[A] bin=0
+""" else "[A] bin=0\n"
   (
     name,
     expectEqual
@@ -337,7 +355,13 @@ unreadableExpectation (Ok (out, err)) = expectAll [
 
 goneSource : String
 goneSource =
-  "import string.{repeat}\n\nmain =\n  putStr (repeat 100000 \"gone\\n\")\n  ePutStr \"END\"\n"
+  """
+import string.{repeat}
+
+main =
+  putStr (repeat 100000 "gone\\n")
+  ePutStr "END"
+"""
 
 goneScript : String
 goneScript =
@@ -471,7 +495,12 @@ stderrBytesRows = [
 
 stderrBytesSource : String -> String
 stderrBytesSource statements =
-  "import bytes.{writeStderr, fromArrayAssumeByteDomain}\n\nmain =\n  \{statements}\n"
+  """
+import bytes.{writeStderr, fromArrayAssumeByteDomain}
+
+main =
+  \{statements}
+"""
 
 -- `$4` is the file the pipe's bytes are written to before they are read back.
 stderrBytesScript : String

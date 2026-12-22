@@ -1188,6 +1188,7 @@ memberOf m name = ScopedMember {
   smOwned = summaryOf m 1,
   smDeclaredRoots = Ref IdMap.empty,
   smDeclaredAuths = Ref IdMap.empty,
+  smDeclaredVars = Ref [],
   smSigned = Ref False,
   smRecursive = Ref None,
   smForce = None,
@@ -1625,6 +1626,16 @@ test "a field left out of a construction is rejected by code, naming the field" 
   [
     recSays "" "main = P { a = 1 }" "P" ["missing field `b` in `P`"],
     recShows "" "main = P { b = True }" "P" ["T-MISSING-FIELD"],
+  ]
+
+test "a field given two values is rejected by code, naming the field" = expectAll
+  [
+    recSays "" "main = P { a = 1, b = True, a = 2 }" "P" [
+      "field `a` of `P` is given a value twice; keep one of them",
+    ],
+    recShows "" "main = let b = True in P { a = 1, b, b }" "P" [
+      "T-REPEATED-FIELD",
+    ],
   ]
 
 test "a field the record does not declare is rejected by code" =
@@ -2067,7 +2078,7 @@ test "a held read reports its ambiguity once, at the end of its declaration" = e
   ]
 
 test "a field type that differs only in its effect row is rejected by code" = recShows
-  "data W = Wa { f : Int -> <IO> Int } | Wb { f : Int -> Int }"
+  "data W = Wa { f : Int -> <Stdout> Int } | Wb { f : Int -> Int }"
   "main = (Wa { f = n => n }).f"
   "a"
   ["T-FIELD-TYPE-DIFFERS"]

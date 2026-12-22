@@ -1,0 +1,10 @@
+-- A name a guard binds shadows the parameter of that name in the arm's body.
+look : String @({"LANG"}) -> <Env {"LANG"}, Stdout> Unit
+look n = println (getEnv n)
+
+go : String @({"LANG"}) -> Option String -> <Env {"LANG"}, Stdout> Unit
+go name override = look (match override
+  _ if Some name <- override => name
+  _ => name)
+
+main = go "LANG" (Some "HOME")

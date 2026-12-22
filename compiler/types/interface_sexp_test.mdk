@@ -783,7 +783,8 @@ slotView : PredicateSlot -> String
 slotView s = "\{ifaceView s.psIface} \{slotArgsView s.psArgs} \{s.psBoundIds}"
 
 methodSlotView : MethodPredicateSlot -> String
-methodSlotView m = "\{slotView m.mpsPredicate} at \{m.mpsPositions}"
+methodSlotView m =
+  "\{slotView m.mpsPredicate} at \{m.mpsPositions} rows \{m.mpsRowIds} auths \{m.mpsAuthIds}"
 
 prefixView : CDeclaredPrefix -> String
 prefixView CDPUnknown = "unknown"
@@ -1203,7 +1204,12 @@ fixtureLaws = [
     methodPredicateSlotSExp
     (nested methodPredicateSlotOfSExp)
     (m => [methodSlotView m])
-    MethodPredicateSlot { mpsPredicate = knownSlot, mpsPositions = [0, 2] },
+    MethodPredicateSlot {
+      mpsPredicate = knownSlot,
+      mpsPositions = [0, 2],
+      mpsRowIds = [7],
+      mpsAuthIds = [9, 11],
+    },
   field "prefixes" (listSExp cDeclaredPrefixSExp) (listOfSExp
     (nested cDeclaredPrefixOfSExp)) (map prefixView) [
     CDPLen 2,
@@ -1526,12 +1532,14 @@ test "a malformed component is refused at its path" =
               atom "mslot",
               SList [atom "slot", atom "psunknown"],
               SList [],
+              SList [],
+              SList [],
             ]))),
     ),
     (
       "a method slot's arity",
       expectEqual
-        (Some ("mslot", "mslot: expected 2 field(s)"))
+        (Some ("mslot", "mslot: expected 4 field(s)"))
         (refusal (methodPredicateSlotOfSExp (node ["mslot"]))),
     ),
     (
@@ -1729,10 +1737,10 @@ test "a malformed file is refused" = match preludeInterface ()
         expectEqual
           (Some (
             "header/medaka-interface.1",
-            "7: format version 7, this compiler reads 6",
+            "8: format version 8, this compiler reads 7",
           ))
           (failureOf
-            "(medaka-interface 7 (sources ()) (compiler c) (sections 0))\n"),
+            "(medaka-interface 8 (sources ()) (compiler c) (sections 0))\n"),
       ),
       (
         "truncated in the header",

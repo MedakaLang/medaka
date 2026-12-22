@@ -4,7 +4,7 @@
 -- grammar below, transcribed from the spec text, and from the typing of the
 -- shapes in the harness; the checker is observed only by its verdict.
 
-import test.{expectAll, expectAtLeast, expectEqual}
+import test.{Expectation, expectAll, expectAtLeast, expectEach, expectEqual}
 import types.law_harness_test.{
   Shape(..),
   Verdict(..),
@@ -108,7 +108,10 @@ signedProgram shape uses =
 
 twoUses : Shape -> String
 twoUses shape =
-  "useA = (g : \{shapeTypeAt "Int" shape})\nuseB = (g : \{shapeTypeAt "Bool" shape})\n"
+  """
+useA = (g : \{shapeTypeAt "Int" shape})
+useB = (g : \{shapeTypeAt "Bool" shape})
+"""
 
 -- HM-CORE §1 clause 2: whether an expression is a value is a fact about its
 -- syntax, so a signature changes nothing in gen-value's verdict.
@@ -141,13 +144,182 @@ prop "a polymorphic signature over an expansive body is T-SIG-OVER-EXPANSIVE" (s
 -- constrained signature; an application under the same signature is not.
 methodProgram : String -> String
 methodProgram body =
-  "\{shapeSupport}interface Ord a where\n  min : a -> a -> a\n"
-    ++ "callMin : Ord a => a -> a -> a\ncallMin = \{body}\n"
+  """
+\{shapeSupport}interface Ord a where
+  min : a -> a -> a
+callMin : Ord a => a -> a -> a
+callMin = \{body}
+"""
 
 test "a variable under a constrained signature is a value" = expectAll [
   expectEqual [] (codesFlat (methodProgram "min")),
   expectEqual ["T-SIG-OVER-EXPANSIVE"] (codesFlat (methodProgram "ident min")),
 ]
+
+-- DICT §4.1 G2, references that take evidence: `g`, whose type keeps the variable
+-- `a`, takes no dictionary, so what it refers to is evaluated once, at the instance its
+-- type selects.  It is a value exactly when that instance's definition is one.
+instanceProgram : List String -> List String -> String
+instanceProgram instance binding =
+  lines
+    ([
+        "data Cell a = Cell (Ref (List a))",
+        "data Bag a = Bag (List a)",
+        "interface Holder f where",
+        "  hole : f a",
+        "  size : f a -> Int",
+        "  both : f a -> Int",
+        "  both x = size x",
+        "ident x = x",
+        "nothing : List a",
+        "nothing = []",
+        "mk : Holder f => f a",
+        "mk = hole",
+        "wrap : Holder f => f a -> f a",
+        "wrap x = x",
+      ]
+      ++ instance
+      ++ binding)
+
+lines : List String -> String
+lines = fold (acc l => "\{acc}\{l}\n") ""
+
+holderOf : String -> String -> List String
+holderOf con body =
+  ["impl Holder \{con} where", "  hole = \{body}", "  size _ = 1"]
+
+sharesInstance : (String, String, String, List String, Bool) -> Expectation
+sharesInstance (_, con, body, binding, isValue) =
+  let source = instanceProgram (holderOf con body) binding
+  let codes = if isValue then [] else ["T-SIG-OVER-EXPANSIVE"]
+  expectAll [
+    expectEqual codes (codesFlat source),
+    expectEqual
+      (if isValue then Accepted else Rejected)
+      (fst (checkModule source)),
+  ]
+
+test "a reference at a known instance is a value iff the instance's definition is" =
+  expectEach
+    (map
+      ((row@(label, _, _, _, _)) => (label, sharesInstance row))
+      [
+        ("construction", "Bag", "Bag []", ["g : Bag a", "g = hole"], True),
+        (
+          "declared name",
+          "Bag",
+          "Bag nothing",
+          ["g : Bag a", "g = hole"],
+          True,
+        ),
+        (
+          "allocating",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Cell a", "g = hole"],
+          False,
+        ),
+        (
+          "application",
+          "Bag",
+          "ident (Bag [])",
+          ["g : Bag a", "g = hole"],
+          False,
+        ),
+        (
+          "inside a construction",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : (Int, Cell a)", "g = (1, hole)"],
+          False,
+        ),
+        (
+          "a method with parameters",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Cell a -> Int", "g = size"],
+          True,
+        ),
+        (
+          "an inherited default",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Cell a -> Int", "g = both"],
+          True,
+        ),
+        (
+          "a constrained name without parameters",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Cell a", "g = mk"],
+          False,
+        ),
+        (
+          "a constrained name with parameters",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Cell a -> Cell a", "g = wrap"],
+          True,
+        ),
+        (
+          "a kept constraint",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Holder f => f a", "g = hole"],
+          True,
+        ),
+        (
+          "nothing left to quantify",
+          "Cell",
+          "Cell (Ref [])",
+          ["g : Cell Int", "g = hole"],
+          True,
+        ),
+      ])
+
+-- A goal over a variable the signature declares is answered by no instance, one whose
+-- head is a variable included: the constraint is missing, and that is the one thing to
+-- report.
+test "a reference no instance answers is a missing constraint" =
+  let program =
+    instance =>
+      lines
+        ([
+            "data Cell a = Cell (Ref (List a))",
+            "interface Slot a where",
+            "  slot : Cell a",
+          ]
+          ++ instance
+          ++ ["g : Cell a", "g = slot"])
+  expectAll [
+    expectEqual
+      ["T-MISSING-CONSTRAINT"]
+      (codesFlat (program ["impl Slot Int where", "  slot = Cell (Ref [])"])),
+    expectEqual
+      ["T-MISSING-CONSTRAINT"]
+      (codesFlat (program ["impl Slot a where", "  slot = Cell (Ref [])"])),
+  ]
+
+-- HM-CORE §1: a member that is not a value leaves its variables to the whole group, so
+-- a function of the group that mentions one is not generalized over it, in either order.
+-- The same group with a value for that member generalizes the function.
+test "a function may not quantify a variable of a non-value member of its group" =
+  let look = "look n = if n then look False else first holder"
+  let holder = body => "holder = (\{body}, _ => look False)"
+  let uses =
+    con => [
+      "useA = (look : Bool -> \{con "Int"})",
+      "useB = (look : Bool -> \{con "Bool"})",
+    ]
+  let codesOf =
+    con group => codesFlat (lines (["first (a, _) = a"] ++ group ++ uses con))
+  let cell = ground => "Ref (List \{ground})"
+  let list = ground => "List \{ground}"
+  expectAll [
+    expectEqual ["T-TYPE-MISMATCH"] (codesOf cell [look, holder "Ref []"]),
+    expectEqual ["T-TYPE-MISMATCH"] (codesOf cell [holder "Ref []", look]),
+    expectEqual [] (codesOf list [look, holder "[]"]),
+  ]
 
 -- HM-CORE §1 clause 3: a partial application is expansive even when its head
 -- has greater arity and would not run its body; eta-expanding it makes a

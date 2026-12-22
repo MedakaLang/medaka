@@ -30,6 +30,7 @@ extendPropParams : TcEnv -> List PropParam -> TcEnv
 externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
+forcedEnv : ScopedMember -> TcEnv -> TcEnv
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
 groupRefFaults : (Ident -> Bool) -> Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
@@ -111,3 +112,4 @@ useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List De
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> List Decl -> List (String, Scheme)
 wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
+withoutCaller : TcEnv -> TcEnv

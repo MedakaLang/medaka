@@ -41,7 +41,7 @@ admitted at no position. A clause with parameters is a value (it is a lambda). E
 else is *expansive* and stays monomorphic: its free variables are lowered to the enclosing
 level and no later use may instantiate them differently.
 
-Three clauses make the rule total, each the site of a measured defect:
+Five clauses make the rule total, each the site of a measured defect:
 
 1. **The decision is per binding, and membership in a binding group grants no exemption.**
    Binding groups (SCCs of the dependency graph, `DICT-SEMANTICS.md` §6.2 T1) schedule
@@ -65,11 +65,13 @@ Three clauses make the rule total, each the site of a measured defect:
    document does *not* adopt an arity-directed relaxation: it would make value-hood a fact
    about the callee's definition rather than the bound expression's syntax, which is the
    #1093 shape §4.1 G2 forbids. If such a relaxation is ever wanted it is a change to G2's
-   set, taken there, with a fixture that discriminates it.
+   set, taken there, with a fixture that discriminates it. G2's condition on references
+   that take evidence does read the definition an instance selects, but only to refuse:
+   it never makes a value of an expression whose form is not one's.
 
 4. **A declared polymorphic signature over an expansive body is a definition-site
-   error, never a silent narrowing.** If a binding's signature quantifies a type
-   variable (with or without a context) and its bound expression is expansive, the
+   error, never a silent narrowing.** If a binding's signature quantifies a type,
+   row or authority variable (with or without a context) and its bound expression is expansive, the
    binding cannot generalize to what it declares; the implementation rejects it there
    (`T-SIG-OVER-EXPANSIVE`), naming the remedy: give the binding a parameter, or write
    the monomorphic type. It must not accept the signature and then narrow the binding
@@ -82,18 +84,35 @@ Three clauses make the rule total, each the site of a measured defect:
    neutral only for G2's value set. Ruled 2026-09-02: spec as written; write
    `sumOf xs = fold (+) 0 xs`.
 
-   A bare variable is a value even after the dictionary pre-pass has rewritten it into
-   a marked node, so `callMin : Ord a => a -> a -> a; callMin = min` generalizes under
-   every verb; the predicate must see through the marking or the same program is a
-   value under `check` and expansive under `build`.
+   A variable is judged alike whether or not it has been rewritten into a marked node,
+   so `callMin : Ord a => a -> a -> a; callMin = min` generalizes under every verb: it
+   keeps its constraint. A variable that takes a dictionary and keeps no constraint is a
+   value only where the definition its instance selects is one (§4.1 G2), and the
+   diagnostic then names it.
+
+5. **A declared variable stays out of older monomorphic bindings.** A binding clause 1
+   keeps monomorphic has one type for the whole program. A body checked under a
+   contract (a signature, a method declaration or default, an impl head) may not solve
+   that type to a type, row or authority variable the contract leaves to its caller:
+   `bus = run 1; send : Handler e -> <e> Unit; send h = bus h` is rejected at `send`.
+   Solving a variable lowers what it is solved to, to its own level, for all three
+   sorts, so the escape shows as a declared variable at or below the enclosing level.
+   Publishing `send` at every `e` would let two uses exchange a value through `bus` at
+   two types.
 
 **Where it is enforced.** `sccSchemes` (`grep -n 'sccSchemes :' compiler/types/tc_groups.mdk`)
-gates each member on `memberClauseIsValue` → `isNonexpansive` and nothing else; local
-`let`/`where` bindings go through `genRestricted` with the same predicate (G2). Pinned by
+gates each member on `memberVerdicts` → `valueObstacle` and nothing else; local
+`let`/`where` bindings go through `genBindingRestricted` with the same predicate
+(`localIsValue`, G2). A member that is not a value leaves its variables to the enclosing
+scope before any other member of its group generalizes, so a function that mentions one
+may not quantify it, in whichever order the two are written. Pinned by
 `test/typecheck_error_fixtures/value_restriction.mdk`, `value_restriction_scc.mdk` and
-`value_restriction_sig_pointfree.mdk`, `value_restriction_sig_expansive.mdk` (clause 4) and
+`value_restriction_sig_pointfree.mdk`, `value_restriction_sig_expansive.mdk`,
+`value_restriction_sig_row.mdk` (clause 4), `value_restriction_sig_row_escapes.mdk`,
+`value_restriction_method_escapes.mdk` (clause 5, `escapedVariables` in `tc_unify.mdk`) and
 `value_restriction_sig_variable_ok.mdk` (the positive control: a bare variable under a
-constrained signature generalizes), gate `test/diff_compiler_fmt_test.mdk`'s
+constrained signature generalizes), `value_restriction_sig_instance.mdk` (a variable
+evaluated at an instance), gate `test/diff_compiler_fmt_test.mdk`'s
 `typecheckErrorFailures`; the
 eta-expanded `test/build_diff_fixtures/{pointfree_caf,sum_twocstr}.mdk` and
 `test/ported/test_eval_ported.mdk` (`myMax`) are the retired shape's former fixtures.

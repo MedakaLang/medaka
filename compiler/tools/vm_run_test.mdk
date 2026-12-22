@@ -330,11 +330,23 @@ test "VM global negation preserves scalar kinds and local shadowing" = runCase
 test "VM global negation keeps same-spelled module values separate" = withScratchDir
   (dir =>
     let files = [
-      ("a.mdk", "value = 7\nexport\nresult = -value\n"),
-      ("b.mdk", "value = 1.5\nexport\nresult = -value\n"),
+      ("a.mdk", """
+value = 7
+export
+result = -value
+"""),
+      ("b.mdk", """
+value = 1.5
+export
+result = -value
+"""),
       (
         "main.mdk",
-        "import a as A\nimport b as B\nmain = (A.result, B.result)\n",
+        """
+import a as A
+import b as B
+main = (A.result, B.result)
+""",
       ),
     ]
     match writeGradeFiles dir files
@@ -465,7 +477,12 @@ test "VM CLI reads a located array index in one bounds-checked instruction" = wi
     let path = dir ++ "/main.mdk"
     let listing = dir ++ "/listing"
     let source =
-      "main =\n  let xs = [|10, 20, 30|]\n  println (xs[0] + xs[2])\n  println (xs[3])\n"
+      """
+main =
+  let xs = [|10, 20, 30|]
+  println (xs[0] + xs[2])
+  println (xs[3])
+"""
     match writeFile path source
       Err reason => fail reason
       Ok () => match boundedVerb "env" [
@@ -1057,8 +1074,15 @@ test "VM located index sites survive imported polymorphic functions" = withScrat
     let written = do
       _ <- writeFile
         helper
-        "export\nlookup : List a -> Int -> a\nlookup xs i = xs[i]\n"
-      writeFile main "import helper.{lookup}\nmain = lookup [10, 20] 8\n"
+        """
+export
+lookup : List a -> Int -> a
+lookup xs i = xs[i]
+"""
+      writeFile main """
+import helper.{lookup}
+main = lookup [10, 20] 8
+"""
     match written
       Err reason => fail reason
       Ok () =>
@@ -1094,7 +1118,11 @@ test "unary traps name the operator after evaluating their operands" = expectAll
       "[E-INT-OVERFLOW]: -(-4611686018427387904) overflows Int",
     locatedTrapCase "main = -(1 / 0)\n" 1 9 "[E-DIV-ZERO]: division by zero",
     locatedTrapCase
-      "neg : Int -> Int\nneg value = -value\nmain = neg (-4611686018427387904)\n"
+      """
+neg : Int -> Int
+neg value = -value
+main = neg (-4611686018427387904)
+"""
       2
       12
       "[E-INT-OVERFLOW]: -(-4611686018427387904) overflows Int",
@@ -1176,7 +1204,10 @@ test "linked JSON identifies nested index and callback ranges" = expectAll [
     "E-INDEX-OOB", "\"character\":7", "\"character\":16"
   ],
   jsonCase
-    "import list as L\nmain = println (L.findIndex (n => [|False|][n]) [2])\n"
+    """
+import list as L
+main = println (L.findIndex (n => [|False|][n]) [2])
+"""
     1
     ""
     ["E-INDEX-OOB", "\"character\":34", "\"character\":43"],
@@ -1197,18 +1228,34 @@ test "VM JSON reports user and standard library traps at their own source ranges
   ]
 
 test "VM JSON warnings accompany success traps and exits once" = expectAll [
-  jsonCase "f True = 1\nmain = 42\n" 0 "42\n" ["W-NONEXHAUSTIVE-CLAUSES"],
-  jsonCase "f True = 1\nmain = panic \"bad\"\n" 1 "" [
+  jsonCase """
+f True = 1
+main = 42
+""" 0 "42\n" ["W-NONEXHAUSTIVE-CLAUSES"],
+  jsonCase """
+f True = 1
+main = panic "bad"
+""" 1 "" [
     "W-NONEXHAUSTIVE-CLAUSES", "E-PANIC"
   ],
-  jsonCase "f True = 1\nmain = exit 7\n" 7 "" ["W-NONEXHAUSTIVE-CLAUSES"],
+  jsonCase """
+f True = 1
+main = exit 7
+""" 7 "" ["W-NONEXHAUSTIVE-CLAUSES"],
 ]
 
 test "VM JSON covers module initialization and static errors" = expectAll [
-  jsonCase "saved : Int\nsaved = panic \"initializer\"\nmain = saved\n" 1 "" [
+  jsonCase """
+saved : Int
+saved = panic "initializer"
+main = saved
+""" 1 "" [
     "E-PANIC", "initializer"
   ],
-  jsonCase "main : Int\nmain = True\n" 1 "" ["type mismatch"],
+  jsonCase """
+main : Int
+main = True
+""" 1 "" ["type mismatch"],
 ]
 
 test "VM JSON preserves imported and multiline source ranges" = withScratchDir
@@ -1217,8 +1264,17 @@ test "VM JSON preserves imported and multiline source ranges" = withScratchDir
     let setup = do
       _ <- writeFile
         (dir ++ "/lib.mdk")
-        "export\ncrash : Int -> Int\ncrash n = -(\n  n\n)\n"
-      writeFile path "import lib.{crash}\nmain = crash -4611686018427387904\n"
+        """
+export
+crash : Int -> Int
+crash n = -(
+  n
+)
+"""
+      writeFile path """
+import lib.{crash}
+main = crash -4611686018427387904
+"""
     match setup
       Err reason => fail reason
       Ok () =>
@@ -1512,12 +1568,22 @@ test "a library row the package lacks that the program calls is refused before e
         (_ => ())
         (keptLinked
           (withArity "a" "unbox" 2)
-          "import a.{Box(..), unbox}\nimport k as K\n\nmain : Int\nmain = unbox (Box K.main)\n")),
+          """
+import a.{Box(..), unbox}
+import k as K
+
+main : Int
+main = unbox (Box K.main)
+""")),
   ]
 
 -- A library module `k` with a `main` value, which no package row serves.
 withKeptMain : List (String, String)
-withKeptMain = libraryModules ++ [("k", "export\nmain : Int\nmain = 5\n")]
+withKeptMain = libraryModules ++ [("k", """
+export
+main : Int
+main = 5
+""")]
 
 -- The program [source], which loads `a` and `k`, prepared against the package
 -- of `withKeptMain`, `tweak`ed.
@@ -1637,7 +1703,13 @@ test "the user-only lowering reads no library body" =
 withBoxedGlobal : List (String, String)
 withBoxedGlobal =
   libraryModules
-    ++ [("g", "import a.{Box(..)}\n\nexport\nboxed : Box\nboxed = Box 9\n")]
+    ++ [("g", """
+import a.{Box(..)}
+
+export
+boxed : Box
+boxed = Box 9
+""")]
 
 test "a library global the program reads is imported from the package row" =
   expectOkThen
@@ -1654,7 +1726,13 @@ test "a library global the program reads is imported from the package row" =
       (artifact, checked, _) <- checkedAgainst
         withBoxedGlobal
         ["a", "g"]
-        "import a.{unbox}\nimport g.{boxed}\n\nmain : Int\nmain = unbox boxed\n"
+        """
+import a.{unbox}
+import g.{boxed}
+
+main : Int
+main = unbox boxed
+"""
         [("a", "/lib/a.mdk"), ("g", "/lib/g.mdk"), ("app", "/work/app.mdk")]
       prepareFullVm
         (interfaceDigest artifact.packageInterface)
@@ -1669,7 +1747,12 @@ isGlobalImport _ = False
 test "a program naming a library module's main is lowered whole" =
   expectOkThen
     ((_, counts) => expectEqual (LoweredWhole "kept") counts.lowering)
-    (keptLinked untouched "import k as K\n\nmain : Int\nmain = K.main + 1\n")
+    (keptLinked untouched """
+import k as K
+
+main : Int
+main = K.main + 1
+""")
 
 -- ── a drive that served the stdlib ───────────────────────────────────────────
 
@@ -1731,7 +1814,12 @@ test "a served drive's program on the whole path is driven again in full and lin
     (servedAndFull
       withKeptMain
       ["a", "k"]
-      "import k as K\n\nmain : Int\nmain = K.main + 1\n"
+      """
+import k as K
+
+main : Int
+main = K.main + 1
+"""
       [("a", "/lib/a.mdk"), ("k", "/lib/k.mdk"), ("app", "/work/app.mdk")]
       Ok)
 
@@ -1818,14 +1906,30 @@ test "a value main's driver pin is lowered with the user modules" =
 test "a library function forwarding to an extern unfolds into user code and links" =
   linkedLikeEval
     "user"
-    "import char.{isAlphaAscii}\n\nmain = println (isAlphaAscii 'q', isAlphaAscii '7')\n"
+    """
+import char.{isAlphaAscii}
+
+main = println (isAlphaAscii 'q', isAlphaAscii '7')
+"""
 
 test "alias-qualified library constructors keep their owner beside an unrelated constructor" = withScratchDir
   (dir =>
     let bystander =
-      "data Local = Success Int\nvalue (Success n) = n\n\nexport\nnumber : Int\nnumber = value (Success 2)\n"
+      """
+data Local = Success Int
+value (Success n) = n
+
+export
+number : Int
+number = value (Success 2)
+"""
     let source =
-      "import bystander.{number}\nimport validation as V\n\nmain = println (number, V.toResult (V.Success 3 : V.Validation String Int))\n"
+      """
+import bystander.{number}
+import validation as V
+
+main = println (number, V.toResult (V.Success 3 : V.Validation String Int))
+"""
     let runs = do
       _ <- writeFile (dir ++ "/bystander.mdk") bystander
       (served, stages) <- linkedRun dir [] source
@@ -1842,7 +1946,12 @@ test "alias-qualified library constructors keep their owner beside an unrelated 
 test "an index site reaches the package's twin on the user-only path" =
   linkedLikeEval
     "user"
-    "main =\n  let xs = [10, 20, 30]\n  println xs[2]\n  println xs[5]\n"
+    """
+main =
+  let xs = [10, 20, 30]
+  println xs[2]
+  println xs[5]
+"""
 
 test "a package built from other stdlib sources than the program is lowered against is refused" =
   expectErrContains
@@ -2106,7 +2215,11 @@ test "a main that returns main under an argument exits 0 on every VM policy as e
     let path = dir ++ "/loop.mdk"
     match (writeFile
       path
-      "main =\n  println \"tick\"\n  if length (args ()) > 0 then main else ()\n")
+      """
+main =
+  println "tick"
+  if length (args ()) > 0 then main else ()
+""")
       Err reason => fail reason
       Ok () =>
         let viaPolicy =
