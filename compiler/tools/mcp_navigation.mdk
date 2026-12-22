@@ -11,7 +11,7 @@
 
 import frontend.ast.{Loc(..)}
 import json.{Json(..), asInt, get, jArray, jObject}
-import list.{drop, span, take}
+import list.{drop, lookup, span, take}
 import string.{join, split}
 import support.path.{hostTextAt}
 import support.source_index.{
@@ -42,6 +42,7 @@ import tools.agent_symbols.{
   implementations,
   implSubjects,
   isUnaccounted,
+  manifests,
   kindName,
   openSnapshot,
   pathInSnapshot,
@@ -271,7 +272,7 @@ targetOfCall tool session stdlibDir args = do
                 place.plText
                 (tokensOnLine place.plTokens place.plLine))
           Err
-            "\{tool}: no symbol there on \{line}; the names on it are \{join ", " names}"
+            "\{tool}: no symbol there on \{line}: a type variable, an axis, a module's name or a keyword is none, and cannot be renamed; the names on it are \{join ", " names}"
 
 columnsAsked : Place -> List Int
 columnsAsked place = match place.plAt
@@ -288,6 +289,8 @@ uniqueAnswers [] = []
 uniqueAnswers (a :: rest) =
   let same b = match (a, b)
     (Names x, Names y) => targetKey x == targetKey y
+    (Unbound x, Unbound y) => x == y
+    (NoName, NoName) => True
     _ => False
   a :: uniqueAnswers (filter (b => not (same b)) rest)
 
@@ -299,7 +302,13 @@ targetKey (OfLocal key _) = key
 
 rangeOf : Snapshot -> Site -> Json
 rangeOf snap (Site path loc) =
-  jRangeOfLoc (indexSource (optionOr "" (sourceText snap path))) loc
+  jRangeOfLoc (indexSource (textRead snap path)) loc
+
+-- The text of a source or a manifest as the snapshot read it.
+textRead : Snapshot -> String -> String
+textRead snap path = match sourceText snap path
+  Some text => text
+  None => optionOr "" (lookup path (manifests snap))
 
 export
 location : Snapshot -> (String -> String) -> Site -> Json
@@ -569,11 +578,11 @@ referencesOf snap withDefinition limit target =
             jArray (map unplacedRow (take limit found.rfUnplaced)),
           ),
         ])
-      ++ (if found.rfPossible == 0 then
+      ++ (if isEmpty found.rfPossible then
         []
       else
         [
-          ("possibleFieldUses", JInt found.rfPossible),
+          ("possibleFieldUses", JInt (length found.rfPossible)),
           (
             "note",
             JString

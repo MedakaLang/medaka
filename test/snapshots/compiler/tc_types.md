@@ -1,5 +1,5 @@
 # META
-source_lines=3960
+source_lines=3961
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -2941,8 +2941,9 @@ public export data RecordSubst =
 -- These four policies preserve the existing candidate sets while making the
 -- outliving channels named data instead of positional arguments:
 --   * member: roots in one member, excluding its arguments; a root its type does
---     not mention is handed to the enclosing boundary (`handOffAbsentNumVars`);
---   * group (a where component): roots no member's type mentions;
+--     not mention is handed to the enclosing boundary (`handOffNumVars`);
+--   * group (a where component): none; every root outside the arrows of its
+--     members' types is handed to the enclosing boundary;
 --   * SCC: the group rule plus the existing per-member fallback;
 --   * body-local: roots absent from the boundary's explicit surviving-channel set.
 public export data NumBoundaryDisposition =

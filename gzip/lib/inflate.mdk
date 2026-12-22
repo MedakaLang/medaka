@@ -56,7 +56,7 @@ import lib.bitio.{
   finishBitWriter,
 }
 import lib.container.{parseGzipHeader, parseGzipTrailer}
-import lib.crc32.{crc32}
+import checksum.crc32 as Crc32
 import lib.huffman.{
   Huffman,
   fixedLitLen,
@@ -545,7 +545,7 @@ gunzipMember bytes = do
   let payload = B.sliceClamped off (n - 8) bytes
   decoded <- inflate payload
   (storedCrc, storedIsize) <- parseGzipTrailer bytes
-  _ <- checkCrc (U32.toInt (crc32 decoded)) storedCrc
+  _ <- checkCrc (U32.toInt (Crc32.digest decoded)) storedCrc
   _ <- checkIsize (B.length decoded) storedIsize
   Ok decoded
 

@@ -213,7 +213,7 @@ inlang-types:
 ## The Core IR walk rewrites, folds and collects binders over every `CExpr`
 ## constructor; no entry imports this sibling.
 inlang-ir-core-tests:
-	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk
+	./medaka test compiler/ir/core_ir_lower_test.mdk compiler/ir/let_group_test.mdk compiler/ir/core_pass_test.mdk compiler/ir/core_lint_test.mdk compiler/ir/core_walk_test.mdk compiler/ir/extern_lower_test.mdk
 
 ## Support property siblings have no production entry and require explicit discovery.
 inlang-support-ordmap-test:
@@ -227,7 +227,7 @@ inlang-support-util-test:
 
 inlang-support-sexp-value-test:
 	./medaka test compiler/support/sexp_value_test.mdk compiler/support/source_index_test.mdk
-	./medaka test compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/agent_rename_test.mdk
+	./medaka test compiler/tools/mcp_test.mdk compiler/tools/lsp_positions_test.mdk compiler/tools/lsp_diagnostics_test.mdk compiler/tools/lsp_publish_test.mdk compiler/tools/refindex_test.mdk compiler/tools/agent_symbols_test.mdk compiler/tools/token_account_test.mdk compiler/tools/source_snapshot_test.mdk compiler/tools/snapshot_syntax_test.mdk compiler/tools/syntax_cache_test.mdk compiler/tools/source_edits_test.mdk compiler/tools/syntax_queries_test.mdk compiler/tools/agent_explain_test.mdk compiler/tools/mcp_dispatch_test.mdk compiler/tools/mcp_edits_test.mdk compiler/tools/agent_rename_test.mdk
 
 inlang-support-symbol-origin-test:
 	./medaka test compiler/support/symbol_origin_test.mdk compiler/support/symbol_encoding_test.mdk

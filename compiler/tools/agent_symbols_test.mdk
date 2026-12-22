@@ -669,7 +669,7 @@ test "a name's definition, references, implementations and search follow its bin
             (map
               (s =>
                 let r = references snap False (OfSymbol s)
-                (map (shown snap) r.rfSites, r.rfPossible))
+                (map (shown snap) r.rfSites, length r.rfPossible))
               (at "ring.mdk: onlyBeta c = c.^radius")),
         ),
         (
@@ -1299,10 +1299,10 @@ placesShown snap dir place = match askAt snap dir place
         ((s, n) => "\{intToString n} unplaced in \{shown snap s}")
         r.rfUnplaced
     let possible =
-      if r.rfPossible == 0 then
+      if isEmpty r.rfPossible then
         []
       else
-        ["\{intToString r.rfPossible} it may be"]
+        ["\{intToString (length r.rfPossible)} it may be"]
     map (shown snap) (sortOn siteOrder sites) ++ lost ++ possible
   _ => []
 

@@ -1,5 +1,5 @@
 # META
-source_lines=2091
+source_lines=2024
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_groups: binding-group analysis and the generalization policy at a binding boundary: the
@@ -129,7 +129,7 @@ import types.tc_solve_check.{
 import types.tc_effects.{scopeRolesOf}
 import types.tc_grants.{clausesAt, clausesOf}
 import types.tc_init.{InitViolation(..), localCycles}
-import types.tc_occurrence.{ctorHeadShaped}
+import types.tc_occurrence.{ctorHeadShaped, isSyntacticValue}
 import frontend.ast.{
   Arm(..),
   Constraint(..),
@@ -195,20 +195,21 @@ idSetInsertAll [] m = m
 idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 
 -- ── value restriction (T1) ────────────────────────────────────────────────
--- A binding RHS is *non-expansive* (a syntactic value) iff it cannot allocate a
+-- A binding RHS is *non-expansive* (a syntactic value, `isSyntacticValue` in
+-- compiler/types/tc_occurrence.mdk) iff it cannot allocate a
 -- mutable cell: literals, variables and lambdas are values; annotations are
 -- transparent; tuples/lists are values iff their elements are.  Constructor
 -- applications of non-expansive arguments are non-expansive (SML value
 -- restriction relaxation, Phase 66 extension) EXCEPT `Ref`, excluded by name in
--- `isCtorAppSpine` below: generalizing `Ref x` would be unsound (polymorphic
+-- `isDeclaredCtorHead` below: generalizing `Ref x` would be unsound (polymorphic
 -- reference: write at one type, read at another).
 --
 -- The head test is an actual constructor lookup, not a spelling test —
--- issue 1150 (S0, memory-safety), fixed 2026-08-26.  `isCtorAppSpine`'s head
--- arms ask `lookupCtor env name`, so the predicate now answers "is this name a
+-- issue 1150 (S0, memory-safety), fixed 2026-08-26.  `isDeclaredCtorHead`
+-- asks `lookupCtor env name`, so the predicate now answers "is this name a
 -- REAL, DECLARED constructor?" instead of "does this name start with a capital
 -- letter?".  Threading the `TcEnv` this needs is why `isNonexpansive`,
--- `isCtorAppSpine`, `clausesAreValue`/`clauseIsValue`,
+-- `clausesAreValue`/`clauseIsValue`,
 -- `memberClauseIsValue` and `sccSchemes` all take an env parameter.
 --
 -- What the old first-character heuristic (`ctorHeadShaped`, retained below
@@ -219,7 +220,7 @@ idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 -- in frontend/ast.mdk: `"\{alias}.\{n}"`).  So `ctorHeadIsUpper "H.new"` (its first form) read
 -- `'H'` and said True: EVERY alias-qualified call in the language was
 -- CLASSIFIED as a constructor application.  Classification is not the whole
--- test — `isCtorAppSpine (EApp f x) = isCtorAppSpine f && isNonexpansive x`
+-- test: the spine walk also tests every argument, so it
 -- still rejects the spine if any argument is expansive, so `H.f (g 1)` was
 -- classified but NOT generalized.  It was enough for the repro, whose argument
 -- is a value: `let m = H.new ()` over `stdlib/hash_map.mdk` yielded a
@@ -252,85 +253,18 @@ idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 -- generalizes — the separate `mut`-gen hole is a both-sides follow-up (T1b).
 export
 isNonexpansive : TcEnv -> Expr -> Bool
-isNonexpansive env (ELoc _ e) = isNonexpansive env e
-isNonexpansive env (EDoOrigin _ e) = isNonexpansive env e
-isNonexpansive _env (ELit _) = True
-isNonexpansive _env (EVar _) = True
-isNonexpansive _env (ERef _ _) = True
--- `run`/`build` rewrite a method reference into a dictionary-marked node before
--- typechecking (the dictionary pre-pass); the marked node is still a variable, so the value
--- predicate must answer as it does for the `EVar` that `check` sees — otherwise
--- `callMin = min` is a value under one verb and expansive under another
--- (check green, build panics on an unbound dictionary witness).
-isNonexpansive _env (EMethodAt _ _ _) = True
-isNonexpansive _env (EDictAt _ _ _) = True
-isNonexpansive _env (EMethodRef _) = True
-isNonexpansive _env (ELam _ _) = True
-isNonexpansive env (EAnnot e _) = isNonexpansive env e
-isNonexpansive env (EHeadAnnot e _) = isNonexpansive env e
-isNonexpansive env (ETuple es) = allList (isNonexpansive env) es
-isNonexpansive env (EListLit es) = allList (isNonexpansive env) es
--- Constructor application: non-expansive iff the spine head is an EVar naming a
--- REAL, DECLARED constructor (`lookupCtor env`, see the head-test paragraph on
--- `isNonexpansive` above and issue 1150) — that is NOT `Ref`, and every spine argument is
--- itself non-expansive.
--- Partial ctor applications (e.g. `MkTwo []`) are also non-expansive — they are
--- closures, not mutable cells.  `isCtorAppSpine` strips ELoc/EDoOrigin wrappers
--- before testing.
-isNonexpansive env (app@(EApp _ _)) = isCtorAppSpine env app
--- Record creation: non-expansive iff every field expression is non-expansive.
-isNonexpansive env (ERecordCreate _ _ fs) =
-  allList
-    (fa => match fa
-      FieldAssign _ e => isNonexpansive env e)
-    fs
-isNonexpansive _env (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  False
+isNonexpansive env e = isSyntacticValue (isDeclaredCtorHead env) e
 
--- Walk the left spine of an application to its head, testing EVERY argument met
--- on the way, and finally test whether the head IS a constructor that is safe to
--- generalize: an EVar naming a constructor DECLARED in this `TcEnv`, asked of
--- the environment via `lookupCtor` rather than guessed from the name's spelling
--- (issue 1150, fixed 2026-08-26 — see the head-test paragraph on `isNonexpansive` above for why
--- the ctor map's two writers make the lookup sound).  `Ref` stays excluded by
--- name as defense-in-depth: it is an extern FUNCTION, never passed to
+-- The head test itself: `name` is a constructor DECLARED in this `TcEnv`, asked of
+-- the environment via `lookupCtor` rather than guessed from its spelling (issue
+-- 1150; see the head-test paragraph on `isNonexpansive` above).  `Ref` stays
+-- excluded by name as defense-in-depth: it is an extern FUNCTION, never passed to
 -- `addCtor`, so `lookupCtor` already rejects it on its own.
 --
--- `ctorHeadShaped` is retained as a pure FAST PATH in front of the lookup: an
--- ordinary function-application head — the overwhelmingly common `let` RHS —
--- fails on a character read instead of an `OrdMap` probe.  It can only ever
--- narrow, never widen.  It DID narrow on the emit path (#2089's census): the
--- emitter's tree carries constructors mangled to `<mid>__<Ctor>`
--- (`types/private_mangle.mdk`), so a first-character-uppercase test judged every
--- constructor CAF (`regEmpty = Registry omEmpty`) expansive there, narrowed it at
--- first use, and every later use at another element type was a type mismatch —
--- discarded, because nothing read them.  The fast path now accepts both spellings.
---
--- The arguments are tested HERE, on the single walk to the head, rather than by
--- re-entering `isNonexpansive` at each `EApp` level: re-entering would re-walk
--- the whole spine per level, i.e. quadratic in the constructor's arity.  Testing
--- only the LAST argument was issue 1139 — a `Ref` in any non-final position
--- escaped the exclusion entirely, so `let b = BR (Ref []) True` generalized and
--- a cell written at `Int` could be read at `Int -> Int`.
---
--- The head is tested BEFORE the argument: `&&` short-circuits, and the common
--- RHS at a `let` is an ordinary function application, whose head fails the test
--- immediately.  Testing the argument first would walk its whole subtree before
--- discovering the spine was never a constructor application at all.  Both
--- operands are pure `Bool`, so the order is semantically invisible.
-isCtorAppSpine : TcEnv -> Expr -> Bool
-isCtorAppSpine env (ELoc _ e) = isCtorAppSpine env e
-isCtorAppSpine env (EDoOrigin _ e) = isCtorAppSpine env e
-isCtorAppSpine env (EApp f x) = isCtorAppSpine env f && isNonexpansive env x
-isCtorAppSpine env (EVar name) = isDeclaredCtorHead env name
-isCtorAppSpine env (ERef name _) = isDeclaredCtorHead env name
-isCtorAppSpine _env (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
-  False
-
--- The head test itself: `name` is a real, declared constructor and is not the
--- `Ref` extern.  See `isCtorAppSpine`'s docblock for why `lookupCtor` is the
--- authority, why `ctorHeadShaped` is only a fast path in front of it, and why
--- the `Ref` exclusion is redundant-but-kept.
+-- `ctorHeadShaped` is a pure FAST PATH in front of the lookup: an ordinary
+-- function-application head, the overwhelmingly common `let` RHS, fails on a
+-- character read instead of an `OrdMap` probe.  It accepts the emit path's mangled
+-- spelling (`<mid>__<Ctor>`, `types/private_mangle.mdk`) too, so it never narrows.
 isDeclaredCtorHead : TcEnv -> String -> Bool
 isDeclaredCtorHead env name =
   name /= "Ref" && ctorHeadShaped name && isSome (lookupCtor env name)
@@ -1375,18 +1309,17 @@ checkSigsOverExpansive : TcEnv ->
   OrdMap (List (List Pat, Expr)) ->
   List (String, Ty, List (String, Mono)) ->
   Unit
--- Bound: the where-go form does not check here: the module's `import map as`
--- alias makes the local Foldable receiver resolve to Map (#4894); keep the threaded form.
--- lint-disable-next-line rule-threaded-invariant
-checkSigsOverExpansive _env _ [] = ()
-checkSigsOverExpansive env grouped ((m, ty, tvs) :: rest) =
-  if not (isEmpty tvs)
-    && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
-    pushTypeError
-      env.teDyn.dcModule
-      TSigOverExpansive
-      (sigOverExpansiveMsg m ty)
-  checkSigsOverExpansive env grouped rest
+checkSigsOverExpansive env grouped sigs = go sigs
+  where
+    go [] = ()
+    go ((m, ty, tvs) :: rest) =
+      if not (isEmpty tvs)
+        && not (allList (memberClauseIsValue env) (clausesOf m grouped)) then
+        pushTypeError
+          env.teDyn.dcModule
+          TSigOverExpansive
+          (sigOverExpansiveMsg m ty)
+      go rest
 
 -- ── signature-too-general check ──────────────────────────────────────────────
 -- After body inference, the declared signature's type variables must map to
@@ -2113,7 +2046,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false) (mem "isSyntacticValue" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
@@ -2132,29 +2065,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "idSetInsertAll" ((PList) (PVar "m")) (EVar "m"))
 (DFunDef false "idSetInsertAll" ((PCons (PVar "i") (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "idSetInsertAll") (EVar "rest")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (ELit LUnit)) (EVar "m"))))
 (DTypeSig true "isNonexpansive" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELit" PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EVar" PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ERef" PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EDictAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodRef" PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isNonexpansive") (EVar "env"))) (EVar "es")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isNonexpansive") (EVar "env"))) (EVar "es")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PAs "app" (PCon "EApp" PWild PWild))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "app")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "allList") (ELam ((PVar "fa")) (EMatch (EVar "fa") (arm (PCon "FieldAssign" PWild (PVar "e")) () (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))))) (EVar "fs")))
-(DFunDef false "isNonexpansive" ((PVar "_env") (POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
-(DTypeSig false "isCtorAppSpine" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "e")))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "e")))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "f")) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "x"))))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EVar" (PVar "name"))) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "ERef" (PVar "name") PWild)) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
-(DFunDef false "isCtorAppSpine" ((PVar "_env") (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
+(DFunDef false "isNonexpansive" ((PVar "env") (PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EApp (EVar "isDeclaredCtorHead") (EVar "env"))) (EVar "e")))
 (DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "name")))))
 (DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
@@ -2443,8 +2354,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "memberClauseIsValue" ((PVar "env") (PTuple (PList) (PVar "rhs"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")))
 (DFunDef false "memberClauseIsValue" ((PVar "_env") (PTuple PWild PWild)) (EVar "True"))
 (DTypeSig true "checkSigsOverExpansive" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit")))))
-(DFunDef false "checkSigsOverExpansive" ((PVar "_env") PWild (PList)) (ELit LUnit))
-(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "checkSigsOverExpansive") (EVar "env")) (EVar "grouped")) (EVar "rest")))))
+(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PVar "sigs")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "sigs"))))
 (DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit"))))
 (DFunDef false "checkSigsTooGeneral" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkSigTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs"))) (DoExpr (EApp (EApp (EVar "checkSigsTooGeneral") (EVar "mctx")) (EVar "rest")))))
@@ -2574,7 +2484,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DUse false (UseGroup ("types" "tc_effects") ((mem "scopeRolesOf" false))))
 (DUse false (UseGroup ("types" "tc_grants") ((mem "clausesAt" false) (mem "clausesOf" false))))
 (DUse false (UseGroup ("types" "tc_init") ((mem "InitViolation" true) (mem "localCycles" false))))
-(DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false))))
+(DUse false (UseGroup ("types" "tc_occurrence") ((mem "ctorHeadShaped" false) (mem "isSyntacticValue" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "Constraint" true) (mem "Decl" true) (mem "DoStmt" true) (mem "Expr" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "InterpPart" true) (mem "LetBind" true) (mem "Loc" true) (mem "MethodDefault" true) (mem "Pat" true) (mem "Require" true) (mem "Section" true) (mem "Super" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "letBindName" false) (mem "stripLocE" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_bindings") ((mem "BindingSummary" true))))
@@ -2593,29 +2503,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "idSetInsertAll" ((PList) (PVar "m")) (EVar "m"))
 (DFunDef false "idSetInsertAll" ((PCons (PVar "i") (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "idSetInsertAll") (EVar "rest")) (EApp (EApp (EApp (EVar "IdMap.insert") (EVar "i")) (ELit LUnit)) (EVar "m"))))
 (DTypeSig true "isNonexpansive" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELit" PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EVar" PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ERef" PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EDictAt" PWild PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "EMethodRef" PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "_env") (PCon "ELam" PWild PWild)) (EVar "True"))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isNonexpansive") (EVar "env"))) (EVar "es")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "allList") (EApp (EVar "isNonexpansive") (EVar "env"))) (EVar "es")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PAs "app" (PCon "EApp" PWild PWild))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "app")))
-(DFunDef false "isNonexpansive" ((PVar "env") (PCon "ERecordCreate" PWild PWild (PVar "fs"))) (EApp (EApp (EVar "allList") (ELam ((PVar "fa")) (EMatch (EVar "fa") (arm (PCon "FieldAssign" PWild (PVar "e")) () (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "e")))))) (EVar "fs")))
-(DFunDef false "isNonexpansive" ((PVar "_env") (POr (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
-(DTypeSig false "isCtorAppSpine" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyCon "Bool"))))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "ELoc" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "e")))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "e")))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "&&" (EApp (EApp (EVar "isCtorAppSpine") (EVar "env")) (EVar "f")) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "x"))))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "EVar" (PVar "name"))) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
-(DFunDef false "isCtorAppSpine" ((PVar "env") (PCon "ERef" (PVar "name") PWild)) (EApp (EApp (EVar "isDeclaredCtorHead") (EVar "env")) (EVar "name")))
-(DFunDef false "isCtorAppSpine" ((PVar "_env") (POr (PCon "ELit" PWild) (PCon "ELam" PWild PWild) (PCon "ELet" PWild PWild PWild PWild PWild) (PCon "EMatch" PWild PWild) (PCon "EIf" PWild PWild PWild) (PCon "EBinOp" PWild PWild PWild PWild) (PCon "EUnOp" PWild PWild PWild) (PCon "EInfix" PWild PWild PWild) (PCon "EFieldAccess" PWild PWild PWild) (PCon "ETuple" PWild) (PCon "EListLit" PWild) (PCon "EArrayLit" PWild) (PCon "ERangeList" PWild PWild PWild) (PCon "ERangeArray" PWild PWild PWild) (PCon "ESlice" PWild PWild PWild PWild) (PCon "ELetGroup" PWild PWild) (PCon "ESection" PWild) (PCon "EIndex" PWild PWild) (PCon "EAnnot" PWild PWild) (PCon "EHeadAnnot" PWild PWild) (PCon "EBlock" PWild) (PCon "EDo" PWild PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "ERecordCreate" PWild PWild PWild) (PCon "ERecordUpdate" PWild PWild PWild) (PCon "EVariantUpdate" PWild PWild PWild PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EVar "False"))
+(DFunDef false "isNonexpansive" ((PVar "env") (PVar "e")) (EApp (EApp (EVar "isSyntacticValue") (EApp (EVar "isDeclaredCtorHead") (EVar "env"))) (EVar "e")))
 (DTypeSig false "isDeclaredCtorHead" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isDeclaredCtorHead" ((PVar "env") (PVar "name")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "name") (ELit (LString "Ref"))) (EApp (EVar "ctorHeadShaped") (EVar "name"))) (EApp (EVar "isSome") (EApp (EApp (EVar "lookupCtor") (EVar "env")) (EVar "name")))))
 (DTypeSig true "genBindingRestricted" (TyFun (TyCon "DynCtx") (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "AuthResidual")) (TyFun (TyCon "Bool") (TyFun (TyCon "EffRow") (TyFun (TyCon "Mono") (TyCon "Scheme"))))))))
@@ -2904,8 +2792,7 @@ ifaceMethodEVars (IfaceMethod _ _ d _) = match d
 (DFunDef false "memberClauseIsValue" ((PVar "env") (PTuple (PList) (PVar "rhs"))) (EApp (EApp (EVar "isNonexpansive") (EVar "env")) (EVar "rhs")))
 (DFunDef false "memberClauseIsValue" ((PVar "_env") (PTuple PWild PWild)) (EVar "True"))
 (DTypeSig true "checkSigsOverExpansive" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit")))))
-(DFunDef false "checkSigsOverExpansive" ((PVar "_env") PWild (PList)) (ELit LUnit))
-(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "checkSigsOverExpansive") (EVar "env")) (EVar "grouped")) (EVar "rest")))))
+(DFunDef false "checkSigsOverExpansive" ((PVar "env") (PVar "grouped") (PVar "sigs")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "tvs"))) (EApp (EVar "not") (EApp (EApp (EVar "allList") (EApp (EVar "memberClauseIsValue") (EVar "env"))) (EApp (EApp (EVar "clausesOf") (EVar "m")) (EVar "grouped"))))) (EApp (EApp (EApp (EVar "pushTypeError") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "TSigOverExpansive")) (EApp (EApp (EVar "sigOverExpansiveMsg") (EVar "m")) (EVar "ty"))) (ELit LUnit))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "sigs"))))
 (DTypeSig true "checkSigsTooGeneral" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (TyCon "Unit"))))
 (DFunDef false "checkSigsTooGeneral" ((PVar "_mctx") (PList)) (ELit LUnit))
 (DFunDef false "checkSigsTooGeneral" ((PVar "mctx") (PCons (PTuple (PVar "m") (PVar "ty") (PVar "tvs")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkSigTooGeneral") (EVar "mctx")) (EVar "m")) (EVar "ty")) (EVar "tvs"))) (DoExpr (EApp (EApp (EVar "checkSigsTooGeneral") (EVar "mctx")) (EVar "rest")))))

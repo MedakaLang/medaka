@@ -168,6 +168,14 @@ callJob jobs arguments token = defer
         waitFor job waitAtMost token
         answered jobs job 0
 
+{- | Whether a call can free what other calls wait for, or is answered at once: it
+   cancels a job, or looks at one without waiting. -}
+export
+isPrompt : Json -> Bool
+isPrompt arguments = match readRequest arguments
+  Ok (Cancel _) | Ok (Look _ 0) => True
+  _ => False
+
 -- What a call asks for, with the seconds it will wait.
 data Request = Start Wanted Int | Look String Int | Cancel String
 
@@ -275,7 +283,9 @@ admitted jobs arguments =
   else do
     about <- route (homeOf jobs.sup) arguments
     match unique about.files
-      [] => Err "`paths` is missing: the test files to run"
+      [] if elem (get "paths" arguments) [None, Some JNull] =>
+        Err "`paths` is missing: the test files to run"
+      [] => Err "`paths` names no file: list the test files to run"
       files if length files > filesAtMost =>
         Err
           "a job runs at most \{Int.toString filesAtMost} files, and this names \{Int.toString (length files)}"
@@ -474,7 +484,12 @@ runFile jobs job dir limit path = defer
 
 testArguments : Job -> String -> List String
 testArguments job path =
-  ["test", "--json", "--engines=\{job.engine}"]
+  [
+      "test",
+      "--json",
+      "--engines=\{job.engine}",
+      "--seed=\{Int.toString job.seed}",
+    ]
     ++ toList (map (text => "--filter=\{text}") job.filter)
     ++ [path]
 
@@ -537,7 +552,7 @@ lastWords process quit = go ""
         Ok (Read bytes) => go (keepEnd 4000 (said ++ decodeUtf8Lossy bytes))
         _ => deferPure said
 
--- The record a run left, unless a run that one of its tests started wrote it.
+-- The record a run left, unless it is about another file.
 recordOf : String -> String -> <FileRead> Option Json
 recordOf path recordPath = do
   text <- toOption (readFile recordPath)

@@ -2473,7 +2473,14 @@ runTestJsonCmd options path =
     _ <- parseTargetOrRefuse path source
     let target = parsedTarget stdlibDir path source
     let _ =
-      recordSelected record source (_ => selectedCounts options.filter target)
+      recordSelected
+        record
+        [
+          ("\{stdlibDir}/runtime.mdk", inputs.pnRuntimeSrc),
+          ("\{stdlibDir}/core.mdk", inputs.pnCoreSrc),
+        ]
+        source
+        (_ => selectedCounts options.filter target)
     if filterMatchedNothing options.filter target then
       Err (filterMatchedNothingText path)
     else

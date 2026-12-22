@@ -85,6 +85,7 @@ ir.core_walk
 ir.extern_lower
 ir.extern_types
 ir.extern_uses
+ir.let_group
 ir.sexp
 support.char
 support.content_digest

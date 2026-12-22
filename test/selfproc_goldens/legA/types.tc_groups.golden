@@ -80,7 +80,6 @@ ifacePairKey : (IfaceRef, Int) -> String
 implMethodEVars : ImplMethod -> List String
 inferredIfacePairs : ModuleCtx -> String -> List Int -> List (IfaceRef, Int)
 interpEVars : InterpPart -> List String
-isCtorAppSpine : TcEnv -> Expr -> Bool
 isDeclaredCtorHead : TcEnv -> String -> Bool
 isLetrecGroup : List String -> Bool
 isNonexpansive : TcEnv -> Expr -> Bool

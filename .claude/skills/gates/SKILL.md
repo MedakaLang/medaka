@@ -29,7 +29,7 @@ deliberately NOT repeated here, so there is only one copy to drift.
 | Gate | What it proves |
 |------|----------------|
 | `test/diff_compiler_*.sh` | Differential: native stage output vs captured goldens |
-| `test/selfcompile_fixpoint.sh` | Self-compile fixpoint (C3a/C3b) — decisive gate for compiler-source changes |
+| `test/selfcompile_build_fixpoint.sh` | Self-compile fixpoint (C3a/C3b) of the driver `medaka build` runs — decisive gate for compiler-source changes. `test/selfcompile_fixpoint.sh` is the same check over the bootstrap driver, nightly |
 | `test/typecheck_compiler_source.sh` | Strict-typechecks WHOLE source. Build oracle first: `FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one <name>`; rebuild each edit. ⚠️ A missing/stale oracle exits 2 — reads like a skip, not a failure. Fast alt: `make check-self` |
 | `test/lib_engines_differential.sh` | eval == native == wasm. Ledger: `test/engine_divergence.txt` |
 | `test/diff_compiler_perf_scaling.sh` | O(n²) detector: allocation growth N vs 2N (linear ≈2.0×, quadratic ≈4.0×) |

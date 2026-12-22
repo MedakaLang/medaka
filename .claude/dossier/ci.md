@@ -644,25 +644,15 @@ would be a hand-maintained map of which-bug-lives-in-which-file, the encoded-fac
 gate exists to cure. `soundness` runs full on every event, is already required, and already built
 `./medaka`.
 
-## Typecheck + fixpoint overlap, and why must-fail is excluded from it
+## Where the self-compile fixpoint runs
 
-`selfcompile_fixpoint.sh` asserts both C3a and C3b (`c3a && c3b`), the right bar for a checkpoint
-re-mint but the wrong bar for CI: C3b (IR1 == IR2, the compiled compiler reproduces its own
-output) is soundness, independent of the seed, and must hard fail; C3a (IR1 == the
-seed-bootstrapped reference) is a drift detector, saying the checked-in seed is byte-current, not
-that anything is broken. Blocking on C3a would turn CI red on every emitter change until someone
-re-mints the seed — precisely the churn that produced 41 re-mints / 86 MB / 40% of the repo's git
-history before the policy was fixed. So C3b errors, C3a warns; assert on the verdict lines, never
-the script's raw exit status (and `| tee` would mask that status anyway).
-
-Typechecking and fixpoint emission are independent, read-only consumers of the compiler tree and
-use separate scratch paths, so they run overlapped. Recent hosted runs spent ~2.7m and ~0.8m on
-them serially; overlapping caps typecheck's entry-worker pool at three so the fixpoint process
-retains one of the four hosted-runner cores.
-
-The overlap does NOT extend to the must-fail suite: its fixtures contain fail-capable 60-second
-alarms. The first experiment correctly went red when CPU contention changed a pinned
-stack-overflow exit 134 into timeout exit 142.
+`selfcompile_build_fixpoint` gates a merge, on a `gates` row, over the driver `medaka build` runs.
+`selfcompile_fixpoint`, the same check over the bootstrap driver, runs nightly since 2026-12-22 (Val):
+the two module closures are 228 and 232 modules and differ only at the entry, and the job-time was
+paid on every compiler PR. Nightly reads its verdict lines and not its exit code: C3b (the compiled
+compiler reproduces its own output) is soundness and must hold; C3a (the output equals the
+seed-bootstrapped reference) only says whether the checked-in seed is current. Blocking on C3a
+once drove 41 re-mints, 86 MB, 40% of the repo's git history.
 
 ## T25: the WasmGC backend gates (added as one job, not six more shards)
 

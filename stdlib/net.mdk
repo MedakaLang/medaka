@@ -28,6 +28,7 @@ import bytes as B
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import io_error.{IoError, fromHostText, fromHostTextAt, toHostText}
 import list.{drop, reverse, take}
+import net.ip_addr.{IpAddr}
 import vector.{Vector, new, pushInPlace, toArray}
 import string.{contains, fromUtf8}
 import time.duration.{Duration, toMillis}
@@ -66,12 +67,25 @@ joinHostPort : String -> Int -> String
 joinHostPort host port =
   if contains ":" host then "[\{host}]:\{port}" else "\{host}:\{port}"
 
-{- | The numeric addresses a host name resolves to.
+{- | The addresses a host name resolves to.
 
-   `resolve "localhost"` gives `Ok ["127.0.0.1"]` or similar. -}
+   `resolve "localhost"` gives the loopback addresses, such as `127.0.0.1`
+   and `::1`, in an order the host's resolver chooses. -}
 export
-resolve : (host : String) -> <Net host> Result IoError (List String)
-resolve host = mapErr (fromHostTextAt host) (netResolve host)
+resolve : (host : String) -> <Net host> Result IoError (List IpAddr)
+resolve host =
+  flatMap (addressesOf host) (mapErr (fromHostTextAt host) (netResolve host))
+
+-- The extern answers with the resolver's numeric text, which always parses;
+-- a text that does not is reported rather than dropped.
+addressesOf : String -> List String -> Result IoError (List IpAddr)
+addressesOf host texts = match traverse IpAddr.parse texts
+  Some ips => Ok ips
+  None =>
+    Err
+      (fromHostTextAt
+        host
+        "the resolver answered \{debug texts}, which is not a list of IP addresses")
 
 {- | A connection to `host` on `port`.
 

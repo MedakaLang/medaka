@@ -1,6 +1,6 @@
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
--- evidence-site minting, and the method-row and
--- method-return probes (the `methodRow*Probe` and `methodReturn*Probe` rows). The mark pass that
+-- evidence-site minting, the syntactic-value test on expressions (`isSyntacticValue`), and the
+-- method-row and method-return probes (the `methodRow*Probe` and `methodReturn*Probe` rows). The mark pass that
 -- rewrites a group's method references into these occurrences, with the constrained-signature set,
 -- is `tc_mark`.
 --
@@ -155,6 +155,7 @@ import types.tc_shadow.{
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
 import frontend.ast.{
   ImplSource,
+  FieldAssign(..),
   Constraint(..),
   Decl(..),
   EvId(..),
@@ -654,6 +655,74 @@ mangledCtorShaped cs n i0 = go i0
         && arrayGetUnsafe (i + 1) cs == '_'
         && isUpper (arrayGetUnsafe (i + 2) cs) = True
       | otherwise = go (i + 1)
+
+-- The syntactic values of DICT section 4.1 G2, [isCtor] deciding whether an
+-- application's head is a constructor whose application allocates no mutable cell.
+-- The value restriction (`isNonexpansive`) and the mark pass, which decides before
+-- inference which let binders can take dictionary parameters (`localAbsCandidate`),
+-- both ask this one question: a binder that generalized without being markable would
+-- share one dictionary between uses at different types.
+export
+isSyntacticValue : (String -> Bool) -> Expr -> Bool
+isSyntacticValue isCtor (ELoc _ e) = isSyntacticValue isCtor e
+isSyntacticValue isCtor (EDoOrigin _ e) = isSyntacticValue isCtor e
+isSyntacticValue _ (ELit _) = True
+isSyntacticValue _ (ENumLit _ _ _) = True
+isSyntacticValue _ (EWideLit _ _ _ _) = True
+isSyntacticValue _ (EVar _) = True
+isSyntacticValue _ (ERef _ _) = True
+-- `run`/`build` rewrite a method reference into a dictionary-marked node before
+-- typechecking (the dictionary pre-pass); the marked node is still a variable, so the value
+-- predicate must answer as it does for the `EVar` that `check` sees — otherwise
+-- `callMin = min` is a value under one verb and expansive under another
+-- (check green, build panics on an unbound dictionary witness).
+isSyntacticValue _ (EMethodAt _ _ _) = True
+isSyntacticValue _ (EDictAt _ _ _) = True
+isSyntacticValue _ (EMethodRef _) = True
+isSyntacticValue _ (ELam _ _) = True
+isSyntacticValue isCtor (EAnnot e _) = isSyntacticValue isCtor e
+isSyntacticValue isCtor (EHeadAnnot e _) = isSyntacticValue isCtor e
+isSyntacticValue isCtor (ETuple es) = allList (isSyntacticValue isCtor) es
+isSyntacticValue isCtor (EListLit es) = allList (isSyntacticValue isCtor) es
+-- Constructor application: a value iff the spine head is an EVar naming a
+-- constructor ([isCtor]) and every spine argument is itself a value.
+-- Partial ctor applications (e.g. `MkTwo []`) are also values: they are closures,
+-- not mutable cells.  `isCtorAppSpine` strips ELoc/EDoOrigin wrappers
+-- before testing.
+isSyntacticValue isCtor (app@(EApp _ _)) = isCtorAppSpine isCtor app
+-- Record creation: a value iff every field expression is.
+isSyntacticValue isCtor (ERecordCreate _ _ fs) =
+  allList
+    (fa => match fa
+      FieldAssign _ e => isSyntacticValue isCtor e)
+    fs
+isSyntacticValue _ (ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EDictApp _ | EVarAt _ _) =
+  False
+
+-- Walk the left spine of an application to its head, testing every argument on the
+-- way, then ask [isCtor] of the head.
+--
+-- The arguments are tested HERE, on the single walk to the head, rather than by
+-- re-entering `isSyntacticValue` at each `EApp` level: re-entering would re-walk
+-- the whole spine per level, i.e. quadratic in the constructor's arity.  Testing
+-- only the LAST argument was issue 1139 — a `Ref` in any non-final position
+-- escaped the exclusion entirely, so `let b = BR (Ref []) True` generalized and
+-- a cell written at `Int` could be read at `Int -> Int`.
+--
+-- The head is tested BEFORE the argument: `&&` short-circuits, and the common
+-- RHS at a `let` is an ordinary function application, whose head fails the test
+-- immediately.  Testing the argument first would walk its whole subtree before
+-- discovering the spine was never a constructor application at all.  Both
+-- operands are pure `Bool`, so the order is semantically invisible.
+isCtorAppSpine : (String -> Bool) -> Expr -> Bool
+isCtorAppSpine isCtor (ELoc _ e) = isCtorAppSpine isCtor e
+isCtorAppSpine isCtor (EDoOrigin _ e) = isCtorAppSpine isCtor e
+isCtorAppSpine isCtor (EApp f x) =
+  isCtorAppSpine isCtor f && isSyntacticValue isCtor x
+isCtorAppSpine isCtor (EVar name) = isCtor name
+isCtorAppSpine isCtor (ERef name _) = isCtor name
+isCtorAppSpine _ (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+  False
 
 export
 bindingDeclaredAt : TcEnv ->

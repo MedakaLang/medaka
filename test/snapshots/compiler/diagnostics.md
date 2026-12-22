@@ -1,5 +1,5 @@
 # META
-source_lines=4106
+source_lines=4119
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -91,8 +91,9 @@ import frontend.resolve.{
   exportedValueNames,
   exportedTypeNames,
 }
-import frontend.ast.{SiblingPair(..)}
+import frontend.ast.{SiblingPair(..), bareDecl}
 import frontend.visibility.{
+  useModId,
   ModuleExports,
   coreExports,
   useModuleIds,
@@ -2584,26 +2585,38 @@ moduleStepKey : (String, String, List Decl) -> Option String
 moduleStepKey (mid, path, _) =
   map (src => moduleSourceKey mid path src) (loadedSourceOf path)
 
--- `desugar prog`, memoized by the module's PATH and loaded source: the desugared
+-- `desugar prog`, memoized by the module's PATH, loaded source and imports: the desugared
 -- tree is what the typechecker stamps and checks (and what the resolve half reads),
 -- and re-deriving it per call was the other per-import cost besides the check
 -- itself.  The key carries the path because `prog` is not a function of the source
 -- alone: the loader rewrites each `import` target for the package that OWNS the
 -- path (`rewriteDecls`), so two byte-identical sources in two packages are two
 -- different trees, and a source-only key hands the second module the first one's
--- imports.  Falls back to a plain desugar when the loader has no source record for
--- the path.
+-- imports.  It carries the rewritten targets because the entry's directory is searched
+-- first: one file read under two entries can import two different modules.  Falls back
+-- to a plain desugar when the loader has no source record for the path.
 desugarModule : String -> List Decl -> List Decl
 desugarModule path prog = match loadedSourceOf path
   None => desugar prog
   Some src =>
-    let key = joinNl [path, src]
+    let key = desugarKey path src prog
     match omLookup key !moduleDesugarCacheRef
       Some decls => decls
       None =>
         let decls = desugar prog
         moduleDesugarCacheRef := omInsert key decls !moduleDesugarCacheRef
         decls
+
+desugarKey : String -> String -> List Decl -> String
+desugarKey path src prog = joinNl (path :: importTargets prog ++ [src])
+
+importTargets : List Decl -> List String
+importTargets prog =
+  filterMap
+    (d => match bareDecl d
+      DUse _ target _ => Some (useModId target)
+      _ => None)
+    prog
 
 desugaredPairUnless : List String ->
   (String, String, List Decl) ->
@@ -2634,10 +2647,10 @@ keptDesugared : OrdMap (List Decl) ->
   List (String, String, List Decl) ->
   List (String, List Decl)
 keptDesugared _ [] = []
-keptDesugared old ((_, path, _) :: rest) = match loadedSourceOf path
+keptDesugared old ((_, path, prog) :: rest) = match loadedSourceOf path
   None => keptDesugared old rest
   Some src =>
-    let key = joinNl [path, src]
+    let key = desugarKey path src prog
     match omLookup key old
       Some decls => (key, decls) :: keptDesugared old rest
       None => keptDesugared old rest
@@ -4121,8 +4134,8 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "checkDerives" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resErrorLocIsNotTheName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
@@ -4504,7 +4517,11 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "moduleStepKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "moduleStepKey" ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "src")) (EApp (EApp (EApp (EVar "moduleSourceKey") (EVar "mid")) (EVar "path")) (EVar "src")))) (EApp (EVar "loadedSourceOf") (EVar "path"))))
 (DTypeSig false "desugarModule" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarModule" ((PVar "path") (PVar "prog")) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EVar "desugar") (EVar "prog"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "joinNl") (EListLit (EVar "path") (EVar "src")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EVar "decls")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decls") (EApp (EVar "desugar") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleDesugarCacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "decls")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))))) (DoExpr (EVar "decls"))))))))))
+(DFunDef false "desugarModule" ((PVar "path") (PVar "prog")) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EVar "desugar") (EVar "prog"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "desugarKey") (EVar "path")) (EVar "src")) (EVar "prog"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EVar "decls")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decls") (EApp (EVar "desugar") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleDesugarCacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "decls")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))))) (DoExpr (EVar "decls"))))))))))
+(DTypeSig false "desugarKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
+(DFunDef false "desugarKey" ((PVar "path") (PVar "src") (PVar "prog")) (EApp (EVar "joinNl") (EBinOp "::" (EVar "path") (EBinOp "++" (EApp (EVar "importTargets") (EVar "prog")) (EListLit (EVar "src"))))))
+(DTypeSig false "importTargets" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "importTargets" ((PVar "prog")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild (PVar "target") PWild) () (EApp (EVar "Some") (EApp (EVar "useModId") (EVar "target")))) (arm PWild () (EVar "None"))))) (EVar "prog")))
 (DTypeSig false "desugaredPairUnless" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "desugaredPairUnless" ((PVar "unmemoed") (PAs "m" (PTuple (PVar "mid") PWild (PVar "prog")))) (EIf (EApp (EApp (EVar "elem") (EVar "mid")) (EVar "unmemoed")) (ETuple (EVar "mid") (EApp (EVar "desugar") (EVar "prog"))) (EIf (EVar "otherwise") (EApp (EVar "midToDesugaredPair") (EVar "m")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "desugarGraph" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
@@ -4513,7 +4530,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "desugarGraphSkipping" ((PVar "unmemoed") (PVar "mods")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (EApp (EVar "desugaredPairUnless") (EVar "unmemoed"))) (EVar "mods"))) (DoLet false false (PVar "old") (EUnOp "!" (EVar "moduleDesugarCacheRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleDesugarCacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "mods"))) (EVar "omEmpty")))) (DoExpr (EVar "pairs"))))
 (DTypeSig false "keptDesugared" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "keptDesugared" (PWild (PList)) (EListLit))
-(DFunDef false "keptDesugared" ((PVar "old") (PCons (PTuple PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "joinNl") (EListLit (EVar "path") (EVar "src")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "old")) (arm (PCon "Some" (PVar "decls")) () (EBinOp "::" (ETuple (EVar "key") (EVar "decls")) (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))))))))
+(DFunDef false "keptDesugared" ((PVar "old") (PCons (PTuple PWild (PVar "path") (PVar "prog")) (PVar "rest"))) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "desugarKey") (EVar "path")) (EVar "src")) (EVar "prog"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "old")) (arm (PCon "Some" (PVar "decls")) () (EBinOp "::" (ETuple (EVar "key") (EVar "decls")) (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))))))))
 (DTypeSig false "moduleDesugarCacheRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "moduleDesugarCacheRef" () (EApp (EVar "Ref") (EVar "omEmpty")))
 (DTypeSig false "diagCode" (TyFun (TyCon "Diag") (TyCon "DiagId")))
@@ -4823,8 +4840,8 @@ checkJsonLoadErr target src stdlibDir le =
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugar" false) (mem "desugarIn" false) (mem "checkDerives" false))))
 (DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "TrustClass" true) (mem "TrustClasses" false) (mem "assembleResolved" false) (mem "moduleClass" false) (mem "moduleTrusted" false) (mem "noClasses" false) (mem "ownClasses" false) (mem "ppResError" false) (mem "resErrorLoc" false) (mem "resErrorCode" false) (mem "resErrorDidYouMean" false) (mem "resErrorHelp" false) (mem "resErrorText" false) (mem "resErrorIsPrivateName" false) (mem "resErrorLocIsNotTheName" false) (mem "resolvedModuleErrors" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolveGraphWithCheckedLibraries" false) (mem "resolveGraphModule" false) (mem "resolvedCore" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false) (mem "resolvedErrorsByModule" false) (mem "resolvedExports" false) (mem "resolvedExportTable" false) (mem "resolvedModules" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "restrictResolved" false) (mem "ResolveWalk" true) (mem "keyedWalk" false) (mem "userModuleId" false) (mem "importedCtorDeclsStep" false) (mem "importerSubject" false) (mem "withStdlibExports" false) (mem "hintableUnboundNames" false) (mem "exportedValueNames" false) (mem "exportedTypeNames" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true))))
-(DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" true) (mem "bareDecl" false))))
+(DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "ModuleExports" false) (mem "coreExports" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("list") ((mem "last" false))))
 (DUse false (UseGroup ("string") ((mem "split" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omFromNames" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omLookup" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omSize" false) (mem "omRestrict" false))))
@@ -5206,7 +5223,11 @@ checkJsonLoadErr target src stdlibDir le =
 (DTypeSig false "moduleStepKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "moduleStepKey" ((PTuple (PVar "mid") (PVar "path") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "src")) (EApp (EApp (EApp (EVar "moduleSourceKey") (EVar "mid")) (EVar "path")) (EVar "src")))) (EApp (EVar "loadedSourceOf") (EVar "path"))))
 (DTypeSig false "desugarModule" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "desugarModule" ((PVar "path") (PVar "prog")) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EVar "desugar") (EVar "prog"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "joinNl") (EListLit (EVar "path") (EVar "src")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EVar "decls")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decls") (EApp (EVar "desugar") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleDesugarCacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "decls")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))))) (DoExpr (EVar "decls"))))))))))
+(DFunDef false "desugarModule" ((PVar "path") (PVar "prog")) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EVar "desugar") (EVar "prog"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "desugarKey") (EVar "path")) (EVar "src")) (EVar "prog"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EVar "decls")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decls") (EApp (EVar "desugar") (EVar "prog"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleDesugarCacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "decls")) (EUnOp "!" (EVar "moduleDesugarCacheRef"))))) (DoExpr (EVar "decls"))))))))))
+(DTypeSig false "desugarKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "String")))))
+(DFunDef false "desugarKey" ((PVar "path") (PVar "src") (PVar "prog")) (EApp (EVar "joinNl") (EBinOp "::" (EVar "path") (EBinOp "++" (EApp (EVar "importTargets") (EVar "prog")) (EListLit (EVar "src"))))))
+(DTypeSig false "importTargets" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "importTargets" ((PVar "prog")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "d")) (EMatch (EApp (EVar "bareDecl") (EVar "d")) (arm (PCon "DUse" PWild (PVar "target") PWild) () (EApp (EVar "Some") (EApp (EVar "useModId") (EVar "target")))) (arm PWild () (EVar "None"))))) (EVar "prog")))
 (DTypeSig false "desugaredPairUnless" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))) (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "desugaredPairUnless" ((PVar "unmemoed") (PAs "m" (PTuple (PVar "mid") PWild (PVar "prog")))) (EIf (EApp (EApp (EDictApp "elem") (EVar "mid")) (EVar "unmemoed")) (ETuple (EVar "mid") (EApp (EVar "desugar") (EVar "prog"))) (EIf (EVar "otherwise") (EApp (EVar "midToDesugaredPair") (EVar "m")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "desugarGraph" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
@@ -5215,7 +5236,7 @@ checkJsonLoadErr target src stdlibDir le =
 (DFunDef false "desugarGraphSkipping" ((PVar "unmemoed") (PVar "mods")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (EApp (EVar "desugaredPairUnless") (EVar "unmemoed"))) (EVar "mods"))) (DoLet false false (PVar "old") (EUnOp "!" (EVar "moduleDesugarCacheRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "moduleDesugarCacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "mods"))) (EVar "omEmpty")))) (DoExpr (EVar "pairs"))))
 (DTypeSig false "keptDesugared" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "keptDesugared" (PWild (PList)) (EListLit))
-(DFunDef false "keptDesugared" ((PVar "old") (PCons (PTuple PWild (PVar "path") PWild) (PVar "rest"))) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EVar "joinNl") (EListLit (EVar "path") (EVar "src")))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "old")) (arm (PCon "Some" (PVar "decls")) () (EBinOp "::" (ETuple (EVar "key") (EVar "decls")) (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))))))))
+(DFunDef false "keptDesugared" ((PVar "old") (PCons (PTuple PWild (PVar "path") (PVar "prog")) (PVar "rest"))) (EMatch (EApp (EVar "loadedSourceOf") (EVar "path")) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest"))) (arm (PCon "Some" (PVar "src")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EApp (EVar "desugarKey") (EVar "path")) (EVar "src")) (EVar "prog"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "old")) (arm (PCon "Some" (PVar "decls")) () (EBinOp "::" (ETuple (EVar "key") (EVar "decls")) (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "keptDesugared") (EVar "old")) (EVar "rest")))))))))
 (DTypeSig false "moduleDesugarCacheRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "moduleDesugarCacheRef" () (EApp (EVar "Ref") (EVar "omEmpty")))
 (DTypeSig false "diagCode" (TyFun (TyCon "Diag") (TyCon "DiagId")))

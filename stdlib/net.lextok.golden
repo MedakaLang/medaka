@@ -35,6 +35,14 @@ IDENT "take"
 RBRACE
 NEWLINE
 IMPORT
+IDENT "net"
+DOT
+IDENT "ip_addr"
+DOT_LBRACE
+UPPER "IpAddr"
+RBRACE
+NEWLINE
+IMPORT
 IDENT "vector"
 DOT_LBRACE
 UPPER "Vector"
@@ -166,12 +174,19 @@ UPPER "Result"
 UPPER "IoError"
 LPAREN
 UPPER "List"
-UPPER "String"
+UPPER "IpAddr"
 RPAREN
 NEWLINE
 IDENT "resolve"
 IDENT "host"
 EQUAL
+INDENT
+IDENT "flatMap"
+LPAREN
+IDENT "addressesOf"
+IDENT "host"
+RPAREN
+LPAREN
 IDENT "mapErr"
 LPAREN
 IDENT "fromHostTextAt"
@@ -181,6 +196,57 @@ LPAREN
 IDENT "netResolve"
 IDENT "host"
 RPAREN
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+IDENT "addressesOf"
+COLON
+UPPER "String"
+ARROW
+UPPER "List"
+UPPER "String"
+ARROW
+UPPER "Result"
+UPPER "IoError"
+LPAREN
+UPPER "List"
+UPPER "IpAddr"
+RPAREN
+NEWLINE
+IDENT "addressesOf"
+IDENT "host"
+IDENT "texts"
+EQUAL
+MATCH
+IDENT "traverse"
+UPPER "IpAddr"
+DOT
+IDENT "parse"
+IDENT "texts"
+INDENT
+UPPER "Some"
+IDENT "ips"
+FAT_ARROW
+UPPER "Ok"
+IDENT "ips"
+NEWLINE
+UPPER "None"
+FAT_ARROW
+INDENT
+UPPER "Err"
+LPAREN
+IDENT "fromHostTextAt"
+IDENT "host"
+INTERP_OPEN "the resolver answered "
+IDENT "debug"
+IDENT "texts"
+INTERP_END ", which is not a list of IP addresses"
+RPAREN
+NEWLINE
+DEDENT
+NEWLINE
+DEDENT
 NEWLINE
 EXPORT
 NEWLINE

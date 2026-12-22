@@ -1,7 +1,7 @@
 import json.{Json, parse}
 import list.{replicate}
 import string.{join}
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import test_report.{
   Counts(..), Ending(..), Failure(..), FileResult(..), FileRun(..), Outcome(..),
   Verdict(..), noTests, readRun, shortened, textLimit, verdictOf,
@@ -97,6 +97,25 @@ test "a type error runs nothing" =
   expectAll [
     expectEqual (Errored, "bad") (summary r),
     expectEqual { noTests | selected = 2, skipped = 2 } r.counts,
+  ]
+
+test "a test the evaluator could not run was not executed" =
+  let refused =
+    row
+      "error"
+      "a.mdk: `test` declarations reach the extern `runCommand`, which `medaka test` does not provide under the interpreter, so no test was run; run them natively"
+  let r = read badly (report 0 0 False [refused, refused]) "" (selecting 2)
+  expectAll [
+    expectEqual { noTests | selected = 2, skipped = 2 } r.counts,
+    expectEqual (Broken "") (verdictOf None [r]),
+  ]
+
+test "a run that left neither a report nor a record is not one of no tests" = expectAll
+  [
+    expectFalse (read Cancelled "" "" None).counted,
+    expectFalse (read badly "" "" None).counted,
+    expectTrue (read Cancelled "" "" (selecting 0)).counted,
+    expectTrue (read cleanly (report 0 0 True []) "" None).counted,
   ]
 
 test "a run without a report says how it ended" = expectAll

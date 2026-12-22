@@ -47,10 +47,10 @@ file that `MEDAKA_TEST_RECORD` names (`compiler/tools/test_record.mdk`):
 | Field | Meaning |
 | --- | --- |
 | `recordVersion` | 1 |
-| `file` | the test file. A run that a test starts inherits the variable, so a reader checks this |
+| `file` | the test file. The variable is withheld from the tests, so no run that one of them starts writes here |
 | `finished` | false in the record written before the first test runs, true in the one written at the end |
 | `selected` | numbers of `doctests`, `properties` and `tests`, after the filter; null when the file does not parse |
-| `read` | the `path` and `sha256` of each source, taken from the text that was compiled |
+| `read` | the `path` and `sha256` of each source, the prelude included, taken from the text that was compiled |
 | `identity` | the table above. `emitter.state` is `unknown` until the run has finished |
 
 It is written twice because a run can crash or be killed. A compiler that does not know

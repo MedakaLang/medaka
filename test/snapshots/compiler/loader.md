@@ -1,5 +1,5 @@
 # META
-source_lines=3607
+source_lines=3616
 stages=DESUGAR,MARK
 # SOURCE
 -- Parse a root .mdk file's transitive imports and return
@@ -2018,6 +2018,15 @@ data ImportSpelling = ReadsModule String | ModuleElseName String String
 importSpelling : String -> UsePath -> ImportSpelling
 importSpelling m (UseName (ns@(_ :: _ :: _))) = ModuleElseName (joinDot ns) m
 importSpelling m _ = ReadsModule m
+
+-- The modules each import of [prog] may read, as written: the first that exists is the
+-- one it reads.  A tool that asks what a load would read without making one uses this.
+export
+importSpellings : List Decl -> List (List String)
+importSpellings prog = map spelled (directImports prog)
+  where
+    spelled (ReadsModule m) = [m]
+    spelled (ModuleElseName whole m) = [whole, m]
 
 -- One import of a module as the walk carries it, with the spelling it was
 -- written with and whether that spelling is the whole of an `import a.b`
@@ -4048,6 +4057,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "importSpelling" (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyCon "ImportSpelling"))))
 (DFunDef false "importSpelling" ((PVar "m") (PCon "UseName" (PAs "ns" (PCons PWild (PCons PWild PWild))))) (EApp (EApp (EVar "ModuleElseName") (EApp (EVar "joinDot") (EVar "ns"))) (EVar "m")))
 (DFunDef false "importSpelling" ((PVar "m") PWild) (EApp (EVar "ReadsModule") (EVar "m")))
+(DTypeSig true "importSpellings" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "importSpellings" ((PVar "prog")) (ELetGroup ((lgb "spelled" (clause ((PCon "ReadsModule" (PVar "m"))) (EListLit (EVar "m"))) (clause ((PCon "ModuleElseName" (PVar "whole") (PVar "m"))) (EListLit (EVar "whole") (EVar "m"))))) (EApp (EApp (EVar "map") (EVar "spelled")) (EApp (EVar "directImports") (EVar "prog")))))
 (DData Private "ImportEdge" () ((variant "EdgeTo" (ConNamed (field "written" (TyCon "String")) (field "nested" (TyCon "Bool")) (field "id" (TyCon "ModuleId")) (field "file" (TyCon "String")) (field "contextRoot" (TyCon "String")) (field "homeRoot" (TyCon "String")))) (variant "EdgeMissing" (ConPos (TyCon "String") (TyCon "String") (TyCon "ImportTarget")))) ())
 (DTypeSig false "importEdges" (TyFun (TyCon "MintScope") (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ImportEdge"))))))))))
 (DFunDef false "importEdges" ((PVar "scope") (PVar "graph") (PVar "roots") (PVar "ownRoot") (PVar "ctx") (PVar "prog")) (ELetGroup ((lgb "edgeOf" (clause ((PCon "ReadsModule" (PVar "m"))) (EApp (EApp (EApp (EVar "edgeTo") (EVar "False")) (EVar "m")) (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "m")))) (clause ((PCon "ModuleElseName" (PVar "whole") (PVar "m"))) (EMatch (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "whole")) (arm (PAs "target" (PCon "Found" PWild PWild)) () (EApp (EApp (EApp (EVar "edgeTo") (EVar "True")) (EVar "whole")) (EVar "target"))) (arm PWild () (EApp (EApp (EApp (EVar "edgeTo") (EVar "False")) (EVar "m")) (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "m"))))))) (lgb "edgeTo" (clause ((PVar "nested") (PVar "m") (PCon "Found" (PVar "file") (PVar "found"))) (EBlock (DoLet false false (PTuple (PVar "id") (PVar "homeRoot")) (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "file")) (EVar "found"))) (DoExpr (ERecordCreate "EdgeTo" ((fa "written" (EVar "m")) (fa "nested" (EVar "nested")) (fa "id" (EVar "id")) (fa "file" (EVar "file")) (fa "contextRoot" (EApp (EApp (EApp (EApp (EApp (EVar "contextRootOf") (EVar "graph")) (EVar "roots")) (EVar "file")) (EVar "found")) (EVar "homeRoot"))) (fa "homeRoot" (EVar "homeRoot"))))))) (clause (PWild (PVar "m") (PVar "target")) (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "m")) (EVar "ownRoot")) (EVar "target"))))) (EApp (EApp (EVar "map") (EVar "edgeOf")) (EApp (EVar "directImports") (EVar "prog")))))
@@ -4740,6 +4751,8 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "importSpelling" (TyFun (TyCon "String") (TyFun (TyCon "UsePath") (TyCon "ImportSpelling"))))
 (DFunDef false "importSpelling" ((PVar "m") (PCon "UseName" (PAs "ns" (PCons PWild (PCons PWild PWild))))) (EApp (EApp (EVar "ModuleElseName") (EApp (EVar "joinDot") (EVar "ns"))) (EVar "m")))
 (DFunDef false "importSpelling" ((PVar "m") PWild) (EApp (EVar "ReadsModule") (EVar "m")))
+(DTypeSig true "importSpellings" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "importSpellings" ((PVar "prog")) (ELetGroup ((lgb "spelled" (clause ((PCon "ReadsModule" (PVar "m"))) (EListLit (EVar "m"))) (clause ((PCon "ModuleElseName" (PVar "whole") (PVar "m"))) (EListLit (EVar "whole") (EVar "m"))))) (EApp (EApp (EMethodRef "map") (EVar "spelled")) (EApp (EVar "directImports") (EVar "prog")))))
 (DData Private "ImportEdge" () ((variant "EdgeTo" (ConNamed (field "written" (TyCon "String")) (field "nested" (TyCon "Bool")) (field "id" (TyCon "ModuleId")) (field "file" (TyCon "String")) (field "contextRoot" (TyCon "String")) (field "homeRoot" (TyCon "String")))) (variant "EdgeMissing" (ConPos (TyCon "String") (TyCon "String") (TyCon "ImportTarget")))) ())
 (DTypeSig false "importEdges" (TyFun (TyCon "MintScope") (TyFun (TyCon "PackageGraph") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "PackageCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "ImportEdge"))))))))))
 (DFunDef false "importEdges" ((PVar "scope") (PVar "graph") (PVar "roots") (PVar "ownRoot") (PVar "ctx") (PVar "prog")) (ELetGroup ((lgb "edgeOf" (clause ((PCon "ReadsModule" (PVar "m"))) (EApp (EApp (EApp (EVar "edgeTo") (EVar "False")) (EVar "m")) (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "m")))) (clause ((PCon "ModuleElseName" (PVar "whole") (PVar "m"))) (EMatch (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "whole")) (arm (PAs "target" (PCon "Found" PWild PWild)) () (EApp (EApp (EApp (EVar "edgeTo") (EVar "True")) (EVar "whole")) (EVar "target"))) (arm PWild () (EApp (EApp (EApp (EVar "edgeTo") (EVar "False")) (EVar "m")) (EApp (EApp (EVar "resolveImport") (EVar "ctx")) (EVar "m"))))))) (lgb "edgeTo" (clause ((PVar "nested") (PVar "m") (PCon "Found" (PVar "file") (PVar "found"))) (EBlock (DoLet false false (PTuple (PVar "id") (PVar "homeRoot")) (EApp (EApp (EApp (EVar "mintImported") (EVar "scope")) (EVar "file")) (EVar "found"))) (DoExpr (ERecordCreate "EdgeTo" ((fa "written" (EVar "m")) (fa "nested" (EVar "nested")) (fa "id" (EVar "id")) (fa "file" (EVar "file")) (fa "contextRoot" (EApp (EApp (EApp (EApp (EApp (EVar "contextRootOf") (EVar "graph")) (EVar "roots")) (EVar "file")) (EVar "found")) (EVar "homeRoot"))) (fa "homeRoot" (EVar "homeRoot"))))))) (clause (PWild (PVar "m") (PVar "target")) (EApp (EApp (EApp (EVar "EdgeMissing") (EVar "m")) (EVar "ownRoot")) (EVar "target"))))) (EApp (EApp (EMethodRef "map") (EVar "edgeOf")) (EApp (EVar "directImports") (EVar "prog")))))

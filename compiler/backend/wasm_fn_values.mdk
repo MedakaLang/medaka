@@ -4,6 +4,7 @@ import ir.core_ir.{
   CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
   MethodEvidence(..), CallSite(..), CallMode(..)
 }
+import ir.let_group.{isValue}
 import support.ordmap.{
   OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames
 }
@@ -53,10 +54,6 @@ fnValueUses selected (CProgram binds _ _ impls _ _) =
 
 bindName : CBind -> String
 bindName (CBind name _ _ _) = name
-
-isValue : CBind -> Bool
-isValue (CBind _ [CClause [] _] _ _) = True
-isValue _ = False
 
 withPats : ValueScope -> List Pat -> ValueScope
 withPats scope pats = { scope |

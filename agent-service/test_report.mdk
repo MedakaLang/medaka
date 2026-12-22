@@ -103,11 +103,14 @@ public export data Failure = Failure {
   seed : Option Int,
 } deriving (Eq, Debug)
 
-{- | A file's outcome, why when that is not in its failures, and its tests. -}
+{- | A file's outcome, why when that is not in its failures, and its tests.
+   `counted` is false when the run did not say how many tests it selected;
+   `counts` then has none of them. -}
 public export data FileResult = FileResult {
   path : String,
   outcome : Outcome,
   why : String,
+  counted : Bool,
   counts : Counts,
   failures : List Failure,
   uncheckedTypes : Bool,
@@ -155,16 +158,19 @@ readRun run = match run.ending
 -- A file whose run gave no report. Its tests are known only by the record.
 withoutReport : FileRun -> Outcome -> String -> FileResult
 withoutReport run outcome why =
-  let counts = match recordedSelection run
-    Some n => { noTests | selected = n, unreported = n }
-    None => noTests
-  { blank run outcome why | counts = counts }
+  let selected = recordedSelection run
+  let n = optionOr 0 selected
+  { blank run outcome why |
+    counted = isSome selected,
+    counts = { noTests | selected = n, unreported = n },
+  }
 
 blank : FileRun -> Outcome -> String -> FileResult
 blank run outcome why = FileResult {
   path = run.path,
   outcome = outcome,
   why = shortened why,
+  counted = True,
   counts = noTests,
   failures = [],
   uncheckedTypes = False,
@@ -228,8 +234,12 @@ textOf key j = andThen (get key j) asString
 judged : FileRun -> String -> Bool -> Report -> FileResult
 judged run how clean told = match told.typeError
   Some why =>
-    let n = optionOr 0 (recordedSelection run)
-    { blank run Errored why | counts = { noTests | selected = n, skipped = n } }
+    let selected = recordedSelection run
+    let n = optionOr 0 selected
+    { blank run Errored why |
+      counted = isSome selected,
+      counts = { noTests | selected = n, skipped = n },
+    }
   None =>
     let (reached, unreached) = partitionRows told.rows
     let failures =
@@ -250,6 +260,7 @@ judged run how clean told = match told.typeError
       path = run.path,
       outcome = outcome,
       why = why,
+      counted = True,
       counts = counts,
       failures = failures,
       uncheckedTypes = told.uncheckedTypes,
@@ -274,17 +285,24 @@ conclusion how clean told counts failures
   | counts.executed == 0 = (NothingRan, "it has no tests")
   | otherwise = (Passed, "")
 
--- The rows of tests that ran, and of those the run ended before.
+-- The rows of tests that ran, and of those that did not.
 partitionRows : List Row -> (List Row, List Row)
 partitionRows rows =
   (filter (wasNotReached >> not) rows, filter wasNotReached rows)
 
--- A native run that ends early and cannot go on reports the tests after the one
--- it ended in as errors that begin so.
+-- `medaka test` reports a test it did not run as an error, and only the detail
+-- says so. A native run that ends early words the tests after that point one way,
+-- and the evaluator the tests of a file that needs an extern it has not another.
 wasNotReached : Row -> Bool
 wasNotReached (Row _ row) =
   textOf "status" row == Some "error"
-    && any (Str.startsWith "not run:") (textOf "detail" row)
+    && any
+      (detail =>
+        Str.startsWith "not run:" detail
+          || Str.contains
+            "does not provide under the interpreter, so no test was run"
+            detail)
+      (textOf "detail" row)
 
 -- A test that passes though a ledger pins it as failing is reported as a pass
 -- with the issue it is pinned to, and counted as a failure.

@@ -2,7 +2,8 @@
 -- away, and which stayed.
 --
 -- Two diagnostics are the same one when file, code, severity and message agree and the
--- place of the one before, moved by the edit, is the place of the one after.  A
+-- place of the one before, moved by the edit, is the place of the one after.  A rename
+-- rewrites names inside messages, so there the message is not compared.  A
 -- diagnostic whose own text was edited has no such place.  When one with the same words
 -- stands in the file after the edit, whether it is the same is not known, and both are
 -- `Unclear`.
@@ -10,7 +11,7 @@
 import driver.diagnostic_value.{Diag(..), Severity(..), diagIdText}
 import frontend.ast.{Loc(..)}
 import hash_map.{HashMap, get as hmGet, insertInPlace as hmSet, new as hmNew}
-import list.{partition, reverse}
+import list.{findMap, partition, reverse}
 
 public export data Finding = Finding { fdFile : String, fdDiag : Diag }
 
@@ -27,36 +28,38 @@ public export data Delta = Delta {
   dlUnclear : List Unclear,
 }
 
--- [move] is where a place of a file before the edit is after it, and [reword] what a
--- message before the edit would say after it.
+-- [maMove] is where a place of a file before the edit may be after it: nowhere when its
+-- own text was edited beyond telling.  [maByMessage] says whether messages must agree.
+public export data Matching = Matching {
+  maMove : String -> Loc -> List Loc,
+  maByMessage : Bool,
+}
+
 export
-deltaOf : (String -> Loc -> Option Loc) ->
-  (String -> String) ->
-  List Finding ->
-  List Finding ->
-  Delta
-deltaOf move reword before after =
+deltaOf : Matching -> List Finding -> List Finding -> Delta
+deltaOf matching before after =
   let order = Ref []
   let groups = hmNew ()
-  let file isBefore word f =
-    let key = wordsOf word f
+  let file isBefore f =
+    let key = wordsOf matching.maByMessage f
     let (bs, as') = match hmGet key groups
       Some pair => pair
       None =>
         order := key :: !order
         ([], [])
     hmSet key (if isBefore then (f :: bs, as') else (bs, f :: as')) groups
-  each (file True reword) before
-  each (file False identity) after
+  each (file True) before
+  each (file False) after
   reverse !order
     |> filterMap (key => hmGet key groups)
-    |> map ((bs, as') => matchGroup move (reverse bs) (reverse as'))
+    |> map ((bs, as') => matchGroup matching.maMove (reverse bs) (reverse as'))
     |> joinDeltas
 
-wordsOf : (String -> String) -> Finding -> String
-wordsOf reword f =
+wordsOf : Bool -> Finding -> String
+wordsOf byMessage f =
   let (Diag severity code message _ _ _) = f.fdDiag
-  "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}\t\{reword message}"
+  let said = if byMessage then message else ""
+  "\{f.fdFile}\t\{diagIdText code}\t\{severityMark severity}\t\{said}"
 
 severityMark : Severity -> String
 severityMark SevError = "error"
@@ -71,7 +74,7 @@ joinDeltas deltas = Delta {
 }
 
 -- One group of diagnostics that differ in nothing but their place.
-matchGroup : (String -> Loc -> Option Loc) ->
+matchGroup : (String -> Loc -> List Loc) ->
   List Finding ->
   List Finding ->
   Delta
@@ -86,12 +89,12 @@ matchGroup move before after =
   let lost = Ref []
   each
     (b =>
-      let target = match locOf b
-        None => Some None
+      let targets = match locOf b
+        None => [None]
         Some loc => map Some (move b.fdFile loc)
-      match andThen target (t => takeWaiting waiting (placeKey t))
+      match findMap (t => takeWaiting waiting (placeKey t)) targets
         Some a => kept := (b, a) :: !kept
-        None => lost := (b, isNone target) :: !lost)
+        None => lost := (b, isEmpty targets) :: !lost)
     before
   let extra = filter (leftWaiting waiting) after
   let (edited, gone) = partition snd (reverse !lost)

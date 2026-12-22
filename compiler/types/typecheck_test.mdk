@@ -1312,7 +1312,10 @@ test "declared result protection preserves missing-context and value-restriction
       (declaredNumErrorCodes "value : Int -> a\nvalue n = fromInt n\n"),
     expectEqual
       ["T-SIG-OVER-EXPANSIVE"]
-      (declaredNumErrorCodes "value : Num a => a\nvalue = 0\n"),
+      (declaredNumErrorCodes "value : Num a => a\nvalue = fromInt 0\n"),
+    -- A literal is a syntactic value (DICT-SEMANTICS 4.1 G2), so its declared
+    -- type quantifies.
+    expectEqual [] (declaredNumErrorCodes "value : Num a => a\nvalue = 0\n"),
   ]
 
 test "inferred numeric results still default without a declared caller channel" =
@@ -5425,6 +5428,149 @@ test "an unconstrained literal defaults to Int and is accepted" =
   expectAll [
     expectEqual [] (map fst (checkDiagsOver numericPreludeSource source)),
     expectEqual ["y : Int", "z : (Int, Int)"] (rendered own),
+  ]
+
+-- The codes of [source] over the two-instance `Num` prelude.
+numericCodes : List String -> List String
+numericCodes source = map fst (checkDiagsOver numeric (joinNl source))
+
+test "a tuple holding a literal generalizes its function and keeps the literal at Int" =
+  let source = joinNl ["pair = (1, x => x)", "main = let p = (2, x => x) in p"]
+  let (_, own) =
+    checkOneSchemeFullK
+      defaultDriveInputs
+      (resolveFile
+        (openWalk [] (desugar (parse numericPreludeSource)))
+        "probe"
+        (desugar (parseLocated source)))
+  expectEqual ["pair : (Int, a -> a)", "main : (Int, a -> a)"] (rendered own)
+
+test "the function beside a literal is used at two types at every binder" = expectEach
+  [
+    (
+      "top level",
+      expectEqual
+        []
+        (numericCodes [
+          "g = (1, x => x)", "main = (snd g True, snd g 'c')", sndDef
+        ]),
+    ),
+    (
+      "signed",
+      expectEqual
+        []
+        (numericCodes [
+          "g : (Int, a -> a)",
+          "g = (1, x => x)",
+          "main = (snd g True, snd g 'c')",
+          sndDef,
+        ]),
+    ),
+    (
+      "let",
+      expectEqual
+        []
+        (numericCodes [
+          "main =",
+          "  let p = (1, x => x)",
+          "  (snd p True, snd p 'c')",
+          sndDef,
+        ]),
+    ),
+    (
+      "where",
+      expectEqual
+        []
+        (numericCodes [
+          "main = (snd p True, snd p 'c')",
+          "  where",
+          "    p = (1, x => x)",
+          sndDef,
+        ]),
+    ),
+  ]
+
+sndDef : String
+sndDef = "snd (_, y) = y\nfst (x, _) = x"
+
+test "a signature that drops the literal's Num is a missing constraint, not a value restriction" = expectAll
+  [
+    expectEqual ["T-MISSING-CONSTRAINT"] (numericCodes ["g : a", "g = 1"]),
+    expectEqual
+      ["T-MISSING-CONSTRAINT"]
+      (numericCodes ["g : (a, b -> b)", "g = (1, x => x)"]),
+  ]
+
+test "a numeral a where value holds takes the one type its uses fix" = expectEach
+  [
+    (
+      "at N",
+      expectEqual
+        []
+        (numericCodes [
+          "f : N -> N",
+          "f n = pick n (fst p)",
+          "  where",
+          "    p = (100, x => x)",
+          "pick : a -> a -> a",
+          "pick x _ = x",
+          sndDef,
+        ]),
+    ),
+    (
+      "at N and Int",
+      expectEqual
+        ["T-TYPE-MISMATCH"]
+        (numericCodes [
+          "f : N -> Int -> (N, Int)",
+          "f n i = (pick n (fst p), pick i (fst p))",
+          "  where",
+          "    p = (100, x => x)",
+          "pick : a -> a -> a",
+          "pick x _ = x",
+          sndDef,
+        ]),
+    ),
+  ]
+
+test "a cell beside a literal keeps the tuple at one type" =
+  let body =
+    tail =>
+      numericCodes
+        ([
+            "extern Ref : a -> Ref a",
+            "same : a -> a -> Int",
+            "same _ _ = 1",
+          ]
+          ++ tail
+          ++ [sndDef])
+  expectEach [
+    (
+      "let",
+      expectEqual
+        ["T-TYPE-MISMATCH"]
+        (body [
+          "main =",
+          "  let p = (1, Ref [])",
+          "  (same (snd p) (Ref [True]), same (snd p) (Ref ['c']))",
+        ]),
+    ),
+    (
+      "where",
+      expectEqual
+        ["T-TYPE-MISMATCH"]
+        (body [
+          "main = (same (snd p) (Ref [True]), same (snd p) (Ref ['c']))",
+          "  where",
+          "    p = (1, Ref [])",
+        ]),
+    ),
+    (
+      "signed",
+      expectEqual
+        ["T-SIG-OVER-EXPANSIVE"]
+        (body ["p : (Int, Ref (List a))", "p = (1, Ref [])"]),
+    ),
   ]
 
 test "a body that needs Num its signature omits is rejected as a missing constraint" =

@@ -1,5 +1,5 @@
 # META
-source_lines=608
+source_lines=625
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_transcript.mdk — the sentinel-delimited stdout format
@@ -122,11 +122,28 @@ seedAssignments _ = match !testSeedRef
   Some n => ["MEDAKA_SEED=\{intToString n}"]
   None => []
 
--- `env` run with the run's seed assignment ahead of [assignmentsAndCommand].
+-- The variable by which a caller asks `medaka test --json` for a record of the
+-- run (`tools/test_record.mdk`).
+export
+testRecordEnv : String
+testRecordEnv = "MEDAKA_TEST_RECORD"
+
+-- The assignment that keeps the record this run was asked for from the tests it
+-- spawns: a `medaka test` that one of them starts would write its own over it.
+-- An empty value asks for none.
+recordWithheld : Unit -> <IO> List String
+recordWithheld _ = match getEnv testRecordEnv
+  None => []
+  Some _ => ["\{testRecordEnv}="]
+
+-- `env` run with the run's seed assignment ahead of [assignmentsAndCommand], and
+-- without the record this run was asked for.
 export
 runUnderSeed : List String -> <IO> Result String (Int, String, String)
 runUnderSeed assignmentsAndCommand =
-  runCommand "env" (seedAssignments () ++ assignmentsAndCommand)
+  runCommand
+    "env"
+    (seedAssignments () ++ recordWithheld () ++ assignmentsAndCommand)
 
 -- The tag of a sentinel line under `prefix`, or None for an ordinary output
 -- line.
@@ -629,8 +646,12 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
 (DTypeSig true "seedAssignments" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedAssignments" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "testRecordEnv" (TyCon "String"))
+(DFunDef false "testRecordEnv" () (ELit (LString "MEDAKA_TEST_RECORD")))
+(DTypeSig false "recordWithheld" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recordWithheld" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "testRecordEnv")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testRecordEnv"))) (ELit (LString "=")))))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
@@ -789,8 +810,12 @@ applyEdit (UnitArg _ col) l =
 (DFunDef false "probeBuildWords" (PWild) (EMatch (EUnOp "!" (EVar "testPolicyRef")) (arm (PCon "Some" (PVar "path")) () (EListLit (ELit (LString "build-held")) (EVar "path"))) (arm (PCon "None") () (EListLit (ELit (LString "build"))))))
 (DTypeSig true "seedAssignments" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "seedAssignments" (PWild) (EMatch (EUnOp "!" (EVar "testSeedRef")) (arm (PCon "Some" (PVar "n")) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "MEDAKA_SEED=")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString ""))))) (arm (PCon "None") () (EListLit))))
+(DTypeSig true "testRecordEnv" (TyCon "String"))
+(DFunDef false "testRecordEnv" () (ELit (LString "MEDAKA_TEST_RECORD")))
+(DTypeSig false "recordWithheld" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
+(DFunDef false "recordWithheld" (PWild) (EMatch (EApp (EVar "getEnv") (EVar "testRecordEnv")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "testRecordEnv"))) (ELit (LString "=")))))))
 (DTypeSig true "runUnderSeed" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EVar "assignmentsAndCommand"))))
+(DFunDef false "runUnderSeed" ((PVar "assignmentsAndCommand")) (EApp (EApp (EVar "runCommand") (ELit (LString "env"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "seedAssignments") (ELit LUnit)) (EApp (EVar "recordWithheld") (ELit LUnit))) (EVar "assignmentsAndCommand"))))
 (DTypeSig true "sentTagOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "sentTagOf" ((PVar "prefix") (PVar "line")) (EIf (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "line")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "stringSlice") (EApp (EVar "stringLength") (EVar "prefix"))) (EApp (EVar "stringLength") (EVar "line"))) (EVar "line"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "sentinelLine" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
