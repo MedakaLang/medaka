@@ -27,6 +27,7 @@ import test_process.{underRoot}
 import frontend.parser.{parse, parseLocated}
 import frontend.desugar.{desugar, desugarIn, mapProg}
 import frontend.resolve.{openWalk, resolveFile, resolveGraph}
+import types.effect_rows.{pureRow}
 import types.typecheck.{defaultDriveInputs, elaborateModules}
 import support.util.{dedup, joinNl}
 import frontend.ast.{
@@ -841,6 +842,10 @@ scopeIn m =
     "probe"
     (BindingOwner "enc")
 
+-- The type of an occurrence of `size` at the argument type [mono].
+sizeAt : Mono -> Mono
+sizeAt mono = TFun mono pureRow intM
+
 -- The route and the impl-dict routes `resolveSite` leaves on a `size` site seeded with [seed],
 -- resolved at [mono] in the module [m].
 siteAt : ModuleCtx -> Route -> Mono -> (String, List String)
@@ -854,7 +859,7 @@ siteAt m seed mono =
     tag
     impls
     mono
-    mono
+    (sizeAt mono)
     "enc"
     None
     (scopeIn m)
@@ -882,7 +887,7 @@ test "a return site's impl-dict routes are rewritten whether or not the route wa
     tag
     impls
     boolM
-    boolM
+    (sizeAt boolM)
     "enc"
     None
     (scopeIn m)
@@ -920,7 +925,7 @@ argSiteAt seed mono =
       tag
       mono
       "enc"
-      (SKArg impls mono [])
+      (SKArg impls (sizeAt mono) [])
       None
       (scopeIn m)
       (EvId "probe" 0),
@@ -944,7 +949,7 @@ test "a pending site that is not an argument site is left to its own resolver, a
       returned
       intM
       "enc"
-      (SKReturn impls intM)
+      (SKReturn impls (sizeAt intM))
       None
       (scopeIn m)
       (EvId "probe" 0),
@@ -953,7 +958,7 @@ test "a pending site that is not an argument site is left to its own resolver, a
       arg
       intM
       "enc"
-      (SKArg impls intM [])
+      (SKArg impls (sizeAt intM) [])
       None
       (scopeIn m)
       (EvId "probe" 1),
