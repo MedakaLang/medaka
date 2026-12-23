@@ -2915,6 +2915,122 @@ test "a callback's row is not solved to an authority a pattern opened" =
       (errorsFor (source "<FileRead \"b\">" ++ "caller b = use b (_ => ())\n")),
   ]
 
+-- An inner function relates the outer callback's row to an authority of its own:
+-- the one its handle carries, or the one a pattern opens.  The relation is the
+-- outer function's to solve, and the inner scheme may not vary without it.
+test "an inner function does not generalize an authority the enclosing scope's row is bounded by" =
+  let handles =
+    """
+    data H (p : Authority FileRead) = H (String @p)
+    tight : H p -> (Unit -> <FileRead p> Unit) -> <FileRead p> Unit
+    tight _ k = k ()
+    readA : Unit -> <FileRead "a"> Unit
+    readA _ = ()
+    readC : Unit -> <FileRead "c"> Unit
+    readC _ = ()
+    data Box = Box (q : Authority FileRead) (String @q) ((Unit -> <FileRead q> Unit) -> <FileRead q> Unit)
+    """
+  let named =
+    """
+    outer k =
+      let g h =
+        let _ = k ()
+        tight h k
+      g (H "a")
+    """
+  let unrun = """
+    outer k =
+      let u _ = k ()
+      let g h = tight h k
+      (g, u)
+    """
+  let caller =
+    body => "caller : Unit -> <FileRead \"a\"> Unit\ncaller _ = \{body}\n"
+  expectAll
+    [
+      expectEqual
+        "(Unit -> <FileRead \"a\"> Unit) -> <FileRead \"a\"> Unit"
+        (renderedFor (handles ++ named) "outer"),
+      expectEqual [] (errorsFor (handles ++ named ++ caller "outer readA")),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor (handles ++ named ++ caller "outer readC")),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (handles
+            ++ unrun
+            ++ caller "match outer readC\n  (g, _) => g (H \"a\")")),
+      -- The callback reaches the inner function through an application.
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (handles
+            ++ """
+        caller : Unit -> <FileRead "a"> Unit
+        caller _ =
+          (k =>
+            let u _ = k ()
+            let g h = tight h k
+            g (H "a")) readC
+        """)),
+      expectEqual
+        ["T-EFFECT-LEAK"]
+        (errorsFor
+          (handles
+            ++ """
+        caller : Box -> <FileRead> Unit
+        caller box =
+          (k =>
+            let u _ = k ()
+            let g b = match b
+              Box _ f => f k
+            g box) readC
+        """)),
+      expectEqual
+        "Box -> (Unit -> Unit) -> <FileRead> Unit"
+        (renderedFor
+          (handles
+            ++ """
+        use box k =
+          let u _ = k ()
+          let g b = match b
+            Box _ f => f k
+          g box
+        """)
+          "use"),
+      -- A callee with a row variable admits the callback through it, at any handle.
+      expectEqual
+        "(Unit -> <a> Unit) -> <FileRead \"a\", FileRead \"b\" | a> Unit"
+        (renderedFor
+          (handles
+            ++ """
+        through : H p -> (Unit -> <FileRead p | e> Unit) -> <FileRead p | e> Unit
+        through _ k = k ()
+        outer k =
+          let g h =
+            let _ = k ()
+            through h k
+          let _ = g (H "a")
+          g (H "b")
+        """)
+          "outer"),
+      -- A callback that performs nothing lies within any authority.
+      expectEqual
+        []
+        (errorsFor
+          (handles
+            ++ """
+        caller : Box -> <FileRead> Unit
+        caller box =
+          (k =>
+            let u _ = k ()
+            let g b = match b
+              Box _ f => f k
+            g box) (_ => ())
+        """)),
+    ]
+
 test "a clause's effects are held to the row on its last parameter's arrow" =
   let clocked = "effect Tick\nextern tick : Unit -> <Tick> Unit\n"
   let signed = "\{clocked}f : Unit -> <Tick> Unit -> <Audit> Unit\n"

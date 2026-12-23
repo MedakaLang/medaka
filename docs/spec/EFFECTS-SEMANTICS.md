@@ -1448,6 +1448,13 @@ element row is fixed, equality must preserve it. A singleton constructor
 application with a pure callback must publish a pure element row, not an extra
 open tail. If an inference allowance belongs to an enclosing binding, its bounds
 and ownership transfer together and it is solved at that enclosing boundary.
+An authority such a bound names transfers with it, so the inner binding does not
+generalize it: in `outer k = let g h = tight h k in …`, with `tight : H p ->
+(Unit -> <FileRead p> Unit) -> …`, `g` holds one `p`, which bounds the row of `k`. A bound with a row variable of the
+inner binding's own (`<FileRead p | e>`) admits the row through that variable, and
+`p` stays general.
+An authority a pattern opened inside the inner binding (§4.1) names nothing there,
+so within that bound it admits nothing.
 
 Captured effects and an inference allowance are distinct: capture records what
 a body performs; a shared clause or recursive inference variable can accumulate
