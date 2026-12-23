@@ -55,7 +55,7 @@ import frontend.visibility.{
   valueOriginRows,
   viewOf,
 }
-import list.{drop, take, zipWith}
+import list.{drop, sort, take, unique, zipWith}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys, omLookup}
 
 declsOf : String -> List Decl
@@ -269,6 +269,32 @@ test "the exported view lists the names its module declares and does not export"
     ),
     ("the full view withholds nothing", expectEqual [] (withheldNames FullView)),
   ]
+
+-- What an import reads through the indexes is what it would read off the lists.
+test "the import indexes of a module's exports hold what its export lists hold" =
+  expectEach
+    (map
+      (view =>
+        let exp = subjectExports view
+        (
+          viewWord view,
+          expectEqual
+            (
+              sort (unique exp.expValues),
+              sort (unique (exp.expTypes ++ exp.expCtors)),
+              map (c => lookupLast c exp.expCtorOrigins) exp.expCtors,
+            )
+            (
+              omKeys exp.valueSet,
+              omKeys exp.ownerSet,
+              map (c => omLookup c exp.ctorOrigin) exp.expCtors,
+            ),
+        ))
+      [ExportedView, FullView])
+
+lookupLast : String -> List (String, String) -> Option String
+lookupLast k rows =
+  fold (acc (n, v) => if n == k then Some v else acc) None rows
 
 test "only the importer whose subject a module is sees it in the full view" = expectEach
   [

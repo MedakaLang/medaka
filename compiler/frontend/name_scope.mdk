@@ -74,6 +74,7 @@ import support.ordmap.{
   OrdMap,
   omEmpty,
   omFromNames,
+  omFromPairs,
   omHasKey,
   omInsert,
   omLookup,
@@ -274,7 +275,7 @@ nameScopeWith key prelude prog surfaces =
       (insertRung RungExplicit)
       (fold (insertRung RungWild) omEmpty wild)
       explicit
-  let bound = fold (m (n, b) => omInsert n b m) imported own
+  let bound = omFromPairs own imported
   let importers =
     fold insertImporters (fold insertImporters omEmpty wild) explicit
   NameScope {

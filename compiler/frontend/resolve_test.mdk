@@ -57,12 +57,15 @@ import frontend.resolve.{
   contiguityErrors,
   dbName,
   filterNsInSetFor,
+  buildFieldOwnerIndex,
+  fieldOwnerIndexOver,
   findExports,
   firstExprLoc,
   hintableUnboundNames,
   withStdlibExports,
   mapOriginsInDecl,
   importNamesIn,
+  indexOwners,
   ownModuleOrigin,
   importedNamesMM,
   usePathsOf,
@@ -131,7 +134,7 @@ import frontend.visibility.{
   useModId,
 }
 import ir.sexp.{exprSexp, programToSexp}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omLookup}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omInsert, omKeys, omLookup}
 import support.util.{contains, dedup, filterList, lookupAssoc}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
@@ -3625,3 +3628,32 @@ flip Lt = LT
 flip GT = Lt
 flip o = o
 """)))
+
+-- The owners [m] holds for each field the rows below name, and its keys.
+ownersIn : OrdMap (List (String, String)) ->
+  (List String, List (Option (List (String, String))))
+ownersIn m = (omKeys m, map (f => omLookup f m) ["x", "y", "z", "w"])
+
+-- A field two modules' records share keeps its owners in row order, whichever
+-- part of the rows the shared index was built from.
+test "a field owner index built over a shared prefix is the index of all the rows" =
+  let core = [
+    ("x", ("Point", "core")),
+    ("y", ("Point", "core")),
+    ("x", ("Vec", "core")),
+  ]
+  let own = [("x", ("Pixel", "")), ("z", ("Pixel", "")), ("y", ("Late", "m"))]
+  expectEach
+    (map
+      ((name, base, rest) => (
+        name,
+        expectEqual
+          (ownersIn (buildFieldOwnerIndex (base ++ rest)))
+          (ownersIn (fieldOwnerIndexOver (indexOwners base omEmpty) rest)),
+      ))
+      [
+        ("prefix and rows", core, own),
+        ("no prefix", [], own),
+        ("no rows", core, []),
+        ("the same rows twice", core, core),
+      ])

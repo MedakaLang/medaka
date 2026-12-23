@@ -805,7 +805,14 @@ externSpelling _ = []
 -- Built ONCE per `Env`; #984.
 buildFieldOwnerIndex : List (String, (String, String)) ->
   OrdMap (List (String, String))
-buildFieldOwnerIndex pairs = omMapValues reverseL (indexOwners pairs omEmpty)
+buildFieldOwnerIndex pairs = fieldOwnerIndexOver omEmpty pairs
+
+-- The index of the rows [base] was built from followed by [pairs], [base] being
+-- an `indexOwners` result (each bucket latest first).
+fieldOwnerIndexOver : OrdMap (List (String, String)) ->
+  List (String, (String, String)) ->
+  OrdMap (List (String, String))
+fieldOwnerIndexOver base pairs = omMapValues reverseL (indexOwners pairs base)
 
 indexOwners : List (String, (String, String)) ->
   OrdMap (List (String, String)) ->
@@ -4645,11 +4652,7 @@ realImport known exp path loc =
     -- Over a wildcard `export import m.*` chain, `names` and every export set
     -- grow with depth, so each set is indexed once and tested by `omHasKey`,
     -- never scanned per name.
-    iaValues =
-      filterNsInSetFor
-        path
-        (omFromNames (exportsIn nsValues exp) omEmpty)
-        (map (sp => sp.spName) bound),
+    iaValues = filterNsInSetFor path exp.valueSet (map (sp => sp.spName) bound),
     iaTypes = boundIn NsType path exp bound,
     iaCtors = boundIn NsCtor path exp bound,
     iaIfaces = boundIn NsIface path exp bound,
@@ -4683,12 +4686,10 @@ ownedFieldOwners : ModuleExports ->
   List (String, (String, String))
 ownedFieldOwners _ [] = []
 ownedFieldOwners exp owners =
-  let owning = omFromNames (exp.expTypes ++ exp.expCtors) omEmpty
-  let origins = omFromPairs exp.expCtorOrigins omEmpty
-  let declarer c = optionOr exp.modId (omLookup c origins)
+  let declarer c = optionOr exp.modId (omLookup c exp.ctorOrigin)
   map
     (p => (fst p, (snd p, declarer (snd p))))
-    (filterList (p => omHasKey (snd p) owning) owners)
+    (filterList (p => omHasKey (snd p) exp.ownerSet) owners)
 
 -- iface-method memberships for imported interfaces (so an `impl` of an imported
 -- interface validates against its real method set — Phase 130).
@@ -4802,6 +4803,8 @@ data PreludeScope = PreludeScope {
   psTypesM : OrdMap Unit,
   psCtorsM : OrdMap Unit,
   psExternsM : OrdMap Unit,
+  -- `indexOwners` of core's field owners: every module's index starts from it.
+  psFieldOwners : OrdMap (List (String, String)),
   psCoreExports : ModuleExports,
   psNames : PreludeNames,
   -- what a `core` use-path may name, narrower than `psCoreExports`
@@ -4820,6 +4823,7 @@ preludeScopeOf runtimeDecls preludeDecls =
     psTypesM = omFromNames (primitiveTypes ++ coreExp.expTypes) omEmpty,
     psCtorsM = omFromNames (primitiveConstructors ++ coreExp.expCtors) omEmpty,
     psExternsM = externsM,
+    psFieldOwners = indexOwners (ownedBy "core" coreExp.expFieldOwners) omEmpty,
     psCoreExports = coreExp,
     psNames = preludeNamesOf externsM builtinNames coreExp,
     psCoreImports = coreImportSurface preludeDecls,
@@ -4864,12 +4868,8 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
   -- from the shared maps.  It builds its three from `omEmpty` as before.
   let seed = not (programIsCore prog)
   let pIfaces = whenL seed ps.psCoreExports.expIfaceMethods
-  let pFieldOwners = whenL seed ps.psCoreExports.expFieldOwners
   let uIfaces = interfaceList prog
-  let owners =
-    ownedBy "core" pFieldOwners
-      ++ ownedBy "" (fieldOwnersOf prog)
-      ++ adds.iaFieldOwners
+  let owners = ownedBy "" (fieldOwnersOf prog) ++ adds.iaFieldOwners
   let ownValues = userValueNames prog
   let baseIfaces = map fst pIfaces ++ map fst uIfaces ++ adds.iaIfaces
   let impIfaceMethods = importedIfaceMethods known prog
@@ -4893,7 +4893,8 @@ buildEnvMM scope ps known prog adds (InternalGuard cls guardedNames) =
       if seed then ps.psTypesM else omFromNames primitiveTypes omEmpty,
     preludeCtors =
       if seed then ps.psCtorsM else omFromNames primitiveConstructors omEmpty,
-    fieldOwnersIdx = buildFieldOwnerIndex owners,
+    fieldOwnersIdx =
+      fieldOwnerIndexOver (if seed then ps.psFieldOwners else omEmpty) owners,
     interfaces = baseIfaces,
     ifaceMethods = pIfaces ++ uIfaces ++ impIfaceMethods,
     effects = effectNames prog ++ impEffects,

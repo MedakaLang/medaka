@@ -363,6 +363,13 @@ public export data ModuleExports = ModuleExports {
   ctorDeclarers : OrdMap (List String),
   typeDeclarers : OrdMap (List String),
   ifaceDeclarers : OrdMap (List String),
+  -- What every import of the module asks while it collects the names it binds:
+  -- `valueSet` is `expValues` as a set, `ownerSet` is `expTypes` and `expCtors`
+  -- (the owners a field owner row may name), `ctorOrigin` is `expCtorOrigins` by
+  -- constructor, the last row of a name winning.  Filled by `indexExports` only.
+  valueSet : OrdMap Unit,
+  ownerSet : OrdMap Unit,
+  ctorOrigin : OrdMap String,
 }
 -- public type → its exported ctors
 -- (field, owner type/ctor)
@@ -427,6 +434,9 @@ indexExports exp = { exp |
   ctorDeclarers = originsByName exp.expCtorOrigins,
   typeDeclarers = originsByName exp.expTypeOrigins,
   ifaceDeclarers = originsByName exp.expIfaceOrigins,
+  valueSet = omFromNames exp.expValues omEmpty,
+  ownerSet = omFromNames (exp.expTypes ++ exp.expCtors) omEmpty,
+  ctorOrigin = omFromPairs exp.expCtorOrigins omEmpty,
 }
 
 export
@@ -849,6 +859,9 @@ coreExports preludeDecls =
       ctorDeclarers = omEmpty,
       typeDeclarers = omEmpty,
       ifaceDeclarers = omEmpty,
+      valueSet = omEmpty,
+      ownerSet = omEmpty,
+      ctorOrigin = omEmpty,
     }
 
 -- What a `core` use-path may name: core's exports, by the rule every module's are
@@ -1507,6 +1520,9 @@ buildSurface view coreExp known modId prog ifaceVals =
     ctorDeclarers = omEmpty,
     typeDeclarers = omEmpty,
     ifaceDeclarers = omEmpty,
+    valueSet = omEmpty,
+    ownerSet = omEmpty,
+    ctorOrigin = omEmpty,
   }
 
 -- The names [prog] declares that [view] leaves out; see `unexportedNames`.
