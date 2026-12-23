@@ -215,7 +215,9 @@ What it keeps is the module store (`compiler/driver/module_store.mdk`): each mod
 typecheck result, under `.medaka/module-store` of the tree being built, served on the
 next run when the module's source and the sources of everything it imports, directly or
 not, are unchanged. `MEDAKA_MODULE_STORE=<absolute dir>` moves it, an empty value turns
-it off, and deleting the directory only costs the next build its time. Only the builder
+it off, and deleting the directory only costs the next build its time. Entries are
+addressed by their key and not by a source path, so trees and versions of a module do not
+overwrite each other, and nothing in the compiler deletes an entry. Only the builder
 emit of a one-stage build uses it by default. The first emit over an empty store (a new
 worktree, or the build after a two-stage build replaced the builder) costs about 20% more
 CPU than an emit without a store; a rebuild after a leaf or typechecker edit then costs 14
