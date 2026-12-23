@@ -6,7 +6,7 @@
 import test.{Expectation(..), expectEach, expectEqual, fail}
 import test_process.{boundedVerb, medakaBin, withScratchDir}
 import fs.{makeDirAll}
-import list.{head}
+import list.{head, mapWithIndex, scan, sort, take, zip}
 import string.{split, join, replaceAll, startsWith}
 import support.path.{dirOf}
 
@@ -261,7 +261,7 @@ test "an open goal two impls would accept is ambiguous, not without an impl" = e
           ),
         ]
         [
-          "error: main.mdk:15:37: ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
+          "error: main.mdk:15:37: ambiguous instance for `Thing (Box a)`: nothing here fixes `a`, so the type does not determine whether `impl Thing (Box Int)` or `impl Thing (Box Bool)` applies; add a type annotation",
         ],
     ),
     (
@@ -1037,3 +1037,442 @@ test "a goal at a library type is located in the program that poses it" =
       ),
     ]
     ["error: main.mdk:4:14: no impl of Index for Bytes Int Float"]
+
+-- A project of one file.
+only : String -> Files
+only text = [("main.mdk", text)]
+
+-- Whether [files] run to exactly the output [expected], with no diagnostic.
+prints : Files -> String -> <Exec, IO, FileRead, FileWrite> Expectation
+prints files expected = withScratchDir
+  (dir => match runVerb dir files "main.mdk" ["run"]
+    Err e => fail e
+    Ok (code, out, diags) => expectEqual (0, expected, []) (code, out, diags))
+
+-- ── one report for one fault, in one module ───────────────────────────────
+
+test "each use of a type without an impl is reported, and each is mended by the one impl" =
+  let program =
+    deriving' =>
+      only
+        """
+data Foo = Foo\{deriving'}
+
+same a b = a == b
+
+also a b = a == b
+
+main =
+  println (debug Foo)
+  println (debug Foo)
+  println (same Foo Foo)
+  println (also Foo Foo)
+"""
+  expectEach [
+    (
+      "without",
+      expectSameLines (program "") [
+        "error: main.mdk:8:11: no impl of Debug for Foo",
+        "error: main.mdk:9:11: no impl of Debug for Foo",
+        "error: main.mdk:10:11: no impl of Eq for Foo",
+        "error: main.mdk:11:11: no impl of Eq for Foo",
+      ],
+    ),
+    ("with", checks (program " deriving (Eq, Debug)") []),
+  ]
+
+-- The diagnostics of [files] are [expected], in any order.
+expectSameLines : Files ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+expectSameLines files expected = withScratchDir
+  (dir => match runVerb dir files "main.mdk" ["check"]
+    Err e => fail e
+    Ok (_, _, diags) => expectEqual (sort expected) (sort diags))
+
+test "an operator and the literal under it are one missing impl" = checks (only
+  "a : String\na = \"a\" + 1\n\nmain = println a\n") [
+  "error: main.mdk:2:4: no impl of Num for String",
+]
+
+test "a do block of Unit statements is one error, and each such block has its own" = checks
+  (only
+    """
+a () = do
+  println "a"
+  println "b"
+
+b () = do
+  println "c"
+  println "d"
+
+main = println "x"
+""")
+  [
+    "error: main.mdk:2:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+    "error: main.mdk:6:2: this `do` block needs a `Thenable` value here, such as `Option` or `Result`, but got `Unit`",
+  ]
+
+test "a type that holds the variable twice is one infinite type" = checks (only
+  "h x = if True then x else (x, x)\n\nmain = println \"x\"\n") [
+  "error: main.mdk:1:19: cannot construct an infinite type involving `a`",
+]
+
+test "a range has two bounds and one type to disagree with" = checks (only
+  "k = match \"abc\"\n  1..=9 => 1\n  _ => 3\n\nmain = println k\n") [
+  "error: main.mdk:1:4: type mismatch: Int vs String",
+]
+
+-- ── ambiguity ─────────────────────────────────────────────────────────────
+
+test "an ambiguous goal names the impls it could mean while they are few" =
+  let program =
+    (impls, body) =>
+      only
+        """
+interface Def a where
+  def : a
+
+\{joinedImpls impls}
+main = println (\{body})
+"""
+  let two = [("Option Int", "Some 1"), ("Option String", "Some \"a\"")]
+  let use ty = "match \{ty}\n  Some _ => 1\n  None => 2"
+  expectEach [
+    (
+      "a partly known type",
+      checks (program (two, use "def")) [
+        "error: main.mdk:11:22: ambiguous instance for `Def (Option a)`: nothing here fixes `a`, so the type does not determine whether `impl Def (Option Int)` or `impl Def (Option String)` applies; add a type annotation",
+      ],
+    ),
+    (
+      "the annotation it asks for",
+      checks (program (two, use "(def : Option Int)")) [],
+    ),
+    (
+      "three impls",
+      checks (program (("Option Bool", "Some True") :: two, use "def")) [
+        "error: main.mdk:14:22: ambiguous instance for `Def (Option a)`: nothing here fixes `a`, so the type does not determine which of `impl Def (Option Bool)`, `impl Def (Option Int)` and `impl Def (Option String)` applies; add a type annotation",
+      ],
+    ),
+    (
+      "four impls",
+      checks (program (
+        ("Option Bool", "Some True") :: ("Option Char", "Some 'a'") :: two,
+        use "def",
+      )) [
+        "error: main.mdk:17:22: ambiguous instance for `Def (Option a)`: nothing here fixes `a`, so the type does not determine which impl applies; add a type annotation",
+      ],
+    ),
+  ]
+
+joinedImpls : List (String, String) -> String
+joinedImpls =
+  flatMap ((ty, value) => ["impl Def (\{ty}) where\n  def = \{value}\n\n"])
+    >> join ""
+
+-- ── types a declaration writes ────────────────────────────────────────────
+
+test "a prop parameter's annotation is held to its kind" =
+  let program =
+    ty => only "prop \"p\" (x : \{ty}) = True\n\nmain = println \"x\"\n"
+  expectEach [
+    (
+      "too few arguments",
+      checks (program "Option") [
+        "error: main.mdk:1:14: `Option` expects 1 type argument, got 0; write `Option a`",
+      ],
+    ),
+    (
+      "too many arguments",
+      checks (program "List Int Int") [
+        "error: main.mdk:1:14: `List` expects 1 type argument, got 2; remove the extra argument",
+      ],
+    ),
+    (
+      "an unknown type",
+      checks (program "Nope") ["error: main.mdk:1:14: unknown type `Nope`"],
+    ),
+    ("a type variable", checks (program "List a") []),
+    ("a known type", checks (program "Option Int") []),
+  ]
+
+test "an authority an impl head reaches through an alias is blamed at the impl" = checks
+  (only
+    """
+effect Dir Prefix
+
+data H (p : Authority Dir) = H Int
+
+type HC = H "config/*"
+
+interface C a where
+  c : a -> String
+
+impl C HC where
+  c _ = "HC"
+
+main = println 1
+""")
+  [
+    "error: main.mdk:10:7: impl head `H \"config/*\"` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `\"config/*\"`",
+  ]
+
+test "a private alias means its expansion wherever its name is met" =
+  let lib =
+    """
+type Pair = (Int, Int)
+
+export type Pub = Pair
+
+export
+swap : Pair -> Pub
+swap (a, b) = (b, a)
+"""
+  expectEach [
+    (
+      "through a public alias, in an importer",
+      prints
+        [
+          ("lib.mdk", lib),
+          (
+            "main.mdk",
+            "import lib.{Pub, swap}\n\nf : Pub -> (Int, Int)\nf p = swap p\n\nmain = println (f (1, 2))\n",
+          ),
+        ]
+        "(2, 1)\n",
+    ),
+    (
+      "by name, in the module's test sibling",
+      reports
+        [
+          ("lib.mdk", lib),
+          (
+            "lib_test.mdk",
+            "import lib.{Pair, swap}\nimport test.{expectEqual}\n\nf : Pair -> Pair\nf p = swap p\n\ntest \"swap\" = expectEqual (2, 1) (f (1, 2))\n",
+          ),
+        ]
+        "lib_test.mdk"
+        ["check"]
+        0
+        [],
+    ),
+    (
+      "by name, in any other module",
+      checks
+        [
+          ("lib.mdk", lib),
+          ("main.mdk", "import lib.{Pair}\n\nmain = println 1\n"),
+        ]
+        [
+          "error: main.mdk:1:12: module `lib` has no export `Pair`: `Pair` is declared there without `export`; add `export` to its declaration to import it",
+        ],
+    ),
+  ]
+
+-- ── a local's own dictionary ──────────────────────────────────────────────
+
+test "a local over a method whose type omits a parameter has it chosen at each use" =
+  let program =
+    body =>
+      only
+        """
+interface K a b where
+  k : a -> String
+  mk : b -> a
+
+data Box a = Box a
+
+impl K (Box Int) Bool where
+  k _ = "int"
+  mk _ = Box 2
+
+impl K (Box String) Int where
+  k _ = "string"
+  mk _ = Box "s"
+
+\{body}
+"""
+  let uses = "println (f (Box (2 : Int)) ++ f (Box \"s\"))"
+  expectEach
+    (map
+      ((name, body) => (name, prints (program body) "intstring\n"))
+      [
+        ("the method itself", "main =\n  let f = k\n  \{uses}"),
+        ("a function", "main =\n  let f x = k x\n  \{uses}"),
+        ("a local of a local", "main =\n  let g = k\n  let f = g\n  \{uses}"),
+        ("an inline let", "main = let f = k in \{uses}"),
+        ("a where binding", "main = \{uses}\n  where\n    f = k"),
+      ])
+
+-- ── bind clauses ──────────────────────────────────────────────────────────
+
+test "a misplaced bind clause is one error that says where it goes" =
+  let program =
+    clauses =>
+      only
+        "extern f : Int -> <FFI \"c\", FFI \"js\"> Int\{clauses}\n\nmain = println 1\n"
+  let line =
+    "each `bind` clause goes on a line of its own under the signature, all at one indentation"
+  expectEach [
+    (
+      "on the signature's line",
+      checks (program " bind c \"f_impl\"") ["error: main.mdk:1:57: \{line}"],
+    ),
+    (
+      "deeper than the clause before it",
+      checks (program "\n  bind c \"f_impl\"\n    bind js \"f_impl\"") [
+        "error: main.mdk:2:17: \{line}",
+      ],
+    ),
+    (
+      "shallower than the clause before it",
+      checks (program "\n    bind c \"f_impl\"\n  bind js \"f_impl\"") [
+        "error: main.mdk:3:2: \{line}",
+      ],
+    ),
+    (
+      "with a word after its symbol",
+      checks (program "\n  bind c \"f_impl\" extra\n  bind js \"f_impl\"") [
+        "error: main.mdk:2:18: a `bind` clause ends at its symbol; remove what follows it",
+      ],
+    ),
+    (
+      "as asked",
+      checks (program "\n  bind c \"f_impl\"\n  bind js \"f_impl\"") [],
+    ),
+  ]
+
+test "a definition named bind may follow a foreign declaration" =
+  checks
+    (only
+      """
+extern f : Int -> <FFI "c"> Int
+  bind c "f_impl"
+bind c "a" = c
+bind c _ = c + 1
+
+main = println (bind 1 "a")
+""")
+    []
+
+-- ── arms no value reaches ─────────────────────────────────────────────────
+
+-- A scrutinee's type, the arms of a match on it, and those of the arms, counted from
+-- one, that no value reaches or that hold an alternative none does.
+literalRows : List (String, List String, List Int)
+literalRows = [
+  ("Int", ["0", "1", "0", "_"], [3]),
+  ("Int", ["0", "0x0", "_"], [2]),
+  ("Int", ["0 if c", "0", "0", "_"], [3]),
+  ("Int", ["0..=9", "5", "5", "_"], [3]),
+  ("Int", ["0", "0..=9", "_"], []),
+  ("Int", ["_", "0"], [2]),
+  ("Int", ["0 | 1 | 0", "1 | 2", "_"], [1, 2]),
+  ("Int", ["0 | 0 if c", "_"], []),
+  ("Int", ["1..=5 | 1 | 1", "_"], []),
+  ("Char", ["'a'", "'b'", "'a'", "_"], [3]),
+  ("String", ["\"\"", "\"a\"", "\"\"", "_"], [3]),
+  ("Float", ["1.5", "0.0", "1.50", "_"], [3]),
+  ("(Int, Int)", ["(0, _)", "(_, 0)", "(0, 0)", "(1, 1)", "_"], [3]),
+  ("(Int, Int)", ["(0, 1)", "(1, 0)", "(1, 1)", "_"], []),
+  ("(Int, Int)", ["(0 | 1, 0 | 1)", "((1 | 2), 1)", "_"], [2]),
+  ("List Int", ["[1, 2]", "1 :: _", "[1, 3]", "[(2 | 3 | 2)]", "_"], [3, 4]),
+  ("Option Int", ["Some 0", "Some _", "Some 3", "None"], [3]),
+]
+
+literalMatch : Int -> (String, List String, List Int) -> List String
+literalMatch i (ty, arms, _) =
+  ["", "f\{i} : \{ty} -> Bool -> Int", "f\{i} x c = match x"]
+    ++ map (arm => "  \{arm} => 1") arms
+
+test "a literal is covered by an unguarded arm that matches its value, and by nothing else" =
+  let sources = mapWithIndex literalMatch literalRows
+  let text = join "\n" (flat sources)
+  let firsts = scan (n ls => n + length ls) 3 sources
+  let expected =
+    flatMap
+      ((first, (_, _, dead)) => map (first + _) dead)
+      (zip firsts literalRows)
+  withScratchDir (dir =>
+    let files = only (text ++ "\n\nmain = println 1\n")
+    match runVerb dir files "main.mdk" ["check"]
+      Err e => fail e
+      Ok (code, _, diags) =>
+        expectEqual
+          (0, sort (map (n => "warning: main.mdk:\{n}") expected))
+          (code, sort (map (take 3 << split ":" >> join ":") diags)))
+
+test "the statements of one do block pose one goal, and a goal beside the block is another" = checks
+  (only
+    """
+data W a = W a
+
+f w = do
+  x <- w
+  y <- w
+  W (x + y)
+
+g : W Int -> W Int
+g w = do
+  x <- w
+  y <- w
+  W (x + y)
+
+h : W Int -> W Int
+h w = andThen w (x => W x)
+
+main = println "x"
+""")
+  [
+    "error: main.mdk:15:6: no impl of Thenable for W",
+    "error: main.mdk:11:7: no impl of Thenable for W",
+    "error: main.mdk:5:7: no impl of Thenable for W",
+  ]
+
+test "aliases of one name in two modules make no cycle between them" =
+  prints
+    [
+      (
+        "one.mdk",
+        "type A = Int\n\nexport type B = List A\n\nexport mkB : Int -> B\nmkB n = [n]\n",
+      ),
+      (
+        "two.mdk",
+        "type B = Int\n\nexport type A = List B\n\nexport mkA : Int -> A\nmkA n = [n, n]\n",
+      ),
+      (
+        "main.mdk",
+        "import one.{B, mkB}\nimport two.{A, mkA}\n\nf : A -> B -> Int\nf a b = length a + length b\n\nmain = println (f (mkA 1) (mkB 2))\n",
+      ),
+    ]
+    "3\n"
+
+test "an annotated local takes on no goal its annotation leaves out" =
+  let program =
+    annotation =>
+      only
+        """
+interface Cv a b where
+  cv : a -> b -> Int
+
+impl Cv Bool (Unit -> Int, Int) where
+  cv _ (g, _) = g ()
+
+call : Cv c d => c -> d -> Int
+call z w = cv z w
+
+main =
+  let f\{annotation} = x => call x (_ => 1, 1)
+  println (f True)
+"""
+  expectEach [
+    (
+      "a variable for the type",
+      checks (program " : a -> Int") [
+        "error: main.mdk:11:26: this expression requires `Cv a (Unit -> Int, Int)`, which its annotation `a -> Int` does not declare; add `Cv a (Unit -> Int, Int) =>`",
+      ],
+    ),
+    ("no annotation", prints (program "") "1\n"),
+    ("the type", prints (program " : Bool -> Int") "1\n"),
+  ]

@@ -1214,6 +1214,7 @@ declaredSigVarIds W -- OrdMap Unit keyed by variable id; ids are run-unique
 deferrableVarIds W -- Map keyed by variable id; ids are run-unique
 determinedRowsRef W -- Map keyed by variable id; ids are run-unique
 displayHiddenBindersRef - -- Map keyed by authority-variable id; ids are run-unique
+doStatementsRef W -- keyed by source span of this module`s own `do` statements
 effectSitesRef W -- OrdMap keyed `fn\tlabelKey`: a binding name inside this module`s own record, never across modules
 effectSummaries - -- binding-scope summary solver; keyed by scope ids of this run, which are run-unique
 errorsDetected W -- one counter; not a table
@@ -1286,6 +1287,7 @@ statedContextRef W -- keyed by the binder`s body-scope ordinal, minted once per 
 tupleCallCandidates W -- list; not keyed
 typeErrorKeySetRef W -- OrdMap keyed by the (code, location, message) triple of this module`s own diagnostics
 typeErrorMsgSetRef W -- OrdMap Unit keyed by rendered message and by message-at-site: a membership index over typeErrors of this record
+typeErrorSitesRef W -- keyed by rendered message and help: the spans typeErrors of this record holds each at
 typeErrors - -- windowed diagnostic channel; not keyed
 wideLitRanges W -- list; not keyed
 ALLOWLIST_EOF

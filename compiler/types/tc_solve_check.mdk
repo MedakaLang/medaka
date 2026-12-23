@@ -129,6 +129,7 @@ import types.tc_diag_text.{
 }
 import types.tc_state.{
   callUOblsWindow,
+  dynAtIfSome,
   renderEvidenceBinder,
   wWindow,
 }
@@ -152,7 +153,7 @@ import types.tc_diag.{
   pushBoundaryAmbiguity,
   pushNamingIface,
   pushNoImplError,
-  pushTypeErrorHelpFixAt,
+  pushTypeErrorHelpOnceAt,
   pushTypeErrorOnceAt,
   pushTypeErrorOncePerSite,
   pushUndeterminedNoImpl,
@@ -279,7 +280,7 @@ import support.util.{
   lenKey,
   listLen,
 }
-import list.{indexed, reverse}
+import list.{findMap, indexed, reverse}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -1138,13 +1139,15 @@ groundNumVarsWith dyn ownerPolicy guard obls xs0 = go xs0
         (intToString id)
         dyn.dcModule.mcGraph.graphRun.localAbs.lasQuantified.value = go rest
     go (id :: rest) =
-      match liveNumVarGo id obls
-        Some m =>
+      match liveNumGoalOn id obls
+        Some (m, loc) =>
           if numDefaultOwnerAllows ownerPolicy m then
-            groundOrWithhold dyn guard id m
+            groundOrWithhold (dynAtIfSome loc dyn) guard id m
         None => ()
       go rest
 
+-- [dyn] is at the goal that made the variable numeric, so what `Int` contradicts is
+-- reported there.
 groundOrWithhold : DynCtx -> ArmedGuard -> Int -> Mono -> Unit
 groundOrWithhold dyn guard id m =
   if defaultKeepsGoalsSatisfiable dyn.dcModule guard id then
@@ -1154,25 +1157,23 @@ groundOrWithhold dyn guard id m =
 
 export
 liveNumVarGo : Int -> List UObligation -> Option Mono
-liveNumVarGo _ [] = None
-liveNumVarGo id (o :: rest) = match o.oblProj
-  OpMethodOcc _ _ occ _ =>
-    if o.pred.iface.irName == "Num" then match findTvarInMono occ id
-      Some m => Some m
-      None => liveNumVarGo id rest
-    else
-      liveNumVarGo id rest
-  OpExactReturn request =>
-    if o.pred.iface.irName
-      == "Num" then match findTvarInMono request.mrrOccurrence id
-      Some m => Some m
-      None => liveNumVarGo id rest
-    else
-      liveNumVarGo id rest
-  OpProjected => liveNumVarGo id rest
-  OpNumLit occ => match findTvarInMono occ id
-    Some m => Some m
-    None => liveNumVarGo id rest
+liveNumVarGo id obls = map fst (liveNumGoalOn id obls)
+
+-- The numeric occurrence of variable [id] in the first goal that has one, with that
+-- goal's span.
+liveNumGoalOn : Int -> List UObligation -> Option (Mono, Option Loc)
+liveNumGoalOn id = findMap (o => do
+  occ <- numOccurrence o
+  m <- findTvarInMono occ id
+  Some (m, o.loc))
+
+numOccurrence : UObligation -> Option Mono
+numOccurrence o = match o.oblProj
+  OpMethodOcc _ _ occ _ if o.pred.iface.irName == "Num" => Some occ
+  OpExactReturn request if o.pred.iface.irName == "Num" =>
+    Some request.mrrOccurrence
+  OpMethodOcc _ _ _ _ | OpExactReturn _ | OpProjected => None
+  OpNumLit occ => Some occ
 
 -- does some impl in the bucket have a RECEIVER (first head type) matching the single
 -- dispatch mono [dm]?  (the call-obligation path carries only the receiver mono.)
@@ -1771,10 +1772,24 @@ reportUndeterminedGoal : ModuleCtx ->
 reportUndeterminedGoal mctx rigidIds window iface args scope loc =
   match goalCandidates mctx rigidIds args (goalRows mctx iface args)
     [] => reportUndeterminedNoImpl mctx iface args loc
-    unifying =>
-      match verdictReach mctx rigidIds window iface args scope unifying
-        ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
-        _ => ()
+    unifying => reportIfMany mctx rigidIds window iface args scope loc unifying
+
+reportIfMany : ModuleCtx ->
+  OrdMap Unit ->
+  GoalWindow ->
+  IfaceRef ->
+  List Mono ->
+  ScopeId ->
+  Option Loc ->
+  List (ImplRow, List (Int, Mono)) ->
+  Unit
+reportIfMany mctx rigidIds window iface args scope loc unifying =
+  match verdictReach mctx rigidIds window iface args scope unifying
+    ReachMany =>
+      verdictCandidates mctx window args unifying
+        |> map (fst >> ieRowTys)
+        |> pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
+    _ => ()
 
 -- DIAGNOSTIC-CODES-DESIGN `T-NO-IMPL` for an undetermined goal, each variable rendered
 -- as `_`.
@@ -1914,7 +1929,10 @@ defaultLiveNumRoots mctx =
     }
     each
       (m => match normalize m
-        TVar cell => groundOrWithhold (dynFor mctx) guard (tyvarId cell) m
+        TVar cell =>
+          let id = tyvarId cell
+          let loc = andThen (liveNumGoalOn id g.liveNumGoals.value) snd
+          groundOrWithhold (dynAtIfSome loc (dynFor mctx)) guard id m
         _ => ())
       roots
   g.liveRoots := []
@@ -1936,10 +1954,8 @@ reportMixedGoalAmbiguity : ModuleCtx ->
   Option Loc ->
   Unit
 reportMixedGoalAmbiguity mctx rigidIds window iface args scope loc =
-  let unifying = goalCandidates mctx omEmpty args (goalRows mctx iface args)
-  match verdictReach mctx rigidIds window iface args scope unifying
-    ReachMany => pushBoundaryAmbiguity mctx rigidIds args loc iface.irName
-    _ => ()
+  goalCandidates mctx omEmpty args (goalRows mctx iface args)
+    |> reportIfMany mctx rigidIds window iface args scope loc
 
 -- A prerequisite entered on its parent's walk; a repeated or out-of-fuel one is
 -- reported at its site and is not a goal of the boundary.
@@ -1996,10 +2012,8 @@ withheldVectorVerdict mctx rigidIds window o =
   let args = map normalize (uOblArgs mctx.mcGraph o)
   let iface = o.pred.iface
   if not (undeterminedGoalExempt mctx iface args o.uoScope) then
-    let unifying = goalCandidates mctx rigidIds args (goalRows mctx iface args)
-    match verdictReach mctx rigidIds window iface args o.uoScope unifying
-      ReachMany => pushBoundaryAmbiguity mctx rigidIds args o.loc iface.irName
-      _ => ()
+    goalCandidates mctx rigidIds args (goalRows mctx iface args)
+      |> reportIfMany mctx rigidIds window iface args o.uoScope o.loc
 
 hasVectorArgs : GraphCtx -> UObligation -> Bool
 hasVectorArgs gctx o = listLen (uOblArgs gctx o) >= 2
@@ -2613,7 +2627,7 @@ numlitMismatchPush mctx args loc =
   let msg = numlitMismatchMsg mctx loc args
   match numlitCtxKind mctx loc
     None => pushTypeErrorOncePerSite mctx TTypeMismatch loc msg
-    Some _ => pushTypeErrorHelpFixAt mctx TTypeMismatch loc msg hint None
+    Some _ => pushTypeErrorHelpOnceAt mctx TTypeMismatch loc msg hint
 
 -- True iff [loc] is a literal-sourced Num obligation eligible for reframe: some
 -- literal was recorded at [loc] and that loc was NOT operator-tainted.

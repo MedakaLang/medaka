@@ -122,7 +122,8 @@ import types.tc_env.{
   lookupHeadRecord, lookupMethodRow, lookupVar, seedAlphaLets
 }
 import types.tc_diag.{
-  erredDuring, pushTypeError, pushTypeErrorHelpFixAt, recordTypeError
+  erredDuring, noteTypeErrorDetected, pushTypeError, pushTypeErrorHelpFixAt,
+  recordTypeError
 }
 import types.tc_unify.{
   openScope,
@@ -461,6 +462,7 @@ infer env (ELoc l e) =
 -- nested `do` block (`a <- (do ...)`) mints another, so its first report never
 -- un-blames a LATER statement of the outer chain (#894 review finding 2).
 infer env (EDoOrigin l e) =
+  if isDoLoweredAndThenCalleeExpr (EDoOrigin l e) then noteDoStatement env.teDyn
   -- #824: the lowered chain's synthesized callee names the herald
   -- (`deferThen` for a `defer` block), so the "requires a monad" reframe can
   -- name the right interface.
@@ -468,6 +470,7 @@ infer env (EDoOrigin l e) =
     doLoc = l,
     doDeferred = doChainIsDeferred e,
     doReported = Ref False,
+    doUnitReported = Ref False,
   }
   infer { env | teDyn = { env.teDyn | dcDo = Some doCtx } } e
 
@@ -2108,6 +2111,7 @@ inferApp env appExpr ft xt =
         -- (`x <- andThen b f`).  The shape check can't: the wrapper is only ever
         -- placed on the exact node `lowerDo` builds.
         let isDoBind = isDoLoweredAndThenCallee appExpr
+        let isUnitDo = isDoBind && scalarTy == "Unit"
         let isThenable = containerParamIsThenable env ft
         let msg =
           if isDoBind then
@@ -2123,13 +2127,18 @@ inferApp env appExpr ft xt =
             thenableArgHint scalarTy
           else
             containerArgHint (appSpineName appExpr) scalarTy
-        pushTypeErrorHelpFixAt
-          env.teDyn.dcModule
-          TTypeMismatch
-          (orElseLoc (appArgLoc appExpr) env.teDyn.dcModule.mcLoc)
-          msg
-          hint
-          None
+        if isUnitDo && doUnitAlready env.teDyn then
+          noteTypeErrorDetected env.teDyn.dcModule ()
+        else
+          pushTypeErrorHelpFixAt
+            env.teDyn.dcModule
+            TTypeMismatch
+            (orElseLoc (appArgLoc appExpr) env.teDyn.dcModule.mcLoc)
+            msg
+            hint
+            None
+        if isUnitDo then
+          each (doCtx => doCtx.doUnitReported := True) env.teDyn.dcDo
         -- Poison the container tyvar + element vars (in ft) exactly as the generic
         -- unify sink would (`monoUnboundIds a ++ b`), so the dangling `Mappable f`
         -- obligation sees a poisoned var and suppresses its own cascade.
@@ -2149,6 +2158,20 @@ inferApp env appExpr ft xt =
         performEffect at.teDyn.dcModule at.teDyn.dcModule.mcCells.curEffect eff
         notePerformSite env eff
         r
+
+-- [dyn] is at the bind a `do` statement lowers to, whose span its goals are posed at.
+noteDoStatement : DynCtx -> Unit
+noteDoStatement dyn = match (dyn.dcModule.mcLoc, dyn.dcDo)
+  (Some at, Some block) =>
+    dyn.dcModule.mcCells.doStatementsRef :=
+      (at, block.doLoc) :: dyn.dcModule.mcCells.doStatementsRef.value
+  _ => ()
+
+-- A `do` block of `Unit` statements is one mistake, the `do`, however many it holds.
+doUnitAlready : DynCtx -> Bool
+doUnitAlready dyn = match dyn.dcDo
+  Some doCtx => !doCtx.doUnitReported
+  None => False
 
 -- The argument flows into the callee's domain.  A qualified domain also
 -- receives the argument's abstraction as a lower bound of its authority: this
