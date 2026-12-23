@@ -842,6 +842,9 @@ echo "checking #1110 Mono.TCon mint set ..."
 #     `isOptionOf` (`compiler/types/tc_diag_text.mdk`): whether one side of a refused
 #     mismatch is the prelude's `Option` of the other. A READER of the origin that
 #     words a hint; it decides nothing about acceptance.
+#   `TCon n o =>`  — `rowInPartialType` (`compiler/types/tc_global.mdk`): reads the
+#     origin to look up how many arguments the type takes, for the words of a
+#     T-IMPL-TOO-SPECIFIC already raised.
 #
 # 🚨 THIS LIST IS THE ONLY PLACE THE COMPARISON SET IS ENUMERATED MECHANICALLY.
 # ANY further comparison added without listing it here FAILS this gate, which is the
@@ -850,6 +853,7 @@ echo "checking #1110 Mono.TCon mint set ..."
 # seventh" while the list already held more than that — an ordinal is a count.)
 mono_tcon_allowed="| TCon String TyConOrigin
 TCon n o => Some (headKeyOfCon o n)
+TCon n o =>
 (TCon n1 o1, TCon n2 o2) =>
 TCon \"Async\" (OriginModule \"async\") => True
 TCon \"Expectation\" (OriginModule \"test\") => True
