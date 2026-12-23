@@ -1,0 +1,18 @@
+#!/bin/sh
+# Cold stage B only (emitter current), full policy, fresh caches; then put the hot binary back.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+O=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt
+cd "$R" || exit 1
+run() { # arm label scratch two?
+  if [ "$4" = two ]; then export MEDAKA_TWO_STAGE=1; else unset MEDAKA_TWO_STAGE; fi
+  MEDAKA_LTO_IMPORT=$1 MEDAKA_SCRATCH="$3" MEDAKA_BUILD_CACHE_DIR= MEDAKA_CODEGEN_JOBS=4 MEDAKA_PCG_TIMES=1 \
+    sh /var/tmp/medaka-build-slots/run.sh /usr/bin/time -v sh test/build_native_medaka.sh > "$O/$2.log" 2>&1
+  rc=$?
+  u=$(awk '/User time/{print $NF}' "$O/$2.log"); s=$(awk '/System time/{print $NF}' "$O/$2.log")
+  echo "$2 rc=$rc wall=$(awk '/Elapsed/{print $NF}' "$O/$2.log") cpu=$(echo "$u + $s" | bc) load=$(cut -d' ' -f1 /proc/loadavg) | $(grep -E 'codegen:' "$O/$2.log" | tail -1 | cut -c1-150)"
+}
+rm -rf "$O/lp-full2"; mkdir -p "$O/lp-full2/scratch"
+run full lp.full.coldB "$O/lp-full2/scratch" two
+run hot lp.hot.back "$O/lp-hot/scratch" two
+grep -c "stage A: .*rebuil" "$O/lp.full.coldB.log" "$O/lp.hot.back.log"
+MEDAKA_STRICT=1 ./medaka --version
