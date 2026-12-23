@@ -1,0 +1,20 @@
+#!/bin/sh
+# localmore.sh <label> [VAR=value ...]: over the stores localseries.sh <label> left: a new recursive local
+# function (lifted to the top level) in a function of types/tc_unify.mdk.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+E=$R/compiler/driver/medaka_cli.mdk
+L=$1; shift
+D=$S/cut.$L
+emit() { l=$1; shift; printf '%-20s ' "$l"; /usr/bin/time -f "%U user" -o $D/$l.time sh $S/uemit.sh $E $D/$l MEDAKA_UNIT_STORE=$D/U MEDAKA_MODULE_STORE=$D/M MEDAKA_UNIT_JOBS=4 "$@" | tr '\n' ' '; tr '\n' ' ' < $D/$l.time; }
+cmp_() { python3 -I - $D/base/manifest $D/$1/manifest <<'PY'
+import sys
+a=open(sys.argv[1]).read().split(); b=open(sys.argv[2]).read().split()
+print('rekeyed %d of %d' % (len([1 for x,y in zip(a,b) if x!=y]),len(a)))
+PY
+}
+edit() { before=$(sha256sum < "$R/$1"); sed -i "$2" "$R/$1"; [ "$before" != "$(sha256sum < "$R/$1")" ] || echo "EDIT DID NOT APPLY: $1"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk ); }
+( cd "$R" && git diff --quiet -- compiler/types/tc_unify.mdk ) || { echo "tree has edits in the probe files"; exit 1; }
+edit compiler/types/tc_unify.mdk '0,/^  let fa = rowFlat r1$/s||  let probeGo n acc = if n <= 0 then acc else probeGo (n - 1) (acc + n)\n  let fa = rowFlat (if probeGo 3 0 > 100 then r1 else r1)|'
+emit mid-new-rec "$@"; cmp_ mid-new-rec; revert

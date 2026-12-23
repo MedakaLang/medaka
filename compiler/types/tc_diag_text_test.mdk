@@ -186,8 +186,8 @@ test "writtenDiag strips a renamed binder's suffix from message and help, and ke
       TTypeMismatch
       1
       loc
-      "x$m$3$lb has type Int"
-      (Some "rename y$m$12$lb")
+      "x$m$d$3$lb has type Int"
+      (Some "rename y$m$d$12$lb")
       None
   let written = writtenDiag raw
   expectAll [
@@ -215,7 +215,7 @@ test "locKey spells a located site and is empty without one" = expectAll [
 test "prependDiagOpt adds a written diagnostic only when there is a message" =
   let none = prependDiagOpt TTypeMismatch 1 None None []
   let some =
-    prependDiagOpt TTypeMismatch 1 (Some "h") (Some "q$m$1$lb is bad") []
+    prependDiagOpt TTypeMismatch 1 (Some "h") (Some "q$m$d$1$lb is bad") []
   expectAll [
     expectEqual [] (map tcMsg none),
     expectEqual ["q is bad"] (map tcMsg some),

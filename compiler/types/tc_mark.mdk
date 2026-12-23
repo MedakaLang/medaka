@@ -32,6 +32,7 @@ import types.tc_types.{
   driveScopeAnswers,
 }
 import types.tc_mono.{
+  headTySpineNode,
   patVarsListTc,
   patVarsTc,
   propParamNamesTc,
@@ -76,6 +77,7 @@ import frontend.ast.{
   MethodDefault(..),
   Pat(..),
   Route(..),
+  Ty(..),
   isUnminted,
   UsePath(..),
   Ns(..),
@@ -112,6 +114,8 @@ import types.chain_key.{
 import list.{
   reverse,
 }
+import char.{isAlphaNumAscii}
+import string.{chars, fromChars}
 import map as IdMap
 import frontend.resolve.{
   ResolvedProgram,
@@ -183,14 +187,32 @@ mintSite mctx cell =
     Some _ => panic "site cell #\{intToString (evOrdinal ev)} minted twice"
   ev
 
+-- A name for the candidate local [x]: `<x>$<module>$<declaration>$<k>$lb`.  [k]
+-- counts the locals of one declaration, so an edit inside a declaration renames
+-- no local of another, and the names a module hands to its importers move only
+-- with the declaration that owns them.
 freshLocalAbsName : GraphCtx -> String -> String
 freshLocalAbsName gctx x =
   let st = gctx.graphRun.localAbs
-  let (mid, k) = st.lasNext.value
-  let name = "\{x}$\{mid}$\{intToString k}$lb"
-  st.lasNext := (mid, k + 1)
+  let (mid, decl, next) = st.lasNext.value
+  let k = optionOr 0 (omLookup decl next)
+  let name = "\{x}$\{mid}$\{decl}$\{intToString k}$lb"
+  st.lasNext := (mid, decl, omInsert decl (k + 1) next)
   st.lasMinted := name :: st.lasMinted.value
   name
+
+-- Name the declaration whose bodies are marked next.  Two declarations given
+-- one name share one count, so their locals stay distinct.  The name keeps
+-- letters, digits, `_` and `.` only: it becomes a segment of a `$`-separated
+-- name that the tree codecs write as an atom.
+markingDecl : GraphCtx -> String -> Unit
+markingDecl gctx decl =
+  let st = gctx.graphRun.localAbs
+  let (mid, _, next) = st.lasNext.value
+  st.lasNext := (mid, fromChars (map declKeyChar (chars decl)), next)
+
+declKeyChar : Char -> Char
+declKeyChar c = if isAlphaNumAscii c || c == '_' || c == '.' then c else '_'
 
 -- Mint a use node for a name that takes no dictionary, so its grants have an
 -- identity to be recorded under.
@@ -236,6 +258,7 @@ prePassDeclScoped : ModuleCtx -> ArgRw -> Decl -> Decl
 prePassDeclScoped mctx rw x20 = go x20
   where
     go (DFunDef pub n ps e site bid) =
+      markingDecl mctx.mcGraph n
       DFunDef
         pub
         n
@@ -243,18 +266,22 @@ prePassDeclScoped mctx rw x20 = go x20
         (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)
         site
         bid
-    go (d@(DInterface { methods, ... })) = DInterface { d |
-      methods = map (prePassIfaceMethodScoped mctx rw) methods,
+    go (d@(DInterface { name, methods, ... })) = DInterface { d |
+      methods = map (prePassIfaceMethodScoped mctx rw name) methods,
     }
-    go (d@(DImpl { methods, ... })) =
-      DImpl { d | methods = map (prePassImplMethodScoped mctx rw) methods }
+    go (d@(DImpl { iface, tys, methods, ... })) = DImpl { d |
+      methods =
+        map (prePassImplMethodScoped mctx rw (implOwner iface tys)) methods,
+    }
     go (DProp pub name params body) =
+      markingDecl mctx.mcGraph "prop.\{name}"
       DProp
         pub
         name
         params
         (rewriteArgScoped mctx rw (boundOfList (propParamNamesTc params)) body)
     go (DTest pub name body) =
+      markingDecl mctx.mcGraph "test.\{name}"
       DTest pub name (rewriteArgScoped mctx rw omEmpty body)
     go (DAttrib attrs d) = DAttrib attrs (go d)
     -- Top-level `let rec … with …` (DLetGroup): mapDecl/the catch-all skip its bodies,
@@ -267,26 +294,47 @@ prePassDeclScoped mctx rw x20 = go x20
     go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
+-- What `markingDecl` calls an impl: its interface and, where the head of its
+-- first type is a named constructor, that name.  Two impls given one name
+-- share the count of each method.
+implOwner : String -> List Ty -> String
+implOwner iface tys = match map headTySpineNode tys
+  (TyCon { tyConName = n }) :: _ => "\{iface}.\{n}"
+  _ => iface
+
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
 prePassLetBindScoped mctx rw (LetBind n clauses site bid) =
+  markingDecl mctx.mcGraph n
   LetBind n (map (prePassFunClauseScoped mctx rw) clauses) site bid
 
 prePassFunClauseScoped : ModuleCtx -> ArgRw -> FunClause -> FunClause
 prePassFunClauseScoped mctx rw (FunClause ps e) =
   FunClause ps (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)
 
-prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> IfaceMethod -> IfaceMethod
-prePassIfaceMethodScoped _mctx _ (IfaceMethod n ty None mloc) =
+-- [owner] names the interface or impl a method belongs to: a method is a
+-- declaration of its own to `markingDecl`.
+prePassIfaceMethodScoped : ModuleCtx ->
+  ArgRw ->
+  String ->
+  IfaceMethod ->
+  IfaceMethod
+prePassIfaceMethodScoped _mctx _ _ (IfaceMethod n ty None mloc) =
   IfaceMethod n ty None mloc
-prePassIfaceMethodScoped mctx rw (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
+prePassIfaceMethodScoped mctx rw owner (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
+  markingDecl mctx.mcGraph "\{owner}.\{n}"
   IfaceMethod
     n
     ty
     (Some (MethodDefault (map (prePassFunClauseScoped mctx rw) clauses)))
     mloc
 
-prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
-prePassImplMethodScoped mctx rw (ImplMethod n ps e) =
+prePassImplMethodScoped : ModuleCtx ->
+  ArgRw ->
+  String ->
+  ImplMethod ->
+  ImplMethod
+prePassImplMethodScoped mctx rw owner (ImplMethod n ps e) =
+  markingDecl mctx.mcGraph "\{owner}.\{n}"
   ImplMethod n ps (rewriteArgScoped mctx rw (boundOfList (patVarsListTc ps)) e)
 
 -- `bound` is an OrdMap keyed by name; membership is `omHasKey`, not a `List String`
@@ -913,13 +961,18 @@ markGroupClauses : ModuleMarking ->
   OrdMap (List (List Pat, Expr))
 markGroupClauses mm env members grouped =
   let own = omFromNames members omEmpty
-  mapGroupClauses
-    (markClauseWith
-      env.teDyn.dcModule
+  let mctx = env.teDyn.dcModule
+  let mark =
+    markClauseWith
+      mctx
       (argRwOf mm.mmCtx mm.mmDictSet.value noDictHook (n =>
-        omHasKey n own || grantNameIn env n)))
-    members
+        omHasKey n own || grantNameIn env n))
+  fold
+    (acc member =>
+      markingDecl mctx.mcGraph member
+      mapGroupClauses mark [member] acc)
     grouped
+    members
 
 export
 mapGroupClauses : ((List Pat, Expr) -> (List Pat, Expr)) ->
@@ -1237,7 +1290,7 @@ beginModuleMarking mctx mid prog top seed =
       filterList
         (n => not (omHasKey n top))
         (preludeDictNamesIn ms mid ++ seed.msImportedDictNames)
-  mctx.mcGraph.graphRun.localAbs.lasNext := (mid, 0)
+  mctx.mcGraph.graphRun.localAbs.lasNext := (mid, "", omEmpty)
   mctx.mcGraph.graphRun.localAbs.lasMinted := []
   let candidates = moduleMarkCtx mctx.mcGraph ms mid prog
   mctx.mcCells.markingRef := Some ModuleMarking {

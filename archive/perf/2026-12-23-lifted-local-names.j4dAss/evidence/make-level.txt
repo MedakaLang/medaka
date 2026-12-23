@@ -1,0 +1,30 @@
+load average: 18.42, 14.37, 13.56
+0-base: 185.50 wall 322.16 user 18.92 sys
+   2.1   build cache: no entry for medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d457874078a7afe6318a801
+   2.1   build cache: no entry for medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d457874078a7afe6318a801
+ 177.4   codegen: 453 units and the entry; 453 lowered, 285 compiled, the entry compiled, in 36s; ThinLTO link 76s.
+ 177.4 stage B: built /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka (thinlto-mod-auto-hot, 176s for emit + link).
+ 177.5   build cache: stored medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d457874078a7afe6318a801ef753c
+ 177.6   build cache: evicted medaka-5c11e2e121fba9e26c794d1e0e3dd97a6288cbd4e55aa1015f800afd3f880d42-b4ec28750287a94663d13825c66164407d0490f53d8ea432
+1-mid-new-binder: 35.20 wall 33.20 user 5.22 sys
+   1.9   build cache: no entry for emitter-238ffac3fe879cb218dbd18be8bd6cb5b0ad6f92b72e97667820ebbc7cf1215a--O2-thinlto-mod-auto-hot-gcstatic109641806
+   1.9   build cache: no entry for medaka-0fb4ae839faf5296839c9a7844250d913b749e52a4b7a06c010f464b89c8cbfa-cb1576da910cb989eb35d457874078a7afe6318a801
+   1.9   build cache: no entry for medaka-0fb4ae839faf5296839c9a7844250d913b749e52a4b7a06c010f464b89c8cbfa-cb1576da910cb989eb35d457874078a7afe6318a801
+  21.6   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 6s.
+  27.1 stage B: built /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka (thinlto-mod-auto-hot, 25s for emit + link).
+  27.2   build cache: stored medaka-0fb4ae839faf5296839c9a7844250d913b749e52a4b7a06c010f464b89c8cbfa-cb1576da910cb989eb35d457874078a7afe6318a801ef753c
+  27.2   build cache: evicted medaka-c564573aa0832a24b1bf8fa4bc5864c23c69fb03126df575b8b0e1237ed70f0c-cb1576da910cb989eb35d457874078a7afe6318a801ef753
+2-leaf: 32.24 wall 30.77 user 5.41 sys
+   1.2   build cache: no entry for emitter-e7b449701608cb20a90b9bde52c7c6f31a46fc643c8b961f4afafd267d33b9d5--O2-thinlto-mod-auto-hot-gcstatic109641806
+   1.3   build cache: no entry for medaka-c1e127ca4b1d482da766d4ff86dd81d4a5768f9d4f7d5ad5c9df2d9e9682bf50-cb1576da910cb989eb35d457874078a7afe6318a801
+   1.3   build cache: no entry for medaka-c1e127ca4b1d482da766d4ff86dd81d4a5768f9d4f7d5ad5c9df2d9e9682bf50-cb1576da910cb989eb35d457874078a7afe6318a801
+  19.6   codegen: 453 units and the entry; 1 lowered, 1 compiled, the entry hit, in 0s; ThinLTO link 6s.
+  25.1 stage B: built /root/medaka/.claude/worktrees/silly-noodling-ullman/medaka (thinlto-mod-auto-hot, 24s for emit + link).
+  25.1   build cache: stored medaka-c1e127ca4b1d482da766d4ff86dd81d4a5768f9d4f7d5ad5c9df2d9e9682bf50-cb1576da910cb989eb35d457874078a7afe6318a801ef753c
+  25.2   build cache: evicted medaka-53107a3730660bbbb3f6e9c411db4a007ab96c9a7915bbfbf31915667ef8c6fb-75835bcf42c455263698f3f70f8f382404ff7fa7ec6b9e95
+3-base-again: 8.47 wall 8.08 user 1.05 sys
+   1.2   build cache: no entry for medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d457874078a7afe6318a801
+   1.3 stage B: medaka restored from build cache (medaka-94d324760cf9ad60883f298a24f0529d8aca14761de769da57afefbcb00221f6-cb1576da910cb989eb35d4578740
+load average: 11.01, 14.84, 14.19
+
+[exited with code 0]

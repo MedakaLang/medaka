@@ -2604,9 +2604,11 @@ public export data LocalAbsState = LocalAbsState {
   lasBinders : Ref (OrdMap (Option LocalAbs)),
   -- binder -> occurrences inferred before the binder generalized, each with its span
   lasRecOccs : Ref (OrdMap (List (EvId, ScopeId, Option Loc))),
-  -- the module being marked and the next suffix it mints, reset at each module's
-  -- `beginModuleMarking`: a name is a function of its module and marking order
-  lasNext : Ref (String, Int),
+  -- the module being marked, the declaration of it being marked, and the next
+  -- suffix each of its declarations mints, reset at each module's
+  -- `beginModuleMarking`: a name is a function of its module, its declaration
+  -- and the marking order inside that declaration
+  lasNext : Ref (String, String, OrdMap Int),
   -- the names the module being marked has minted, newest first, reset with
   -- `lasNext`: the keys of that module's rows here and in `gsLocalIds`
   lasMinted : Ref (List String),
@@ -2715,7 +2717,7 @@ methodGrantKey ifaceWord method = "\{ifaceWord}#\{method}"
 --     `gsSourceless`, `gsBodies`) and a module's file-bound site (`gsBounds`,
 --     `gsValueBounds`) are cleared when the lineage starts (`graphLineageRun`); a
 --     served module's sourceless ids and bounds come back with its trees;
---   * a name a module owns (`mid|name` in `gsTopIds`, a renamed local `x$mid$k$lb`
+--   * a name a module owns (`mid|name` in `gsTopIds`, a renamed local `x$mid$decl$k$lb`
 --     in `lasBinders`, `lasRecOccs` and `gsLocalIds`, `mid::Iface#method` in
 --     `gsMethods`) is minted again by every check of that module id, so each check
 --     and each tree serve of the module replaces the row under every such key it

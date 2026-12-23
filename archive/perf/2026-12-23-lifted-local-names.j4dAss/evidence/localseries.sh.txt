@@ -1,0 +1,25 @@
+#!/bin/sh
+# localseries.sh <label> [VAR=value ...]: emitter-level series on the CLI graph over fresh stores: base, no
+# change, a new local in a function of types/tc_unify.mdk, a new local function in a function of
+# support/util.mdk.  Reports wall time and how many units got a new key.  Reverts every edit.
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+E=$R/compiler/driver/medaka_cli.mdk
+L=$1; shift
+D=$S/cut.$L; rm -rf $D; mkdir -p $D/U $D/M
+emit() { l=$1; shift; printf '%-20s ' "$l"; /usr/bin/time -f "%U user" -o $D/$l.time sh $S/uemit.sh $E $D/$l MEDAKA_UNIT_STORE=$D/U MEDAKA_MODULE_STORE=$D/M MEDAKA_UNIT_JOBS=4 "$@" | tr '\n' ' '; tr '\n' ' ' < $D/$l.time; }
+cmp_() { python3 -I - $D/base/manifest $D/$1/manifest <<'PY'
+import sys
+a=open(sys.argv[1]).read().split(); b=open(sys.argv[2]).read().split()
+print('rekeyed %d of %d' % (len([1 for x,y in zip(a,b) if x!=y]),len(a)))
+PY
+}
+edit() { before=$(sha256sum < "$R/$1"); sed -i "$2" "$R/$1"; [ "$before" != "$(sha256sum < "$R/$1")" ] || echo "EDIT DID NOT APPLY: $1"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk ); }
+( cd "$R" && git diff --quiet -- compiler/types/tc_unify.mdk ) || { echo "tree has edits in the probe files"; exit 1; }
+emit base "$@"; echo
+emit nochange "$@"; cmp_ nochange
+edit compiler/types/tc_unify.mdk '0,/^  let fa = rowFlat r1$/s||  let fa = rowFlat r1\n  let probeBinder = fa|'
+emit mid-new-binder "$@"; cmp_ mid-new-binder; revert
+edit compiler/types/tc_unify.mdk '0,/^  let fa = rowFlat r1$/s||  let probeFn y = y\n  let fa = probeFn (rowFlat r1)|'
+emit mid-new-fn "$@"; cmp_ mid-new-fn; revert

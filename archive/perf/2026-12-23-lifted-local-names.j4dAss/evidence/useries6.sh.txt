@@ -1,0 +1,25 @@
+#!/bin/sh
+# useries6.sh <label> [VAR=value ...]: builds through make with units: the unedited tree (fills the stores),
+# a new local in a function of types/tc_unify.mdk, a leaf edit, then the unedited tree again (from the cache).
+R=/root/medaka/.claude/worktrees/silly-noodling-ullman
+S=/var/tmp/medaka-scratch/claude-0/s/008116583886/scratchpad/bt/c0
+T=$1; shift
+L=$S/useries6.$T; rm -rf $L; mkdir -p $L
+run() {
+  label=$1; shift
+  /usr/bin/time -f "%e wall %U user %S sys" -o "$L/$label.time" env MEDAKA_BUILD_UNITS=1 "$@" python3 -I $S/tsrun.py systemd-run --user --scope -q -p MemoryMax=20G -p MemorySwapMax=0 sh /var/tmp/medaka-build-slots/run.sh make -C "$R" medaka > "$L/$label.log" 2>&1
+  printf '%s: ' "$label"; cat "$L/$label.time"
+  grep "units:\|codegen:\|stage B: built\|rejects\|rror\|slot\|cache" "$L/$label.log" | cut -c1-200
+}
+edit() { before=$(sha256sum < "$R/$1"); sed -i "$2" "$R/$1"; [ "$before" != "$(sha256sum < "$R/$1")" ] || echo "EDIT DID NOT APPLY: $1"; }
+revert() { ( cd "$R" && git checkout -q compiler/types/tc_unify.mdk compiler/tools/mcp.mdk ); }
+( cd "$R" && git diff --quiet ) || { echo "tree has edits"; exit 1; }
+uptime | sed 's/.*load/load/'
+run 0-base "$@"
+edit compiler/types/tc_unify.mdk '0,/^  let fa = rowFlat r1$/s||  let fa = rowFlat r1\n  let probeBinder = fa|'
+run 1-mid-new-binder "$@"; revert
+edit compiler/tools/mcp.mdk 's|^logMcp s = ePutStrLn (stringConcat \["\[mcp\] ", s\])$|logMcp s = ePutStrLn (stringConcat ["[mcp]   ", s])|'
+run 2-leaf "$@"; revert
+run 3-base-again "$@"
+uptime | sed 's/.*load/load/'
+( cd "$R" && git status --short | head -5 )

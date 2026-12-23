@@ -636,6 +636,18 @@ big n = n + \{sumTerms ()}
 
 export
 unsigned n = n + 1
+
+export
+early : Int -> Int
+early n = walk n
+  where
+    walk k = if k <= 0 then 0 else k + walk (k - 1) + \{sumTerms ()}
+
+export
+later : Int -> Int
+later n = walk n
+  where
+    walk k = if k <= 0 then 1 else k + walk (k - 1)
 """
 
 midSrc : String
@@ -743,6 +755,14 @@ edits = [
     "+ 40"
     "+ 41"
     "circle square n=2 box-name/box-tag/6/821/2"
+    (Some 1),
+  -- `later` is small, so `shapes` hands on its body, which names its local
+  -- function: the edit must not rename that one
+  Edit
+    "a new local function in a function that has one"
+    "    walk k = if k <= 0 then 0 else k"
+    "    pace k = if k < 0 then pace (k + 1) else k\n    walk k = if k <= 0 then 0 else pace k"
+    baseOutput
     (Some 1),
 ]
 

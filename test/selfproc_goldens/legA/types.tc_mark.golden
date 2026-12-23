@@ -9,9 +9,11 @@ boundOfList : List String -> Map String String
 buildStandaloneShadowsGraph : List Decl -> List Decl -> List String
 constrainedSigNames : List Decl -> List String
 coreScopeIn : Ref (Option NameScope) -> Map String NameScope -> (Unit -> NameScope) -> NameScope
+declKeyChar : Char -> Char
 declaredIn : List (String, List Decl) -> Ident -> Bool
 finishModuleMarking : ModuleMarking -> TcEnv -> Map String (List (List Pat, Expr)) -> List Decl -> List Decl
 freshLocalAbsName : GraphCtx -> String -> String
+implOwner : String -> List Ty -> String
 indexedUnit : Ref UnitIndex -> UnitDecls
 isPreludeValueRef : String -> Option NameRef -> Bool
 ladderMarkCtx : (String -> ScopeClass) -> MarkCtx -> MarkCtx
@@ -27,6 +29,7 @@ markRecursiveOccurrences : ModuleCtx -> ModuleMarking -> List (String, Mono) -> 
 markSetsOf : GraphCtx -> PreludeMarkFacts -> List Decl -> List (String, List Decl) -> List Decl -> Option ScopeAnswers -> MarkSets
 markTailDecl : ModuleCtx -> ArgRw -> Decl -> Decl
 markTailDecls : ModuleCtx -> MarkCtx -> Map String Unit -> (String -> Bool) -> List Decl -> List Decl
+markingDecl : GraphCtx -> String -> Unit
 methodIdentOf : Ident -> Option Ident
 methodMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 mintDictAt : ModuleCtx -> (String -> EvId -> Unit) -> String -> NameRef -> Expr
@@ -43,8 +46,8 @@ placeholderMonoOf : String -> List (String, Mono) -> Mono
 popMarkedClause : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> ((List Pat, Expr), Map String (List (List Pat, Expr)))
 prePassDeclScoped : ModuleCtx -> ArgRw -> Decl -> Decl
 prePassFunClauseScoped : ModuleCtx -> ArgRw -> FunClause -> FunClause
-prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> IfaceMethod -> IfaceMethod
-prePassImplMethodScoped : ModuleCtx -> ArgRw -> ImplMethod -> ImplMethod
+prePassIfaceMethodScoped : ModuleCtx -> ArgRw -> String -> IfaceMethod -> IfaceMethod
+prePassImplMethodScoped : ModuleCtx -> ArgRw -> String -> ImplMethod -> ImplMethod
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
 preludeDictNamesIn : MarkSets -> String -> List String
 rebuildFunClauses : Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr)) -> String -> List FunClause -> (List FunClause, Map String (List (List Pat, Expr)))
