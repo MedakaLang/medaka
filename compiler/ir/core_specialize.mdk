@@ -365,7 +365,7 @@ selectSite kind budget candidates occupied state caller scope (e@(CApp (CDict na
                 noteDecision state caller name routes "reused" worker 0
                 CApp (CDict worker [route]) args site
               None =>
-                let worker = "$specialize$" ++ identity ++ (!state).tag
+                let worker = "$specialize$\{identity}\{(!state).tag}"
                 match budgetRejection budget candidate name !state
                   Some reason => skip reason
                   None =>
