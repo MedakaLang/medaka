@@ -624,6 +624,7 @@ captureEntryTables mctx coreContexts modules = match last modules
         ((n, p, loc) => (n, freezePub p.psScheme p.psContext, loc))
         mctx.mcCells.localSchemesOut.value,
     etSeed = freezeRows (seedRows mctx coreContexts),
+    etImported = mctx.mcCells.seedOut.value.msImportedNames,
   }
 
 -- How many grants a top-level binding with this scheme takes ahead of its value

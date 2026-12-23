@@ -101,7 +101,7 @@ import driver.package_graph.{
   rootPackageDir
 }
 import support.ordmap.{
-  OrdMap, omDelete, omEmpty, omLookup, omFromNames, omHasKey, omInsert
+  OrdMap, omEmpty, omLookup, omFromNames, omHasKey, omInsert
 }
 import support.stage_count.{stageBump}
 import support.path.{canonicalOrSelf, dirOf, baseName, joinPath}
@@ -154,7 +154,7 @@ import support.pinned_paths.{pinnedRefusal}
 import tools.refindex.{
   RefIndex, buildRefIndexProjectWithParsed, binderAt, usesOf, defsOf
 }
-import list.{sortBy, take, zipWith, maximumBy, partition, findMap, reverse}
+import list.{sortBy, take, zipWith, maximumBy, partition, findMap}
 import frontend.ast.{
   fieldName,
   ifaceMethodName,
@@ -652,13 +652,13 @@ docEnvFor runtimeSrc coreSrc uri src docs = match docsKept uri docs
 
 -- The lookup tiers one drive gave a document: the entry's own schemes, then the
 -- prelude's (a project's are in its seed), then the locals and the import seed
--- its `PartialAnalysis` holds.  The seed lists the externs and the prelude ahead
--- of what the imports bind, so its LAST row for a name is the one in scope.
+-- its `PartialAnalysis` holds, with the names an import binds.
 data HoverEnv = HoverEnv {
   heSchemes : List (String, PubScheme),
   hePrelude : List (String, PubScheme),
   heLocals : List (String, PubScheme, Option Loc),
   heSeed : List (String, PubScheme),
+  heImported : OrdMap Unit,
 }
 
 hoverEnvOf : List (String, PubScheme) ->
@@ -670,6 +670,7 @@ hoverEnvOf schemes prelude pa = HoverEnv {
   hePrelude = prelude,
   heLocals = pa.paLocals,
   heSeed = pa.paSeed,
+  heImported = pa.paImported,
 }
 
 -- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
@@ -926,7 +927,7 @@ hoverScheme name env = match lookupSchemeL name (env.heSchemes ++ env.hePrelude)
   Some p => Some (EnvHit p)
   None => match lookupSchemeL name (localSchemes env.heLocals)
     Some s => Some (LocalHit s)
-    None => map SeedHit (lookupSchemeL name (reverse env.heSeed))
+    None => map SeedHit (lookupSchemeL name env.heSeed)
 
 -- POSITION-AWARE hoverScheme (#2092).  `hoverScheme`'s tier order asks `env`
 -- (own top-level ++ the WHOLE prelude) first, so a local binder whose bare name
@@ -1161,24 +1162,18 @@ completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs
       (env =>
         tagTier EnvHit env.heSchemes
           ++ tagTier LocalHit (localSchemes env.heLocals)
-          ++ tagTier SeedHit (reverse (offeredSeed private env.heSeed)))
+          ++ tagTier SeedHit (offered env.heImported env.heSeed))
       (projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs)
   | otherwise =
     map
       (env =>
         tagTier EnvHit env.heSchemes
-          ++ tagTier EnvHit (offeredSeed private env.hePrelude))
+          ++ tagTier EnvHit (offered omEmpty env.hePrelude))
       (docEnvFor runtimeSrc coreSrc uri src docs)
   where
     private = corePrivateNames (desugaredPrelude coreSrc)
-
--- [rows] without core's own row, the first, of each name in [private]: a later
--- row of the name is an import's.
-offeredSeed : OrdMap Unit -> List (String, a) -> List (String, a)
-offeredSeed _ [] = []
-offeredSeed private (row :: rest)
-  | omHasKey (fst row) private = offeredSeed (omDelete (fst row) private) rest
-  | otherwise = row :: offeredSeed private rest
+    offered imported = filter ((name, _) =>
+      omHasKey name imported || not (omHasKey name private))
 
 -- Stamp one completion-env slice with its tier.  Order across the slices is
 -- unchanged, so `filterCompletions`' first-occurrence-wins dedup still resolves a
